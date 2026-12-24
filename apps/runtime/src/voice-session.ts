@@ -656,7 +656,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       performsWidgets ? { onWidgetPerform: (request) => send({ type: "widget-perform", request }) } : {};
     /** The person's language for what this session says itself about a decision or a failure. */
     const locale = (): SpeechLocale => options.speechLocale?.() ?? "vi";
-    /** What the person reads when something broke here. The error's own words name files and storage, and stay in the node's log. */
+    /** What the person reads when something broke here. The error's own words name files and storage, so they are not shown. */
     const FAILED = {
       vi: {
         turn: "Có lỗi trên máy chạy Clark. Bạn xem lại cuộc trò chuyện trước khi nói lại câu này.",
@@ -668,7 +668,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       },
     } as const;
     const answerFailed = (what: "turn" | "reading", cause?: unknown): void => {
-      if (cause !== undefined) process.stderr.write(`voice: a spoken turn failed (${cause instanceof Error ? cause.message : String(cause)})\n`);
+      // Only what kind of error it was: its message can repeat what the person said.
+      if (cause !== undefined) process.stderr.write(`voice: a spoken turn failed (${cause instanceof Error ? cause.name : "unknown"})\n`);
       send({ type: "error", code: "VOICE_ANSWER_FAILED", message: FAILED[locale()][what] });
     };
     const selectionError = (): string => locale() === "en"

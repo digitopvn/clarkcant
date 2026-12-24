@@ -54,3 +54,28 @@ test("a typed sentence points at the same things, asks once when two fit, and a 
   await expect(page.locator("[data-canvas-item='sitem_photos'][data-presented]")).toBeVisible();
   await expect(page.locator("[data-turn-target='item:sitem_photos']")).toHaveAttribute("data-why", "selected");
 });
+
+test("a thing asked for by its name goes, and the words after it take that back, put it right or leave it alone", async ({ bench }) => {
+  const { page } = bench;
+  await openCanvas(bench, note("budget", "Bảng giá", -400), note("menu", "Thực đơn", 0), note("photos", "Ảnh biển", 400));
+  // By what they are called: a thing that was taken off and put back is the same thing under a new id.
+  const left = (...titles: string[]) => expect.poll(async () => (await scene(bench)).items.map((item) => item.title).toSorted(), { timeout: 20_000 }).toEqual(titles.toSorted());
+  await send(page, "ừm, xóa giúp anh ảnh biển với");
+  await left("Bảng giá", "Thực đơn");
+  await send(page, "hoàn tác");
+  await left("Bảng giá", "Thực đơn", "Ảnh biển");
+  await send(page, "xóa cái ở giữa");
+  await left("Bảng giá", "Ảnh biển");
+  // The right one goes and the wrong one is back, with nothing said twice.
+  await send(page, "à nhầm, cái bên trái");
+  await left("Thực đơn", "Ảnh biển");
+  await send(page, "xóa ảnh biển, à mà thôi");
+  await expect(page.locator(".cc-canvas-reply-words")).toHaveText("Được, tôi giữ nguyên mọi thứ.");
+  await left("Thực đơn", "Ảnh biển");
+});
+
+test("the same thing said aloud: a name, and then a correction", async ({ bench }) => {
+  await openCanvas(bench, note("budget", "Bảng giá", -400), note("menu", "Thực đơn", 0), note("photos", "Ảnh biển", 400));
+  await speak(bench, "ờ xóa thực đơn đi, à nhầm, ảnh biển", 4);
+  await expect.poll(() => items(bench), { timeout: 20_000 }).toEqual(["sitem_budget", "sitem_menu"]);
+});
