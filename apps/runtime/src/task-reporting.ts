@@ -5,6 +5,7 @@ import type { Instant, MessageBlock, MessageRecord, RouteRejectionCode } from "@
 import { managedBranchFor } from "@clarkcant/project-work";
 import { getTask, messageById } from "@clarkcant/storage";
 
+import { codingAgentOf } from "./coding-agents/task-scope.ts";
 import { offerDashboardReview } from "./dashboard-review.ts";
 import { madeReadmeDraft } from "./delegated-inputs.ts";
 import { reportDelegatedOutcome, reportDelegatedStatus } from "./delegation.ts";
@@ -27,6 +28,14 @@ import { taskSettledText } from "./task-settled-text.ts";
  */
 type TaskSettledReport = Parameters<TaskDispatcherDeps["onSettled"]>[0] & { blocks?: readonly MessageBlock[] };
 
+/** The work by its own words, and whose it was: two agents are often given the same ones. */
+function workDone(services: Pick<NodeServices, "runtime" | "codingAgents">, taskId: string): string {
+  const task = getTask(services.runtime.db, taskId);
+  const runtimeId = task && codingAgentOf(task)?.runtimeId;
+  const agent = services.codingAgents?.agents.find(({ adapter }) => adapter.runtimeId === runtimeId)?.adapter.displayName;
+  return (agent === undefined ? "" : `${agent} · `) + workOf(services.runtime.db, taskId);
+}
+
 /** Why a task another machine handed over did not start here, as that machine can say it in its own owner's words. */
 function notRunCode(reason: TaskSettledReport["reason"]): { code?: RouteRejectionCode } {
   if (reason?.code === "capability-busy" || reason?.code === "queue-full") return { code: "AT_CAPACITY" };
@@ -46,7 +55,7 @@ export function hasDraftLocation(message: MessageRecord | undefined, location: {
 
 /** Share a receipt across settlement and crash recovery so a restart does not repeat it. */
 export function reportPinnedLocation(
-  services: Pick<NodeServices, "runtime" | "conductor" | "search">,
+  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "codingAgents">,
   location: { taskId: string; conversationId: string; path: string; branch: string },
 ) {
   const { taskId, conversationId, path, branch } = location;
@@ -54,7 +63,7 @@ export function reportPinnedLocation(
   if (messageById(services.runtime.db, conversationId, messageId)) return;
   appendHostReply(services, {
     messageId, conversationId,
-    text: ownerHostText(services.runtime).tasks.retainedCheckout(workOf(services.runtime.db, taskId), path, branch),
+    text: ownerHostText(services.runtime).tasks.retainedCheckout(workDone(services, taskId), path, branch),
     at: services.conductor.now(),
   });
 }
@@ -80,7 +89,7 @@ export function taskDispatchReports(
       appendHostReply(services, {
         ...(id && !saved ? { messageId: id } : {}),
         conversationId,
-        text: ownerHostText(services.runtime).tasks.retainedCheckout(workOf(services.runtime.db, taskId), path, branch),
+        text: ownerHostText(services.runtime).tasks.retainedCheckout(workDone(services, taskId), path, branch),
         at: new Date().toISOString() as Instant,
       });
     },
@@ -93,7 +102,7 @@ export function taskDispatchReports(
       // Said ahead of the worker's own words, which may call it done.
       const branch = made !== undefined && madeReadmeDraft(services.runtime.db, made) ? managedBranchFor(taskId) : undefined;
       const draft = branch === undefined ? "" : hostText(language).tasks.readmeDraftOnly(branch) + " ";
-      const text = hostText(language).tasks.settled(outcome, workOf(services.runtime.db, taskId), draft + taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, language));
+      const text = hostText(language).tasks.settled(outcome, workDone(services, taskId), draft + taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, language));
       const review = outcome === "succeeded"
         ? readmeTaskCard(services, taskId, conversationId) ?? websiteTaskCard(services.runtime.db, taskId, conversationId)
         : undefined;

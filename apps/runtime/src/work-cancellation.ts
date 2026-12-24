@@ -150,15 +150,16 @@ export function answerWorkQuestion(
   const answer = answerQuestion(deps, questionId, { optionIds, viaVoice: input.viaVoice === true });
   if (!answer.ok) return answer;
   const outcome = nodeWork().cancel(selected.workId);
-  const note = statusText(outcome, en);
+  const note = statusText(outcome, en, selected.agent);
   deps.append({ at: deps.now(), blocks: [{ type: "text", format: "plain", content: note, streaming: false }] });
   return { ok: true as const, note };
 }
 
-function statusText(outcome: CancelOutcome, en: boolean): string {
+/** Two agents can be at work side by side, so the one that was chosen is named. */
+function statusText(outcome: CancelOutcome, en: boolean, agent?: string): string {
   switch (outcome) {
-    case "requested": return en ? "Stop requested. Waiting for the job to end." : "Đã yêu cầu dừng. Đang chờ việc kết thúc.";
-    case "stopped": return en ? "The selected job stopped." : "Việc đã chọn đã dừng.";
+    case "requested": return en ? `Stop requested${agent ? ` for ${agent}` : ""}. Waiting for the job to end.` : `Đã yêu cầu dừng${agent ? ` ${agent}` : ""}. Đang chờ việc kết thúc.`;
+    case "stopped": return en ? `${agent ?? "The selected job"} stopped.` : `${agent ?? "Việc đã chọn"} đã dừng.`;
     case "dequeued": return en ? "Removed the job before it started." : "Đã bỏ việc khỏi hàng chờ trước khi chạy.";
     case "already-ended": return en ? "That job already ended." : "Việc này đã kết thúc từ trước.";
     default: return en ? "I couldn't verify the stop. Check the job status." : "Chưa xác minh được việc dừng. Hãy kiểm tra trạng thái.";

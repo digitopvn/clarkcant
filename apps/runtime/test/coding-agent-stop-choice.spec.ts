@@ -75,12 +75,17 @@ describe.skipIf(process.platform === "win32")("a stop while two agents work", ()
       expect(await choose(how, card?.questionId ?? "", { optionIds: [codex] })).toBe(true);
       expect((await node.settled(second)).state).toBe("cancelled");
       expect(node.task(first)?.state).toBe("running");
+      // Both had the same words, so what is written about each has to say whose it was.
+      expect(node.said()).toMatch(/dừng Codex\.|Codex đã dừng\./u);
+      await until("the end is reported", () => /Đã hủy \(Codex · "Rename it/u.test(node.said()));
+      expect(node.said()).not.toMatch(/dừng Claude Code|Claude Code đã dừng|Đã hủy \(Claude/u);
       // The same answer again, or the other one, finds a closed question.
       const other = card?.options.find(({ label }) => label.includes("Claude"))?.id ?? "";
       expect(await choose(how, card?.questionId ?? "", { optionIds: [other] })).toBe(false);
       expect(node.run(first)?.state).toBe("running");
       node.fake.release("claude", "one");
       expect((await node.settled(first)).state).toBe("succeeded");
+      await until("the other's end is reported", () => /Xong \(Claude Code · "Rename it/u.test(node.said()));
     });
   }
 
