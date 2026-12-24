@@ -144,6 +144,51 @@ test("a document: Clark comments and rewrites a passage, Undo restores it, and i
   await expect(page.locator("[data-widget-instance]").last()).toBeInViewport();
   await openLive(page);
   await expect(doc.locator("[data-block]").filter({ hasText: "Ghi chú thêm bằng tay." })).toBeVisible({ timeout: 20_000 });
+
+  // From another conversation the card goes back to the one holding the document, and pins nothing there.
+  await page.locator("[data-pin-live] [data-close-live]").click();
+  await expect(page.locator("[data-pin-id]")).toHaveCount(0);
+  await say(page, "/new");
+  await expect(page.locator("[data-widget-instance]")).toHaveCount(0, { timeout: 20_000 });
+  await say(page, "/library");
+  await libraryItems(page).first().click();
+  await expect(page.locator("[data-artifact-library]")).toBeHidden();
+  await expect(page.locator("[data-widget-instance]").first()).toBeInViewport({ timeout: 20_000 });
+  await expect(page.locator("[data-open-live]").first()).toBeVisible();
+  await expect(page.locator("[data-pin-id]")).toHaveCount(0);
+});
+
+test("on the stage, the library opens the chat where an earlier document is, from this conversation or another", async ({ page }) => {
+  await install("com.clarkcant.reference.text-editor");
+  const chosen = await fetch(`${node.origin}/preferences/experience.shell`, {
+    method: "PUT",
+    headers: { authorization: `Bearer ${node.localToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ value: "stage" }),
+  });
+  expect(chosen.status).toBe(200);
+  await open(page);
+  const shell = page.locator(".cc-shell");
+  await expect(shell).toHaveAttribute("data-experience", "stage", { timeout: 15_000 });
+  const widget = page.locator("[data-widget-instance]");
+  await say(page, "đặt tài liệu mẫu");
+  await expect(widget).toHaveCount(1, { timeout: 30_000 });
+  // A later turn leaves the document behind the closed chat.
+  await say(page, "thử audio giả lập");
+  await expect(widget).toHaveCount(0, { timeout: 30_000 });
+
+  await say(page, "/library");
+  await libraryItems(page).first().click();
+  await expect(shell).toHaveAttribute("data-stage-chat", "open");
+  await expect(widget.first()).toBeInViewport({ timeout: 20_000 });
+  await expect(page.locator("[data-pin-id]")).toHaveCount(0);
+
+  await say(page, "/new");
+  await expect(widget).toHaveCount(0, { timeout: 20_000 });
+  await say(page, "/library");
+  await libraryItems(page).first().click();
+  await expect(page.locator("[data-artifact-library]")).toBeHidden();
+  await expect(widget.first()).toBeInViewport({ timeout: 20_000 });
+  await expect(page.locator("[data-pin-id]")).toHaveCount(0);
 });
 
 test("a spreadsheet: Clark fills a column from another sheet, the person undoes or keeps it, and it comes back", async ({ page }) => {

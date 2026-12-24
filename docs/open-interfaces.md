@@ -1075,6 +1075,8 @@ charts and sample rows.
 
 `GET /library?q=&kind=` answers `{ kinds, items, total, truncated, problems }`: what this node holds that the person and Clark made or brought. Items are saved tools, finished widget files, files a message carried, and held widgets of a kind some rule names. Each item has `kindId`, `title`, `updatedAt`, `sizeBytes` and `version` where known, and a `target` that says where it lives, never a path. Without `q`, each place the node keeps things gives only its newest 500, and `truncated` says when any were left out. `q` matches titles without minding case or tone marks and looks at every name first, so `total` and each kind's `count` cover every match of `q`; `kind` narrows only `items`, which holds at most 200. `problems` lists package kinds left out, each with `packageId`, `kindId`, a `code` and a detail `message`. A kind carries `create` only when one can be made on this node now. The list is read from the node's own records on each request and nothing leaves the machine; files are opened through the existing artifact and attachment routes. The route is reachable with the same token but is **not** in `/openapi.json` yet and may change. The shapes are `packages/contracts/src/artifact-library.ts`; packages add kinds with an [`artifact-kinds` facet](widgets-and-extensions.md#library-kinds).
 
+Opening a widget item brings its conversation on screen, reads back to the message that holds the widget and scrolls to it; nothing is pinned.
+
 The app opens it for `/library`, for a whole sentence such as “open my documents”, and for the `artifacts.open` app intent, which the agent's `control_app` can ask for.
 
 ### What Clark remembers

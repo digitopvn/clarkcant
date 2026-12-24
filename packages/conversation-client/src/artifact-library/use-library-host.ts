@@ -1,23 +1,24 @@
-import { type RefObject, useRef } from "react";
+import { type RefObject, useEffect, useRef } from "react";
 
-import { GatewayError, type GatewayClient, type Timeline } from "../api.ts";
 import type { MessageKey } from "../i18n/messages.ts";
+import { openStageChat } from "../stage/stage-presence.ts";
 import { type ArtifactCreateRequest, type ArtifactOpenRequest, ArtifactOpenRefused } from "./artifact-library.tsx";
+import { drawnWidget, findWidgetMessage, type RevealHistory, revealLater, revealMessage, scrollToWidget, takePendingReveal } from "./reveal-widget.ts";
 
 /**
  * How a conversation carries out what the library asks for, each through what the page already does: the saved tools
- * panel, the conversation it can switch to, a pin, and the composer. Nothing is sent for the person.
+ * panel, the conversation it can switch to, its history, and the composer. Nothing is sent or pinned for the person.
  */
 
 export interface LibraryHostDeps {
-  client: Pick<GatewayClient, "pin">;
   conversationId: string | undefined;
   /** Absent when this host cannot switch conversations. */
   onOpenConversation: ((conversationId: string) => void) | undefined;
   /** Whether leaving the conversation on screen loses nothing now (no draft, no reply being written, no voice). */
   maySwitch: boolean;
   openSavedTool: (toolId: string) => void;
-  applyTimeline: (timeline: Timeline) => void;
+  /** The conversation's history, once it is loaded. */
+  history: RevealHistory | undefined;
   setDraft: (update: (current: string) => string) => void;
   composerInput: RefObject<HTMLTextAreaElement | null>;
   /** Puts the composer on screen: a sentence placed behind the voice screen would not be seen. */
@@ -29,23 +30,6 @@ export interface LibraryHost {
   onOpen: (request: ArtifactOpenRequest) => Promise<void>;
   onCreate: (request: ArtifactCreateRequest) => void;
   canShowConversation: (conversationId: string) => boolean;
-}
-
-/** How long a widget is waited for after its conversation was asked to show it. */
-const REVEAL_WAIT_MS = 5000;
-
-const drawnWidget = (instanceId: string): Element | null =>
-  document.querySelector(`[data-widget-instance="${CSS.escape(instanceId)}"]`);
-
-/** Brings a widget into view once it is drawn. Gives up quietly: the conversation is on screen either way. */
-function revealWidget(instanceId: string): void {
-  const until = Date.now() + REVEAL_WAIT_MS;
-  const look = (): void => {
-    const found = drawnWidget(instanceId);
-    if (found !== null) found.scrollIntoView({ block: "center" });
-    else if (Date.now() < until) window.requestAnimationFrame(look);
-  };
-  window.requestAnimationFrame(look);
 }
 
 /** The composer keeps what was already typed; the library's sentence goes after it. */
@@ -72,25 +56,30 @@ export function useLibraryHost(deps: LibraryHostDeps): LibraryHost {
   };
 
   /**
-   * A widget already drawn here is scrolled to. Otherwise it is pinned in its conversation, which is what keeps a
-   * widget in view however far back it was made, and the person goes there.
+   * Shows a widget of the conversation on screen where it is: already drawn, it is scrolled to; further back, the
+   * history is read back to its message, and on the stage the chat, which holds the history, is opened.
    */
-  const openWidget = async (conversationId: string, instanceId: string): Promise<void> => {
-    const host = latest.current;
-    const here = conversationId === host.conversationId;
-    if (here && drawnWidget(instanceId) !== null) {
-      revealWidget(instanceId);
-      return;
+  const show = async (instanceId: string): Promise<void> => {
+    if (drawnWidget(instanceId) === null) {
+      const history = latest.current.history;
+      const messageId = history === undefined ? undefined : await findWidgetMessage(history, instanceId);
+      if (messageId === undefined) throw new ArtifactOpenRefused(latest.current.t("artifacts.widgetNotFound"));
+      openStageChat();
+      revealMessage(messageId);
     }
-    const pinned = await host.client.pin(conversationId, instanceId, "expanded").catch((cause: unknown) => {
-      if (cause instanceof GatewayError && cause.code === "ALREADY_PINNED") return undefined;
-      if (cause instanceof GatewayError && cause.code === "PIN_LIMIT_REACHED") throw new ArtifactOpenRefused(host.t("artifacts.pinFailed"));
-      throw cause;
-    });
-    if (!here) latest.current.onOpenConversation?.(conversationId);
-    else if (pinned !== undefined) latest.current.applyTimeline(pinned.timeline);
-    revealWidget(instanceId);
+    scrollToWidget(instanceId);
   };
+
+  const loaded = deps.history !== undefined;
+  const conversationId = deps.conversationId;
+  const showPending = useRef(show);
+  showPending.current = show;
+  useEffect(() => {
+    if (!loaded || conversationId === undefined) return;
+    const instanceId = takePendingReveal(conversationId);
+    // The library that asked is gone with the page it was on; the conversation is on screen if the widget is not found.
+    if (instanceId !== undefined) void showPending.current(instanceId).catch(() => undefined);
+  }, [conversationId, loaded]);
 
   return {
     canShowConversation,
@@ -101,7 +90,12 @@ export function useLibraryHost(deps: LibraryHostDeps): LibraryHost {
           latest.current.openSavedTool(request.toolId);
           return;
         case "widget":
-          await openWidget(request.conversationId, request.instanceId);
+          if (request.conversationId === latest.current.conversationId) {
+            await show(request.instanceId);
+            return;
+          }
+          revealLater(request.conversationId, request.instanceId);
+          latest.current.onOpenConversation?.(request.conversationId);
           return;
         case "conversation":
           if (request.conversationId !== latest.current.conversationId) latest.current.onOpenConversation?.(request.conversationId);

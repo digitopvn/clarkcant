@@ -1103,6 +1103,8 @@ các dòng mẫu.
 
 `GET /library?q=&kind=` trả `{ kinds, items, total, truncated, problems }`: những gì máy này đang giữ mà người dùng và Clark đã tạo hoặc đưa vào. Mục gồm công cụ đã lưu, tệp widget đã hoàn tất, tệp mà một tin nhắn mang theo, và widget đang được giữ thuộc một loại có quy tắc nêu tên nó. Mỗi mục có `kindId`, `title`, `updatedAt`, `sizeBytes` và `version` khi biết được, cùng `target` cho biết nó nằm ở đâu, không bao giờ là đường dẫn. Không có `q`, mỗi nơi máy lưu chỉ đưa ra 500 mục mới nhất, và `truncated` cho biết khi có mục bị bỏ lại. `q` khớp tên không phân biệt hoa thường và dấu và xét mọi tên trước, nên `total` và `count` của từng loại tính trên mọi kết quả khớp `q`; `kind` chỉ thu hẹp `items`, vốn chứa tối đa 200 mục. `problems` liệt kê các loại của package bị bỏ ra, mỗi mục có `packageId`, `kindId`, `code` và `message` chi tiết. Một loại chỉ có `create` khi lúc này máy tạo được. Danh sách được đọc từ bản ghi của chính máy ở mỗi yêu cầu và không có gì rời khỏi máy; tệp được mở qua các route artifact và attachment sẵn có. Route này gọi được với cùng token nhưng **chưa** có trong `/openapi.json` và có thể thay đổi. Hình dạng nằm ở `packages/contracts/src/artifact-library.ts`; package thêm loại bằng [facet `artifact-kinds`](widgets-and-extensions.vi.md#library-kinds).
 
+Mở một mục widget sẽ đưa cuộc trò chuyện của nó lên màn hình, đọc ngược tới tin nhắn chứa widget và cuộn tới đó; không ghim gì cả.
+
 Ứng dụng mở thư viện khi gõ `/library`, khi nói trọn một câu như “mở tài liệu của tôi”, và với app intent `artifacts.open`, mà `control_app` của agent có thể yêu cầu.
 
 ### Clark nhớ những gì

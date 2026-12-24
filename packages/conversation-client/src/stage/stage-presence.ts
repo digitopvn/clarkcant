@@ -41,6 +41,8 @@ export interface StageSlots {
 const slots = store<StageSlots | undefined>(undefined);
 export const showStageSlots = slots.set;
 export const useStageSlots = slots.use;
+/** Open the chat drawer, where the history is. Does nothing in the classic layout, which shows it already. */
+export const openStageChat = (): void => slots.get()?.openChat();
 
 export interface StageVoice {
   readonly state: VoiceState;

@@ -734,13 +734,23 @@ export function Conversation({
     applyTimeline,
     onOpened: () => setWidgetLibrary((current) => applyLibraryAction(current, { kind: "close" })),
   });
+  // Read by the library while it reads back through the conversation, after each page is drawn.
+  const newestLibraryHistory = useRef({ messages: blocks, hasOlder, olderFailed });
+  newestLibraryHistory.current = { messages: blocks, hasOlder, olderFailed };
   const library = useLibraryHost({
-    client,
     conversationId,
     onOpenConversation,
     maySwitch: canOpenOtherConversation(switchGuard),
     openSavedTool: (toolId) => appIntents.setWidgetLibrary((current) => applyLibraryAction(current, { kind: "open", mode: "browse", tools: { view: "tool", toolId } })),
-    applyTimeline,
+    history:
+      timeline === undefined
+        ? undefined
+        : {
+            messages: () => newestLibraryHistory.current.messages,
+            hasOlder: () => newestLibraryHistory.current.hasOlder,
+            olderFailed: () => newestLibraryHistory.current.olderFailed,
+            loadOlder,
+          },
     setDraft,
     composerInput,
     showComposer: () => setVoiceOpen(false),

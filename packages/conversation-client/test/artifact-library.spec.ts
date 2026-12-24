@@ -3,12 +3,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { GatewayError } from "../src/api.ts";
 import { type AppIntentHost, runAppIntent } from "../src/app-intents.ts";
 import { ArtifactOpenRefused } from "../src/artifact-library/artifact-library.tsx";
 import { LibraryBrowse, type LibraryBrowseProps } from "../src/artifact-library/library-browse.tsx";
 import { relativeTime, sizeLabel, tableRows } from "../src/artifact-library/library-format.ts";
 import { previewShape } from "../src/artifact-library/library-preview.tsx";
+import { findWidgetMessage, type RevealHistory, takePendingReveal } from "../src/artifact-library/reveal-widget.ts";
 import { draftWithPrompt, type LibraryHost, type LibraryHostDeps, useLibraryHost } from "../src/artifact-library/use-library-host.ts";
 import { LocaleProvider } from "../src/i18n/locale-context.tsx";
 import { CATALOGS } from "../src/i18n/messages.ts";
@@ -134,17 +134,16 @@ describe("what the library reads and writes", () => {
 describe("what the library asks of the conversation", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  function host(override: Partial<LibraryHostDeps> = {}) {
+  function host(override: Partial<LibraryHostDeps> = {}, drawn = false) {
     const calls: unknown[][] = [];
     const record = (name: string) => (...args: unknown[]) => void calls.push([name, ...args]);
     let draft = "keep this";
     const deps: LibraryHostDeps = {
-      client: { pin: (...args) => (calls.push(["pin", ...args]), Promise.resolve({ timeline: {} } as never)) },
       conversationId: "conv_1",
       onOpenConversation: record("switch"),
       maySwitch: true,
       openSavedTool: record("tool"),
-      applyTimeline: record("timeline"),
+      history: { messages: () => [], hasOlder: () => false, olderFailed: () => false, loadOlder: () => Promise.resolve() },
       setDraft: (update) => void (draft = update(draft)),
       composerInput: { current: null },
       showComposer: record("composer"),
@@ -157,7 +156,11 @@ describe("what the library asks of the conversation", () => {
       return null;
     };
     renderToStaticMarkup(createElement(Probe));
-    vi.stubGlobal("window", { setTimeout: noop, requestAnimationFrame: noop });
+    vi.stubGlobal("window", { setTimeout: noop, requestAnimationFrame: noop, innerHeight: 800 });
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    const place = (rooms: number) => ({ getClientRects: () => ({ length: rooms }) });
+    // A hidden match stands before the drawn one, as a closed panel's copy would.
+    vi.stubGlobal("document", { querySelectorAll: () => (drawn ? [place(0), place(1)] : [place(0)]) });
     return { library: made!, calls, draft: () => draft };
   }
 
@@ -169,30 +172,77 @@ describe("what the library asks of the conversation", () => {
     expect(draftWithPrompt("  ", "Make ")).toBe("Make ");
   });
 
-  it("pins a widget from another conversation there, then goes to it", async () => {
+  it("goes to another conversation to show its widget there, pinning nothing", async () => {
     const { library, calls } = host();
     await library.onOpen({ type: "widget", conversationId: "conv_2", instanceId: "wid_1" });
-    expect(calls).toEqual([["pin", "conv_2", "wid_1", "expanded"], ["switch", "conv_2"]]);
-  });
-
-  it("goes to a widget that is already pinned", async () => {
-    const pin = () => Promise.reject(new GatewayError(409, "ALREADY_PINNED", "pinned"));
-    const { library, calls } = host({ client: { pin } });
-    await library.onOpen({ type: "widget", conversationId: "conv_2", instanceId: "wid_1" });
     expect(calls).toEqual([["switch", "conv_2"]]);
+    // The page drawn for that conversation is handed the widget to show, once.
+    expect(takePendingReveal("conv_1")).toBeUndefined();
+    expect(takePendingReveal("conv_2")).toBe("wid_1");
+    expect(takePendingReveal("conv_2")).toBeUndefined();
   });
 
-  it("says why it stays when no pin is left", async () => {
-    const pin = () => Promise.reject(new GatewayError(409, "PIN_LIMIT_REACHED", "full"));
-    const { library, calls } = host({ client: { pin } });
-    await expect(library.onOpen({ type: "widget", conversationId: "conv_2", instanceId: "wid_1" })).rejects.toThrow(ArtifactOpenRefused);
+  it("shows a widget already drawn here without reading anything", async () => {
+    const unread = { messages: () => [], hasOlder: () => true, olderFailed: () => false, loadOlder: () => Promise.reject(new Error("unused")) };
+    const { library, calls } = host({ history: unread }, true);
+    await library.onOpen({ type: "widget", conversationId: "conv_1", instanceId: "wid_1" });
     expect(calls).toEqual([]);
+  });
+
+  it("says so, and stays, when the history holds no such widget", async () => {
+    const { library } = host();
+    await expect(library.onOpen({ type: "widget", conversationId: "conv_1", instanceId: "wid_1" })).rejects.toThrow(ArtifactOpenRefused);
   });
 
   it("offers another conversation only when leaving this one loses nothing", () => {
     expect(host({ maySwitch: false }).library.canShowConversation("conv_2")).toBe(false);
     expect(host({ maySwitch: false }).library.canShowConversation("conv_1")).toBe(true);
     expect(host({ onOpenConversation: undefined }).library.canShowConversation("conv_2")).toBe(false);
+  });
+});
+
+describe("finding a widget further back", () => {
+  const message = (messageId: string, instanceId?: string) =>
+    ({ messageId, blocks: instanceId === undefined ? [{ type: "text" }] : [{ type: "surface", snapshot: { instanceId } }] }) as never;
+  const rendered = () => Promise.resolve();
+
+  function history(pages: unknown[][], failAt = -1): RevealHistory & { reads: () => number } {
+    let held = pages.length - 1;
+    let reads = 0;
+    let failed = false;
+    return {
+      messages: () => pages.slice(held).flat() as never,
+      hasOlder: () => held > 0,
+      olderFailed: () => failed,
+      loadOlder: () => {
+        reads += 1;
+        if (reads === failAt) failed = true;
+        else held -= 1;
+        return Promise.resolve();
+      },
+      reads: () => reads,
+    };
+  }
+
+  it("reads older pages until the message holding it is loaded", async () => {
+    const pages = [[message("m1")], [message("m2", "wid_1")], [message("m3")], [message("m4")]];
+    const read = history(pages);
+
+    expect(await findWidgetMessage(read, "wid_1", rendered)).toBe("m2");
+    expect(read.reads()).toBe(2);
+  });
+
+  it("answers from what is loaded, taking the newest message that holds it", async () => {
+    const read = history([[message("m1", "wid_1"), message("m2", "wid_1")]]);
+    expect(await findWidgetMessage(read, "wid_1", rendered)).toBe("m2");
+    expect(read.reads()).toBe(0);
+  });
+
+  it("gives up at the start of the history, or when a page cannot be read", async () => {
+    expect(await findWidgetMessage(history([[message("m1")], [message("m2")]]), "wid_1", rendered)).toBeUndefined();
+    const failing = history([[message("m1", "wid_1")], [message("m2")]], 1);
+    expect(await findWidgetMessage(failing, "wid_1", rendered)).toBeUndefined();
+    expect(failing.reads()).toBe(1);
   });
 });
 
