@@ -48,6 +48,46 @@ function usePlayingRows(nodes: () => readonly (HTMLElement | null | undefined)[]
   return playing;
 }
 
+/** The embedded frame the person used last: the message holding it, and whether it was in a card or in the transcript. */
+interface EmbedInUse {
+  readonly messageId: string;
+  readonly onCard: boolean;
+}
+
+/**
+ * A frame (a video, a map, a widget that runs on its own) plays and keeps its state inside a document of its own, which
+ * nothing out here can read. Focus moving into one is all there is to see: the window loses it with the frame as the
+ * active element. The one used last is taken to be in use, so it is not removed or moved (`VirtualTranscript.tsx` keeps
+ * its row mounted for the same reason).
+ */
+function useEmbedInUse(nodes: () => readonly (HTMLElement | null | undefined)[], watching: boolean): EmbedInUse | undefined {
+  const [embed, setEmbed] = useState<EmbedInUse | undefined>(undefined);
+  const read = useRef(nodes);
+  read.current = nodes;
+  useEffect(() => {
+    if (!watching) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onBlur = (): void => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const active = document.activeElement;
+        if (!(active instanceof HTMLIFrameElement) || !read.current().some((node) => node?.contains(active) === true)) return;
+        const holder = active.closest<HTMLElement>("[data-row-id], [data-stage-message]");
+        const messageId = holder?.dataset.rowId ?? holder?.dataset.stageMessage;
+        if (messageId === undefined) return;
+        const onCard = holder?.dataset.stageMessage !== undefined;
+        setEmbed((current) => (current?.messageId === messageId && current.onCard === onCard ? current : { messageId, onCard }));
+      }, 0);
+    };
+    window.addEventListener("blur", onBlur);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [watching]);
+  return embed;
+}
+
 /** When each of the person's messages was sent, and whether this window heard it said, for the stage to show. */
 function useRowMarks(scroller: VirtualTranscriptProps["scroller"], messages: readonly Message[], watching: boolean): void {
   const t = useT();
@@ -90,6 +130,7 @@ export function StageTranscript({ pending, ...props }: VirtualTranscriptProps & 
   const { messages, scroller } = props;
   const playing = usePlayingRows(() => [scroller.current], view.active, scroller);
   const playingOnStage = usePlayingRows(() => [slots?.start, slots?.end], view.active, slots);
+  const embed = useEmbedInUse(() => [scroller.current, slots?.start, slots?.end], view.active);
   useRowMarks(scroller, messages, view.active);
 
   // Kept up whatever is shown, so a message that arrived is announced even when the rows before it are not drawn.
@@ -98,6 +139,9 @@ export function StageTranscript({ pending, ...props }: VirtualTranscriptProps & 
   for (const id of arrivedAfter(messages, tail.current)) arrivals.current.add(id);
   tail.current = messages.at(-1)?.messageId ?? tail.current;
 
+  // Which column each card was drawn in. A card in use stays in its column, since moving it would start it again.
+  const sides = useRef(new Map<string, number>());
+
   // A message with something taken out is the same object for as long as the same things are, so its row stays still.
   const trimmed = useRef(new WeakMap<Message, { key: string; message: Message }>());
 
@@ -105,10 +149,18 @@ export function StageTranscript({ pending, ...props }: VirtualTranscriptProps & 
 
   const start = currentTurnStart(messages, props.undoIndex, pending);
   const [from, to] = view.chatOpen ? newestResultRange(messages) : [start, messages.length];
+  // What is being watched, heard or worked in stays where it is: a card stays a card, and a row stays a row.
+  const inCard = (id: string): boolean => playingOnStage.has(id) || (embed?.onCard === true && embed.messageId === id);
+  const inRow = (id: string): boolean => playing.has(id) || (embed?.onCard === false && embed.messageId === id);
   const results: StageResult<Message>[] =
     view.lift && slots !== undefined
-      ? messages.flatMap((message, index) => ((index >= from && index < to) || playingOnStage.has(message.messageId) ? resultsIn(messages, index, index + 1) : []))
+      ? messages.flatMap((message, index) =>
+          inCard(message.messageId) || (index >= from && index < to && !inRow(message.messageId)) ? resultsIn(messages, index, index + 1) : [],
+        )
       : [];
+  results.forEach((result, index) => {
+    if (!inCard(result.message.messageId) || !sides.current.has(result.key)) sides.current.set(result.key, index % 2);
+  });
   const lifting = { results: new Set(results.map((result) => result.key)), stepsFrom: view.chatOpen ? undefined : start };
   const trim = (message: Message, index: number): Message => {
     const key = `${String(lifting.stepsFrom !== undefined && index >= lifting.stepsFrom)}|${results
@@ -122,7 +174,7 @@ export function StageTranscript({ pending, ...props }: VirtualTranscriptProps & 
     return next;
   };
 
-  const rows = messages.map(trim).filter((message, index) => view.chatOpen || index >= start || playing.has(message.messageId));
+  const rows = messages.map(trim).filter((message, index) => view.chatOpen || index >= start || inRow(message.messageId));
   const undone = messages[props.undoIndex];
   const undoneAt = undone === undefined ? props.undoIndex : rows.findIndex((message) => message.messageId === undone.messageId);
   return (
@@ -138,7 +190,16 @@ export function StageTranscript({ pending, ...props }: VirtualTranscriptProps & 
       ) : (
         <StageSteps steps={turnSteps(messages, start)} elapsedMs={turnElapsedMs(messages, start)} onOpen={() => slots?.openChat()} />
       )}
-      {slots !== undefined && <StageCards slots={slots} results={results} renderSurface={props.renderSurface} blockActions={props.blockActions} client={props.client} />}
+      {slots !== undefined && (
+        <StageCards
+          slots={slots}
+          results={results}
+          sides={sides.current}
+          renderSurface={props.renderSurface}
+          blockActions={props.blockActions}
+          client={props.client}
+        />
+      )}
       {view.chatOpen && slots !== undefined && <StageHeadline slot={slots.headline} headline={pending ? undefined : replyHeadline(messages)} />}
     </>
   );

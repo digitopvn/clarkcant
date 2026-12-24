@@ -65,14 +65,21 @@ const ResultCard = memo(
 );
 
 /** The cards in the two columns, dealt left then right so they read in the order they were made. */
-export function StageCards({ slots, results, ...rendering }: ResultRendering & { slots: StageSlots; results: readonly Result[] }): ReactElement {
+export function StageCards({
+  slots,
+  results,
+  sides,
+  ...rendering
+}: ResultRendering & { slots: StageSlots; results: readonly Result[]; sides: ReadonlyMap<string, number> }): ReactElement {
   return (
     <>
       {[slots.start, slots.end].map((slot, side) =>
         slot === null
           ? null
           : createPortal(
-              results.flatMap((result, index) => (index % 2 === side ? [<ResultCard key={result.key} order={index} result={result} {...rendering} />] : [])),
+              results.flatMap((result, index) =>
+                (sides.get(result.key) ?? index % 2) === side ? [<ResultCard key={result.key} order={index} result={result} {...rendering} />] : [],
+              ),
               slot,
               String(side),
             ),
