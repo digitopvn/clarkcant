@@ -89,6 +89,13 @@ describe.skipIf(process.platform === "win32")("a stop while two agents work", ()
     });
   }
 
+  it("leaves a place in an order to Clark when nothing is at work: it is about another list, such as the timers", async () => {
+    for (const words of ["Cancel the second one", "Hủy cái thứ hai", "Huỷ việc đầu tiên đi"]) expect(await say("spoken", words)).toBe("MODEL");
+    // One that counts nothing can only mean work, and there is none.
+    expect(await say("spoken", "Dừng nó lại")).toContain("không có việc nào");
+    expect(pending()).toEqual([]);
+  });
+
   for (const words of ["Dừng Codex", "Stop Codex.", "Dừng con Codex lại đi"]) it(`takes “${words}”, said while it asks which one, for Codex's run`, async () => {
     const first = await start("claude", "one");
     const second = await start("codex", "two");

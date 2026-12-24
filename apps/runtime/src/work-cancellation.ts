@@ -12,10 +12,16 @@ import { fitHead } from "./card-text.ts";
 import { agentRunsToStop, cancellableWork, spokenWorkName, workNamed } from "./work-stop-target.ts";
 import { nodeWork, type CancelOutcome, type WorkView } from "./work-supervisor.ts";
 
+const plainWords = (text: string): string => text.normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "").replace(/đ/gu, "d")
+  .replace(/[,!?。.]+/gu, " ").replace(/\s+/gu, " ").trim();
+
+/** “The second one”: a place in an order. */
+const countsInOrder = (text: string): boolean =>
+  /\b(?:first|second|third|fourth|last|other|thu (?:nhat|hai|ba|tu)|dau tien|cuoi cung|con lai)\b/u.test(plainWords(text));
+
 // A model can supply a plausible work id. Only the person can resolve an unnamed cancellation.
 export function asksWhichWork(text: string): boolean {
-  const words = text.normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "").replace(/đ/gu, "d")
-    .replace(/[,!?。.]+/gu, " ").replace(/\s+/gu, " ").trim();
+  const words = plainWords(text);
   // “The second one” counts in an order the person has not been shown yet, so it is asked about too.
   return /^(?:(?:can|could|would|will) you )?(?:please )?(?:cancel|stop|abort|kill|terminate) (?:(?:this|that|the|my|a|one|current|running|background|active|coding|first|second|third|fourth|last|other) )*(?:job|task|process|command|agent|run|worker|one|it|that|this)(?: for me)?(?: please)?$/u.test(words)
     || /^(?:(?:clark|ban|hay|lam on|vui long) )*(?:huy|dung|ngung|tat)(?: lai)?(?: giup (?:minh|toi))? (?:cai |con )?(?:(?:cong )?viec|tac vu|tien trinh|lenh|job|task|agent|tac tu|no|cai do|(?<=(?:cai|con) )(?:thu (?:nhat|hai|ba|tu)|dau tien|cuoi cung|con lai))(?: nen)?(?: thu (?:nhat|hai|ba|tu)| dau tien| cuoi cung| con lai)?(?: dang chay)?(?: do| nay| kia| ay)?(?: lai)?(?: giup (?:minh|toi))?(?: di| nhe| nhe di)?$/u.test(words);
@@ -52,6 +58,8 @@ export function workCancellationTurn(services: Host, conversationId: string, tex
   // “Stop Claude” names one run, or, when Claude Code has two here, only those two.
   const agents = agentRunsToStop(conversationId, text).length > 1;
   if (!agents && !asksWhichWork(text)) return {};
+  // With nothing at work, a place in an order is one in another list Clark has shown, such as the timers.
+  if (!agents && countsInOrder(text) && cancellableWork(conversationId).length === 0) return {};
   return { resolveAccepted(message) {
     const jobs = agents ? agentRunsToStop(message.conversationId, text) : cancellableWork(message.conversationId);
     return askWhichWork(services, jobs, WORK_QUESTION + message.messageId) ?? { text: english(services)
