@@ -493,8 +493,10 @@ export function Conversation({
    */
   const [talkAsked, setTalkAsked] = useState(false);
   useEffect(() => {
-    if (!talkAsked || chips.some((chip) => chip.state === "checking")) return;
+    if (!talkAsked || (voiceOpen && chips.some((chip) => chip.state === "checking"))) return;
     setTalkAsked(false);
+    // The Orb was closed, or the talk went to another screen, while a file was on its way: nothing opens by itself.
+    if (!voiceOpen) return;
     const files = voiceAttachments(chips.filter((chip) => chip.state === "ready"));
     if (files !== undefined) talkAboutFiles(files);
   });
