@@ -39,7 +39,8 @@ export const CODING_AGENT_WALL_CLOCK_MS = 60 * 60_000;
 export const REVIEW_PATCH_BYTES = 128 * 1024;
 /** An id is given back to the agent as an argument, so one that could be read as an option is not kept. */
 const NATIVE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
-const MAX_STEER_CHARS = 4_000;
+/** Room for what the person said and for a review that goes with it. */
+const MAX_STEER_CHARS = 8_000;
 const MAX_SAID_CHARS = 1_200;
 const MAX_FINDINGS_CHARS = 8_000;
 /** Questions told to the person at the end. An agent that asks more has said what it is about by then. */

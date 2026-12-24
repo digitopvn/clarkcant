@@ -197,6 +197,18 @@ describe.skipIf(process.platform === "win32")("two agents at once", () => {
     expect(existsSync(join(node.worktree(first) ?? "", "b.txt"))).toBe(false);
   });
 
+  it("lets a third wait its turn and says so, instead of calling it started", async () => {
+    const ids = [await claude("one [[wait one]]"), await claude("two [[wait two]]")];
+    await until("both work", () => node.fake.reached("claude", "one") && node.fake.reached("claude", "two"));
+    const said = await node.ask("Nhờ Codex làm thêm phần ba trong Atlas", { action: "start", agent: "Codex", project: "Atlas", instructions: "three" });
+    expect(said).toContain("has not started");
+    const third = /as (task_agent_[0-9a-f]{64})/u.exec(said)?.[1] ?? "";
+    expect(await node.ask("Mấy agent sao rồi?", { action: "list" })).toContain(`- ${third} · Codex · waiting its turn, not started · three`);
+    for (const name of ["one", "two"]) node.fake.release("claude", name);
+    for (const taskId of [...ids, third]) expect(await node.settled(taskId)).toMatchObject({ state: "succeeded" });
+    expect(await node.ask("Mấy agent sao rồi?", { action: "list" })).toContain(`- ${third} · Codex · succeeded · three`);
+  });
+
   it("says a stop was asked for until the process has gone, and only then that it stopped", async () => {
     const taskId = await claude("[[stubborn]] [[write a.txt|kept]] [[wait on]]");
     await until("the agent works", () => node.fake.reached("claude", "on"));
@@ -357,6 +369,41 @@ describe.skipIf(process.platform === "win32")("one agent reviewing another's cha
       version: 1, binding, headSha: card?.patchReview?.headSha, digest: card?.patchReview?.digest,
     });
     expect(selectedPatchResponseSchema.parse(opened.body).status).toBe("changed");
+  });
+
+  it("hands the review itself to the agent that is to act on it, which has seen none of it", async () => {
+    const taskId = await claude("answer 42 [[write account.ts|export function getUserId() { return 42; }]]");
+    await node.settled(taskId);
+    const review = await node.started("Nhờ Codex xem lại những gì Claude vừa làm", { action: "review", agent: "Codex" });
+    await node.settled(review);
+    expect(await node.ask("Codex nói gì vậy?", { action: "list" })).toContain("account.ts:1 returns a constant, so every caller gets the same id.");
+
+    const again = await node.started("Bảo Claude sửa theo góp ý đó", { action: "continue", agent: "Claude", instructions: "sửa theo góp ý", with_review: true });
+    await node.settled(again);
+    const heard = String(node.fake.notes("claude", "heard").at(-1)?.words);
+    expect(heard).toContain("sửa theo góp ý");
+    expect(heard).toContain("account.ts:1 returns a constant, so every caller gets the same id.");
+    expect(heard).toContain("Codex");
+    expect(heard).not.toContain("earlier version");
+
+    // The model left it out: the agent went back to work, and the model is told what it did not get.
+    const silent = await node.ask("Bảo Claude sửa theo góp ý đó", { action: "continue", agent: "Claude", instructions: "sửa theo góp ý [[write account.ts|x]][[wait more]]" });
+    expect(silent).toContain("with_review");
+    await until("it works", () => node.fake.reached("claude", "more"));
+    expect(await node.ask("Nói Claude làm theo góp ý của Codex nhé", { action: "steer", agent: "Claude", instructions: "làm theo góp ý của Codex", with_review: true })).toContain("has it");
+    node.fake.release("claude", "more");
+    const steered = String(node.fake.notes("claude", "heard").at(-1)?.words);
+    expect(steered).toContain("account.ts:1 returns a constant");
+    // Those changes have been worked on since.
+    expect(steered).toContain("earlier version");
+  });
+
+  it("says that there is no review to act on, and starts nothing", async () => {
+    const taskId = await claude("answer 42 [[write account.ts|x]]");
+    await node.settled(taskId);
+    const said = await node.ask("Claude sửa theo góp ý đó đi", { action: "continue", agent: "Claude", instructions: "sửa", with_review: true });
+    expect(said).toContain("Nothing was started or changed");
+    expect(node.fake.notes("claude", "launches")).toHaveLength(1);
   });
 
   it("drops a review from a reviewer that changed its copy, where nothing but its own limits kept it from that", async () => {
