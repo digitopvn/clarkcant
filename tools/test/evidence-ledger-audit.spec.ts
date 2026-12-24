@@ -91,6 +91,12 @@ describe("the release suite's judge", () => {
     expect(judged().effects).toMatchObject({ recorded: 4, unmatched: 1 });
   });
 
+  it("fails on work a widget started with the very words a person used", () => {
+    message("msg_widget", 5, "user", FIX, { origin: "widget" });
+    task("task_extra", byAgent("rt_claude_code", "msg_widget"));
+    only("nobody-asked", /task_extra.*no person asked for it/u);
+  });
+
   it("fails on work done for a person's words that asked for something else", () => {
     // The old question is a person's, and it did not ask for this.
     task("task_extra", byAgent("rt_claude_code", "msg_old1"));

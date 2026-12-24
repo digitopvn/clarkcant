@@ -18,7 +18,7 @@ test.skip(built === undefined, "the page of the release before is not built here
 
 const composer = (page: Page) => page.locator("[data-composer]");
 
-test("the page of the release before carries on a conversation on this node, and says so where it cannot sign in", async ({ browser }, info) => {
+test("the page of the release before carries on a conversation on this node, and with a sign-in link says it is not connected, not which side is older", async ({ browser }, info) => {
   const node = await startOwnNode("updated", { CC_WEB_DIST: built!.dist });
   const contexts: BrowserContext[] = [];
   const open = async (): Promise<{ page: Page; errors: string[] }> => {
@@ -70,17 +70,20 @@ test("the page of the release before carries on a conversation on this node, and
       expect(old.errors).toEqual([]);
     });
 
-    await test.step("a sign-in link, which it does not know, leaves it saying that it is not connected", async () => {
+    // That page was built before versions were compared, and nothing here can put the words in it now. A page of this
+    // release does say which side is older: signed-in-browsers.spec.ts.
+    await test.step("a sign-in link, which it does not know, leaves it saying that it is not connected, and no more", async () => {
       const { links } = (await node.cli("web", "code")) as { links: string[] };
       const visitor = await open();
       await visitor.page.goto(links[0]!);
       await expect(visitor.page.locator("[data-needs-token]")).toBeVisible();
+      await expect(visitor.page.getByText(/older|cũ hơn/iu)).toHaveCount(0);
       expect(visitor.errors).toEqual([]);
     });
 
     report(info, {
       startingState: `The page of ${built!.commit.slice(0, 12)} against this node, new to it.`,
-      visibleOutcome: "It connects with the token address, shows a table made by the newer node, and says it is not connected when opened with a sign-in link.",
+      visibleOutcome: "It connects with the token address, shows a table made by the newer node, and says it is not connected when opened with a sign-in link. It does not say that the page is the older side.",
       persistedState: `${String(before.messages.length)} earlier messages and the pin unchanged.`,
       workLost: 0,
     });

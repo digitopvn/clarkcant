@@ -1,3 +1,6 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -104,6 +107,18 @@ describe("every variable the stylesheet reads exists", () => {
     const unguarded = [...APP_CSS.matchAll(/var\((--cc-[a-z0-9-]+)\)/g)].map((match) => match[1] ?? "");
     const missing = [...new Set(unguarded)].filter((name) => !defined.has(name) && !RUNTIME.has(name));
     expect(missing).toEqual([]);
+  });
+
+  it("reads none in a component's own style either", () => {
+    const defined = new Set(
+      [...`${themeStylesheet()}\n${APP_CSS}`.matchAll(/(--cc-[a-z0-9-]+)\s*:/g)].map((match) => match[1]),
+    );
+    const source = join(import.meta.dirname, "../src");
+    const missing = readdirSync(source, { recursive: true, encoding: "utf8" })
+      .filter((name) => name.endsWith(".tsx"))
+      .flatMap((name) => [...readFileSync(join(source, name), "utf8").matchAll(/var\((--cc-[a-z0-9-]+)\)/g)].map((match) => match[1] ?? ""))
+      .filter((name) => !defined.has(name) && !RUNTIME.has(name));
+    expect([...new Set(missing)]).toEqual([]);
   });
 });
 

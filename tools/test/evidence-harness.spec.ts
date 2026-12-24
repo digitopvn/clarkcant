@@ -12,7 +12,7 @@ import { runScenarios, type RunDeps } from "../evidence/run-scenarios.ts";
 import { outcomeOf, readPlaywrightReport, readVitestReport, titlePattern, withEnding, type ReportedTest, type SpecOutcome } from "../evidence/run-specs.ts";
 import { type Proof, type Scenario } from "../evidence/scenarios.ts";
 import { REPO_ROOT, buildIdentity, readRecords, writeRecord } from "../evidence/store.ts";
-import { renderSummary } from "../evidence/summary.ts";
+import { renderSummary, rowsOf } from "../evidence/summary.ts";
 import { removeTestDirectory } from "../test-cleanup.ts";
 
 const COMMIT = "a".repeat(40);
@@ -45,8 +45,8 @@ afterEach(async () => {
 });
 
 describe("running a scenario", () => {
-  it("writes that a scenario with no test was not run, and leaves with a failure", () => {
-    const { status, stdout } = spawnSync(process.execPath, ["tools/evidence/cli.ts", "run", "UX-14", "--level", "chromium", "--out", folder], {
+  it("writes that a scenario with no test at a level was not run, and leaves with a failure", () => {
+    const { status, stdout } = spawnSync(process.execPath, ["tools/evidence/cli.ts", "run", "UX-14", "--level", "provider", "--out", folder], {
       cwd: REPO_ROOT, encoding: "utf8",
     });
     expect(status).toBe(1);
@@ -54,7 +54,7 @@ describe("running a scenario", () => {
     const { records } = readRecords(folder);
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({
-      about: "UX-14", level: "chromium", result: "not-run", checks: [],
+      about: "UX-14", level: "provider", result: "not-run", checks: [],
       build: { commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).trim() },
     });
     expect(records[0]!.why).toMatch(/No test is mapped/u);
@@ -214,6 +214,7 @@ describe("a gate a person goes through", () => {
   it("does not hold when the bill, the count of runs or somebody's lost work says otherwise", () => {
     expect(recordOf(form("paid-images", { ...allWell("paid-images"), charges: "2", requests: "1" })).result).toBe("broke");
     expect(recordOf(form("two-hosts", { ...allWell("two-hosts"), "times-run": "2" })).result).toBe("broke");
+    expect(recordOf(form("live-agents", { ...allWell("live-agents"), runs: "4", requests: "3" })).result).toBe("broke");
     expect(recordOf(form("people", { ...allWell("people"), "work-lost": "1" })).result).toBe("broke");
   });
 
@@ -238,6 +239,32 @@ describe("the page that shows where everything stands", () => {
     expect(page).toContain("not run");
     expect(page).toContain("&lt;b&gt;.json");
     expect(page).not.toMatch(/\bPASS\b|✓|all scenarios passed/iu);
+  });
+});
+
+describe("what another build showed", () => {
+  const record = async (of: Scenario, more: Partial<RunDeps> = {}): Promise<EvidenceRecord> => (await runScenarios([of], "chromium", deps(held("first"), more)))[0]!;
+  const example = scenario([proof(["first"])]);
+  const cell = (records: readonly EvidenceRecord[]) => rowsOf([example], records, COMMIT)[0]!.cells.find(({ level }) => level === "chromium")!;
+
+  it("does not count as shown for this one, and neither does a build with changes nobody committed", async () => {
+    expect(cell([await record(example)])).toMatchObject({ state: "held" });
+    const earlier = await record(example, { build: () => ({ ...BUILD, commit: "b".repeat(40) }) });
+    expect(cell([earlier])).toMatchObject({ state: "unfinished", words: expect.stringContaining("earlier build bbbbbbbb") });
+    expect(cell([await record(example, { build: () => ({ ...BUILD, dirty: true }) })])).toMatchObject({ state: "unfinished", words: expect.stringContaining("uncommitted changes") });
+    // What broke in an earlier build is still shown as broken.
+    const broke = (await runScenarios([example], "chromium", deps({ checks: [{ where: FILE, title: "first", outcome: "broke" }], observations: [] }, { build: () => ({ ...BUILD, commit: "b".repeat(40) }) })))[0]!;
+    expect(cell([broke])).toMatchObject({ state: "broke" });
+  });
+
+  it("does not colour a gate as held either", () => {
+    const answers = Object.fromEntries(GATES.find(({ id }) => id === "windows")!.checks.map(({ id }) => [id, "yes"]));
+    const page = (commit: string): string => renderSummary({
+      stored: { records: [recordOfForm({ ...blankForm("windows", COMMIT, "2026-01-02T03:00:00.000Z"), device: "a PC", answers }, BUILD, DEVICE, "2026-01-02T04:00:00.000Z")], unreadable: [] },
+      speech: [], build: { ...BUILD, commit }, madeAt: new Date(0),
+    });
+    expect(page(COMMIT)).toContain('<td class="held">ran, every check held, 2026-01-02</td>');
+    expect(page("c".repeat(40))).not.toContain('<td class="held">');
   });
 });
 

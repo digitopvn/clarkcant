@@ -28,7 +28,7 @@ export const SCREENS_CSS = `
 .cc-phone-section h3 { margin: 0 0 var(--cc-space-xs); font-size: var(--cc-text-label); font-weight: 600; color: var(--cc-text-muted); }
 .cc-phone-section h3 span { font-weight: 400; font-variant-numeric: tabular-nums; }
 .cc-phone-section ul { display: grid; gap: var(--cc-space-xs); margin: 0; padding: 0; list-style: none; }
-.cc-phone-row { min-width: 0; border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-card); background: var(--cc-surface); overflow: clip; }
+.cc-phone-row { min-width: 0; border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-card); background: var(--cc-card); overflow: clip; }
 .cc-phone-row-head {
   display: flex; align-items: center; gap: var(--cc-space-sm); width: 100%; min-height: 56px; padding: var(--cc-space-xs) var(--cc-space-sm);
   border: 0; background: none; color: var(--cc-text); font: inherit; text-align: start; cursor: pointer;

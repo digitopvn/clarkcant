@@ -1,9 +1,9 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { RELEASE_BOXES, SCENARIOS, type Scenario } from "../evidence/scenarios.ts";
+import { RELEASE_BOXES, RELEASE_JOURNEYS, SCENARIOS, releaseProofs, type Scenario } from "../evidence/scenarios.ts";
 import { REPO_ROOT } from "../evidence/store.ts";
 import { problemsWithScenarios } from "../invariants/workspace-scenarios-are-traceable.mjs";
 
@@ -20,6 +20,17 @@ const problems = (changed: { ledger?: string; scenarios?: readonly Scenario[]; b
 
 const row = (id: string): string => ledger.split("\n").find((line) => line.startsWith(`| ${id} |`)) ?? "";
 const withRow = (id: string, change: (line: string) => string): string => ledger.replace(row(id), () => change(row(id)));
+
+describe("the release suite", () => {
+  it("runs every journey there is, and through the harness, which fails on one that was skipped", () => {
+    const written = readdirSync(join(REPO_ROOT, RELEASE_JOURNEYS)).filter((name) => name.endsWith(".spec.ts")).flatMap((name) =>
+      [...(readSpec(`${RELEASE_JOURNEYS}${name}`) ?? "").matchAll(/^test\("([^"]+)"/gmu)].map((match) => `${RELEASE_JOURNEYS}${name}: ${match[1] ?? ""}`));
+    expect(written.length).toBeGreaterThanOrEqual(4);
+    expect([...new Set(releaseProofs().flatMap(({ file, titles }) => titles.map((title) => `${file}: ${title}`)))].toSorted()).toEqual(written.toSorted());
+    const { scripts } = JSON.parse(readSpec("package.json") ?? "") as { scripts: Record<string, string> };
+    expect(scripts["test:release-783"]).toMatch(/&& node tools\/evidence\/cli\.ts release$/u);
+  });
+});
 
 describe("the workspace scenarios in the traceability document", () => {
   it("has nothing wrong with it as it is, and passes none of the scenarios", () => {
@@ -50,9 +61,31 @@ describe("the workspace scenarios in the traceability document", () => {
     expect(problems({ ledger: withRow("UX-10", (line) => line.replace("| PARTIAL |", "| PASS |")) }))
       .toEqual(["UX-10 says PASS while paid-images still waits for the owner"]);
     // Taking the gate out of the list without a test behind the row does not help either.
-    const closed = SCENARIOS.map((scenario) => (scenario.id === "UX-14" ? { ...scenario, openGates: [] } : scenario));
-    expect(problems({ scenarios: closed, ledger: withRow("UX-14", (line) => line.replace("| NOT-IMPLEMENTED |", "| PASS |")) }))
+    const closed = SCENARIOS.map((scenario) => (scenario.id === "UX-14" ? { ...scenario, proofs: [], openGates: [] } : scenario));
+    expect(problems({ scenarios: closed, ledger: withRow("UX-14", () => "| UX-14 | PASS | Phone during a desktop run (#794) | Looked at. |") }))
       .toEqual(["UX-14 says PASS and quotes no test", "UX-14 says PASS and tools/evidence/scenarios.ts maps no test to it"]);
+  });
+
+  describe("a title in a spec", () => {
+    const FILE = "apps/web/e2e/example.spec.ts";
+    const wrong = (source: string, title: string): string[] => problemsWithScenarios({
+      ledger: "", scenarios: [], readSpec: () => source,
+      boxes: [{ ...(RELEASE_BOXES[0] as Scenario), proofs: [{ level: "chromium", file: FILE, titles: [title] }] }],
+    });
+
+    it("does not count when its test is switched off", () => {
+      for (const off of ["test.skip", "it.skip", "test.fixme", "it.todo"]) {
+        expect(wrong(`${off}("two things are kept", async () => {});`, "two things are kept"), off)
+          .toEqual([`tools/evidence/scenarios.ts maps BOX-1 to a test that ${FILE} has switched off: "two things are kept"`]);
+      }
+      expect(wrong('test("two things are kept", async () => {});', "two things are kept")).toEqual([]);
+    });
+
+    it("may be one the spec fills in, and then has to be the whole of it", () => {
+      const source = "for (const how of HOW) it(`asks which one is meant when ${how}, and stops only that one`, async () => {});\nit(`${a} ${b}`, run);\nit.each([\n  1,\n])(\"asks again when a press %s\", run);";
+      for (const filled of ["asks which one is meant when spoken, and stops only that one", "asks again when a press has no time"]) expect(wrong(source, filled), filled).toEqual([]);
+      for (const other of ["asks which one is meant when spoken", "stops everything when spoken"]) expect(wrong(source, other), other).toHaveLength(1);
+    });
   });
 
   it("is refused when a test the harness runs by name was renamed", () => {

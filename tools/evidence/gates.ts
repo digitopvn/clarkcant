@@ -139,7 +139,8 @@ export const GATES: readonly Gate[] = [
       seen("resume", "Continue the stopped run.", "It goes on in the same copy."),
       seen("review", "Ask Codex to review what Claude Code did.", "The review names the exact change, and is marked old once that change is edited."),
       seen("speech-stop", "While Clark is speaking and both agents work, interrupt the speech.", "The speech stops; both agents keep working."),
-      count("runs", "Count the runs in the conversation.", "The number of runs. It has to equal the number of requests you made."),
+      count("runs", "Count the runs in the conversation.", "The number of runs."),
+      count("requests", "Count the runs you asked for.", "The number of requests. It has to equal the number of runs."),
     ],
   },
   {
