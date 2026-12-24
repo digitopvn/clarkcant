@@ -8,6 +8,7 @@ import { workerEnvironment } from "../worker-process.ts";
 import { type AgentHold, type HoldAnswer, type HoldRefusal, neverRan } from "./hold.ts";
 import { jsonLines } from "./json-lines.ts";
 import { endTraced, stopAgentProcess, traceAgent } from "./stop.ts";
+import type { AgentProgram } from "./npm-shim.ts";
 import type { AgentChannel, AgentLaunch, AgentObserver, AgentOutcome, AgentProbeTools, AgentSession, CodingAgentAdapter } from "./protocol.ts";
 
 /**
@@ -67,8 +68,9 @@ export function agentEnvironment(adapter: CodingAgentAdapter, source: NodeJS.Pro
 }
 
 /** Start it, inside the hold when there is one. Throws when that could not be prepared: it never starts without it. */
-function start(executable: string, args: readonly string[], cwd: string, env: Record<string, string>, hold?: AgentHold): ChildProcess {
-  const how = hold === undefined ? { file: executable, args: [...args], options: { cwd, env } } : hold.start(executable, args, env);
+function start(program: AgentProgram, args: readonly string[], cwd: string, env: Record<string, string>, hold?: AgentHold): ChildProcess {
+  const words = [...(program.args ?? []), ...args];
+  const how = hold === undefined ? { file: program.path, args: words, options: { cwd, env } } : hold.start(program.path, words, env);
   if (how === undefined) throw new Error("the process could not be held to its folder");
   const child = spawn(how.file, how.args, {
     ...how.options,
@@ -98,7 +100,7 @@ function channelTo(child: ChildProcess, finished: () => void): AgentChannel {
 
 export async function runAgentProcess(input: {
   adapter: CodingAgentAdapter;
-  executable: string;
+  executable: AgentProgram;
   launch: AgentLaunch;
   observer: AgentObserver;
   /**
@@ -191,7 +193,7 @@ export async function runAgentProcess(input: {
 }
 
 /** The agent's own status commands, bounded in time and output, for a probe. With a hold they run held, as a session would. */
-export function probeTools(adapter: CodingAgentAdapter, executable: string, cwd: string, source?: NodeJS.ProcessEnv, hold?: AgentHold): AgentProbeTools {
+export function probeTools(adapter: CodingAgentAdapter, executable: AgentProgram, cwd: string, source?: NodeJS.ProcessEnv, hold?: AgentHold): AgentProbeTools {
   const env = agentEnvironment(adapter, source);
   const bounded = <T>(child: ChildProcess, work: (resolve: (value: T) => void, reject: (cause: Error) => void) => void): Promise<T> =>
     new Promise<T>((resolve, reject) => {

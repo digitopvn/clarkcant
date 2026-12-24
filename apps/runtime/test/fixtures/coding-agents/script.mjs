@@ -5,13 +5,18 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 const left = [];
 /** The node was started with nothing but the stand-ins on its path, and a command needs the machine's own tools. */
-const shell = { ...process.env, PATH: `${process.env.PATH}:/usr/bin:/bin` };
+const windows = process.platform === "win32" ? JSON.parse(readFileSync(new URL("./shell.json", import.meta.url), "utf8")) : undefined;
+const sh = windows?.sh ?? "/bin/sh";
+const shell = windows === undefined
+  ? { ...process.env, PATH: `${process.env.PATH}:/usr/bin:/bin` }
+  : { ...process.env, PATH: `${windows.path};${process.env.PATH ?? process.env.Path}`, TMPDIR: process.env.TEMP };
 
 /** End what `leave` started, each with everything in its session. */
 export function endLeft() {
   for (const { pid } of left.splice(0)) {
     try {
-      process.kill(-pid, "SIGKILL");
+      if (windows === undefined) process.kill(-pid, "SIGKILL");
+      else spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true });
     } catch {
       // It had ended.
     }
@@ -43,10 +48,10 @@ export async function follow(words, home, { readOnly = false, ask } = {}) {
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, `${content}\n`);
     } else if (name === "run") {
-      const { status, stdout, stderr } = spawnSync("/bin/sh", ["-c", rest], { encoding: "utf8", env: shell });
+      const { status, stdout, stderr } = spawnSync(sh, ["-c", rest], { encoding: "utf8", env: shell });
       note(home, "ran", { command: rest, status, said: `${stdout}${stderr}`.trim() });
     } else if (name === "leave") {
-      left.push(spawn("/bin/sh", ["-c", rest], { detached: true, stdio: "ignore", env: shell }));
+      left.push(spawn(sh, ["-c", rest], { detached: true, stdio: "ignore", env: shell }));
     } else if (name === "wait") {
       writeFileSync(state(home, `at-${rest}`), "");
       while (!existsSync(state(home, `go-${rest}`))) await sleep(20);

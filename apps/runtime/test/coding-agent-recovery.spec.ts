@@ -46,7 +46,7 @@ async function interrupted(instructions: string) {
   return { taskId, pid };
 }
 
-describe.skipIf(process.platform === "win32")("a restart while a task only waits for a place", () => {
+describe("a restart while a task only waits for a place", () => {
   it("says the task was not run instead of calling its outcome unknown, and leaves the one that worked unknown", async () => {
     await node.close();
     node = agentNode({ dispatcher: { maxConcurrent: 1 } });

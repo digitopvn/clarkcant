@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import {
   CODING_AGENT_POSTURE_PREFERENCE, DEFAULT_EXECUTION_POLICY_CONFIG, conversationIdSchema, inboxResponseSchema,
@@ -156,8 +156,12 @@ export function agentNode(options: {
     },
     task: (taskId: string) => getTask(services.runtime.db, taskId),
     run: (taskId: string) => codingAgentRunForTask(services.runtime.db, taskId),
-    worktree: (taskId: string) => git(project, "worktree", "list", "--porcelain").split("\n\n")
-      .map((entry) => entry.split("\n")).find((entry) => entry.some((line) => line.startsWith("branch ") && line.includes(taskId)))?.[0]?.slice("worktree ".length),
+    worktree: (taskId: string): string | undefined => {
+      const found = git(project, "worktree", "list", "--porcelain").split("\n\n")
+        .map((entry) => entry.split("\n")).find((entry) => entry.some((line) => line.startsWith("branch ") && line.includes(taskId)))?.[0]?.slice("worktree ".length);
+      // Git writes "/" on every system.
+      return found === undefined ? undefined : resolve(found);
+    },
     settled: (taskId: string) => until(`${taskId.slice(0, 20)} settles`, () => {
       const task = getTask(services.runtime.db, taskId);
       return task !== undefined && ["succeeded", "failed", "cancelled", "uncertain"].includes(task.state) &&

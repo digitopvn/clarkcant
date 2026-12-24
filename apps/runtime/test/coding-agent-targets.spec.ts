@@ -144,7 +144,7 @@ describe.skipIf(process.geteuid?.() !== 0)("a project that belongs to another us
   });
 });
 
-describe.skipIf(process.platform === "win32")("the branch a person named", () => {
+describe("the branch a person named", () => {
   for (const surface of ["composer", "voice"] as const) it(`is where the agent starts when it was ${surface === "voice" ? "spoken" : "typed"}, whatever is checked out`, async () => {
     const answered = await node.call(node.say("Nhờ Claude sửa signOut trong Atlas trên main, à không, nhánh dev", { surface, origin: "person" }),
       onStart("[[write a.txt|one]]", { branch: "dev" }));
@@ -191,7 +191,7 @@ describe.skipIf(process.platform === "win32")("the branch a person named", () =>
   });
 });
 
-describe.skipIf(process.platform === "win32")("the project a person named", () => {
+describe("the project a person named", () => {
   it("is not one they took back or ruled out, whatever the call says, until they name it again", async () => {
     node.say("Mở Atlas đi");
     for (const said of ["Nhờ Claude sửa ở Atlas, à không, Borealis", "Have Claude fix it in Atlas, no wait, Borealis", "Nhờ Claude sửa, không phải Atlas mà là Borealis"]) {
@@ -203,7 +203,7 @@ describe.skipIf(process.platform === "win32")("the project a person named", () =
   });
 });
 
-describe.skipIf(process.platform === "win32")("a code name with more than one spelling", () => {
+describe("a code name with more than one spelling", () => {
   const SAID = "Giao Claude sửa get user ID trong Atlas trên main, à không, nhánh dev";
   const params = onStart("Sửa get user ID [[write done.txt|yes]]", { branch: "dev", symbol: "get user ID" });
 
@@ -372,7 +372,7 @@ describe.skipIf(process.platform === "win32")("a code name with more than one sp
   });
 });
 
-describe.skipIf(process.platform === "win32")("what a person attached for an agent", () => {
+describe("what a person attached for an agent", () => {
   const look = "[[run ls -A .clark-inputs-*; cat .clark-inputs-*/*.txt .clark-inputs-*/*.md]] [[write a.txt|one]]";
 
   for (const how of ["typed", "spoken"] as const) it(`is there to read while it works, is no change of its own, and does not stay, when ${how}`, async () => {

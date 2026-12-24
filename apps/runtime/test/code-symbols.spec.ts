@@ -174,7 +174,7 @@ const onlyTask = async (): Promise<string> => {
   return tasks()[0] ?? "";
 };
 
-describe.skipIf(process.platform === "win32")("“sửa hàm này” after a function was pointed at in an editor", () => {
+describe("“sửa hàm này” after a function was pointed at in an editor", () => {
   for (const [how, said] of [["typed", "Giao Claude sửa hàm này"], ["spoken", "Giao Claude sửa hàm này"], ["typed", "Have Claude fix this function"]] as const) {
     it(`hands the agent exactly those lines when “${said}” is ${how}`, async () => {
       await pointed(second);

@@ -107,7 +107,7 @@ const onlyTask = async (): Promise<string> => {
   return tasks()[0] ?? "";
 };
 
-describe.skipIf(process.platform === "win32")("what the person pointed at on the canvas, for an agent they name", () => {
+describe("what the person pointed at on the canvas, for an agent they name", () => {
   for (const how of ["typed", "spoken"] as const) {
     for (const [what, id, name] of [["a picture", "photo", "1-Ảnh quán.png"], ["a file", "menu", "1-Thực đơn.txt"]] as const) {
       it(`${what} goes along as the one input of one run when it was ${how}`, async () => {
