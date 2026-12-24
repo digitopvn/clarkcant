@@ -1,0 +1,125 @@
+import { expect, test, type Page } from "@playwright/test";
+
+import { surveyMiniApp } from "../../../apps/runtime/src/test-support/survey-mini-app.ts";
+import { closePageAfterEach } from "./close-page.ts";
+import { type OwnNode, startOwnNode } from "./own-node.ts";
+
+/**
+ * The library of what the person and Clark made, opened the way a person asks for it, against a real node of this
+ * journey's own. A file is added and a tool is saved first; the library must then show those and nothing else.
+ */
+
+test.setTimeout(180_000);
+
+let node: OwnNode;
+test.beforeEach(async () => {
+  node = await startOwnNode("artifact-library");
+});
+test.afterEach(async () => {
+  await node.stop();
+});
+closePageAfterEach();
+
+const library = (page: Page) => page.locator("[data-artifact-library]");
+const composer = (page: Page) => page.locator("[data-composer='true']");
+
+async function open(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    localStorage.setItem("cc_onboarded", "1");
+    localStorage.setItem("cc.locale", "vi");
+  });
+  await page.goto(`${node.origin}/?token=${node.localToken}&gateway=${encodeURIComponent(node.origin)}`);
+  await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 20_000 });
+}
+
+async function say(page: Page, text: string): Promise<void> {
+  await composer(page).fill(text);
+  await composer(page).press("Enter");
+}
+
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const answer = await fetch(`${node.origin}${path}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${node.localToken}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  expect(answer.status).toBeLessThan(300);
+  return (await answer.json()) as T;
+}
+
+/** A spreadsheet file a message carried, in a conversation of its own. */
+async function addCosts(): Promise<void> {
+  const { conversationId } = await post<{ conversationId: string }>("/conversations", { title: "Chi phí" });
+  const { attachmentRef } = await post<{ attachmentRef: { attachmentId: string } }>("/attachments", {
+    conversationId,
+    filename: "chi-phi.csv",
+    mime: "text/csv",
+    contentBase64: Buffer.from("Hạng mục,Số tiền\nMáy chủ,1200\nTên miền,30\n").toString("base64"),
+  });
+  await post(`/conversations/${conversationId}/messages`, { text: "giữ giúp tôi", attachmentIds: [attachmentRef.attachmentId] });
+}
+
+test("it opens by saying so, says when there is nothing, and offers to create only what can be made", async ({ page }) => {
+  await open(page);
+  await say(page, "mở tài liệu của tôi");
+
+  await expect(library(page)).toBeVisible({ timeout: 20_000 });
+  await expect(library(page).getByRole("searchbox")).toBeFocused();
+  await expect(library(page).getByText("Chưa có gì ở đây.", { exact: false })).toBeVisible();
+  // No spreadsheet or text editor widget is installed on this node, so neither is offered.
+  await expect(library(page).locator("[data-library-create]")).toHaveCount(1);
+  await expect(library(page).locator("[data-library-item]")).toHaveCount(0);
+
+  await page.keyboard.press("Escape");
+  await expect(library(page)).toBeHidden();
+
+  // The tile writes the sentence and leaves sending it to the person.
+  await say(page, "/library");
+  await expect(library(page)).toBeVisible({ timeout: 20_000 });
+  await library(page).locator('[data-library-create="mini-app"]').click();
+  await expect(library(page)).toBeHidden();
+  await expect(composer(page)).toHaveValue("Tạo và lưu một công cụ nhỏ để ");
+  await expect(composer(page)).toBeFocused();
+});
+
+test("it lists a file and a saved tool, filters and searches them, and opens each", async ({ page }) => {
+  await addCosts();
+  await open(page);
+  await say(page, `bố cục JSON ${JSON.stringify(surveyMiniApp)}`);
+  await page.locator("[data-save-as-tool]").last().click({ timeout: 40_000 });
+  await page.locator('[data-saved-tool-button="save"]').first().click();
+  await expect(page.locator("[data-saved-tool-note]")).toBeVisible();
+  await page.locator("[data-widget-library-close]").click();
+
+  await say(page, "/library");
+  await expect(library(page)).toBeVisible({ timeout: 20_000 });
+  const cards = library(page).locator("[data-library-item]");
+  await expect(cards).toHaveCount(2);
+  const file = library(page).locator('[data-library-kind="spreadsheet"]');
+  const tool = library(page).locator('[data-library-kind="mini-app"]');
+  // The card's picture is the file's own rows.
+  await expect(file.locator("td").filter({ hasText: "Máy chủ" })).toBeVisible();
+
+  await library(page).locator('[data-library-filter="spreadsheet"]').click();
+  await expect(cards).toHaveCount(1);
+  await library(page).locator('[data-library-filter="spreadsheet"]').press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(cards).toHaveCount(2);
+
+  await library(page).getByRole("searchbox").fill("khong co gi ten nay");
+  await expect(cards).toHaveCount(0);
+  await library(page).getByRole("searchbox").fill("chi-phi");
+  await expect(cards).toHaveCount(1);
+
+  await file.click();
+  await expect(library(page).locator("[data-library-view] td").filter({ hasText: "Tên miền" })).toBeVisible();
+  const [download] = await Promise.all([page.waitForEvent("download"), library(page).locator("[data-library-download]").click()]);
+  expect(download.suggestedFilename()).toBe("chi-phi.csv");
+  await page.keyboard.press("Escape");
+  await expect(file).toBeFocused();
+
+  await library(page).getByRole("searchbox").fill("");
+  await tool.click();
+  await expect(library(page)).toBeHidden();
+  await expect(page.locator("[data-saved-tool-heading]")).toBeVisible();
+});

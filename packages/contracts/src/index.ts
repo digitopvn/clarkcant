@@ -75,6 +75,7 @@ export * from "./image-edits.ts";
 export * from "./attachments.ts";
 export * from "./context-tray.ts";
 export * from "./artifacts.ts";
+export * from "./artifact-library.ts";
 export * from "./jobs.ts";
 export * from "./resource-profiles.ts";
 export * from "./service-egress.ts";

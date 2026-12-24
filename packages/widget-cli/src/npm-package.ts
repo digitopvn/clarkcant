@@ -28,6 +28,7 @@ export const FACET_KEYWORDS: Readonly<Record<PackageManifest["facets"][number]["
   driver: "clarkcant-driver",
   voice: "clarkcant-voice",
   instructions: "clarkcant-instructions",
+  "artifact-kinds": "clarkcant-artifact-kind",
 };
 
 export function keywordsFor(manifest: Pick<PackageManifest, "facets">): string[] {

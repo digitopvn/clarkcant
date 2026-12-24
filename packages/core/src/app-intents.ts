@@ -52,6 +52,7 @@ import {
 } from "@clarkcant/contracts";
 import { type Database, appendEvent } from "@clarkcant/storage";
 
+import { asksForLibrary } from "./artifact-intents.ts";
 import { canvasCommandIntent, matchCanvasIntent, type CanvasRecall } from "./canvas-intents.ts";
 import { matchTrayIntent, trayCommandIntent } from "./tray-intents.ts";
 import { matchLensIntent } from "./lens-intents.ts";
@@ -1048,6 +1049,7 @@ export function matchAppIntent(
   if (lens !== undefined) return { kind: "intent", intent: lens };
   const savedTool = matchSavedTool(text, options?.savedToolTargets ?? (() => []), options?.locale ?? "vi");
   if (savedTool !== undefined) return savedTool;
+  if (asksForLibrary(normaliseIntentText(text))) return { kind: "intent", intent: { kind: "artifacts.open" } };
   if (!isAppCommandShaped(text)) return undefined;
   const normalised = normaliseIntentText(text);
   const locale = options?.locale ?? "vi";

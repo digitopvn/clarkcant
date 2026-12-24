@@ -7,6 +7,8 @@
  */
 
 import type {
+  ArtifactLibraryQuery,
+  ArtifactLibraryResponse,
   DesktopShotRequest,
   AppearanceResponse,
   AutonomySettings,
@@ -2466,6 +2468,13 @@ export class GatewayClient {
    */
   artifact(artifactId: string): Promise<{ artifact: ArtifactView }> {
     return this.#call("GET", `/artifacts/${encodeURIComponent(artifactId)}`);
+  }
+
+  /** What the person and Clark made, for the library (`GET /library`). */
+  library(query: ArtifactLibraryQuery = {}, signal?: AbortSignal): Promise<ArtifactLibraryResponse> {
+    const params = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+    const search = params.size === 0 ? "" : `?${params.toString()}`;
+    return this.#call("GET", `/library${search}`, undefined, signal === undefined ? {} : { signal });
   }
 
   /**

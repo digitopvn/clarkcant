@@ -145,6 +145,7 @@ Each facet kind runs in exactly one lane, and the schema refuses any other pairi
 | `ui` | `isolated-ui` | A widget drawn in its own frame. `id` must equal the id inside `definition`. |
 | `tools` | `service` | A service the node runs in a container, speaking MCP over stdio, that declares every capability it provides. |
 | `skills`, `prompts`, `themes`, `setup` | `declarative` | Data a host reads and never runs. |
+| `artifact-kinds` | `declarative` | A kind of thing the library lists, as data ([library kinds](widgets-and-extensions.md#library-kinds)). |
 | `instructions` | `declarative` | Conditional project instructions, stated as data only in projects the person enabled them for. Needs `schemaVersion` 3. |
 | `driver`, `voice` | `service` or `trusted-native` | Part of the vocabulary, so a listing can show the lane. No host runs one from a package yet. |
 

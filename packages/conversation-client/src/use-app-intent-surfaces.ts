@@ -82,6 +82,9 @@ export interface AppIntentSurfacesState {
    */
   inboxTarget: string | undefined;
   clearInboxTarget: () => void;
+  /** Whether the library of what the person and Clark made is open over the conversation. */
+  artifactsOpen: boolean;
+  setArtifactsOpen: (open: boolean) => void;
   intentNotice: string | undefined;
   deletionQuestion: Extract<AppIntentDecision, {kind: "needs-confirmation"}> | undefined;
   answeringDeletion: boolean;
@@ -242,6 +245,7 @@ export function useAppIntentSurfaces({
   const [inboxOpen, setInboxOpen] = useState(false);
   const [inboxTarget, setInboxTarget] = useState<string | undefined>(undefined);
   const clearInboxTarget = useCallback(() => setInboxTarget(undefined), []);
+  const [artifactsOpen, setArtifactsOpen] = useState(false);
   const [intentNotice, setIntentNotice] = useState<string | undefined>(undefined);
   const [noticeUndo, setNoticeUndo] = useState<NoticeUndo | undefined>(undefined);
   const [pendingIntent, setPendingIntent] = useState<AppIntentDecision | undefined>(undefined);
@@ -308,7 +312,11 @@ export function useAppIntentSurfaces({
   }, [currentMode, requestMode, t]);
 
   // Settings can hand off to the library or inbox. Leave that surface usable until it too closes.
-  const panelOpen = uiCheckOpen || widgetLibrary.open || inboxOpen;
+  const panelOpen = uiCheckOpen || widgetLibrary.open || inboxOpen || artifactsOpen;
+  // Modals do not nest: whatever else opens over the conversation takes the artifact library's place.
+  useLayoutEffect(() => {
+    if (uiCheckOpen || widgetLibrary.open || inboxOpen) setArtifactsOpen(false);
+  }, [uiCheckOpen, widgetLibrary.open, inboxOpen]);
   useLayoutEffect(() => {
     if (!settingsWindow || settingsWindow === "opening" || settingsWindow === "closing") return;
     if (windowMode === "orb" || windowMode === "compact") {
@@ -415,8 +423,18 @@ export function useAppIntentSurfaces({
       },
       goHome: () => {
         cancelPendingSettings();
+        setArtifactsOpen(false);
         canvas?.close();
         restartSession();
+      },
+      openArtifacts: async () => {
+        // The Orb and the voice bar have no room for a library, so the window grows first.
+        if (currentMode.current === "orb" || currentMode.current === "compact") await changeMode("expand");
+        cancelPendingSettings();
+        setUiCheckOpen(false);
+        setWidgetLibrary(CLOSED_LIBRARY);
+        setInboxOpen(false);
+        setArtifactsOpen(true);
       },
       openFilePicker: () => attachmentInput.current?.click(),
       endVoice: () => setVoiceOpen(false),
@@ -429,6 +447,7 @@ export function useAppIntentSurfaces({
         setUiCheckOpen(false);
         setWidgetLibrary(CLOSED_LIBRARY);
         setInboxOpen(false);
+        setArtifactsOpen(false);
         canvas?.close();
       },
       // Awaited, so "switched" is reported only once the pool has switched; a refusal becomes the run's reason.
@@ -479,6 +498,7 @@ export function useAppIntentSurfaces({
               setUiCheckOpen(false);
               setWidgetLibrary(CLOSED_LIBRARY);
               setInboxOpen(false);
+              setArtifactsOpen(false);
               return canvas.run(intent);
             },
           }),
@@ -493,6 +513,7 @@ export function useAppIntentSurfaces({
                 setUiCheckOpen(false);
                 setWidgetLibrary(CLOSED_LIBRARY);
                 setInboxOpen(false);
+                setArtifactsOpen(false);
               }
               return lens.run(intent);
             },
@@ -731,6 +752,8 @@ export function useAppIntentSurfaces({
     setInboxOpen,
     inboxTarget,
     clearInboxTarget,
+    artifactsOpen,
+    setArtifactsOpen,
     intentNotice,
     deletionQuestion,
     answeringDeletion,

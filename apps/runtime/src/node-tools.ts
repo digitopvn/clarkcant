@@ -474,6 +474,7 @@ const CONTROL_APP_KINDS = [
   "canvas.undo-layout",
   "canvas.back",
   "tools.open",
+  "artifacts.open",
   "tools.save",
 ] as const;
 
@@ -596,7 +597,8 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
       "their own words, select things on it, show all of it, tidy it, group what is selected, undo the last layout, or go back to what they " +
       "had open before, " +
       "or open the tools the person saved (tools.open), or open the form that saves the newest mini-app in this " +
-      "conversation as a tool (tools.save: the person reviews it and saves; you cannot save, change or export one). " +
+      "conversation as a tool (tools.save: the person reviews it and saves; you cannot save, change or export one), " +
+      "or open the library of documents, spreadsheets, files and saved tools the person and you made (artifacts.open). " +
       "This is not a scripting surface — it accepts only these fixed kinds, never a URL, selector or " +
       "arbitrary command. Only call it when the user's own request implies the app itself should change, " +
       "not merely to narrate what you are about to say. The result is the screen's own report: done, " +

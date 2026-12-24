@@ -1035,6 +1035,12 @@ as `gia_an_phu` under "Đơn giá", because a client's name can sit there unseen
 listed. Changing one renames the column everywhere the tool reads it: tables, formulas, totals, orders, saved changes,
 charts and sample rows.
 
+### The library
+
+`GET /library?q=&kind=` answers `{ kinds, items, total, truncated, problems }`: what this node holds that the person and Clark made or brought. Items are saved tools, finished widget files, files a message carried, and held widgets of a kind some rule names. Each item has `kindId`, `title`, `updatedAt`, `sizeBytes` and `version` where known, and a `target` that says where it lives, never a path. `q` matches titles without minding case or tone marks; `total` and each kind's `count` cover every match of `q`, and `kind` narrows only `items`. A kind carries `create` only when one can be made on this node now. The list is read from the node's own records on each request and nothing leaves the machine; files are opened through the existing artifact and attachment routes. The route is reachable with the same token but is **not** in `/openapi.json` yet and may change. The shapes are `packages/contracts/src/artifact-library.ts`; packages add kinds with an [`artifact-kinds` facet](widgets-and-extensions.md#library-kinds).
+
+The app opens it for `/library`, for a whole sentence such as “open my documents”, and for the `artifacts.open` app intent, which the agent's `control_app` can ask for.
+
 ### What Clark remembers
 
 A note is something the owner told Clark to remember, wrote in Settings, or said while background learning was on. A

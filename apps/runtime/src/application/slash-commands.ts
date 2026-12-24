@@ -60,6 +60,7 @@ const NOTES: Record<SlashCommand, Record<Locale, string>> = {
   canvas: { vi: "Mở canvas, hoặc đi tới một mục: /canvas ảnh hồi nãy", en: "Open the canvas, or go to something on it: /canvas budget table" },
   tools: { vi: "Mở công cụ đã lưu, hoặc lưu widget mới nhất: /tools save", en: "Open your saved tools, or save the newest widget: /tools save" },
   tray: { vi: "Đổi những gì sẽ đi cùng tin nhắn: /tray remove 2, /tray clear", en: "Change what goes with your message: /tray remove 2, /tray clear" },
+  library: { vi: "Mở thư viện những gì bạn và Clark đã tạo", en: "Open the library of what you and Clark made" },
 };
 
 /** What the composer's picker says beside a command, in the person's language. */
@@ -206,6 +207,7 @@ export async function answerSlashCommand(
     case "canvas":
     case "tools":
     case "tray":
+    case "library":
       return appIntentAnswer(services, input, locale);
     case "model":
       return modelAnswer(services, argument, say, card);
