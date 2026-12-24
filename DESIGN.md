@@ -257,7 +257,13 @@ and a narrow window on a desktop stays a desktop.
   waiting in the inbox and says where it can be read. It never offers Approve beside a shortened text.
 - **One screen has the talk.** Opening the work on another screen starts no microphone and no speech. Going on there is a
   press on "Continue here"; the screen it moved from turns its microphone off, keeps everything else and says where the
-  talk went. A notice is shown on one screen, and never starts speech on one the person is not talking to.
+  talk went. Every press that would open a microphone here, the photo editor's and "Try again" too, asks the node first.
+  When the talk is on another screen the person sees which one and chooses. One that opened a moment ago and was not heard
+  of yet still counts, and no screen takes the talk by itself. A voice view with its microphone off keeps the talk and is
+  not shown as listening; one that failed or ended does not have it. When the question comes in the small Orb window, the
+  window opens to show it.
+- **A notice is shown once, on one screen,** also after that screen has gone, and never starts speech on one the person is
+  not talking to.
 - **A tablet shares its screen** between canvas and chat when it is wide enough, and puts a note beside the item it is
   about.
 - **Away from the node, a screen shows its last copy** and how old it is, with nothing to approve or start. A note changed
@@ -371,6 +377,9 @@ reduced-motion) lives in one pure function in `orb-profile.ts`; the renderer onl
 - Keyboard navigation does not trigger hover-only decoration.
 - Focus ring uses a dedicated token, not accent color as the only signal.
 - Esc closes the nearest surface and restores focus.
+- While the Orb covers the page, Tab and Shift+Tab stay in it and in the host's notices drawn above it. Esc and End close
+  it, and the keyboard goes back to where it was. "Type instead" goes to the message box. The small voice bar covers
+  nothing and holds nothing.
 - Cmd/Ctrl+K: focus composer / command intent.
 - Cmd/Ctrl+.: cycle model in favorites.
 - Cmd/Ctrl+Shift+V: toggle voice.
@@ -869,6 +878,9 @@ Interrupting speech stops playback. Cancelling a task names the run and reports 
 With chat closed, the Orb carries one small tray of what the next sentence is about. It is the tray above the composer drawn in a second place, never a second list: a thing taken out in one is out of both.
 
 - The tray is there only while it holds something. It says how many there are and which app they came from, never a path. A thing brought in from the desktop waits with a dashed edge and "Not sent yet". What will go along has a solid edge and its picture. What the person drops, pastes or picks goes along at once; nothing else is attached until the person says so. In a browser signed in to another computer a file stays in the page, and the tray's button names the computer it would go to.
+- The number drawn on a thing is the number to say. "Item 3" is the thing with the 3. "Picture 2" is the thing with the 2 when that is a picture, and the only thing that fits when just one does. When the words fit two things, such as the second of the pictures and the picture with the 2, nothing is changed: the tray names both and says how to say each.
+- Up to three refused files are told apart, each with its reason. More are one line with the count, and under it each reason with how many; the names open on request. A screen reader hears the count once.
+- The small Orb window without voice shows how many things the tray holds, and its open button is described by that count.
 - Remove one, clear all, pin and attach have the same result by voice, by keyboard (Delete on a row, Enter on its button) and by pointer. A pinned file goes with every message until it is unpinned. Taking a thing out never touches the original.
 - A sentence is about the tray as it was when the person began to speak. If the thing they meant is gone by then, nothing is changed and the tray says so; nothing moves up to be taken for it. "Keep" is about the tray only when the tray is named.
 - A thing that changed or ran out of time is refused when it is used, and the tray says to bring it in again.

@@ -216,12 +216,15 @@ The app's [canvas](#the-canvas) shows the workspace's default scene. These route
 | POST | `/workspace/references/check` | `{ v: 1, nodeId, handle, revision, operation }` → `{ reference, kept }` when it may be used for that now |
 | POST | `/workspace/references/{handle}/keep` | – → `{ reference, kept: true }`; it no longer expires |
 | DELETE | `/workspace/references/{handle}` | – → `{ handle, revoked: true }` |
-| PUT | `/workspace/screens/{clientId}` | `{ v: 1, shape, attended, conversationId, voice, notifies }` → `{ v: 1, others, tells, movedTo }`. An open page says now and then what it is doing and hears what the person's others are. |
+| PUT | `/workspace/screens/{clientId}` | `{ v: 1, shape, attended, conversationId, voice, notifies, notices? }` → `{ v: 1, others, tells, told, movedTo }`. An open page says now and then what it is doing and hears what the person's others are. |
 | POST | `/workspace/screens/{clientId}/take-over` | `{ v: 1, shape }` → the same answer. The person goes on talking here; the screen that had the microphone is told in `movedTo` and lets go of it. |
 | DELETE | `/workspace/screens/{clientId}` | The page was closed. |
 
 **Screens.** `shape` is `phone`, `tablet` or `desktop`. `tells` is true on at most one screen: the one that shows a notice
-arriving now. This is presence, held in memory and forgotten 75 seconds after a page stops reporting; after 15 seconds it
+arriving now. `notices` names the ones that just arrived there, and `told` answers with those another screen has shown
+already, also when that screen has gone since. An older node leaves `told` out, and takes no `notices`. `voice` is true
+while a voice conversation is there, also with its microphone off. A `PUT` never takes the talk: when one turns `voice` on
+while another screen has it, the answer names that screen in `movedTo`. Only `take-over` moves it. This is presence, held in memory and forgotten 75 seconds after a page stops reporting; after 15 seconds it
 no longer counts as the screen the person is at, so a page that was killed delays a notice and never loses it. It starts no turn,
 approves nothing and carries no camera, zoom or selection. Only the person's screens use it: [machine surfaces](#mcp) are
 refused with `403 PERSON_ONLY`. The bodies are in `packages/contracts/src/workspace-screens.ts`.
@@ -514,7 +517,8 @@ The origin stays with the work it started:
   playback from the duration of the audio it sent.
 - When `ready` carries `trayVersion: 1`, send [`{ type: "tray", version: 1, items }`](../packages/contracts/src/context-tray.ts)
   whenever the number of things in the context tray changes. The node uses the count only to tell “remove the second
-  picture” about the tray from ordinary words. On a session opened with `attachmentSelection`, add `attachmentIds`:
+  picture” about the tray from ordinary words. An intent carries `trayNumbered: true` when the place was said as the
+  number drawn on the thing, “picture 2”. On a session opened with `attachmentSelection`, add `attachmentIds`:
   they replace the files the next request takes. An ordinary microphone never gains a file this way. A typed message
   and `POST /app-intents` carry the same count as `trayItems`.
 - To check a code name in one selected project, include [`projectSelection`](../packages/contracts/src/composer-references.ts)
