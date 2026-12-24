@@ -27,7 +27,20 @@ export const IMAGE_EDIT_INSTRUCTION_MAX = 500;
 /** How many steps an edited version may be made of. Eight fills, each with adjustments before and after, fit. */
 export const IMAGE_EDIT_MAX_STEPS = 32;
 
-const MAX_EDGE = 8192;
+/** What a photo editor holds at once. A larger picture is made smaller first, to exactly `fitPhoto`. */
+export const MAX_PHOTO_EDGE = 8192;
+export const MAX_PHOTO_PIXELS = 16 * 1024 * 1024;
+const MAX_EDGE = MAX_PHOTO_EDGE;
+
+/**
+ * The size a picture is edited at: its own, or the largest that keeps its shape and fits.
+ *
+ * The editor draws to it and the node checks a copy against it, so both do the same arithmetic on the same two numbers.
+ */
+export function fitPhoto(width: number, height: number): { width: number; height: number } {
+  const scale = Math.min(1, MAX_PHOTO_EDGE / Math.max(width, height), Math.sqrt(MAX_PHOTO_PIXELS / (width * height)));
+  return { width: Math.max(1, Math.floor(width * scale)), height: Math.max(1, Math.floor(height * scale)) };
+}
 
 export const imageEditProviderIdSchema = z.string().regex(/^[a-z][a-z0-9-]{1,39}$/u, { error: "must be a short lowercase id" });
 export type ImageEditProviderId = z.infer<typeof imageEditProviderIdSchema>;
@@ -81,7 +94,11 @@ export const imageEditStepSchema = z.discriminatedUnion("kind", [
     revisionId: z.string().min(1).max(80),
     brightness: levelSchema,
     contrast: levelSchema,
+    /** Absent when the colors were left as they are. */
+    saturation: levelSchema.refine((value) => value !== 0).optional(),
     region: imageRegionSchema.optional(),
+    /** The part of the picture this version shows. The pixels outside it were kept, and are not sent. */
+    crop: imageRegionSchema.optional(),
   }),
   z.strictObject({
     kind: z.literal("local-fill"),
@@ -94,6 +111,8 @@ export const imageEditStepSchema = z.discriminatedUnion("kind", [
     kind: z.literal("provider-edit"),
     requestId: z.uuid(),
     region: imageRegionSchema,
+    /** The part that request sent, when it was not the whole picture. Its result is that size. */
+    part: imageRegionSchema.optional(),
     inputSha256: pixelDigestSchema,
     outputSha256: pixelDigestSchema,
   }),
@@ -121,13 +140,19 @@ const imageEditSourceSchema = z.strictObject({
   digest: digestSchema,
   /** The version that was on screen when the command was given. */
   revisionId: z.string().min(1).max(80),
-  /** That version's pixels. */
+  /** That version's pixels, all of them, also when only a part was sent. */
   pixelSha256: pixelDigestSchema,
+  /**
+   * Present when the service got a PNG copy the asking device made of the picture as it shows it, because the attached
+   * original is another kind of file, or a PNG only a browser can read. `from` is the original's own kind.
+   */
+  copy: z.strictObject({ from: z.enum(["image/png", "image/jpeg", "image/webp"]) }).optional(),
 });
 export type ImageEditSource = z.infer<typeof imageEditSourceSchema>;
 
-function insideOutput(region: ImageRegion, output: ImageEditOutput): boolean {
-  return region.x + region.width <= output.width && region.y + region.height <= output.height;
+/** Whether one area lies within another, both in the original's pixels. */
+export function insideRegion(area: ImageRegion, whole: ImageRegion): boolean {
+  return area.x >= whole.x && area.y >= whole.y && area.x + area.width <= whole.x + whole.width && area.y + area.height <= whole.y + whole.height;
 }
 
 /**
@@ -143,15 +168,23 @@ export const imageEditRequestSchema = z.strictObject({
   /** The edited version itself, as a PNG without metadata, and the digest of exactly those bytes. */
   input: z.strictObject({ mimeType: z.literal("image/png"), digest: digestSchema, contentBase64: z.string().min(1) }),
   region: imageRegionSchema,
+  /**
+   * The part of the version that is sent, in the original's pixels, when it is not all of it: the version was cut, or the
+   * whole is more than the service takes. `input` is that part, `output` its size, and the marked area lies within it.
+   */
+  part: imageRegionSchema.optional(),
   instruction: imageEditInstructionSchema,
   transformations: z.array(imageEditStepSchema).min(1).max(IMAGE_EDIT_MAX_STEPS),
   output: imageEditOutputSchema,
   /** The earlier request this one deliberately repeats, after it failed or its outcome was never learned. */
   retryOf: z.uuid().optional(),
 }).superRefine((request, context) => {
-  if (!insideOutput(request.region, request.output)) {
+  const { part = { x: 0, y: 0, width: request.output.width, height: request.output.height } } = request;
+  if (part.width !== request.output.width || part.height !== request.output.height) {
+    context.addIssue({ code: "custom", path: ["output"], message: "the result is the size of the part that is sent" });
+  } else if (!insideRegion(request.region, part)) {
     context.addIssue({ code: "custom", path: ["region"], message: "the marked area must lie inside the picture" });
-  } else if (request.region.width === request.output.width && request.region.height === request.output.height) {
+  } else if (request.region.width === part.width && request.region.height === part.height) {
     context.addIssue({ code: "custom", path: ["region"], message: "mark part of the picture, so the rest can be kept" });
   }
   if (request.retryOf === request.requestId) {
@@ -212,6 +245,8 @@ export const imageEditViewSchema = z.strictObject({
   /** The digest of the bytes that were sent. */
   inputDigest: digestSchema,
   region: imageRegionSchema,
+  /** The part that was sent, when it was not the whole version. */
+  part: imageRegionSchema.optional(),
   instruction: imageEditInstructionSchema,
   transformations: z.array(imageEditStepSchema).min(1).max(IMAGE_EDIT_MAX_STEPS),
   output: imageEditOutputSchema,
@@ -282,8 +317,21 @@ export const imageEditSetupSchema = z.strictObject({
   allowed: z.boolean(),
   /** Whether the execution policy refuses this kind of effect on this node. */
   refused: z.boolean(),
+  /**
+   * This node takes a PNG copy of a picture that is no plain PNG, and a part of a version. Said only to a page that asks
+   * (`?copies=1`), because one from before reads this strictly; a node from before does not say it, and is not sent either.
+   */
+  copies: z.literal(true).optional(),
 });
 export type ImageEditSetup = z.infer<typeof imageEditSetupSchema>;
+
+/** Whether a kept edit has something a page from before copies and parts cannot read. */
+export function usesCopiesOrParts({ source, part, transformations }: Pick<ImageEditView, "part" | "transformations"> & {
+  source: Pick<ImageEditSource, "copy">;
+}): boolean {
+  return source.copy !== undefined || part !== undefined || transformations.some((step) =>
+    step.kind === "adjust" ? step.saturation !== undefined || step.crop !== undefined : step.kind === "provider-edit" && step.part !== undefined);
+}
 
 export const imageEditKeyRequestSchema = z.strictObject({
   provider: imageEditProviderIdSchema,

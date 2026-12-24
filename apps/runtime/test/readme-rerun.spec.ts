@@ -116,6 +116,7 @@ const draftOf = (taskId: string) => {
   return { root, readme: readFileSync(join(root, "README.md"), "utf8") };
 };
 const headings = (readme: string) => readme.match(/^## (?:Demo|Screenshots)$/gm) ?? [];
+const originOf = (taskId: string) => (getTask(services.runtime.db, taskId)!.origin as { readmeImages: { count: number; readmes: unknown[] } }).readmeImages;
 const pictures = (readme: string) => [...readme.matchAll(/!\[([^\]]+)\]\(([^)]+)\)/g)].map(([, alt, path]) => ({ alt: alt!, path: path! }));
 const checkouts = () => git("worktree", "list", "--porcelain").match(/^worktree /gm)!.length;
 const readmeTasks = () => allRows<{ task_id: string }>(services.runtime.db, "SELECT task_id FROM tasks").length;
@@ -158,7 +159,7 @@ describe("asking for the same README images again", () => {
       mkdirSync(join(repo, path, ".."), { recursive: true });
       writeFileSync(join(repo, path), readFileSync(join(draft.root, path)));
     }
-    const merged = draft.readme.replace("## Screenshots", "## Demo").replace("![home]", "![The tide table at noon]");
+    const merged = draft.readme.replace("## Screenshots", "## Demo").replace("![Home]", "![The tide table at noon]");
     writeFileSync(join(repo, "README.md"), merged);
     commit("add the screenshots");
 
@@ -166,17 +167,19 @@ describe("asking for the same README images again", () => {
     expect(second.text).toContain("2 ảnh đã chọn có sẵn trong README");
     await settle();
     const task = getTask(services.runtime.db, second.taskId!)!;
-    expect(task).toMatchObject({ state: "succeeded", origin: { readmeImages: { count: 3, present: [home.ref.sha256, guide.ref.sha256] } } });
+    expect(task.state).toBe("succeeded");
+    expect(originOf(task.taskId)).toMatchObject({ count: 3, readmes: [{ file: "README.md", present: [home.ref.sha256, guide.ref.sha256] }] });
     const { root, readme } = draftOf(task.taskId);
     expect(headings(readme)).toEqual(["## Demo"]);
-    expect(readme.replace(/!\[detail\]\([^)]+\)\n\n/, "")).toBe(merged);
-    expect(pictures(readme).map(({ alt }) => alt)).toEqual(["detail", "The tide table at noon", "guide"]);
+    expect(readme.replace(/!\[Detail\]\([^)]+\)\n\n/, "")).toBe(merged);
+    // After the ones that are there, as the person has already put those in an order.
+    expect(pictures(readme).map(({ alt }) => alt)).toEqual(["The tide table at noon", "Guide", "Detail"]);
 
     const card = readmeTaskCard(services, task.taskId, conversationId)!;
     expect(card.summary).toContain("Đã thêm 1 ảnh");
     expect(card.summary).toContain("2 ảnh đã chọn có sẵn");
     const preview = await previewReadmeDraft(services, task.taskId, card.readmeReview!);
-    expect(preview).toMatchObject({ status: "current", images: [{ alt: "detail", attachmentId: detail.ref.attachmentId, sha256: detail.ref.sha256 }] });
+    expect(preview).toMatchObject({ status: "current", images: [{ alt: "Detail", attachmentId: detail.ref.attachmentId, sha256: detail.ref.sha256 }] });
     expect(await undoReadmeDraft(services, task.taskId, card.readmeReview!)).toMatchObject({ status: "undoing" });
     await settle();
     expect(readFileSync(join(root, "README.md"), "utf8")).toBe(merged);
@@ -206,9 +209,10 @@ describe("asking for the same README images again", () => {
 
     const answer = await ask([home.ref, guide.ref]);
     await settle();
-    expect(getTask(services.runtime.db, answer.taskId!)).toMatchObject({ state: "succeeded", origin: { readmeImages: { present: [home.ref.sha256] } } });
+    expect(getTask(services.runtime.db, answer.taskId!)?.state).toBe("succeeded");
+    expect(originOf(answer.taskId!).readmes).toMatchObject([{ present: [home.ref.sha256] }]);
     const { root, readme } = draftOf(answer.taskId!);
-    expect(pictures(readme).map(({ path }) => readFileSync(join(root, path)))).toEqual([guide.bytes, home.bytes]);
+    expect(pictures(readme).map(({ path }) => readFileSync(join(root, path)))).toEqual([home.bytes, guide.bytes]);
   });
 
   it("adds the missing image beside the others also when the person gave their section a name of its own", async () => {
@@ -228,9 +232,9 @@ describe("asking for the same README images again", () => {
     expect(getTask(services.runtime.db, second.taskId!)?.state).toBe("succeeded");
     const { readme } = draftOf(second.taskId!);
     expect(readme.match(/^## .*$/gm)).toEqual(merged.match(/^## .*$/gm));
-    expect(readme.replace(/!\[guide\]\([^)]+\)\n\n/, "")).toBe(merged);
+    expect(readme.replace(/!\[Guide\]\([^)]+\)\n\n/, "")).toBe(merged);
     const card = readmeTaskCard(services, second.taskId!, conversationId)!;
-    expect(await previewReadmeDraft(services, second.taskId!, card.readmeReview!)).toMatchObject({ status: "current", images: [{ alt: "guide" }] });
+    expect(await previewReadmeDraft(services, second.taskId!, card.readmeReview!)).toMatchObject({ status: "current", images: [{ alt: "Guide" }] });
     expect(await undoReadmeDraft(services, second.taskId!, card.readmeReview!)).toMatchObject({ status: "undoing" });
     await settle();
     expect(draftOf(second.taskId!).readme).toBe(merged);
@@ -257,7 +261,7 @@ describe("asking for the same README images again", () => {
     await settle();
     const { root, readme } = draftOf(answer.taskId!);
     expect(headings(readme)).toHaveLength(1);
-    expect(pictures(readme).map(({ path }) => readFileSync(join(root, path)))).toEqual([home.bytes, png(200)]);
+    expect(pictures(readme).map(({ path }) => readFileSync(join(root, path)))).toEqual([png(200), home.bytes]);
   });
 
   it("finds the finished draft instead of making a second one, until it is undone", async () => {

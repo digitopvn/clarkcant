@@ -2885,8 +2885,8 @@ export async function createModelTurn(options: {
           if (participant) {
             throw new Error(
               language() === "vi"
-                ? "Không mở được phiên riêng cho người gửi không phải chủ node này, nên tin nhắn chưa được gửi tới model."
-                : "Could not open a separate session for a sender who is not this node's owner, so the message was not sent to a model.",
+                ? "Không tách riêng được cho người gửi không phải chủ của Clark, nên tin nhắn chưa được gửi tới model."
+                : "Could not keep a sender who is not Clark's owner apart, so the message was not sent to a model.",
             );
           }
           turn.sessionAudience = "owner";
@@ -3580,7 +3580,7 @@ export async function createModelTurn(options: {
      * The other half of the emergency stop. Aborted *and* disposed, in that order, because an abort that leaves the
      * session registered would let a later turn reach a worker the person has already stopped.
      */
-    stopBackgroundSessions: (reason) => stopBackground(reason === "shutdown" ? "node đang tắt" : "người dùng đã dừng công việc đang chạy"),
+    stopBackgroundSessions: (reason) => stopBackground(reason === "shutdown" ? "Clark đang tắt" : "người dùng đã dừng công việc đang chạy"),
 
     dropOutdatedSessions: (): void => {
       for (const turn of [...turns.values()]) letGoIfOutdated(turn);
@@ -3683,7 +3683,7 @@ export async function createModelTurn(options: {
         await disposeSession(turn.sessionId).catch(() => undefined);
       }
       turns.clear();
-      await stopBackground("node đang tắt");
+      await stopBackground("Clark đang tắt");
       await Promise.all(drainingWorkers);
     },
   };

@@ -4,6 +4,7 @@ import {
   imageEditRequestSchema,
   machineSurfaceOf,
   personOnlyRefusal,
+  usesCopiesOrParts,
 } from "@clarkcant/contracts";
 import type { z } from "zod";
 
@@ -26,12 +27,14 @@ import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, 
  * Photo edits an image service carries out: what the photo editor calls.
  *
  *   GET    /image-edits/provider           who the service is, what it is sent, what it lists as its price, and whether a
- *                                          key is saved and the owner has allowed it. Never anything of the key.
+ *                                          key is saved and the owner has allowed it. Never anything of the key. With
+ *                                          `?copies=1` also that this node takes a PNG copy and a part of a version.
  *   PUT    /image-edits/key                { provider, value }: save that service's key, for its adapter only.
  *   DELETE /image-edits/key                remove it.
  *   POST   /image-edits                    an `ImageEditRequest`. 202 when it was written down and is being sent; 200 with
  *                                          what became of it when the same request was sent before. Never sent twice.
- *   GET    /image-edits?conversation=|attachment=   the owner's edits there, newest first.
+ *   GET    /image-edits?conversation=|attachment=   the owner's edits there, newest first. Without `copies=1` those a page
+ *                                          from before copies and parts could not read are left out, not sent to break it.
  *   GET    /image-edits/:id                one edit, with its lineage.
  *   GET    /image-edits/:id/result         the finished picture.
  *   POST   /image-edits/:id/check          ask the service what became of an edit whose outcome is unknown.
@@ -68,14 +71,14 @@ export function handleImageEditRoutes(deps: ImageEditRouteDeps): GatewayResponse
     return fail(403, refusal.code, refusal.message);
   }
 
+  const takesCopies = request.query["copies"] === "1";
   if (segments.length === 1) {
     if (method === "GET") {
       const conversationId = request.query["conversation"];
       const attachmentId = request.query["attachment"];
       if (!conversationId && !attachmentId) return fail(400, "INVALID_SCHEMA", "name a conversation or an attachment");
-      return json(200, {
-        edits: readImageEdits(services, { ...(conversationId ? { conversationId } : {}), ...(attachmentId ? { attachmentId } : {}) }),
-      });
+      const edits = readImageEdits(services, { ...(conversationId ? { conversationId } : {}), ...(attachmentId ? { attachmentId } : {}) });
+      return json(200, { edits: takesCopies ? edits : edits.filter((edit) => !usesCopiesOrParts(edit)) });
     }
     if (method !== "POST") return fail(405, "METHOD_NOT_ALLOWED", "an edit is sent with POST");
     const body = parsed(request, imageEditRequestSchema);
@@ -85,7 +88,7 @@ export function handleImageEditRoutes(deps: ImageEditRouteDeps): GatewayResponse
   }
 
   if (segments[1] === "provider" && segments.length === 2) {
-    return method === "GET" ? json(200, imageEditSetup(services)) : fail(405, "METHOD_NOT_ALLOWED", "the image service is only read here");
+    return method === "GET" ? json(200, { ...imageEditSetup(services), ...(takesCopies && { copies: true }) }) : fail(405, "METHOD_NOT_ALLOWED", "the image service is only read here");
   }
   if (segments[1] === "key" && segments.length === 2) return keyRoute(deps);
 

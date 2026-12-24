@@ -161,7 +161,7 @@ describe("stopping a background worker", () => {
       finishAbort();
       const results = await Promise.all([first, repeat]);
       expect(results.map(({ background }) => background)).toEqual([2, 0]);
-      expect(adapter.aborted).toEqual([{ sessionId, reason: reason === "shutdown" ? "node đang tắt" : backstopReason }]);
+      expect(adapter.aborted).toEqual([{ sessionId, reason: reason === "shutdown" ? "Clark đang tắt" : backstopReason }]);
       expect(listAuditEvents(db, "p_owner").map(({ kind }) => kind)).toEqual(["stop"]);
     } finally {
       finishAbort();

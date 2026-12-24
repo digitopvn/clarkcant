@@ -50,7 +50,7 @@ describe("checking a profile against what this installation offers", () => {
     const refused = validateProfileAgainstCatalogue({ alias: "x", provider: "gemini", modelId: "flash" }, catalogue);
     expect(refused.ok).toBe(false);
     if (refused.ok) return;
-    expect(refused.message).toContain("không có provider");
+    expect(refused.message).toContain("chưa có nhà cung cấp");
     expect(refused.message).toContain("x");
   });
 

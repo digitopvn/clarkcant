@@ -405,6 +405,8 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
     /** One step taken back by itself, whatever was done after it. */
     undoStep: (step: CanvasStep): HistoryResult => back((other) => other === step),
     undo: (): HistoryResult => back(() => true),
+    /** What was removed last, whatever was done after that. */
+    undoRemoval: (): HistoryResult => back((step) => step.kind === "removed"),
     undoLayout: (): HistoryResult => back((step) => step.kind === "arranged"),
     redo: (): HistoryResult => go(() => redos, () => true, doAgain, (rest, step) => keep({ redos: rest, ...(step === undefined ? {} : { undos: [...undos, step] }) })),
   };

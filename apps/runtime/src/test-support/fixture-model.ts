@@ -8,6 +8,7 @@ import {
   instantSchema,
   nowInstant,
   platformForHost,
+  photoEdits,
   widgetDefinitionSchema,
 } from "@clarkcant/contracts";
 import {
@@ -345,6 +346,8 @@ export function controlAppFixtureCalls(text: string): Record<string, unknown>[] 
   if (/nhờ agent xử lý giúp tôi việc quay về màn hình bắt đầu|go home through the agent/i.test(text)) {
     return [{ kind: "nav.home" }];
   }
+  const photo = /^agent control_app photo\.edit (.+)$/iu.exec(text.trim());
+  if (photo !== null) return [{ kind: "photo.edit", photoEdits: photoEdits(photo[1] ?? "") }];
   const match = /^agent control_app (.+)$/i.exec(text.trim());
   if (match === null) return undefined;
   const calls: Record<string, unknown>[] = [];

@@ -11,6 +11,9 @@ import {
   readAmount,
 } from "@clarkcant/contracts";
 
+import { fillMessage } from "../i18n/fill-message.ts";
+import type { MessageKey } from "../i18n/messages.ts";
+
 import type { WordEdits } from "./ToolWords.tsx";
 
 /**
@@ -83,6 +86,18 @@ export function readRate(text: string, locale: PartLocale): number | undefined {
 export const sameUnit = (a: SavedToolUnit | undefined, b: SavedToolUnit | undefined): boolean =>
   a === undefined || b === undefined ? a === b
     : a.kind === "currency" ? b.kind === "currency" && a.code === b.code : b.kind === "measure" && a.symbol === b.symbol;
+
+/** Why the tool cannot open with this data, in the person's language. */
+export function reasonTexts({ reasons = [] }: Pick<SavedToolPreview, "reasons">, t: (key: MessageKey) => string): string[] {
+  return reasons.flatMap((reason) => {
+    // Without a name there is nothing to add to the line above it, which says that the tool cannot open.
+    if (reason.kind === "cannot-show" && reason.what === undefined) return [];
+    const [first = "", second = ""] = "units" in reason ? reason.units : [];
+    return fillMessage(t(`savedTools.reason.${reason.kind}`), {
+      what: ("what" in reason && reason.what) || "", value: "value" in reason ? reason.value : "", first, second,
+    });
+  });
+}
 
 /** How many things still stop the tool from opening: every open issue, and every input with no data chosen. */
 export function openQuestions(preview: SavedToolPreview): number {

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactElement } from "react";
 
-import type { PhotoEditIntent } from "@clarkcant/contracts";
+import { PHOTO_LEVELS, type PhotoEdits } from "@clarkcant/contracts";
 
 import { desktopDialogLabels, DesktopFileError } from "./artifact-messages.ts";
 import type { AttachmentChip } from "./attachments.ts";
@@ -10,12 +10,15 @@ import { useT } from "./i18n/locale-context.tsx";
 import { LocalPhotoJob } from "./local-photo-job.ts";
 import { MAX_REMOVAL_PIXELS, removalFitsHistory, validRemoval, type PhotoRevision, type RemovalInput } from "./local-photo-removal.ts";
 import {
-  adjustPhoto, cropPhoto, editedPhotoName, exportPhoto, openPicture, previewPhoto,
+  adjustPhoto, cropPhoto, editedPhotoName, exportPhoto, openPicture, previewPhoto, sameArea, shownPart,
   type LocalPhoto, type PhotoAdjustment, type PhotoRegion,
 } from "./local-photo.ts";
 import { Modal } from "./Modal.tsx";
-import { serviceRequestsIn } from "./photo-service-edit.ts";
-import { PhotoServiceJob, type PhotoServiceClient } from "./photo-service-job.ts";
+import { offerPhotoEdits } from "./photo-commands.ts";
+import { changesPicture, editLook, lookOf, sameLook, type PhotoLook, type PhotoOutcome } from "./photo-edits.ts";
+import type { PhotoCopy } from "./photo-service-copy.ts";
+import { serviceRequestsIn, type ServiceRequestContext } from "./photo-service-edit.ts";
+import { keepServiceResult, PhotoServiceJob, type PhotoServiceClient } from "./photo-service-job.ts";
 import { EARLIER_VERSION, restoreServiceEdit } from "./photo-service-restore.ts";
 import { PhotoServiceOffer, PhotoServiceStatus, ServiceCharge, usePhotoServiceSetup } from "./PhotoServicePanel.tsx";
 import type { AddedFile } from "./use-attachment-composer.ts";
@@ -55,8 +58,14 @@ export interface PhotoServiceAccess {
   onOpenSettings: () => void;
 }
 
-/** One edit asked for before the editor was open, in the same form a spoken one arrives in. */
-export interface PhotoCommand { intent: PhotoEditIntent; text: string }
+/** What was asked for before the editor was open, in the same form a spoken request arrives in. */
+export interface PhotoCommand {
+  edits: PhotoEdits;
+  /** The person's own words. Absent when Clark asked for it on their behalf. */
+  text?: string;
+  /** Told what became of it: carried out, or why not. */
+  report?: (outcome: PhotoOutcome) => void;
+}
 
 interface EditorProps {
   chip: ReadyPhoto | LocalPhotoDraft;
@@ -90,34 +99,32 @@ function PhotoDialog({ chip, histories, onClose, voiceClient, service, command, 
       const history = prior?.sha256 === photo.sha256 ? prior : {
         sha256: photo.sha256, edits: [{ ...original, id: photo.sha256 }], current: 0, job: new LocalPhotoJob(), service: new PhotoServiceJob(),
       };
-      // A service is sent the file's own pixels, which are not here for a picture the browser read.
-      if (!serviceClient || !chip.attachmentId || photo.converted) return { photo, history };
+      if (!serviceClient || !chip.attachmentId) return { photo, history };
       const { versions, outcome } = await restoreServiceEdit(serviceClient, photo, chip.attachmentId, history, signal);
       return { photo, history: { ...history, ...versions }, restored: outcome };
     };
     void open().then((result) => {
       if (!signal.aborted) setOpened(result);
     }).catch(() => {
-      if (!controller.signal.aborted) setFailed(true);
+      if (controller.signal.aborted) return;
+      setFailed(true);
+      command?.report?.({ done: false, said: t("photo.failed") });
     });
     return () => controller.abort();
+    // The command belongs to this opening, and so does whoever waits for it.
   }, [chip, histories, serviceClient]);
   return (
     <Modal open onClose={onClose} title={t("photo.title")} width="860px">
       {failed ? <p data-photo-error role="alert">{t(globalThis.isSecureContext === false ? "photo.insecure" : "photo.failed")}</p> :
         opened ? <Adjustments chip={chip} {...opened} histories={histories} command={command} onCrop={onCrop} onClose={onClose}
-          voiceClient={chip.attachmentId ? voiceClient : undefined} service={chip.attachmentId && !opened.photo.converted ? service : undefined}
-          copyFirst={!!chip.attachmentId && !!service && opened.photo.converted === true} /> : <p role="status">{t("photo.read")}</p>}
+          voiceClient={chip.attachmentId ? voiceClient : undefined} service={chip.attachmentId ? service : undefined} /> : <p role="status">{t("photo.read")}</p>}
     </Modal>
   );
 }
 
 function Adjustments({
-  chip, photo, history: opened, restored, histories, voiceClient, service, copyFirst, command, onCrop, onClose,
-}: EditorProps & OpenedPhoto & {
-  /** An image service would take a copy of this picture, not the picture itself. */
-  copyFirst: boolean;
-}): ReactElement {
+  chip, photo, history: opened, restored, histories, voiceClient, service, command, onCrop, onClose,
+}: EditorProps & OpenedPhoto): ReactElement {
   const t = useT();
   const canvas = useRef<HTMLCanvasElement>(null);
   const [history, setHistory] = useState<PhotoHistory>(opened);
@@ -140,13 +147,15 @@ function Adjustments({
   const mounted = useRef(false);
   const { source } = photo;
   const { width, height } = source;
-  const full = { x: 0, y: 0, width, height };
+  const full: PhotoRegion = { x: 0, y: 0, width, height };
   const edit = history.edits[history.current]!;
+  /** The part of the picture that is shown and worked on. Areas are kept in the original's own pixels. */
+  const view = edit.crop ?? full;
   const visible = viewing || edit;
-  const selected = mark && (mark.width !== width || mark.height !== height);
+  const selected = mark && !sameArea(mark, view);
   const limit = !mark || !selected ? undefined : mark.width * mark.height > MAX_REMOVAL_PIXELS
     ? "photo.tooLarge" : !removalFitsHistory(history.edits, mark) ? "photo.historyFull" : undefined;
-  const box = area ?? mark ?? edit.region ?? full;
+  const box = shownPart(area ?? mark ?? edit.region ?? view, view) ?? view;
   // A result brought back after other fills were made can be one layer too many. It keeps waiting instead of being lost.
   const roomToAdopt = remote.phase !== "ready" || removalFitsHistory(history.edits, remote.result.fill.region);
 
@@ -162,7 +171,7 @@ function Adjustments({
   useLayoutEffect(() => {
     const node = canvas.current;
     if (!node) return;
-    const image = previewPhoto(source, before ? original : visible);
+    const image = before ? previewPhoto(source, original) : previewPhoto(source, visible, visible.crop);
     if (node.width !== image.width || node.height !== image.height) {
       node.width = image.width;
       node.height = image.height;
@@ -176,74 +185,86 @@ function Adjustments({
     setBefore(false);
     setNotice("");
   };
-  const change = (next: PhotoAdjustment, from = history) => {
+  const change = (next: PhotoLook, from = history) => {
     setBefore(false);
     setNotice("");
-    const previous = from.edits[from.current];
-    if (previous && previous.brightness === next.brightness && previous.contrast === next.contrast &&
-      JSON.stringify(previous.region) === JSON.stringify(next.region)) {
+    const previous = from.edits[from.current]!;
+    // An area that is being marked stays within what is shown.
+    if (mark && !sameArea(previous.crop, next.crop)) setMark(shownPart(mark, next.crop ?? full) ?? next.crop ?? full);
+    if (sameLook(previous, next)) {
       setHistory(from);
       return;
     }
-    append({ ...next, id: crypto.randomUUID(), ...(previous?.fill && { fill: previous.fill }) }, from);
+    append({ ...lookOf(next), id: crypto.randomUUID(), ...(previous.fill && { fill: previous.fill }) }, from);
   };
   const versionName = (revision: number): string => revision === EARLIER_VERSION ? t("photo.service.earlier") :
     revision ? fillMessage(t("photo.revision"), { n: revision }) : t("photo.source");
+  const onlyHere = () => { if (mounted.current) setNotice(t("photo.service.onlyHere")); };
   /** Steps through the versions. Leaving a service's result behind says so, because its charge stays. */
   const go = (by: -1 | 1): string => {
     slide.current = undefined;
     setBefore(false);
     const next = history.current + by;
+    const to = history.edits[next]!;
+    if (mark) setMark(shownPart(mark, to.crop ?? full) ?? to.crop ?? full);
     const here = new Set(serviceRequestsIn(edit));
-    const there = new Set(serviceRequestsIn(history.edits[next]!));
+    const there = new Set(serviceRequestsIn(to));
     const left = [...here].filter((id) => !there.has(id));
     // The node remembers which results are in use, so a reload shows the same picture this does.
     for (const id of left) void service?.client.decideImageEdit(id, "open").catch(() => undefined);
-    for (const id of there) if (!here.has(id)) void service?.client.decideImageEdit(id, "adopted").catch(() => undefined);
+    for (const id of there) if (service && !here.has(id)) keepServiceResult(service.client, id, onlyHere);
     setHistory({ ...history, current: next });
     const said = left.length ? t("photo.service.undone") : "";
     setNotice(said);
     return said;
   };
   /**
-   * One edit, however it was asked for: spoken, typed in the composer or pressed. It acts on the version on screen now,
-   * and what it can do at once it does, even when a removal still needs an area or a service that is not there.
+   * What one sentence asks for, however it was given: spoken, typed in the composer, through Clark or pressed. It acts on
+   * the version on screen now, as one step to undo, and what it can do at once it does, even when a removal still needs
+   * an area or a service that is not there.
    */
-  const perform = (intent: PhotoEditIntent, text?: string): string => {
-    switch (intent.kind) {
-      case "select-removal": {
-        const brightness = Math.min(100, edit.brightness + 10);
-        if (intent.brighten) change({ ...edit, brightness });
-        const done = intent.brighten ? `${t("photo.brightness")} ${brightness}. ` : "";
-        if (!idle) return done + t("photo.removalBusy");
-        setBefore(false);
-        setAsked(text);
-        setMark(edit.region ?? full);
-        return done + t("photo.markObject");
-      }
-      case "adjust": {
-        const { field, delta } = intent;
-        const value = Math.max(-100, Math.min(100, edit[field] + delta));
-        change({ ...edit, [field]: value });
-        return `${t(`photo.${field}`)} ${value}`;
-      }
+  const perform = (edits: PhotoEdits, text?: string): PhotoOutcome => {
+    const refused = (said: string): PhotoOutcome => ({ done: false, said });
+    if (saving) return refused(t("photo.saving"));
+    const [first] = edits;
+    if (!first || first.kind === "clarify") return refused(t("photo.voiceClarify"));
+    setComparing(false);
+    switch (first.kind) {
       case "undo":
-        if (!history.current) return t("photo.voiceNoUndo");
-        return go(-1) || t("photo.voiceUndone");
+        if (!history.current) return refused(t("photo.voiceNoUndo"));
+        return { done: true, said: go(-1) || t("photo.voiceUndone") };
       case "redo":
-        if (history.current + 1 >= history.edits.length) return t("photo.voiceNoRedo");
+        if (history.current + 1 >= history.edits.length) return refused(t("photo.voiceNoRedo"));
         go(1);
-        return t("photo.voiceRedone");
+        return { done: true, said: t("photo.voiceRedone") };
       case "before":
       case "after":
-        setBefore(intent.kind === "before");
-        return t(intent.kind === "before" ? "photo.source" : "photo.after");
-      case "clarify":
-        return t("photo.voiceClarify");
+        setBefore(first.kind === "before");
+        return { done: true, said: t(first.kind === "before" ? "photo.source" : "photo.after") };
+      default:
     }
+    const { look, said } = editLook(edit, edits.filter(changesPicture), full, t, mark ?? edit.region);
+    if (said) change(look);
+    if (!edits.some(({ kind }) => kind === "select-removal")) return { done: true, said };
+    const then = (next: string) => [said, next].filter(Boolean).join(" ");
+    if (!idle) return { done: said !== "", said: then(t("photo.removalBusy")) };
+    setBefore(false);
+    setAsked(text);
+    const shown = look.crop ?? full;
+    setMark((look.region && shownPart(look.region, shown)) ?? shown);
+    return { done: true, said: then(t("photo.markObject")) };
   };
-  // Only this client owns the pixels. The node can suggest one change, never save or send.
-  const voice = usePhotoVoice(voiceClient, (intent) => perform(intent));
+  // Only this client owns the pixels. The node can suggest changes, never save or send.
+  const voice = usePhotoVoice(voiceClient, (edits) => perform(edits).said);
+  // What is asked for through Clark lands on the photo that is open, exactly as a press here would.
+  const asClarkAsks = useRef(perform);
+  useLayoutEffect(() => { asClarkAsks.current = perform; });
+  useEffect(() => offerPhotoEdits((edits) => {
+    voice.stop();
+    const outcome = asClarkAsks.current(edits);
+    setNotice(outcome.said);
+    return outcome;
+  }), []);
   const spoken = useRef<HTMLParagraphElement | null>(null);
   /**
    * Closes the microphone as a press begins. Its line keeps its height until the press is over: a line more or less there
@@ -268,19 +289,33 @@ function Adjustments({
   useEffect(() => {
     if (!command || commanded.current) return;
     commanded.current = true;
-    setNotice(perform(command.intent, command.text));
+    const outcome = perform(command.edits, command.text);
+    setNotice(outcome.said);
+    command.report?.(outcome);
     // The command was given once, for the version this editor opened with.
   }, []);
-  const send = (input: RemovalInput, provider: string | undefined, again?: { text?: string | undefined; retryOf?: string }) => {
+  const send = (
+    input: RemovalInput, provider: string | undefined, how: Pick<ServiceRequestContext, "text" | "retryOf" | "copy" | "part">,
+  ) => {
     if (!service || !chip.attachmentId || provider === undefined) return;
     const { client, conversationId } = service;
-    if (history.service.start(client, history.edits, input, {
-      photo, attachmentId: chip.attachmentId, conversationId, provider, text: again ? again.text : asked, retryOf: again?.retryOf,
-    })) setMark(undefined);
+    if (history.service.start(client, history.edits, input, { photo, attachmentId: chip.attachmentId, conversationId, provider, ...how })) {
+      setMark(undefined);
+    }
+  };
+  const onScreen = useRef({ edit, mark });
+  useLayoutEffect(() => { onScreen.current = { edit, mark }; });
+  /** Saving the person's agreement takes a moment. What they agreed to is sent only when it is still what they see. */
+  const sendCopy = (copy: PhotoCopy, region: PhotoRegion) => {
+    if (onScreen.current.edit !== copy.edit || !sameArea(onScreen.current.mark, region)) {
+      setNotice(t("photo.service.changed"));
+      return;
+    }
+    send({ originalSha256: history.sha256, revision: history.current, edit: copy.edit, region }, offered.setup?.offer.id, { text: asked, copy });
   };
   const settle = (decision: "adopted" | "discarded") => {
     setComparing(false);
-    if (service && remote.phase !== "idle") history.service.settle(service.client, decision);
+    if (service && remote.phase !== "idle") history.service.settle(service.client, decision, onlyHere);
     else history.job.discard();
   };
   // A panel that ends takes the pressed button with it. Focus stays among the photo's tools instead of leaving the dialog.
@@ -295,15 +330,14 @@ function Adjustments({
       setMark(region);
       return;
     }
-    const { brightness, contrast } = edit;
-    change(region.width === width && region.height === height
-      ? { brightness, contrast } : { brightness, contrast, region });
+    const { region: _before, ...look } = lookOf(edit);
+    change(sameArea(region, view) ? look : { ...look, region });
   };
   const point = (event: PointerEvent<HTMLCanvasElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     return {
-      x: Math.max(0, Math.min(width - 1, Math.floor((event.clientX - rect.left) * width / rect.width))),
-      y: Math.max(0, Math.min(height - 1, Math.floor((event.clientY - rect.top) * height / rect.height))),
+      x: view.x + Math.max(0, Math.min(view.width - 1, Math.floor((event.clientX - rect.left) * view.width / rect.width))),
+      y: view.y + Math.max(0, Math.min(view.height - 1, Math.floor((event.clientY - rect.top) * view.height / rect.height))),
     };
   };
   const rectangle = (event: PointerEvent<HTMLCanvasElement>): PhotoRegion | undefined => {
@@ -322,7 +356,7 @@ function Adjustments({
     setSaving(true);
     setNotice("");
     try {
-      const copy = await exportPhoto(adjustPhoto(source, edit));
+      const copy = await exportPhoto(adjustPhoto(source, edit, edit.crop));
       if (!mounted.current) return;
       const result = await saveForPerson(copy, editedPhotoName(chip.filename, "edited", copy.type), {
         mimeType: copy.type, labels: desktopDialogLabels(t), createOnly: true,
@@ -343,7 +377,7 @@ function Adjustments({
   };
   /** The marked area as a picture of its own beside this one, which stays as it is. */
   const crop = async () => {
-    const { region } = edit;
+    const region = edit.region && shownPart(edit.region, view);
     if (!onCrop || !region || saving || viewing) return;
     voice.stop();
     setSaving(true);
@@ -367,7 +401,7 @@ function Adjustments({
       data-photo-revision={edit.id}>
       <div className="cc-photo-stage">
         <div className="cc-photo-meta">
-          <bdi>{chip.filename}</bdi><span>{width} × {height}</span>
+          <bdi>{chip.filename}</bdi><span data-photo-size>{view.width} × {view.height}</span>
         </div>
         <div className="cc-photo-well">
           <div className="cc-photo-image">
@@ -396,8 +430,8 @@ function Adjustments({
             />
             {!before && !viewing && (area || (mark ? selected : edit.region)) && (
               <span className="cc-photo-selection" style={{
-                left: `${box.x / width * 100}%`, top: `${box.y / height * 100}%`,
-                width: `${box.width / width * 100}%`, height: `${box.height / height * 100}%`,
+                left: `${(box.x - view.x) / view.width * 100}%`, top: `${(box.y - view.y) / view.height * 100}%`,
+                width: `${box.width / view.width * 100}%`, height: `${box.height / view.height * 100}%`,
               }} />
             )}
           </div>
@@ -415,7 +449,7 @@ function Adjustments({
             <button type="button" className="cc-action" data-photo-remove onClick={() => {
               setBefore(false);
               setAsked(undefined);
-              setMark(edit.region ?? full);
+              setMark((edit.region && shownPart(edit.region, view)) ?? view);
             }}>{t("photo.remove")}</button>
           )}
           {mark && (
@@ -423,7 +457,7 @@ function Adjustments({
               <p>{t(chip.attachmentId ? "photo.removalScope" : "photo.draftRemovalScope")}</p>
               {limit && <p role="status">{t(limit)}</p>}
               <div className="cc-photo-actions">
-                <button type="button" className="cc-action" data-photo-run disabled={before || !!limit || !validRemoval(source, mark)}
+                <button type="button" className="cc-action" data-photo-run disabled={before || !!limit || !selected || !validRemoval(source, mark)}
                   onClick={() => {
                     if (history.job.start(photo, history.edits, {
                       originalSha256: history.sha256, revision: history.current, edit, region: mark,
@@ -433,12 +467,11 @@ function Adjustments({
                   {t("photo.cancelMark")}
                 </button>
               </div>
-              {copyFirst && <p className="cc-photo-note" data-photo-service="copy-first">{t("photo.service.copyFirst")}</p>}
               {service && (
                 <PhotoServiceOffer client={service.client} service={offered} filename={chip.filename} version={versionName(history.current)}
-                  width={width} height={height} blocked={before || !!limit || !validRemoval(source, mark)}
+                  photo={photo} edit={edit} mark={mark} blocked={before || !!limit || !selected || !validRemoval(source, mark)}
                   onOpenSettings={() => { onClose(); service.onOpenSettings(); }}
-                  onSend={() => send({ originalSha256: history.sha256, revision: history.current, edit, region: mark }, offered.setup?.offer.id)} />
+                  onSend={(copy) => sendCopy(copy, mark)} />
               )}
             </>
           )}
@@ -453,7 +486,7 @@ function Adjustments({
                 // A result the service did deliver is not repeated on its own terms: it is dropped, and this is a new edit.
                 if (view.state === "ready") settle("discarded");
                 send(remote.input, offered.setup?.offer.id ?? view.provider.id, {
-                  text: view.instruction.text, ...(view.state === "ready" ? {} : { retryOf: view.requestId }),
+                  text: view.instruction.text, part: view.part, ...(view.state === "ready" ? {} : { retryOf: view.requestId }),
                 });
               }} />
           )}
@@ -513,12 +546,12 @@ function Adjustments({
         )}
         <fieldset className="cc-photo-tools" disabled={saving || !!viewing} onInputCapture={voice.stop}
           onPointerDownCapture={press} onClickCapture={voice.stop}>
-          {(["brightness", "contrast"] as const).map((field) => (
+          {PHOTO_LEVELS.map((field) => (
             <label key={field}>
-              <span className="cc-photo-meta">{t(`photo.${field}`)}<output>{edit[field]}</output></span>
+              <span className="cc-photo-meta">{t(`photo.${field}`)}<output>{edit[field] ?? 0}</output></span>
               <input
-                type="range" min={-100} max={100} value={edit[field]} aria-label={t(`photo.${field}`)}
-                {...(field === "brightness" ? { "data-photo-brightness": true } : { "data-photo-contrast": true })}
+                type="range" min={-100} max={100} value={edit[field] ?? 0} aria-label={t(`photo.${field}`)}
+                {...{ [`data-photo-${field}`]: true }}
                 onPointerDown={() => { slide.current = history; }}
                 // A key held down is one change like a drag, not one version for every step it passes.
                 onKeyDown={(event) => { if (!event.repeat) slide.current = history; }}
@@ -532,31 +565,34 @@ function Adjustments({
           ))}
           <div className="cc-photo-meta">
             <strong>{t(mark ? "photo.removalArea" : "photo.area")}</strong>
-            <button type="button" className="cc-action" data-photo-full onClick={() => choose(full)}>{t("photo.full")}</button>
+            <button type="button" className="cc-action" data-photo-full onClick={() => choose(view)}>{t("photo.full")}</button>
           </div>
           <div className="cc-photo-area">
             {(["x", "y", "width", "height"] as const).map((field) => {
+              // Counted from the corner of what is shown, which is the original's own corner until the picture is cut.
+              const shown = { ...box, x: box.x - view.x, y: box.y - view.y };
               const min = field === "x" || field === "y" ? 0 : 1;
-              const max = { x: width - 1, y: height - 1, width: width - box.x, height: height - box.y }[field];
+              const max = { x: view.width - 1, y: view.height - 1, width: view.width - shown.x, height: view.height - shown.y }[field];
               return (
                 <label key={field}>
                   {t(`photo.${field}`)}
                   <input
-                    type="number" data-photo-region={field} min={min} max={max} key={box[field]}
-                    defaultValue={box[field]}
+                    type="number" data-photo-region={field} min={min} max={max} key={shown[field]}
+                    defaultValue={shown[field]}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); }
                     }}
                     onBlur={(event) => {
                       const value = event.target.valueAsNumber;
-                      if (!Number.isInteger(value) || value < min || value > max || value === box[field]) {
-                        event.target.value = String(box[field]);
+                      if (!Number.isInteger(value) || value < min || value > max || value === shown[field]) {
+                        event.target.value = String(shown[field]);
                         return;
                       }
-                      const next = { ...box, [field]: value };
-                      next.width = Math.min(next.width, width - next.x);
-                      next.height = Math.min(next.height, height - next.y);
-                      choose(next);
+                      const next = { ...shown, [field]: value };
+                      choose({
+                        x: view.x + next.x, y: view.y + next.y,
+                        width: Math.min(next.width, view.width - next.x), height: Math.min(next.height, view.height - next.y),
+                      });
                     }}
                   />
                 </label>
@@ -569,6 +605,10 @@ function Adjustments({
               {t("photo.crop")}
             </button>
           )}
+          <button type="button" className="cc-action" data-photo-square disabled={!edit.crop && width === height}
+            onClick={() => setNotice(perform([{ kind: "crop", shape: edit.crop ? "whole" : "square" }]).said)}>
+            {t(edit.crop ? "photo.uncrop" : "photo.square")}
+          </button>
           <div className="cc-photo-actions">
             <button type="button" className="cc-action" data-photo-undo disabled={!history.current} onClick={() => go(-1)}>{t("photo.undo")}</button>
             <button type="button" className="cc-action" data-photo-redo disabled={history.current + 1 === history.edits.length} onClick={() => go(1)}>{t("photo.redo")}</button>

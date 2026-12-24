@@ -93,7 +93,7 @@ describe("durable package job host", () => {
 
     expect(host.recover()).toBe(1);
     expect(reports).toHaveLength(1);
-    expect(reports[0]).toContain("may have completed its effect");
+    expect(reports[0]).toContain("may have finished part of it");
     expect(reports[0]).toContain("example.export@1");
     expect(host.canAdmit()).toBe(true);
     expect(host.recover()).toBe(0);
@@ -110,7 +110,7 @@ describe("durable package job host", () => {
 
     expect(host.recover()).toBe(1);
     expect(reports).toEqual([{
-      text: "Job của package cho example.export@1 bị gián đoạn khi node khởi động lại. Service của nó có thể đã hoàn tất tác động; hãy xem lại trước khi thử lại.",
+      text: "Việc example.export@1 của gói bị gián đoạn khi Clark khởi động lại. Gói có thể đã làm xong một phần; hãy xem lại trước khi thử lại.",
       language: "vi",
     }]);
   });
@@ -226,21 +226,21 @@ describe("durable package job host", () => {
     expect(report).toMatchObject({ jobs: 1, background: 0 });
     expect(signal?.aborted).toBe(true);
     expect(host.get("job_stopped", { ownerPrincipalId: "prin_1", instanceId: "winst_1", actionBindingId: "binding_1", packageGeneration: "generation_1" })?.status).toBe("cancelled");
-    expect(reports[0]).toContain("may have finished its effect");
+    expect(reports[0]).toContain("may have finished part of it");
     expect(supervisor.list()).toEqual([]);
-    expect(listAuditEvents(db, "prin_1")[0]?.summary).toContain("1 package job");
+    expect(listAuditEvents(db, "prin_1")[0]?.summary).toContain("1 việc của gói");
   });
 
   it("names what a finished job produced and what to do next", () => {
     const ref = (name: string) => ({ v: 1, artifactId: `art_${name}`, kind: "fixed", mimeType: "image/png", sizeBytes: 1, name }) as never;
     expect(jobEndNotice({ capabilityRef: "example.export@1" as never, status: "completed", resultRefs: [ref("a.png")] }, { status: "completed" }, "en"))
-      .toBe("The package job for example.export@1 completed and produced “a.png”. Open its widget to use it.");
+      .toBe("The package finished example.export@1 and made “a.png”. Open its widget to use it.");
     expect(jobEndNotice({
       capabilityRef: "example.export@1" as never, status: "completed",
       resultRefs: [ref("1.png"), ref("2.png"), ref("3.png"), ref("4.png")],
     }, { status: "completed" }, "en")).toContain("“1.png”, “2.png”, “3.png” and 1 more");
     expect(jobEndNotice({ capabilityRef: "example.export@1" as never, status: "cancelled", resultRefs: [] }, { status: "cancelled", sent: true }, "en"))
-      .toContain("may have finished its effect");
+      .toContain("may have finished part of it");
     expect(jobEndNotice({ capabilityRef: "example.export@1" as never, status: "cancelled", resultRefs: [] }, { status: "cancelled", sent: false }, "en"))
       .toContain("Nothing ran");
   });
@@ -255,7 +255,7 @@ describe("durable package job host", () => {
       jobEndNotice({ capabilityRef: "example.export@1" as never, status: "cancelled", resultRefs: [] }, { status: "cancelled", sent: false }),
       jobEndNotice({ capabilityRef: "example.export@1" as never, status: "failed", resultRefs: [] }, { status: "failed", sent: true }),
     ];
-    expect(said[0]).toBe("Job của package cho example.export@1 đã xong và tạo ra “a.png”. Mở widget của nó để dùng tệp này.");
+    expect(said[0]).toBe("Việc example.export@1 của gói đã xong và tạo ra “a.png”. Mở widget của nó để dùng tệp này.");
     for (const sentence of said) expect(sentence).not.toMatch(english);
   });
 

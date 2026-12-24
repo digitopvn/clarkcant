@@ -329,7 +329,7 @@ describe("with the canvas turned off", () => {
     expect(await offered()).toContain("canvas");
     await turn(false);
     for (const said of ["mở canvas", "/canvas", "/canvas arrange", "mở canvas cạnh chat", "đưa cái này lên canvas", "mở mặt tiền quán trên canvas"]) {
-      expect(await ask(said), said).toMatchObject({ kind: "refused", say: expect.stringContaining("Settings") as unknown });
+      expect(await ask(said), said).toMatchObject({ kind: "refused", say: expect.stringContaining("Cài đặt") as unknown });
     }
     const clicked = await call("POST", "/app-intents", { kind: "canvas.open", source: "click" });
     expect(clicked.body).toMatchObject({ decision: { kind: "refused" } });

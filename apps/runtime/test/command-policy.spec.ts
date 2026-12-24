@@ -204,14 +204,14 @@ describe("running a command under the default policy", () => {
 
   it("says what the guardrail refused, and where to change it, rather than only that it refused", async () => {
     const { tool, runs } = makeTool({
-      guard: { status: "deny", reason: "guardrail từ chối nhóm network, ảnh hưởng external-write", model: "test" },
+      guard: { status: "deny", reason: "rào chắn từ chối nhóm network, ảnh hưởng external-write", model: "test" },
     });
     const answer = await tool.execute({ command: "git push origin main" });
 
     expect(runs).toHaveLength(0);
     expect(answer.text).toContain("nhóm network");
     // The way out, because a refusal a person cannot act on reads as a broken feature.
-    expect(answer.text).toContain("Settings → Control");
+    expect(answer.text).toContain("Cài đặt → Kiểm soát");
   });
 });
 
@@ -222,14 +222,14 @@ describe("what stops a command", () => {
 
     expect(runs).toHaveLength(0);
     expect(guardCalls()).toBe(0);
-    expect(answer.text).toContain("ngoài những thư mục node này sở hữu");
+    expect(answer.text).toContain("ngoài những thư mục Clark được dùng");
   });
 
   it("refuses a folder that is not there", async () => {
     const { tool, runs } = makeTool();
     const answer = await tool.execute({ command: "pnpm build", cwd: join(work, "gone") });
     expect(runs).toHaveLength(0);
-    expect(answer.text).toContain("không tồn tại");
+    expect(answer.text).toContain("không có trên máy đang chạy Clark");
   });
 
   it("refuses a class the node has switched off, and says where to switch it back on", async () => {
@@ -237,14 +237,14 @@ describe("what stops a command", () => {
     const answer = await tool.execute({ command: "pnpm build" });
     expect(runs).toHaveLength(0);
     expect(guardCalls()).toBe(0);
-    expect(answer.text).toContain("Settings");
+    expect(answer.text).toContain("Cài đặt → Kiểm soát");
   });
 
   it("stops when the guardrail refuses", async () => {
     const { tool, runs } = makeTool({ guard: { status: "deny", reason: "không phù hợp" } });
     const answer = await tool.execute({ command: "rm -rf build" });
     expect(runs).toHaveLength(0);
-    expect(answer.text).toContain("Guardrail từ chối");
+    expect(answer.text).toContain("Rào chắn từ chối");
   });
 
   it("asks rather than running when the guardrail cannot tell which target is meant, on a node that cannot ask", async () => {
@@ -262,7 +262,7 @@ describe("what stops a command", () => {
     });
     const answer = await tool.execute({ command: "pnpm build" });
     expect(runs).toHaveLength(0);
-    expect(answer.text).toContain("không nêu cách nào host đã cho phép");
+    expect(answer.text).toContain("không nêu cách nào Clark đã cho phép");
   });
 });
 
@@ -284,7 +284,7 @@ describe("when the policy layer cannot be reached", () => {
     });
     const answer = await tool.execute({ command: "pnpm test" });
     expect(runs).toHaveLength(0);
-    expect(answer.text).toContain("từ chối khi Jev vắng");
+    expect(answer.text).toContain("dừng lại khi không có rào chắn");
   });
 });
 
@@ -428,7 +428,7 @@ describe("an asking mode consults the judgment layer before it offers the card",
     try {
       const { tool, runs } = makeTool({
         policy: { mode: "ask" },
-        guard: { status: "deny", reason: "guardrail từ chối nhóm destructive" },
+        guard: { status: "deny", reason: "rào chắn từ chối nhóm destructive" },
         approvals: approved.approvals,
       });
       const answer = await tool.execute({ command: "rm -rf build" });
@@ -437,7 +437,7 @@ describe("an asking mode consults the judgment layer before it offers the card",
       // No card: asking a person to approve something the judgment layer already refused is not a question.
       expect(answer.hostCard).toBeUndefined();
       expect(answer.hostBlocks).toBeUndefined();
-      expect(answer.text).toContain("Guardrail từ chối");
+      expect(answer.text).toContain("Rào chắn từ chối");
       expect(answer.text).toContain("nhóm destructive");
     } finally {
       approved.close();

@@ -11,6 +11,7 @@ import {
   imageEditAllowanceSchema,
   imageEditKeyConsumer,
   imageEditSecretName,
+  insideRegion,
 } from "@clarkcant/contracts";
 import { decideExecution, readExecutionPolicy, readRegisteredPreference, recordEffectExecution } from "@clarkcant/core";
 import {
@@ -36,6 +37,7 @@ import { detectImageFormat, readBlob, removeBlob, writeBlob } from "../blobs.ts"
 import { resolveUnknownEffectNotices } from "../effect-notices.ts";
 import { createBflErase } from "../image-edits/bfl-erase.ts";
 import type { ImageEditJob, ImageEditProvider, LookupOutcome, SubmitOutcome } from "../image-edits/provider.ts";
+import { shownSizes } from "../image-edits/shown-size.ts";
 import { createSecretBroker } from "../secret-broker.ts";
 import type { NodeServices } from "../services.ts";
 import { type OpenedActionEffect, openActionEffect, settleActionEffect, settleObservedEffect } from "./action-effects.ts";
@@ -49,7 +51,8 @@ import { type OpenedActionEffect, openActionEffect, settleActionEffect, settleOb
  *     surface made. The same id again answers with what became of it. A node that stopped mid-request never sends it
  *     again when it starts: it asks the provider by the provider's own id, or says it cannot know.
  *   - **One exact input.** A request names the attached original and the edited version by digest, and both are checked
- *     here. Nothing about the conversation — a task that finishes, a new message, whatever is on screen — is read when a
+ *     here. The service only ever gets a PNG: for a picture of another kind that is a copy the asking page made of it, which
+ *     has to be the size this very original is shown at, and the record says that it was a copy and of what. Nothing about the conversation — a task that finishes, a new message, whatever is on screen — is read when a
  *     result arrives, so nothing there can point it elsewhere.
  *   - **A result changes nothing.** It is kept beside the request until the person adopts or discards it. The original's
  *     bytes are only ever read.
@@ -159,6 +162,7 @@ export function imageEditView(services: ImageEditServices, record: ImageEditReco
     source: document.source,
     inputDigest: record.inputDigest as ImageEditView["inputDigest"],
     region: document.region,
+    ...(document.part === undefined ? {} : { part: document.part }),
     instruction: document.instruction,
     transformations: document.transformations,
     output: document.output,
@@ -198,7 +202,7 @@ type CheckedRequest = { ok: true; job: ImageEditJob; filename: string } | ImageE
 /** Every digest in the request, checked against the bytes it is about. */
 function checkRequest(services: ImageEditServices, request: ImageEditRequest): CheckedRequest {
   const { runtime } = services;
-  const { source, output } = request;
+  const { source, output, part, region } = request;
   const mismatch = (message: string) => refuse(409, "IMAGE_EDIT_SOURCE_MISMATCH", message);
   const attachment = getAttachment(runtime.db, source.attachmentId, ownerOf(services));
   if (attachment === undefined || attachment.conversationId !== request.conversationId) {
@@ -207,13 +211,18 @@ function checkRequest(services: ImageEditServices, request: ImageEditRequest): C
   if (attachment.sha256 !== source.digest) return mismatch("the picture named is not the one attached under that id");
   const original = readAttachmentBytes(runtime.dataDir, attachment);
   if (!original.ok) return mismatch("the attached original could not be read back as it was stored");
-  const fits = (bytes: Uint8Array): boolean => {
-    const format = detectImageFormat(bytes);
-    return format?.mimeType === "image/png" && format.width === output.width && format.height === output.height;
-  };
-  if (!fits(original.bytes)) return mismatch("the result must be the size of the attached original");
+  const format = detectImageFormat(original.bytes);
+  if (format?.mimeType !== (source.copy?.from ?? "image/png")) return mismatch("the attached original is another kind of picture than the request says");
+  // A plain PNG is edited at its own size. What a browser had to read is copied at the size the browser shows.
+  const sizes = source.copy === undefined ? [{ width: format.width ?? 0, height: format.height ?? 0 }] : shownSizes(original.bytes);
+  const ofOriginal = (size: { width: number; height: number }): boolean => part === undefined
+    ? size.width === output.width && size.height === output.height
+    : insideRegion(part, { x: 0, y: 0, ...size });
+  if (!sizes.some(ofOriginal)) return mismatch("the version sent is not the size of the attached original, or a part of it");
   const image = decodePng(request.input.contentBase64);
-  if (image === undefined || sha256(image) !== request.input.digest || !fits(image)) {
+  const sentAs = image && detectImageFormat(image);
+  if (image === undefined || sha256(image) !== request.input.digest || sentAs?.mimeType !== "image/png" ||
+    sentAs.width !== output.width || sentAs.height !== output.height) {
     return mismatch("the edited version is not the PNG its digest and size describe");
   }
   const last = request.transformations.at(-1);
@@ -231,7 +240,8 @@ function checkRequest(services: ImageEditServices, request: ImageEditRequest): C
   return {
     ok: true,
     filename: attachment.filename,
-    job: { image, region: request.region, instruction: request.instruction, output },
+    // The service knows only the picture it gets, so the marked area is counted from that picture's own corner.
+    job: { image, region: part === undefined ? region : { ...region, x: region.x - part.x, y: region.y - part.y }, instruction: request.instruction, output },
   };
 }
 
@@ -286,7 +296,7 @@ export function submitImageEdit(services: ImageEditServices, request: ImageEditR
   const { policy, denied } = policyFor(services, requestDigest);
   if (denied !== undefined) return refuse(403, "POLICY_REFUSED", denied.reason);
 
-  const description = `Send “${checked.filename}” to ${offer.name} (${offer.company}) to remove a marked object`;
+  const description = `Send ${request.source.copy === undefined ? "" : "a PNG copy of "}“${checked.filename}” to ${offer.name} (${offer.company}) to remove a marked object`;
   recordEffectExecution(
     { db, nodeId: services.runtime.identity.nodeId, now, newId: services.conductor.newId },
     {
@@ -322,6 +332,7 @@ export function submitImageEdit(services: ImageEditServices, request: ImageEditR
     document: {
       source: { ...request.source, filename: checked.filename },
       region: request.region,
+      ...(request.part === undefined ? {} : { part: request.part }),
       instruction: request.instruction,
       transformations: request.transformations,
       output: request.output,

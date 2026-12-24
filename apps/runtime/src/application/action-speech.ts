@@ -48,7 +48,7 @@ const REFUSALS: Record<string, { vi: string; en: string }> = {
     vi: "Những gì bạn nói không khớp với những gì nút này nhận.",
     en: "What you said does not match what this button takes.",
   },
-  POLICY_REFUSED: { vi: "Chính sách của bạn không cho phép việc này.", en: "Your policy does not allow this." },
+  POLICY_REFUSED: { vi: "Cài đặt của bạn không cho phép việc này.", en: "Your settings do not allow this." },
   SERVICE_NOT_RUNNING: { vi: "Dịch vụ phía sau nút này không chạy.", en: "The service behind this button is not running." },
   CAPABILITY_NOT_READY: { vi: "Dịch vụ phía sau nút này chưa sẵn sàng.", en: "The service behind this button is not ready yet." },
   CAPABILITY_MISSING: { vi: "Dịch vụ phía sau nút này không còn trên máy này.", en: "The service behind this button is no longer on this machine." },

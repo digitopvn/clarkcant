@@ -53,7 +53,7 @@ describe("how much an agent may touch", () => {
     };
     // Going on with work of a limited run is the first that has the whole machine.
     const first = await hand("Have Claude carry on", { action: "continue", instructions: "[[write b.txt|two]]" });
-    expect(first.written).toEqual([expect.stringMatching(/^Claude Code chạy với toàn quyền trên máy này.*Settings → Control/u)]);
+    expect(first.written).toEqual([expect.stringMatching(/^Claude Code chạy với toàn quyền trên máy này.*Cài đặt → Kiểm soát/u)]);
     expect(first.told).toContain("full access to this machine");
     const next = await hand("Have Claude work on Atlas: again", { action: "start", project: "Atlas", instructions: "[[write c.txt|three]]" });
     expect(next.written).toEqual([]);

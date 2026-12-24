@@ -300,7 +300,7 @@ type Locale = "en" | "vi";
 
 const SURFACE_NAMES: Record<MachineSurface, Record<Locale, string>> = {
   mcp: { en: "An MCP client", vi: "Một client MCP" },
-  relay: { en: "A WebSocket relay client", vi: "Một client qua WebSocket relay" },
+  relay: { en: "An app connected from elsewhere", vi: "Một ứng dụng kết nối từ xa" },
   "cli-api": { en: "The clarkcant api command", vi: "Lệnh clarkcant api" },
 };
 
@@ -310,19 +310,19 @@ const SURFACE_NAMES: Record<MachineSurface, Record<Locale, string>> = {
  * is told so before approving rather than led to think one client is being trusted.
  */
 const SURFACE_HOLDERS: Record<MachineSurface, Record<Locale, string>> = {
-  mcp: { en: "any MCP client connected to this node (not just the one that asked)", vi: "mọi client MCP kết nối với node này (không chỉ client đã yêu cầu)" },
-  relay: { en: "any WebSocket relay client (not just the one that asked)", vi: "mọi client qua WebSocket relay (không chỉ client đã yêu cầu)" },
+  mcp: { en: "any AI app connected to Clark over MCP (not just the one that asked)", vi: "mọi ứng dụng AI kết nối với Clark qua MCP (không chỉ ứng dụng đã yêu cầu)" },
+  relay: { en: "any app connected from elsewhere (not just the one that asked)", vi: "mọi ứng dụng kết nối từ xa (không chỉ ứng dụng đã yêu cầu)" },
   "cli-api": {
-    en: "any clarkcant api command run against this node (not just the one that asked)",
-    vi: "mọi lệnh clarkcant api gửi tới node này (không chỉ lệnh đã yêu cầu)",
+    en: "any clarkcant api command sent to this Clark (not just the one that asked)",
+    vi: "mọi lệnh clarkcant api gửi tới Clark này (không chỉ lệnh đã yêu cầu)",
   },
 };
-const CONNECTION_HOLDER: Record<Locale, string> = { en: "only that WebSocket relay connection", vi: "chỉ kết nối WebSocket relay đó" };
+const CONNECTION_HOLDER: Record<Locale, string> = { en: "only that connection", vi: "chỉ kết nối đó" };
 
 /** Who started an unfinished file, for a discard of it that is not destructive: the same holder that is asking now. */
 const SURFACE_STARTERS: Record<MachineSurface, Record<Locale, string>> = {
   mcp: { en: "an MCP client", vi: "một client MCP" },
-  relay: { en: "a WebSocket relay client", vi: "một client qua WebSocket relay" },
+  relay: { en: "an app connected from elsewhere", vi: "một ứng dụng kết nối từ xa" },
   "cli-api": { en: "a clarkcant api command", vi: "một lệnh clarkcant api" },
 };
 const CONNECTION_STARTER: Record<Locale, string> = { en: "this same connection", vi: "chính kết nối này" };
@@ -409,7 +409,7 @@ const FAILURE_REASONS: Record<string, Record<Locale, string>> = {
   APPROVAL_FORGED: { en: "the request changed after it was shown.", vi: "yêu cầu đã thay đổi sau khi được hiển thị." },
   APPROVAL_STALE: { en: "the file changed since the card was shown.", vi: "tệp đã thay đổi kể từ khi thẻ được hiển thị." },
   RESOURCE_NOT_FOUND: { en: "the widget is no longer in this conversation.", vi: "widget không còn trong hội thoại này." },
-  POLICY_REFUSED: { en: "your execution policy now refuses it.", vi: "chính sách thực thi của bạn hiện từ chối việc này." },
+  POLICY_REFUSED: { en: "your settings no longer allow it.", vi: "cài đặt của bạn hiện không cho phép việc này." },
 };
 
 /** What failed, what was kept and what happens next, for a card the person approved that then could not run. */

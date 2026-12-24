@@ -8,6 +8,7 @@ import {
   type LayoutContainerNode,
   type LayoutNode,
   GRAPH_EVENTS,
+  MAX_GRAPH_LIST,
   MAP_SELECT_OPERATION,
   MAP_VIEW_OPERATION,
   type PartRows,
@@ -299,12 +300,17 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
   // On a fresh authoritative read, discard any picks that no longer belong to the selected place.
   if (activePicks.length !== picks.length && (readOnly || local?.storedKey !== storedKey)) setPicks(activePicks);
 
+  /** The part whose pick was too long for the parts it filters, so it can say so instead of leaving them as they were in silence. */
+  const [overfull, setOverfull] = useSurfaceViewState<string | undefined>("overfull", undefined);
+
   /** An event refused on the page never reaches the node. History stays local even when the graph accepts it. */
   const applyLocally = (section: CompositeSurfaceSection, event: string, payload: Record<string, unknown>): void => {
     if (graph === undefined) return;
     const outcome = applyGraphEvent(graph, values, {
       sectionId: section.sectionId, definitionId: section.definitionRef.id, props: section.props, event, payload,
     });
+    const tooLong = !outcome.ok && Object.values(payload).some((value) => Array.isArray(value) && value.length > MAX_GRAPH_LIST);
+    if (tooLong || overfull === section.sectionId) setOverfull(tooLong ? section.sectionId : undefined);
     if (!outcome.ok) return;
     setLocal({ storedKey, values: outcome.values });
     const send = !readOnly && graphBound.has(section.sectionId) ? onIntent : undefined;
@@ -482,6 +488,11 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
           </p>
         ) : (
           <SurfaceViewScope id={section.sectionId}>
+          {overfull === section.sectionId && (
+            <p className="cc-freshness" role="status" data-pick-overfull="true" style={{ margin: 0 }}>
+              {t("widgets.surface.pickOverfull").replace("{max}", String(MAX_GRAPH_LIST))}
+            </p>
+          )}
           <PartHostProvider value={host}>
           <Renderer
             definitionId={section.definitionRef.id}

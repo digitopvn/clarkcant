@@ -1319,7 +1319,7 @@ export class GatewayClient {
    */
   openTerminalSocket(handlers: {
     onFrame: (frame: TerminalServerFrame) => void;
-    onClose: (reason: string) => void;
+    onClose: (reason: string, code: number) => void;
   }): TerminalConnection {
     return connectTerminalSocket({ url: terminalSocketUrl(this.#baseUrl), token: this.#token, ...handlers });
   }
@@ -3235,7 +3235,7 @@ export class GatewayClient {
 
   /** The image service this node offers for photo edits, and what stands before a send. Never anything of its key. */
   async imageEditSetup(): Promise<ImageEditSetup> {
-    return imageEditSetupSchema.parse(await this.#call("GET", "/image-edits/provider", undefined, { cache: "no-store" }));
+    return imageEditSetupSchema.parse(await this.#call("GET", "/image-edits/provider?copies=1", undefined, { cache: "no-store" }));
   }
 
   /** Save the image service's key. The value travels once, in this request. */
@@ -3264,7 +3264,7 @@ export class GatewayClient {
   /** The photo edits of a conversation or of one attached picture, newest first. */
   async imageEdits(scope: { conversationId: string } | { attachmentId: string }): Promise<ImageEditView[]> {
     const query = "conversationId" in scope ? { conversation: scope.conversationId } : { attachment: scope.attachmentId };
-    const path = `/image-edits?${new URLSearchParams(query).toString()}`;
+    const path = `/image-edits?${new URLSearchParams({ ...query, copies: "1" }).toString()}`;
     return imageEditListSchema.parse(await this.#call("GET", path, undefined, { cache: "no-store" })).edits;
   }
 

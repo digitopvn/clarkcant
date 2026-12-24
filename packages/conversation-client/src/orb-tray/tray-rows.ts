@@ -49,6 +49,35 @@ export function rowsMeant(rows: readonly TrayRow[], { trayPosition, trayThing, t
   return [...new Set(meant.filter((row) => row !== undefined))];
 }
 
+/**
+ * The same for several places at once, and every one of them has to be there: `undefined` when one is not, and
+ * `"unclear"` when the numbers drawn on the things and their order among the pictures come to different things.
+ */
+export function severalMeant(
+  rows: readonly TrayRow[],
+  { trayPositions = [], trayThing, trayNumbered }: Pick<AppIntent, "trayPositions" | "trayThing" | "trayNumbered">,
+): readonly TrayRow[] | "unclear" | undefined {
+  const at = (among: readonly TrayRow[]): readonly TrayRow[] | undefined => {
+    const found = trayPositions.map((place) => among.at(place < 0 ? place : place - 1));
+    return found.every((row) => row !== undefined) ? [...new Set(found)] : undefined;
+  };
+  const counted = at(trayThing === "picture" ? rows.filter(isPicture) : rows);
+  // "The last two pictures" are counted, as no number is drawn from the end.
+  const drawn = trayThing === "picture" && trayPositions.every((place) => place > 0) ? at(rows) : counted;
+  const pictures = drawn !== undefined && (trayThing !== "picture" || drawn.every(isPicture));
+  if (counted === undefined || drawn === undefined) {
+    if (trayNumbered !== true) return pictures ? (drawn ?? counted) : counted;
+    // As for one: a number on something that is no picture, where there is a picture of that number too, could be either.
+    const among = rows.filter(isPicture);
+    const either = !pictures && drawn !== undefined && trayPositions.some((place) => among[place - 1] !== undefined && !isPicture(rows[place - 1] as TrayRow));
+    return either ? "unclear" : (drawn ?? counted);
+  }
+  if (counted.length === drawn.length && counted.every((row) => drawn.includes(row))) return counted;
+  // By number, pictures alone are what the numbers say. By order, no thing that is no picture is meant.
+  if (trayNumbered === true) return pictures ? drawn : "unclear";
+  return pictures ? "unclear" : counted;
+}
+
 /** The applications the things came from, each once, in the order they are drawn. */
 export function sourceApps(rows: readonly TrayRow[]): string[] {
   return [...new Set(rows.flatMap((row) => {

@@ -1,11 +1,12 @@
 import { IMAGE_EDIT_INSTRUCTION_MAX, IMAGE_EDIT_VERSION, type ImageEditRequest, type ImageEditStep, type ImageEditView } from "@clarkcant/contracts";
 
 import { toBase64 } from "./attachments.ts";
-import { decodePhotoPng, encodePhotoPng, type Pixels } from "./local-photo-png.ts";
+import { decodePhotoPng, type Pixels } from "./local-photo-png.ts";
 import {
   digestPixels, fillMarkedArea, fillRevision, validRemoval, type PhotoFill, type PhotoRevision, type RemovalInput,
 } from "./local-photo-removal.ts";
-import { cropPixels, photoPixels, type LocalPhoto } from "./local-photo.ts";
+import { cropPixels, photoPixels, sameArea, type LocalPhoto, type PhotoRegion } from "./local-photo.ts";
+import { preparePhotoCopy, wholeOf, type PhotoCopy } from "./photo-service-copy.ts";
 
 /**
  * Between the photo editor's versions and an image service's requests.
@@ -31,13 +32,15 @@ export function serviceRequestsIn(edit: PhotoRevision): string[] {
 
 /** How a version came to be, in order, so it can be made again from the original. */
 export function transformationsOf(edit: PhotoRevision): ImageEditStep[] {
-  return layersOf(edit).flatMap(({ id, brightness, contrast, region, fill }): ImageEditStep[] => {
-    const adjust: ImageEditStep = { kind: "adjust", revisionId: id, brightness, contrast, ...(region && { region }) };
+  return layersOf(edit).flatMap(({ id, brightness, contrast, saturation, region, crop, fill }): ImageEditStep[] => {
+    const adjust: ImageEditStep = {
+      kind: "adjust", revisionId: id, brightness, contrast, ...(saturation && { saturation }), ...(region && { region }), ...(crop && { crop }),
+    };
     if (!fill) return [adjust];
-    const { inputSha256, outputSha256, requestId } = fill;
+    const { inputSha256, outputSha256, requestId, part } = fill;
     const made = { region: fill.region, inputSha256, outputSha256 };
     return [
-      requestId === undefined ? { kind: "local-fill", method: "local-edge-fill@1", ...made } : { kind: "provider-edit", requestId, ...made },
+      requestId === undefined ? { kind: "local-fill", method: "local-edge-fill@1", ...made } : { kind: "provider-edit", requestId, ...(part && { part }), ...made },
       adjust,
     ];
   });
@@ -54,14 +57,22 @@ export interface ServiceRequestContext {
   /** The person's own words, when they typed the command. */
   text?: string | undefined;
   retryOf?: string | undefined;
+  /** The copy the person was shown the size of, which is then the one that is sent. */
+  copy?: PhotoCopy | undefined;
+  /** Without a copy, the part an earlier request sent of this same version. */
+  part?: PhotoRegion | undefined;
 }
+
+/** What is sent when it is not all of the picture. */
+const onlyPart = (photo: LocalPhoto, part: PhotoRegion): PhotoRegion | undefined => sameArea(part, wholeOf(photo.source)) ? undefined : part;
 
 /** The one request about this version and this area. Everything it names is read here, before anything is sent. */
 export async function serviceRequest(requestId: string, input: RemovalInput, context: ServiceRequestContext): Promise<ImageEditRequest> {
-  const { photo, provider, retryOf } = context;
-  const { width, height } = photo.source;
-  const pixels = photoPixels(photo.source, input.edit);
-  const png = new Uint8Array(await (await encodePhotoPng(pixels)).arrayBuffer());
+  const { photo, provider, retryOf, copy = await preparePhotoCopy(photo, input.edit, context.part ?? wholeOf(photo.source)) } = context;
+  if (copy.edit !== input.edit) throw new Error("This copy is of another version");
+  const { png } = copy;
+  const { width, height } = copy.part;
+  const part = onlyPart(photo, copy.part);
   const text = context.text?.trim().slice(0, IMAGE_EDIT_INSTRUCTION_MAX).trim();
   return {
     version: IMAGE_EDIT_VERSION,
@@ -72,7 +83,8 @@ export async function serviceRequest(requestId: string, input: RemovalInput, con
       attachmentId: context.attachmentId as ImageEditRequest["source"]["attachmentId"],
       digest: `sha256:${photo.sha256}` as ImageEditRequest["source"]["digest"],
       revisionId: input.edit.id,
-      pixelSha256: await digestPixels(pixels),
+      pixelSha256: await digestPixels(photoPixels(photo.source, input.edit)),
+      ...(photo.converted && { copy: { from: photo.converted } }),
     },
     input: {
       mimeType: "image/png",
@@ -80,6 +92,7 @@ export async function serviceRequest(requestId: string, input: RemovalInput, con
       contentBase64: toBase64(png),
     },
     region: input.region,
+    ...(part && { part }),
     instruction: { action: "remove-object", ...(text ? { text } : {}) },
     transformations: transformationsOf(input.edit),
     output: { width, height, mimeType: "image/png" },
@@ -110,16 +123,18 @@ async function resultPixels(png: Blob, signal: AbortSignal): Promise<Pixels> {
  * The version a service's picture makes: its pixels inside the marked area, and the input's own everywhere else.
  *
  * A service draws the whole picture again, so what lies outside the mark can come back slightly different. The person
- * marked one area; nothing beyond it is taken.
+ * marked one area; nothing beyond it is taken. `part` is what it was sent, when that was not the whole picture.
  */
 export async function serviceRevision(
-  photo: LocalPhoto, input: RemovalInput, requestId: string, png: Blob, signal: AbortSignal,
+  photo: LocalPhoto, input: RemovalInput, requestId: string, png: Blob, signal: AbortSignal, part?: PhotoRegion,
 ): Promise<ServiceRevision> {
   const { source } = photo;
   if (!validRemoval(source, input.region)) throw new RangeError("Invalid removal area");
   const image = await resultPixels(png, signal);
-  if (image.width !== source.width || image.height !== source.height) throw new Error("The result is not the size of the photo");
-  const revision = await fillRevision(source, requestId, input, { provider: "image-service", requestId, patch: cropPixels(image, input.region) });
+  const { x, y, width, height } = part ?? wholeOf(source);
+  if (image.width !== width || image.height !== height) throw new Error("The result is not the size of what was sent");
+  const patch = cropPixels(image, { ...input.region, x: input.region.x - x, y: input.region.y - y });
+  const revision = await fillRevision(source, requestId, input, { provider: "image-service", requestId, patch, ...(part && { part }) });
   return revision as ServiceRevision;
 }
 
@@ -138,8 +153,10 @@ export async function rebuildVersions(
     signal.throwIfAborted();
     const edit = versions.at(-1)!;
     if (step.kind === "adjust") {
-      const { revisionId: id, brightness, contrast, region } = step;
-      const next: PhotoRevision = { id, brightness, contrast, ...(region && { region }), ...(fill && { fill }) };
+      const { revisionId: id, brightness, contrast, saturation, region, crop } = step;
+      const next: PhotoRevision = {
+        id, brightness, contrast, ...(saturation && { saturation }), ...(region && { region }), ...(crop && { crop }), ...(fill && { fill }),
+      };
       // The original stands first by its own digest, and a step about it describes that same version.
       if (id !== edit.id) versions.push(next);
       fill = undefined;
@@ -148,7 +165,7 @@ export async function rebuildVersions(
     const input: RemovalInput = { originalSha256: photo.sha256, revision: versions.length - 1, edit, region: step.region };
     if (!validRemoval(photo.source, step.region)) throw new RangeError("Invalid removal area");
     const made = step.kind === "provider-edit"
-      ? await serviceRevision(photo, input, step.requestId, await resultOf(step.requestId), signal)
+      ? await serviceRevision(photo, input, step.requestId, await resultOf(step.requestId), signal, step.part)
       : await fillRevision(photo.source, crypto.randomUUID(), input, {
           provider: step.method, patch: fillMarkedArea(photoPixels(photo.source, edit), step.region),
         });

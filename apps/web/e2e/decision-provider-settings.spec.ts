@@ -135,7 +135,7 @@ test("each provider is chosen, Cloudflare says what it is missing, and its key i
   await slug.fill("openrouter/auto");
   await section.locator("[data-decision-model-use]").click();
   await expect(section.locator('[data-decision-outcome="selection"]')).toHaveAttribute("data-result", "failed", { timeout: 10_000 });
-  await expect(section.locator('[data-decision-outcome="selection"]')).toContainText("Node không nhận lựa chọn này");
+  await expect(section.locator('[data-decision-outcome="selection"]')).toContainText("Clark không nhận lựa chọn này");
   await expect(section.locator('[data-decision-outcome="selection"]')).not.toContainText("router");
   await expect(current).toHaveAttribute("data-decision-active-provider", "cloudflare");
   await slug.fill("typesafe/jev-1.13");

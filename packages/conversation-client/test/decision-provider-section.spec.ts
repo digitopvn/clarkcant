@@ -179,7 +179,7 @@ describe("the decision provider section", () => {
       expect(typesafe).toContain('data-decision-key-in-credentials="typesafe"');
       expect(typesafe).toContain('data-decision-key-go-to-credentials="typesafe"');
       expect(typesafe).toContain(messages["settings.decision.key.goToCredentials"]);
-      expect(typesafe).toContain(messages["settings.decision.key.inCredentials"].replace("{provider}", "TypeSafe Jev"));
+      expect(typesafe).toContain(messages["settings.decision.key.inCredentials"].replace("{provider}", "TypeSafe"));
       for (const provider of ["cloudflare", "openrouter"]) {
         expect(card(html, provider)).toContain(`data-decision-key-input="${provider}"`);
         expect(card(html, provider)).not.toContain("data-decision-key-go-to-credentials");
@@ -187,7 +187,7 @@ describe("the decision provider section", () => {
     }
     // With no TypeSafe key, the hint sends the person to Credentials rather than to a card with no field.
     expect(decisionHint(DEFAULT_NO_KEY, english)).toBe(
-      "There is no key for TypeSafe Jev. Save one in Credentials below; until then Clark uses its built-in rules.",
+      "There is no key for TypeSafe. Save one in Credentials below; until then Clark uses its built-in rules.",
     );
     expect(decisionHint(DEFAULT_NO_KEY, vietnamese)).toContain("danh sách Thông tin xác thực");
     expect(decisionHint({ ...DEFAULT_NO_KEY, provider: "openrouter" }, english)).toContain("Save one in its card below");
@@ -222,12 +222,12 @@ describe("the decision provider section", () => {
       expect(html).toContain('data-tone="warn"');
       expect(html).toContain('role="alert"');
     }
-    expect(decisionHint(DEFAULT_NO_KEY, english)).toContain("There is no key for TypeSafe Jev");
+    expect(decisionHint(DEFAULT_NO_KEY, english)).toContain("There is no key for TypeSafe");
     expect(decisionHint(states[3]!, english)).toBe(
-      "This configuration can't be used: Cloudflare needs an account id (CLOUDFLARE_ACCOUNT_ID). Enter the Cloudflare account id below (or set CLOUDFLARE_ACCOUNT_ID on the node); until then Clark uses its built-in rules.",
+      "This configuration can't be used: Cloudflare needs an account id (CLOUDFLARE_ACCOUNT_ID). Enter the Cloudflare account id below (or set CLOUDFLARE_ACCOUNT_ID on the computer running Clark); until then Clark uses its built-in rules.",
     );
     expect(decisionHint(states[3]!, vietnamese)).toBe(
-      "Cấu hình này chưa dùng được: Cloudflare cần một account id (CLOUDFLARE_ACCOUNT_ID). Nhập account id Cloudflare bên dưới (hoặc đặt CLOUDFLARE_ACCOUNT_ID trên node); trong lúc đó Clark dùng quy tắc có sẵn.",
+      "Cấu hình này chưa dùng được: Cloudflare cần một account id (CLOUDFLARE_ACCOUNT_ID). Nhập account id Cloudflare bên dưới (hoặc đặt CLOUDFLARE_ACCOUNT_ID trên máy đang chạy Clark); trong lúc đó Clark dùng quy tắc có sẵn.",
     );
     expect(decisionHint(states[1]!, english)).toContain("CLARKCANT_JEV_LOCAL_ONLY");
     expect(decisionHint(states[2]!, english)).toContain("CLARKCANT_JEV_ENABLED");
@@ -346,7 +346,7 @@ describe("the decision provider section", () => {
     const refusedSlug = new GatewayError(400, "INVALID_SCHEMA", "model: is an OpenRouter router, not a pinned model");
     const selection = decisionWriteFailure("selection", refusedSlug, vietnamese);
     expect(selection).toBe(
-      "Không lưu được; cấu hình trước đó vẫn giữ nguyên. Node không nhận lựa chọn này; hãy kiểm tra model hoặc account id.",
+      "Không lưu được; cấu hình trước đó vẫn giữ nguyên. Clark không nhận lựa chọn này; hãy kiểm tra model hoặc account id.",
     );
     expect(selection).not.toContain("OpenRouter router");
     expect(decisionWriteFailure("key:typesafe", new GatewayError(400, "INVALID_SCHEMA", "value: too long"), english)).toContain(
