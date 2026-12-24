@@ -375,14 +375,20 @@ describe("a sentence spoken about what is on the screen", () => {
     expect(on.frames.filter((frame) => String(frame["type"]).startsWith("turn-"))).toEqual([]);
   });
 
-  it("brings the pictures just taken, and says so when that is not allowed", async () => {
+  it("brings the pictures just taken, and gives Clark the sentence with the reason when that is not allowed", async () => {
     const on = await open();
     await begin(on);
     await finish(on, "So sánh hai ảnh vừa chụp giúp tôi");
-    await vi.waitFor(() => expect(on.said()).toHaveLength(1));
-    expect(on.said()[0]).toContain("chưa được phép");
+    await vi.waitFor(() => expect(answered).toHaveLength(1));
     expect(on.frames.find((frame) => frame["type"] === "turn-captures-ask")).toMatchObject({ count: 2 });
-    expect(answered).toEqual([]);
+    expect(answered[0]).toMatchObject({ text: "So sánh hai ảnh vừa chụp giúp tôi" });
+    expect(answered[0]?.pointed?.data()).toContain("chưa được phép");
+
+    await begin(on);
+    await finish(on, "Đừng gửi ảnh vừa chụp");
+    await vi.waitFor(() => expect(answered).toHaveLength(2));
+    expect(on.frames.filter((frame) => frame["type"] === "turn-captures-ask"), "nothing is looked for").toHaveLength(1);
+    answered.length = 0;
 
     const upload = await call("POST", "/attachments", { filename: "a.txt", conversationId: TALK, mime: "text/plain", contentBase64: Buffer.from("a").toString("base64") });
     const { attachmentId } = (upload.body as { attachmentRef: { attachmentId: string } }).attachmentRef;

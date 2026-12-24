@@ -111,6 +111,33 @@ describe("a number is only ever the thing it was given to", () => {
     expect(standing()).not.toContain(3);
   });
 
+  it("tells whoever cannot see it that a number has gone, once, and only when the screen has come to rest", () => {
+    const heard: string[] = [];
+    lens.subscribe(() => heard.at(-1) !== lens.getState().said && heard.push(lens.getState().said));
+    // A scroll takes them away a few at a time, and one of them is back before it ends.
+    const all = bounds;
+    for (const left of [[4], [4, 5], [4, 5, 6], [4, 5]]) {
+      bounds = all.filter((entry) => !left.includes(Number(entry.id.slice(6))));
+      vi.advanceTimersByTime(300);
+    }
+    vi.advanceTimersByTime(2_000);
+    const gone = heard.filter((said) => said.includes("không còn"));
+    expect(gone).toEqual(["Số 4 và 5 không còn trên màn hình như lúc đầu nên tôi đã cất đi. Các số khác vẫn giữ nguyên."]);
+
+    bounds = all;
+    vi.advanceTimersByTime(2_000);
+    bounds = all.filter((entry) => ![4, 7].includes(Number(entry.id.slice(6))));
+    vi.advanceTimersByTime(2_000);
+    expect(heard.filter((said) => said.includes("không còn")).slice(1), "four was told already").toEqual([expect.stringMatching(/^Số 7 không còn/)]);
+  });
+
+  it("does not tell twice what a refused choice has just said", () => {
+    bounds = bounds.filter((entry) => entry.id !== "sitem_4");
+    expect(() => choose(4)).toThrow("Số 4 không còn");
+    vi.advanceTimersByTime(2_000);
+    expect(lens.getState().said).not.toContain("Số 4");
+  });
+
   it("waits while one thing is opened on its own, and is the same number once the rest is back", () => {
     bounds = bounds.slice(0, 5);
     lens.run({ kind: "lens.open" });

@@ -245,6 +245,36 @@ describe.each(["conversation", "photo"])("%s voice startup", (mode) => {
   });
 });
 
+describe("a session opened before anybody touched the page", () => {
+  it("asks for audio again once the microphone is open, instead of waiting for a request the browser left unanswered", async () => {
+    const h = harness();
+    const order: string[] = [];
+    const waiting: (() => void)[] = [];
+    let microphone = false;
+    // What Chromium does: the early request stays open, and one made with the microphone open settles both.
+    const context = Object.assign(h.context as AudioContext, {
+      state: "suspended",
+      resume: () => new Promise<void>((resolve) => {
+        order.push(microphone ? "asked with the microphone open" : "asked early");
+        waiting.push(resolve);
+        if (!microphone) return;
+        Object.assign(context, { state: "running" });
+        for (const settle of waiting) settle();
+      }),
+    });
+    const states: string[] = [];
+    const session = await open(h, {
+      createAudioContext: () => context,
+      mediaDevices: { getUserMedia: () => {
+        microphone = true;
+        return Promise.resolve({ getTracks: () => h.tracks } as unknown as MediaStream);
+      } },
+    }, { onState: (state) => states.push(state) });
+    expect(order).toEqual(["asked early", "asked with the microphone open"]);
+    expect([session.state, states.at(-1)]).toEqual(["listening", "listening"]);
+  });
+});
+
 describe("one spoken edit in a local photo preview", () => {
   const photoEdit = { version: 1, revision: crypto.randomUUID() } as const;
   const edit = { kind: "adjust", field: "brightness", delta: 10 };

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { RecallCandidate, SceneSnapshot, TurnSnapshot, TurnThing } from "@clarkcant/contracts";
 
 import { groundSentence, targetsForClark, type Grounded, type GroundingDeps } from "../src/scene-grounding/ground.ts";
+import { asksForNothing } from "../src/scene-grounding/remarks.ts";
 import { dropTargetQuestion, targetAsked } from "../src/scene-grounding/questions.ts";
 import type { TurnEvidence } from "../src/scene-grounding/resolve.ts";
 
@@ -120,6 +121,22 @@ describe("a file on the message", () => {
   it("gives way to a name that fits and to what was pressed", () => {
     expect(did(say("xóa cái ảnh biển này", attached(1)))).toEqual(["canvas.remove", ["sitem_sea"]]);
     expect(did(say("xóa ảnh này", seen(PHOTOS, { pinned: ["attachment:att_0"] }, ["item:sitem_hill"])))).toEqual(["canvas.remove", ["sitem_hill"]]);
+  });
+});
+
+describe("a remark about what is on the screen", () => {
+  it.each([
+    "Cái này khó thật", "Cái này hay thật", "cái này đẹp quá nhỉ", "Tôi thích cái này", "cái này làm tôi nhớ Đà Lạt", "cai nay kho that", "số 3 khó thật", "mấy cái này chạy chậm ghê", "cái này không đẹp lắm",
+    "this is really hard", "Wow, this one looks great", "I like this one", "that reminds me of home",
+  ])("asks for nothing: “%s”", (text) => {
+    expect(asksForNothing(text)).toBe(true);
+  });
+
+  it.each([
+    "so sánh cái này với cái kia", "tóm tắt cái này", "cái này là gì?", "cái này là gì", "cái này dịch sang tiếng Anh", "cái này cần sửa lại", "cái này đúng không", "sửa giúp tôi cái này", "cái này dài quá, rút gọn đi", "hãy xem cái này", "viết chú thích cho cái bên trái",
+    "cai nay dich sang tieng Anh", "what is this", "is this one right", "make this shorter", "can you check this one", "this should be blue", "this one is too long, summarize it", "xóa cái này",
+  ])("asks for something: “%s”", (text) => {
+    expect(asksForNothing(text)).toBe(false);
   });
 });
 
@@ -247,6 +264,24 @@ describe("asking which", () => {
     expect(say("Ảnh này chụp ở đâu vậy?", seen(STACKED, {}, ["item:sitem_lake"]))).toMatchObject({ kind: "data", request: null, targets: [{ ref: "item:sitem_lake", why: "pressed" }] });
     say("xóa cái bên trái", seen(STACKED));
     expect(say("cái phía dưới là ảnh chụp ở đâu?", seen(STACKED))).toMatchObject({ kind: "data", request: null });
+  });
+
+  it.each([["ảnh số 2", "lake"], ["xóa ảnh số 2 nhé", "lake"], ["tấm ảnh thứ hai", "lake"], ["photo number 2", "lake"], ["the second photo please", "lake"], ["ảnh số 1", "sea"]])("takes “%s”, a kind of thing with its number, for that one", (answer, id) => {
+    say("xóa cái bên trái", seen(STACKED));
+    expect(did(say(answer, seen(STACKED)))).toEqual(["canvas.remove", [`sitem_${id}`]]);
+  });
+
+  it("does not take a kind and a number that do not go together, or that name another one, for an answer", () => {
+    now = [STACKED[0]!, { id: "lake", title: "Kế hoạch", x: 10, y: 300, look: "document" }];
+    say("xóa cái bên trái", seen(now));
+    expect(say("ảnh số 2", seen(now)), "number two is no picture").toEqual({ kind: "none" });
+    now = [{ ...STACKED[0]!, title: "Ảnh số 2" }, { ...STACKED[1]!, title: "Ảnh số 1" }];
+    say("xóa cái bên trái", seen(now));
+    expect(did(say("ảnh số 2", seen(now))), "that is what it is called").toEqual(["canvas.remove", ["sitem_sea"]]);
+    say("xóa cái bên trái", seen(STACKED));
+    expect(did(say("ảnh số 2 chụp ở đâu", seen(STACKED)))).not.toEqual(["canvas.remove", expect.anything()]);
+    say("xóa cái bên trái", seen(STACKED));
+    expect(did(say("hai năm", seen(STACKED)))).not.toEqual(["canvas.remove", expect.anything()]);
   });
 
   it("keeps a question for two minutes", () => {

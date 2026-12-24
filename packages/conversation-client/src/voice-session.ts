@@ -796,11 +796,12 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
         track.onmute = onDeviceLost;
       }
     }
+    // Asked again before the first request is waited for. On a page nobody has touched the browser leaves that one
+    // unanswered instead of refusing it, and grants one made with the microphone open, which settles both. A context
+    // that stayed suspended would capture nothing while reporting that it was listening.
+    if (context.state !== "running") await context.resume().catch(() => undefined);
     await resumption;
     if (closed) return;
-    // Asked again, because the first request may have been made before the node answered and a
-    // context that stayed suspended would capture nothing while reporting that it was listening.
-    if (context.state !== "running") await context.resume().catch(() => undefined);
     if (context.state !== "running") {
       throw new Error(
         "the browser would not start audio for this page, so the microphone cannot be captured; click the page and try again",

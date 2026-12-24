@@ -27,6 +27,16 @@ export function setOperatorHandback(db: Database, ready: boolean): void {
   else operators.delete(db);
 }
 
+const delivered = new WeakMap<object, ProtectedShot["ways"][number]>();
+
+/** Which way a waiting shot got its picture. The first one the person accepted stands, and the other way is told so. */
+export const shotDeliveredBy = (source: object): ProtectedShot["ways"][number] | undefined => delivered.get(source);
+
+/** Called in the same step that keeps the picture, after `shotDeliveredBy` said there is none. */
+export function markShotDelivered(source: object, way: ProtectedShot["ways"][number]): void {
+  delivered.set(source, way);
+}
+
 /** The private half of a request the public capture leaves waiting. */
 export function protectedShotFor(input: {
   conversationId: string; expiresAt: Instant; variables?: NodeJS.ProcessEnv; platform?: string;

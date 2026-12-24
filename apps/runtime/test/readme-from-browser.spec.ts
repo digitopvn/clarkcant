@@ -15,6 +15,7 @@ import { allRows, getTask } from "@clarkcant/storage";
 import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { configureDashboardReview, stopDashboardReview } from "../src/dashboard-review.ts";
 import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
 import type { WebsiteCaptureHost } from "../src/project-website.ts";
 import { createTaskDispatcher, type TaskDispatcher } from "../src/task-dispatch.ts";
@@ -51,6 +52,13 @@ vi.mock("../src/project-website.ts", async (load) => {
     captureProjectGuide: capture,
   };
 });
+
+/** The operator at the terminal, whose answer each test gives by itself. */
+const terminal = vi.hoisted(() => ({ answer: undefined as ((image: unknown) => void) | undefined }));
+vi.mock("@clarkcant/browser-playwright", async (load) => ({
+  ...await load<typeof import("@clarkcant/browser-playwright")>(),
+  requestDashboardReview: () => new Promise((resolve) => { terminal.answer = resolve; }),
+}));
 
 const { it, settled } = trackedTests(120_000);
 let dir: string;
@@ -416,5 +424,52 @@ describe("a dashboard that needs the person's own sign-in", () => {
     const answer = await browser.request("POST", `/tasks/${taskId}/desktop-shot`, { version: 1, conversationId: id, shotId: shot.shotId, ...captured(shot.shotId) }, composer);
     expect([answer.status, answer.json()["code"]]).toEqual([410, "SHOT_NOT_WAITING"]);
     expect(await cards(id)).toHaveLength(1);
+  });
+
+  /** The words Clark itself put in a conversation, without its cards. */
+  const said = async (id: string) => ((await browser.request("GET", `/conversations/${id}/timeline?window=latest`)).json() as { messages: { blocks: MessageBlock[] }[] })
+    .messages.flatMap(({ blocks }) => blocks).flatMap((block) => (block.type === "text" ? [block.content] : []));
+  const desktopShot = (taskId: string, id: string, shotId: string) =>
+    browser.request("POST", `/tasks/${taskId}/desktop-shot`, { version: 1, conversationId: id, shotId, ...captured(shotId) }, composer);
+  const masked = png(99, 0, 64);
+  const shared = { bytes: masked, digest: "sha256:" + createHash("sha256").update(masked).digest("hex"), width: 64, height: 64, maskCount: 1 };
+
+  for (const first of ["desktop", "terminal"] as const) it(`keeps the first picture when both ways deliver one, and tells the second: ${first} first`, async () => {
+    const tty = [process.stdin, process.stdout].map((stream) => [stream, Object.getOwnPropertyDescriptor(stream, "isTTY")] as const);
+    for (const [stream] of tty) Object.defineProperty(stream, "isTTY", { value: true, configurable: true });
+    const { db } = node.services.runtime;
+    terminal.answer = undefined;
+    try {
+      const file = join(dir, "review.json");
+      writeFileSync(file, JSON.stringify({
+        projectDirectory: join(dir, "projects", "Multix"), repository: "example/multix",
+        signInUrl: "http://127.0.0.1:8123/login", documentUrl: "http://127.0.0.1:8123/reports", accountSelector: "header strong", signedOutSelector: "form",
+      }));
+      expect(await configureDashboardReview(db, file)).toBeDefined();
+      const { id, taskId, shot } = await waitingShot();
+      await vi.waitFor(() => { expect(terminal.answer).toBeDefined(); });
+      if (first === "desktop") {
+        const accepted = await desktopShot(taskId, id, shot.shotId);
+        expect(accepted.status, accepted.text).toBe(200);
+        terminal.answer!(shared);
+        await vi.waitFor(async () => { expect((await said(id)).join("\n")).toContain("lần chụp này đã có ảnh bạn chụp từ màn hình"); });
+      } else {
+        terminal.answer!(shared);
+        await vi.waitFor(async () => { expect(await cards(id)).toHaveLength(2); });
+        const refused = await desktopShot(taskId, id, shot.shotId);
+        expect([refused.status, refused.json()["code"]]).toEqual([409, "SHOT_TAKEN"]);
+      }
+      // The public pictures and the one that came first.
+      const kept = await cards(id);
+      expect(kept).toHaveLength(2);
+      const card = kept.map((block) => taskSummaryCardSchema.parse(block)).find(({ goal }) => goal === "Dashboard · Multix");
+      expect(card?.websitePreview?.digest).toBe(first === "desktop" ? captured(shot.shotId).ref.region!.digest : shared.digest);
+    } finally {
+      stopDashboardReview(db, true);
+      for (const [stream, was] of tty) {
+        if (was) Object.defineProperty(stream, "isTTY", was);
+        else delete (stream as { isTTY?: boolean }).isTTY;
+      }
+    }
   });
 });

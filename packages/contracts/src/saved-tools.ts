@@ -478,6 +478,8 @@ export interface SavedToolDraft {
 export type SavedToolIssueCode =
   | "missing"
   | "type"
+  /** Numbers with more digits than one can hold, which stay text and are not rounded. */
+  | "digits"
   | "unit-conflict"
   | "unit-mixed"
   | "unit-unknown"

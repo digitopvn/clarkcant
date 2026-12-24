@@ -10,6 +10,7 @@ import { type PartHost, daysItCouldBe, findRow, focusUndo, followedTable, placeC
 export const ORIGIN_KEYS: Readonly<Record<ValueOrigin, MessageKey>> = {
   user: "composition.origin.user",
   file: "composition.origin.file",
+  stated: "composition.origin.stated",
   calculated: "composition.origin.calculated",
   assumed: "composition.origin.assumed",
 };

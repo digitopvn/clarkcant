@@ -106,17 +106,38 @@ function writtenNumber(text: string): WrittenNumber | undefined {
   };
 }
 
-function numberFrom(written: WrittenNumber, decimal: DecimalMark): number | undefined {
-  const { body } = written;
+/** The digits of a body with a dot before its fraction, or nothing when it is not grouped the way that mark goes with. */
+function plainDigits(body: string, decimal: DecimalMark): string | undefined {
   if (!(decimal === "dot" ? DOT_DECIMAL : COMMA_DECIMAL).test(body)) return undefined;
-  const plain = decimal === "dot" ? body.replaceAll(",", "") : body.replaceAll(".", "").replace(",", ".");
-  const value = Number(plain);
+  return decimal === "dot" ? body.replaceAll(",", "") : body.replaceAll(".", "").replace(",", ".");
+}
+
+function numberFrom(written: WrittenNumber, decimal: DecimalMark): number | undefined {
+  const value = Number(plainDigits(written.body, decimal));
   return Number.isFinite(value) ? (written.negative ? -value : value) : undefined;
 }
 
+const digitsOf = (written: string): string => written.replace(/e.*$/iu, "").replace(/\D/gu, "").replace(/^0+|0+$/gu, "");
+
+/** Whether a number, written with a dot before its fraction, still has every digit it was written with once it is one. */
+export function keepsEveryDigit(written: string): boolean {
+  const digits = digitsOf(written);
+  const value = Number(written);
+  if (digits === "" || !Number.isFinite(value)) return digits === "" && value === 0;
+  return digits.length <= 100 && digitsOf(value.toPrecision(digits.length)) === digits;
+}
+
+/** Whether a cell is a number with more digits than one can hold: an order or an account number, which stays the text it is. */
+export function hasTooManyDigits(cell: SavedToolCell | undefined, decimal: DecimalMark): boolean {
+  const written = typeof cell === "string" ? writtenNumber(cell) : undefined;
+  const plain = written === undefined ? undefined : plainDigits(written.body, decimal);
+  return plain !== undefined && !keepsEveryDigit(plain);
+}
+
+/** A number as it is written, never a rounded one. */
 export function readNumber(cell: SavedToolCell | undefined, decimal: DecimalMark): number | undefined {
   if (typeof cell === "number") return Number.isFinite(cell) ? cell : undefined;
-  if (typeof cell !== "string") return undefined;
+  if (typeof cell !== "string" || hasTooManyDigits(cell, decimal)) return undefined;
   const written = writtenNumber(cell);
   return written === undefined ? undefined : numberFrom(written, decimal);
 }

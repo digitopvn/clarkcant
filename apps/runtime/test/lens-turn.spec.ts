@@ -97,6 +97,20 @@ describe("choosing by number", () => {
     expect(readLensTurn("compare them", lens(9), "en")).toBeUndefined();
   });
 
+  it("means only what is chosen by all of them, and everything there is while nothing is", () => {
+    const some = lens(9, { chosen: [2, 4, 7] });
+    for (const text of ["xóa hết", "Xóa hết đi", "xóa tất cả", "xóa hết chúng đi", "delete them all", "delete all of them", "delete all", "remove them all please", "gỡ hết"]) {
+      expect(readLensTurn(text, some, "vi"), text).toEqual({ kind: "things", verb: "remove", numbers: [2, 4, 7] });
+    }
+    expect(readLensTurn("gom hết lại", some, "vi")).toEqual({ kind: "things", verb: "group", numbers: [2, 4, 7] });
+    expect(readLensTurn("xóa hết trừ số 4", some, "vi")).toEqual({ kind: "things", verb: "remove", numbers: [2, 7] });
+    expect(readLensTurn("xóa hết trừ số 3", some, "vi"), "three is not one of them, so everything was meant").toEqual({ kind: "things", verb: "remove", numbers: [1, 2, 4, 5, 6, 7, 8, 9] });
+    expect(chosen("chọn hết", some), "to choose is to say what there is to choose from").toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(readLensTurn("xóa hết", lens(3), "vi")).toEqual({ kind: "things", verb: "remove", numbers: [1, 2, 3] });
+    expect(readLensTurn("delete them all", lens(3), "en")).toBeUndefined();
+    expect(readLensTurn("xóa hết", lens(9, { chosen: [2, 4], gone: [4] }), "vi"), "one of the chosen went").toMatchObject({ kind: "say", say: expect.stringContaining("Số 4 không còn") });
+  });
+
   it.each(["giải thích thêm về lịch sử Huế", "cho tôi thêm ví dụ", "thêm 5 phút", "nói chung là ổn", "chúng tôi cần báo cáo", "tìm chung cư gần đây"])("does not find 'them' in “%s”", (text) => {
     expect(readLensTurn(text, lens(9, { chosen: [2, 7] }), "vi")).toBeUndefined();
   });
@@ -121,6 +135,27 @@ describe("choosing by number", () => {
 
   it.each(["PR số 3 đã merge chưa?", "issue số 788 thế nào rồi", "xem issue số 12 giúp tôi", "nhà số 12 đường Lê Lợi", "phòng số 7 còn trống không", "Bài số 5 giải thế nào?", "điều khoản số 4 nói gì", "what happened to issue number 12?", "go to page number 40"])("leaves the number of something else alone in “%s”", (text) => {
     expect(readLensTurn(text, lens(10), "vi")).toBeUndefined();
+  });
+
+  it.each([
+    "Mục 3 của hợp đồng nói gì?", "mục 3 của hợp đồng", "xóa mục 3 của hợp đồng", "tóm tắt mục 3 trong hợp đồng này", "Trong hợp đồng, mục 3 ghi gì?", "mục 3 ở trong tài liệu này là gì", "theo hợp đồng thì mục 3 thế nào", "mục số 3 của nghị định 100",
+    "what does item 3 of the contract say", "explain item 3 in the contract", "in the contract, what does item 3 say", "delete item 3 of the contract",
+  ])("leaves a number inside a document to the document in “%s”", (text) => {
+    expect(readLensTurn(text, lens(10, { chosen: [1] }), "vi")).toBeUndefined();
+  });
+
+  it.each([["số 2 có trong hợp đồng không?", [2]], ["đưa số 2 vào hợp đồng", [2]], ["số 3 của màn hình là gì", [3]], ["so sánh số 2 với hợp đồng", [2]], ["giải thích số 3 trong danh sách này", [3]]])("still means the thing on the screen by “%s”", (text, numbers) => {
+    expect(readLensTurn(text, lens(10), "vi")).toEqual({ kind: "things", verb: null, numbers });
+  });
+
+  it.each(["hai năm", "2 năm", "mười năm", "hai mươi năm", "năm năm", "two years", "lấy hai năm", "xóa hai năm", "thêm hai năm nữa", "so sánh hai năm gần đây", "tóm tắt 2 năm qua", "compare two years"])("chooses nothing by a length of time: “%s”", (text) => {
+    expect(readLensTurn(text, lens(30, { chosen: [1] }), "vi")).toBeUndefined();
+  });
+
+  it("still hears a five after another number", () => {
+    for (const text of ["hai, năm", "hai và năm", "số hai, năm", "2, 5", "số 2 với số năm"]) expect(chosen(text), text).toEqual([2, 5]);
+    expect(chosen("ba bốn năm")).toEqual([3, 4, 5]);
+    expect(readLensTurn("so sánh hai với năm", lens(), "vi")).toEqual({ kind: "things", verb: null, numbers: [2, 5] });
   });
 
   it("puts numbers up and away with whole sentences in both languages", () => {

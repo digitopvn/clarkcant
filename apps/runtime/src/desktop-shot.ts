@@ -5,6 +5,7 @@ import {
   DESKTOP_SHOT_MAX_BYTES, desktopShotRequestSchema, taskSummaryCardSchema,
 } from "@clarkcant/contracts";
 
+import { markShotDelivered, shotDeliveredBy } from "./capture-sources.ts";
 import { ownerLocale } from "./host-text.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
@@ -68,11 +69,10 @@ export async function acceptDesktopShot(
     return refuse(409, "CAPTURE_CHANGED", "This is not the picture the desktop app described. Take it again.");
   }
   const earlier = taken.get(source);
-  // The same picture sent twice is one lost answer. Another picture never replaces one the person has seen.
-  if (earlier) {
-    return earlier.card.websitePreview?.digest === digest ? { ok: true, card: earlier.card }
-      : refuse(409, "SHOT_TAKEN", "This shot already has a picture. Ask for new screenshots to take it again.");
-  }
+  // The same picture sent twice is one lost answer. Another picture never replaces one the person has seen, here or at the terminal.
+  const hasOne = () => refuse(409, "SHOT_TAKEN", "This shot already has a picture. Ask for new screenshots to take it again.");
+  if (earlier?.card.websitePreview?.digest === digest) return { ok: true, card: earlier.card };
+  if (shotDeliveredBy(source)) return hasOne();
   if (checking.has(source)) return refuse(409, "SHOT_BUSY", "Another picture for this shot is being checked.");
   checking.add(source);
   // What this node did, which is to check it. How long the person took to capture it is not known here.
@@ -87,6 +87,7 @@ export async function acceptDesktopShot(
     }
     if (waiting() !== source) return refuse(410, "SHOT_NOT_WAITING", "This shot is no longer waiting. Ask for the screenshots again.");
     if (!inTime()) return refuse(410, "CAPTURE_EXPIRED", "This picture has expired. Take it again.");
+    if (shotDeliveredBy(source)) return hasOne();
     const vi = ownerLocale(runtime) === "vi";
     const at = conductor.now();
     const card = taskSummaryCardSchema.parse({
@@ -98,6 +99,7 @@ export async function acceptDesktopShot(
         : "You captured this from your own screen. It is only in memory and nothing in it is masked. Check it for private details before attaching.",
       websitePreview: { version: 1, conversationId, width, height, digest, expiresAt: source.frames[0]!.pointer.expiresAt },
     });
+    markShotDelivered(source, "desktop-capture");
     taken.set(source, { card, bytes });
     recordShotTaken(conductor, { conversationId, taskId }, { digest });
     appendHostReply(services, { conversationId, at, blocks: [card] });

@@ -1,6 +1,7 @@
 import type { SavedToolCell, SavedToolSource, SavedToolSourceView } from "@clarkcant/contracts";
 
 import { MAX_STATED_COLUMNS, MAX_STATED_ROWS, MAX_STATED_TEXT } from "../stated-data.ts";
+import { keepsEveryDigit } from "./values.ts";
 
 /**
  * Text a person pasted, or a file they picked, read as a table.
@@ -42,10 +43,14 @@ function finish(columns: string[], rows: Record<string, SavedToolCell>[]): Sourc
   return { ok: true, table: { columns, rows } };
 }
 
+/** A number as the text it was written in when reading it as one would round it. */
+const wholeNumbers = (_key: string, value: unknown, context?: { source?: string }): unknown =>
+  typeof value === "number" && context?.source !== undefined && !keepsEveryDigit(context.source) ? context.source : value;
+
 function readJsonRows(text: string): SourceRead {
   let value: unknown;
   try {
-    value = JSON.parse(text);
+    value = JSON.parse(text, wholeNumbers);
   } catch {
     return { ok: false, problem: "not-a-table" };
   }

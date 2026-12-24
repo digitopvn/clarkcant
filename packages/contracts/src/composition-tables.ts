@@ -45,8 +45,11 @@ export const MAX_COMPOSITION_GAPS = 6;
 export const MAX_CELL_TEXT = 500;
 export const MAX_TRANSFORM_FIELDS = 8;
 
-/** Where a value came from. Shown next to it, because a number a person gave and one Clark assumed are not alike. */
-export const VALUE_ORIGINS = ["user", "file", "calculated", "assumed"] as const;
+/**
+ * Where a value came from. Shown next to it, because a number a person gave and one Clark assumed are not alike. `file`
+ * was found in the file; `stated` is what Clark says stands in a file that could not be looked in, and only the host says so.
+ */
+export const VALUE_ORIGINS = ["user", "file", "stated", "calculated", "assumed"] as const;
 export type ValueOrigin = (typeof VALUE_ORIGINS)[number];
 
 export const COLUMN_TYPES = ["text", "number", "date", "boolean", "choice", "picture", "crop"] as const;

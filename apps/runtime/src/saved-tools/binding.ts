@@ -15,6 +15,8 @@ import { type Match, proposeColumns, typeFits } from "./matching.ts";
 import type { SourceTable } from "./sources.ts";
 import {
   type ColumnProfile,
+  type DecimalMark,
+  hasTooManyDigits,
   isBlank,
   measureRate,
   profileColumn,
@@ -84,6 +86,14 @@ function firstFailing(cells: readonly (SavedToolCell | undefined)[], works: (cel
   return { count: failing.length, ...(failing[0] === undefined ? {} : { example: String(failing[0]).slice(0, 60) }) };
 }
 
+/** What is said of a column whose values are not all numbers, or nothing when they are. */
+function notNumbers(cells: readonly (SavedToolCell | undefined)[], total: number, decimal: DecimalMark): SavedToolIssue[] {
+  const { count, example } = firstFailing(cells, (cell) => readNumber(cell, decimal) !== undefined);
+  if (count === 0) return [];
+  const long = cells.filter((cell) => hasTooManyDigits(cell, decimal)).length;
+  return [{ code: long === count ? "digits" : "type", choice: false, detail: { count, total, expected: "number", ...(example === undefined ? {} : { example }) } }];
+}
+
 function readField(
   field: SavedToolField,
   profile: ColumnProfile,
@@ -120,11 +130,8 @@ function readField(
     cells.every((cell) => isBlank(cell) || Math.abs(readNumber(cell, mark) ?? Number.POSITIVE_INFINITY) <= limit));
   const settled = choice.decimal ?? (possible.length === 1 ? possible[0] : undefined);
   const decimal = settled ?? profile.decimal;
-  const issues: SavedToolIssue[] = [];
-  const { count, example } = firstFailing(cells, (cell) => readNumber(cell, decimal) !== undefined);
-  if (count > 0) {
-    issues.push({ code: "type", choice: false, detail: { count, total: profile.filled, expected: field.type, ...(example === undefined ? {} : { example }) } });
-  } else if (profile.unclear === "decimal" && settled === undefined) {
+  const issues = notNumbers(cells, profile.filled, decimal);
+  if (issues.length === 0 && profile.unclear === "decimal" && settled === undefined) {
     const written = cells.find((cell) => !isBlank(cell) && readNumber(cell, "dot") !== readNumber(cell, "comma"));
     issues.push({ code: "decimal", choice: true, detail: { example: String(written) } });
   }
@@ -249,7 +256,7 @@ export function bindInput(request: BindInput): BoundInput {
       ? readField(field, profile, cells, choice, request.locale, limit)
       : {
           read: () => undefined,
-          issues: [{
+          issues: field.type === "number" ? notNumbers(cells, profile.filled, profile.decimal) : [{
             code: "type" as const, choice: false,
             detail: { count: profile.filled, total: profile.filled, expected: field.type, example: String(cells.find((cell) => !isBlank(cell)) ?? "").slice(0, 60) },
           }],

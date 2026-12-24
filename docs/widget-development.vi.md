@@ -895,7 +895,8 @@ dùng đang kéo.
   `REVISION_MISMATCH`. Trang hiện các dòng mới nhất, nói bên cạnh điều người dùng vừa sửa, và chỉ sửa lại khi họ yêu cầu.
 - **Thay đổi trên nhiều dòng có thể chờ.** Một đề xuất liệt kê từng dòng và tổng trước và sau, chưa dời gì, rồi được áp
   dụng hoặc bỏ đi.
-- **Nói rõ giá trị từ đâu ra.** Mỗi giá trị là do người dùng cho, từ tệp, được tính, hoặc do Clark giả định. Phần được vẽ
+- **Nói rõ giá trị từ đâu ra.** Mỗi giá trị là do người dùng cho, từ tệp, do Clark nói là từ tệp (`stated`), được tính,
+  hoặc do Clark giả định. Phần được vẽ
   từ giá trị giả định nói điều đó bằng lời, kể cả khi giá trị ấy đi qua phép tính. Dòng chưa có toạ độ được liệt kê là
   chưa có chỗ và không có ghim trên bản đồ, còn giá trị `required` bị thiếu được hỏi ngay trên bề mặt.
   "Do người dùng cho" được kiểm tra trên node: Clark chỉ được nói vậy về giá trị có trong chính tin nhắn của người dùng
@@ -904,6 +905,10 @@ dùng đang kéo.
   không phải khi các từ của nó nằm rải rác; ngày nói không kèm năm được tính cho năm gần đó. Giá trị khác vẫn được giữ và được đánh dấu là giả
   định, theo từng giá trị, và `edit_view` nói rõ những giá trị nào. Điều một câu trả lời hay một chương trình viết ra không
   phải bằng chứng, và ảnh hay bản ghi âm thì không đọc được để làm bằng chứng.
+  "Từ tệp" được tìm trong nội dung của chính tệp đó: tệp mà `source` nêu tên, hoặc các tệp người dùng đã gửi ở đó. Giá trị
+  không có trong tệp là giá trị giả định. Khi ở đây không có nội dung để tìm, như với bảng tính, ảnh hay tệp chưa được
+  gửi, node đánh dấu các giá trị là `stated` và bề mặt nói rằng đó là điều Clark nói. Đề xuất tự ghi `stated` thì không có
+  tác dụng gì khác: nó được kiểm tra như `file`.
   Người dùng có thể xác nhận một giá trị giả định mà không phải nhập lại. Tổng được cộng khi còn giá trị trống thì nêu tên
   giá trị đó, và tổng ghi đơn vị khác với các giá trị nó cộng thì bị từ chối.
 - **Không phần nào cấp quyền gì.** `canvas.action@1`, `canvas.form@1` và các thẻ riêng của host bị từ chối bên trong bề
@@ -1213,7 +1218,8 @@ benchmark được yêu cầu), `show_view` nhận chúng trong `data`, dưới 
   bao giờ là dữ liệu trực tiếp, cũng không phải dữ liệu mẫu. Mọi `datasetRef` trong props dùng cái tên đó, ở bất kỳ độ
   sâu nào, được trỏ tới dataset này trước khi view được dựng.
 - Tối đa 8 tên, mỗi tên 500 hàng và 32 trường. Một giá trị là chữ (tối đa 500 ký tự), số hữu hạn, true/false hoặc null;
-  số viết dưới dạng chữ (`"12%"`) vẫn là chữ. `columns` có thể liệt kê các trường theo thứ tự hiển thị; trường không hàng
+  số viết dưới dạng chữ (`"12%"`) vẫn là chữ. Số nguyên có nhiều chữ số hơn mức một số giữ được chính xác, chẳng hạn số
+  tài khoản, phải được đưa vào dưới dạng chữ. `columns` có thể liệt kê các trường theo thứ tự hiển thị; trường không hàng
   nào có sẽ bị từ chối, trường tên `__proto__` cũng vậy. Thứ gì không vừa đều bị từ chối toàn bộ, kèm lý do, và không
   view nào được dựng.
 - Khi dùng `props.layout`, đặt các hàng trong `data` ở cấp ngoài cùng của cùng lần gọi. Mỗi bảng, biểu đồ cột,

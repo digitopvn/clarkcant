@@ -1,5 +1,7 @@
 import { type CellValue, type ColumnType, type DateOrder, type WrittenDateLocale, columnDateOrder, dateOrderOf, foldRecallText, isIsoDay, readWrittenDay } from "@clarkcant/contracts";
 
+import { keepsEveryDigit } from "./saved-tools/values.ts";
+
 /**
  * Whether a value stands in what somebody wrote.
  *
@@ -40,18 +42,23 @@ const GROUPED = /^\d{1,3}(?:([.,])\d{3})(?:\1\d{3})*$/u;
 
 /** Every number a stretch of digits can be: "1.200" is a thousand and two hundred to one person and one and a fifth to another. */
 function readingsOf(digits: string): number[] {
+  // One that would be rounded is no reading of what is written.
+  return writingsOf(digits).filter(keepsEveryDigit).map(Number);
+}
+
+function writingsOf(digits: string): string[] {
   const plain = digits.replaceAll(" ", "");
   const marks = plain.replace(/\d/gu, "");
-  if (marks === "") return [Number(plain)];
+  if (marks === "") return [plain];
   const last = marks.at(-1) ?? "";
   const cut = plain.lastIndexOf(last);
-  const readings: number[] = [];
-  if (GROUPED.test(plain)) readings.push(Number(plain.replace(/[.,]/gu, "")));
+  const readings: string[] = [];
+  if (GROUPED.test(plain)) readings.push(plain.replace(/[.,]/gu, ""));
   const whole = plain.slice(0, cut);
   // The last mark is a decimal one when it stands once, and what comes before it is digits or groups in the other style.
-  if (marks.indexOf(last) === marks.length - 1 && (/^\d+$/u.test(whole) || GROUPED.test(whole))) readings.push(Number(`${whole.replace(/[.,]/gu, "")}.${plain.slice(cut + 1)}`));
+  if (marks.indexOf(last) === marks.length - 1 && (/^\d+$/u.test(whole) || GROUPED.test(whole))) readings.push(`${whole.replace(/[.,]/gu, "")}.${plain.slice(cut + 1)}`);
   // Too long to be one amount: "950000,2026" is two cells of a row somebody pasted.
-  if (readings.length === 0 || /^\d{4}/u.test(plain) || plain.length - cut > 4) readings.push(...plain.split(/[.,]/u).map(Number));
+  if (readings.length === 0 || /^\d{4}/u.test(plain) || plain.length - cut > 4) readings.push(...plain.split(/[.,]/u));
   return readings;
 }
 

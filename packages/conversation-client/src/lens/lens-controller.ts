@@ -37,6 +37,8 @@ const FOLLOW_MS = 150;
 /** Numbers nobody uses are in the way. */
 const UNUSED_MS = 120_000;
 const UNDO_MAX = 50;
+/** A scroll takes numbers away one after another. They are told together, once nothing has gone or come back for this long. */
+const AT_REST_MS = 600;
 
 /**
  * The numbers on the screen, whichever way they are used: a spoken or typed sentence, a key, or a press on one.
@@ -52,6 +54,9 @@ export function createLens(deps: LensDeps) {
   let past: (readonly number[])[] = [];
   let following: ReturnType<typeof setInterval> | undefined;
   let used = 0;
+  /** Numbers that went and were already said to have gone. */
+  let told = new Set<number>();
+  let restless = 0;
 
   const say = (key: MessageKey, values: Record<string, string | number> = {}): string => fillMessage(deps.t()(key), values);
   const spoken = (numbers: Iterable<number>): string => sayNumbers(numbers, deps.locale());
@@ -75,6 +80,7 @@ export function createLens(deps: LensDeps) {
     if (view === undefined) return;
     const now = new Map((deps.read()?.things ?? []).map((thing) => [thing.ref, thing]));
     let changed = false;
+    let retired = false;
     const entries = view.entries.map((entry): LensEntry => {
       const thing = now.get(entry.ref);
       const stands = thing !== undefined && sameThing(entry, thing);
@@ -82,11 +88,23 @@ export function createLens(deps: LensDeps) {
       const { rect } = entry;
       if (stands === entry.stands && Math.abs(x - rect.x) < 0.5 && Math.abs(y - rect.y) < 0.5 && Math.abs(width - rect.width) < 0.5 && Math.abs(height - rect.height) < 0.5) return entry;
       changed = true;
+      retired ||= stands !== entry.stands;
       return { ...entry, stands, rect: { x, y, width, height } };
     });
     if (!changed) return;
+    if (retired) restless = Date.now();
     if (!entries.some((entry) => entry.stands)) return void close(say("lens.said.gone"));
     set({ ...state, view: { ...view, entries } });
+  }
+
+  /** For whoever cannot see a number go. Each is told once, however often its thing comes and goes afterwards. */
+  function tellGone(): void {
+    const { view } = state;
+    if (view === undefined || Date.now() - restless < AT_REST_MS) return;
+    const gone = view.entries.filter((entry) => !entry.stands && !told.has(entry.number)).map((entry) => entry.number);
+    if (gone.length === 0) return;
+    for (const number of gone) told.add(number);
+    set({ ...state, said: say("lens.said.retired", { numbers: spoken(gone) }) });
   }
 
   function open(): string {
@@ -94,6 +112,7 @@ export function createLens(deps: LensDeps) {
     if (screen === undefined || screen.things.length === 0) throw new Error(say(screen !== undefined && screen.plain > 0 ? "lens.problem.plain" : "lens.problem.empty"));
     clearInterval(following);
     past = [];
+    told = new Set();
     used = Date.now();
     const entries = screen.things.map((thing, index): LensEntry => ({ ...thing, number: index + 1, stands: true }));
     const said = [
@@ -104,7 +123,10 @@ export function createLens(deps: LensDeps) {
     set({ view: { lensId: newId(), entries, chosen: [], undoable: false }, said });
     following = setInterval(() => {
       if (Date.now() - used > UNUSED_MS) close();
-      else look();
+      else {
+        look();
+        tellGone();
+      }
     }, FOLLOW_MS);
     return said;
   }
@@ -122,6 +144,7 @@ export function createLens(deps: LensDeps) {
     if (view === undefined || view.lensId !== lensId) throw new Error(say("lens.problem.old"));
     const there = new Set(standing(view));
     const gone = numbers.filter((number) => !there.has(number));
+    for (const number of gone) told.add(number);
     if (gone.length > 0) throw new Error(say("lens.problem.gone", { numbers: spoken(gone), there: spoken(there) }));
     const chosen = [...new Set(numbers)].sort((a, b) => a - b);
     if (chosen.join() !== view.chosen.join()) past = [...past, view.chosen].slice(-UNDO_MAX);
