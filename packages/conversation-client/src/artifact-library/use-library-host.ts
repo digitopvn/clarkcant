@@ -1,5 +1,7 @@
 import { type RefObject, useEffect, useRef } from "react";
 
+import { onDraftRequest } from "../dashboard/draft-request.ts";
+
 import type { MessageKey } from "../i18n/messages.ts";
 import { openStageChat } from "../stage/stage-presence.ts";
 import { type ArtifactCreateRequest, type ArtifactOpenRequest, ArtifactOpenRefused } from "./artifact-library.tsx";
@@ -80,6 +82,7 @@ export function useLibraryHost(deps: LibraryHostDeps): LibraryHost {
     // The library that asked is gone with the page it was on; the conversation is on screen if the widget is not found.
     if (instanceId !== undefined) void showPending.current(instanceId).catch(() => undefined);
   }, [conversationId, loaded]);
+  useEffect(() => onDraftRequest(prompt), []);
 
   return {
     canShowConversation,

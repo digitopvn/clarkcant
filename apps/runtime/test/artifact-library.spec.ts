@@ -96,8 +96,8 @@ describe("GET /library", () => {
     const read = await library();
 
     expect(read).toMatchObject({ items: [], total: 0, truncated: false, problems: [] });
-    expect(read.kinds.map((kind) => kind.id)).toEqual(["document", "spreadsheet", "mini-app", "image", "file"]);
-    expect(read.kinds.filter((kind) => kind.create !== undefined).map((kind) => kind.id)).toEqual(["mini-app"]);
+    expect(read.kinds.map((kind) => kind.id)).toEqual(["document", "design-canvas", "spreadsheet", "slides", "dashboard", "mini-app", "image", "file"]);
+    expect(read.kinds.filter((kind) => kind.create !== undefined).map((kind) => kind.id)).toEqual(["dashboard", "mini-app"]);
     expect(read.kinds.every((kind) => kind.count === 0)).toBe(true);
   });
 
@@ -157,6 +157,37 @@ describe("GET /library", () => {
       .run(document, JSON.stringify({ revisions: [{ n: 1, ref: { v: 1, artifactId } }] }), new Date().toISOString());
 
     expect((await library()).items.map((item) => [item.title, item.target.source])).toEqual([["Kế hoạch", "widget"]]);
+  });
+
+  it("lists a composed surface with a chart or figures as a dashboard, and no other composed surface", async () => {
+    const conversationId = await conversation();
+    const compose = (messageId: string, title: string, widget: string): string => {
+      const data = readStatedData({ rows: { rows: [{ month: "Nov", total: 3 }, { month: "Dec", total: 5 }] } });
+      if (!data.ok) throw new Error(data.problem);
+      const made = composeLayout(services.compose, {
+        conversationId,
+        messageId,
+        principalId: services.runtime.identity.ownerPrincipalId,
+        layout: { kind: "stack", children: [{ kind: "widget", widget, label: title, props: widget === "canvas.bar@1" ? { datasetRef: "rows", series: ["total"] } : { datasetRef: "rows" } }] },
+        title,
+        statedDatasets: data.datasets,
+      } as never);
+      if (!made.ok) throw new Error(JSON.stringify(made));
+      expect(pinInstance(services.conductor, { conversationId, instanceId: made.instanceId, displayMode: "compact", maxPins: 8 }).ok).toBe(true);
+      return made.instanceId;
+    };
+    const figures = compose("msg_library_figures", "Chi phí theo tháng", "canvas.bar@1");
+    compose("msg_library_table", "Danh sách", "canvas.table@1");
+
+    const read = await library();
+
+    expect(read.items).toEqual([
+      expect.objectContaining({
+        kindId: "dashboard",
+        title: "Chi phí theo tháng",
+        target: { source: "widget", conversationId, instanceId: figures },
+      }),
+    ]);
   });
 
   it("lists a saved tool as a mini-app with its version", async () => {

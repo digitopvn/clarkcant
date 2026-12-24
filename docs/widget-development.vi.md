@@ -4427,3 +4427,31 @@ tiến độ và bản xem trước, giữ bản xem trước đó qua một l�
 dừng bị từ chối, theo dõi một lần dựng qua một lần tải lại, hiện lý do profile bị từ chối, và chạy chỉ bằng bàn phím ở
 390 px trong giao diện tối với giảm chuyển động, với nút cao 44 px và âm lượng âm. Hành trình cần một container engine
 chạy được container Linux.
+
+### 24.5 Studio
+
+[`examples/reference-apps/studio`](../examples/reference-apps/studio) là một package có hai facet giao diện cách ly, một
+canvas thiết kế và một bài trình bày slide. Nó không khai báo service, quyền hay capability nào. Đọc nó khi cần một
+trình soạn mà tài liệu lớn hơn mức widget state cho phép.
+
+- **Phiên bản là tệp.** [`widgets/shared/store.js`](../examples/reference-apps/studio/widgets/shared/store.js) ghi mỗi
+  lần lưu thành một tệp JSON đã chốt qua `artifacts@1` ([§10.1](#101-files-by-reference-artifacts1)) và chỉ giữ tham
+  chiếu trong state: tám bản mới nhất để hoàn tác và chừng ấy bản đã hoàn tác để làm lại. Mỗi lần ghi state đều nêu
+  revision nó được làm từ đó, nên hai khung nhìn của cùng một tài liệu không bao giờ ghi đè nhau: khung bị vượt đọc bản
+  mới hơn và nói ra.
+- **Nội dung không tin cậy.** `normalizeDoc` và `normalizeDeck` là lối vào duy nhất, dù từ tệp, từ props hay từ Clark.
+  Chúng giới hạn mọi danh sách và chuỗi, bỏ những gì không biết. Chữ chỉ được vẽ như chữ.
+- **Phần của Clark.** Clark làm việc qua các hành động được cung cấp
+  ([§10.3](#103-actions-clark-performs-actionsperform1)): khung, biến thể, lớp và bình luận trên canvas; trang và giao
+  diện trong bài trình bày. Một biến thể có thể báo trước số lớp, và tiến độ hiển thị là số lớp đã tới.
+- **Xuất.** Canvas vẽ một khung hoặc một trang ra PNG. Bài trình bày vẽ từng slide lên canvas rồi ghi một PDF mà mỗi
+  trang là hình đó ([`pdf.js`](../examples/reference-apps/studio/widgets/slides/pdf.js)), nên không cần thư viện; vì vậy
+  chữ trong PDF không chọn được. Nó còn xuất một slide ra PNG và cả bài ra Markdown. Mọi tệp đều đi qua hộp Lưu của
+  host.
+- **Chưa có.** Không xuất SVG, vì `artifacts@1` không nhận kiểu đó.
+
+Kiểm thử: [design-core.spec.ts](../examples/reference-apps/studio/test/design-core.spec.ts) và
+[slides-core.spec.ts](../examples/reference-apps/studio/test/slides-core.spec.ts) cho các quy tắc,
+[package.spec.ts](../examples/reference-apps/studio/test/package.spec.ts) cho conformance, và các hành trình trình duyệt
+trong [artifact-studio.spec.ts](../apps/web/e2e/artifact-studio.spec.ts): vẽ bằng model kịch bản, sửa bằng bàn phím,
+trình chiếu, xuất, tải lại và tìm lại trong thư viện.

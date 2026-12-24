@@ -15,6 +15,7 @@ const PROBLEM_MESSAGE: Record<ArtifactKindProblemCode, MessageKey> = {
   invalid: "artifacts.problem.invalid",
   "id-mismatch": "artifacts.problem.idMismatch",
   "saved-tool": "artifacts.problem.savedTool",
+  composed: "artifacts.problem.composed",
   "foreign-widget": "artifacts.problem.foreignWidget",
   "wildcard-type": "artifacts.problem.wildcardType",
   "create-without-widget": "artifacts.problem.createWithoutWidget",

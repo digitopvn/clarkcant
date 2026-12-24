@@ -1,0 +1,19 @@
+# Canvas thiết kế và slide
+
+[English](README.md) | Tiếng Việt
+
+Một package ClarkCant gồm hai trình soạn. Cả hai giữ phiên bản dưới dạng tệp trên chính node của bạn, chạy không cần
+mạng và không xin quyền nào.
+
+- **Canvas thiết kế.** Các trang gồm những khung (màn hình điện thoại, logo, poster) làm từ hình chữ nhật, hình elip,
+  chữ và nút, biến thể của một khung, bình luận ghim, bảng thuộc tính, trình chiếu và xuất PNG.
+- **Slide.** Một bài trình bày với bố cục tiêu đề, gạch đầu dòng và trích dẫn, ghi chú người nói, giao diện tối hoặc
+  sáng, trình chiếu, và xuất PDF, PNG, Markdown.
+
+Nhờ Clark thiết kế canvas hoặc làm slide về một chủ đề, hoặc tự sửa bằng bàn phím, chuột hay cảm ứng.
+
+Cách nó được dựng: [phát triển widget §24.5](../../../docs/widget-development.vi.md#245-studio).
+
+```sh
+clark widget test examples/reference-apps/studio
+```

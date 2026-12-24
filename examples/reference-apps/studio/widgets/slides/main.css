@@ -1,0 +1,21 @@
+#root { position: relative; display: flex; flex-direction: column; height: 500px; }
+#root[data-presenting] { height: auto; }
+.work { flex: 1; min-height: 0; display: grid; grid-template-columns: 168px minmax(0, 1fr) 248px; }
+.rail { display: flex; flex-direction: column; gap: 8px; padding: 10px; margin: 0; list-style: none; border-right: 1px solid var(--st-line); overflow-y: auto; }
+.rail button { position: relative; width: 100%; padding: 3px; height: auto; border-radius: 10px; flex: none; }
+.rail button[aria-pressed="true"] { background: transparent; border: 2px solid var(--st-focus); }
+.rail canvas { display: block; width: 100%; height: auto; border-radius: 7px; }
+.stage { min-width: 0; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 16px; background: var(--st-canvas); overflow: auto; }
+.stage canvas { max-width: 100%; max-height: 100%; height: auto; border-radius: 14px; border: 1px solid var(--st-line); }
+.stage .hint { text-align: center; }
+.panel { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-left: 1px solid var(--st-line); overflow-y: auto; }
+.panel > * { flex: none; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; }
+.present canvas { max-width: 100%; max-height: 420px; height: auto; border-radius: 10px; }
+@media (max-width: 720px) {
+  #root { height: auto; }
+  .work { grid-template-columns: minmax(0, 1fr); }
+  .rail { flex-direction: row; border-right: 0; border-bottom: 1px solid var(--st-line); overflow-x: auto; }
+  .rail li { flex: 0 0 128px; }
+  .panel { border-left: 0; border-top: 1px solid var(--st-line); }
+}

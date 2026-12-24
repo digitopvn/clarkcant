@@ -27,6 +27,7 @@ import {
   type PackageArtifactKind,
 } from "@clarkcant/core";
 import {
+  findCompositionByInstance,
   listFinalizedArtifacts,
   listHeldWidgetInstances,
   listSavedToolNames,
@@ -34,6 +35,8 @@ import {
   listSentAttachments,
   type LibraryFileRow,
 } from "@clarkcant/storage";
+
+import { CONTAINER_DEFINITION_IDS } from "@clarkcant/widget-catalog";
 
 import { locateIsolatedFrame } from "../routes/conversations.ts";
 import type { NodeServices } from "../services.ts";
@@ -193,8 +196,20 @@ function readItems(
     file(row, { source: "attachment", attachmentId: row.id, mimeType: row.mimeType, conversationId: row.conversationId });
   }
 
-  for (const widget of newest(listHeldWidgetInstances(db, owner, definitionIds, read))) {
-    add(kindOf({ source: "widget", definitionId: widget.definitionId }), {
+  // Composed surfaces are read on their own, and only when a kind asks, so they never crowd out placed widgets.
+  const composedDefinitions = registry.kinds.some((kind) => kind.recognise.some((rule) => rule.type === "composed"))
+    ? CONTAINER_DEFINITION_IDS
+    : [];
+  const placed = newest(listHeldWidgetInstances(db, owner, definitionIds, read));
+  const composed = newest(listHeldWidgetInstances(db, owner, composedDefinitions, read));
+  for (const widget of [...placed, ...composed]) {
+    const candidate: ArtifactCandidate = composedDefinitions.includes(widget.definitionId)
+      ? {
+          source: "composed",
+          parts: findCompositionByInstance(db, widget.instanceId, owner)?.sections.map((section) => section.definitionRef.id) ?? [],
+        }
+      : { source: "widget", definitionId: widget.definitionId };
+    add(kindOf(candidate), {
       itemId: `widget:${widget.instanceId}`,
       title: titleOf(widget.document) ?? widget.definitionId,
       updatedAt: widget.updatedAt,

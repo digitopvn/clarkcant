@@ -1,3 +1,5 @@
+import { STUDIO_LIBRARY_SENTENCES } from "./artifact-kinds-studio.ts";
+
 /**
  * The sentences that open the library.
  *
@@ -10,6 +12,7 @@
 
 /** Bare spellings: lower case, without tone marks, as `normaliseIntentText` writes them. */
 const LIBRARY_SENTENCES: ReadonlySet<string> = new Set([
+  ...STUDIO_LIBRARY_SENTENCES,
   "open my documents",
   "show my documents",
   "my documents",
