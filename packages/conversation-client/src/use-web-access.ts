@@ -14,6 +14,8 @@ export interface WebAccess {
 
 const RETRY_FIRST_MS = 2_000;
 const RETRY_MAX_MS = 30_000;
+/** Where a tab tells this browser's others that its owner left. */
+const LEFT_CHANNEL = "clarkcant.web-session.left";
 
 /**
  * Whether this browser is signed in to the node that served this page, kept current.
@@ -80,10 +82,27 @@ export function useWebAccess(input: { enabled: boolean; code: string | undefined
     return () => clearTimeout(timer);
   }, [recheck, unreachable]);
 
+  /*
+   * The cookie goes for every tab at once, and to a page without one the node cannot say why. So the tab where the person
+   * left says it to the others: what they hold is let go of as well, and not kept as after a session that ran out.
+   */
+  const left = useRef<BroadcastChannel>(undefined);
+  useEffect(() => {
+    if (!enabled || typeof BroadcastChannel !== "function") return;
+    const channel = new BroadcastChannel(LEFT_CHANNEL);
+    channel.onmessage = () => setPhase((current) => (current.kind === "signed-in" || current.kind === "signed-out" ? { kind: "signed-out", ended: "signed-out" } : current));
+    left.current = channel;
+    return () => {
+      left.current = undefined;
+      channel.close();
+    };
+  }, [enabled]);
+
   const ended = useCallback(
     (why?: "signed-out"): void => {
-      if (why === undefined) recheck();
-      else setPhase({ kind: "signed-out", ended: why });
+      if (why === undefined) return recheck();
+      left.current?.postMessage(why);
+      setPhase({ kind: "signed-out", ended: why });
     },
     [recheck],
   );
