@@ -13,6 +13,7 @@ import { verifyProject, verifyProjectLocation, type ProjectFinderDeps } from "./
 import {
   currentReadmeSelection, mayReadDraft, ownsReadmeProject, readmeDestination, readmeImagesToAdd, readmeRequest, type ImageRequest,
 } from "./readme-images-tool.ts";
+import { README_DRAFT_FAILURES } from "./readme-draft-failure.ts";
 import { recordReadmeRecovery } from "./readme-recovery.ts";
 import { readSelectedImages } from "./selected-images.ts";
 import { recordShotsAccepted } from "./shot-measurements.ts";
@@ -85,7 +86,7 @@ export async function runReadmeImages(input: DraftAdmission & { host: ImageDraft
   const { conversationId } = task;
   const startedAt = deps.now();
   const failure = (summary: string) => ({ kind: "file-diff" as const, summary, verified: false });
-  const changed = "Check the selected files and repository again. No draft edit was confirmed.";
+  const { changed } = README_DRAFT_FAILURES;
   if (tree.repositoryId !== request.repositoryId || tree.baseSha !== request.head || tree.reused ||
     await inspectionGit(["rev-parse", "--verify", "HEAD"], tree.path, signal) !== request.head ||
     await inspectionGit(["status", "--porcelain"], tree.path, signal)) return failure(changed);
@@ -100,8 +101,14 @@ export async function runReadmeImages(input: DraftAdmission & { host: ImageDraft
   if (shown.size !== (request.present?.length ?? 0) || request.present?.some((digest) => !shown.has(digest)) ||
     [...shown.values()][0] !== request.beside) return failure(changed);
   const added = readmeImagesToAdd(request, selection.images.map(({ ref }) => ref));
-  const plan = planReadmeImages(source.text, selection.images.filter(({ ref }) => added.includes(ref)).map(({ ref, bytes }) =>
-    ({ filename: ref.filename, digest: ref.sha256, bytes })), request.beside);
+  let plan: ReturnType<typeof planReadmeImages>;
+  try {
+    plan = planReadmeImages(source.text, selection.images.filter(({ ref }) => added.includes(ref)).map(({ ref, bytes }) =>
+      ({ filename: ref.filename, digest: ref.sha256, bytes })), request.beside);
+  } catch {
+    // The README holds markup the host does not place pictures in. Nothing about the pictures or the project is wrong.
+    return failure(README_DRAFT_FAILURES.layout);
+  }
   const draft = await prepareReadmeGallery(tree, plan.heading, plan.images, signal);
   const normalized = (text: string) => text.replaceAll("\r\n", "\n");
   if (normalized(draft.before) !== normalized(source.text) || normalized(draft.after) !== normalized(plan.after)) return failure(changed);
@@ -110,8 +117,7 @@ export async function runReadmeImages(input: DraftAdmission & { host: ImageDraft
   const { verifyReadmeImages } = await import("@clarkcant/browser-playwright");
   const preview = await verifyReadmeImages(draft.after, plan.images, signal);
   if (!preview.ok) return failure(preview.reason === "unavailable"
-    ? "Chromium could not open the offline README preview. No edit was applied."
-    : "The selected images could not be verified in this README layout. No edit was applied.");
+    ? README_DRAFT_FAILURES.preview : README_DRAFT_FAILURES.layout);
   const summary = `Added ${preview.count} selected images to README.md in the isolated task checkout. ` +
     `The offline preview verified them at ${preview.widths.join(" and ")} px. The source checkout is unchanged.`;
   const outcome = await changeReadmeDraft(input, {
@@ -140,7 +146,7 @@ export async function changeReadmeDraft(input: DraftGrant & { runId: string }, c
   const { task, deps, signal, runId } = input;
   const { taskId } = task;
   const { draft, startedAt, summary, operation, authorized } = change;
-  const changed = "The requested README change was not confirmed. Check the separate checkout before trying again.";
+  const changed = README_DRAFT_FAILURES.unconfirmed;
   const failure = () => ({ kind: "file-diff" as const, summary: changed, verified: false });
   let opened: EffectRecord | undefined;
   const result = await draft.change(operation, async (effect) => {

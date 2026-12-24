@@ -867,7 +867,7 @@ Khi chat đang đóng, Orb mang theo một khay nhỏ gồm những gì câu nó
 - Thứ đã thay đổi hoặc hết hạn bị từ chối lúc dùng, và khay bảo đưa vào lại.
 - Trong trình duyệt, khay cho thả, dán và chọn tệp, đồng thời nói rằng phần còn lại cần ứng dụng trên máy.
 - Một lần bấm sẽ đính kèm những gì đang chờ và bắt đầu nói về chúng. Khi Clark không nghe được, nút của khay nhường chỗ cho đúng một bước tiếp theo nằm dưới lý do. Đóng Orb, tắt micro hoặc ẩn cửa sổ trước khi đính kèm xong là rút lại yêu cầu: các mục vẫn ở trong khay và Clark không nghe.
-- Câu hỏi, yêu cầu duyệt hoặc bản nháp xong trong lúc Orb đang mở được vẽ dưới phụ đề với các nút của nó, và được cuộn tới nếu nằm dưới mép. Mini-app vẫn ở trong chat và trên canvas.
+- Câu hỏi, yêu cầu duyệt, hoặc bản nháp đã xong, bị dừng hay bị lỗi trong lúc Orb đang mở được vẽ dưới phụ đề với các nút của nó, và được cuộn tới nếu nằm dưới mép. Bản nháp bị lỗi nói rõ lý do, rằng bản gốc vẫn giữ nguyên và bước tiếp theo. Mini-app vẫn ở trong chat và trên canvas.
 
 **Chỗ cần yên tĩnh.** Tiếng của Clark và micro là hai công tắc và hai cụm chữ trong dòng trạng thái. Tắt tiếng sẽ ngắt ngay phần đang phát, còn phụ đề, các lựa chọn và micro giữ nguyên. Clark không nói loa của máy có đang tắt hay không, vì không thể biết.
 

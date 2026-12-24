@@ -4,6 +4,7 @@ import type { Database } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { KEPT_BECAUSE, type KeptBecause, type PeerAnswer } from "./peer-answers.ts";
+import type { ReadmeDraftFailure } from "./readme-draft-failure.ts";
 
 /** What kept a channel reply from being sent, so the sentence names the cause and the fix that matches it. */
 export type ChannelNotSentCause =
@@ -88,6 +89,11 @@ export interface HostText {
     undoDraftGoal: (name: string, count: number) => string;
     draftSummary: (count: number) => string;
     draftKept: (count: number) => string;
+    /** Why no draft was made, and what to do next. */
+    draftFailed: Record<ReadmeDraftFailure, { why: string; next: string }>;
+    /** What to do next when the reason has words of its own. */
+    draftAgain: string;
+    draftNotMade: (why: string, next: string) => string;
     refusedTilePolicy: string;
     refusedPackageInstructions: string;
     refusedCapability: string;
@@ -613,6 +619,30 @@ const VI: HostText = {
     undoDraftGoal: (name, count) => `Khôi phục README.md và xóa ${count} ảnh vừa thêm trong bản sao riêng của ${name}.`,
     draftSummary: (count) => `Đã thêm ${count} ảnh và kiểm tra cách hiển thị ở chiều rộng 390 và 1280 px. Thư mục gốc vẫn giữ nguyên.`,
     draftKept: (count) => `${count} ảnh đã chọn có sẵn trong README nên không thêm lại.`,
+    draftFailed: {
+      changed: {
+        why: "Ảnh hoặc dự án đã thay đổi sau khi bạn yêu cầu, hoặc Clark không còn đọc được.",
+        next: "Hãy đính kèm lại ảnh rồi yêu cầu lại.",
+      },
+      pictures: {
+        why: "Clark không dùng được các ảnh này.",
+        next: "Hãy chọn từ một đến tám ảnh PNG khác nhau, có nội dung, tổng cộng không quá 8 MiB rồi yêu cầu lại.",
+      },
+      browser: {
+        why: "Clark không mở được Chromium trên máy này để kiểm tra ảnh.",
+        next: "Hãy kiểm tra phần cài đặt Chromium, đính kèm lại ảnh rồi yêu cầu lại.",
+      },
+      layout: {
+        why: "Clark không kiểm tra được cách ảnh hiển thị trong README này, có thể vì mã HTML trong đó.",
+        next: "Hãy làm gọn phần đó và commit rồi yêu cầu lại, hoặc tự thêm ảnh.",
+      },
+      unconfirmed: {
+        why: "Clark chưa xác nhận được thay đổi trong bản nháp.",
+        next: "Hãy xem bản sao riêng trước khi yêu cầu lại.",
+      },
+    },
+    draftAgain: "Khi muốn thử lại, hãy đính kèm lại ảnh rồi yêu cầu lại.",
+    draftNotMade: (why, next) => `${why} README.md gốc vẫn giữ nguyên. ${next}`,
     refusedTilePolicy: "Đã từ chối đổi chính sách ô bản đồ. Không có gì thay đổi.",
     refusedPackageInstructions: "Đã từ chối: hướng dẫn của gói không thay đổi.",
     refusedCapability: "Đã từ chối gọi capability đó. Không có gì được chạy.",
@@ -1066,6 +1096,30 @@ const EN: HostText = {
     undoDraftGoal: (name, count) => `Restore README.md and remove ${count === 1 ? "the added image" : "the " + count + " added images"} in the separate checkout for ${name}.`,
     draftSummary: (count) => `Added ${count === 1 ? "one image" : count + " images"} and checked the layout at 390 and 1280 px. Your original checkout is unchanged.`,
     draftKept: (count) => `${count === 1 ? "One selected image was" : count + " selected images were"} already in the README and not added again.`,
+    draftFailed: {
+      changed: {
+        why: "The pictures or the project changed after you asked, or Clark can no longer read them.",
+        next: "Attach the pictures again and ask once more.",
+      },
+      pictures: {
+        why: "Clark could not use these pictures.",
+        next: "Choose one to eight different PNG pictures with something on them, 8 MiB in all, and ask again.",
+      },
+      browser: {
+        why: "Clark could not open Chromium on this machine to check the pictures.",
+        next: "Check the Chromium installation, attach the pictures again and ask once more.",
+      },
+      layout: {
+        why: "Clark could not check how the pictures look in this README, possibly because of the HTML in it.",
+        next: "Simplify that part, commit it and ask again, or add the pictures yourself.",
+      },
+      unconfirmed: {
+        why: "Clark could not confirm the change to the draft.",
+        next: "Look at the separate copy before you ask again.",
+      },
+    },
+    draftAgain: "To try again, attach the pictures and ask once more.",
+    draftNotMade: (why, next) => `${why} Your original README.md is unchanged. ${next}`,
     refusedTilePolicy: "Refused the map tile policy change. Nothing changed.",
     refusedPackageInstructions: "Refused: the package's instructions were not changed.",
     refusedCapability: "Refused to call that capability. Nothing ran.",
