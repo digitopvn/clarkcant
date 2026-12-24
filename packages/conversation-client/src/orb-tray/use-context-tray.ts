@@ -141,9 +141,12 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
       return gone ? undefined : said;
     });
   }, [chips]);
-  /** What a command is about: the tray as last drawn, also for one that arrives while another is still running. */
-  const now = useRef({ rows, addFiles, conversationId });
-  now.current = { rows, addFiles, conversationId };
+  /**
+   * What a command is about: the tray as last drawn, also for one that arrives while another is still running, and for a
+   * spoken one, whose microphone keeps the executor it was opened with.
+   */
+  const now = useRef({ rows, addFiles, uploadHeld, conversationId });
+  now.current = { rows, addFiles, uploadHeld, conversationId };
   /** The tray as it was while a sentence was being said, which is what the sentence is about. */
   const drawn = useRef<DrawnTray[]>([]);
   useLayoutEffect(() => {
@@ -272,7 +275,7 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
           // In a browser signed in to another computer, a file waits in the page until the person says it may go there.
           const held = (meant === undefined ? about : [meant]).flatMap((row) => (row.state === "attached" && row.chip.state === "local" ? [row.chip] : []));
           if (held.length === 0) throw new Error(t("tray.refused.allAttached"));
-          return whatCame(await uploadHeld(held.map(({ id }) => id)), held.map(({ filename }) => filename));
+          return whatCame(await now.current.uploadHeld(held.map(({ id }) => id)), held.map(({ filename }) => filename));
         }
         default: {
           const unreachable: never = command.kind;
@@ -280,7 +283,7 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
         }
       }
     },
-    [attach, client, dispatchChips, refresh, removeChip, t, uploadHeld, whatCame],
+    [attach, client, dispatchChips, refresh, removeChip, t, whatCame],
   );
 
   const perform = useCallback(
