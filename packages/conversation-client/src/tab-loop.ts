@@ -6,17 +6,13 @@
  * who sees it has to be able to reach it.
  */
 
+import { isSeen } from "./visibility.ts";
+
 /** Elements a dialog is allowed to move focus between. */
 export const FOCUSABLE =
   'a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, summary, audio[controls], video[controls], iframe, [tabindex]:not([tabindex="-1"]):not(:disabled)';
 
 const OVER_DIALOGS = "[data-over-dialogs]";
-
-/** Safari before 17.4 and others of its time cannot be asked, so there it is worked out: drawn somewhere, and not made invisible. */
-const isSeen = (element: HTMLElement): boolean =>
-  typeof element.checkVisibility === "function"
-    ? element.checkVisibility({ visibilityProperty: true })
-    : element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
 
 const tabStops = (region: Element): HTMLElement[] =>
   [...region.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((element) => element.tabIndex >= 0 && isSeen(element));

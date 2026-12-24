@@ -275,6 +275,17 @@ test("a picture without parts is divided twice, and the place chosen in it is wh
   expect(await items(bench), "choosing a place changes nothing").toHaveLength(2);
 });
 
+test("a browser that cannot be asked what is visible still numbers things and divides a picture", async ({ bench }) => {
+  const { page } = bench;
+  await page.addInitScript(() => { Reflect.deleteProperty(Element.prototype, "checkVisibility"); });
+  await openCanvas(bench, note("n1", "Ảnh quán", -500, 0), await picture(bench));
+  await send(page, "đánh số lên");
+  await expect(numbers(page)).toHaveCount(2);
+  const front = Object.entries(await refs(page)).find(([, ref]) => ref === "item:sitem_front")![0];
+  await send(page, `chia ô số ${front}`);
+  await expect(squares(page)).toHaveCount(9);
+});
+
 test("the squares on one of several pictures never come to be on another that is scrolled to", async ({ bench }) => {
   const { page } = bench;
   await openCanvas(bench, { ...(await picture(bench, "Mặt tiền", "Quầy bar", "Sân sau")), title: "Ảnh quán", size: { width: 360, height: 270 } });

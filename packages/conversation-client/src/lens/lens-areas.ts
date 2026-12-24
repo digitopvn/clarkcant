@@ -2,6 +2,7 @@ import { imageRegionSchema, readRegionRef, type ImageRegion, type ThingRegion } 
 
 import type { Rect } from "../canvas/geometry.ts";
 import { CANVAS_CHROME, clipOf, meet, thingAt, type Edges } from "../canvas/semantic-bounds.ts";
+import { isSeen } from "../visibility.ts";
 
 /**
  * The areas on the page that are only a picture to it: a photo, a framed app, a drawing, a chart. Nothing in one has a
@@ -48,7 +49,7 @@ function drawn(element: Element, box: DOMRect): { edges: Edges; width: number; h
 
 function areaOf(element: Element, root: Element, clips: Map<Element, Edges>): LensArea | undefined {
   if (element.closest(`[${CANVAS_CHROME}]`) !== null || element.parentElement?.closest("svg") != null || element.querySelector(MARKED) !== null) return undefined;
-  if (!element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return undefined;
+  if (!isSeen(element, { opacity: true })) return undefined;
   const box = element.getBoundingClientRect();
   if (box.width < LEAST_PX || box.height < LEAST_PX) return undefined;
   const picture = drawn(element, box);

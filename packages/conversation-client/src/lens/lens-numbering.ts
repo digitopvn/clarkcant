@@ -1,5 +1,6 @@
 import { LENS_NUMBER_MAX } from "@clarkcant/contracts";
 
+import { isSeen } from "../visibility.ts";
 import { CANVAS_CHROME, type SemanticBounds } from "../canvas/semantic-bounds.ts";
 import type { LensArea } from "./lens-areas.ts";
 
@@ -67,7 +68,7 @@ export const sameThing = (was: LensThing, now: LensThing): boolean =>
 export function plainAreas(root: Element): number {
   const area = root.getBoundingClientRect();
   return [...root.querySelectorAll("iframe,canvas,embed,object")].filter((element) => {
-    if (element.closest(`[${CANVAS_CHROME}]`) !== null || !element.checkVisibility({ visibilityProperty: true })) return false;
+    if (element.closest(`[${CANVAS_CHROME}]`) !== null || !isSeen(element)) return false;
     const box = element.getBoundingClientRect();
     return box.width > 24 && box.height > 24 && box.right > area.left && box.left < area.right && box.bottom > area.top && box.top < area.bottom;
   }).length;

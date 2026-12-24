@@ -1,3 +1,4 @@
+import { isSeen } from "../visibility.ts";
 import type { Camera, Rect } from "./geometry.ts";
 
 /**
@@ -138,8 +139,7 @@ export function clipOf(element: Element, root: Element, known: Map<Element, Edge
 function read(element: Element, root: Element, options: BoundsOptions, clips: Map<Element, Edges>): SemanticBounds | undefined {
   const identity = identify(element);
   if (identity === undefined) return undefined;
-  const drawn = element as Element & { checkVisibility?: (options: object) => boolean };
-  if (drawn.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) === false) return undefined;
+  if (!isSeen(element, { opacity: true })) return undefined;
   const box = element.getBoundingClientRect();
   if (box.width <= 0 || box.height <= 0) return undefined;
   const seen = meet(box, clipOf(element, root, clips));
