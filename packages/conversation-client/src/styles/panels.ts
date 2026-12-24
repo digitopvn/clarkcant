@@ -758,6 +758,11 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
   /* A running tool would otherwise be a ring spinning with a zero-duration animation: not a still
      frame, but a value recomputed for every frame of the session. */
   .cc-tool-mark[data-status="running"] { animation: none !important; }
+  /* What moves around the Orb: each state keeps its figure and holds it still. */
+  .cc-orb-aura-glow { animation: none !important; }
+  .cc-orb-aura-ripple { animation: none !important; }
+  .cc-orb-aura-orbit { animation: none !important; }
+  .cc-orb-aura-bar { animation: none !important; }
   /* The backdrop's lit layer follows the pointer: movement on screen that nobody started on purpose. The pattern
      itself, whichever one a theme draws, stays; only the light that tracks the cursor goes. */
   .cc-dot-grid::after { display: none; }
@@ -773,6 +778,10 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
 [data-cc-reduced-motion="true"] .cc-thinking-dot { animation: none !important; opacity: 0.7; }
 [data-cc-reduced-motion="true"] .cc-caret { animation: none !important; }
 [data-cc-reduced-motion="true"] .cc-tool-mark[data-status="running"] { animation: none !important; }
+[data-cc-reduced-motion="true"] .cc-orb-aura-glow { animation: none !important; }
+[data-cc-reduced-motion="true"] .cc-orb-aura-ripple { animation: none !important; }
+[data-cc-reduced-motion="true"] .cc-orb-aura-orbit { animation: none !important; }
+[data-cc-reduced-motion="true"] .cc-orb-aura-bar { animation: none !important; }
 [data-cc-reduced-motion="true"] .cc-dot-grid::after { display: none; }
 
   /*

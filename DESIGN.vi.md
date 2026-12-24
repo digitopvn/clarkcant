@@ -147,6 +147,8 @@ Khi WebGL được vẽ bằng CPU thay vì GPU (SwiftShader trong Chromium và 
 
 Trên nền sáng, Orb giữ thân kính sẫm của chính nó. Phần lõi là ánh sáng được cộng vào thân kính, nên ở đó thân kính không thể là màu nền của trang: ánh sáng cộng vào một nền gần trắng chỉ có thể cháy thành một đĩa trắng trơn. Vì vậy ở chủ đề sáng, thân kính là chính khối cầu kính sẫm, nhuốm màu vỏ, giống như ở chủ đề tối, và phần lõi của mọi preset hiện ra như trên nền tối. Chỉ những gì bao quanh quả cầu mới đi theo nền trang: quầng sáng bên ngoài là một vầng màu thay vì một vòng xám, và khối kính đổ một bóng tím mềm xuống bên dưới. Riêng lớp vỏ cổ điển vẫn mang thêm màu của trang khi càng gần viền, như trước đây. Cách này khớp với bức tranh tĩnh hiện ra khi không có WebGL, vốn cũng là một quả cầu kính sẫm. Shader tự suy ra độ sáng của bề mặt từ màu nền được truyền vào, nên một chủ đề mới sau này cũng tự có phần bao quanh phù hợp từ màu nền của nó.
 
+Trạng thái được vẽ quanh Orb, không bao giờ vẽ lên Orb (`OrbAura`): khi nghỉ là một quầng sáng mềm; khi đang nghe là các vòng sóng lan ra; mỗi việc thực sự đang chạy là một vệ tinh bay quanh; khi Clark nói là một vòng vạch quang phổ; khi tắt mic thì màu rút đi và có dấu micro bị gạch; khi không kết nối được tới node thì là một quả cầu xám đứng yên trong một vòng đứt nét. Các phần trang trí này được ẩn khỏi trình đọc màn hình và không nhận con trỏ, vì mỗi trạng thái đã được surface nói bằng chữ. Khi giảm chuyển động, mỗi trạng thái vẫn giữ nguyên hình và đứng yên.
+
 ---
 
 ## 2. Application shape

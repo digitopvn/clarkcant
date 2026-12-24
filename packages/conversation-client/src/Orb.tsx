@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement, type RefObject } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactElement, type RefObject } from "react";
 
 import {
   createOrbFrameScheduler,
@@ -15,6 +15,12 @@ import { orbFallbackBackground, type ResolvedOrbProfile } from "./orb-profile.ts
 import { orbOptionsFromProfile } from "./orb-snapshot.ts";
 import { readDocumentAppearance, subscribeToDocumentTheme } from "./theme.ts";
 import { usePlatformReducedMotion } from "./typewriter.ts";
+
+/**
+ * Set by a surface around the orb that needs it held at one still frame, as while the node cannot be reached. It is not
+ * the person's motion preference, so what the orb publishes about motion stays theirs.
+ */
+export const OrbStillContext = createContext(false);
 
 /**
  * The orb.
@@ -132,6 +138,8 @@ export function Orb({
    * shared hooks re-resolve the profile when the platform answer changes, so neither side holds a stale "reduced".
    */
   const reduceMotion = platformReducedMotion || profile?.reducedMotion === true;
+  const held = useContext(OrbStillContext);
+  const still = reduceMotion || held;
 
   // Held in a ref so a caller passing a fresh closure each render does not count as a change of mode.
   const onRenderModeRef = useRef(onRenderMode);
@@ -261,14 +269,14 @@ export function Orb({
 
     const start = (): void => {
       // A hidden window is drawn for nobody. A frame timer goes on there, so the loop is stopped rather than left to slow.
-      if (frames.pending || reduceMotion || document.hidden) return;
+      if (frames.pending || still || document.hidden) return;
       frames.request(loop, false);
     };
     const stop = (): void => {
       frames.cancel();
     };
 
-    if (reduceMotion) {
+    if (still) {
       // One frame, at rest, so the orb is present without moving.
       renderer.frame(0);
     } else {
@@ -280,7 +288,7 @@ export function Orb({
       invalidateRect();
       // Redrawn at once: resizing the buffer clears it, and on the reduced budget the next frame can be 60 ms away,
       // which shows as the orb blinking out while the window is resized.
-      renderer.frame(reduceMotion ? 0 : performance.now());
+      renderer.frame(still ? 0 : performance.now());
     };
     resizeRef.current = onResize;
     window.addEventListener("resize", onResize);
@@ -318,9 +326,9 @@ export function Orb({
     // object identity arrived would drop and rebuild the GPU program on every keystroke in the composer. The
     // profile key is the one exception, and it is a value rather than an object: it changes exactly when the
     // resolved profile changes, so a personalized orb rebuilds once per profile change and never per render.
-    // Reduced motion is a dependency for the same reason: it decides whether the loop runs at all, so a
-    // switch flipped while the orb is on screen stops (or restarts) it rather than waiting for a reload.
-  }, [theme, appearanceRevision, pointerTarget, profile?.key, reduceMotion]);
+    // Stillness is a dependency for the same reason: it decides whether the loop runs at all, so a switch
+    // flipped while the orb is on screen stops (or restarts) it rather than waiting for a reload.
+  }, [theme, appearanceRevision, pointerTarget, profile?.key, still]);
 
   /*
    * What the machine without WebGL shows.

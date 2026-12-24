@@ -147,6 +147,8 @@ When WebGL is drawn by the CPU rather than a GPU (SwiftShader in Chromium and El
 
 On a light surface the Orb keeps its own deep glass. The interior is light added to the glass body, so the body cannot be the page colour there: light added to a near-white page clips to a blank white disc. On the light theme the body is therefore the same dark, shell-tinted glass sphere the dark theme shows, and every preset's interior reads as it does on dark. Only what surrounds the ball follows the page: the outer glow is a tinted aura rather than a grey ring, and the glass casts a soft violet shadow below itself. The classic shell also takes on the page colour towards its silhouette, as it did before. This matches the still picture shown without WebGL, which is also a deep glass ball. The shader derives the surface's lightness from the page colour it is given, so a future theme gets the right surroundings from its own canvas colour.
 
+State is drawn around the Orb, never on it (`OrbAura`): a soft ambient glow at rest; rings travelling outward while listening; one satellite in orbit for each piece of work that is really running; a spectral ring of bars while Clark speaks; drained colour and a struck microphone while muted; and a still grey ball in a broken ring while the node cannot be reached. The decorations are hidden from screen readers and take no pointer, because the surface says each state in words. With reduced motion every one keeps its shape and holds still.
+
 ---
 
 ## 2. Application shape
