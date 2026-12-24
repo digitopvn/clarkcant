@@ -605,6 +605,31 @@ describe("the tools a person saved, by command", () => {
     expect(match("save this as a tool for the whole team and explain how it works")).toBeUndefined();
     expect(match("công cụ đã lưu nào dùng dữ liệu tháng trước")).toBeUndefined();
   });
+
+  it.each([
+    "Lưu lại cái này thành công cụ nhé", "Lưu bảng này thành công cụ", "luu bang nay lam cong cu giup minh", "Clark ơi, lưu cái này thành công cụ", "Giữ cái này lại làm công cụ để dùng lại",
+    "Lưu nó thành một công cụ đi", "Lưu công cụ này", "Hãy lưu bản này thành công cụ.",
+    "Save it as a tool", "Please save this table as a tool", "Keep this as a tool", "Can you save this as a reusable tool?", "Save this as a tool I can reuse", "Save this tool", "Save that as a tool for me",
+  ])("opens the form that saves for %s", (text) => {
+    expect(matchAppIntent(text, { savedToolTargets })).toEqual({ kind: "intent", intent: { kind: "tools.save" } });
+  });
+
+  it("opens one or the list however politely it is asked", () => {
+    const match = (text: string) => matchAppIntent(text, { savedToolTargets });
+    for (const text of ["Mở lại công cụ weekly budget giúp mình nhé", "Clark ơi mở công cụ weekly budget", "Please open my weekly budget tool", "Can you open the tool weekly budget?", "Cho mình xem công cụ đã lưu weekly budget"]) {
+      expect(match(text), text).toMatchObject({ intent: { kind: "tools.open", savedToolId: "tool-3" } });
+    }
+    for (const text of ["Cho tôi xem các công cụ đã lưu", "Mở giúp mình các công cụ đã lưu", "Please show me my saved tools", "Show me the tools I saved", "Xem những công cụ mình đã lưu"]) {
+      expect(match(text), text).toEqual({ kind: "intent", intent: { kind: "tools.open" } });
+    }
+  });
+
+  it.each([
+    "Lưu công cụ này vào thư mục dự án", "Turn this function into a tool", "Save this file as a tool config", "Đừng lưu cái này thành công cụ", "Don't save this as a tool",
+    "Làm sao để lưu cái này thành công cụ", "How do I save this as a tool", "Lưu thành công cụ hay thành tệp thì hơn", "Biến script này thành công cụ dòng lệnh", "Mở công cụ nén ảnh giúp mình",
+  ])("leaves %s to the agent", (text) => {
+    expect(matchAppIntent(text, { savedToolTargets })).toBeUndefined();
+  });
 });
 
 describe("a work request is not an app intent", () => {
