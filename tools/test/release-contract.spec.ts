@@ -188,14 +188,17 @@ describe("release-note records", () => {
 });
 
 describe("the record the runtime embeds", () => {
-  it("matches its contract, carries the Clark version, and ends at the baseline built from real history", () => {
+  it("matches its contract, carries the Clark version, and ends at the baseline or at the bound, built from real history", () => {
     const embedded = releaseHistorySchema.parse(JSON.parse(readFileSync(join(root, RELEASE_NOTES_PATH), "utf8")));
     expect(embedded.build.version).toBe(readClarkVersion(root));
-    const baseline = embedded.releases.at(-1);
-    expect(baseline?.kind).toBe("baseline");
-    expect(baseline?.version).toBe(BASELINE_VERSION);
-    expect(baseline?.commitRange.to).toMatch(/^[0-9a-f]{40}$/);
-    expect(baseline?.entries.length).toBeGreaterThan(0);
+    const oldest = embedded.releases.at(-1);
+    // The release workflow runs this on a stamped build too, whose record may be full and so no longer reach the baseline.
+    if (embedded.releases.length < BOUNDS.releases) {
+      expect(oldest?.kind).toBe("baseline");
+      expect(oldest?.version).toBe(BASELINE_VERSION);
+    }
+    expect(oldest?.commitRange.to).toMatch(/^[0-9a-f]{40}$/);
+    expect(oldest?.entries.length).toBeGreaterThan(0);
     expect(embedded.source).toBe(historySource(embedded.releases));
   });
 });
