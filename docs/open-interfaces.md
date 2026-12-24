@@ -385,7 +385,7 @@ up to two minutes while a question about that sentence waits for its answer, and
 |---|---|
 | Typed | `turnScene: { version: 1, snapshot, captures }` in the message body, taken as the message is sent. A body that does not read is treated as if the page had said nothing. |
 | Spoken | `turnScene: { version: 1, clientId }` in the `/voice` auth frame, and `turnSceneVersion: 1` in `ready`. The node sends `turn-scene-ask` with the audio sample at which speech began, and the page answers `turn-scene` with what it showed then. |
-| Pressed while speaking | `turn-press` when the button or finger comes up where it went down, with the audio samples before and after it. At the end of the sentence `turn-presses-ask` is answered by `turn-presses-sent`. Where the pointer passes or rests is never sent, and a press from another page is not joined to the sentence. A drag, a scroll, a finger held down and a second finger are no press. A phone's list counts as the canvas. |
+| Pressed while speaking | `turn-press` when the button or finger comes up where it went down, with the audio samples before and after it. At the end of the sentence `turn-presses-ask` is answered by `turn-presses-sent`. Where the pointer passes or rests is never sent, and a press from another page is not joined to the sentence. A drag, a scroll, a finger held down, a second finger and a touch that stops a list still gliding are no press. A phone's list counts as the canvas. |
 | Pictures just taken | `turn-captures-ask` is answered by `turn-captures` with the ids of files stored for the conversation. Only the screenshots folder that the person allowed in the desktop app is read. Without that permission the answer is `off`, and nothing is looked at. "Mấy ảnh vừa chụp" reads the last 15 minutes, and a number ("hai ảnh vừa chụp") reaches back at most a day. A sentence that says not to use them ("đừng gửi ảnh vừa chụp") asks for none. "Đừng xóa ảnh vừa chụp, thêm vào README" does use them, and brings them. When they cannot be brought, Clark still gets the sentence, with the reason beside it. |
 | Pictures of something | "Mấy ảnh trang giá vừa chụp" and "the pricing page shots I just took" carry `about` in `turn-captures-ask`. The page compares those words with the file name of each of the 12 newest pictures and with the title of the window it was taken of, when the capture kept one. It brings the ones that say so and no others. When that leaves it open, or matches nothing, `refused` is `unsure`: at most 8 pictures are stored for the conversation, a typed message names them in `turnScene.candidates` and carries none of them, and Clark asks which with each picture shown under a number. "Số 2", "hai cái đầu" or "tất cả" carries on with the sentence. No picture is looked at to decide, so one whose name says nothing has to be chosen by the person. |
 
@@ -412,7 +412,8 @@ framed app or a drawing has none, and the page says so. No picture is taken and 
 expiry, Undo and refusals. A square is an entry of kind `region` whose `ref` is the thing's own ref and a rectangle:
 `item:…/region:640,0,320,240@1280x720` is 320 by 240 whole pixels at 640,0 of something 1280 by 720. For a picture that is
 its own size, scaled to at most 8,192 pixels a side; for anything else the size it is laid out at. The entry carries the
-thing's revision, and a square of a thing that changed is refused like any other number. "Ô 5" and "square 5" are read as
+thing's revision, and a square of a thing that changed is refused like any other number. Where a
+thing shows several pictures, the label names the one the squares are on, and they go when another takes its place. "Ô 5" and "square 5" are read as
 numbers only while squares are up. Clark gets the thing with `onlyPart`, that rectangle and the size it is measured in.
 [`context-lens.ts`](../packages/contracts/src/context-lens.ts) owns the notation.
 
@@ -578,7 +579,7 @@ The origin stays with the work it started:
   pixels stay in this client. Undo and redo apply to that attachment while it stays in this draft. Export
   a separate PNG before sending, removing the file or reloading. Sending still uses the original. To send
   the edited copy, attach it separately, or mark a part and press **Attach only this area**: it becomes a PNG of its own
-  beside the original, and its chip says what it was cut from. The original still goes with the message until it is
+  (a JPEG where the PNG would be over 25 MiB, as for the exported copy of a large photo) beside the original, and its chip says what it was cut from. The original still goes with the message until it is
   removed. A plain PNG is static, noninterlaced and 8-bit, with sRGB or no color profile and without EXIF or an embedded ICC
   profile, up to 8 MiB, 8,192 pixels per side and 16,777,216 pixels total; its own pixels are edited. A JPEG and a PNG with a
   color profile or EXIF are read as the browser shows them, scaled down to those pixel limits, and are not offered to an
