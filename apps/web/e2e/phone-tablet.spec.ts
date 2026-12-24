@@ -1,4 +1,5 @@
-import { mkdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -6,7 +7,7 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 
 import { openBench } from "./journeys/release-bench.ts";
 import { rgbaPng } from "../../runtime/src/test-support/fake-image-service.ts";
-import { startOwnNode, type OwnNode } from "./own-node.ts";
+import { ORDINARY_USER, startOwnNode, type OwnNode } from "./own-node.ts";
 import {
   PHONE, TABLET, apiOf, canvasMark, composer, keptText, noteOf, openScreen, putNotes, sceneNow, send, work, type Api, type Screen,
 } from "./screens-bench.ts";
@@ -35,14 +36,13 @@ test.use({ storageState: { cookies: [], origins: [] } });
 let node: OwnNode | undefined;
 let api: Api;
 let screens: Screen[] = [];
-let closeBench: (() => Promise<void>) | undefined;
 const open = async (...args: Parameters<typeof openScreen> extends [infer B, infer N, ...infer Rest] ? [B, N, ...Rest] : never): Promise<Screen> => {
   const screen = await openScreen(...args);
   screens.push(screen);
   return screen;
 };
-const ownNode = async (label: string): Promise<OwnNode> => {
-  node = await startOwnNode(label);
+const ownNode = async (label: string, ...options: [fixtures?: Record<string, string>, user?: typeof ORDINARY_USER]): Promise<OwnNode> => {
+  node = await startOwnNode(label, ...options);
   api = apiOf(node);
   return node;
 };
@@ -53,8 +53,6 @@ test.afterEach(async ({ browserName: _ }, info) => {
   screens = [];
   await node?.stop();
   node = undefined;
-  await closeBench?.();
-  closeBench = undefined;
 });
 
 /** Where one screen looks: no other screen may change it. */
@@ -442,19 +440,38 @@ test("a note written on the tablet while away joins a change made on the desktop
   expect(await sceneNow(api)).toMatchObject({ conflicts: [], items: [{ title: "Tên đặt trên máy tính bảng", pinned: true }] });
 });
 
+/** The project the node comes with, made into the Git project a README draft starts from. */
+function startProject({ dataDir }: OwnNode): void {
+  const found = readdirSync(dataDir, { recursive: true, encoding: "utf8" }).find((path) => /(?:^|[\\/])demo-app$/u.test(path));
+  if (found === undefined) throw new Error("the node has no demo project");
+  const cwd = join(dataDir, found);
+  writeFileSync(join(cwd, "README.md"), "# demo-app\n\nMột dự án mẫu.\n");
+  const who = ["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "-c", "commit.gpgsign=false"];
+  for (const does of [["init", "--initial-branch=main"], ["add", "."], ["commit", "-m", "Start"]]) execFileSync("git", [...who, ...does], { cwd, stdio: "pipe", ...ORDINARY_USER });
+}
+
+/** Two halves, so it is seen that the picture is this one. One of a single colour is refused, as nothing to show. */
+const HALVES = [[30, 90, 160, 255], [240, 200, 60, 255]] as const;
+const PHOTO = { width: 48, height: 32 } as const;
+const photo = (): Buffer => {
+  const pixels = new Uint8Array(PHOTO.width * PHOTO.height * 4);
+  for (let at = 0; at < pixels.length / 4; at += 1) pixels.set(HALVES[at % PHOTO.width < PHOTO.width / 2 ? 0 : 1], at * 4);
+  return rgbaPng(PHOTO.width, PHOTO.height, pixels);
+};
+
 /** Pick a photo on the phone, ask for it in a README, and leave the desktop on the same conversation. */
-async function photoFromPhone(browser: Browser): Promise<{ bench: Awaited<ReturnType<typeof openBench>>; phone: Screen; before: unknown; allowed: () => Promise<unknown> }> {
-  const bench = await openBench(browser, "chat", true);
-  closeBench = bench.close;
-  const { page: desktop } = bench;
-  await composer(desktop).fill(SHORT);
-  await composer(desktop).press("Enter");
+async function photoFromPhone(browser: Browser): Promise<{ desktop: Page; phone: Screen; before: unknown; allowed: () => Promise<unknown> }> {
+  // The draft decodes each image in a sandboxed browser of its own, which root cannot start.
+  const home = await ownNode("photo", { CC_SESSION_FIXTURE: "0" }, ORDINARY_USER);
+  startProject(home);
+  const { page: desktop } = await open(browser, home, "desktop");
+  await send(desktop, SHORT);
   await expect(desktop.locator("[data-role='assistant']").last()).toContainText(TALK, { timeout: 20_000 });
-  const allowed = (): Promise<unknown> => bench.api("GET", "/preferences");
+  const allowed = (): Promise<unknown> => api("GET", "/preferences");
   const before = await allowed();
 
-  const phone = await open(browser, bench.node, "phone");
-  await phone.page.locator("[data-attachment-input]").setInputFiles({ name: "quan-ca-phe.png", mimeType: "image/png", buffer: rgbaPng(48, 32, new Uint8Array(48 * 32 * 4).fill(180)) });
+  const phone = await open(browser, home, "phone");
+  await phone.page.locator("[data-attachment-input]").setInputFiles({ name: "quan-ca-phe.png", mimeType: "image/png", buffer: photo() });
   await expect(phone.page.locator("[data-attachment-chip]")).toBeVisible();
   await shoot(phone.page, "phone-photo");
   await send(phone.page, "Thêm ảnh này vào README của demo-app");
@@ -464,12 +481,11 @@ async function photoFromPhone(browser: Browser): Promise<{ bench: Awaited<Return
     await expect(phone.page.locator("[data-attachment-chip]")).toHaveAttribute("data-attachment-state", "ready");
     await composer(phone.page).press("Enter");
   }
-  return { bench, phone, before, allowed };
+  return { desktop, phone, before, allowed };
 }
 
 test("a photo picked on the phone becomes the image of a README draft the desktop shows, and lets the phone do nothing more", async ({ browser }) => {
-  const { bench, phone, before, allowed } = await photoFromPhone(browser);
-  const { page: desktop } = bench;
+  const { desktop, phone, before, allowed } = await photoFromPhone(browser);
   // It is the desktop that says it: the draft is of that photo, and the photo came with the phone's own message.
   await expect(desktop.locator("[data-role='assistant']").filter({ hasText: "Đã xếp hàng tạo bản nháp README cho demo-app với 1 ảnh" })).toBeVisible({ timeout: 30_000 });
   await expect(desktop.locator("[data-role='user']").last()).toContainText("quan-ca-phe.png");
@@ -479,12 +495,20 @@ test("a photo picked on the phone becomes the image of a README draft the deskto
 });
 
 test("the desktop's README preview shows the photo that was picked on the phone", async ({ browser }) => {
-  const { bench } = await photoFromPhone(browser);
-  const { page: desktop } = bench;
-  // The draft checks each image in a sandboxed browser of its own, so a machine that cannot start one stops here.
-  const preview = desktop.locator("[data-readme-preview]");
-  await expect(preview, "the node could decode the photo").toBeVisible({ timeout: 60_000 });
-  await preview.click();
-  await expect(desktop.locator(".cc-readme-preview")).toBeVisible({ timeout: 30_000 });
+  const { desktop } = await photoFromPhone(browser);
+  const review = desktop.locator("[data-readme-review]");
+  await expect(review, "the draft is made").toBeVisible({ timeout: 60_000 });
+  await review.click();
+  await desktop.locator("[data-readme-preview]").click();
+  const shown = desktop.locator(".cc-readme-preview img");
+  await expect(shown).toHaveCount(1);
+  await expect(shown).toBeVisible({ timeout: 40_000 });
+  const seen = await shown.evaluate((image: HTMLImageElement) => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: image.naturalWidth, height: image.naturalHeight });
+    const drawn = canvas.getContext("2d")!;
+    drawn.drawImage(image, 0, 0);
+    return { width: canvas.width, height: canvas.height, halves: [2, canvas.width - 3].map((x) => [...drawn.getImageData(x, 2, 1, 1).data]) };
+  });
+  expect(seen, "it is the photo from the phone").toEqual({ ...PHOTO, halves: HALVES });
   await shoot(desktop, "desktop-readme");
 });
