@@ -43,6 +43,12 @@ describe("a message kept while it is written", () => {
     ]);
   });
 
+  it("keeps a pin, so a file kept for every message is still kept after the page reloads", () => {
+    const { storage } = tab();
+    saveDraft({ conversationId: "conv_1", text: "", chips: [{ ...STORED, pinned: true }, { ...LOCAL, pinned: false }] }, storage);
+    expect(rememberedChips(readSavedDraft("conv_1", storage)).map(({ pinned }) => pinned)).toEqual([true, undefined]);
+  });
+
   it("keeps none of a file's contents, and nothing that looks like where it was", () => {
     const { storage, kept } = tab();
     saveDraft({ conversationId: "conv_1", text: "x", chips: [LOCAL] }, storage);
