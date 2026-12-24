@@ -174,6 +174,8 @@ export interface AppIntentHost {
    * selected, otherwise the newest. Saving is the person's press in it; throws the reason when there is none to save.
    */
   saveAsTool?(instanceId?: string): HostEffect;
+  /** Opens the library of what the person and Clark made. Optional: a host without it says so. */
+  openArtifacts?(): HostEffect;
   expandWindow?(): HostEffect;
   minimiseWindow?(): HostEffect;
   setFullScreen?(value: boolean): HostEffect;
@@ -260,6 +262,8 @@ function missingCapabilitySay(intent: AppIntent): string {
     case "tools.open":
     case "tools.save":
       return catalog["savedTools.intent.unavailable"];
+    case "artifacts.open":
+      return catalog["artifacts.intent.unavailable"];
     default:
       return catalog["shell.intent.notDesktop"];
   }
@@ -429,6 +433,8 @@ function carryOut(intent: AppIntent, host: AppIntentHost): HostEffect {
       );
     case "tools.save":
       return host.saveAsTool?.(intent.savedToolSource);
+    case "artifacts.open":
+      return host.openArtifacts?.();
     default: {
       // Every kind above returns. This keeps a tenth kind from being silently ignored by the executor.
       const unreachable: never = intent.kind;
@@ -511,6 +517,8 @@ function hostHasCapability(host: AppIntentHost, intent: AppIntent): boolean {
       return host.openSavedTools !== undefined;
     case "tools.save":
       return host.saveAsTool !== undefined;
+    case "artifacts.open":
+      return host.openArtifacts !== undefined;
     default:
       return true;
   }

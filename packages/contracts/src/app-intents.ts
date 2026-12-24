@@ -93,6 +93,7 @@ export const APP_INTENT_KINDS = [
   "lens.close",
   "tools.open",
   "tools.save",
+  "artifacts.open",
   ...TRAY_INTENT_KINDS,
 ] as const;
 
@@ -445,7 +446,7 @@ export function intentRequiresConfirmation(kind: AppIntentKind): boolean {
  * answered. Two copies would drift: were `/new` to gain an argument the node reads, a page reading its own copy would
  * still go home at once and drop it. A command whose meaning depends on its argument (`/settings <tab>`) is not here.
  */
-export const SLASH_COMMAND_INTENTS: Readonly<Partial<Record<SlashCommand, AppIntentKind>>> = { new: "nav.home" };
+export const SLASH_COMMAND_INTENTS: Readonly<Partial<Record<SlashCommand, AppIntentKind>>> = { new: "nav.home", library: "artifacts.open" };
 
 /** A single-use token, minted by the node, that turns a confirmed request into permission. */
 export const confirmationTokenSchema = z.uuid();
@@ -718,6 +719,8 @@ function describeAppIntentVi(intent: AppIntent): string {
     }
     case "tools.save":
       return `Tôi mở phần lưu widget ${intent.savedToolSource === undefined ? "mới nhất ở đây" : "này"} thành công cụ nhé. Chưa có gì được lưu cho đến khi bạn bấm Lưu.`;
+    case "artifacts.open":
+      return "Tôi mở thư viện những gì bạn và Clark đã tạo nhé.";
     case "tray.attach":
       return intent.trayPosition === undefined ? "Tôi đính kèm những gì đang có trong khay nhé." : `Tôi đính kèm ${trayPlace(intent, "vi")} nhé.`;
     case "tray.remove":
@@ -859,6 +862,8 @@ function describeAppIntentEn(intent: AppIntent): string {
     }
     case "tools.save":
       return `Opening the form that saves ${intent.savedToolSource === undefined ? "the newest widget here" : "this widget"} as a tool. Nothing is saved until you press Save.`;
+    case "artifacts.open":
+      return "Opening the library of what you and Clark made.";
     case "tray.attach":
       return intent.trayPosition === undefined ? "Attaching what is in the tray." : `Attaching ${trayPlace(intent, "en")}.`;
     case "tray.remove":

@@ -29,8 +29,9 @@ import { LENS_CSS } from "./styles/lens.ts";
 import { TURN_MARKS_CSS } from "./styles/turn-marks.ts";
 import { SAVED_TOOLS_CSS } from "./styles/saved-tools.ts";
 import { SCREENS_CSS } from "./styles/screens.ts";
+import { ARTIFACT_LIBRARY_CSS } from "./styles/artifact-library.ts";
 
 export const APP_CSS = `
 @layer base, timeline, cards, composer, voice, panels;
-${REGISTERED_PROPERTIES_CSS}${BASE_CSS}${TIMELINE_CSS}${CARDS_CSS}${COMPOSER_CSS}${VOICE_CSS}${PANELS_CSS}${DESKTOP_CONTEXT_CSS}${MEMORY_CSS}${COMPOSITION_CSS}${THEME_LAB_CSS}${WEB_ACCESS_CSS}${SAVED_TOOLS_CSS}${CANVAS_CSS}${TURN_MARKS_CSS}${LENS_CSS}${SCREENS_CSS}
+${REGISTERED_PROPERTIES_CSS}${BASE_CSS}${TIMELINE_CSS}${CARDS_CSS}${COMPOSER_CSS}${VOICE_CSS}${PANELS_CSS}${DESKTOP_CONTEXT_CSS}${MEMORY_CSS}${COMPOSITION_CSS}${THEME_LAB_CSS}${WEB_ACCESS_CSS}${SAVED_TOOLS_CSS}${CANVAS_CSS}${TURN_MARKS_CSS}${LENS_CSS}${SCREENS_CSS}${ARTIFACT_LIBRARY_CSS}
 `;

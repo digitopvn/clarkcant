@@ -257,6 +257,12 @@ const DOCUMENTED: readonly { kind: AppIntentKind; vietnamese: readonly string[];
     vietnamese: ["lưu cái này thành công cụ", "lưu widget này thành công cụ"],
     english: "save this as a tool",
   },
+  {
+    // "Của tôi" is what is asked for here, not courtesy: `artifact-library.spec.ts` holds what stays a request.
+    kind: "artifacts.open",
+    vietnamese: ["mở tài liệu của tôi", "mở thư viện"],
+    english: "open my documents",
+  },
   // These name the tray, so they are commands on any page. Shorter ones depend on what is in it (`tray-intents.spec.ts`).
   {
     kind: "tray.attach",

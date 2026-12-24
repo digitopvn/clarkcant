@@ -24,6 +24,8 @@ import { useTypewriterPlaceholder } from "./typewriter.ts";
 import { VoiceOverlay } from "./VoiceOverlay.tsx";
 import { SettingsPanel } from "./settings/SettingsPanel.tsx";
 import { WidgetLibrarySurface } from "./widget-library/WidgetLibrarySurface.tsx";
+import { ArtifactLibrary } from "./artifact-library/artifact-library.tsx";
+import { useLibraryHost } from "./artifact-library/use-library-host.ts";
 import { applyLibraryAction } from "./widget-library/widget-library-state.ts";
 import { COMPOSED, newestComposed } from "./saved-tools/newest-composed.ts";
 import { useOpenSavedTool } from "./saved-tools/use-open-saved-tool.ts";
@@ -710,6 +712,18 @@ export function Conversation({
     applyTimeline,
     onOpened: () => setWidgetLibrary((current) => applyLibraryAction(current, { kind: "close" })),
   });
+  const library = useLibraryHost({
+    client,
+    conversationId,
+    onOpenConversation,
+    maySwitch: canOpenOtherConversation(switchGuard),
+    openSavedTool: (toolId) => appIntents.setWidgetLibrary((current) => applyLibraryAction(current, { kind: "open", mode: "browse", tools: { view: "tool", toolId } })),
+    applyTimeline,
+    setDraft,
+    composerInput,
+    showComposer: () => setVoiceOpen(false),
+    t: localeState.t,
+  });
 
   /**
    * What the agent is doing, as one state rather than several flags a stylesheet would have to combine.
@@ -1254,6 +1268,9 @@ export function Conversation({
         savedTools={{ hasConversation: conversationId !== undefined, onOpen: openSavedTool }}
         onAction={(action) => appIntents.setWidgetLibrary((current) => applyLibraryAction(current, action))}
       />
+
+      {/* What the person and Clark made. */}
+      {appIntents.artifactsOpen && <ArtifactLibrary client={client} onClose={() => appIntents.setArtifactsOpen(false)} {...library} />}
 
       {/*
         What a highlighted passage can be turned into.
