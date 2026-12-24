@@ -20,7 +20,7 @@ import {
   type VoiceProviderAdapter,
   recognizerRetry,
 } from "@clarkcant/voice-adapters";
-import type { RecognitionProvenance } from "@clarkcant/contracts";
+import type { AppIntentDecision, RecognitionProvenance } from "@clarkcant/contracts";
 import { catalogFamilies, catalogName, libraryEntries } from "@clarkcant/widget-catalog";
 import type { WidgetTarget } from "@clarkcant/core";
 
@@ -353,7 +353,7 @@ export function spokenStop(services: NodeServices, decision: AppIntentResolution
 
 export async function answerSpokenQuestion(
   services: NodeServices,
-  { conversationId, questionId, text, optionIds, confirmed, commandLimit, cancel, symbolSignal }: Parameters<NonNullable<VoiceGatewayOptions["answerQuestion"]>>[0],
+  { conversationId, questionId, text, optionIds, confirmed, commandLimit, cancel, symbolSignal, onAppIntent }: Parameters<NonNullable<VoiceGatewayOptions["answerQuestion"]>>[0],
 ): Promise<VoiceQuestionResult> {
   const workChoice = questionId.startsWith(WORK_QUESTION);
   if (cancel && (workChoice || questionId.startsWith(SYMBOL_QUESTION))) {
@@ -384,6 +384,13 @@ export async function answerSpokenQuestion(
     ...(symbolSignal ? { symbolSignal } : {}),
     origin: "person",
     commandLimit,
+    ...(onAppIntent && {
+      onAppIntent: (decision: AppIntentDecision) => {
+        // The voice surface reports what it did, as for a spoken sentence.
+        services.hostControl.expect(decision);
+        onAppIntent(decision);
+      },
+    }),
     at: new Date().toISOString() as never,
   });
   if (!result.ok) return { ok: false, message: result.message };

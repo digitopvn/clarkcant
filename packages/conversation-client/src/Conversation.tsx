@@ -634,6 +634,7 @@ export function Conversation({
     t: localeState.t,
     client,
     canvas: canvas.intents,
+    clientId: canvas.clientId,
     lens: turnScreen.lens,
     tray: commandTray,
     conversationId,
@@ -790,6 +791,7 @@ export function Conversation({
     websiteReviews,
     replying: busy || actionRunning || voiceOpen,
     t: localeState.t,
+    runIntent: appIntents.runIntent,
     // An install the execution policy asked about waits in the inbox; the marketplace card leads there.
     openInbox: (target) => appIntents.clickIntent("inbox.open", { inboxTarget: target }),
     openModelSettings,

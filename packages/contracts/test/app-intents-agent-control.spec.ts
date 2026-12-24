@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { appIntentSchema, appIntentSourceSchema, describeAppIntent } from "../src/app-intents.ts";
+import { appIntentRequestSchema, appIntentSchema, appIntentSourceSchema, describeAppIntent } from "../src/app-intents.ts";
 import { ORB_PROFILE_NAMES } from "../src/preferences.ts";
 
 /**
@@ -85,5 +85,15 @@ describe("agent-control app intent contract", () => {
   it("accepts \"voice-agent\", so the model answering a spoken sentence is never audited as the person who spoke", () => {
     expect(appIntentSourceSchema.safeParse("voice-agent").success).toBe(true);
     expect(appIntentSourceSchema.safeParse("voice-agent").data).not.toBe("voice");
+  });
+
+  it("lets no request bring its own list of changes to the canvas", () => {
+    const steps = [{ do: "remove", items: ["sitem_one"] }];
+    expect(appIntentSchema.safeParse({ kind: "canvas.change", canvasSteps: steps }).success).toBe(true);
+    expect(appIntentSchema.safeParse({ kind: "canvas.change" }).success).toBe(false);
+    expect(appIntentSchema.safeParse({ kind: "canvas.open", canvasSteps: steps }).success).toBe(false);
+    for (const source of appIntentSourceSchema.options) {
+      expect(appIntentRequestSchema.safeParse({ kind: "canvas.change", canvasSteps: steps, source }).success, source).toBe(false);
+    }
   });
 });

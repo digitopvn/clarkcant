@@ -167,6 +167,8 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
     channel?: "voice" | "chat";
     /** See `UserMessageInput.origin`, carried through unchanged: a fixture's real tool hands it to the policy too. */
     origin?: TurnOrigin;
+    /** See `ModelTurnInput.personAsked`, worked out the same way. */
+    personAsked?: true;
     /** See `UserMessageInput.note`, carried through unchanged: a fixture standing in for the model reads it too. */
     note?: string;
     /** See `UserMessageInput.data`, carried through unchanged for the same reason. */
@@ -319,6 +321,11 @@ export interface ModelTurnInput {
   channel?: "voice" | "chat";
   /** See `UserMessageInput.origin`, which this carries through unchanged. */
   origin?: TurnOrigin;
+  /**
+   * A person typed or said this here, or answered Clark's question here. `origin` alone does not say so: the request a
+   * widget's button sends also has the origin of whoever pressed it, in words the widget's maker chose.
+   */
+  personAsked?: true;
   /** See `UserMessageInput.channelAuthority`, which this carries through unchanged. */
   channelAuthority?: ChannelTurnAuthority;
   /**
@@ -529,6 +536,8 @@ export interface UserMessageInput {
    * the person's own words.
    */
   surface?: MessageSurface;
+  /** The person's answer to a question of Clark's on this node's screen. It is theirs, though the host wrote it out. */
+  answersQuestion?: true;
   /**
    * Who asked for this turn (`TurnOrigin`), decided by the caller from the code path that accepted the message — the
    * gateway's surface mark, the voice path, an automation, a peer — and never from a body. Stored on the message and
@@ -799,6 +808,10 @@ export function recordVoiceTranscript(
   return recorded;
 }
 
+/** See `ModelTurnInput.personAsked`. */
+const personAsked = (input: UserMessageInput): boolean =>
+  input.origin === "person" && (input.surface !== undefined || input.answersQuestion === true);
+
 /**
  * Handle one user utterance.
  *
@@ -877,6 +890,7 @@ export async function handleUserMessage(
       ...(input.emit === undefined ? {} : { emit: input.emit }),
       ...(input.channel === undefined ? {} : { channel: input.channel }),
       ...(input.origin === undefined ? {} : { origin: input.origin }),
+      ...(personAsked(input) ? { personAsked: true as const } : {}),
       ...(input.note === undefined ? {} : { note: input.note }),
       ...(input.data === undefined ? {} : { data: input.data }),
       ...(input.dataAtStart === undefined ? {} : { dataAtStart: input.dataAtStart }),
@@ -1114,6 +1128,7 @@ async function runModelTurn(
       ...(input.widgetTarget && { widgetTarget: input.widgetTarget }),
       ...(input.channel === undefined ? {} : { channel: input.channel }),
       ...(input.origin === undefined ? {} : { origin: input.origin }),
+      ...(personAsked(input) ? { personAsked: true as const } : {}),
       ...(input.channelAuthority === undefined ? {} : { channelAuthority: input.channelAuthority }),
       ...((input.attachmentRefs?.length ?? 0) > 0 || (input.referenceBlocks?.length ?? 0) > 0 ? { attached: true as const } : {}),
       // Always supplied, and a no-op when nobody is streaming. A conditional spread here would have

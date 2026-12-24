@@ -58,7 +58,6 @@ test("a typed sentence points at the same things, asks once when two fit, and a 
 test("a thing asked for by its name goes, and the words after it take that back, put it right or leave it alone", async ({ bench }) => {
   const { page } = bench;
   await openCanvas(bench, note("budget", "Bảng giá", -400), note("menu", "Thực đơn", 0), note("photos", "Ảnh biển", 400));
-  // By what they are called: a thing that was taken off and put back is the same thing under a new id.
   const left = (...titles: string[]) => expect.poll(async () => (await scene(bench)).items.map((item) => item.title).toSorted(), { timeout: 20_000 }).toEqual(titles.toSorted());
   await send(page, "ừm, xóa giúp anh ảnh biển với");
   await left("Bảng giá", "Thực đơn");
@@ -106,4 +105,34 @@ test("the canvas in front needs no name: typed and spoken words zoom it, take ba
   await send(page, "xóa ghi chú khách mời");
   await expect.poll(() => items(bench), { timeout: 20_000 }).not.toContain("sitem_guests");
   expect(await items(bench), "and only that").toHaveLength(2);
+});
+
+test("a whole request goes to Clark, is done in one go, said once, and one undo brings all of it back", async ({ bench }) => {
+  const { page } = bench;
+  await openCanvas(bench, note("prices", "Bảng giá", -400), note("meeting", "Ghi chú họp", 0), note("guests", "Khách mời", 400));
+  const before = (await scene(bench)).items.map(({ itemId, title, position }) => ({ itemId, title, position }));
+  const presented = page.locator("[data-canvas-item='sitem_prices'][data-presented]");
+  await send(page, "mở bảng giá rồi xóa ghi chú họp");
+  await expect.poll(() => items(bench), { timeout: 20_000 }).toEqual(["sitem_guests", "sitem_prices"]);
+  await expect(presented).toBeVisible();
+  await expect(page.locator(".cc-canvas-reply-words")).toHaveText("Tôi đã mở bảng giá và xóa ghi chú họp.");
+  await send(page, "hoàn tác");
+  await expect.poll(() => items(bench), { timeout: 20_000 }).toHaveLength(3);
+
+  await send(page, "quay lại");
+  await expect(presented).toHaveCount(0);
+  await card(page, "prices").focus();
+  await page.keyboard.press("Space");
+  await send(page, "đổi tên cái này thành Ngân sách");
+  await expect.poll(async () => (await scene(bench)).items.find((item) => item.itemId === "sitem_prices")?.title, { timeout: 20_000 }).toBe("Ngân sách");
+  await send(page, "hoàn tác");
+  await expect.poll(async () => (await scene(bench)).items.find((item) => item.itemId === "sitem_prices")?.title, { timeout: 20_000 }).toBe("Bảng giá");
+
+  // Everything goes without a question first, because one press brings everything back where it was.
+  await send(page, "xóa hết mọi thứ trên canvas");
+  await expect.poll(() => items(bench), { timeout: 20_000 }).toEqual([]);
+  await expect(page.locator(".cc-canvas-reply-words")).toHaveText("Tôi đã dọn 3 thứ khỏi canvas.");
+  await page.locator("[data-canvas-undo]").click();
+  await expect.poll(async () => (await scene(bench)).items.map(({ itemId, title, position }) => ({ itemId, title, position })).toSorted((a, b) => a.itemId.localeCompare(b.itemId)), { timeout: 20_000 })
+    .toEqual(before.toSorted((a, b) => a.itemId.localeCompare(b.itemId)));
 });

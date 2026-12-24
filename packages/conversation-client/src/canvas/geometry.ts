@@ -128,26 +128,6 @@ export function revealCamera(rect: Rect, camera: Camera, area: SceneSize, margin
   return dx === 0 && dy === 0 ? camera : panBy(camera, dx, dy);
 }
 
-/**
- * Items in the order a person reads them: rows from the top, each from the left.
- *
- * Two items are in one row when their middles are within half of the shorter one, so a few pixels of unevenness from
- * placing things by hand does not send reading back and forth.
- */
-export function readingOrder<T extends { itemId: string; position: ScenePoint; size: SceneSize }>(items: readonly T[]): T[] {
-  const middle = (item: T): number => item.position.y + item.size.height / 2;
-  const byTop = [...items].sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x || a.itemId.localeCompare(b.itemId));
-  const rows: { items: T[]; middle: number; height: number }[] = [];
-  for (const item of byTop) {
-    const row = rows.find((entry) => Math.abs(entry.middle - middle(item)) <= Math.min(entry.height, item.size.height) / 2);
-    if (row === undefined) rows.push({ items: [item], middle: middle(item), height: item.size.height });
-    else row.items.push(item);
-  }
-  return rows
-    .sort((a, b) => a.middle - b.middle)
-    .flatMap((row) => row.items.sort((a, b) => a.position.x - b.position.x || a.itemId.localeCompare(b.itemId)));
-}
-
 export type Direction = "left" | "right" | "up" | "down";
 
 /** The nearest thing in a direction, preferring one straight ahead over a closer one off to the side. */
