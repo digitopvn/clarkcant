@@ -85,11 +85,11 @@ export function useTurnScreen(client: GatewayClient, { controller, clientId }: P
           if (next.state !== "none") lens.close();
           marks.show(next);
         },
-        captures: (conversationId, count) =>
+        captures: (conversationId, count, about) =>
           newCaptures(desktopContextClient(), count, async (file) => {
             const contentBase64 = toBase64(new Uint8Array(await file.arrayBuffer()));
             return (await latest.current.uploadAttachment({ conversationId, filename: file.name, mime: file.type, contentBase64 })).attachmentId;
-          }),
+          }, about),
       }),
     };
   }, [clientId, controller, marks]);

@@ -54,7 +54,7 @@ import { cancelQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION, SYMBOL
 import { redactLocalPaths } from "../model-turn.ts";
 import { credentialSources } from "../readiness.ts";
 import { voiceCredential } from "../voice-live-check.ts";
-import { meantByTurn } from "../scene-grounding/index.ts";
+import { meantByTurn, type MeantInput, type MeantTurn } from "../scene-grounding/index.ts";
 import { indexMessages } from "../session-search.ts";
 import { type NodeServices } from "../services.ts";
 import { accumulateAnswerText, spokenAnswer } from "../voice-answer.ts";
@@ -291,7 +291,7 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
         ),
       };
     },
-    meantBySentence: (input) => meantByTurn(deps.services, { ...input, source: "voice" }),
+    meantBySentence: (input) => meantAloud(deps.services, input),
     /** Run a widget action the person asked for out loud (`spokenWidgetAction`). */
     widgetAction: (input) => spokenWidgetAction(deps.services, input),
     /** The focused widget's offered actions, for a sentence that named none of them (`focusedWidgetActionsContext`). */
@@ -327,6 +327,13 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
   );
 
   return { capabilities: () => voice.capabilities(), close: () => voice.close() };
+}
+
+/** What a spoken sentence points at. A question about pictures is said and written like any other, and the pictures themselves are shown. */
+export function meantAloud(services: NodeServices, input: Omit<MeantInput, "source">): MeantTurn {
+  const meant = meantByTurn(services, { ...input, source: "voice" });
+  if (meant.kind === "say" && meant.shown) appendHostReply(services, { conversationId: input.conversationId, blocks: meant.shown, at: services.conductor.now() });
+  return meant;
 }
 
 /** A spoken stop, carried out; with no reply to stop while this conversation's work goes on, asked about instead. */

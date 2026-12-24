@@ -1,10 +1,13 @@
-import type { AppIntentDecision, AppIntentSource, RecallCandidate, TurnCaptureRefusal } from "@clarkcant/contracts";
+import type { AppIntentDecision, AppIntentSource, AttachmentRef, MessageBlock, RecallCandidate, TurnCaptureRefusal } from "@clarkcant/contracts";
 import { getInstance, matchAppIntent, type PointedThing } from "@clarkcant/core";
 
+import { resolveAttachmentRefs } from "../attachments.ts";
 import { decideAppIntent, preferredAppIntentLocale } from "../app-intents.ts";
 import { canvasCandidates, canvasNow, canvasOffered } from "../application/canvas-intents.ts";
 import type { NodeServices } from "../services.ts";
 import { captureRefusal, CAPTURES_NOTE, groundSentence, REMARK_NOTE, targetsForClark, TARGETS_NOTE, type GroundingDeps, type TargetMarks } from "./ground.ts";
+import { chosenPictures, PICTURES_NOTE, whichPictures } from "./pictures.ts";
+import { askPictures, dropTargetQuestion, takePictureQuestion, takeTargetQuestion } from "./questions.ts";
 import { referencesTo } from "./references.ts";
 import { asksForNothing } from "./remarks.ts";
 import type { TurnEvidence } from "./resolve.ts";
@@ -38,23 +41,67 @@ function groundingDeps(services: Host): GroundingDeps {
 
 export type MeantTurn =
   | { kind: "none" }
-  | { kind: "say"; say: string; marks: TargetMarks }
+  /** `shown` stands under what is said: the pictures a question is about, each with its number. */
+  | { kind: "say"; say: string; marks: TargetMarks; shown?: MessageBlock[] }
   /** One of the canvas's own actions, decided and recorded like a click on the same things. */
   | { kind: "intent"; decision: Extract<AppIntentDecision, { kind: "intent" }>; marks: TargetMarks }
   /** For Clark, with exactly what was meant as data, and as something a tool of this turn may hand on. */
-  | { kind: "data"; note: string; dataAtStart: () => string; pointedAt: () => readonly PointedThing[]; marks: TargetMarks };
+  | { kind: "data"; note: string; dataAtStart: () => string; pointedAt: () => readonly PointedThing[]; marks: TargetMarks; pictures?: AttachmentRef[] };
+
+const NOTHING: TargetMarks = { state: "none", targets: [] };
+
+export interface MeantInput {
+  conversationId: string;
+  text: string;
+  evidence: TurnEvidence | undefined;
+  source: AppIntentSource;
+  captures?: TurnCaptureRefusal | null | undefined;
+  /** With `captures: "unsure"`: files of the conversation that may be the pictures that were meant. */
+  candidates?: readonly string[] | undefined;
+}
 
 /** What a sentence points at, whichever way it was said: the one reading for speech and for typing. */
-export function meantByTurn(
-  services: Host,
-  input: { conversationId: string; text: string; evidence: TurnEvidence | undefined; source: AppIntentSource; captures?: TurnCaptureRefusal | null | undefined },
-): MeantTurn {
-  const { conversationId, source, captures } = input;
+export function meantByTurn(services: Host, input: MeantInput): MeantTurn {
+  const { conversationId } = input;
   const deps = groundingDeps(services);
+  const filesOf = (ids: readonly string[]): AttachmentRef[] => {
+    const { db, identity } = services.runtime;
+    const found = resolveAttachmentRefs({ db, principalId: identity.ownerPrincipalId, conversationId, ids: [...ids] });
+    return found.ok ? found.refs : [];
+  };
+  // Taken whatever comes next, so one answer counts once.
+  const asked = takePictureQuestion(conversationId, deps.now);
+  const offered = asked === undefined ? [] : filesOf(asked.attachmentIds);
+  const chosen = offered.length === 0 ? undefined : chosenPictures(input.text, offered);
+  if (chosen === "off") return { kind: "say", say: deps.locale === "en" ? "OK, I have not used any of them." : "Được, tôi không dùng ảnh nào cả.", marks: NOTHING };
+  if (asked !== undefined && chosen !== undefined) {
+    const pictures = chosen.flatMap((at) => offered[at] ?? []);
+    const beside = { request: asked.sentence, pictures: pictures.map(({ filename }) => filename) };
+    // The rest of that sentence is read as it was said, by the screen it was said to.
+    takeTargetQuestion(conversationId, deps.now);
+    const turn = meantBeside(services, deps, { ...input, text: asked.sentence, evidence: asked.evidence }, { note: PICTURES_NOTE, data: beside });
+    if (turn.kind === "data") return { ...turn, pictures };
+    // What else it names is not settled, and asking again would lose the pictures. Clark has the sentence and can ask.
+    dropTargetQuestion(conversationId);
+    return { kind: "data", note: PICTURES_NOTE, dataAtStart: () => JSON.stringify(beside), pointedAt: () => [], marks: NOTHING, pictures };
+  }
+  if (input.captures === "unsure") {
+    const refs = filesOf(input.candidates ?? []);
+    if (refs.length > 0) {
+      askPictures(conversationId, { sentence: input.text, evidence: input.evidence, attachmentIds: refs.map(({ attachmentId }) => attachmentId) }, deps.now);
+      return { kind: "say", ...whichPictures(deps.locale, input.text, refs), marks: NOTHING };
+    }
+  }
   // Pictures that could not be brought are no reason to drop what was said: Clark gets the sentence and why they are missing.
-  const missing = captures ? { picturesJustTaken: "not brought", why: captureRefusal(deps.locale, captures) } : undefined;
+  const why = input.captures === "unsure" ? "failed" : input.captures;
+  return meantBeside(services, deps, input, why ? { note: CAPTURES_NOTE, data: { picturesJustTaken: "not brought", why: captureRefusal(deps.locale, why) } } : undefined);
+}
+
+/** The things on the screen a sentence points at, with what is known about its pictures beside them. */
+function meantBeside(services: Host, deps: GroundingDeps, input: MeantInput, beside: { note: string; data: Record<string, unknown> } | undefined): MeantTurn {
+  const { conversationId, source } = input;
   const grounded = groundSentence(deps, input);
-  if (grounded.kind === "none" && missing) return { kind: "data", note: CAPTURES_NOTE, dataAtStart: () => JSON.stringify(missing), pointedAt: () => [], marks: { state: "none", targets: [] } };
+  if (grounded.kind === "none" && beside) return { kind: "data", note: beside.note, dataAtStart: () => JSON.stringify(beside.data), pointedAt: () => [], marks: NOTHING };
   if (grounded.kind === "none" || grounded.kind === "say") return grounded;
   const { marks } = grounded;
   if (grounded.kind === "data") {
@@ -64,8 +111,8 @@ export function meantByTurn(
     const about = grounded.request === null && asksForNothing(input.text) ? REMARK_NOTE : TARGETS_NOTE;
     return {
       kind: "data", pointedAt, marks,
-      note: missing ? `${CAPTURES_NOTE} ${about}` : about,
-      dataAtStart: () => targetsForClark(groundingDeps(services), grounded, missing),
+      note: beside ? `${beside.note} ${about}` : about,
+      dataAtStart: () => targetsForClark(groundingDeps(services), grounded, beside?.data),
     };
   }
   const { conductor, runtime } = services;
@@ -78,5 +125,5 @@ export function meantByTurn(
     },
   );
   if (decision.kind === "intent") return { kind: "intent", decision, marks };
-  return decision.kind === "refused" ? { kind: "say", say: decision.say, marks: { state: "none", targets: [] } } : { kind: "none" };
+  return decision.kind === "refused" ? { kind: "say", say: decision.say, marks: NOTHING } : { kind: "none" };
 }

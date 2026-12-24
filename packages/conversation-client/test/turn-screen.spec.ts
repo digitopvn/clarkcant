@@ -140,6 +140,7 @@ describe("one account of the screen for speech and typing", () => {
     expect(page.forMessage("xóa cái bên trái")).toEqual({ snapshot: shown, captures: undefined });
     expect(page.forMessage("open the one before")).toBeDefined();
     expect(page.forMessage("so sánh hai ảnh vừa chụp")).toMatchObject({ captures: 2 });
+    expect(page.forMessage("so sánh hai ảnh trang giá vừa chụp")).toMatchObject({ captures: 2, about: "trang giá" });
     expect(page.forMessage("hôm nay thời tiết thế nào?")).toBeUndefined();
   });
 });
@@ -171,6 +172,25 @@ describe("pictures that were just taken", () => {
     await newCaptures(both, null, store);
     expect(both.calls).toEqual([[2, 86_400_000], [8, 900_000]]);
     expect(both.released).toEqual(["h_one", "h_two", "h_one", "h_two"]);
+  });
+
+  it("are the ones that were named when their names or windows say so, and the others are not even stored", async () => {
+    const shot = (name: string, windowTitle?: string) => ({ handle: `h_${name}`, label: name, source: { via: "screenshot-folder", ...(windowTitle && { windowTitle }) } }) as never;
+    const named = desktop({ ok: true, collection: { items: [shot("Inbox.png"), shot("trang-gia.png"), shot("Shot 7.png", "Trang giá - Acme")], skipped: [], incomplete: false } });
+    const stored = vi.fn(store);
+    expect(await newCaptures(named, null, stored, "trang giá")).toEqual({ attachmentIds: ["att_h_trang-gia.png", "att_h_Shot 7.png"], refused: null });
+    expect(stored).toHaveBeenCalledTimes(2);
+    expect(named.calls).toEqual([[12, 900_000]]);
+    expect(named.released).toHaveLength(3);
+  });
+
+  it("are asked about, likeliest first, when no name settles which were meant, however new they are", async () => {
+    const shot = (name: string) => ({ handle: `h_${name}`, label: name, source: { via: "screenshot-folder" } }) as never;
+    const unnamed = desktop({ ok: true, collection: { items: [shot("Screenshot 2.png"), shot("Screenshot 1.png"), shot("trang-gia.png")], skipped: [], incomplete: false } });
+    expect(await newCaptures(unnamed, null, store, "trang giá")).toEqual({ attachmentIds: ["att_h_trang-gia.png", "att_h_Screenshot 2.png", "att_h_Screenshot 1.png"], refused: "unsure" });
+    const many = desktop({ ok: true, collection: { items: Array.from({ length: 12 }, (_, index) => shot(`trang-gia-${String(index)}.png`)), skipped: [], incomplete: false } });
+    const asked = await newCaptures(many, null, store, "trang giá");
+    expect([asked.refused, asked.attachmentIds.length], "there may be more, and a message carries eight").toEqual(["unsure", 8]);
   });
 
   it("are none at all when the folder is not allowed, holds nothing new, or cannot be read whole", async () => {

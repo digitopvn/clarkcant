@@ -24,20 +24,39 @@ export interface TargetQuestion {
 
 const ANSWER_MS = 120_000;
 const HELD_MAX = 100;
-const waiting = new Map<string, { question: TargetQuestion; until: number }>();
 
-export function askTarget(conversationId: string, question: TargetQuestion, now: number): void {
-  waiting.delete(conversationId);
-  waiting.set(conversationId, { question, until: now + ANSWER_MS });
-  for (const [id, held] of waiting) if (held.until <= now || waiting.size > HELD_MAX) waiting.delete(id);
+/** Questions of one kind while they wait, one for each conversation. */
+function shelf<Question>() {
+  const waiting = new Map<string, { question: Question; until: number }>();
+  return {
+    ask(conversationId: string, question: Question, now: number): void {
+      waiting.delete(conversationId);
+      waiting.set(conversationId, { question, until: now + ANSWER_MS });
+      for (const [id, held] of waiting) if (held.until <= now || waiting.size > HELD_MAX) waiting.delete(id);
+    },
+    take(conversationId: string, now: number): Question | undefined {
+      const held = waiting.get(conversationId);
+      waiting.delete(conversationId);
+      return held !== undefined && held.until > now ? held.question : undefined;
+    },
+    waits: (conversationId: string, now: number): boolean => (waiting.get(conversationId)?.until ?? 0) > now,
+    drop: (conversationId: string): void => void waiting.delete(conversationId),
+  };
 }
 
-export function takeTargetQuestion(conversationId: string, now: number): TargetQuestion | undefined {
-  const held = waiting.get(conversationId);
-  waiting.delete(conversationId);
-  return held !== undefined && held.until > now ? held.question : undefined;
-}
-
-export const targetAsked = (conversationId: string, now: number): boolean => (waiting.get(conversationId)?.until ?? 0) > now;
+const targets = shelf<TargetQuestion>();
+export const askTarget = targets.ask;
+export const takeTargetQuestion = targets.take;
+export const targetAsked = targets.waits;
 /** Nothing waits any more in this conversation. Muting does not do this: a question can also be answered by typing or by a press. */
-export const dropTargetQuestion = (conversationId: string): void => void waiting.delete(conversationId);
+export const dropTargetQuestion = targets.drop;
+
+/** Which of the pictures just taken were meant, while it waits. The pictures are files of the conversation and nobody has been given them. */
+export interface PictureQuestion {
+  sentence: string;
+  evidence: TurnEvidence | undefined;
+  attachmentIds: readonly string[];
+}
+const pictures = shelf<PictureQuestion>();
+export const askPictures = pictures.ask;
+export const takePictureQuestion = pictures.take;

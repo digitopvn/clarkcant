@@ -16,7 +16,7 @@ import { applyLiveEvent, type LiveSegment } from "./live-reply.ts";
 import { followsAfterScroll, reportScroll, stillFollowsBottom, type ScrollReport } from "./follow-bottom.ts";
 import { answerWidgetPerform } from "./frame-performs.ts";
 import { runAppIntentAtOnce, typedCommandRunAtOnce } from "./app-intents.ts";
-import { ATTACHMENT_LIMITS, TURN_SCENE_VERSION, WEB_SESSION_ERRORS, type AppIntentDecision, type ComposerReference, type WebsiteReview, type WebsiteShotEdit, parseSlashCommand, websiteReviewIntent, websiteShotEditIntent } from "@clarkcant/contracts";
+import { ATTACHMENT_LIMITS, TURN_SCENE_VERSION, WEB_SESSION_ERRORS, type AppIntentDecision, type ComposerReference, type TurnSceneSent, type WebsiteReview, type WebsiteShotEdit, parseSlashCommand, websiteReviewIntent, websiteShotEditIntent } from "@clarkcant/contracts";
 import type { MessageKey } from "./i18n/messages.ts";
 import type { TurnScreen } from "./workspace/turn-screen.ts";
 
@@ -410,7 +410,7 @@ export function useTurnSend({
           onConversationReady?.(target);
         }
         // "Đây là ảnh vừa chụp" with a picture on the message is about that one, so none is looked for.
-        const taken = pointing?.captures === undefined || attachmentIds.length > 0 ? undefined : await turnScreen?.captures(target, pointing.captures);
+        const taken = pointing?.captures === undefined || attachmentIds.length > 0 ? undefined : await turnScreen?.captures(target, pointing.captures, pointing.about);
         if (sessionGeneration.current !== generation) return;
         await client.streamMessage(
           target,
@@ -455,8 +455,9 @@ export function useTurnSend({
           },
           {
             ...(options.demo === undefined ? {} : { demo: options.demo }), references: [...references],
-            attachmentIds: [...attachmentIds, ...(taken?.attachmentIds ?? [])].slice(0, ATTACHMENT_LIMITS.maxPerMessage),
-            ...(pointing && { turnScene: { version: TURN_SCENE_VERSION, snapshot: pointing.snapshot, captures: taken?.refused ?? null } }),
+            // Pictures that may be the ones meant are only asked about: the message does not carry them.
+            attachmentIds: [...attachmentIds, ...(taken?.refused === null ? taken.attachmentIds : [])].slice(0, ATTACHMENT_LIMITS.maxPerMessage),
+            ...(pointing && { turnScene: { version: TURN_SCENE_VERSION, snapshot: pointing.snapshot, captures: taken?.refused ?? null, ...(taken?.refused === "unsure" && { candidates: taken.attachmentIds as NonNullable<TurnSceneSent["candidates"]> }) } }),
             ...(websiteReview?.conversationId === target ? { websiteReview } : {}), openMiniApp: openMiniApp?.(), trayItems: trayItems?.(),
           },
         );
