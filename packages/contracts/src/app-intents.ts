@@ -84,6 +84,7 @@ export const APP_INTENT_KINDS = [
   "canvas.arrange",
   "canvas.group",
   "canvas.remove",
+  "canvas.undo",
   "canvas.undo-layout",
   "canvas.back",
   "lens.open",
@@ -101,7 +102,7 @@ export type AppIntentKind = z.infer<typeof appIntentKindSchema>;
 
 /**
  * The kinds only the person may ask for: deleting a conversation, resolving an unobserved effect, taking something off
- * their canvas, choosing by the numbers on their screen, since what is chosen is what "these" means next, or changing
+ * their canvas or taking back what they last did there, choosing by the numbers on their screen, since what is chosen is what "these" means next, or changing
  * what is in their context tray, since attaching is what lets a model see a thing.
  *
  * "It took effect" decides what a task may report about itself, so it is the person's the way an approval is. The node
@@ -114,6 +115,7 @@ export const PERSON_ONLY_APP_INTENT_KINDS: readonly AppIntentKind[] = [
   "effect.failed",
   "conversation.delete",
   "canvas.remove",
+  "canvas.undo",
   "lens.open",
   "lens.choose",
   "lens.divide",
@@ -284,6 +286,11 @@ export const appIntentSchema = z
      * `canvas.select` carries them in place of words, and `canvas.group` in place of what is selected.
      */
     canvasItemIds: canvasItemIdsSchema.optional(),
+    /**
+     * The person corrected what they had just asked for: "Xóa ảnh biển." and then "à nhầm, ảnh núi". What that sentence did
+     * on the canvas is taken back first. Filled in by the node, never by a request.
+     */
+    canvasInstead: z.literal(true).optional(),
     /** Carried only by `canvas.open`. Left out, the canvas opens where this device had it last. */
     canvasPlace: canvasPlaceSchema.optional(),
     /**
@@ -339,6 +346,10 @@ export const appIntentSchema = z
   .refine((intent) => intent.kind === "tools.save" || intent.savedToolSource === undefined, {
     message: "only tools.save may name the mini-app to save",
     path: ["savedToolSource"],
+  })
+  .refine((intent) => intent.canvasInstead === undefined || ["canvas.focus", "canvas.select", "canvas.group", "canvas.remove"].includes(intent.kind), {
+    message: "only an action on something on the canvas may take the last one back",
+    path: ["canvasInstead"],
   })
   .refine((intent) => intent.kind === "canvas.open" || intent.canvasPlace === undefined, {
     message: "only canvas.open may say where the canvas opens",
@@ -695,6 +706,8 @@ function describeAppIntentVi(intent: AppIntent): string {
       return "Tôi sắp xếp lại canvas nhé. Mục đã ghim giữ nguyên chỗ, và bạn hoàn tác được.";
     case "canvas.group":
       return intent.canvasItemIds === undefined ? "Tôi gom các mục đang chọn thành một nhóm nhé." : `Tôi gom ${someItems(intent, "vi")} thành một nhóm nhé.`;
+    case "canvas.undo":
+      return "Tôi hoàn tác thay đổi gần nhất trên canvas nhé.";
     case "canvas.undo-layout":
       return "Tôi hoàn tác lần sắp xếp canvas gần nhất nhé.";
     case "canvas.back":
@@ -836,6 +849,8 @@ function describeAppIntentEn(intent: AppIntent): string {
       return "Tidying the canvas. Pinned items stay where they are, and you can undo this.";
     case "canvas.group":
       return intent.canvasItemIds === undefined ? "Putting the selected items in one group." : `Putting ${someItems(intent, "en")} in one group.`;
+    case "canvas.undo":
+      return "Undoing the last change on the canvas.";
     case "canvas.undo-layout":
       return "Undoing the last canvas layout.";
     case "canvas.back":
@@ -893,7 +908,8 @@ function someItems(intent: AppIntent, locale: AppIntentLocale): string {
  * matching sentence.
  */
 export function describeAppIntent(intent: AppIntent, locale: AppIntentLocale = "vi"): string {
-  return locale === "en" ? describeAppIntentEn(intent) : describeAppIntentVi(intent);
+  const said = locale === "en" ? describeAppIntentEn(intent) : describeAppIntentVi(intent);
+  return intent.canvasInstead === undefined ? said : `${locale === "en" ? "Undoing that." : "Tôi hoàn tác việc vừa rồi."} ${said}`;
 }
 
 /**

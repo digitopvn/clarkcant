@@ -210,6 +210,21 @@ describe("a sentence spoken about what is on the screen", () => {
     expect(answered).toEqual([]);
   });
 
+  it("takes back what it did when it is corrected, and does what was meant", async () => {
+    const on = await open();
+    await begin(on);
+    await finish(on, "Ờ, xóa giúp mình ảnh biển đi");
+    await vi.waitFor(() => expect(on.intents()).toMatchObject([{ kind: "canvas.remove", canvasItemIds: ["sitem_sea"], canvasTitle: "Ảnh biển" }]));
+    on.shown = snapshot(ITEMS.slice(1));
+    await begin(on);
+    await finish(on, "À nhầm, ảnh núi.");
+    await vi.waitFor(() => expect(on.intents().slice(1)).toMatchObject([{ kind: "canvas.remove", canvasItemIds: ["sitem_hill"], canvasInstead: true }]));
+    await begin(on);
+    await finish(on, "Hoàn tác đi");
+    await vi.waitFor(() => expect(on.intents().slice(2)).toEqual([{ kind: "canvas.undo" }]));
+    expect(answered).toEqual([]);
+  });
+
   it("does nothing for words that are still being written down, and nothing twice", async () => {
     const on = await open();
     await begin(on);
@@ -481,6 +496,14 @@ describe("the same sentence typed", () => {
     expect(asked).toMatchObject({ turnTargets: { state: "asking", targets: [{ ref: "item:sitem_sea" }, { ref: "item:sitem_hill" }] } });
     expect(asked["appIntent"]).toBeUndefined();
     expect(await type("số 2", undefined)).toMatchObject({ appIntent: { intent: { kind: "canvas.remove", canvasItemIds: ["sitem_hill"] } } });
+  });
+
+  it("is found by its name, corrected and taken back the same way, and a program that says so takes nothing back", async () => {
+    expect(await type("delete ảnh biển please", snapshot())).toMatchObject({ appIntent: { intent: { kind: "canvas.remove", canvasItemIds: ["sitem_sea"] }, readBack: expect.stringContaining("“Ảnh biển”") } });
+    expect(await type("no, ảnh núi", snapshot(ITEMS.slice(1)))).toMatchObject({ appIntent: { intent: { canvasItemIds: ["sitem_hill"], canvasInstead: true }, readBack: expect.stringMatching(/^(?:Undoing that|Tôi hoàn tác việc vừa rồi)\. .*“Ảnh núi”/u) } });
+    const program = await call("POST", `/conversations/${TALK}/messages`, { text: "undo" });
+    expect((program.body as Frame)["appIntent"]).toBeUndefined();
+    expect(await type("hoàn tác", undefined)).toMatchObject({ appIntent: { intent: { kind: "canvas.undo" } } });
   });
 
   it("chooses by the numbers that are up, and a program that says a number chooses nothing", async () => {

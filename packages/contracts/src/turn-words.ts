@@ -3,8 +3,8 @@ import { aboutPictures } from "./capture-about.ts";
 import { foldRecallText, readRecallQuery } from "./scene-recall.ts";
 import { foldForNumbers, onlyNaming, readPlaces, separateFives } from "./spoken-places.ts";
 import {
-  ALL_OF, ARTICLES, ASKED_LAST, BEFORE, BEFORE_FIRST, BESIDE, CLASSIFIERS, CORRECTED, CORRECTED_BY, ENDS_FIRST, ENDS_LAST, ENGLISH_PLACE, HESITATIONS, IT, JOINS, LARGEST, LARGEST_FIRST, LEFT_ASIDE, MANY,
-  NTH_AFTER, NTH_FIRST, OF_IT, OTHER_VERBS, PLACED_FIRST, PLACES, POINTING, POINTING_FIRST, POLITE_AFTER, POLITE_BEFORE, RATHER, REFUSING, REMAINING, SMALLEST, SMALLEST_FIRST, SPOKEN_TO, TIMES, VERBS, VERBS_AROUND, WITHDRAWN,
+  ALL_OF, ARTICLES, ASKED_LAST, BEFORE, BEFORE_FIRST, BESIDE, BRINGING_BACK, CLASSIFIERS, CORRECTED, CORRECTED_BY, ENDS_FIRST, ENDS_LAST, ENGLISH_PLACE, HESITATIONS, IT, JOINS, JUST_DONE, LARGEST, LARGEST_FIRST, LEFT_ASIDE, MANY,
+  NTH_AFTER, NTH_FIRST, OF_IT, OTHER_VERBS, PLACED_FIRST, PLACES, POINTING, POINTING_FIRST, POLITE_AFTER, POLITE_BEFORE, RATHER, REFUSING, REMAINING, SMALLEST, SMALLEST_FIRST, SPOKEN_TO, TIMES, UNDOING, VERBS, VERBS_AROUND, WITHDRAWN,
 } from "./turn-phrases.ts";
 import { phrases, same, taken, tokensOf, type Token } from "./word-tokens.ts";
 
@@ -322,6 +322,9 @@ function namedBy(tokens: readonly Token[], from: number, to: number): Found | un
   return named === "" ? undefined : { by: "name", place: null, count, named, part: null, from, to };
 }
 
+/** A verb as somebody would say it, to stand in front of words that left it out. */
+const asked = (verb: TurnVerb): Token[] => tokensOf(VERBS.find(([name]) => name === verb)?.[1].at(-1)?.join(" ") ?? "");
+
 /**
  * The same words with what to do first, for the two ways that say it elsewhere: "cái này xóa đi", "take this off the
  * canvas". Read as they were said when that makes no more of them.
@@ -331,12 +334,11 @@ function verbFirst(text: string): Token[][] {
   const start = pastLead(tokens);
   if (verbAt(tokens, start) !== undefined) return [];
   const orders: Token[][] = [];
-  const said = (verb: TurnVerb): Token[] => tokensOf(VERBS.find(([name]) => name === verb)?.[1].at(-1)?.join(" ") ?? "");
   for (const { verb, before, after } of VERBS_AROUND) {
     const begins = taken(tokens, start, before);
     for (let at = start + begins + 1; begins > 0 && at < tokens.length; at += 1) {
       const ends = taken(tokens, at, after);
-      if (ends > 0 && onlyPolite(tokens, at + ends)) orders.push([...said(verb), ...tokens.slice(start + begins, at), ...tokens.slice(at + ends)]);
+      if (ends > 0 && onlyPolite(tokens, at + ends)) orders.push([...asked(verb), ...tokens.slice(start + begins, at), ...tokens.slice(at + ends)]);
     }
   }
   // "Cái này xóa được không?" asks whether it can be.
@@ -460,6 +462,40 @@ function readOrder(tokens: readonly Token[], names: boolean): TurnWords | undefi
   };
 }
 
+/** Whether a sentence only takes back what was done a moment ago: "hoàn tác", "à nhầm", "put it back", "đừng xóa". */
+export function takesBackLast(text: string): boolean {
+  if (text.length > 120 || text.includes("?")) return false;
+  const tokens = tokensOf(text);
+  return [0, pastLead(tokens)].some((from) => {
+    const undoing = taken(tokens, from, UNDOING);
+    const after = from + undoing + (verbAt(tokens, from + undoing)?.length ?? 0);
+    const again = taken(tokens, from, BRINGING_BACK);
+    return (undoing > 0 && (onlyPolite(tokens, after) || takesUp(tokens, after))) || (again > 0 && takesUp(tokens, from + again));
+  });
+}
+const takesUp = (tokens: readonly Token[], at: number): boolean => {
+  const length = taken(tokens, at, JUST_DONE);
+  return length > 0 && onlyPolite(tokens, at + length);
+};
+
+/**
+ * What a sentence says was meant instead of what was just done: "à không, cái bên phải", "nhầm, ảnh núi mới đúng". `verb`
+ * is what was done, and is meant again unless another is said. Empty when it corrects nothing.
+ */
+export function readTurnCorrections(text: string, verb: TurnVerb): TurnWords[] {
+  if (text.length > 300 || text.includes("?")) return [];
+  const tokens = tokensOf(text);
+  let at = 0;
+  for (let length = taken(tokens, at, HESITATIONS); length > 0 && taken(tokens, at, CORRECTED) === 0; length = taken(tokens, at, HESITATIONS)) at += length;
+  const length = Math.max(taken(tokens, at, CORRECTED), taken(tokens, at, CORRECTED_BY));
+  if (length === 0 || at + length >= tokens.length) return [];
+  at += length;
+  const rest = tokens.slice(at);
+  const said = verbAt(rest, pastLead(rest)) === undefined ? [...asked(verb), ...rest] : rest;
+  const pointed = readOrder(said, false);
+  return [...(pointed?.verb != null ? [pointed] : []), ...requestsIn(said)];
+}
+
 /** `undefined` when the sentence points at nothing. */
 export function readTurnWords(text: string): TurnWords | undefined {
   if (text.length > 600) return undefined;
@@ -474,20 +510,29 @@ export function readTurnWords(text: string): TurnWords | undefined {
  */
 export function readTurnRequests(text: string): TurnWords[] {
   if (text.length > 300) return [];
-  return [tokensOf(text), ...verbFirst(text)].flatMap((tokens) => {
-    const read = readOrder(tokens, true);
-    if (read?.verb == null) return [];
-    const [only] = read.references;
-    // "Nhóm ảnh lại": one of them makes no group, so it is all of that kind.
-    if (read.verb === "group" && read.references.length === 1 && only?.by === "name") return [{ ...read, references: [{ ...only, count: only.count === 1 ? null : only.count }] }];
-    const names = read.references.length > 1 && read.references.every((reference) => reference.by === "name");
-    const from = pastLead(tokens);
-    let to = tokens.length;
-    while (to > from && onlyPolite(tokens, to - 1)) to -= 1;
-    const one = names ? namedBy(tokens, from + (verbAt(tokens, from)?.length ?? 0), to) : undefined;
-    return [...(one?.by === "name" ? [{ ...read, references: [bare(one)] }] : []), read];
-  });
+  return [tokensOf(text), ...verbFirst(text)].flatMap(requestsIn);
 }
+
+function requestsIn(tokens: readonly Token[]): TurnWords[] {
+  const read = readOrder(tokens, true);
+  if (read?.verb == null) return [];
+  const [only] = read.references;
+  // "Nhóm ảnh lại": one of them makes no group, so it is all of that kind.
+  if (read.verb === "group" && read.references.length === 1 && only?.by === "name") return [{ ...read, references: [{ ...only, count: only.count === 1 ? null : only.count }] }];
+  const names = read.references.length > 1 && read.references.every((reference) => reference.by === "name");
+  const from = pastLead(tokens);
+  let to = tokens.length;
+  while (to > from && onlyPolite(tokens, to - 1)) to -= 1;
+  const one = names ? namedBy(tokens, from + (verbAt(tokens, from)?.length ?? 0), to) : undefined;
+  return [...(one?.by === "name" ? [{ ...read, references: [bare(one)] }] : []), read];
+}
+
+/**
+ * Whether what is on the screen can decide what a sentence means. Asked before the screen is read at all, so a sentence
+ * that names nothing there is never answered with what the person was looking at.
+ */
+export const mayMeanScreen = (text: string): boolean =>
+  readTurnWords(text) !== undefined || readTurnRequests(text).length > 0 || readTurnCorrections(text, "remove").length > 0;
 
 /**
  * A sentence as what to do and what to do it to, without the courtesies around it. `said` is the verb as it was heard,

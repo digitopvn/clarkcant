@@ -86,6 +86,15 @@ export const WITHDRAWN = phrases(
   "thôi khỏi, thôi đừng, thôi không, thôi bỏ qua, thôi bỏ đi, à thôi, khỏi, khỏi cần, đừng, bỏ qua đi, hủy, hủy đi, huỷ, huỷ đi, không cần nữa, không cần đâu, " +
     "nhầm, lộn, never mind, nevermind, forget it, forget about it, scratch that, cancel, cancel that, actually no, actually don t, actually do not, actually dont, no don t, don t, do not, dont",
 );
+/** Said after something was done, these take it back. "Không" and "thôi" alone are not among them: they also say it is fine. */
+export const UNDOING = phrases(
+  "hoàn tác, hoàn tác đi, hoàn tác lại, trả lại như cũ, trả lại, để lại như cũ, khôi phục, khôi phục lại, lấy lại, à thôi, thôi khỏi, thôi đừng, đừng, à nhầm, nhầm, nhầm rồi, lộn rồi, à lộn, " +
+    "undo, undo that, undo it, undo this, put it back, put that back, bring it back, bring that back, restore it, restore that, never mind, nevermind, scratch that, cancel that, wait no, no don t, don t, no wait",
+);
+export const BRINGING_BACK = phrases("mở lại, thêm lại, đưa lại, đặt lại, cho lại, open, reopen, bring back, put back, get back, restore, undelete");
+/** What these are said of: what was just done, and not another thing. */
+export const JUST_DONE = phrases("cái vừa xóa, cái vừa xoá, cái vừa bỏ, cái mình vừa xóa, cái mình vừa xoá, cái tôi vừa xóa, cái tôi vừa xoá, cái vừa rồi, cái đó, việc vừa rồi, lúc nãy, nó, what i just deleted, the one i just deleted, that one, that, it");
+
 /** Before a verb these refuse it. */
 export const REFUSING = phrases("đừng có, đừng, chớ, khoan hãy, khoan đã, khoan, khỏi cần, khỏi, không cần, không được, không nên, không, chưa, don t, dont, do not, never, no need to, not");
 export const JOINS = ["và", "với", "cùng", "and", "with"] as const;
@@ -120,7 +129,7 @@ export const POLITE_BEFORE = [
 ].sort((a, b) => b.length - a.length);
 export const POLITE_AFTER = [
   ...phrases(
-    "được không, được chứ, đi nhé, đi nha, đi, nhé, nha, nhá, ạ, với, với nhé, với nha, luôn, luôn đi, luôn nhé, ngay, ngay đi, ngay bây giờ, liền, lại, ra, thôi, please, for me, now, right now, right away, immediately, thanks, thank you, cảm ơn, cám ơn, cảm ơn nhé, " +
+    "được không, được chứ, đi nhé, đi nha, đi, nhé, nha, nhá, ạ, cơ, cơ mà, mới đúng, mới phải, với, với nhé, với nha, luôn, luôn đi, luôn nhé, ngay, ngay đi, ngay bây giờ, liền, lại, ra, thôi, please, for me, now, right now, right away, immediately, thanks, thank you, cảm ơn, cám ơn, cảm ơn nhé, " +
       "khỏi canvas, trên canvas, trong canvas, ra khỏi canvas, off the canvas, from the canvas, on the canvas, on canvas, thành một nhóm, thành nhóm, vào một nhóm, vào cùng một nhóm, lại với nhau, với nhau, into a group, into one group, together",
   ),
   ...every(["giúp", "giùm", "dùm", "hộ", "cho"], ["tôi", "mình", "tui", "tớ", "em", "anh", "chị", "cô", "chú", "bác"]),

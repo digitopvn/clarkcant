@@ -4,7 +4,7 @@ import type { RecallCandidate, SceneSnapshot, TurnSnapshot, TurnThing } from "@c
 
 import { groundSentence, targetsForClark, type Grounded, type GroundingDeps } from "../src/scene-grounding/ground.ts";
 import { asksForNothing } from "../src/scene-grounding/remarks.ts";
-import { dropTargetQuestion, targetAsked } from "../src/scene-grounding/questions.ts";
+import { dropTargetQuestion, takeDone, targetAsked } from "../src/scene-grounding/questions.ts";
 import type { TurnEvidence } from "../src/scene-grounding/resolve.ts";
 
 /** Which thing a sentence means is fixed by what was on the screen when it began, and checked against what is there now. */
@@ -45,6 +45,7 @@ const reasons = (grounded: Grounded): string[] => (grounded.kind === "none" ? []
 
 beforeEach(() => {
   dropTargetQuestion(TALK);
+  takeDone(TALK, 0);
   now = [...PHOTOS];
   clock = 1_000;
   widgets = {};
@@ -180,6 +181,52 @@ describe("a thing that is said another way", () => {
 
   it("does not act by name while the person is in the conversation", () => {
     expect(say("xóa ảnh biển", seen(GRID, { surface: "chat" }))).toEqual({ kind: "none" });
+  });
+});
+
+describe("what is said right after something was done", () => {
+  const TWO = [{ id: "sea", title: "Ảnh biển", x: 0 }, { id: "hill", title: "Ảnh núi", x: 400 }, { id: "plan", title: "Kế hoạch tháng 12", x: 800, look: "document" as const }];
+  const after = (removed: string): TurnEvidence => {
+    now = TWO.filter(({ id }) => id !== removed);
+    return seen(now);
+  };
+
+  it.each(["Hoàn tác", "hoan tac di", "Hoàn tác giúp mình nhé", "à nhầm", "đừng xóa", "thôi đừng xóa cái đó", "mở lại cái mình vừa xóa", "khôi phục cái vừa xóa", "undo", "undo that please", "put it back", "never mind"])("“%s” takes it back", (text) => {
+    expect(did(say("xóa ảnh biển", seen(TWO)))).toEqual(["canvas.remove", ["sitem_sea"]]);
+    expect(say(text, after("sea"))).toEqual({ kind: "intent", intent: { kind: "canvas.undo" }, marks: { state: "none", targets: [] } });
+  });
+
+  it.each([
+    ["à không, cái bên phải", "sitem_plan"], ["nhầm, ảnh núi", "sitem_hill"], ["ý tôi là ảnh núi", "sitem_hill"], ["không phải, ảnh núi cơ mà", "sitem_hill"], ["no, the right one", "sitem_plan"], ["I mean the one on the right", "sitem_plan"], ["không, xóa ảnh núi", "sitem_hill"],
+  ])("“%s” takes it back and does what was meant", (text, id) => {
+    say("xóa ảnh biển", seen(TWO));
+    expect(say(text, after("sea"))).toMatchObject({ kind: "intent", intent: { kind: "canvas.remove", canvasItemIds: [id], canvasInstead: true } });
+  });
+
+  it("keeps in mind through a question that the last thing is to be taken back", () => {
+    say("xóa kế hoạch tháng 12", seen(TWO));
+    expect(say("à nhầm, ảnh", after("plan"))).toMatchObject({ kind: "say", marks: { state: "asking", targets: { length: 2 } } });
+    expect(say("số 2", seen(now))).toMatchObject({ kind: "intent", intent: { kind: "canvas.remove", canvasItemIds: ["sitem_hill"], canvasInstead: true } });
+  });
+
+  it("goes elsewhere without taking anything back when nothing was changed", () => {
+    say("mở ảnh biển", seen(TWO));
+    expect(say("à nhầm, ảnh núi", seen(TWO))).toEqual({ kind: "intent", intent: { kind: "canvas.focus", canvasItemId: "sitem_hill" }, marks: expect.anything() });
+  });
+
+  it.each(["không", "thôi", "ok", "cảm ơn", "đừng xóa ảnh núi"])("“%s” takes nothing back", (text) => {
+    say("xóa ảnh biển", seen(TWO));
+    expect(say(text, after("sea"))).toEqual({ kind: "none" });
+  });
+
+  it("is about what was just done only in the very next sentence, and for two minutes", () => {
+    say("xóa ảnh biển", seen(TWO));
+    say("hôm nay trời thế nào", after("sea"));
+    expect(say("hoàn tác", seen(now))).toEqual({ kind: "none" });
+    now = [...TWO];
+    say("xóa ảnh biển", seen(TWO));
+    clock += 121_000;
+    expect(say("hoàn tác", after("sea"))).toEqual({ kind: "none" });
   });
 });
 

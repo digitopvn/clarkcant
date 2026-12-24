@@ -1,4 +1,4 @@
-import { readCaptureWords, readTurnWords, type TurnCaptureRefusal, type TurnSnapshot, type TurnTargets } from "@clarkcant/contracts";
+import { mayMeanScreen, readCaptureWords, type TurnCaptureRefusal, type TurnSnapshot, type TurnTargets } from "@clarkcant/contracts";
 
 import type { Press } from "./turn-presses.ts";
 import { createScreenMemory } from "./turn-snapshot.ts";
@@ -80,7 +80,7 @@ export function createTurnScreen({ clientId, read, numbered = () => false, onCha
     at: memory.at,
     forMessage(text) {
       const pictures = readCaptureWords(text);
-      if (pictures === undefined && !numbered() && readTurnWords(text) === undefined) return undefined;
+      if (pictures === undefined && !numbered() && !mayMeanScreen(text)) return undefined;
       const snapshot = read();
       return snapshot === null ? undefined : { snapshot, captures: pictures?.count, ...(pictures?.about !== undefined && { about: pictures.about }) };
     },
