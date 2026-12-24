@@ -16,8 +16,9 @@ import { nodeWork, type CancelOutcome, type WorkView } from "./work-supervisor.t
 export function asksWhichWork(text: string): boolean {
   const words = text.normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "").replace(/đ/gu, "d")
     .replace(/[,!?。.]+/gu, " ").replace(/\s+/gu, " ").trim();
-  return /^(?:(?:can|could|would|will) you )?(?:please )?(?:cancel|stop|abort|kill|terminate) (?:(?:this|that|the|my|a|one|current|running|background|active|coding) )*(?:job|task|process|command|agent|run|worker|one|it|that|this)(?: for me)?(?: please)?$/u.test(words)
-    || /^(?:(?:clark|ban|hay|lam on|vui long) )*(?:huy|dung|ngung|tat)(?: lai)?(?: giup (?:minh|toi))? (?:cai |con )?(?:(?:cong )?viec|tac vu|tien trinh|lenh|job|task|agent|tac tu|no|cai do)(?: nen)?(?: dang chay)?(?: do| nay| kia| ay)?(?: lai)?(?: giup (?:minh|toi))?(?: di| nhe| nhe di)?$/u.test(words);
+  // “The second one” counts in an order the person has not been shown yet, so it is asked about too.
+  return /^(?:(?:can|could|would|will) you )?(?:please )?(?:cancel|stop|abort|kill|terminate) (?:(?:this|that|the|my|a|one|current|running|background|active|coding|first|second|third|fourth|last|other) )*(?:job|task|process|command|agent|run|worker|one|it|that|this)(?: for me)?(?: please)?$/u.test(words)
+    || /^(?:(?:clark|ban|hay|lam on|vui long) )*(?:huy|dung|ngung|tat)(?: lai)?(?: giup (?:minh|toi))? (?:cai |con )?(?:(?:cong )?viec|tac vu|tien trinh|lenh|job|task|agent|tac tu|no|cai do|(?<=(?:cai|con) )(?:thu (?:nhat|hai|ba|tu)|dau tien|cuoi cung|con lai))(?: nen)?(?: thu (?:nhat|hai|ba|tu)| dau tien| cuoi cung| con lai)?(?: dang chay)?(?: do| nay| kia| ay)?(?: lai)?(?: giup (?:minh|toi))?(?: di| nhe| nhe di)?$/u.test(words);
 }
 
 type Host = Pick<NodeServices, "runtime" | "conductor">;

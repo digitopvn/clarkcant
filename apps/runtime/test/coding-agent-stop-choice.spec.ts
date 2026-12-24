@@ -7,6 +7,7 @@ import { taskWorkSource } from "../src/bootstrap/runtime-bootstrap.ts";
 import { answerSpokenQuestion, answerSpokenSentence, spokenStop } from "../src/bootstrap/voice-bootstrap.ts";
 import { pendingForConversation } from "../src/interactions.ts";
 import { interactionDepsFor } from "../src/routes/conversations.ts";
+import { spokenWorkName } from "../src/work-stop-target.ts";
 import { configureNodeWork, createWorkSupervisor, nodeWork, type WorkSupervisor } from "../src/work-supervisor.ts";
 import { agentNode, conversationId, until, type AgentNode } from "./fixtures/coding-agents/node.ts";
 
@@ -55,7 +56,7 @@ const choose = async (how: "typed" | "spoken", questionId: string, by: { optionI
   : (await node.request("POST", `/conversations/${conversationId}/questions/${questionId}/answer`, by, { "x-clarkcant-surface": "composer" })).status === 200;
 
 describe.skipIf(process.platform === "win32")("a stop while two agents work", () => {
-  for (const how of ["typed", "spoken"] as const) for (const words of ["Dừng lại", "Stop", "Stop the agent", "Dừng nó lại"]) {
+  for (const how of ["typed", "spoken"] as const) for (const words of ["Dừng lại", "Stop", "Stop the agent", "Dừng nó lại", "Stop the second one", "Dừng cái thứ hai"]) {
     it(`asks which one is meant by “${words}” when ${how}, and stops only the one chosen`, async () => {
       const first = await start("claude", "one");
       const second = await start("codex", "two");
@@ -82,6 +83,19 @@ describe.skipIf(process.platform === "win32")("a stop while two agents work", ()
       expect((await node.settled(first)).state).toBe("succeeded");
     });
   }
+
+  for (const words of ["Dừng Codex", "Stop Codex.", "Dừng con Codex lại đi"]) it(`takes “${words}”, said while it asks which one, for Codex's run`, async () => {
+    const first = await start("claude", "one");
+    const second = await start("codex", "two");
+    await until("both agents work", () => node.fake.reached("claude", "one") && node.fake.reached("codex", "two"));
+    await say("spoken", "Dừng lại");
+    expect(spokenWorkName(words)).toBeDefined();
+    expect(await choose("spoken", pending()[0]?.questionId ?? "", { text: words })).toBe(true);
+    expect((await node.settled(second)).state).toBe("cancelled");
+    expect(node.task(first)?.state).toBe("running");
+    node.fake.release("claude", "one");
+    await node.settled(first);
+  });
 
   for (const words of ["Dừng lại", "Dừng Claude lại"]) it(`tells two runs of one agent on the same words apart by when they began, on “${words}”`, async () => {
     const first = await start("claude", "one");

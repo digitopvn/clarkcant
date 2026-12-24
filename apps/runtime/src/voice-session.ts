@@ -97,13 +97,13 @@ import { VoiceWebsiteRequest, websiteCorrection, websiteDestination } from "./vo
 import { indexMessages } from "./session-search.ts";
 import { missingVoiceAdditionTarget } from "./voice-steering.ts";
 import { captureEdits, editAddition, editAdditionReply } from "./edit-addition.ts";
-import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "./interactions.ts";
+import { AGENT_SYMBOL_QUESTION, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "./interactions.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
 import { UNKNOWN_CALLER_BODY_LIMIT } from "./request-bounds.ts";
 import { offerSocket } from "./socket-upgrades.ts";
 import { stopTurnOnNode } from "./application/stop-turn.ts";
 import { symbolEditAttempt } from "./symbol-edit-scope.ts";
-import { ambiguousBranchEdit, isSymbolEdit, spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
+import { ambiguousBranchEdit, isSymbolEdit, spokenSymbolAnswer, spokenWorkNumber, symbolSpeech } from "./spoken-symbol-turn.ts";
 import { voiceWidgetTarget } from "./widget-semantic.ts";
 
 /**
@@ -1996,7 +1996,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         const numbered = symbolChoice || workChoice;
         const cancel = numbered && /^(?:cancel|skip|bỏ qua|hủy|huỷ)(?: câu hỏi)?[.!?]?$/iu.test(text.trim().normalize());
         const byName = workChoice && spokenWorkName(text) !== undefined;
-        const answer: ReturnType<typeof answerFromUtterance> = cancel ? {} : byName ? { text } : numbered ? spokenSymbolAnswer(pending.options, text) : answerFromUtterance(
+        const answer: ReturnType<typeof answerFromUtterance> = cancel ? {} : byName ? { text } : numbered ? (workChoice ? spokenWorkNumber : spokenSymbolAnswer)(pending.options, text) : answerFromUtterance(
           { questionType: pending.questionType, options: pending.options, allowOther: pending.allowOther },
           text,
         );
@@ -2064,7 +2064,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               : `Không ghi được câu trả lời: ${recorded.message}`;
           send({ type: "transcript", role: "assistant", text: said, final: true });
           const number = pending.options.findIndex((option) => option.id === answer.optionIds?.[0]) + 1;
-          say(symbolChoice && recorded.ok && !cancel
+          // Choosing a name for an agent starts it, and what it started is what is said.
+          say(symbolChoice && recorded.ok && !cancel && !pending.questionId.startsWith(AGENT_SYMBOL_QUESTION)
             ? locale() === "en" ? `Selected number ${number}. No work started.` : `Đã chọn số ${number}. Chưa chạy tác vụ.`
             : said);
         }).finally(() => {

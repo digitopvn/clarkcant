@@ -20,15 +20,19 @@ function callsAgent(agent: string | undefined, said: string): boolean {
   return name !== undefined && (name === words || name.startsWith(`${words} `));
 }
 
+/** What a stop was asked for, without the words of courtesy after it. */
+export const stopSubject = (text: string): string | undefined => STOP_REQUEST.exec(text.trim().normalize().replace(/[.!?]+$/u, "").trim())?.[1]
+  ?.replace(/(?:,? (?:please|lại|giúp tôi|giúp mình|đi|nhé))+$/iu, "").trim();
+
 /**
  * The job a spoken answer names: after the word “name”, a title, whose spelling and punctuation are kept although a
- * recognizer can punctuate the cue, or by itself an agent that is at work.
+ * recognizer can punctuate the cue, or an agent that is at work, by itself or asked for again as in “stop Codex”.
  */
 export function spokenWorkName(text: string): string | undefined {
   const words = text.trim().normalize();
   const title = /^(?:name|tên)(?:[:,]\s*|\s+)(\S.*)$/iu.exec(words)?.[1];
   if (title !== undefined) return title;
-  const said = words.replace(/[.!?]+$/u, "").replace(/^(?:the|con|cái|việc của|của)\s+/iu, "").replace(/(?:’s|'s)?\s+(?:one|run|job)$/iu, "");
+  const said = (stopSubject(words) ?? words).replace(/[.!?]+$/u, "").replace(/^(?:the|con|cái|việc của|của)\s+/iu, "").replace(/(?:’s|'s)?\s+(?:one|run|job)$/iu, "");
   return nodeWork().list().some(({ agent }) => callsAgent(agent, said)) ? said : undefined;
 }
 
@@ -40,10 +44,6 @@ export function workNamed(conversationId: string, spoken: string): WorkView | un
   const found = titled.length > 0 ? titled : jobs.filter(({ agent }) => callsAgent(agent, plain));
   return found.length === 1 ? found[0] : undefined;
 }
-
-/** What a stop was asked for, without the words of courtesy after it. */
-const stopSubject = (text: string): string | undefined => STOP_REQUEST.exec(text.trim().normalize().replace(/[.!?]+$/u, "").trim())?.[1]
-  ?.replace(/,? (?:please|lại|giúp tôi|giúp mình|đi|nhé)$/iu, "").trim();
 
 /** The runs a stop names by their agent: “stop Claude”, when Claude Code has more than one here. */
 export function agentRunsToStop(conversationId: string, text: string): WorkView[] {
