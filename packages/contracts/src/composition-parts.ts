@@ -19,6 +19,7 @@ import { MAX_LIST_ITEMS } from "./form-fields.ts";
 import { MAX_MAP_DESCRIPTION, MAX_MAP_FEATURES, MAX_MAP_LABEL } from "./map-view.ts";
 import { MAX_DETAIL_ITEMS } from "./status-cards.ts";
 import { writeDay } from "./written-dates.ts";
+import { MAX_CHART_SERIES } from "./xy-charts.ts";
 
 /**
  * What each kind of part shows of the surface's rows.
@@ -133,7 +134,6 @@ const OWN_PROPS: Readonly<Record<string, readonly string[]>> = {
 };
 
 const CHARTS: ReadonlySet<string> = new Set(["canvas.bar@1", "canvas.line@1", "canvas.donut@1"]);
-export const MAX_CHART_SERIES = 8;
 
 /**
  * Why a chart cannot draw these fields as asked, or a part cannot group rows.
