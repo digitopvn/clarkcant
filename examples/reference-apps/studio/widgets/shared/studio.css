@@ -65,6 +65,8 @@ p { margin: 0; }
 /* Presenting takes the editor's place, at a height of its own, so the frame the host sizes stays one screen. */
 .present { height: 480px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: var(--st-canvas); }
 .present[hidden] { display: none; }
+/* The presenting surface takes the focus and fills the frame, so its ring is drawn inside it, whole. */
+.present:focus-visible { outline-offset: -2px; }
 #root[data-presenting] > :not(.present) { display: none; }
 .present-bar { display: flex; align-items: center; gap: 8px; }
 @media (pointer: coarse) { button, input, select { min-height: 44px; } }
