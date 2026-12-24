@@ -175,7 +175,7 @@ function readOwnEndpoint(given: string | undefined, theirs: URL): { ok: true; en
 
 /** Where another machine can reach this one, as far as this one can tell: the address it was opened to others at. */
 export function reachableEndpoint(exposure: Exposure, host: string | string[] | undefined): string | undefined {
-  if (exposure.publicOrigin !== undefined) return exposure.publicOrigin;
+  if (exposure.publicOrigin !== undefined && !isLoopbackName(new URL(exposure.publicOrigin).hostname)) return exposure.publicOrigin;
   const here = pageAddress(exposure, { host });
   return here.ok && !isLoopbackName(new URL(here.origin).hostname) ? here.origin : undefined;
 }
