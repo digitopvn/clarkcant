@@ -420,6 +420,8 @@ Onboarding mới nên có tối đa hai khoảnh khắc.
 - Một câu: “Nói hoặc gõ điều bạn muốn làm.”
 - CTA Bắt đầu.
 - Secondary text nhỏ: “Clark mặc định tự thực thi việc bạn giao. Có thể đổi trong Settings.”
+- Ngôn ngữ còn lại, bằng chính tên của nó (English / Tiếng Việt), ở đây và ở mọi màn hình hiện ra trước khi mở được
+  Cài đặt. Lựa chọn áp dụng ngay và được báo cho node ngay khi có node để báo.
 
 **B. First useful action**
 - hiển thị Orb cùng các cách nói, gõ hoặc chọn thao tác. Người dùng có thể gõ và thao tác trực tiếp mà không cần mở chat hay cấp quyền dùng mic.
@@ -1446,7 +1448,8 @@ Dùng segmented controls, toggles và swatches:
   sinh từ Clark Default) và theo chế độ sáng hay tối của hệ thống; cửa sổ hội thoại chính là trang của web client, nên
   theme trông giống nhau ở các chế độ thường, mở rộng, thu gọn và Orb.
 - Ngôn ngữ: Tiếng Việt / English — segmented control, áp dụng ngay (không có nút lưu), đặt `<html lang>`, và được giữ
-  qua reload và giữa các thiết bị nhờ preference registry (`experience.language`). Mặc định là tiếng Việt; không có
+  qua reload và giữa các thiết bị nhờ preference registry (`experience.language`). Màn hình chưa ai chọn ngôn ngữ sẽ mở
+  bằng ngôn ngữ đã chọn ở màn hình khác; ngôn ngữ chọn ngay trên màn hình đó thì được giữ. Mặc định là tiếng Việt; không có
   tuỳ chọn "theo hệ thống", vì không có tín hiệu "ngôn ngữ UI" đa nền tảng nào đủ tin cậy để khỏi âm thầm đổi ngôn ngữ
   sản phẩm của người nói tiếng Việt sang ngôn ngữ khác. Chỉ chrome mặc định (composer, chrome của timeline, settings,
   thông báo lỗi, điều khiển giọng nói, tiêu đề marketplace) được dịch; output của agent không bao giờ bị dịch. Lời

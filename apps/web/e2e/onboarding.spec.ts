@@ -224,6 +224,62 @@ test.describe("the first run on a node that has been told nothing", () => {
   });
 });
 
+test.describe("the language of a screen nobody has set up yet", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  const languageIs = (page: Page, value: string, isDefault: boolean) =>
+    page.route("**/preferences", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch();
+      const body = await response.json() as { preferences: { key: string }[] };
+      return route.fulfill({ response, json: { preferences: body.preferences.map((entry) => entry.key === "experience.language" ? { ...entry, value, isDefault } : entry) } });
+    });
+
+  test("a second screen opens in the language the person chose on the first, and keeps one picked on it", async ({ page }) => {
+    await languageIs(page, "en", false);
+    await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
+    await expect(page.locator("[data-onboarding-start='true']")).toHaveText("Get started", { timeout: 20_000 });
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    // Known from the last visit, so the page does not open in the other language first.
+    await page.route("**/preferences", (route) => route.abort());
+    await page.reload();
+    await expect(page.locator("[data-onboarding-start='true']")).toHaveText("Get started");
+
+    await page.unroute("**/preferences");
+    await languageIs(page, "en", false);
+    await page.evaluate(() => localStorage.setItem("cc.locale", "vi"));
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("lang", "vi");
+    await expect(page.locator("[data-onboarding-start='true']")).toHaveText("Bắt đầu");
+  });
+
+  test("the first screen can be read in the other language, and the node is told", async ({ page }) => {
+    await languageIs(page, "vi", true);
+    const told: unknown[] = [];
+    await page.route("**/preferences/experience.language", async (route) => {
+      told.push(route.request().postDataJSON());
+      await route.fulfill({ json: { preference: { key: "experience.language", value: "en", isDefault: false } } });
+    });
+    await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
+    await page.getByRole("button", { name: "English", exact: true }).click({ timeout: 20_000 });
+    await expect(page.locator("[data-onboarding-start='true']")).toHaveText("Get started");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect.poll(() => told).toEqual([{ value: "en" }]);
+    await expect(page.getByRole("button", { name: "Tiếng Việt", exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.locator("[data-onboarding-start='true']")).toHaveText("Get started");
+    expect(told).toHaveLength(1);
+  });
+
+  test("a page with no way in yet offers the other language as well", async ({ page }) => {
+    await page.goto(`/?gateway=${encodeURIComponent(GATEWAY)}`);
+    await page.locator("[data-onboarding-start='true']").click({ timeout: 20_000 });
+    await expect(page.locator("[data-needs-token='true']")).toBeVisible();
+    await page.locator("[data-language-switch='en']").click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  });
+});
+
 test.describe("the first run carries the orb", () => {
   // The same cleared state the other first-run tests use, for the same reason: without it this test opens the app
   // and then reports that the first-run screen has no orb, which is true and tells you nothing.

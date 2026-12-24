@@ -93,7 +93,7 @@ export function forgetCopy(storage: TextStorage): void {
 }
 
 /** What stays when a browser is shut out: how its owner likes the app to look and sound, none of which came from the node. */
-const PREFERENCES = new Set(["cc_onboarded", "cc_quiet_replies", "cc.theme", "cc.appearance", "cc.locale"]);
+const PREFERENCES = new Set(["cc_onboarded", "cc_quiet_replies", "cc.theme", "cc.appearance", "cc.locale", "cc.locale.untold"]);
 const OURS = /^(?:cc[._]|clarkcant\.)/u;
 
 /**

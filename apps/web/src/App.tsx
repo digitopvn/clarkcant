@@ -5,6 +5,8 @@ import {
   DesktopChrome,
   DotGrid,
   DetachedWidgetSurface,
+  LanguageSwitch,
+  LocaleProvider,
   type DetachedBridge,
   GatewayClient,
   LocalPhotoTray,
@@ -23,6 +25,7 @@ import {
   takeQueryToken,
   takeSignInCode,
   useLocale,
+  useNodeLanguage,
   useLocalPhotos,
   useOrbProfile,
   useWebAccess,
@@ -99,6 +102,7 @@ export function App(): ReactElement {
     return <DetachedWidgetSurface bridge={detachedBridge} />;
   }
 
+  const language = useLocale();
   /**
    * The token, from the desktop shell when there is one and from the page otherwise.
    *
@@ -151,7 +155,11 @@ export function App(): ReactElement {
 
   // Nothing below is mounted before this browser is let in, so no request is made with nothing to show for itself.
   if (web.phase.kind !== "signed-in" && web.phase.kind !== "absent") {
-    return <WebSignIn phase={web.phase} onSignIn={web.signIn} onRetry={web.recheck} onReload={() => window.location.reload()} />;
+    return (
+      <LocaleProvider value={language}>
+        <WebSignIn phase={web.phase} onSignIn={web.signIn} onRetry={web.recheck} onReload={() => window.location.reload()} />
+      </LocaleProvider>
+    );
   }
   return <Workspace client={client} connected={token !== ""} isWebSession={isWebSession} />;
 }
@@ -165,7 +173,9 @@ interface WorkspaceProps {
 }
 
 function Workspace({ client, connected, isWebSession }: WorkspaceProps): ReactElement {
-  const { t } = useLocale();
+  const language = useLocale();
+  const { t } = language;
+  useNodeLanguage(client, connected, language.locale);
   const photos = useLocalPhotos();
 
   /*
@@ -331,6 +341,9 @@ function Workspace({ client, connected, isWebSession }: WorkspaceProps): ReactEl
                 {t("shell.onboarding.start")}
               </button>
               <LocalPhotoTray photos={photos} />
+              <LocaleProvider value={language}>
+                <LanguageSwitch />
+              </LocaleProvider>
             </div>
           </div>
         </div>
@@ -366,6 +379,9 @@ function Workspace({ client, connected, isWebSession }: WorkspaceProps): ReactEl
                 <code>{t("shell.onboarding.notConnectedExample")}</code>. {t("shell.onboarding.notConnectedTokenNote")}
               </p>
               <LocalPhotoTray photos={photos} />
+              <LocaleProvider value={language}>
+                <LanguageSwitch />
+              </LocaleProvider>
             </div>
           </div>
         </div>

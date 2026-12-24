@@ -6,6 +6,7 @@ import { DotGrid } from "./dot-grid.tsx";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
+import { LanguageSwitch } from "./LanguageSwitch.tsx";
 import type { SignInRefusal, WebAccessPhase } from "./web-access.ts";
 import { KeptCopyView } from "./workspace/projection/kept-copy.tsx";
 
@@ -53,6 +54,7 @@ export function WebSignIn({ phase, onSignIn, onRetry, onReload }: WebSignInProps
   return (
     <WebAccessShell kind={phase.kind}>
       <WebAccessMessage phase={phase} onSignIn={onSignIn} onRetry={onRetry} onReload={onReload} />
+      <LanguageSwitch />
     </WebAccessShell>
   );
 }
