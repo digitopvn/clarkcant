@@ -6,7 +6,7 @@ import {
 } from "@clarkcant/contracts";
 import { isEmptyDiff } from "@clarkcant/project-work";
 import {
-  addTaskFollowUp, getTask, lastCodingAgentRunIn, moveTaskFollowUp, openTaskFollowUps, TASK_FOLLOW_UPS_MAX, taskFollowUp,
+  addTaskFollowUp, getTask, lastCodingAgentRunIn, listActiveTasks, moveTaskFollowUp, openTaskFollowUps, TASK_FOLLOW_UPS_MAX, taskFollowUp,
   type CodingAgentRunRecord, type TaskFollowUp,
 } from "@clarkcant/storage";
 
@@ -21,6 +21,7 @@ import type { NodeServices } from "../services.ts";
 import type { WorkSource, WorkView } from "../work-supervisor.ts";
 import type { InstalledAgent } from "./discovery.ts";
 import { followUpTexts, type HeldBecause } from "./follow-up-texts.ts";
+import { isInUse } from "./kept-copies.ts";
 import { handedReview, latestReview } from "./review-feedback.ts";
 import { earlierCheckout, prepareAgent, type CodingAgentHost } from "./run.ts";
 import { agentTaskId, launch, leftBehind, refuse, type AgentRequest, type LaunchInput, type ToolAnswer } from "./start.ts";
@@ -133,6 +134,12 @@ export async function waitFor(request: AgentRequest & { services: Services }, fi
     : what === "review" ? `It reads exactly what ${first.name} changed and changes nothing`
     : `It goes on in the copy ${first.name} works in, with what is there then`;
   setImmediate(() => { releaseFollowUps(services); });
+  const now = kept === "exists" ? taskFollowUp(db, taskId)?.state : undefined;
+  if (now !== undefined && now !== "waiting") {
+    return { text: now === "held"
+      ? `This message already asked for that as ${taskId}. It did not start, and the person is asked here whether to start it anyway.`
+      : `This message already asked for that as ${taskId}, and it was taken off before it started. Nothing waits. The person can ask again.` };
+  }
   if (stands !== "wait" && kept === "added") {
     return { text: stands === "go"
       ? `${first.name} is done already, so ${displayName} starts now as ${taskId}. ${gets}. End the turn now. The host writes here that it started, and later what comes of it.${left}`
@@ -162,13 +169,38 @@ function whatStands({ conductor: { db }, taskDispatch }: Pick<Services, "conduct
   }
 }
 
-/** Starts this process is making, so that a second look does not make the same one, or ask about it, meanwhile. */
-const beginning = new WeakMap<object, Set<string>>();
-const beginningOn = (db: object): Set<string> => {
-  const known = beginning.get(db) ?? new Set<string>();
+/** Starts this process is making, and the copy each goes into, so that a second look does not make the same one. */
+const beginning = new WeakMap<object, Map<string, string | undefined>>();
+const beginningOn = (db: object): Map<string, string | undefined> => {
+  const known = beginning.get(db) ?? new Map<string, string | undefined>();
   beginning.set(db, known);
   return known;
 };
+
+/** The copy the work of this task is in: its own, or the one it goes on in. A reader's is the one it reads. */
+function copyOf({ conductor: { db } }: Pick<Services, "conductor">, taskId: string): string | undefined {
+  const task = getTask(db, taskId);
+  const reads = task && codingAgentOf(task)?.review;
+  const made = reads === undefined ? task : getTask(db, reads.taskId);
+  return made && (codingAgentOf(made)?.continues?.checkoutTaskId ?? made.taskId);
+}
+
+/**
+ * Whether what waits has to go on waiting for the copy it needs. One copy takes one agent at a time, so a second one
+ * started into it would only be refused. What reads the copy goes first: it reads what the first one made, and after
+ * another agent wrote there that can no longer be read.
+ */
+function copyTaken(services: Services, one: TaskFollowUp): boolean {
+  const copy = one.request.what === "fresh" ? undefined : copyOf(services, one.afterTaskId);
+  if (copy === undefined) return false;
+  const { db } = services.conductor;
+  if (isInUse(services, copy) || [...beginningOn(db).values()].includes(copy)) return true;
+  if (one.request.what === "review") return false;
+  const read = listActiveTasks(db, one.conversationId)
+    .some((task) => task.state !== "uncertain" && codingAgentOf(task)?.review !== undefined && copyOf(services, task.taskId) === copy);
+  return read || followUpsIn(services, one.conversationId).some((other) => other.state === "waiting" && other.request.what === "review" &&
+    copyOf(services, other.afterTaskId) === copy && whatStands(services, other.afterTaskId) === "go");
+}
 
 /**
  * Look at everything that waits, and start or hold what the work before it has decided. Safe to call at any time: it
@@ -189,7 +221,7 @@ export function releaseFollowUps(partial: PartialServices): void {
     if (one.state !== "waiting") continue;
     const stands = whatStands(services, one.afterTaskId);
     // With no room for it, or a node that is going down, it goes on waiting: it is looked at again when a run ends.
-    if (stands === "wait" || (stands === "go" && !taskDispatch.takesOneMore())) continue;
+    if (stands === "wait" || (stands === "go" && (!taskDispatch.takesOneMore() || copyTaken(services, one)))) continue;
     if (stands === "go") void begin(services, one, false).catch(() => { process.stderr.write("Work that waited for an agent could not be started.\n"); });
     else hold(services, one, stands);
   }
@@ -204,7 +236,8 @@ async function begin(services: Services, one: TaskFollowUp, anyway: boolean): Pr
   const text = followUpTexts(ownerLocale(runtime));
   const open = beginningOn(db);
   if (host === undefined || open.has(one.taskId)) return { ok: false, why: text.closed };
-  open.add(one.taskId);
+  if (copyTaken(services, one)) return { ok: false, why: text.busy };
+  open.set(one.taskId, one.request.what === "made" ? copyOf(services, one.afterTaskId) : undefined);
   try {
     const names = namesOf(services, host, one);
     const next = await inputFor(services, host, one, anyway);
@@ -222,7 +255,8 @@ async function begin(services: Services, one: TaskFollowUp, anyway: boolean): Pr
     if (getTask(db, one.taskId) !== undefined) {
       moveTaskFollowUp(db, one.taskId, ["waiting", "held"], "started", instantSchema.parse(now()));
       const notice = "notice" in outcome ? outcome.notice : undefined;
-      if (!anyway) say(services, one, [text.started(names), ...(notice === undefined ? [] : [notice])].join("\n\n"));
+      // One the dispatcher did not take has not started, and its own report says so.
+      if (!anyway && !("ok" in outcome && !outcome.ok)) say(services, one, [text.started(names), ...(notice === undefined ? [] : [notice])].join("\n\n"));
       return { ok: true, ...(notice === undefined ? {} : { notice }) };
     }
     const why = ("why" in outcome ? outcome.why : undefined) ?? text.closed;
@@ -279,7 +313,8 @@ async function inputFor(services: Services, host: CodingAgentHost, one: TaskFoll
   if (request.what === "fresh") return { ...asked, goal: request.goal, head, pinnedBranch };
 
   const made = whatWasMade(services, one.afterTaskId);
-  const author = made?.run?.runtimeName ?? namesOf(services, host, one).first;
+  // Who did the work that was asked about, whoever was in its copy last.
+  const author = made === undefined ? namesOf(services, host, one).first : nameOf(host, made.work.runtimeId);
   const base = made === undefined ? { head, pinnedBranch } : { head: made.work.head, pinnedBranch: made.work.pinnedBranch };
   if (request.what === "review") {
     const binding = made && agentRunBinding(services, made.task.taskId);

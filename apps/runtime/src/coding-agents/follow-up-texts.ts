@@ -33,6 +33,8 @@ interface FollowUpTexts {
   /** Added when the first one left nothing, so there is no question to ask either. */
   nothingLeft: string;
   noReview: string;
+  /** Another agent is in the copy this one would work in. */
+  busy: string;
   closed: string;
   chooseOne: string;
   /** Told to the agent ahead of its own work: what was done before it, in the folder it is given. */
@@ -65,6 +67,7 @@ const EN: FollowUpTexts = {
   unreadable: (first) => `What ${first} changed can no longer be read.`,
   nothingLeft: "There is nothing for it to read, so this will not start.",
   noReview: "There is no review of those changes to act on.",
+  busy: "Another agent is still working on those files. Try again once it is done.",
   closed: "This question is closed.",
   chooseOne: "Choose one of the two yourself.",
   before: (first, goal) => `Before you, ${first} worked in this folder on: “${goal}”. Its changes are there. Your work now:`,
@@ -96,6 +99,7 @@ const VI: FollowUpTexts = {
   unreadable: (first) => `Không còn đọc được những gì ${first} đã sửa.`,
   nothingLeft: "Không có gì để nó đọc nên việc này sẽ không bắt đầu.",
   noReview: "Chưa có nhận xét nào về các thay đổi đó để làm theo.",
+  busy: "Đang có việc khác làm trên các tệp đó. Bạn thử lại khi việc đó xong nhé.",
   closed: "Câu hỏi đã đóng.",
   chooseOne: "Hãy tự chọn một trong hai.",
   before: (first, goal) => `Trước bạn, ${first} đã làm trong thư mục này việc: “${goal}”. Các thay đổi của nó nằm ở đó. Việc của bạn bây giờ:`,

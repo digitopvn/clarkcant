@@ -15,7 +15,7 @@ import type { NodeServices } from "../services.ts";
 import { waitsInWords } from "./after-words.ts";
 import { bringAgentChanges, isBroughtIn, readAgentChanges, takeOutAgentChanges } from "./bring.ts";
 import { typedEitherWay } from "./corrections.ts";
-import { agentNamed, agentsNamedIn, type InstalledAgent } from "./discovery.ts";
+import { agentMentions, agentNamed, agentsNamedIn, type InstalledAgent } from "./discovery.ts";
 import { agentWork, followUpsIn, openAgentWork, startHeldAnyway, waitFor, type AgentWork } from "./follow-up.ts";
 import { chooseInputs } from "./inputs.ts";
 import { handedReview, latestReview } from "./review-feedback.ts";
@@ -421,12 +421,33 @@ async function reviewAfter(call: Call, first: AgentWork): Promise<ToolAnswer> {
   return waitFor(call, first, { agent: asked, what: "review", goal: instructions, path, head, pinnedBranch });
 }
 
-/** What a person says to have something start that was held. Naming the agent says it too. */
-const GO_ON = new RegExp(`(?<![\\p{L}\\p{N}])(?:${typedEitherWay("(?:cứ|vẫn|kệ|bắt đầu|chạy|tiếp tục|làm luôn|làm đi)")}|anyway|start|go ahead|go on|continue|run it|do it)(?![\\p{L}\\p{N}])`, "iu");
+const wordsOf = (pattern: string): RegExp => new RegExp(`(?<![\\p{L}\\p{N}])(?:${pattern})(?![\\p{L}\\p{N}])`, "u");
+/** What a person says to have something start that was held. */
+const GO_ON = wordsOf(`${typedEitherWay("(?:cứ|vẫn|kệ|bắt đầu|chạy|tiếp tục|làm luôn|làm đi)")}|anyway|start|go ahead|go on|continue|run it|do it`);
+/** “Cho Codex rà đi”, “let Codex have it”: said right before its name. */
+const LETS = new RegExp(`(?<![\\p{L}\\p{N}])(?:cho|để|de|let|have)(?: (?:con|thằng|thang|agent|the))?$`, "u");
+/** Any of these can turn the same words around, and then the press on the card is how it starts. */
+// “Chớ” only as it is written: without its marks it is “cho”, which asks for it.
+const NOT_NOW = wordsOf(`${typedEitherWay("(?:đừng|khoan|chưa|khỏi|không|thôi|bỏ|huỷ|hủy|dừng|ngừng)")}|chớ|ko|not|no|never|don['’]?t|do not|stop|cancel|wait|leave`);
+const NO_MATTER = wordsOf(`${typedEitherWay("không sao")}|no problem|no worries`);
+/** “Cho Codex chạy được không?” asks for it. Any other question only asks how things stand. */
+const PLEASE = /(?<![\p{L}\p{N}])(?:được|duoc|đc|dc) (?:không|khong|ko)\s*\?*$|(?<![\p{L}\p{N}])(?:can|could|will) you(?![\p{L}\p{N}])/u;
+const SHORT_WORDS = 8;
+
+/** Whether the person's own words ask for it to start. Naming the agent alone does not, and neither does asking about it. */
+function asksToGoOn({ host, said, named }: Call): boolean {
+  const all = said.normalize("NFKC").toLowerCase().trim().replace(/[.!…]+$/u, "");
+  const plain = all.replace(PLEASE, "").replace(new RegExp(NO_MATTER, "gu"), "").replace(/\?+$/u, "").trim();
+  const asks = PLEASE.test(all);
+  if (NOT_NOW.test(plain) || (!asks && /\?|(?<![\p{L}\p{N}])(?:hả|à)$/u.test(all))) return false;
+  const { said: compared, mentions } = agentMentions(host.agents, plain);
+  if (mentions.some(({ from }) => LETS.test(compared.slice(0, from).trim()))) return true;
+  return GO_ON.test(plain) && (named.length > 0 || plain.split(/\s+/u).length <= SHORT_WORDS);
+}
 
 async function startAnyway(call: Call): Promise<ToolAnswer> {
-  const { services, host, conversationId, said } = call;
-  if (call.named.length === 0 && !GO_ON.test(said)) return refuse("The person did not ask for it to start. Only they decide that.");
+  const { services, host, conversationId } = call;
+  if (!asksToGoOn(call)) return refuse("The person did not plainly ask for it to start. Only they decide that: by saying so, or with the button on the question here.");
   const held = followUpsIn(services, conversationId).filter(({ state }) => state === "held").flatMap((one) => {
     const work = agentWork(services, host, conversationId, one.taskId);
     return work === undefined ? [] : [{ one, taskId: work.taskId, runtimeId: work.runtimeId, label: `${work.name} · ${work.goal.slice(0, 120)}` }];

@@ -241,6 +241,14 @@ describe("putting an agent's work into the project", () => {
     ]);
   });
 
+  it("moves both sides of a new name when only one of them is named", async () => {
+    const taskId = await worked("[[run mv account.ts renamed.ts]]");
+    const { headSha, digest } = await shown(taskId);
+    const answer = await node.request("POST", `/tasks/${taskId}/changes/bring`, { version: 1, binding: bindingOf(taskId), headSha, digest, files: ["renamed.ts"] });
+    expect(answer.body).toMatchObject({ status: "done", files: [{ path: "account.ts" }, { path: "renamed.ts" }] });
+    expect([existsSync(join(node.project, "account.ts")), existsSync(join(node.project, "renamed.ts"))]).toEqual([false, true]);
+  });
+
   it("names the other repository an agent left in its copy, in place of changes that cannot be read", async () => {
     const steps = "[[run git init -q vendor && echo a > vendor/a.txt]]";
     const taskId = await node.started(`Have claude work on Atlas: ${steps}`, { action: "start", agent: "claude", project: "Atlas", instructions: steps });

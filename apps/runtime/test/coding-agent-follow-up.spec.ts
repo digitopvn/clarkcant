@@ -125,6 +125,60 @@ describe.skipIf(process.platform === "win32")("work that waits for another agent
   });
 });
 
+describe.skipIf(process.platform === "win32")("two pieces of work that wait for the same one", () => {
+  it("take turns in its copy, and both get done", async () => {
+    const first = await claudeStarts();
+    const a = await node.started("Khi Claude xong thì Codex viết test", { action: "start", agent: "codex", after: first, instructions: "[[write t.txt|t]]" });
+    const b = await node.started("Khi Claude xong thì nhờ Claude viết tài liệu", { action: "continue", agent: "claude", after: first, instructions: "[[write d.txt|d]]" });
+    await letClaudeFinish(first);
+    await begun(a);
+    await begun(b);
+    expect([(await node.settled(a)).state, (await node.settled(b)).state]).toEqual(["succeeded", "succeeded"]);
+    const copy = node.worktree(first) ?? "";
+    expect([existsSync(join(copy, "t.txt")), existsSync(join(copy, "d.txt"))]).toEqual([true, true]);
+  });
+
+  it("lets the reader read before another agent writes in that copy", async () => {
+    const first = await claudeStarts();
+    const writer = await node.started("Khi Claude xong thì nhờ Claude viết tài liệu", { action: "continue", agent: "claude", after: first, instructions: "[[write d.txt|d]]" });
+    const reader = await node.started(REVIEW, { action: "review", agent: "codex", after: first });
+    await letClaudeFinish(first);
+    await begun(reader);
+    await begun(writer);
+    expect([(await node.settled(reader)).state, (await node.settled(writer)).state]).toEqual(["succeeded", "succeeded"]);
+    expect(node.task(reader)?.origin).toMatchObject({ codingAgent: { review: { taskId: first } } });
+    expect(asked()).toEqual([]);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("what counts as the person asking for held work to start", () => {
+  const held = async (): Promise<string> => {
+    const first = await claudeStarts("[[write a.txt|one]] [[wait on]] [[error]]");
+    const later = await node.started(REVIEW, { action: "review", agent: "codex", after: first });
+    await letClaudeFinish(first);
+    await until("the person is asked", () => asked().length === 1);
+    return later;
+  };
+
+  it("starts nothing on a question, a no, or the agent's name alone", async () => {
+    const later = await held();
+    for (const words of [
+      "Đừng chạy Codex", "Khoan hãy cho Codex chạy", "Không cần cho Codex rà đâu", "Don't start Codex", "Codex đang chờ gì vậy?", "Did Codex start?",
+      "Codex thì sao", "Chạy lại máy chủ của trang giới thiệu giúp tôi trước khi tôi đi ngủ nhé",
+    ]) {
+      expect(await node.ask(words, { action: "start_anyway", run: later }), words).toMatch(/^Nothing was started/u);
+    }
+    expect([launches("codex"), taskFollowUp(node.db, later)?.state]).toEqual([0, "held"]);
+  });
+
+  it.each(["Cứ chạy đi", "Cho Codex rà được không?", "Không sao, cứ cho Codex rà đi", "Start Codex anyway"])("starts it once on “%s”", async (words) => {
+    const later = await held();
+    expect(await node.ask(words, { action: "start_anyway", run: later })).toContain("Codex đã bắt đầu.");
+    await node.settled(later);
+    expect(launches("codex")).toBe(1);
+  });
+});
+
 describe.skipIf(process.platform === "win32")("a restart while work waits", () => {
   it("starts it once when the first one had succeeded, however often that is looked at", async () => {
     const first = await claudeStarts();

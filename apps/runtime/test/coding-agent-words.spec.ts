@@ -15,7 +15,7 @@ describe("the last line of what an agent wrote", () => {
     ["Here is the fix:\n```\nreturn 1;\n```\n---\n", "return 1;"],
     ["one\r\ntwo\u2028three", "three"],
     ["\u001b[31mred\u001b[0m \u001b]8;;https://example.invalid\u0007link", "red link"],
-    ["a\u0000b\u0007 c\u202etxt.exe", "a b c txt.exe"],
+    ["a\u0000b\u0007 c\u202etxt.exe", "a b ctxt.exe"],
     ["\n \n", undefined],
     ["```\n---", undefined],
   ])("%j is quoted as %j", (text, quoted) => {
@@ -32,6 +32,9 @@ describe("the last line of what an agent wrote", () => {
     const secret = `ghp_${"a1B2".repeat(9)}`;
     expect(quotableWords(`Using ${secret} now`)).toBe("Using [redacted] now");
     expect(quotableWords(`Using \u001b[1m${secret}\u001b[0m now`)).toBe("Using [redacted] now");
+    for (const unseen of ["\u200b", "\u00ad", "\u2060", "\u034f", "\ufe0f"]) {
+      expect(quotableWords(`Using ${secret.slice(0, 14)}${unseen}${secret.slice(14)} now`)).toBe("Using [redacted] now");
+    }
   });
 });
 
