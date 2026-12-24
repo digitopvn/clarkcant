@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { KEPT_COPY_KEY, keepCopy, letGoOfKept, readKeptCopy } from "../src/workspace/offline-cache.ts";
+import type { SceneItem, SceneItemContents } from "@clarkcant/contracts";
+
+import { KEPT_COPY_KEY, keepCopy, letGoOfKept, readKeptCopy, thingsKept } from "../src/workspace/offline-cache.ts";
 
 /** What a browser keeps for when the node cannot be reached, and what is left once it is shut out. */
 
@@ -30,6 +32,22 @@ describe("the copy", () => {
       v: 1, savedAt: AT, waiting: 1, tasks: [{ title: "Sửa trang chủ", state: "done", at: AT }], things: [{ title: "Thực đơn", look: "note", note: "phở" }],
     });
     expect(here.getItem(KEPT_COPY_KEY)).not.toMatch(/deploy|in ra/u);
+  });
+
+  it("calls a thing by a name it was given, or by what kind of thing it is, and never by what it says", () => {
+    const item = (itemId: string, kind: string, over: object = {}) => ({ itemId, target: { kind }, title: null, note: null, ...over }) as unknown as SceneItem;
+    const says = (over: object) => ({ look: "app", name: null, summary: "Lương tháng 12 của An là 35 triệu", ...over }) as unknown as SceneItemContents;
+    const contents = new Map([
+      ["unnamed", says({})], ["named", says({ name: "Bảng lương" })], ["renamed", says({ name: "Bảng lương" })], ["alone", says({ look: "note", summary: "phở" })],
+    ]);
+    const things = thingsKept(
+      [item("unnamed", "widget"), item("named", "widget"), item("renamed", "widget", { title: "Lương" }), item("alone", "note", { note: "phở bò" }), item("unread", "artifact")],
+      contents, (key) => key,
+    );
+    expect(things).toEqual([
+      { title: "canvas.look.app", look: "app" }, { title: "Bảng lương", look: "app" }, { title: "Lương", look: "app" },
+      { title: "phở bò", look: "note", note: "phở bò" }, { title: "canvas.look.file", look: "file" },
+    ]);
   });
 
   it("is not read once it is too old to go by, and is gone then", () => {

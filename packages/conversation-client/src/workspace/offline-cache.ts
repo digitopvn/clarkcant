@@ -1,5 +1,7 @@
-import type { WebSessionEnd } from "@clarkcant/contracts";
+import type { SceneItem, SceneItemContents, WebSessionEnd } from "@clarkcant/contracts";
 
+import { itemTitle, lookOf } from "../canvas/item-names.ts";
+import type { MessageKey } from "../i18n/messages.ts";
 import type { TextStorage } from "./scene-drafts.ts";
 
 /**
@@ -23,6 +25,21 @@ export const KEPT_COPY_KEY = "clarkcant.kept.v1";
 /** Longer than a weekend away from the machine, and no longer: what is older says little about how things stand. */
 const KEEP_MS = 3 * 24 * 60 * 60_000;
 const MOST = { tasks: 30, things: 60, title: 200, note: 2_000 } as const;
+
+/**
+ * What is on the canvas, as the copy names it. On screen a thing without a name is called by the start of what it says;
+ * here that would be the contents of a widget, so it is called by what kind of thing it is. A note is kept whole anyway.
+ */
+export function thingsKept(items: readonly SceneItem[], contents: ReadonlyMap<string, SceneItemContents>, t: (key: MessageKey) => string): KeptCopy["things"] {
+  return items.map((item) => {
+    const described = contents.get(item.itemId);
+    return {
+      title: itemTitle(item, described && { ...described, summary: null }, t),
+      look: lookOf(item, described),
+      ...(item.target.kind === "note" && item.note !== null ? { note: item.note } : {}),
+    };
+  });
+}
 
 export function keepCopy(storage: TextStorage, copy: Omit<KeptCopy, "v">): void {
   const { savedAt, waiting } = copy;

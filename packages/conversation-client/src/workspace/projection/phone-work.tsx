@@ -18,7 +18,7 @@ import { useLocale, useT } from "../../i18n/locale-context.tsx";
 import type { MessageKey } from "../../i18n/messages.ts";
 import { effectCategoryLabels, relativeAge, timeLeft, waitingKey } from "../../inbox/inbox-model.ts";
 import { SurfaceViewScope, SurfaceViewStoreProvider } from "../../surface-view-state.tsx";
-import { keepCopy } from "../offline-cache.ts";
+import { keepCopy, thingsKept } from "../offline-cache.ts";
 import { phoneWork, type PhoneTask } from "./phone-model.ts";
 import { notShown } from "./shown-in-full.tsx";
 import { usePhoneLists } from "./use-phone-lists.ts";
@@ -87,13 +87,9 @@ export function PhoneWork(props: PhoneWorkProps): ReactElement {
           const at = endedAt ?? startedAt;
           return { title, state: how, ...(at === undefined ? {} : { at }) };
         }),
-      things: lists.things.map((item) => ({
-        title: controller.named(item),
-        look: lookOf(item, contents.get(item.itemId)),
-        ...(item.target.kind === "note" && item.note !== null ? { note: item.note } : {}),
-      })),
+      things: thingsKept(lists.things, contents, t),
     });
-  }, [complete, contents, controller, lists]);
+  }, [complete, contents, lists, t]);
 
   /* The widgets and the view of the canvas count on a size. Here it is that of the list. */
   useEffect(() => {
