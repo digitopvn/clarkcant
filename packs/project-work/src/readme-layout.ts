@@ -13,6 +13,8 @@ export interface ReadmeShot {
 }
 
 const galleryTitle = /^(?:demos?|gallery|previews?|screenshots?|screens|screen ?shots?|pictures|(?:hình )?ảnh|hình(?: (?:ảnh|chụp))?|(?:một số )?(?:hình )?ảnh (?:chụp|demo|minh họa|minh hoạ)|(?:ảnh|hình)(?: ảnh)? chụp màn hình|thư viện ảnh|xem trước)$/iu;
+const demoTitle = /^demos?$/iu;
+const previewTitle = /^(?:previews?|xem trước)$/iu;
 const introTitle = /^(?:about(?: .*)?|introduction|intro|overview|description|summary|purpose|motivation|background|why(?: .*)?|what(?: (?:is|does|it does) ?.*)?|giới thiệu(?: .*)?|tổng quan|mô tả|mục đích|bối cảnh|vì sao(?: .*)?|tại sao(?: .*)?|(?:.* )?là gì)$/iu;
 const contentsTitle = /^(?:table of contents|contents|toc|mục lục|nội dung)$/iu;
 /** "📸 Screenshots" and "Screenshots:" are that section too. */
@@ -85,10 +87,16 @@ export function readmePictureLinks(readme: string, file: string): { path: string
     : shownIn(line, folder).map((path) => ({ path, gallery: gallery !== undefined && i > gallery.line && i < end })));
 }
 
-/** The README's own place for pictures. Of several, the one called so in plain words or the one that has pictures. */
+/**
+ * The README's own place for pictures. Of several, the one called so in plain words or the one that has pictures. A
+ * "Demo" beside a "Preview" says that neither is that place, so the pictures get a section of their own.
+ */
 function galleryOf({ lines, kinds, headings }: Page): Heading | undefined {
   const all = headings.filter(({ title, level }, index) => level <= 3 && galleryTitle.test(bare(title)) && !(index === 0 && level === 1));
   if (all.length < 2) return all[0];
+  const titles = all.map(({ title }) => bare(title.normalize("NFC")));
+  const [demos, previews] = [titles.filter((title) => demoTitle.test(title)), titles.filter((title) => previewTitle.test(title))];
+  if (demos.length && previews.length && demos.length + previews.length === all.length) return undefined;
   const holds = (heading: Heading) => {
     const next = headings.find(({ line }) => line > heading.line)?.line ?? lines.length;
     return lines.some((line, i) => i > heading.line && i < next && kinds[i] !== "code" && shownIn(line, ".").length > 0);

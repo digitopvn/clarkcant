@@ -69,6 +69,16 @@ export const SHAPES: ReadmeShape[] = [
     heading: "Preview", after: "*Export*", before: "### Status", folder: "images/",
   },
   {
+    name: "a demo and a preview, neither of them the place for screenshots",
+    readme: "# Pair\n\nTwo views of one tool.\n\n## Demo\n\n![Run](images/run.png)\n\n## Preview\n\nSee the site.\n\n## Install\n\nRun it.\n",
+    heading: "Screenshots", after: "Two views of one tool.", before: "## Demo", folder: "images/",
+  },
+  {
+    name: "a demo and a preview beside a section for screenshots",
+    readme: "# Trio\n\nThree sections.\n\n## Demo\n\nA link.\n\n## Preview\n\nSoon.\n\n## Screenshots\n\n![Run](images/run.png)\n\n## Install\n\nRun it.\n",
+    heading: "Screenshots", after: "![Run](images/run.png)", before: "## Install", folder: "images/",
+  },
+  {
     name: "an empty place for pictures",
     readme: "# Moss\n\nPlant care.\n\n## Demo\n\n> Coming soon.\n\n---\n\n## Install\n\nRun it.\n",
     heading: "Demo", after: "> Coming soon.", before: "---", folder: "docs/images/",
