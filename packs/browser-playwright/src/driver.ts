@@ -391,10 +391,12 @@ export class BrowserDriver {
         // An interrupted navigation can race stopLoading. A stale response must never replace the
         // person's page, even if the server has already received the request.
         const current = this.#pendingDocuments.delete(requestId);
+        const status = event.responseStatusCode;
         const answer = !current ? session.send("Fetch.fulfillRequest", { requestId, responseCode: 204 })
-          : scripts && event.responseStatusCode === 200
-            ? scripts.answerDocument(session, requestId, event.responseHeaders ?? [], document.origin)
-            : session.send("Fetch.continueRequest", { requestId });
+          : !scripts || status === undefined ? session.send("Fetch.continueRequest", { requestId })
+          // Any other answer is not the page. Its code would run before the navigation is refused, with no policy on it.
+          : status !== 200 ? session.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" })
+          : scripts.answerDocument(session, requestId, event.responseHeaders ?? [], document.origin);
         answer.catch(() => undefined);
         return;
       }
@@ -414,6 +416,8 @@ export class BrowserDriver {
       }
       const interceptResponse = allowed && event.resourceType === "Document" && !this.#humanTakeover && !this.#stopped;
       if (interceptResponse) this.#pendingDocuments.add(requestId);
+      // A document that runs its code only ever arrives with its policy, so one that cannot be given it does not arrive.
+      else if (scripts && event.resourceType === "Document") allowed = false;
       const answer = allowed
         ? session.send("Fetch.continueRequest", { requestId, interceptResponse })
         // A page that asks to move on stays where it is, instead of giving way to the browser's own error page.

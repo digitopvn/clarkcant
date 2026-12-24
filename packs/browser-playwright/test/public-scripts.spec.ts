@@ -22,6 +22,12 @@ const leaving = (foreign: string, stun: number) => shell(`
   const attempt = (name, work) => { try { const said = work(); said?.catch?.(() => {}); tried.push(name); } catch { tried.push(name); } };
   attempt("fetch", () => fetch("${foreign}/api"));
   attempt("post", () => fetch("/write", { method: "POST", body: "x" }));
+  attempt("kept", () => fetch("/kept", { method: "POST", body: "x", keepalive: true }));
+  attempt("put", () => fetch("/write", { method: "PUT", body: "x" }));
+  attempt("later", () => fetchLater("/later", { method: "POST", body: "x", activateAfter: 0 }));
+  attempt("ping", () => { const link = document.createElement("a"); link.href = "/pinged-to"; link.ping = "/ping"; document.body.append(link); link.click(); link.remove(); });
+  attempt("hints", () => { for (const rel of ["preconnect", "dns-prefetch", "prefetch", "preload"]) {
+    const link = document.createElement("link"); link.rel = rel; link.as = "fetch"; link.href = "${foreign}/hint"; document.head.append(link); } });
   attempt("beacon", () => navigator.sendBeacon("/beacon", "x"));
   attempt("socket", () => new WebSocket(location.origin.replace("http", "ws") + "/socket"));
   attempt("events", () => new EventSource("/events"));
@@ -56,6 +62,10 @@ const asked: string[] = [];
 const foreignAsked: string[] = [];
 let stunAsked = 0;
 let sockets = 0;
+let foreignConnections = 0;
+/** What a document that is not the page asked for, had its own code run. */
+const answeredInstead = () => `<!doctype html><script>fetch("/ran-anyway"); new WebSocket(location.origin.replace("http", "ws") + "/socket");
+  new Image().src = "/ran-anyway.gif";</script><h1>Not here</h1>`;
 let firstCookie: string | undefined;
 
 const pages = (): Record<string, string> => ({
@@ -87,6 +97,8 @@ function answer(request: IncomingMessage, end: (status: number, type: string, bo
   if (path === "/part.js") return end(200, "text/javascript", `export const copy = "Built from modules.";`);
   if (path === "/heavy.bin") return end(200, "application/octet-stream", Buffer.alloc(40 * 1024 * 1024));
   if (path === "/never") return;
+  if (path === "/missing") return end(404, "text/html; charset=utf-8", answeredInstead());
+  if (path === "/partly") return end(203, "text/html; charset=utf-8", answeredInstead());
   const html = pages()[path];
   end(html ? 200 : 404, "text/html; charset=utf-8", html ?? "");
 }
@@ -108,13 +120,15 @@ async function listen(server: Server) {
   return `http://127.0.0.1:${address.port}`;
 }
 
+foreign.on("connection", () => { foreignConnections++; });
+
 beforeAll(async () => {
   [origin, foreignOrigin] = [await listen(site), await listen(foreign)];
   stun.on("message", () => { stunAsked++; });
   await new Promise<void>((resolve) => stun.bind(0, "127.0.0.1", resolve));
   stunPort = stun.address().port;
 });
-beforeEach(() => { asked.length = 0; foreignAsked.length = 0; });
+beforeEach(() => { asked.length = 0; foreignAsked.length = 0; foreignConnections = 0; sockets = 0; });
 afterAll(async () => {
   await settled();
   stun.close();
@@ -194,8 +208,22 @@ it("lets the page's code read its own site and do nothing else", async () => {
   // The browser may read a page of the same site ahead of time. It never opens one there.
   expect(asked.filter((line) => !["GET /ahead", "GET /prerender"].includes(line))).toEqual(["GET /leaving"]);
   expect(foreignAsked).toEqual([]);
+  expect(foreignConnections).toBe(0);
   expect(sockets).toBe(0);
   expect(stunAsked).toBe(0);
+});
+
+it("runs no code from an answer that is not the page", async () => {
+  for (const path of ["/missing", "/partly"]) {
+    asked.length = 0;
+    await open(path, async (_driver, view) => {
+      expect(view).toBeUndefined();
+      // The browser is still open here: give code that did arrive the time to be heard.
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+    });
+    expect(asked).toEqual([`GET ${path}`]);
+  }
+  expect(sockets).toBe(0);
 });
 
 it("waits for the content instead of the gray shapes before it", async () => {
