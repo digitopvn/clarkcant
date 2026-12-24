@@ -23,7 +23,11 @@ Bản ghi nằm trong `.data/evidence/` trên máy của bạn và không vào k
 7. Trong `turns.json`, ghi `true` hoặc `false` vào `completed` và `wrongTarget` cho từng lượt bạn đã xem. Công cụ không đoán hai ô này. Câu cần một tình huống có sẵn, như “cái bên trái”, thì phải thử trong ứng dụng rồi ghi lại.
 8. `speech score` in kết quả theo từng nhóm. Thêm `--recognizer` nếu muốn đo riêng phần nhận dạng.
 
-`turns.json` chứa lời người nói, nên giữ cùng chỗ với bản thu và xoá đúng ngày đã hẹn. Báo cáo của `speech score` chỉ có số đếm và từ trong tờ câu.
+`turns.json` và thư mục dữ liệu của hồ sơ thử đều chứa lời người nói. Giữ kín cả hai như bản thu và xoá đúng ngày đã hẹn. Báo cáo của `speech score` chỉ có số đếm và từ trong tờ câu.
+
+Khi một người rút lại: xoá bản thu của người đó, các lượt của họ trong `turns.json`, hồ sơ thử đã nghe họ và báo cáo cũ trong `.data/evidence/speech/`, rồi chấm lại. Lượt nào không còn bản thu thì không được tính.
+
+Với cách chia 12 người, mỗi giọng trong nhóm để riêng chỉ có một người. Báo cáo ghi rõ nhóm nào chỉ nói về một người. Hỏi người đó trước khi đưa con số cho ai khác xem.
 
 ## Hai máy độc lập · `two-hosts`
 

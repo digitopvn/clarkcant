@@ -8,13 +8,13 @@
 
 **Bạn sẽ làm gì.** Bạn đọc thành tiếng [số] câu ngắn, theo cách bạn vẫn nói với người làm chung. Mất khoảng [số] phút. Có vài câu bạn nói trong lúc loa đang phát.
 
-**Để làm gì.** Chúng tôi muốn biết ClarkCant hiểu các giọng khác nhau tới đâu: sai những từ nào, có làm đúng việc không, và mất bao lâu để trả lời.
+**Để làm gì.** Chúng tôi muốn biết ClarkCant hiểu các giọng khác nhau tới đâu: sai những từ nào, có làm đúng việc không, và mất bao lâu để trả lời. Bản ghi của một số người còn được dùng để chỉnh ClarkCant; của những người còn lại chỉ để đo. Của bạn: [chỉnh và đo, hoặc “chỉ để đo”].
 
 **Chúng tôi giữ gì.** Bản ghi âm, một mã số như S07, giọng của bạn (Bắc, Trung, Nam, hoặc tiếng Anh), và những gì phần mềm hiểu được. Chúng tôi không ghi tên bạn trong bản ghi hay bên cạnh bản ghi. Danh sách nối tên với mã số nằm trên giấy, do người có tên ở trên giữ.
 
 **Ai nghe.** Người có tên ở trên và [những người khác, hoặc “không ai khác”]. Để phần mềm hiểu được, bản ghi còn được gửi tới dịch vụ giọng nói của [tên nhà cung cấp]; họ xử lý theo điều khoản của họ: [đường dẫn tới điều khoản].
 
-**Những điều chúng tôi không làm.** Chúng tôi không công bố bản ghi hay lời bạn nói, không đưa vào kho mã của ClarkCant, không dùng để huấn luyện mô hình, và không tìm cách nhận ra bạn qua giọng nói. Chúng tôi chỉ công bố số đếm theo nhóm, như “người nói giọng Nam trong nhóm để riêng”. Nếu một nhóm nhỏ tới mức con số chỉ nói về riêng bạn, chúng tôi sẽ nói với bạn trước.
+**Những điều chúng tôi không làm.** Chúng tôi không công bố bản ghi hay lời bạn nói, không đưa vào kho mã của ClarkCant, không dùng để huấn luyện mô hình, và không tìm cách nhận ra bạn qua giọng nói. Chúng tôi chỉ công bố số đếm theo nhóm, như “những người thu trong phòng ồn”. Nếu một nhóm nhỏ tới mức con số chỉ nói về riêng bạn, chúng tôi sẽ nói với bạn trước.
 
 **Giữ bao lâu.** Chúng tôi xoá bản ghi và phần phần mềm đã hiểu vào ngày [ngày], hoặc sớm hơn khi bạn yêu cầu.
 

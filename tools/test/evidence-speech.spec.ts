@@ -159,6 +159,28 @@ describe("the count", () => {
     expect(report.notMeasured.join(" ")).toMatch(/1 held-out recordings were not played.*No recogniser was named.*Nobody wrote down for 2/u);
   });
 
+  it("leaves out the turns of somebody whose recordings were taken away, and says how many", () => {
+    // S06 withdrew: the recordings are deleted, and the list of turns still holds what was understood from them.
+    const stays = new Set(["S03-one", "S03-two", "S01-one"]);
+    const report = scoreSpeech(input([
+      turn("S03-one", { completed: true, wrongTarget: false }),
+      turn("S06-one", { kept: "mở nhánh develop", answerMs: 9_000, completed: false, wrongTarget: true }),
+    ], { recorded: stays }));
+    expect(report.cohorts[0]).toMatchObject({
+      speakers: 1, recorded: 2, played: 1, targets: { exact: 2, total: 2 }, completion: { completed: 1, judged: 1 },
+      wrongTargets: { wrong: 0, judged: 1 }, answer: { p95Ms: 1_000, timed: 1 },
+    });
+    expect(reportText(report)).not.toContain("S06-one");
+    expect(report.notMeasured.join(" ")).toContain("1 turn whose recording is not there was left out");
+  });
+
+  it("says when the numbers of a group are about one person", () => {
+    const { lines } = scoreSpeech(input([turn("S03-one"), turn("S06-one")]));
+    const about = (name: string): string => lines.find((line) => line.startsWith(`${name}:`)) ?? "";
+    expect(about("held-out, northern accent")).toContain("1 speaker, so these numbers are about one person");
+    expect(about("held-out speakers")).not.toContain("about one person");
+  });
+
   it("keeps the words as recognised, as corrected and as the node went on with them apart", () => {
     const heard = new Map([["example", new Map([["S03-one", "mở nhánh div, số ba"], ["S03-two", "mở nhánh dev, số ba"]])]]);
     const stages = scoreSpeech(input([turn("S03-one", { kept: "mở nhánh dev, số ba" })], { heard })).cohorts[0]!.accuracy;
@@ -176,7 +198,7 @@ describe("the count", () => {
     expect(made).not.toMatch(/\bpass(?:ed)?\b/iu);
     // Four speakers are held out; one was recorded.
     const early = reportText(scoreSpeech({ script: small, recordings, recorded: new Set(["S03-one"]), heard: new Map(), endedAt: "2026-01-02T03:04:05.000Z" }));
-    expect(early).toContain("held-out speakers: 1 speaker, 1 of 5 (20.0%) recorded; exact targets not measured; carried out not judged; wrong target not judged; useful answer not measured\n");
+    expect(early).toContain("held-out speakers: 1 speaker, so these numbers are about one person, 1 of 5 (20.0%) recorded; exact targets not measured; carried out not judged; wrong target not judged; useful answer not measured\n");
     const real = reportText(scoreSpeech(input([turn("S03-one")], { recordings: { ...recordings, synthetic: false } })));
     expect(real).not.toContain("MADE-UP");
   });

@@ -145,7 +145,10 @@ const ACCENT_WORDS = { north: "northern accent", central: "central accent", sout
 const CONDITION_WORDS = { quiet: "quiet room", noise: "noisy room", playback: "over Clark's own voice" } as const;
 
 export function scoreSpeech(input: ScoreInput): SpeechReport {
-  const turns = new Map(input.turns?.turns.map((turn) => [turn.take, turn]));
+  // Somebody can withdraw, and their recordings are deleted then. A turn that outlived its recording counts for nothing.
+  const kept = (input.turns?.turns ?? []).filter(({ take }) => input.recorded.has(take));
+  const orphans = (input.turns?.turns.length ?? 0) - kept.length;
+  const turns = new Map(kept.map((turn) => [turn.take, turn]));
   const all = input.recordings.takes.map((take): Played => ({
     take,
     speaker: input.recordings.speakers.find(({ code }) => code === take.speaker)!,
@@ -167,6 +170,7 @@ export function scoreSpeech(input: ScoreInput): SpeechReport {
     ...(total.recorded < total.planned ? [`${String(total.planned - total.recorded)} of ${String(total.planned)} held-out recordings are missing.`] : []),
     ...(input.turns === undefined ? ["No node was given these recordings, so there is no exact-target rate, no completion and no time."]
       : total.played < total.recorded ? [`${String(total.recorded - total.played)} held-out recordings were not played to a node.`] : []),
+    ...(orphans === 0 ? [] : [`${String(orphans)} ${orphans === 1 ? "turn whose recording is not there was" : "turns whose recordings are not there were"} left out.`]),
     ...(input.heard.size === 0 ? ["No recogniser was named, so there is no word error rate before the node's own corrections."] : []),
     ...(total.completion.notJudged > 0 ? [`Nobody wrote down for ${String(total.completion.notJudged)} held-out turns whether the request was carried out.`] : []),
   ];
@@ -188,7 +192,8 @@ const seconds = (ms: number): string => `${(ms / 1_000).toFixed(2)} s`;
 
 function lineOf({ name, speakers, recorded, planned, targets, completion, wrongTargets, actedUnasked, answer }: Cohort): string {
   return [
-    `${name}: ${String(speakers)} ${speakers === 1 ? "speaker" : "speakers"}, ${share(recorded, planned)} recorded`,
+    // The consent form promises to ask before such a number is shown to anybody.
+    `${name}: ${speakers === 1 ? "1 speaker, so these numbers are about one person" : `${String(speakers)} speakers`}, ${share(recorded, planned)} recorded`,
     `exact targets ${targets.total === 0 ? "not measured" : share(targets.exact, targets.total)}`,
     `carried out ${completion.judged === 0 ? "not judged" : `${share(completion.completed, completion.judged)}${completion.notJudged === 0 ? "" : `, ${String(completion.notJudged)} not judged`}`}`,
     `wrong target ${wrongTargets.judged === 0 ? "not judged" : share(wrongTargets.wrong, wrongTargets.judged)}`,

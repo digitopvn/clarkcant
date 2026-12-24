@@ -109,7 +109,7 @@ export async function speechPlay(options: SpeechOptions): Promise<number> {
       say(`${String(index)}/${String(wanted.length)} ${take}: ${answerMs === null ? "no time" : `answered after ${String(answerMs)} ms`}${note === undefined ? "" : ` (${note})`}`),
   });
   keep(file, log);
-  say(`\n${file}\nIt holds what people said: keep it private. Write true or false under "completed" and "wrongTarget" for each turn you watched, then score it.`);
+  say(`\n${file}\nIt holds what people said, and so does the folder of the node that heard them: keep both private, and delete both with the recordings. Write true or false under "completed" and "wrongTarget" for each turn you watched, then score it.`);
   return 0;
 }
 
