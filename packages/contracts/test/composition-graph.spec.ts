@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   type CompositionGraph,
+  type GraphValues,
   MAX_GRAPH_KEYS,
   MAX_GRAPH_LIST,
   MAX_GRAPH_STRING,
@@ -11,6 +12,7 @@ import {
   graphFeedState,
   graphFeedsReading,
   graphFilterLabels,
+  graphKeepsRow,
   graphSemanticState,
   graphValues,
   implicitSearchGraph,
@@ -532,5 +534,86 @@ describe("feeding leaves and reading values", () => {
       { sectionId: "table-2", definitionId: "canvas.table@1" },
     ])).toEqual([]);
     expect(implicitSearchGraph([{ sectionId: "search-1", definitionId: "canvas.search@1" }])).toBeUndefined();
+  });
+});
+
+describe("narrowing the rows of a surface's own tables", () => {
+  const ROWS = [
+    { id: "a", cells: { genre: "Novel", stars: 5, packed: true, day: "2026-12-01" } },
+    { id: "b", cells: { genre: "Essay", stars: 3, packed: false, day: "2026-12-02" } },
+    { id: "c", cells: { genre: "Essay", stars: null, packed: null, day: null } },
+  ];
+  const fields = { genre: "text", stars: "number", packed: "boolean", day: "text" };
+  const sections = [
+    { sectionId: "choice-1", definitionId: "canvas.choice@1" },
+    { sectionId: "input-1", definitionId: "canvas.input@1" },
+    { sectionId: "table-1", definitionId: "canvas.table@1", fields },
+    { sectionId: "table-2", definitionId: "canvas.table@1", fields },
+  ];
+  const wired = (state: CompositionGraph["state"], steps: CompositionGraph["on"][number]["steps"], feed: CompositionGraph["feed"]): CompositionGraph =>
+    ({ state, on: [{ sectionId: "choice-1", event: "choice.change", steps }], feed });
+  const kept = (graph: CompositionGraph, values: GraphValues) => ROWS.filter((row) => graphKeepsRow(graph, values, "table-1", row)).map((row) => row.id);
+
+  it("keeps the rows that hold any of a list's values, and every row while the list is empty", () => {
+    const graph = wired({ picked: { type: "string-list", initial: [] } }, [{ op: "select-field", key: "picked", field: "value" }],
+      [{ sectionId: "table-1", op: "filter-equals", field: "genre", key: "picked" }]);
+    expect(checkCompositionGraph(graph, sections)).toEqual([]);
+    expect(kept(graph, { picked: [] })).toEqual(["a", "b", "c"]);
+    expect(kept(graph, { picked: ["Essay"] })).toEqual(["b", "c"]);
+    expect(kept(graph, { picked: ["Essay", "Novel"] })).toEqual(["a", "b", "c"]);
+    expect(kept(graph, { picked: ["Poem"] })).toEqual([]);
+  });
+
+  it("follows the rows selected in another table by their ids", () => {
+    const graph: CompositionGraph = {
+      state: { picked: { type: "string-list", initial: [] } },
+      on: [{ sectionId: "table-2", event: "row.select", steps: [{ op: "select-field", key: "picked", field: "rowIds" }] }],
+      feed: [{ sectionId: "table-1", op: "filter-equals", field: "id", key: "picked" }],
+    };
+    expect(checkCompositionGraph(graph, sections)).toEqual([]);
+    expect(kept(graph, { picked: ["a", "c"] })).toEqual(["a", "c"]);
+  });
+
+  it("compares what a choice says with the number or the yes and no a row holds", () => {
+    const by = (field: string) => wired({ said: { type: "string", initial: "" } }, [{ op: "select-field", key: "said", field: "value" }],
+      [{ sectionId: "table-1", op: "filter-equals", field, key: "said" }]);
+    expect(checkCompositionGraph(by("stars"), sections)).toEqual([]);
+    expect(kept(by("stars"), { said: "5" })).toEqual(["a"]);
+    expect(kept(by("packed"), { said: "false" })).toEqual(["b"]);
+    expect(kept(by("packed"), { said: "" })).toEqual(["a", "b", "c"]);
+  });
+
+  it("refuses a range over a list or over text for a number, and says how to hold a number instead", () => {
+    const range = (type: "string" | "string-list", initial: string | string[]) => checkCompositionGraph(
+      wired({ least: { type, initial } }, [{ op: "select-field", key: "least", field: "value" }], [{ sectionId: "table-1", op: "filter-range", field: "stars", key: "least", side: "from" }]), sections).join("; ");
+    expect(range("string-list", [])).toContain("a range compares one value");
+    expect(range("string", "")).toMatch(/hold it in a number key.*map-field/u);
+  });
+
+  it("shows everything again once a control is emptied, whatever its key holds", () => {
+    const empty = (state: CompositionGraph["state"], steps: CompositionGraph["on"][number]["steps"], current: GraphValues) => {
+      const outcome = applyGraphEvent(wired(state, steps, []), current, { sectionId: "choice-1", definitionId: "canvas.choice@1", event: "choice.change", payload: { value: "" } });
+      return outcome.ok ? outcome.values : outcome.problem;
+    };
+    expect(empty({ genre: { type: "string", initial: "Novel" } }, [{ op: "select-field", key: "genre", field: "value" }], { genre: "Essay" })).toEqual({ genre: "" });
+    expect(empty({ genre: { type: "string", initial: "" } }, [{ op: "map-field", key: "genre", field: "value", map: { e: "Essay" } }], { genre: "Essay" })).toEqual({ genre: "" });
+    // What a rule says about an empty value still wins.
+    expect(empty({ genre: { type: "string", initial: "" } }, [{ op: "map-field", key: "genre", field: "value", map: { e: "Essay" }, fallback: "Novel" }], { genre: "Essay" })).toEqual({ genre: "Novel" });
+    expect(empty({ least: { type: "number", initial: 1 } }, [{ op: "select-field", key: "least", field: "value" }], { least: 4 })).toEqual({ least: 1 });
+    expect(empty({ picked: { type: "string-list", initial: ["a"] } }, [{ op: "select-field", key: "picked", field: "value" }], { picked: ["b"] })).toEqual({ picked: [] });
+    expect(empty({ picked: { type: "string-list", initial: [] } }, [{ op: "append", key: "picked", field: "value" }], { picked: ["b"] })).toEqual({ picked: ["b"] });
+  });
+
+  it("gives a choice back the option its rule turned into the value the surface holds", () => {
+    const choice = (props: Record<string, unknown>) => ({ sectionId: "choice-1", definitionId: "canvas.choice@1", props });
+    const graph = wired({ genre: { type: "string", initial: "" } },
+      [{ op: "map-field", key: "genre", field: "value", map: { All: "", Essays: "Essay", Novels: "Novel", Stories: "Novel" } }], []);
+    expect(graphFeedState(graph, { genre: "Essay" }, choice({ kind: "select" }))).toEqual({ value: "Essays" });
+    expect(graphFeedState(graph, { genre: "" }, choice({ kind: "select" }))).toEqual({ value: "All" });
+    // Two options stand for it, so neither is claimed to be the one chosen.
+    expect(graphFeedState(graph, { genre: "Novel" }, choice({ kind: "select" }))).toEqual({});
+    const toggled = wired({ packed: { type: "string", initial: "" } }, [{ op: "map-field", key: "packed", field: "value", map: { true: "false", false: "" } }], []);
+    expect(graphFeedState(toggled, { packed: "false" }, choice({ kind: "toggle" }))).toEqual({ value: true });
+    expect(graphFeedState(toggled, { packed: "" }, choice({ kind: "toggle" }))).toEqual({ value: false });
   });
 });
