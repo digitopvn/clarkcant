@@ -529,4 +529,21 @@ describe("a tool made from a list with controls over it", () => {
       { sourceId: "s2", name: "trống.csv", rowCount: 0, columns: [], problem: "empty" },
     ]);
   });
+
+  it("still opens one kept when a chart named words among its fields and ignored them", async () => {
+    const toolId = await keep();
+    const { db } = running[0]!.runtime;
+    const document = JSON.parse(allRows<{ document: string }>(db, "SELECT document FROM saved_tool_versions")[0]!.document) as { composition: SurfaceCompositionSpec };
+    const chart = document.composition.sections.find((entry) => entry.definitionRef.id === "canvas.bar@1")!;
+    chart.rowsFrom = { tables: chart.rowsFrom!.tables, fields: ["name", "price"], value: "price" };
+    db.prepare("INSERT INTO saved_tool_versions SELECT tool_id, 2, origin, from_version, name, schema_version, ?, created_at FROM saved_tool_versions WHERE tool_id = ?").run(JSON.stringify(document), toolId);
+    db.prepare("UPDATE saved_tools SET current_version = 2 WHERE tool_id = ?").run(toolId);
+    const source = { sourceId: "s", name: "sach.csv", text: "name;kind;pages;bought;price\nTruyện Kiều;Thơ;320;2026-02-25;50.000 đ\nChí Phèo;Truyện;120;2026-02-05;45.000 đ\n" };
+    const opened = await open(first, toolId, { sources: [source], bindings: bind });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const shown = await first.live(opened.body.instanceId);
+    const drawn = shown.spec.sections.find((entry) => entry.definitionRef.id === "canvas.bar@1")!;
+    expect(projectPart({ sectionId: drawn.sectionId, definitionId: "canvas.bar@1", props: drawn.props, rows: drawn.rowsFrom! }, shown.tables, undefined, {}, "vi").rows)
+      .toEqual([{ label: "Truyện Kiều", "Giá": 50000 }, { label: "Chí Phèo", "Giá": 45000 }]);
+  });
 });
