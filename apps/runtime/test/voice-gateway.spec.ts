@@ -22,7 +22,7 @@ import { UNKNOWN_CALLER_BODY_LIMIT } from "../src/request-bounds.ts";
 import { answerSpokenQuestion, answerSpokenSentence, voiceQuestion } from "../src/bootstrap/voice-bootstrap.ts";
 import { blobsDir } from "../src/blobs.ts";
 import { handleRequest, interactionDepsFor } from "../src/gateway.ts";
-import { AGENT_SYMBOL_QUESTION, buildQuestionCard, createQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION, WORK_QUESTION } from "../src/interactions.ts";
+import { AGENT_SYMBOL_QUESTION, buildQuestionCard, createQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION, README_QUESTION, WORK_QUESTION } from "../src/interactions.ts";
 import { readmeTaskId } from "../src/readme-images-tool.ts";
 import { learnedNameDeps } from "../src/heard-name-offer.ts";
 import { correctHeardName } from "../src/learned-names.ts";
@@ -5031,6 +5031,22 @@ describe("answering a question by voice", () => {
     expect(calls).toEqual([{ optionIds: ["second"] }]);
     await expect.poll(() => adapter.spoken.at(-1)).toBe(started);
     expect(adapter.spoken.join(" ")).not.toContain("Chưa chạy tác vụ");
+  });
+
+  it.each([["cái đầu tiên", "first"], ["số hai", "second"], ["cái trong packages", "second"], ["the one in apps", "first"]])(
+    "takes “%s” for one of two READMEs and says what it started", async (words, id) => {
+      const started = "Đã xếp hàng tạo bản nháp README cho Atlas.";
+      const { adapter, client, calls } = await withNumbered(`${README_QUESTION}msg_1`, started, [{ id: "first", label: "apps/web" }, { id: "second", label: "packages/web" }]);
+      sayFor(adapter, words);
+      await client.waitFor(spoken(started), "what the answer started");
+      expect(calls).toEqual([{ optionIds: [id] }]);
+    });
+
+  it("asks which README again when the words fit both", async () => {
+    const { adapter, client, calls } = await withNumbered(`${README_QUESTION}msg_1`, "", [{ id: "first", label: "apps/web" }, { id: "second", label: "packages/web" }]);
+    sayFor(adapter, "cái web ấy");
+    await client.waitFor((m) => !m.binary && String(m.control["text"]).startsWith("Tui chưa khớp được"), "the question again");
+    expect(calls).toEqual([]);
   });
 
   it.each(["stop the second one", "the second one", "Stop number two.", "dừng cái thứ hai", "Dừng số 2 đi", "việc thứ hai"])(
