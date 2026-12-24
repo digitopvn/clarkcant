@@ -892,7 +892,7 @@ When it is not clear which one is meant, Clark asks one question about the part 
 - rows and sections inside things come first, in reading order, then the things themselves. A part has a dashed number at its far end, a whole thing a solid one on its corner;
 - a number stays with its thing while that moves and goes when it changes or leaves the view. Numbers already up never close the gap;
 - one small bar says how many are chosen and holds Undo, Use these and Close. It takes the place of the canvas's own bar, and a number near it moves down where its thing has room;
-- the numbers are one list for a screen reader, read in order. Arrows, a typed number, Space, Shift for a stretch, Undo and Escape all work. On touch the number of a whole thing is 44 px; a row's stays at 24 px, since rows stand closer together than a finger is wide;
+- the numbers are one list for a screen reader, read in order. Arrows, a typed number, Space, Shift for a stretch, Undo and Escape all work. Numbers that went because the page changed are announced once, politely, when the page has come to rest. On touch the number of a whole thing is 44 px; a row's stays at 24 px, since rows stand closer together than a finger is wide;
 - choosing only chooses. What is done next is asked for in words or by a control, and is decided like any other action;
 - what is inside a framed app or a drawing has no number, and Clark says so;
 - numbers, marks and the bar are left out of every picture and print of the canvas.
