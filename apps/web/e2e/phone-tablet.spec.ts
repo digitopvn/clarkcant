@@ -218,9 +218,10 @@ test("a voice view that failed does not hold the talk, and one whose microphone 
   const asking = desktop.page.locator("[data-screens-notice='asking']");
   await expect(asking).toBeVisible();
   await expect(again, "nothing starts until the person chose").toBeVisible();
-  // Escape on that question leads back to the voice view. It answers nothing and closes nothing.
+  // Escape on that question leads back to the voice view. It answers nothing and closes nothing, however long it is held.
   await asking.locator("[data-screens-here]").focus();
-  await desktop.page.keyboard.press("Escape");
+  for (let held = 0; held < 3; held += 1) await desktop.page.keyboard.down("Escape");
+  await desktop.page.keyboard.up("Escape");
   await expect(desktop.page.locator(".cc-voice")).toBeFocused();
   await expect(asking).toBeVisible();
   await expect(again).toBeVisible();

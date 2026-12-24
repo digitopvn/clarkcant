@@ -701,7 +701,7 @@ export function VoiceOverlay({
       // From a question drawn above this, it leads back here. The question still waits, and nothing here has ended.
       if (isInDialog(here, at)) here.focus({ preventScroll: true });
       // The keyboard's place can go away with a control. Escape still means this.
-      else leaveNow.current();
+      else if (!event.repeat) leaveNow.current();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
@@ -948,7 +948,8 @@ export function VoiceOverlay({
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
-            leave();
+            // A key held since a question or a dialog above this had the keyboard was pressed for that.
+            if (!event.repeat) leave();
           }
         }}
         onDragOver={(event) => {
