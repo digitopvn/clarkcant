@@ -197,7 +197,7 @@ This records which parts of §4 are already in the repo and which are still desi
   - Opening it on other data shows which column fills which place, with example values, before anything opens. A column in
     another currency or unit, two columns that fit equally well, an ambiguous date or decimal mark and blank required cells
     are questions; none has a default answer. A number with more digits than one can hold, such as an account number, stays
-    the text it is, and a place that needs a number says so. The opened view is new, and nothing the first one did is repeated.
+    the text it is, and a place that needs a number says so. An average with a long row of decimals is still a number. The opened view is new, and nothing the first one did is repeated.
   - Tables a person can change are kept with their columns, units, formulas, totals, order and saved transformations as the
     person left them, and each asks for data of its own. Opened on other rows they can be changed and undone again. When a
     currency is kept as it is in the new data, the formulas follow; ones that would mix two currencies wait for a rate.
