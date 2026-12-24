@@ -17,6 +17,7 @@ import {
   deriveTables,
   formatAmount,
   openCompositionDocument,
+  partRowsProblems,
   partText,
   previewCompositionEdit,
   projectPart,
@@ -515,5 +516,49 @@ describe("a number typed by hand", () => {
       for (const value of [0, 8.5, 10.125, 1160, 20_000.75, -4, 1e-7, -0.00000025, 1e21, 9_876_543_210_987]) expect(readAmount(writeAmount(value, locale), locale)).toBe(value);
     }
     expect(readAmount(formatAmount(1160, undefined, "vi"), "vi")).toBe(1160);
+  });
+});
+
+describe("a chart of rows put into groups", () => {
+  const SPENT: CompositionDataSpec = {
+    tables: [{
+      key: "spent", label: "Spent", origin: "user", rowId: "id",
+      columns: [
+        { key: "id", label: "id", type: "text" }, { key: "what", label: "What", type: "text" }, { key: "kind", label: "Kind", type: "text" }, { key: "day", label: "Day", type: "date" },
+        { key: "amount", label: "Amount", type: "number", unit: "₫" }, { key: "tip", label: "Tip", type: "number", unit: "₫" }, { key: "people", label: "People", type: "number" }, { key: "paid", label: "Paid", type: "boolean" },
+      ],
+      roles: { label: "what" },
+    }],
+  };
+  const derived = deriveTables(SPENT, start(SPENT, { spent: [
+    { id: "r1", what: "Rice", kind: "Food", day: "2026-12-02", amount: 200, tip: 5, people: 2, paid: true },
+    { id: "r2", what: "Bus", kind: "Travel", day: "2026-12-01", amount: 90, tip: 0, people: 1, paid: false },
+    { id: "r3", what: "Dinner", kind: "Food", day: "2026-12-01", amount: 450, tip: 45, people: 4, paid: true },
+    { id: "r4", what: "Gift", kind: null, day: null, amount: null, tip: null, people: null, paid: null },
+  ] }).tables);
+  const part = (rows: Record<string, unknown>, definitionId = "canvas.bar@1") => ({ sectionId: "chart", definitionId, props: {}, rows: { tables: ["spent"], ...rows } });
+  const draw = (rows: Record<string, unknown>, definitionId?: string, locale: "en" | "vi" = "en") => projectPart(part(rows, definitionId), derived, undefined, {}, locale);
+  const refused = (rows: Record<string, unknown>, definitionId = "canvas.bar@1") => partRowsProblems(SPENT, definitionId, { tables: ["spent"], ...rows }, {}).join("; ");
+
+  it("adds up the value of each group, and names the row it could not add", () => {
+    const chart = draw({ value: "amount", group: "kind" });
+    expect(chart.rows).toEqual([{ label: "Food", Amount: 650 }, { label: "Travel", Amount: 90 }]);
+    expect(chart.props).toMatchObject({ series: ["Amount"], unit: "₫" });
+    expect(chart.unplaced).toEqual([{ id: "r4", name: "Gift", reason: "no-value" }]);
+    expect(partText(part({ value: "amount", group: "kind" }), derived, undefined, {}, "en", 500)).toContain("Food — Amount 650 ₫");
+  });
+
+  it("counts the rows of each group when no value is named, in the order of the days", () => {
+    expect(refused({ group: "day" }, "canvas.line@1")).toBe("");
+    expect(draw({ group: "day" }, "canvas.line@1").rows).toEqual([{ label: "Dec 1, 2026", Rows: 2 }, { label: "Dec 2, 2026", Rows: 1 }]);
+    expect(draw({ group: "paid" }, "canvas.donut@1", "vi").rows).toEqual([{ label: "Paid: có", "Số dòng": 2 }, { label: "Paid: không", "Số dòng": 1 }]);
+  });
+
+  it("draws several numbers in one unit side by side on a bar chart, grouped or not", () => {
+    expect(refused({ fields: ["amount", "tip"] })).toBe("");
+    const chart = draw({ fields: ["amount", "tip"], group: "kind" });
+    expect(chart.rows).toEqual([{ label: "Food", Amount: 650, Tip: 50 }, { label: "Travel", Amount: 90, Tip: 0 }]);
+    expect(chart.props).toMatchObject({ series: ["Amount", "Tip"], unit: "₫" });
+    expect(draw({ fields: ["amount", "tip"] }).rows?.[0]).toEqual({ label: "Rice", Amount: 200, Tip: 5 });
   });
 });

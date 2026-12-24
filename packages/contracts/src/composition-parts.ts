@@ -1,5 +1,5 @@
 import { type AssumedValues, type LeftOutValues, assumedAmong, leftOutAmong } from "./composition-assumed.ts";
-import type { CellValue } from "./composition-expression.ts";
+import { type CellValue, tidyNumber } from "./composition-expression.ts";
 import { type CompositionGraph, type GraphValues, graphKeepsRow } from "./composition-graph.ts";
 import type { PartRows } from "./composition-edits.ts";
 import {
@@ -93,11 +93,13 @@ type RoleNeed = (table: CompositionTable, rows: PartRows) => string | undefined;
 const labelled: RoleNeed = (table, rows) => (rows.label ?? table.roles?.label) === undefined ? `"${table.key}" needs roles.label, the column that names a row` : undefined;
 const pictured: RoleNeed = (table, rows) => (table.roles?.picture === undefined ? `"${table.key}" needs roles.picture, the column holding each row's picture` : labelled(table, rows));
 const charted: RoleNeed = (table, rows) => {
-  const value = rows.value ?? firstNumber(table);
+  // Rows put into groups are counted when no number is named, and a group is its own label.
+  if (rows.group !== undefined && rows.value === undefined && rows.fields === undefined) return undefined;
+  const value = rows.fields?.[0] ?? rows.value ?? firstNumber(table);
   if (value === undefined) return `"${table.key}" has no number column to draw; give "value"`;
   const column = table.columns.find((entry) => entry.key === value);
   if (column !== undefined && column.type !== "number") return `"${value}" is ${column.type}, and a chart draws numbers`;
-  return labelled(table, rows);
+  return rows.group === undefined ? labelled(table, rows) : undefined;
 };
 
 /** Parts that can show the surface's own rows, how many tables each takes at once and what those tables need. */
@@ -129,6 +131,38 @@ const OWN_PROPS: Readonly<Record<string, readonly string[]>> = {
   [TRACK_ID]: ["title"],
   [PICKS_ID]: ["title"],
 };
+
+const CHARTS: ReadonlySet<string> = new Set(["canvas.bar@1", "canvas.line@1", "canvas.donut@1"]);
+export const MAX_CHART_SERIES = 8;
+
+/**
+ * Why a chart cannot draw these fields as asked, or a part cannot group rows.
+ *
+ * Asked of a part being made and not of one already kept: a kept one that names more than it can draw still draws the
+ * rest, and refusing it would take the whole surface away.
+ */
+export function chartRowsProblems(spec: CompositionDataSpec, definitionId: string, rows: PartRows): string[] {
+  if (!CHARTS.has(definitionId)) return rows.group === undefined ? [] : [`${definitionId} does not group rows; "group" belongs to ${[...CHARTS].join(", ")}`];
+  const problems: string[] = [];
+  if (rows.fields !== undefined && rows.value !== undefined) problems.push(`${definitionId} takes "value" for one number or "fields" for several, not both`);
+  if (rows.fields === undefined) return problems;
+  const columns = spec.tables.find((table) => table.key === rows.tables[0])?.columns.filter((column) => rows.fields?.includes(column.key)) ?? [];
+  const words = columns.filter((column) => column.type !== "number");
+  if (words.length > 0) problems.push(`${definitionId} draws numbers, and ${words.map((column) => `"${column.key}" is ${column.type}`).join(", ")}; name what the rows are called by in "label" and put rows together by "group"`);
+  if (rows.fields.length > 1 && definitionId !== "canvas.bar@1") problems.push(`${definitionId} draws one number; name it in "value", or use canvas.bar@1 for several side by side`);
+  if (rows.fields.length > MAX_CHART_SERIES) problems.push(`a bar chart draws ${String(MAX_CHART_SERIES)} numbers side by side at most`);
+  const units = new Set(columns.map((column) => column.unit ?? ""));
+  if (units.size > 1) problems.push(`one chart has one unit, and these fields are in ${[...units].map((unit) => unit || "no unit").join(", ")}; use one chart for each unit`);
+  return problems;
+}
+
+/** The numbers a chart draws, in the order asked for: only those it can show on one scale. */
+function chartColumns(rows: PartRows, table: CompositionTable, definitionId: string): CompositionColumn[] {
+  if (rows.group !== undefined && rows.value === undefined && rows.fields === undefined) return [];
+  const named = rows.fields ?? [rows.value ?? firstNumber(table)];
+  const numbers = named.flatMap((key) => table.columns.find((column) => column.key === key && column.type === "number") ?? []);
+  return numbers.filter((column) => column.unit === numbers[0]?.unit).slice(0, definitionId === "canvas.bar@1" ? MAX_CHART_SERIES : 1);
+}
 
 function firstNumber(table: CompositionTable): string | undefined {
   const placed = new Set([table.roles?.place?.longitude, table.roles?.place?.latitude, table.roles?.interval?.start]);
@@ -260,7 +294,7 @@ function drawnFields(part: PartRequestView, table: CompositionTable): string[] {
       case "canvas.details@1": return part.rows.fields ?? (table.totals ?? []).map((total) => total.of);
       case "canvas.bar@1":
       case "canvas.line@1":
-      case "canvas.donut@1": return [part.rows.value ?? firstNumber(table), label];
+      case "canvas.donut@1": return [...chartColumns(part.rows, table, part.definitionId).map((column) => column.key), part.rows.group ?? label];
       case "canvas.gallery@1":
       case "canvas.carousel@1": return [roles.picture, roles.note, label];
       case "canvas.map@1": return [roles.place?.longitude, roles.place?.latitude, roles.note, label];
@@ -339,18 +373,34 @@ function drawPart(part: PartRequestView, derived: readonly DerivedTable[], graph
     case "canvas.bar@1":
     case "canvas.line@1":
     case "canvas.donut@1": {
-      const value = column(part.rows.value ?? firstNumber(table.spec));
-      if (value === undefined) return base;
-      const series = value.label === "label" ? value.key : value.label;
+      const group = column(part.rows.group);
+      const values = chartColumns(part.rows, table.spec, part.definitionId);
+      if (values.length === 0 && group === undefined) return base;
+      const names = values.length === 0 ? [PART_TEXT[locale].rows] : values.map((value) => (value.label === "label" || values.some((other) => other !== value && other.label === value.label) ? value.key : value.label));
       const drawn = rows.filter((row) => {
-        if (typeof row.cells[value.key] === "number") return true;
+        if ((group === undefined || (row.cells[group.key] ?? null) !== null) && (values.length === 0 || values.some((value) => typeof row.cells[value.key] === "number"))) return true;
         leave(row, "no-value");
         return false;
       });
+      const numbersOf = (row: DerivedRow) => (values.length === 0 ? [1] : values.map((value) => row.cells[value.key] ?? null));
+      const props = { ...part.props, datasetRef: `rows:${table.key}`, series: names, ...(values[0]?.unit === undefined ? {} : { unit: values[0].unit }) };
+      if (group === undefined) return { ...base, rows: drawn.map((row) => ({ label: labelOf(row), ...Object.fromEntries(numbersOf(row).map((number, index) => [names[index] ?? "", number])) })), props };
+      const groups = new Map<string | number | boolean, (number | null)[]>();
+      for (const row of drawn) {
+        const key = row.cells[group.key] ?? "";
+        const sums = groups.get(key) ?? names.map(() => null);
+        groups.set(key, numbersOf(row).map((number, index) => (typeof number === "number" ? tidyNumber((sums[index] ?? 0) + number) : sums[index] ?? null)));
+      }
+      const ordered = [...groups];
+      // Days and numbers have an order of their own; words keep the order the rows are in.
+      if (group.type === "date" || group.type === "number") ordered.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
       return {
         ...base,
-        rows: drawn.map((row) => ({ label: labelOf(row), [series]: row.cells[value.key] })),
-        props: { ...part.props, datasetRef: `rows:${table.key}`, series: [series], ...(value.unit === undefined ? {} : { unit: value.unit }) },
+        rows: ordered.map(([key, sums]) => {
+          const said = oneLine(formatCell(key, group, locale), 200);
+          return { label: group.type === "boolean" ? `${group.label}: ${said}` : said, ...Object.fromEntries(sums.map((sum, index) => [names[index] ?? "", sum])) };
+        }),
+        props,
       };
     }
     case "canvas.gallery@1":
@@ -463,8 +513,8 @@ export function describeTotal(total: DerivedTotal, table: CompositionTable, loca
 }
 
 const PART_TEXT = {
-  en: { more: (count: number) => `and ${String(count)} more`, none: "no rows", stale: "out of step", missing: "missing", chosen: "chosen", left: "left out", unplaced: "Not placed", example: "Every value here was assumed, not given", assumed: (names: string, more: number) => `Assumed, not given: ${names}${more > 0 ? ` and ${String(more)} more` : ""}`, without: (count: number, names: string) => `Worked out without ${String(count)} empty value${count === 1 ? "" : "s"}: ${names}` },
-  vi: { more: (count: number) => `và ${String(count)} dòng nữa`, none: "chưa có dòng nào", stale: "không còn khớp", missing: "còn thiếu", chosen: "đã chọn", left: "đã loại", unplaced: "Chưa xếp chỗ", example: "Mọi giá trị ở đây đều do Clark giả định", assumed: (names: string, more: number) => `Clark giả định: ${names}${more > 0 ? ` và ${String(more)} giá trị nữa` : ""}`, without: (count: number, names: string) => `Chưa tính ${String(count)} giá trị còn trống: ${names}` },
+  en: { rows: "Rows", more: (count: number) => `and ${String(count)} more`, none: "no rows", stale: "out of step", missing: "missing", chosen: "chosen", left: "left out", unplaced: "Not placed", example: "Every value here was assumed, not given", assumed: (names: string, more: number) => `Assumed, not given: ${names}${more > 0 ? ` and ${String(more)} more` : ""}`, without: (count: number, names: string) => `Worked out without ${String(count)} empty value${count === 1 ? "" : "s"}: ${names}` },
+  vi: { rows: "Số dòng", more: (count: number) => `và ${String(count)} dòng nữa`, none: "chưa có dòng nào", stale: "không còn khớp", missing: "còn thiếu", chosen: "đã chọn", left: "đã loại", unplaced: "Chưa xếp chỗ", example: "Mọi giá trị ở đây đều do Clark giả định", assumed: (names: string, more: number) => `Clark giả định: ${names}${more > 0 ? ` và ${String(more)} giá trị nữa` : ""}`, without: (count: number, names: string) => `Chưa tính ${String(count)} giá trị còn trống: ${names}` },
 } as const;
 
 /**
@@ -482,6 +532,12 @@ export function partText(part: PartRequestView, derived: readonly DerivedTable[]
   if (projected.leftOut !== undefined) lines.push(say.without(projected.leftOut.count, `${projected.leftOut.names.join(", ")}${projected.leftOut.count > projected.leftOut.names.length ? "…" : ""}`));
   if (part.definitionId === "canvas.details@1") {
     for (const item of projected.props.items as { label: string; value: string }[]) lines.push(`${item.label}: ${item.value}`);
+  } else if (part.rows.group !== undefined && CHARTS.has(part.definitionId)) {
+    const unit = typeof projected.props.unit === "string" ? projected.props.unit : undefined;
+    for (const { label, ...sums } of projected.rows ?? []) {
+      lines.push(`${String(label)} — ${Object.entries(sums).flatMap(([name, sum]) => (typeof sum === "number" ? [`${name} ${formatAmount(sum, unit, locale)}`] : [])).join(", ")}`);
+    }
+    if (projected.shown === 0) lines.push(say.none);
   } else {
     for (const key of part.rows.tables) {
       const table = derived.find((entry) => entry.key === key);

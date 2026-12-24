@@ -18,6 +18,7 @@ import {
   SECTION_TEXT_LIMIT,
   SNAPSHOT_TEXT_LIMIT,
   ROW_PARTS,
+  chartRowsProblems,
   checkCompositionGraph,
   checkLayout,
   clipWithMarker,
@@ -554,7 +555,7 @@ function rowsLeaf(
     return undefined;
   }
   const { data, rows, sources, current } = input.tables;
-  const refused = partRowsProblems(data, definition.id, rowsFrom, node.props);
+  const refused = [...partRowsProblems(data, definition.id, rowsFrom, node.props), ...chartRowsProblems(data, definition.id, rowsFrom)];
   if (refused.length > 0) {
     problems.push(...refused.map((problem) => `${where}: ${problem}`));
     return undefined;
