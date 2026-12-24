@@ -3,6 +3,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { closePageAfterEach } from "./close-page.ts";
+
+closePageAfterEach();
 
 /**
  * The suggestions the node offers, and what pressing one does.

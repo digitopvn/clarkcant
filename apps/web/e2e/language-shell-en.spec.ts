@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
+import { closePageAfterEach } from "./close-page.ts";
 
 /**
  * The English translation of the shell and voice surfaces, in a real browser.
@@ -62,6 +63,7 @@ test.afterEach(async ({ request }) => {
     data: { value: "vi" },
   });
 });
+closePageAfterEach();
 
 test("the hero empty state, header and an attachment failure read in English once the language is switched", async ({
   page,

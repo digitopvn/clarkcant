@@ -3,7 +3,10 @@ import { join } from "node:path";
 
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
+import { closePageAfterEach } from "./close-page.ts";
 import { holdVoiceAudio } from "./hold-voice-audio.ts";
+
+closePageAfterEach();
 
 /**
  * Minimize and full screen in the desktop window's own chrome.

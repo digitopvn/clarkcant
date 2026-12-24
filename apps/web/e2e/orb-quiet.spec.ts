@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { closePageAfterEach } from "./close-page.ts";
 import { openApp, openDesktop, png, setNodeLanguage } from "./desktop-harness.ts";
 import { gateVoice, openOrb, orb, rows, tray } from "./orb-harness.ts";
 import { startOwnNode } from "./own-node.ts";
@@ -16,6 +17,7 @@ import { startOwnNode } from "./own-node.ts";
  * speaker and a real microphone are not tried here.
  */
 test.afterEach(({ page }) => setNodeLanguage(page, "vi"));
+closePageAfterEach();
 
 /** Count what the page plays and what it captures, from inside the page. */
 async function watchSound(page: Page): Promise<void> {

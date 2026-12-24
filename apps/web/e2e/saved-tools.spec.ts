@@ -9,6 +9,7 @@ import type { SavedToolFile } from "@clarkcant/contracts";
 import { toolDigest } from "../../../apps/runtime/src/saved-tools/service.ts";
 import { FIRST_QUOTE_TRACES, SECOND_QUOTE_CSV, SECOND_ZONES_CSV, quoteMiniApp } from "../../../apps/runtime/src/test-support/quote-mini-app.ts";
 import { FIRST_PROJECT_TRACES, SECOND_PROJECT_CSV, surveyMiniApp } from "../../../apps/runtime/src/test-support/survey-mini-app.ts";
+import { closePageAfterEach } from "./close-page.ts";
 import { type OwnNode, startOwnNode } from "./own-node.ts";
 
 /**
@@ -38,6 +39,7 @@ async function start(label: string, language: "vi" | "en"): Promise<OwnNode> {
 test.afterEach(async () => {
   await Promise.all(nodes.splice(0).map((node) => node.stop()));
 });
+closePageAfterEach();
 
 async function open(page: Page, node: OwnNode, language: "vi" | "en"): Promise<void> {
   await page.addInitScript((locale) => {

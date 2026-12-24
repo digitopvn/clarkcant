@@ -4,6 +4,9 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { closePageAfterEach } from "./close-page.ts";
+
+closePageAfterEach();
 
 /**
  * The Memory tab: what was remembered, where it came from, and removing it.

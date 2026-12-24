@@ -3,7 +3,10 @@ import { join } from "node:path";
 
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
+import { closePageAfterEach } from "./close-page.ts";
 import { holdVoiceAudio } from "./hold-voice-audio.ts";
+
+closePageAfterEach();
 
 /**
  * T66: voice and click reach the same widget action state.

@@ -3,7 +3,10 @@ import { join } from "node:path";
 
 import { expect, test, type APIRequestContext, type FrameLocator, type Page } from "@playwright/test";
 
+import { closePageAfterEach } from "./close-page.ts";
 import { holdVoiceAudio } from "./hold-voice-audio.ts";
+
+closePageAfterEach();
 
 /**
  * Clark performing an action an isolated widget offers, from what the person types in the composer.
