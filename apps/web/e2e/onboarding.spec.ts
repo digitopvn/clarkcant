@@ -157,7 +157,48 @@ test.describe("the first run on a node that has been told nothing", () => {
     // And the control leads to the place that fixes it, which is what makes this a setup step rather than a
     // dead end. The card closes with the panel it opened, because the panel is the fix.
     await page.locator("[data-open-model-settings='true']").click();
-    await expect(page.locator("#cc-tab-ai")).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator("#cc-tab-ai")).toHaveAttribute("aria-selected", "true", { timeout: 20_000 });
+  });
+
+  test("the start screen stops saying a model is missing once Settings closes with one chosen", async ({ page }) => {
+    let model = false;
+    await page.route("**/readiness", (route) => route.fulfill({ json: { model, credentials: [] } }));
+    await page.addInitScript(() => localStorage.setItem("cc_onboarded", "1"));
+    await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
+    const card = page.locator("[data-needs-model='true']");
+    await expect(card).toBeVisible({ timeout: 20_000 });
+    // A label naming the model in use would contradict the card right above it.
+    await expect(page.locator("[data-model-label]")).toHaveCount(0);
+
+    await card.locator("[data-open-model-settings='true']").click();
+    await expect(page.locator("#cc-tab-ai")).toBeVisible();
+    model = true;
+    await page.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
+    await expect(page.locator("[data-model-label]")).toBeVisible();
+  });
+
+  test("a message sent with no model is answered with the control that adds one", async ({ page }) => {
+    await page.route("**/readiness", (route) => route.fulfill({ json: { model: false, credentials: [] } }));
+    // The reply a node with no model writes, in place of this node's scripted answer.
+    const parked = {
+      type: "system-card", owner: "host", cardId: "card_nomodel", subject: "capability", status: "blocked",
+      title: "Chưa có model để trả lời", detail: "Thêm một model trong Cài đặt → AI & Định tuyến rồi gửi lại.",
+      fields: [{ label: "Task", value: "task_muuej1j4c11811c" }], cancellable: true, updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    await page.route(/\/conversations\/[^/]+\/timeline/, async (route) => {
+      const response = await route.fetch();
+      const body = await response.json() as { messages: { role: string; blocks: unknown[] }[] };
+      await route.fulfill({ response, json: { ...body, messages: body.messages.map((message) => message.role === "assistant" ? { ...message, blocks: [parked] } : message) } });
+    });
+    await page.addInitScript(() => localStorage.setItem("cc_onboarded", "1"));
+    await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
+    await page.locator("[data-composer]").fill("kể cho mình nghe một chuyện");
+    await page.keyboard.press("Enter");
+    const card = page.locator("[data-host-card='system'][data-subject='capability']").last();
+    await expect(card).toBeVisible({ timeout: 20_000 });
+    await card.locator("[data-open-model-settings='true']").click();
+    await expect(page.locator("#cc-tab-ai")).toHaveAttribute("aria-selected", "true");
   });
 
   test("a reload after the first run does not ask again", async ({ page }) => {

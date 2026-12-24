@@ -1,4 +1,4 @@
-import { type ReactElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   Conversation,
@@ -260,6 +260,8 @@ function Workspace({ client, connected, isWebSession }: WorkspaceProps): ReactEl
    * once somebody has pressed Get Started — so guarding this on `onboarded` meant the setup card appeared
    * during the first run and never again.
    */
+  const [setupChecks, setSetupChecks] = useState(0);
+  const recheckSetup = useCallback(() => setSetupChecks((count) => count + 1), []);
   useEffect(() => {
     let cancelled = false;
     void client
@@ -269,13 +271,14 @@ function Workspace({ client, connected, isWebSession }: WorkspaceProps): ReactEl
       })
       .catch(() => {
         // A node that cannot answer is treated as unanswered rather than as ready: the cost of asking unnecessarily is a
-        // skipped question, and the cost of not asking is a step nobody can complete.
-        if (!cancelled) setReadiness({ model: false, credentials: [] });
+        // skipped question, and the cost of not asking is a step nobody can complete. A second look that fails says
+        // nothing new, so what the node said last stands.
+        if (!cancelled) setReadiness((known) => known ?? { model: false, credentials: [] });
       });
     return () => {
       cancelled = true;
     };
-  }, [onboarded, client]);
+  }, [onboarded, client, setupChecks]);
 
   /*
    * What somebody sees the first time.
@@ -402,6 +405,7 @@ function Workspace({ client, connected, isWebSession }: WorkspaceProps): ReactEl
        * start screen stops hedging about one that might be missing.
        */
       {...(readiness === undefined ? {} : { needsModel: !readiness.model })}
+      onSetupChange={recheckSetup}
       // The orb is drawn by this host, so this host is what re-resolves it after a settings write.
       onOrbChange={refreshOrbProfile}
     />
