@@ -601,8 +601,8 @@ export async function publishFeedback(
       status: "needs-access",
       reportId: record.reportId,
       reason: say(
-        `Chưa gửi được: ${attempt.reason}. Thêm token GitHub (secret “github_token”) để Clark gửi giúp, hoặc tự mở issue với nội dung đã chuẩn bị.`,
-        `Not filed: ${attempt.reason}. Add a GitHub token (secret “github_token”) for Clark to file it, or open the issue yourself with the prepared text.`,
+        `Chưa gửi được: ${attempt.reason}. Thêm khóa GitHub (tên “github_token”) để Clark gửi giúp, hoặc tự mở issue với nội dung đã chuẩn bị.`,
+        `Not filed: ${attempt.reason}. Add a GitHub key (named “github_token”) for Clark to file it, or open the issue yourself with the prepared text.`,
       ).slice(0, 600),
       manualUrl: manualUrlOf(draft),
     });
@@ -984,7 +984,7 @@ export function describePublication(publication: FeedbackPublication, locale: Lo
     case "needs-access":
       return publication.reason;
     case "refused":
-      return say(`Chính sách thực thi không cho gửi lên GitHub: ${publication.reason}. Chưa có gì được gửi.`, `Your execution policy does not allow writing to GitHub: ${publication.reason}. Nothing was sent.`);
+      return say(`Cài đặt của bạn không cho gửi lên GitHub: ${publication.reason}. Chưa có gì được gửi.`, `Your settings do not allow writing to GitHub: ${publication.reason}. Nothing was sent.`);
   }
 }
 

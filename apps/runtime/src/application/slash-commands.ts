@@ -54,7 +54,7 @@ const NOTES: Record<SlashCommand, Record<Locale, string>> = {
   changelog: { vi: "Phiên bản này của Clark có gì mới", en: "What this version of Clark changed" },
   report: { vi: "Báo lỗi hoặc đề xuất tính năng cho ClarkCant", en: "Report a bug or request a feature for ClarkCant" },
   develop: { vi: "Phát triển widget từ một thư mục bạn chọn", en: "Develop a widget from a folder you choose" },
-  settings: { vi: "Mở Settings, hoặc mở ở một tab: /settings ai", en: "Open Settings, or open it on a tab: /settings ai" },
+  settings: { vi: "Mở Cài đặt, hoặc mở ở một mục: /settings ai", en: "Open Settings, or open it on a tab: /settings ai" },
   model: { vi: "Chọn model trả lời từ tin nhắn sau", en: "Choose the model that answers from your next message" },
   canvas: { vi: "Mở canvas, hoặc đi tới một mục: /canvas ảnh hồi nãy", en: "Open the canvas, or go to something on it: /canvas budget table" },
   tools: { vi: "Mở công cụ đã lưu, hoặc lưu widget mới nhất: /tools save", en: "Open your saved tools, or save the newest widget: /tools save" },
@@ -249,8 +249,8 @@ function modelAnswer(services: SlashServices, argument: string, say: Say, card: 
   if (services.modelCatalogue === undefined) {
     return {
       text: say(
-        "Node này không có danh sách model để chọn, nên chưa đổi được model ở đây. Không có gì bị thay đổi.",
-        "This node has no model catalogue to choose from, so the model cannot be changed here. Nothing was changed.",
+        "Clark không có danh sách model để chọn, nên chưa đổi được model ở đây. Không có gì bị thay đổi.",
+        "Clark has no list of models to choose from, so the model cannot be changed here. Nothing was changed.",
       ),
     };
   }
@@ -260,8 +260,8 @@ function modelAnswer(services: SlashServices, argument: string, say: Say, card: 
     text:
       current === undefined
         ? say(
-            "Chưa có model nào chạy trên node này. Chọn một model bên dưới; không có gì thay đổi cho tới khi bạn xác nhận.",
-            "No model runs on this node yet. Choose one below; nothing changes until you confirm.",
+            "Clark chưa có model nào để trả lời. Chọn một model bên dưới; không có gì thay đổi cho tới khi bạn xác nhận.",
+            "Clark has no model to answer with yet. Choose one below; nothing changes until you confirm.",
           )
         : say(
             `Model đang dùng: ${current.provider}/${current.id}. Chọn model khác bên dưới; không có gì thay đổi cho tới khi bạn xác nhận.`,
@@ -270,7 +270,7 @@ function modelAnswer(services: SlashServices, argument: string, say: Say, card: 
     card: card("model", {
       title: say("Chọn model", "Choose a model"),
       detail: say(
-        "Model bạn chọn trả lời từ tin nhắn tiếp theo. Model của provider chưa đăng nhập thì chưa dùng được: đăng nhập bằng /login trước.",
+        "Model bạn chọn trả lời từ tin nhắn tiếp theo. Model của nhà cung cấp chưa đăng nhập thì chưa dùng được: đăng nhập bằng /login trước.",
         "The model you choose answers from your next message. A signed-out provider's models cannot be used yet: sign in with /login first.",
       ),
       rows: [],
@@ -288,8 +288,8 @@ function developAnswer(services: SlashServices, argument: string, locale: Locale
   if (services.widgetDev === undefined) {
     return {
       text: say(
-        "Node này không chạy phiên phát triển widget, nên chưa phát triển được widget từ một thư mục ở đây.",
-        "This node is not running widget dev sessions, so a widget cannot be developed from a folder here.",
+        "Bản Clark này không có phần phát triển widget, nên chưa phát triển được widget từ một thư mục ở đây.",
+        "This build of Clark has no widget development, so a widget cannot be developed from a folder here.",
       ),
     };
   }
@@ -302,8 +302,8 @@ function developAnswer(services: SlashServices, argument: string, locale: Locale
         chosen === 0
           ? say("Bạn chưa chọn thư mục nào cho Clark, nên không có gì để thu hồi.", "You have not chosen any folder for Clark, so there is nothing to forget.")
           : say(
-              "Đây là những thư mục Clark được phát triển vì bạn đã chọn chúng. Bấm “Thu hồi” ở thư mục nào thì Clark không tự bắt đầu phiên ở đó nữa, trừ khi nó nằm trong một thư mục khác Clark vẫn được dùng.",
-              "These are the folders Clark may develop in because you chose them. Press \"Forget\" on one and Clark no longer starts sessions there on its own, unless it lies inside another folder Clark may still use.",
+              "Đây là những thư mục Clark được phát triển vì bạn đã chọn chúng. Bấm “Thu hồi” ở thư mục nào thì Clark không tự làm việc ở đó nữa, trừ khi nó nằm trong một thư mục khác Clark vẫn được dùng.",
+              "These are the folders Clark may develop in because you chose them. Press \"Forget\" on one and Clark no longer works there on its own, unless it lies inside another folder Clark may still use.",
             ),
       card: services.widgetDev.folderCard({ locale, only: "chosen" }),
     };
@@ -511,8 +511,8 @@ async function providersAnswer(services: SlashServices, command: "login" | "logo
   if (port === undefined) {
     return {
       text: say(
-        "Node này không có pi để đăng nhập provider, nên không có gì để đăng nhập hay đăng xuất ở đây.",
-        "This node has no pi runtime to sign in through, so there is nothing to sign in to or out of here.",
+        "Bản Clark này không có phần đăng nhập, nên không có gì để đăng nhập hay đăng xuất ở đây.",
+        "This build of Clark has no sign-in, so there is nothing to sign in to or out of here.",
       ),
     };
   }
@@ -521,18 +521,18 @@ async function providersAnswer(services: SlashServices, command: "login" | "logo
     providers = await port.providerAuth();
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : String(cause);
-    return { text: say(`Không đọc được danh sách provider từ pi: ${reason}`, `pi could not list its providers: ${reason}`) };
+    return { text: say(`Không đọc được danh sách nhà cung cấp: ${reason}`, `Couldn't read the providers: ${reason}`) };
   }
   const sourceNote = (source: string | undefined): string | undefined => {
     switch (source) {
       case "stored":
-        return say("Đã lưu bởi pi", "Stored by pi");
+        return say("Clark đã lưu", "Saved by Clark");
       case "environment":
         return say("Khoá lấy từ môi trường (.env hoặc shell)", "Key from the environment (.env or the shell)");
       case "runtime":
         return say("Khoá được trao lúc khởi động", "Key handed over at startup");
       case "models_json":
-        return say("Khoá trong models.json của pi", "Key in pi's models.json");
+        return say("Khoá trong tệp models.json", "Key in the models.json file");
       default:
         return undefined;
     }
@@ -571,17 +571,17 @@ async function providersAnswer(services: SlashServices, command: "login" | "logo
     const signedIn = providers.filter((provider) => provider.configured).length;
     return {
       text: say(
-        `${signedIn} provider đang đăng nhập. Chọn provider để đăng nhập; trang đăng nhập hoặc ô nhập khoá hiện ngay trong thẻ.`,
+        `${signedIn} nhà cung cấp đang đăng nhập. Chọn nhà cung cấp để đăng nhập; trang đăng nhập hoặc ô nhập khoá hiện ngay trong thẻ.`,
         `${signedIn} providers signed in. Choose one to sign in to; its sign-in page or key field opens right in the card.`,
       ),
       card: card("login", {
-        title: say("Đăng nhập AI provider", "Sign in to an AI provider"),
+        title: say("Đăng nhập nhà cung cấp AI", "Sign in to an AI provider"),
         detail: say(
-          "Khoá và mã bạn nhập đi thẳng tới pi và không bao giờ hiện lại trong cuộc trò chuyện.",
-          "Keys and codes you enter go straight to pi and never appear in the conversation.",
+          "Khoá và mã bạn nhập được Clark lưu trên máy và không bao giờ hiện lại trong cuộc trò chuyện.",
+          "Clark keeps the keys and codes you enter on its computer, and they never appear in the conversation.",
         ),
         rows,
-        empty: say("pi không có provider nào để đăng nhập.", "pi has no providers to sign in to."),
+        empty: say("Không có nhà cung cấp nào để đăng nhập.", "There are no providers to sign in to."),
       }),
     };
   }
@@ -594,7 +594,7 @@ async function providersAnswer(services: SlashServices, command: "login" | "logo
         ? sourceNote(provider.source)
         : provider.source === "environment"
           ? say("Khoá lấy từ môi trường; gỡ nó trong .env hoặc shell", "Key from the environment; remove it in .env or the shell")
-          : say("Không do pi lưu, nên không gỡ được ở đây", "Not stored by pi, so it cannot be removed here");
+          : say("Không phải Clark lưu, nên không gỡ được ở đây", "Not saved by Clark, so it cannot be removed here");
       return {
         rowId: provider.providerId,
         label: provider.name,
@@ -608,12 +608,12 @@ async function providersAnswer(services: SlashServices, command: "login" | "logo
   return {
     text:
       rows.length === 0
-        ? say("Chưa đăng nhập provider nào. Gõ /login để đăng nhập.", "No provider is signed in. Type /login to sign in.")
-        : say(`${rows.length} provider đang đăng nhập. Chọn provider để đăng xuất.`, `${rows.length} providers signed in. Choose one to sign out of.`),
+        ? say("Chưa đăng nhập nhà cung cấp nào. Gõ /login để đăng nhập.", "No provider is signed in. Type /login to sign in.")
+        : say(`${rows.length} nhà cung cấp đang đăng nhập. Chọn nhà cung cấp để đăng xuất.`, `${rows.length} providers signed in. Choose one to sign out of.`),
     card: card("logout", {
-      title: say("Đăng xuất AI provider", "Sign out of an AI provider"),
+      title: say("Đăng xuất nhà cung cấp AI", "Sign out of an AI provider"),
       rows,
-      empty: say("Chưa đăng nhập provider nào.", "No provider is signed in."),
+      empty: say("Chưa đăng nhập nhà cung cấp nào.", "No provider is signed in."),
     }),
   };
 }

@@ -155,10 +155,10 @@ export function createControlSessionRegistry(): ControlSessionRegistry {
     admitAction(sessionId, leaseEpoch) {
       const session = read(sessionId);
       if (session === undefined) {
-        return { ok: false, code: "NO_SUCH_SESSION", message: `không có phiên nào với id ${sessionId}` };
+        return { ok: false, code: "NO_SUCH_SESSION", message: `không tìm thấy phần điều khiển này (${sessionId})` };
       }
       if (session.status === "stopped") {
-        return { ok: false, code: "SESSION_STOPPED", message: "phiên này đã dừng, nên không hành động tiếp" };
+        return { ok: false, code: "SESSION_STOPPED", message: "việc điều khiển đã dừng, nên không làm tiếp" };
       }
       if (leaseEpoch !== session.leaseEpoch) {
         return {
@@ -171,7 +171,7 @@ export function createControlSessionRegistry(): ControlSessionRegistry {
         return {
           ok: false,
           code: "USER_HAS_CONTROL",
-          message: "người dùng đang trực tiếp điều khiển phiên này",
+          message: "người dùng đang tự điều khiển",
         };
       }
       if (session.preview !== "available") {

@@ -650,9 +650,9 @@ function describeAppIntentVi(intent: AppIntent): string {
     case "conversation.delete":
       return "Xoá hội thoại này cùng tệp đính kèm và tệp widget. Không thể Hoàn tác. Bộ nhớ đã lưu và tài nguyên dùng chung được giữ lại.";
     case "voice.end":
-      return "Tôi kết thúc phiên thoại nhé.";
+      return "Tôi kết thúc cuộc nói chuyện nhé.";
     case "voice.open":
-      return "Tôi mở phiên thoại nhé.";
+      return "Tôi mở phần nói chuyện nhé.";
     case "nav.conversation":
       return "Tôi quay lại cuộc trò chuyện hiện tại nhé.";
     case "model.cycle":
@@ -670,9 +670,9 @@ function describeAppIntentVi(intent: AppIntent): string {
     case "window.windowed":
       return "Tôi thoát toàn màn hình, trả cửa sổ về kích thước cũ nhé.";
     case "settings.open":
-      return "Tôi mở Settings nhé.";
+      return "Tôi mở Cài đặt nhé.";
     case "settings.tab":
-      return `Tôi mở Settings ở tab ${SETTINGS_TAB_LABELS[intent.tab ?? "experience"].vi} nhé.`;
+      return `Tôi mở Cài đặt ở mục ${SETTINGS_TAB_LABELS[intent.tab ?? "experience"].vi} nhé.`;
     case "nav.home":
       return "Tôi về màn hình bắt đầu nhé.";
     case "composer.attach":
@@ -829,9 +829,9 @@ function describeAppIntentEn(intent: AppIntent): string {
     case "conversation.delete":
       return "Delete this conversation, its attachments and widget files. There is no Undo. Saved memory and shared resources are kept.";
     case "voice.end":
-      return "Ending the voice session.";
+      return "Ending the voice conversation.";
     case "voice.open":
-      return "Opening a voice session.";
+      return "Starting a voice conversation.";
     case "nav.conversation":
       return "Going back to the current conversation.";
     case "model.cycle":

@@ -168,12 +168,12 @@ test("a node with no pi to sign in through says so, and an unreadable list can b
   await expect(section.locator('[data-provider-sign-in-state="unavailable"]')).toContainText("không có phần đăng nhập", { timeout: 10_000 });
 
   // A different refusal is a failure, with the node's reason and a way to try again; the next read succeeds.
-  refusal = { status: 502, code: "PROVIDER_AUTH_FAILED", message: "pi could not list its providers: e2e" };
+  refusal = { status: 502, code: "PROVIDER_AUTH_FAILED", message: "Couldn't read the providers: e2e" };
   await page.locator(".cc-modal-done").click();
   await page.locator('[data-settings="true"]').click();
   await page.locator("#cc-tab-ai").click();
   const failed = section.locator('[data-provider-sign-in-state="failed"]');
-  await expect(failed).toContainText("pi could not list its providers: e2e", { timeout: 10_000 });
+  await expect(failed).toContainText("Couldn't read the providers: e2e", { timeout: 10_000 });
   await page.unroute("**/providers/auth");
   // Held until the section has been seen saying it is reading again: "Try again" is not a press that shows nothing.
   let release = (): void => undefined;
