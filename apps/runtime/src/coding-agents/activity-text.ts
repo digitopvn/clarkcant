@@ -54,7 +54,19 @@ export function relativeTo(folders: readonly string[]): (text: string) => string
   return (text) => patterns.reduce((found, pattern) => found.replace(pattern, (match) => (/[\\/]$/u.test(match) ? "" : ".")), text);
 }
 
-/** As a person would read it on paper, then without secrets. Escape codes go first: one inside a secret would hide it. */
+/** What takes no room on a screen. */
+const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+
+/**
+ * As a person would read it on paper, then without secrets. Escape codes go first: one inside a secret would hide it.
+ * So would a character that takes no room. Those also join an emoji's parts, so they go only where removing them
+ * uncovers a secret.
+ */
 export function readable(text: string): string {
-  return redactText(plainTerminalText(text));
+  const plain = plainTerminalText(text);
+  const kept = redactText(plain);
+  const bare = plain.replace(UNSEEN, "");
+  if (bare === plain) return kept;
+  const uncovered = redactText(bare);
+  return uncovered === kept.replace(UNSEEN, "") ? kept : uncovered;
 }
