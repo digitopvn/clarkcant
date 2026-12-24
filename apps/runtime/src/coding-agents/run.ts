@@ -7,7 +7,9 @@ import {
   type CodingAgentPosture, type Evidence, type TaskRecord,
 } from "@clarkcant/contracts";
 import type { TaskServiceDeps } from "@clarkcant/core";
-import { captureManagedDiff, isEmptyDiff, managedRepositoryId, pinnedCheckoutLocation, verifyFreshManagedWorktree, type ManagedWorktree } from "@clarkcant/project-work";
+import {
+  captureManagedDiff, isEmptyDiff, managedRepositoryId, pinnedCheckoutLocation, returnToManagedBranch, verifyFreshManagedWorktree, type ManagedWorktree,
+} from "@clarkcant/project-work";
 import { appendAuditEvent, codingAgentRun, endCodingAgentRun, noteCodingAgentRun, openCodingAgentRun, recordRun } from "@clarkcant/storage";
 
 import { enforceSendBoundary } from "../send-boundary.ts";
@@ -160,7 +162,7 @@ function writePrompt(goal: string, how: "resume" | "checkpoint" | undefined, giv
   return [
     ...(how === "resume" ? [] : [
       "Work only inside the current folder. It is a separate Git worktree made for this task.",
-      "Leave your changes there for review. Do not push, publish, deploy or open a pull request.",
+      "Stay on the branch that is checked out there. Leave your changes for review. Do not push, publish, deploy or open a pull request.",
     ]),
     ...(how === "checkpoint" ? ["It already holds changes from an earlier session. Read them before you go on."] : []),
     ...(given === undefined ? [] : [
@@ -370,6 +372,9 @@ export async function runCodingAgentTask(input: {
     // Before anything of what the agent did is read back: what it was given is not a change it made.
     givenLeft = placed !== undefined && !placed.remove();
   });
+
+  // A project's own rules often ask for a new branch for each change. What was done on one is still this run's.
+  if (mode === "write") await returnToManagedBranch(tree, AbortSignal.timeout(10_000)).catch(() => undefined);
 
   // Storage can close under a run that outlasts the node's shutdown. The next boot settles it from its open row.
   if (!db.isOpen) return failed("no-result");

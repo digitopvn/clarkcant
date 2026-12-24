@@ -104,6 +104,23 @@ describe.skipIf(process.platform === "win32")("work handed to a coding agent", (
     expect(node.said()).toMatch(/changed no files|không sửa tệp nào/u);
   });
 
+  for (const [where, branch, commit] of [
+    ["on a branch it made", "git checkout -qb feature/answer", "git -c user.name=a -c user.email=a@example.invalid commit -qam done"],
+    ["on the one it was given, renamed", "git branch -m feature/answer", "git -c user.name=a -c user.email=a@example.invalid commit -qam done"],
+    ["on no branch", "git checkout -q --detach", "true"],
+  ] as const) it(`reads back what an agent left ${where}`, async () => {
+    const taskId = await node.started("Nhờ Claude sửa Atlas", {
+      action: "start", agent: "Claude", project: "Atlas", instructions: `sửa [[run ${branch}]][[write account.ts|changed]][[run ${commit}]]`,
+    });
+    expect(await node.settled(taskId)).toMatchObject({ state: "succeeded" });
+    expect(node.said()).toContain("Thay đổi nằm trong một bản sao riêng");
+    const copy = node.worktree(taskId) ?? "";
+    expect(readFileSync(join(copy, "account.ts"), "utf8")).toBe("changed\n");
+    // Going on in it needs the branch as much as reading it does.
+    const more = await node.started("Claude làm tiếp đi", { action: "continue", agent: "Claude", instructions: "thêm [[write more.ts|x]]" });
+    expect(await node.settled(more)).toMatchObject({ state: "succeeded" });
+  });
+
   it("reports an agent's structured error as a failure, with its words quoted", async () => {
     for (const taskId of [await claude("[[write a.txt|one]] [[error]]"), await codex("[[write a.txt|one]] [[error]]")]) {
       expect((await node.settled(taskId)).state).toBe("failed");

@@ -120,6 +120,31 @@ export function managedBranchFor(taskId: string): string {
   return `clarkcant/task-${safeName(taskId)}`;
 }
 
+/** What Git leaves in a checkout's own folder while an operation there waits to be finished. */
+const UNFINISHED = ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"];
+
+/**
+ * Put a checkout back on the branch that was made for it, when whoever worked in it ended on another one or on none.
+ *
+ * Everything that is read back later goes by that branch. No file, index entry or commit changes: the branch only moves
+ * forward to the commit that is checked out, and a branch the work was put on stays where it is. When that would leave a
+ * commit behind, or an operation is still open, nothing is done.
+ */
+export async function returnToManagedBranch(tree: Pick<ManagedWorktree, "taskId" | "repoPath" | "path">, signal?: AbortSignal): Promise<void> {
+  const ref = `refs/heads/${managedBranchFor(tree.taskId)}`;
+  const gitDir = checkoutGitDirectory(tree.repoPath, tree.path);
+  const git = async (...args: string[]): Promise<string | undefined> =>
+    managedGitBytes(tree.path, args, signal).then((bytes) => bytes.toString("utf8").trim(), () => { signal?.throwIfAborted(); return undefined; });
+  if (await git("symbolic-ref", "--quiet", "HEAD") === ref || UNFINISHED.some((name) => existsSync(join(gitDir, name)))) return;
+  const head = await git("rev-parse", "--verify", "--quiet", "HEAD^{commit}");
+  if (head === undefined) return;
+  // Renamed rather than left, there is none any more.
+  const tip = await git("rev-parse", "--verify", "--quiet", ref);
+  if (tip !== undefined && await git("merge-base", "--is-ancestor", tip, head) === undefined) return;
+  if (await git("update-ref", ref, head, tip ?? "0".repeat(head.length)) === undefined) return;
+  await git("symbolic-ref", "HEAD", ref);
+}
+
 // A worker can change HEAD and every file in its checkout. Keep the original revision in the node's
 // directory, outside that grant and the task folder removed on clean checkout. The branch outlives both.
 function baseFile(worktreesDir: string, taskId: string, repoPath: string): string {

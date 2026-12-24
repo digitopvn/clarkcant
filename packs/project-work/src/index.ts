@@ -147,6 +147,7 @@ export {
   pinnedCheckoutLocation,
   removeEmptyTaskFolder,
   removeManagedWorktree,
+  returnToManagedBranch,
   verifyFreshManagedWorktree,
   verifyEditCheckout,
   type FoundWorktree,
