@@ -124,7 +124,7 @@ export async function openDesktop(page: Page, folder: string, options: {
   await page.addInitScript((locale) => {
     localStorage.setItem("cc.locale", locale);
     const scope = window as unknown as Record<string, unknown> & { __desk: (...args: unknown[]) => Promise<unknown> };
-    const heard: Record<string, Set<(payload: unknown) => void>> = { "desktop:contextChanged": new Set(), "desktop:contextCollected": new Set() };
+    const heard: Record<string, Set<(payload: unknown) => void>> = { "desktop:contextChanged": new Set(), "desktop:contextCollected": new Set(), "desktop:away": new Set() };
     scope.__publish = (name: string, payload: unknown) => heard[name]?.forEach((callback) => callback(payload));
     const listen = (name: string) => (callback: (payload: unknown) => void) => {
       heard[name]!.add(callback);
@@ -140,11 +140,17 @@ export async function openDesktop(page: Page, folder: string, options: {
       onChanged: listen("desktop:contextChanged"),
       onCollected: listen("desktop:contextCollected"),
     };
-    scope.clarkcant = { setCompactMode: async () => ({ ok: false, refused: "not in this test" }), desktopContext };
+    scope.clarkcant = { setCompactMode: async () => ({ ok: false, refused: "not in this test" }), onAway: listen("desktop:away"), desktopContext };
   }, options.locale ?? "en");
   await (options.open?.() ?? openApp(page, options.locale));
   return { world, context };
 }
+
+/** Lock the computer or unlock it, in the words the desktop's main process has for it. */
+export const lock = (page: Page, away: boolean) =>
+  page.evaluate((value) => {
+    (window as unknown as { __publish: (name: string, payload: unknown) => void }).__publish("desktop:away", { version: 1, away: value });
+  }, away);
 
 export const token = (): string => (JSON.parse(readFileSync(join(process.cwd(), ".data", "e2e", "identity.json"), "utf8")) as { localToken: string }).localToken;
 

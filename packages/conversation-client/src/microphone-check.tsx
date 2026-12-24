@@ -1,5 +1,6 @@
 import { type ReactElement, useEffect, useState } from "react";
 
+import { onDesktopAway } from "./desktop-away.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import { rmsLevel } from "./voice-session.ts";
 
@@ -31,7 +32,11 @@ export function MicrophoneCheck(): ReactElement {
     void (async () => {
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        if (cancelled) return;
+        if (cancelled) {
+          // Turned off while the browser was still handing the microphone over.
+          for (const track of stream.getTracks()) track.stop();
+          return;
+        }
         context = new AudioContext();
         const analyser = context.createAnalyser();
         analyser.fftSize = 1024;
@@ -51,7 +56,9 @@ export function MicrophoneCheck(): ReactElement {
       }
     })();
 
+    const unwatch = onDesktopAway(() => setState("idle"));
     return () => {
+      unwatch();
       cancelled = true;
       cancelAnimationFrame(frame);
       for (const track of stream?.getTracks() ?? []) track.stop();

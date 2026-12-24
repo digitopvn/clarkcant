@@ -17,6 +17,7 @@ type Listener = (...args: unknown[]) => void;
 interface Bridge {
   onWidgetReattached(callback: (payload: unknown) => void): () => void;
   onNotificationClicked(callback: (payload: { target?: unknown }) => void): () => void;
+  onAway(callback: (payload: unknown) => void): () => void;
 }
 
 function loadPreload<T = Bridge>(file = "preload.cjs"): { bridge: T; listeners: Map<string, Set<Listener>>; invoked: unknown[][] } {
@@ -93,6 +94,16 @@ describe("preload subscriptions", () => {
     expect(listeners.get("desktop:notificationClicked")?.size).toBe(1);
     keep();
     expect(listeners.get("desktop:notificationClicked")?.size).toBe(0);
+  });
+
+  it("tells the page that nobody is at the computer, until it stops listening", () => {
+    const { bridge, listeners } = loadPreload();
+    const seen: unknown[] = [];
+    const off = bridge.onAway((payload) => seen.push(payload));
+    for (const listener of listeners.get("desktop:away") ?? []) listener({ sender: "ipc" }, { version: 1, away: true });
+    expect(seen).toEqual([{ version: 1, away: true }]);
+    off();
+    expect(listeners.get("desktop:away")?.size).toBe(0);
   });
 
   it("passes a clicked notification's target on as a copied string, and nothing else from the IPC payload", () => {

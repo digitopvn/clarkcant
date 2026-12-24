@@ -345,3 +345,7 @@ export const desktopContextStatusSchema = z.strictObject({
   capturing: z.boolean(),
 });
 export type DesktopContextStatus = z.infer<typeof desktopContextStatusSchema>;
+
+/** Pushed by the main process when the screen locks or the computer sleeps, and when that is over. */
+export const desktopAwaySchema = z.strictObject({ version: z.literal(DESKTOP_CONTEXT_VERSION), away: z.boolean() });
+export type DesktopAway = z.infer<typeof desktopAwaySchema>;

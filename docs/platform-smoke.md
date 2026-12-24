@@ -257,7 +257,9 @@ another. Then check, on each system:
 6. Open a password manager over the area. Expected: a refusal.
 7. On macOS, take Screen Recording away while Clark runs. Expected: a refusal that names the permission, and **What this
    computer can do** shows it.
-8. Lock the screen with something in the tray. Expected: the tray is empty afterwards.
+8. Lock the screen with something in the tray, the Orb listening and Clark reading an answer aloud. Unlock it after a
+   while. Expected: the voice stops at the lock, the tray is empty afterwards, and the microphone and the voice stay off
+   until the microphone is turned on. Repeat with sleep.
 
 Record in the PR or in this section: the system and its version, the monitors with their scales and positions, how long
 the summon key took, and the result of each step. A mismatch is a finding for its own change.

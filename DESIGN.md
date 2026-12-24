@@ -894,6 +894,8 @@ With chat closed, the Orb carries one small tray of what the next sentence is ab
 
 **Hidden window.** The Orb stops moving, playback stops and the microphone goes off. Coming back does not play what was missed and does not turn the microphone on; the person does that. Reopening or unfolding the Orb never starts capture a person had turned off.
 
+**Locked or sleeping computer.** In the desktop app the microphone and Clark's voice go off at once, also when the window was in sight, and so do the photo's microphone and the microphone check. After unlocking or waking both stay off, and the Orb says why. Turning the microphone on brings both back. Electron reports a lock on macOS and Windows; on Linux it reports sleep only, so there a lock does not turn them off. A page in a browser cannot see a lock and says nothing about it.
+
 ### 7.6 Pointing with words, and numbers on the screen
 
 What a sentence points at is fixed when it begins. Clark marks the thing on the thing itself and says why in a few words ("you just pressed it", "you said its number"). The mark goes after six seconds. It is drawn over the page, never in it, and belongs to nothing a sentence can point at.

@@ -254,7 +254,8 @@ nào được bật kèm quyền khác. Sau đó kiểm tra trên từng hệ th
 6. Mở một trình quản lý mật khẩu đè lên vùng chụp. Mong đợi: một lời từ chối.
 7. Trên macOS, thu lại quyền Screen Recording khi Clark đang chạy. Mong đợi: lời từ chối nêu đúng quyền đó, và **Máy này
    làm được gì** hiển thị điều đó.
-8. Khóa màn hình khi khay đang có đồ. Mong đợi: sau đó khay trống.
+8. Khóa màn hình khi khay đang có đồ, Orb đang nghe và Clark đang đọc câu trả lời. Mở khóa sau một lúc. Mong đợi: tiếng
+   ngừng ngay khi khóa, sau đó khay trống, micro và giọng nói vẫn tắt cho đến khi bật micro. Lặp lại với chế độ ngủ.
 
 Ghi lại trong PR hoặc trong mục này: hệ thống và phiên bản, các màn hình kèm tỉ lệ và vị trí, phím gọi mất bao lâu, và kết
 quả từng bước. Sai khác là phát hiện cho một thay đổi riêng.

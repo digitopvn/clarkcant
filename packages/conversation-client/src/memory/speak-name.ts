@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { onDesktopAway } from "../desktop-away.ts";
 import type { LocaleChoice } from "../i18n/locale.ts";
 
 /**
@@ -23,7 +24,9 @@ export function useLocalVoice(locale: LocaleChoice): ((text: string) => void) | 
     look();
     // Browsers fill the list after the page has loaded.
     speech.addEventListener("voiceschanged", look);
+    const unwatch = onDesktopAway(() => { speech.cancel(); });
     return () => {
+      unwatch();
       speech.removeEventListener("voiceschanged", look);
       speech.cancel();
     };

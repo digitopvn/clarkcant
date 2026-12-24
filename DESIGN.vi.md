@@ -875,6 +875,8 @@ Khi chat đang đóng, Orb mang theo một khay nhỏ gồm những gì câu nó
 
 **Cửa sổ bị ẩn.** Orb ngừng chuyển động, tiếng ngừng phát và micro tắt. Quay lại không phát phần đã lỡ và không tự bật micro; người dùng tự bật lại. Mở lại hoặc bung Orb không bao giờ bật phần thu mà người dùng đã tắt.
 
+**Máy bị khóa hoặc ngủ.** Trong ứng dụng trên máy, micro và giọng nói của Clark tắt ngay, kể cả khi cửa sổ đang hiện, và micro của phần chỉnh ảnh cùng phần thử micro cũng vậy. Sau khi mở khóa hoặc thức dậy, cả hai vẫn tắt và Orb nói lý do. Bật micro là cả hai trở lại. Electron báo việc khóa trên macOS và Windows; trên Linux nó chỉ báo máy ngủ, nên ở đó khóa máy không tắt chúng. Trang trong trình duyệt không thấy được việc khóa máy và không nói gì về điều đó.
+
 ### 7.6 Chỉ bằng lời, và các số trên màn hình
 
 Câu nói chỉ vào cái gì được chốt ngay khi câu bắt đầu. Clark đánh dấu lên chính thứ đó và nói lý do trong vài chữ (“bạn vừa bấm vào”, “bạn gọi bằng số”). Dấu tự mất sau sáu giây. Dấu được vẽ phía trên trang chứ không nằm trong trang, và không phải là thứ mà câu nói có thể chỉ vào.

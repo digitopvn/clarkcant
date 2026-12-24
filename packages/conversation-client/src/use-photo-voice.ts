@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { PhotoEditIntent } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "./api.ts";
+import { desktopIsAway, onDesktopAway } from "./desktop-away.ts";
 import { useT } from "./i18n/locale-context.tsx";
 
 /** False when the photo has been closed since it was asked for. */
@@ -41,7 +42,9 @@ export function usePhotoVoice(client: PhotoVoiceClient | undefined, apply: (edit
       if (document.hidden) active.current?.abort();
     };
     document.addEventListener("visibilitychange", hide);
+    const unwatch = onDesktopAway(() => active.current?.abort());
     return () => {
+      unwatch();
       document.removeEventListener("visibilitychange", hide);
       current.current = undefined;
       active.current?.abort();
@@ -49,7 +52,7 @@ export function usePhotoVoice(client: PhotoVoiceClient | undefined, apply: (edit
   }, [client]);
 
   const open = async () => {
-    if (active.current || !client || document.hidden) return;
+    if (active.current || !client || document.hidden || desktopIsAway()) return;
     const controller = new AbortController();
     active.current = controller;
     const { signal } = controller;

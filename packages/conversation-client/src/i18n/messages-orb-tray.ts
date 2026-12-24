@@ -65,6 +65,7 @@ export const MESSAGES_ORB_TRAY_VI = {
   "tray.tryAgain": "Thử lại",
   "tray.startAgain": "Bắt đầu lại",
   "tray.hiddenMic": "Micro đã tắt khi cửa sổ bị ẩn. Hãy bật lại khi bạn sẵn sàng.",
+  "tray.awayMic": "Micro và giọng nói của Clark đã tắt khi máy bị khóa hoặc ngủ. Hãy bật micro để nói tiếp.",
 } as const;
 
 export const MESSAGES_ORB_TRAY_EN = {
@@ -128,4 +129,5 @@ export const MESSAGES_ORB_TRAY_EN = {
   "tray.tryAgain": "Try again",
   "tray.startAgain": "Start again",
   "tray.hiddenMic": "The microphone was turned off while the window was hidden. Turn it back on when you are ready.",
+  "tray.awayMic": "The microphone and Clark’s voice were turned off when the computer was locked or went to sleep. Turn the mic on to go on talking.",
 } as const satisfies Record<keyof typeof MESSAGES_ORB_TRAY_VI, string>;

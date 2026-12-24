@@ -166,6 +166,15 @@ const bridge = {
     ipcRenderer.on("desktop:windowStateChanged", listener);
     return () => ipcRenderer.removeListener("desktop:windowStateChanged", listener);
   },
+  /**
+   * Told when the screen locks or the computer sleeps, and when that is over (`{ version, away }`), so the page can let
+   * the microphone and Clark's voice go. Returns the unsubscribe.
+   */
+  onAway(callback) {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("desktop:away", listener);
+    return () => ipcRenderer.removeListener("desktop:away", listener);
+  },
   /** Close the window, as the title bar's close button would. */
   closeWindow() {
     return ipcRenderer.invoke("desktop:closeWindow");
