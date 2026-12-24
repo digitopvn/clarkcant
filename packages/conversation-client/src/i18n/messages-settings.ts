@@ -656,7 +656,7 @@ export const MESSAGES_SETTINGS_VI = {
 
   // SettingsPanel
   "settings.panel.nodeReadFailed": "Không đọc được trạng thái node",
-  "settings.panel.nodeConnected": "đã kết nối runtime cục bộ",
+  "settings.panel.nodeConnected": "đã kết nối",
   "settings.panel.preferencesReadFailed": "Không đọc được tuỳ chọn",
   "settings.panel.effectsReadFailed": "Không đọc được lịch sử.",
 } as const;
@@ -1296,7 +1296,7 @@ export const MESSAGES_SETTINGS_EN = {
   "settings.developer.tokens.unreadable": "(could not be read)",
 
   "settings.panel.nodeReadFailed": "Could not read the node's status",
-  "settings.panel.nodeConnected": "connected to the local runtime",
+  "settings.panel.nodeConnected": "connected",
   "settings.panel.preferencesReadFailed": "Could not read preferences",
   "settings.panel.effectsReadFailed": "Could not read the history.",
 } as const satisfies Record<SettingsMessageKey, string>;

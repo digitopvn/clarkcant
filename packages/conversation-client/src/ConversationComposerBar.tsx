@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, t
 import { referenceToken } from "@clarkcant/contracts";
 
 import type { GatewayClient, Timeline } from "./api.ts";
-import { formatFileSize, heldFiles, splitRefused, voiceAttachments, type AttachmentChip, type ChipSource, type VoiceAttachments } from "./attachments.ts";
+import { formatFileSize, heldFiles, readyAttachmentIds, splitRefused, voiceAttachments, type AttachmentChip, type ChipSource, type VoiceAttachments } from "./attachments.ts";
 import { ComposerMirror, useComposerMirror } from "./composer-mirror.tsx";
 import { COMPOSER_LISTBOX_ID, ComposerSuggestions, composerOptionId } from "./composer-suggestions.tsx";
 import { fillMessage } from "./i18n/fill-message.ts";
@@ -541,6 +541,9 @@ export function ConversationComposerBar({
               {t(fileCount === 1 ? "composer.attachments.voiceOne" : "composer.attachments.voiceMany")
                 .replace("{count}", String(fileCount))}
             </button>
+          )}
+          {onOpenVoiceWithFiles !== undefined && files === undefined && readyAttachmentIds(listed).length > 0 && listed.some((chip) => chip.state === "failed") && (
+            <span className="cc-freshness" data-voice-attachments-why="true">{t("composer.attachments.voiceWaits")}</span>
           )}
           {onOpenVoiceWithFiles !== undefined && files !== undefined && fileCount > 1 && (
             <button

@@ -47,8 +47,8 @@ export interface SlashCommandAnswer {
 const NOTES: Record<SlashCommand, Record<Locale, string>> = {
   new: { vi: "Mở cuộc trò chuyện mới, giữ lại cuộc này", en: "Start a new conversation and keep this one" },
   sessions: { vi: "Việc đang chạy ngầm và các cuộc trò chuyện trước", en: "Background work and earlier conversations" },
-  login: { vi: "Đăng nhập vào một AI provider", en: "Sign in to an AI provider" },
-  logout: { vi: "Đăng xuất khỏi một AI provider", en: "Sign out of an AI provider" },
+  login: { vi: "Đăng nhập vào một dịch vụ AI", en: "Sign in to an AI service" },
+  logout: { vi: "Đăng xuất khỏi một dịch vụ AI", en: "Sign out of an AI service" },
   thinking: { vi: "Đặt mức suy nghĩ cho lượt sau", en: "Set how hard the next turn thinks" },
   background: { vi: "Chạy một yêu cầu ở chế độ nền", en: "Run a request in the background" },
   changelog: { vi: "Phiên bản này của Clark có gì mới", en: "What this version of Clark changed" },

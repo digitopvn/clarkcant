@@ -178,6 +178,25 @@ test.describe("the first run on a node that has been told nothing", () => {
     await expect(page.locator("[data-model-label]")).toBeVisible();
   });
 
+  test.describe("under a finger", () => {
+    test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+    test("the way to Settings keeps its words in the middle of the button", async ({ page }) => {
+      await page.route("**/readiness", (route) => route.fulfill({ json: { model: false, credentials: [] } }));
+      await page.addInitScript(() => localStorage.setItem("cc_onboarded", "1"));
+      await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
+      const button = page.locator(".cc-setup-card > .cc-chip").first();
+      await expect(button).toBeVisible({ timeout: 20_000 });
+      const off = await button.evaluate((element) => {
+        const words = document.createRange();
+        words.selectNodeContents(element);
+        const [text, box] = [words.getBoundingClientRect(), element.getBoundingClientRect()];
+        return Math.abs((text.top + text.bottom) / 2 - (box.top + box.bottom) / 2);
+      });
+      expect(off).toBeLessThanOrEqual(2);
+    });
+  });
+
   test("a message sent with no model is answered with the control that adds one", async ({ page }) => {
     await page.route("**/readiness", (route) => route.fulfill({ json: { model: false, credentials: [] } }));
     // The reply a node with no model writes, in place of this node's scripted answer.

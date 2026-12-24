@@ -49,6 +49,14 @@ describe("message catalog completeness", () => {
     }
   });
 
+  it("tells a person who wants to talk nothing about the parts underneath", () => {
+    const underneath = /\bnode\b|\bsession\b|\bruntime\b|\bLive API\b|\b[A-Z]+_[A-Z_]+\b|phiên (?!bản)/iu;
+    for (const catalog of [MESSAGES_VI, MESSAGES_EN]) {
+      const naming = Object.entries(catalog).filter(([key, text]) => key.startsWith("voice.") && underneath.test(text));
+      expect(naming).toEqual([]);
+    }
+  });
+
   it("exposes a catalog for every declared locale choice", () => {
     for (const locale of LOCALE_CHOICES) {
       expect(CATALOGS[locale]).toBeDefined();

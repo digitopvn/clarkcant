@@ -78,6 +78,9 @@ const TROUBLE_WORDS: Record<VoiceTrouble, MessageKey> = {
   ended: "tray.trouble.ended",
 };
 
+/** Whose key a credential name stands for, as its owner writes its own name. */
+const KEY_OWNERS: Readonly<Record<string, string>> = { gemini: "Google Gemini" };
+
 /**
  * Fold one transcript update into what is on screen.
  *
@@ -1089,7 +1092,7 @@ export function VoiceOverlay({
               }}
             >
               <label className="cc-credential-field">
-                <span>{t("voice.credentialLabel").replace("{name}", needsKey)}</span>
+                <span>{t("voice.credentialLabel").replace("{name}", KEY_OWNERS[needsKey] ?? needsKey)}</span>
                 <input
                   type="password"
                   name={needsKey}
