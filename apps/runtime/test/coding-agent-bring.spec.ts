@@ -15,7 +15,9 @@ import { agentNode, git, type AgentNode } from "./fixtures/coding-agents/node.ts
 /** What an agent did reaches the person's own folder when they say so, beside their own work, and can be taken out again. */
 const { it, settled } = trackedTests(60_000);
 
-describe("putting an agent's work into the project", () => {
+// The stand-in agents are POSIX shell programs, as for every other run of an agent. What is put into a folder and taken
+// out again is tested on every system with real Git in packs/project-work/test/bring-changes.spec.ts.
+describe.skipIf(process.platform === "win32")("putting an agent's work into the project", () => {
   let node: AgentNode;
 
   beforeEach(() => { node = agentNode(); });

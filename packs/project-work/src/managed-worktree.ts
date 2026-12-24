@@ -32,6 +32,12 @@ async function admissionGit(args: readonly string[], cwd: string): Promise<strin
   return stdout.trim();
 }
 
+/**
+ * A task's copy holds files as Git keeps them. It is read back without the host's settings, so a copy checked out with
+ * the host's `core.autocrlf` (on by default in Git for Windows) would show files nobody touched as changed.
+ */
+const AS_KEPT = ["-c", "core.autocrlf=false", "-c", "core.eol=lf"] as const;
+
 /** Git's external-diff switch does not disable attribute filters. Never run those in a host inspection. */
 async function checkConfig(path: string, signal?: AbortSignal, mode: "inspect" | "checkout" = "inspect"): Promise<void> {
   const names = await managedGitBytes(path, ["config", "--includes", "--list", "--name-only", "-z"], signal);
@@ -365,7 +371,7 @@ export async function ensureManagedWorktree(
     if (await branchExists(gitRun, repo, branch)) {
       if (input.freshAt) throw new Error("This task branch already exists.");
       await gitRun(["worktree", "prune"], repo);
-      await gitRun(["worktree", "add", path, branch], repo);
+      await gitRun([...AS_KEPT, "worktree", "add", path, branch], repo);
     } else {
       const verifyLinks = input.freshAt
         ? await draftLinks(input.freshAt, (args) => managedGitBytes(repo, args, input.signal))
@@ -387,7 +393,7 @@ export async function ensureManagedWorktree(
         await writeFile(baseFile(input.worktreesDir, input.taskId, repo), start, { mode: 0o600, flag: "wx" });
       }
       try {
-        await gitRun([...settings, "worktree", "add", "-b", branch, path, worktree.baseSha], repo);
+        await gitRun([...AS_KEPT, ...settings, "worktree", "add", "-b", branch, path, worktree.baseSha], repo);
       } catch (cause) {
         // Git may already have registered the checkout by the time it receives Stop.
         if (pin) return { ok: false, code: "WORKTREE_FAILED", message: "Git did not finish creating the checkout.", ...recoveryLocation(worktree) };
