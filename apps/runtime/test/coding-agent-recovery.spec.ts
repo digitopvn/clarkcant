@@ -8,7 +8,7 @@ import { trackedTests } from "../../../tools/test-cleanup.ts";
 import { recoverNodeTasks } from "../src/bootstrap/work-bootstrap.ts";
 import { recoverCodingAgentRuns } from "../src/coding-agents/recovery.ts";
 import { sweepTaskWorktrees } from "../src/worktree-sweep.ts";
-import { agentNode, until, type AgentNode } from "./fixtures/coding-agents/node.ts";
+import { agentNode, goesWithItsNode, until, type AgentNode } from "./fixtures/coding-agents/node.ts";
 
 /**
  * A node that goes away while an agent works, and comes back. The database is closed under the run and a second node
@@ -50,11 +50,12 @@ describe("a restart while a task only waits for a place", () => {
   it("says the task was not run instead of calling its outcome unknown, and leaves the one that worked unknown", async () => {
     await node.close();
     node = agentNode({ dispatcher: { maxConcurrent: 1 } });
-    const { taskId: working } = await interrupted("[[wait on]]");
+    const { taskId: working, pid } = await interrupted("[[wait on]]");
     const waiting = await start("[[write a.txt|one]]");
     expect(node.dispatcher.work().map(({ workId, state }) => [workId, state])).toEqual([[working, "running"], [waiting, "queued"]]);
     node.restart();
     node.wire();
+    await goesWithItsNode(pid);
     const before = node.said().length;
     expect(recoverNodeTasks(node.services, node.journal.nodeBootId)).toMatchObject({ uncertainTasks: 1 });
 
@@ -71,12 +72,13 @@ describe("a restart while a task only waits for a place", () => {
   it("calls it unknown once it had left the queue, whatever was written down last", async () => {
     await node.close();
     node = agentNode({ dispatcher: { maxConcurrent: 1 } });
-    const { taskId: working } = await interrupted("[[wait on]]");
+    const { taskId: working, pid } = await interrupted("[[wait on]]");
     // What is left when the note that it had started could not be written: it held its working copy, so it may have worked.
     node.journal.taskQueued({ workId: working, conversationId: "conv_agents", title: "Atlas" });
     node.db.prepare("UPDATE work_runs SET started_at = '2000-01-01T00:00:00.000Z' WHERE work_id = ?").run(working);
     node.restart();
     node.wire();
+    await goesWithItsNode(pid);
     recoverNodeTasks(node.services, node.journal.nodeBootId);
     expect(node.task(working)?.state).toBe("uncertain");
   });

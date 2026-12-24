@@ -9,7 +9,9 @@ const windows = process.platform === "win32" ? JSON.parse(readFileSync(new URL("
 const sh = windows?.sh ?? "/bin/sh";
 const shell = windows === undefined
   ? { ...process.env, PATH: `${process.env.PATH}:/usr/bin:/bin` }
-  : { ...process.env, PATH: `${windows.path};${process.env.PATH ?? process.env.Path}`, TMPDIR: process.env.TEMP };
+  : { ...process.env, PATH: `${windows.path};${process.env.PATH ?? process.env.Path}`, TMPDIR: process.env.TEMP,
+    // Without this, `ln -s` there makes a copy and says it made a link.
+    MSYS: "winsymlinks:nativestrict" };
 
 /** End what `leave` started, each with everything in its session. */
 export function endLeft() {

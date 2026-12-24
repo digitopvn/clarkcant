@@ -46,6 +46,23 @@ export async function until<T>(what: string, look: () => T | undefined | false, 
 }
 
 /**
+ * What becomes of the agent of a node that went down. On Linux and macOS the next start can prove the process is its own
+ * and ends it. Windows gives no such proof, so there the stand-in goes the way an agent does whose node's pipes closed.
+ */
+export async function goesWithItsNode(pid: number): Promise<void> {
+  if (process.platform !== "win32") return;
+  process.kill(pid);
+  await until("the agent has gone", () => {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch {
+      return true;
+    }
+  });
+}
+
+/**
  * A real node over a real repository, with stand-in agents installed: the dispatcher, storage, worktrees, routes and
  * tool a person's message goes through, and only the agents' own programs replaced.
  */

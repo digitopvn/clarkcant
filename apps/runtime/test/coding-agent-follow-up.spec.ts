@@ -11,7 +11,7 @@ import { waitsInWords } from "../src/coding-agents/after-words.ts";
 import { CODING_AGENTS } from "../src/coding-agents/discovery.ts";
 import { followUpWorkSource, releaseFollowUps } from "../src/coding-agents/follow-up.ts";
 import { stopTask } from "../src/task-dispatch.ts";
-import { agentNode, conversationId, git, until, type AgentNode } from "./fixtures/coding-agents/node.ts";
+import { goesWithItsNode, agentNode, conversationId, git, until, type AgentNode } from "./fixtures/coding-agents/node.ts";
 
 // Each of these runs two or three agents one after the other, every one a program of its own.
 vi.setConfig({ testTimeout: 90_000 });
@@ -209,8 +209,10 @@ describe("a restart while work waits", () => {
     const first = await claudeStarts();
     const later = await node.started("Khi Claude xong thì Codex viết test", { action: "start", agent: "codex", after: first, instructions: "[[write t.txt|two]]" });
     await until("its session is written down", () => node.run(first)?.state === "running");
+    const pid = Number(node.db.prepare("SELECT pid FROM work_runs WHERE work_id = ?").get(first)?.pid);
     node.restart();
     node.wire();
+    await goesWithItsNode(pid);
     recoverNodeTasks(node.services, node.journal.nodeBootId);
     await until("the person is asked", () => asked().length === 1);
     expect(node.said()).toContain("Chưa rõ việc của Claude Code kết thúc ra sao nên Codex chưa bắt đầu “[[write t.txt|two]]”.");
