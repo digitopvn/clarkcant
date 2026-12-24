@@ -200,8 +200,8 @@ async function startPhotoVoice(page: Page, words: string) {
     });
     socket.on("framereceived", ({ payload }) => {
       if (typeof payload !== "string") return;
-      const frame = JSON.parse(payload) as { type: string; edit: { kind: string } };
-      if (frame.type === "photo-edit") results.push(frame.edit.kind);
+      const frame = JSON.parse(payload) as { type: string; version: number; edits: { kind: string }[] };
+      if (frame.type === "photo-edit") results.push(`${frame.version}:${frame.edits.map(({ kind }) => kind).join("+")}`);
     });
     return true;
   });
@@ -215,10 +215,10 @@ async function startPhotoVoice(page: Page, words: string) {
   expect(authKeys).toEqual([["photoEdit", "token", "type"], ["revision", "version"]]);
   return {
     mic,
-    async expectEnded(result?: "adjust" | "clarify" | "select-removal") {
+    async expectEnded(result?: string) {
       await expect.poll(() => socket.isClosed(), { timeout: 20_000 }).toBe(true);
       await expect(mic).toHaveAttribute("aria-pressed", "false");
-      expect(results).toEqual(result ? [result] : []);
+      expect(results).toEqual(result ? [`2:${result}`] : []);
     },
   };
 }
@@ -250,7 +250,7 @@ test("one spoken adjustment stays with the selected preview and an unsupported m
 
   const mixed = await startPhotoVoice(page, "Làm sáng ảnh này, xoá thùng rác bên cạnh rồi gửi ảnh đi");
   await mixed.expectEnded("clarify");
-  await expect(editor.locator('[data-photo-voice-notice][role="status"]')).toContainText("Hãy nói một lệnh");
+  await expect(editor.locator('[data-photo-voice-notice][role="status"]')).toContainText("ảnh vẫn như cũ");
   expect(await pixels(page)).toEqual(brighter);
   const undo = editor.locator("[data-photo-undo]");
   await undo.click();
@@ -262,6 +262,89 @@ test("one spoken adjustment stays with the selected preview and an unsupported m
   await expect(page.locator('[data-role="user"], [data-role="assistant"]')).toHaveCount(0);
   expect(transfers, "speech must not send chat, upload or fetch the photo again").toEqual([]);
   await expectStoredOriginal(id, digest);
+});
+
+test("everything one sentence asks for is one step, by voice and typed, and the photo that is saved is the one shown", async ({ page }) => {
+  const source = await landscape(page);
+  const digest = createHash("sha256").update(source.buffer).digest("hex");
+  await page.locator("[data-attachment-input]").setInputFiles(source);
+  const composer = page.locator("[data-composer]");
+  await expect(page.locator('[data-attachment-chip][data-attachment-state="ready"]')).toHaveCount(1);
+  await composer.fill("Đặt độ sáng ảnh này 150, giảm bão hòa về -100");
+  await composer.press("Enter");
+  const editor = page.locator("[data-photo-editor]");
+  const level = (name: string) => editor.locator(`[data-photo-${name}]`);
+  // Held to the control, and said as it was really set.
+  await expect(editor.getByRole("status").filter({ hasText: "Độ sáng 100, mức cao nhất. Độ bão hòa -100." })).toBeVisible();
+  await expect(level("brightness")).toHaveValue("100");
+  await expect(level("saturation")).toHaveValue("-100");
+  const id = await editor.getAttribute("data-photo-editor");
+  const undo = level("undo");
+  await undo.click();
+  await expect(undo).toBeDisabled();
+  await expect.poll(() => pixels(page)).toEqual(original);
+
+  const voice = await startPhotoVoice(page, "Sáng hơn một chút, tăng tương phản rồi cắt vuông.");
+  await voice.expectEnded("adjust+adjust+crop");
+  await expect(level("voice-notice")).toHaveText("Độ sáng 5. Độ tương phản 10. Đã cắt vuông, 1024 × 1024.");
+  await expect(level("brightness")).toHaveValue("5");
+  await expect(level("contrast")).toHaveValue("10");
+  await expect(level("size")).toHaveText("1024 × 1024");
+  const preview = level("preview");
+  expect(await preview.evaluate((node: HTMLCanvasElement) => [node.width, node.height])).toEqual([1024, 1024]);
+  // The original is one press away and whole, and the crop is still there after it.
+  await level("compare").click();
+  await expect.poll(() => pixels(page)).toEqual(original);
+  await level("compare").click();
+
+  // By keyboard: a square can be taken off again without losing the light, and the area is counted from what is shown.
+  await level("square").press("Enter");
+  await expect(level("size")).toHaveText("2048 × 1024");
+  await expect(level("brightness")).toHaveValue("5");
+  await undo.press("Enter");
+  await expect(level("size")).toHaveText("1024 × 1024");
+  await expect(editor.locator('[data-photo-region="width"]')).toHaveValue("1024");
+
+  const [download] = await Promise.all([page.waitForEvent("download"), level("export").click()]);
+  const saved = await page.evaluate(async (encoded) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))], { type: "image/png" }));
+    const canvas = new OffscreenCanvas(image.width, image.height);
+    const context = canvas.getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    return { size: [image.width, image.height], sky: Array.from(context.getImageData(300, 100, 1, 1).data), ground: Array.from(context.getImageData(300, 900, 1, 1).data) };
+  }, readFileSync(await download.path()).toString("base64"));
+  expect(saved).toEqual({ size: [1024, 1024], sky: [44, 110, 176, 255], ground: [226, 88, 33, 255] });
+
+  // One sentence, one step: a single undo takes all of it back.
+  await undo.click();
+  await expect.poll(() => pixels(page)).toEqual(original);
+  await expect(undo).toBeDisabled();
+  await expectStoredOriginal(id!, digest);
+});
+
+test("a photo edit asked of Clark is the same edit, on the photo the message took along, with one undo", async ({ page }) => {
+  await page.locator("[data-attachment-input]").setInputFiles(await landscape(page));
+  const composer = page.locator("[data-composer]");
+  await expect(page.locator('[data-attachment-chip][data-attachment-state="ready"]')).toHaveCount(1);
+  await composer.fill("agent control_app photo.edit đặt độ sáng 20 rồi cắt vuông");
+  await composer.press("Enter");
+  const editor = page.locator("[data-photo-editor]");
+  await expect(editor.locator("[data-photo-brightness]")).toHaveValue("20", { timeout: 15_000 });
+  await expect(editor.locator("[data-photo-size]")).toHaveText("1024 × 1024");
+  await expect(editor.getByRole("status").filter({ hasText: "Độ sáng 20. Đã cắt vuông, 1024 × 1024." })).toBeVisible();
+  await editor.locator("[data-photo-undo]").click();
+  await expect(editor.locator("[data-photo-undo]")).toBeDisabled();
+  await expect.poll(() => pixels(page)).toEqual(original);
+  await page.keyboard.press("Escape");
+  // Clark hears what was really done, not what it asked for.
+  await expect(page.locator('[data-role="assistant"]').last()).toContainText("Độ sáng 20. Đã cắt vuông, 1024 × 1024.");
+
+  // The same photo again, now that no editor is open, on the version that was left there.
+  await composer.fill("agent control_app photo.edit giảm sáng 5");
+  await composer.press("Enter");
+  await expect(editor.locator("[data-photo-brightness]")).toHaveValue("-5", { timeout: 15_000 });
+  await editor.locator("[data-photo-undo]").click();
+  await expect(editor.locator("[data-photo-undo]")).toBeDisabled();
 });
 
 async function markSun(page: Page) {
@@ -286,7 +369,7 @@ test("a mixed spoken edit waits for a region and keeps a late local fill separat
   if (!id) throw new Error("Missing attachment id");
   const transfers = watchTransfers(page);
   const voice = await startPhotoVoice(page, "Làm sáng ảnh này, xoá thùng rác bên cạnh");
-  await voice.expectEnded("select-removal");
+  await voice.expectEnded("adjust+select-removal");
   const brightness = editor.locator("[data-photo-brightness]");
   await expect(brightness).toHaveValue("10");
   const revision = await editor.getAttribute("data-photo-revision");

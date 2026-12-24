@@ -1,6 +1,6 @@
-import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
 
-import { referenceToken } from "@clarkcant/contracts";
+import { referenceToken, type PhotoEdits } from "@clarkcant/contracts";
 
 import type { GatewayClient, Timeline } from "./api.ts";
 import { formatFileSize, heldFiles, readyAttachmentIds, splitRefused, voiceAttachments, type AttachmentChip, type ChipSource, type VoiceAttachments } from "./attachments.ts";
@@ -8,7 +8,10 @@ import { ComposerMirror, useComposerMirror } from "./composer-mirror.tsx";
 import { COMPOSER_LISTBOX_ID, ComposerSuggestions, composerOptionId } from "./composer-suggestions.tsx";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
-import { LocalPhotoEditor, canEditPhoto, canOpenPhoto, type PhotoCommand, type PhotoHistories, type PhotoServiceAccess } from "./LocalPhotoEditor.tsx";
+import type { MessageKey } from "./i18n/messages.ts";
+import { LocalPhotoEditor, canEditPhoto, canOpenPhoto, opensAsPhoto, type PhotoCommand, type PhotoHistories, type PhotoServiceAccess } from "./LocalPhotoEditor.tsx";
+import { lastSentPhotos, offerPhotoEdits } from "./photo-commands.ts";
+import type { PhotoOutcome } from "./photo-edits.ts";
 import { PhotoEditRecovery } from "./PhotoEditRecovery.tsx";
 import { RefusedFiles } from "./refused-files.tsx";
 import { latestTurnMetrics, statuslineParts } from "./statusline.ts";
@@ -405,6 +408,51 @@ export function ConversationComposerBar({
     }
     send();
   };
+  /** A photo that is in no message being written, as one object for as long as this conversation is here. */
+  const openedAgain = (photo: AttachmentChip & { attachmentId: string }): AttachmentChip => {
+    const { attachmentId } = photo;
+    const chip = chips.find((candidate) => candidate.attachmentId === attachmentId && canEditPhoto(candidate)) ?? reopened.get(attachmentId) ?? photo;
+    if (!chips.includes(chip)) reopened.set(attachmentId, chip);
+    return chip;
+  };
+  /**
+   * Asked for through Clark with no editor open: the one photo here is opened with it, or the one the last message took
+   * along, and the answer is what the editor did. An editor that is closed first answers that nothing was done.
+   */
+  const waiting = useRef<((outcome: PhotoOutcome) => void) | undefined>(undefined);
+  const openForClark = async (edits: PhotoEdits): Promise<PhotoOutcome | undefined> => {
+    if (editing) return undefined;
+    const refused = (key: MessageKey): PhotoOutcome => ({ done: false, said: t(key) });
+    const target = photoCommandTarget(chips);
+    if (target === "choose") return refused(chips.length === 1 ? "photo.notHereYet" : "photo.openOne");
+    let photo = target && chips[0];
+    if (!photo) {
+      const [sent, ...others] = photoService ? lastSentPhotos(messages) : [];
+      if (!photoService || !sent) return undefined;
+      if (others.length) return refused("photo.openOne");
+      if (!opensAsPhoto(sent.mime)) return refused("photo.failed");
+      const { attachmentId, filename, mime, sizeBytes } = sent;
+      try {
+        const localImage = await photoService.client.attachmentBlob(attachmentId);
+        photo = openedAgain({ id: `sent-${attachmentId}`, filename, mime, sizeBytes, state: "ready", attachmentId, localImage });
+      } catch {
+        return refused("photo.failed");
+      }
+    }
+    // The message that asked may still be leaving, with this photo in it. The photo stays open when it has gone.
+    if (photo.attachmentId) reopened.set(photo.attachmentId, photo);
+    return new Promise((resolve) => {
+      waiting.current = resolve;
+      editPhoto(photo, { edits, report: resolve });
+    });
+  };
+  const clarkAsks = useRef(openForClark);
+  useLayoutEffect(() => { clarkAsks.current = openForClark; });
+  useEffect(() => offerPhotoEdits((edits) => clarkAsks.current(edits)), []);
+  // Answering again after the editor did changes nothing.
+  const closedFirst = () => waiting.current?.({ done: false, said: t("photo.closedFirst") });
+  useEffect(() => { if (!editing) closedFirst(); }, [editing]);
+  useEffect(() => closedFirst, []);
   /** The chip the file dialog was opened for, when it was opened to pick one file again. */
   const pickingFor = useRef<string | undefined>(undefined);
   const held = destination === undefined ? 0 : heldFiles(chips).ids.length;
@@ -501,12 +549,7 @@ export function ConversationComposerBar({
           tick={editorCloses}
           held={({ requestId, source }) => chips.some((chip) => chip.attachmentId === source.attachmentId &&
             histories.get(chip)?.edits.some(({ id }) => id === requestId))}
-          onOpen={(photo) => {
-            const { attachmentId } = photo;
-            const chip = chips.find((candidate) => candidate.attachmentId === attachmentId && canEditPhoto(candidate)) ?? reopened.get(attachmentId) ?? photo;
-            if (!chips.includes(chip)) reopened.set(attachmentId, chip);
-            editPhoto(chip, undefined);
-          }} />
+          onOpen={(photo) => editPhoto(openedAgain(photo), undefined)} />
       )}
       {chips.length === 0 ? null : (
         <div className="cc-tray" data-attachment-chips="true">

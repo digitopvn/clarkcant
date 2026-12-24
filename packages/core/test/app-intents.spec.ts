@@ -331,9 +331,10 @@ describe("every documented way of asking maps to one intent", () => {
     // languages would be a second copy of the preset list to keep in step. `appearance.set-theme` needs the installed
     // themes, which the node injects; it is covered below with a target table. `canvas.remove` needs the items it is
     // about, which only the screen can say; the node reads those sentences against what was shown. Choosing by number and
-    // going back to the choice before are read beside the numbers that are up, in the same place.
+    // going back to the choice before are read beside the numbers that are up, in the same place. `photo.edit` is read
+    // where the photo is, by the photo editor's own microphone and by the composer beside it.
     const coverableKinds = APP_INTENT_KINDS.filter(
-      (kind) => kind !== "model.select" && kind !== "orb.select" && kind !== "appearance.set-theme" && kind !== "canvas.remove" && kind !== "lens.choose" && kind !== "lens.undo",
+      (kind) => kind !== "model.select" && kind !== "orb.select" && kind !== "appearance.set-theme" && kind !== "canvas.remove" && kind !== "lens.choose" && kind !== "lens.undo" && kind !== "photo.edit",
     );
     expect(DOCUMENTED.map((entry) => entry.kind).sort()).toEqual([...coverableKinds].sort());
   });

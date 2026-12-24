@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { photoEditIntent, typedPhotoEditIntent } from "../src/index.ts";
+import { photoEditIntent, photoEditIntentOf, photoEdits, photoEditsOf, photoEditsSchema, typedPhotoEdits, type PhotoEdit } from "../src/index.ts";
 
-describe("one local photo edit", () => {
+describe("one photo edit for a client that takes a single one", () => {
   it.each([
     ["Brighten this photo", "brightness", 10],
     ["Làm sáng ảnh này.".normalize("NFD"), "brightness", 10],
@@ -92,7 +92,7 @@ describe("one local photo edit", () => {
 
   it.each([
     "Remove the photo", "Delete this picture", "Remove everything", "Remove all", "Remove the background", "Remove the selection", "Don't remove the car", "Remove the car and send it",
-    "Xoá ảnh này", "Xóa tất cả", "Xóa phông nền", "Xóa vùng khoanh", "Đừng xóa người này", "Bỏ qua", "Xóa người này rồi gửi đi", "Tôi", "Cho tôi", "Tôi đi", "Bố ơi", "Sáng", "Sáng mai", "Tối nay",
+    "Xoá ảnh này", "Xóa toàn bộ", "Xóa tất cả", "Xóa phông nền", "Xóa vùng khoanh", "Đừng xóa người này", "Bỏ qua", "Xóa người này rồi gửi đi", "Tôi", "Cho tôi", "Tôi đi", "Bố ơi", "Sáng", "Sáng mai", "Tối nay",
     "Giảm độ sáng xuống 20", "Increase brightness to 20",
   ])("does nothing to the picture for %j", (text) => {
     expect(photoEditIntent(text)).toEqual({ kind: "clarify" });
@@ -109,7 +109,121 @@ describe("one local photo edit", () => {
   });
 });
 
+const by = (field: "brightness" | "contrast" | "saturation", delta: number): PhotoEdit => ({ kind: "adjust", field, delta });
+const to = (field: "brightness" | "contrast" | "saturation", value: number): PhotoEdit => ({ kind: "set", field, value });
+const square: PhotoEdit = { kind: "crop", shape: "square" };
+const removal: PhotoEdit = { kind: "select-removal" };
+
+describe("a level that is set to a value", () => {
+  it.each([
+    ["Đặt độ sáng 20", to("brightness", 20)], ["Set brightness to 20", to("brightness", 20)], ["set the brightness 20", to("brightness", 20)],
+    ["Độ bão hòa về 0", to("saturation", 0)], ["do bao hoa ve 0", to("saturation", 0)], ["Đưa độ tương phản về không", to("contrast", 0)],
+    ["Chỉnh độ sáng của ảnh này thành 35 nhé", to("brightness", 35)], ["Để tương phản ở mức 15", to("contrast", 15)], ["Độ sáng 20", to("brightness", 20)],
+    ["Tăng độ sáng lên 20", to("brightness", 20)], ["Giảm độ sáng xuống 20", to("brightness", 20)], ["Giảm tương phản còn 10", to("contrast", 10)],
+    ["Increase brightness to 20", to("brightness", 20)], ["Turn the contrast down to 5", to("contrast", 5)], ["Bring the saturation of this photo back to zero", to("saturation", 0)],
+    ["Set contrast to minus 30", to("contrast", -30)], ["Đặt độ sáng âm 20", to("brightness", -20)], ["Đặt độ sáng -20", to("brightness", -20)],
+    ["Đặt độ sáng hai mươi lăm", to("brightness", 25)], ["Set brightness to twenty five percent", to("brightness", 25)], ["Đặt độ sáng 20%", to("brightness", 20)],
+    ["Đặt độ sáng tối đa", to("brightness", 100)], ["Đưa độ sáng về mặc định", to("brightness", 0)], ["Reset the contrast", to("contrast", 0)],
+    // Past the end of the control: the editor says what it could set.
+    ["Đặt độ sáng 150", to("brightness", 150)], ["Đặt độ sáng một trăm", to("brightness", 100)],
+  ])("%s", (text, edit) => {
+    expect(photoEdits(text)).toEqual([edit]);
+  });
+
+  it.each([
+    ["Tăng độ sáng 20", by("brightness", 20)], ["Tăng độ sáng lên một chút", by("brightness", 5)], ["Chỉnh độ sáng lên một chút", by("brightness", 5)], ["Tăng độ sáng lên thêm 20", by("brightness", 20)],
+    ["Turn the brightness up by 15", by("brightness", 15)], ["Hạ độ sáng xuống", by("brightness", -10)],
+    ["Tăng độ bão hòa", by("saturation", 10)], ["Reduce the saturation by 30", by("saturation", -30)], ["Ảnh này sáng hơn một chút", by("brightness", 5)], ["Độ sáng thêm 20", by("brightness", 20)], ["Độ tương phản bớt 15", by("contrast", -15)], ["Làm ảnh tối đi 15", by("brightness", -15)], ["Make it 20 brighter", by("brightness", 20)], ["Màu rực hơn một chút", by("saturation", 5)], ["Make it more colorful", by("saturation", 10)], ["Màu nhạt đi", by("saturation", -10)],
+    ["Tương phản cao hơn", by("contrast", 10)], ["Độ bão hòa thấp hơn một chút", by("saturation", -5)],
+  ])("goes on moving a level when that is what is said: %s", (text, edit) => {
+    expect(photoEdits(text)).toEqual([edit]);
+  });
+
+  it.each(["Chuyển ảnh sang đen trắng", "Make this photo black and white", "Grayscale", "anh den trang"])("takes the color out for %s", (text) => {
+    expect(photoEdits(text)).toEqual([to("saturation", -100)]);
+  });
+
+  it.each(["Đặt độ sáng", "Set brightness to", "Đặt độ sáng 2,5", "Đặt độ sáng 5000", "Set brightness to blue", "Độ sáng", "Sáng", "Độ bão hòa là gì"])("is not guessed at: %s", (text) => {
+    expect(photoEdits(text)).toEqual([{ kind: "clarify" }]);
+  });
+});
+
+describe("a square crop", () => {
+  it.each(["Cắt vuông", "Cắt ảnh thành hình vuông", "cat anh nay thanh hinh vuong", "Cắt vuông ảnh này lại giúp mình", "Crop vuông", "Crop to a square", "Crop this photo square", "Make it square", "Square crop, please"])("%s", (text) => {
+    expect(photoEdits(text)).toEqual([square]);
+  });
+  it.each(["Bỏ cắt", "Không cắt nữa", "Remove the crop", "Uncrop it", "Lấy lại toàn bộ ảnh"])("is taken back by %s", (text) => {
+    expect(photoEdits(text)).toEqual([{ kind: "crop", shape: "whole" }]);
+  });
+  it.each(["Cắt cái cây bên trái", "Cắt bỏ người đứng sau"])("is not what cutting something out means: %s", (text) => {
+    expect(photoEdits(text)).toEqual([removal]);
+  });
+});
+
+describe("several edits in one sentence", () => {
+  it.each([
+    ["Sáng hơn một chút, tăng tương phản rồi cắt vuông", [by("brightness", 5), by("contrast", 10), square]],
+    ["sang hon mot chut, tang tuong phan roi cat vuong", [by("brightness", 5), by("contrast", 10), square]],
+    ["A bit brighter, more contrast and then crop to a square", [by("brightness", 5), by("contrast", 10), square]],
+    ["Ảnh hơi tối, làm sáng lên chút và tăng độ bão hòa 20 nhé", [by("brightness", 5), by("saturation", 20)]],
+    ["Đặt độ sáng 20 và độ tương phản 10", [to("brightness", 20), to("contrast", 10)]],
+    ["Set brightness to 20, contrast to -10", [to("brightness", 20), to("contrast", -10)]],
+    ["Tăng độ sáng 20, tương phản 10", [by("brightness", 20), by("contrast", 10)]],
+    ["Tăng độ sáng và tương phản", [by("brightness", 10), by("contrast", 10)]],
+    ["Increase brightness and contrast by 20", [by("brightness", 20), by("contrast", 20)]],
+    ["Đặt độ sáng và độ tương phản về 0", [to("brightness", 0), to("contrast", 0)]],
+    ["Đưa độ sáng, độ tương phản và độ bão hòa về 0", [to("brightness", 0), to("contrast", 0), to("saturation", 0)]],
+    ["Tăng độ sáng, giảm tương phản 20", [by("brightness", 10), by("contrast", -20)]],
+    ["Làm sáng ảnh. Tăng tương phản.", [by("brightness", 10), by("contrast", 10)]],
+    ["Cắt vuông rồi chuyển sang đen trắng", [square, to("saturation", -100)]],
+    ["Make it brighter, then black and white", [by("brightness", 10), to("saturation", -100)]],
+    ["Làm sáng ảnh này, xoá thùng rác bên cạnh", [by("brightness", 10), removal]],
+    // Marking what to remove waits for the person, so everything else is done before it.
+    ["Xóa người bên trái rồi tăng độ sáng 15", [by("brightness", 15), removal]],
+    ["Tăng độ sáng 10, tăng tương phản 5, độ bão hòa về 0 rồi cắt vuông", [by("brightness", 10), by("contrast", 5), to("saturation", 0), square]],
+  ])("%s", (text, edits) => {
+    expect(photoEdits(text)).toEqual(edits);
+    expect(photoEditsSchema.parse(edits)).toEqual(edits);
+  });
+
+  it.each([
+    "Tăng độ sáng rồi gửi cho Nam", "Làm sáng ảnh này rồi hoàn tác", "Undo and crop it square", "Xóa người này và xóa cái ghế", "Đặt độ sáng rồi cắt vuông",
+    "Tăng độ sáng 10, tăng tương phản 5, tăng bão hòa 5, cắt vuông rồi làm tối", "Sáng hơn và đẹp hơn", "Brighter and send it",
+  ])("does all of it or nothing: %s", (text) => {
+    expect(photoEdits(text)).toEqual([{ kind: "clarify" }]);
+  });
+
+  it("refuses a list that a sentence can never make", () => {
+    for (const edits of [[], [{ kind: "undo" }, square], [removal, square], [removal, removal], [square, { kind: "clarify" }], Array.from({ length: 5 }, () => square), [{ kind: "set", field: "exposure", value: 1 }], [{ ...by("contrast", 1), delta: 0 }]]) {
+      expect(photoEditsSchema.safeParse(edits).success).toBe(false);
+    }
+  });
+
+  it("tells an older client only what it can carry out", () => {
+    expect(photoEditIntentOf([by("brightness", 5)])).toEqual({ kind: "adjust", field: "brightness", delta: 5 });
+    expect(photoEditIntentOf([by("brightness", 5), removal])).toEqual({ kind: "select-removal", brighten: true });
+    for (const edits of [[to("brightness", 20)], [by("saturation", 5)], [square], [by("brightness", 5), by("contrast", 5)], [by("brightness", -5), removal]]) {
+      expect(photoEditIntentOf(edits)).toEqual({ kind: "clarify" });
+    }
+    expect(photoEditsOf({ kind: "select-removal", brighten: true })).toEqual([by("brightness", 10), removal]);
+    expect(photoEditsOf({ kind: "undo" })).toEqual([{ kind: "undo" }]);
+  });
+});
+
 describe("a command typed beside an attached picture", () => {
+  it.each([
+    ["Ảnh này sáng hơn một chút, tăng tương phản rồi cắt vuông", [by("brightness", 5), by("contrast", 10), square]],
+    ["Đặt độ sáng của ảnh này 20", [to("brightness", 20)]],
+    ["Set the saturation of this photo to 0", [to("saturation", 0)]],
+    ["Crop this photo to a square", [square]],
+  ])("reads the same edits as a spoken one: %s", (text, edits) => {
+    expect(typedPhotoEdits(text)).toEqual(edits);
+  });
+
+  it.each(["Đặt độ sáng 20", "Set brightness to 20", "Cắt vuông", "Make it square", "Đặt độ sáng của ảnh trong CSS"])("leaves what names no photo for Clark: %s", (text) => {
+    expect(typedPhotoEdits(text)).toBeUndefined();
+  });
+
   it.each([
     ["Làm sáng ảnh này, xoá thùng rác bên cạnh", "select-removal"],
     ["Brighten this photo and remove the trash can", "select-removal"],
@@ -124,7 +238,7 @@ describe("a command typed beside an attached picture", () => {
     ["lam sang anh nay", "adjust"],
     ["Ảnh hơi tối, làm sáng lên chút", "adjust"],
   ])("edits the photo it names: %s", (text, kind) => {
-    expect(typedPhotoEditIntent(text)?.kind).toBe(kind);
+    expect(typedPhotoEdits(text)?.at(-1)?.kind).toBe(kind);
   });
 
   it.each([
@@ -140,6 +254,6 @@ describe("a command typed beside an attached picture", () => {
     "Remove the alt text from this image", "Remove the border from the image", "Xóa chú thích trong ảnh này", "Xóa nút trong hình này", "Remove this image", "Xóa ảnh này",
     "lam sang anh oi", "cho anh toi hon", "Can you remove the person from this photo?",
   ])("leaves everything else for Clark: %s", (text) => {
-    expect(typedPhotoEditIntent(text)).toBeUndefined();
+    expect(typedPhotoEdits(text)).toBeUndefined();
   });
 });

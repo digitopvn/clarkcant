@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
-import type { PhotoEditIntent } from "@clarkcant/contracts";
+import type { PhotoEdits } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "./api.ts";
 import { desktopIsAway, onDesktopAway } from "./desktop-away.ts";
@@ -23,7 +23,7 @@ export interface PhotoVoiceClient extends Pick<GatewayClient, "openVoiceSession"
 }
 
 /** The revision lives only for this gesture. Aborting also stops an already-open photo microphone. */
-export function usePhotoVoice(client: PhotoVoiceClient | undefined, apply: (edit: PhotoEditIntent) => string) {
+export function usePhotoVoice(client: PhotoVoiceClient | undefined, apply: (edits: PhotoEdits) => string) {
   const t = useT();
   const active = useRef<AbortController | undefined>(undefined);
   const [phase, setPhase] = useState<"idle" | "opening" | "listening">("idle");
@@ -78,12 +78,12 @@ export function usePhotoVoice(client: PhotoVoiceClient | undefined, apply: (edit
       await client.openVoiceSession({
         signal,
         photoEdit: { version: 1, revision: crypto.randomUUID() },
-        onPhotoEdit(edit) {
+        onPhotoEdit(edits) {
           if (signal.aborted || document.hidden) return;
           // A queued socket message can run before an overdue timer on a busy page.
           if (performance.now() >= deadline) return fail();
           controller.abort();
-          setMessage(apply(edit));
+          setMessage(apply(edits));
         },
         events: {
           onState(state) {

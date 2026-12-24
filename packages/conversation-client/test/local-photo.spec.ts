@@ -2,7 +2,7 @@ import { crc32, deflateSync, inflateSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { canOpenPhoto } from "../src/LocalPhotoEditor.tsx";
-import { cropPhoto, editedPhotoName, exportPhoto, photoPixels, readLocalPhoto } from "../src/local-photo.ts";
+import { cropPhoto, editedPhotoName, exportPhoto, photoPixels, readLocalPhoto, shownPart, squareOf } from "../src/local-photo.ts";
 import { decodePhotoPng, ManagedPngError } from "../src/local-photo-png.ts";
 
 const neutral = { brightness: 0, contrast: 0 };
@@ -40,10 +40,47 @@ describe("adjusting original RGBA pixels", () => {
     ]);
   });
 
+  it("takes color out down to the gray that looks as bright, and adds to it, only where it was asked for", () => {
+    const one = { width: 2, height: 1, data: new Uint8ClampedArray([200, 100, 50, 128, 90, 90, 90, 255]) };
+    expect([...photoPixels(one, { ...neutral, saturation: -100 }).data]).toEqual([118, 118, 118, 128, 90, 90, 90, 255]);
+    expect([...photoPixels(one, { ...neutral, saturation: 50 }).data]).toEqual([241, 91, 16, 128, 90, 90, 90, 255]);
+    expect([...photoPixels(one, { ...neutral, saturation: -100, region: { x: 1, y: 0, width: 1, height: 1 } }).data]).toEqual([...one.data]);
+    expect(photoPixels(one, { ...neutral, saturation: 0 })).toEqual(photoPixels(one, neutral));
+  });
+
+  it("draws one part of a version exactly as the whole has it, at the size of that part", () => {
+    const wide = { width: 6, height: 4, data: Uint8ClampedArray.from({ length: 96 }, (_, at) => at % 4 === 3 ? 255 : at * 2) };
+    const patch = new Uint8ClampedArray(16).fill(200);
+    const edit = {
+      brightness: 10, contrast: 0, region: { x: 2, y: 1, width: 3, height: 2 },
+      fill: { originalSha256: "", revision: 0, edit: { id: "", ...neutral }, region: { x: 3, y: 1, width: 2, height: 2 }, provider: "local-edge-fill@1", inputSha256: "", outputSha256: "", patch } as const,
+    };
+    const view = { x: 1, y: 0, width: 4, height: 4 };
+    const whole = photoPixels(wide, edit);
+    const part = photoPixels(wide, edit, false, view);
+    expect(part).toMatchObject({ width: 4, height: 4 });
+    for (let row = 0; row < 4; row++) {
+      expect([...part.data.slice(row * 16, row * 16 + 16)]).toEqual([...whole.data.slice((row * 6 + 1) * 4, (row * 6 + 5) * 4)]);
+    }
+    expect(cropPhoto(wide, edit, view)).toEqual(part);
+    expect(() => photoPixels(wide, edit, false, { x: 3, y: 0, width: 4, height: 4 })).toThrow(RangeError);
+  });
+
+  it("cuts the largest square around the middle, or around what was marked without leaving the picture", () => {
+    const whole = { x: 0, y: 0, width: 300, height: 200 };
+    expect(squareOf(whole)).toEqual({ x: 50, y: 0, width: 200, height: 200 });
+    expect(squareOf(whole, { x: 260, y: 10, width: 30, height: 30 })).toEqual({ x: 100, y: 0, width: 200, height: 200 });
+    expect(squareOf(whole, { x: 0, y: 10, width: 20, height: 30 })).toEqual({ x: 0, y: 0, width: 200, height: 200 });
+    expect(squareOf({ x: 10, y: 20, width: 40, height: 90 }, { x: 10, y: 40, width: 40, height: 10 })).toEqual({ x: 10, y: 25, width: 40, height: 40 });
+    expect(shownPart({ x: 0, y: 0, width: 100, height: 100 }, { x: 50, y: 20, width: 200, height: 200 })).toEqual({ x: 50, y: 20, width: 50, height: 80 });
+    expect(shownPart({ x: 0, y: 0, width: 50, height: 50 }, { x: 50, y: 0, width: 200, height: 200 })).toBeUndefined();
+  });
+
   it("rejects fractional, empty and out-of-bounds edits without widening them", () => {
     for (const value of [-101, 101, NaN, Infinity, 2.2]) {
       expect(() => photoPixels(source, { ...neutral, brightness: value })).toThrow(RangeError);
       expect(() => photoPixels(source, { ...neutral, contrast: value })).toThrow(RangeError);
+      expect(() => photoPixels(source, { ...neutral, saturation: value })).toThrow(RangeError);
     }
     for (const invalid of [
       { x: -1 }, { y: -1 }, { x: 0.5 }, { y: NaN }, { width: 0 }, { height: -1 },
