@@ -50,7 +50,7 @@ import {
 import type { WidgetPerformer } from "../application/widget-actions.ts";
 import { carryOutSpokenStop } from "../application/stop-turn.ts";
 import { readThemeRegistry, themeRegistryDeps } from "../application/themes.ts";
-import { cancelQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "../interactions.ts";
+import { cancelQuestion, FOLLOW_UP_QUESTION, pendingForConversation, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "../interactions.ts";
 import { redactLocalPaths } from "../model-turn.ts";
 import { credentialSources } from "../readiness.ts";
 import { voiceCredential } from "../voice-live-check.ts";
@@ -240,7 +240,10 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
      * answerable by a click. The newest question wins, which is the one a person reading the transcript is looking at.
      */
     pendingFor: (voiceConversationId) => {
-      const question = pendingForConversation(interactionDepsFor(deps.services, voiceConversationId)).at(-1);
+      // One about work that waited can come up while the person talks of something else, and stays as long as it stands.
+      // It must not take their next sentence for its answer: they press it, or tell Clark.
+      const question = pendingForConversation(interactionDepsFor(deps.services, voiceConversationId))
+        .findLast(({ questionId }) => !questionId.startsWith(FOLLOW_UP_QUESTION));
       return question && voiceQuestion(question);
     },
     /**

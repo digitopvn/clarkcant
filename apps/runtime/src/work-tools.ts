@@ -39,7 +39,7 @@ const ELSEWHERE = "Work on another machine is seen, and stopped, with where_is_w
 
 function describe(view: WorkView): string {
   const place = view.position === undefined ? "" : ` (thứ ${String(view.position)} trong hàng chờ)`;
-  const agent = view.agent === undefined ? "" : ` · ${view.agent}`;
+  const agent = view.agent === undefined ? "" : ` · ${view.agent}${view.waitsFor === undefined ? "" : ` (chờ ${view.waitsFor} xong mới bắt đầu)`}`;
   return `- ${view.workId} · ${KIND_LABEL[view.kind]}${agent} · ${STATE_LABEL[view.state]}${place} · ${view.title}`;
 }
 
