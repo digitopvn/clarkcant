@@ -8,12 +8,13 @@ import { ComposerMirror, useComposerMirror } from "./composer-mirror.tsx";
 import { COMPOSER_LISTBOX_ID, ComposerSuggestions, composerOptionId } from "./composer-suggestions.tsx";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
-import { LocalPhotoEditor, canEditPhoto, type PhotoCommand, type PhotoHistory, type PhotoServiceAccess } from "./LocalPhotoEditor.tsx";
+import { LocalPhotoEditor, canEditPhoto, canOpenPhoto, type PhotoCommand, type PhotoHistories, type PhotoServiceAccess } from "./LocalPhotoEditor.tsx";
 import { PhotoEditRecovery } from "./PhotoEditRecovery.tsx";
 import { RefusedFiles } from "./refused-files.tsx";
 import { latestTurnMetrics, statuslineParts } from "./statusline.ts";
 import { onItsWay, photoCommandTarget, typedPhotoCommand } from "./typed-photo-edit.ts";
 import type { ActiveModel } from "./use-active-model.ts";
+import type { AddedFile } from "./use-attachment-composer.ts";
 import type { ComposerReferencesState } from "./use-composer-references.ts";
 import { modelSwitchShortcut } from "./use-model-alias.ts";
 import type { PhotoVoiceClient } from "./use-photo-voice.ts";
@@ -34,7 +35,7 @@ export interface ConversationComposerBarProps {
   dragging: boolean;
   setDragging: (dragging: boolean) => void;
   /** `replacing` is the chip whose file a reopened page asked for again. */
-  addFiles: (files: readonly File[], confirmLast?: undefined, replacing?: string, source?: ChipSource) => Promise<unknown>;
+  addFiles: (files: readonly File[], confirmLast?: undefined, replacing?: string, source?: ChipSource) => Promise<readonly AddedFile[] | undefined>;
   /**
    * Where files that are still only in this browser would go: the name of the computer Clark runs on. Absent when a
    * picked file goes to the node at once, because this page has no other computer to tell apart.
@@ -176,6 +177,7 @@ function AttachmentList({
                 {chip.state === "checking" && <span className="cc-chip-size">{t("composer.attachments.uploading")}</span>}
                 {chip.state === "local" && <span className="cc-chip-size">{t("webAccess.files.local")}</span>}
                 {chip.source?.app !== undefined && <span className="cc-chip-size" data-attachment-source>{fillMessage(t("desk.from"), { app: chip.source.app })}</span>}
+                {chip.source?.of !== undefined && <span className="cc-chip-size" data-attachment-cut-from>{fillMessage(t("composer.attachments.cutFrom"), { name: chip.source.of })}</span>}
                 {chip.pinned === true && <span className="cc-chip-size" data-attachment-pinned>{t("tray.pinnedState")}</span>}
               </span>
               {chip.state === "again" && (
@@ -189,7 +191,7 @@ function AttachmentList({
                   {t("webAccess.files.pickAgainShort")}
                 </button>
               )}
-              {canEditPhoto(chip) && (
+              {canOpenPhoto(chip) && (
                 <button
                   type="button"
                   data-photo-edit={chip.id}
@@ -358,9 +360,9 @@ export function ConversationComposerBar({
   const [reopened] = useState(() => new Map<string, AttachmentChip>());
   const [editorCloses, setEditorCloses] = useState(0);
   // The chip object survives reordering. Sending, removal or replacement retires its local revisions.
-  const [histories] = useState(() => new WeakMap<AttachmentChip, PhotoHistory>());
+  const [histories] = useState((): PhotoHistories => new WeakMap());
   const stillHere = editing && (chips.includes(editing) || (photoService && reopened.get(editing.attachmentId ?? "") === editing));
-  const selected = editing && stillHere && canEditPhoto(editing) ? editing : undefined;
+  const selected = editing && stillHere && canOpenPhoto(editing) ? editing : undefined;
   const closeEditor = () => {
     setEditing(undefined);
     setCommand(undefined);
@@ -421,7 +423,8 @@ export function ConversationComposerBar({
     <>
     {selected && (
       <LocalPhotoEditor key={selected.id} chip={selected} histories={histories} voiceClient={photoVoiceClient}
-        service={photoService} command={command} onClose={closeEditor} />
+        service={photoService} command={command} onClose={closeEditor}
+        onCrop={async (picture) => (await addFiles([picture], undefined, undefined, { way: "crop", of: selected.filename }))?.[0]} />
     )}
     <div
       className="cc-composer-wrap"

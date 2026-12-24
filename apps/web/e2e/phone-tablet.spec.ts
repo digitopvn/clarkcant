@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { crc32 } from "node:zlib";
 
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
@@ -842,4 +843,75 @@ test("on the tablet, what a finger taps on the canvas while speaking is what is 
   for (const id of ["sitem_budget", "sitem_menu"]) await page.locator(`[data-canvas-item="${id}"]`).tap({ position: { x: 60, y: 60 } });
   await shoot(page, "tablet-pointing");
   await expect.poll(grouped, { timeout: 20_000 }).toEqual(["sitem_budget", "sitem_menu"]);
+});
+
+test("on the tablet a part of a screenshot is cut out by finger, and of a photo by keyboard, before anything leaves it", async ({ browser }) => {
+  const home = await ownNode("crop");
+  const { page } = await open(browser, home, "tablet");
+  const sent: { filename: string; contentBase64: string }[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/attachments") sent.push(request.postDataJSON() as (typeof sent)[number]);
+  });
+  // A screenshot the way a tablet saves one: with notes about itself, which the editor's own reader leaves to the browser.
+  const plain = Buffer.from(await twoHalves(page, "image/png"), "base64");
+  const notes = Buffer.concat([Buffer.from("eXIf"), Buffer.from("4d4d002a00000008000000000000", "hex")]);
+  const [size, check] = [Buffer.alloc(4), Buffer.alloc(4)];
+  size.writeUInt32BE(notes.length - 4);
+  check.writeUInt32BE(crc32(notes));
+  const screenshot = Buffer.concat([plain.subarray(0, 33), size, notes, check, plain.subarray(33)]);
+  await page.locator("[data-attachment-input]").setInputFiles([
+    { name: "man-hinh.png", mimeType: "image/png", buffer: screenshot },
+    { name: "quan.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await twoHalves(page, "image/jpeg"), "base64") },
+  ]);
+  const chip = (name: string) => page.locator(`[data-attachment-chip="${name}"]`);
+  const editor = page.locator("[data-photo-editor]");
+  const region = async (): Promise<number[]> => Promise.all(["x", "y", "width", "height"].map(async (side) => Number(await editor.locator(`[data-photo-region="${side}"]`).inputValue())));
+
+  await chip("man-hinh.png").locator("[data-photo-edit]").tap();
+  await expect(editor.locator("[data-photo-crop]"), "nothing is marked yet").toBeDisabled();
+  const canvas = editor.locator("[data-photo-preview]");
+  await canvas.scrollIntoViewIfNeeded();
+  const box = (await canvas.boundingBox())!;
+  const at = (x: number, y: number): Point => ({ x: Math.round(box.x + box.width * x), y: Math.round(box.y + box.height * y) });
+  await finger(page, at(0.25, 0.25), { to: at(0.75, 0.75) });
+  const marked = await region();
+  for (const [index, about] of [300, 200, 600, 400].entries()) expect(Math.abs(marked[index]! - about)).toBeLessThan(8);
+  await shoot(page, "tablet-crop");
+  await editor.locator("[data-photo-crop]").tap();
+  await expect(editor.getByRole("status").last()).toContainText("Đã đính kèm man-hinh-crop.png bên cạnh ảnh gốc");
+  await page.keyboard.press("Escape");
+  await expect(chip("man-hinh-crop.png").locator("[data-attachment-cut-from]")).toHaveText("cắt từ man-hinh.png");
+  await expect(chip("man-hinh.png"), "the original is still there").toHaveAttribute("data-attachment-state", "local");
+
+  // The same for the photo, without touching the glass.
+  await chip("quan.jpg").locator("[data-photo-edit]").focus();
+  await page.keyboard.press("Enter");
+  await editor.locator("[data-photo-region='x']").focus();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("600");
+  await page.keyboard.press("Enter");
+  await expect.poll(region).toEqual([600, 0, 600, 800]);
+  await editor.locator("[data-photo-crop]").focus();
+  await page.keyboard.press("Enter");
+  await expect(editor.getByRole("status").last()).toContainText("quan-crop.png");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-attachment-chip]")).toHaveCount(4);
+  await shoot(page, "tablet-cropped");
+  expect(sent, "all of that stayed on the tablet").toEqual([]);
+
+  for (const name of ["man-hinh.png", "quan.jpg"]) await chip(name).locator("[data-attachment-remove]").tap();
+  await page.locator("[data-transfer-upload]").tap();
+  await expect(page.locator("[data-attachment-state='ready']")).toHaveCount(2, { timeout: 20_000 });
+  expect(sent.map(({ filename }) => filename).toSorted(), "what was cut away was never sent").toEqual(["man-hinh-crop.png", "quan-crop.png"]);
+  const pictures = await page.evaluate(async (files) => Promise.all(files.map(async ({ filename, contentBase64 }) => {
+    const picture = await createImageBitmap(new Blob([Uint8Array.from(atob(contentBase64), (letter) => letter.charCodeAt(0))], { type: "image/png" }));
+    const context = Object.assign(document.createElement("canvas"), { width: picture.width, height: picture.height }).getContext("2d")!;
+    context.drawImage(picture, 0, 0);
+    // Well inside the first color, where a photo's own compression has not mixed it with the one beside it.
+    return { filename, size: [picture.width, picture.height], left: [...context.getImageData(40, 40, 1, 1).data] };
+  })), sent);
+  const [fromScreenshot, fromPhoto] = ["man-hinh-crop.png", "quan-crop.png"].map((name) => pictures.find(({ filename }) => filename === name)!);
+  expect(fromScreenshot).toMatchObject({ size: marked.slice(2), left: [200, 40, 30, 255] });
+  expect(fromPhoto!.size).toEqual([600, 800]);
+  for (const [index, value] of [30, 60, 200].entries()) expect(Math.abs(fromPhoto!.left[index]! - value), "its blue half").toBeLessThan(12);
 });

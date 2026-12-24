@@ -86,6 +86,9 @@ export const COMPOSER_CSS = `
 }
 @media (pointer: coarse) {
   .cc-attachment-list button { width: 44px; height: 44px; }
+  /* Four buttons a finger wide leave no room for words beside a picture, so they get a line of their own. */
+  .cc-attachment-list:not(:has(> :only-child)) .cc-chip-preview + .cc-chip-info { flex-basis: calc(100% - 100px); }
+  .cc-chip-info + button { margin-left: auto; }
 }
 @media (max-width: 560px) {
   .cc-chip-move .cc-icon { transform: rotate(90deg); }

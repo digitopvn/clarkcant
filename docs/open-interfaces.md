@@ -549,19 +549,23 @@ The origin stays with the work it started:
 - On the welcome screen, **Edit a PNG**, a drop or a paste opens a private draft. Up to four images and
   their edits stay in this window through setup. This tray never attaches images or opens the microphone.
   Export copies before removing drafts, reloading or closing the window.
-- A ready, locally picked PNG in the composer has an edit button. With one file and no other references,
+- A picture picked on this device has an edit button in the composer: a PNG or a JPEG, on the node or still waiting in the
+  browser. With one PNG on the node and no other references,
   type “Edit this photo” to open the same preview. A typed “Brighten this photo and remove the trash can”
   opens it too and is carried out there, exactly as the same words spoken to **Adjust by voice**; it is not
   sent as a message. A command has to name the photo or image. Without that, as in “Increase contrast” beside a
   screenshot, or with a file that is not a picture attached, the words are a message to Clark. With more than one
   photo, choose one explicitly. In a signed-in browser a picked file waits there until you press Upload. A command typed
   before that stays in the box and says so.
-  The original has already been uploaded. Brightness, contrast and the rectangle measured in original
+  Brightness, contrast and the rectangle measured in original
   pixels stay in this client. Undo and redo apply to that attachment while it stays in this draft. Export
   a separate PNG before sending, removing the file or reloading. Sending still uses the original. To send
-  the edited copy, attach it separately. Use a static, noninterlaced 8-bit PNG
-  with sRGB or no color profile, without EXIF or an embedded ICC profile.
-  Limits are 8 MiB, 8,192 pixels per side and 16,777,216 pixels total.
+  the edited copy, attach it separately, or mark a part and press **Attach only this area**: it becomes a PNG of its own
+  beside the original, and its chip says what it was cut from. The original still goes with the message until it is
+  removed. A plain PNG is static, noninterlaced and 8-bit, with sRGB or no color profile and without EXIF or an embedded ICC
+  profile, up to 8 MiB, 8,192 pixels per side and 16,777,216 pixels total; its own pixels are edited. A JPEG and a PNG with a
+  color profile or EXIF are read as the browser shows them, scaled down to those pixel limits, and are not offered to an
+  image service.
   Desktop export requires a new filename and a filesystem that supports hard links. An older desktop
   bridge or a destination without that support refuses the save. Browser downloads follow browser settings.
 - **Remove an object** uses an on-device fill for both private drafts and attached PNGs. Draw a tight rectangle or enter its

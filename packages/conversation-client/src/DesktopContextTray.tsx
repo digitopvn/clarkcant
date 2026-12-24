@@ -442,6 +442,7 @@ function sourceText(t: Translate, row: TrayRow): string {
   const app = row.state === "attached" ? row.chip.source?.app : row.item.source.app;
   if (app !== undefined && app.trim() !== "") return fillMessage(t("desk.from"), { app });
   if (row.state === "suggested") return t("tray.source.desktop");
+  if (row.chip.source?.of !== undefined) return fillMessage(t("composer.attachments.cutFrom"), { name: row.chip.source.of });
   return row.chip.source === undefined ? "" : t(`tray.source.${row.chip.source.way}`);
 }
 

@@ -17,9 +17,11 @@ import type { SendMessageResult } from "./api.ts";
 
 /** How a thing came to be with the message, which the tray says beside it. Never a path: an application's name at most. */
 export interface ChipSource {
-  way: "camera" | "desktop" | "drop" | "paste" | "picker";
+  way: "camera" | "crop" | "desktop" | "drop" | "paste" | "picker";
   /** The application it was selected in, as the desktop shell named it. */
   app?: string | undefined;
+  /** The name of the file it was cut out of. */
+  of?: string | undefined;
   /** The desktop shell's handle for the thing this is a copy of, so the tray does not list the same thing twice. */
   handle?: string | undefined;
 }

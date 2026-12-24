@@ -273,6 +273,9 @@ and a narrow window on a desktop stays a desktop.
 - **The camera is beside the file button** on a phone and a tablet. It opens the device's own camera, so this page asks for
   no permission, and the photo waits with the message like any picked file. On a narrow screen the button gives its room to
   the words once there are any. A desktop has only the file button.
+- **A part of a picture can go in its place.** The photo editor attaches the marked area as a picture of its own, which
+  says what it was cut from. The original stays as it was, and stays with the message until the person removes it. This
+  works before anything has left the device, by finger and by keyboard.
 - **Away from the node, a screen shows its last copy** and how old it is, with nothing to approve or start. A note changed
   meanwhile waits in the browser and is checked against the newest version before it is sent; when both changed, both are
   kept until the person chooses.

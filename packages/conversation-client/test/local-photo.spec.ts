@@ -1,8 +1,9 @@
 import { crc32, deflateSync, inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
-import { editedPhotoName, exportPhoto, photoPixels, readLocalPhoto } from "../src/local-photo.ts";
-import { decodePhotoPng } from "../src/local-photo-png.ts";
+import { canOpenPhoto } from "../src/LocalPhotoEditor.tsx";
+import { cropPhoto, editedPhotoName, exportPhoto, photoPixels, readLocalPhoto } from "../src/local-photo.ts";
+import { decodePhotoPng, ManagedPngError } from "../src/local-photo-png.ts";
 
 const neutral = { brightness: 0, contrast: 0 };
 
@@ -51,6 +52,15 @@ describe("adjusting original RGBA pixels", () => {
       const region = { x: 0, y: 0, width: 1, height: 1, ...invalid };
       expect(() => photoPixels(source, { ...neutral, region })).toThrow(RangeError);
     }
+  });
+
+  it("cuts one area out at full size, with the change that was made in it, and leaves the original alone", () => {
+    const before = source.data.slice();
+    const region = { x: 1, y: 0, width: 1, height: 2 };
+    expect(cropPhoto(source, neutral, region)).toEqual({ width: 1, height: 2, data: new Uint8ClampedArray([192, 220, 255, 127, 64, 128, 192, 128]) });
+    const lit = cropPhoto(source, { brightness: 20, contrast: 0, region }, region);
+    expect([...lit.data]).toEqual([243, 255, 255, 127, 115, 179, 243, 128]);
+    expect(source.data).toEqual(before);
   });
 
   it("uses original coordinates for the bounded preview and keeps every pixel on export", () => {
@@ -119,6 +129,14 @@ describe("validating a still PNG before decoding", () => {
     await expect(read(still(animated))).rejects.toThrow("still PNG");
   });
 
+  it("leaves a complete picture with a color profile or a camera's notes to the browser, and nothing else", async () => {
+    const noted = (kind: string) => Buffer.concat([png.subarray(0, 33), chunk(kind, Buffer.from("4d4d002a00000008000000000000", "hex")), png.subarray(33)]);
+    for (const kind of ["eXIf", "iCCP"]) await expect(read(still(noted(kind)))).rejects.toBeInstanceOf(ManagedPngError);
+    const control = chunk("acTL", Buffer.from("0000000200000000", "hex"));
+    const moving = Buffer.concat([noted("eXIf").subarray(0, -12), control, png.subarray(-12)]);
+    for (const broken of [noted("eXIf").subarray(0, -12), moving]) await expect(read(still(broken))).rejects.not.toBeInstanceOf(ManagedPngError);
+  });
+
   it("stops an in-flight read before handing pixels to the browser", async () => {
     const controller = new AbortController();
     const pending = readLocalPhoto(still(png), controller.signal);
@@ -160,7 +178,7 @@ describe("straight-alpha PNG editing", () => {
     ]));
     expect([...image.data]).toEqual(original);
     const adjusted = photoPixels(image, { brightness: 20, contrast: 0, region: { x: 2, y: 0, width: 2, height: 1 } });
-    const copy = await exportPhoto({ ...adjusted, colorSpace: "srgb" });
+    const copy = await exportPhoto(adjusted);
     expect(copy.type).toBe("image/png");
     const bytes = Buffer.from(await copy.arrayBuffer());
     expect(bytes.subarray(0, 8)).toEqual(png.subarray(0, 8));
@@ -221,11 +239,22 @@ describe("straight-alpha PNG editing", () => {
   });
 });
 
+it("opens a photo or a screenshot that is stored or still waiting here, and no file whose bytes are not", () => {
+  const localImage = still(png);
+  const chip = { id: "chip_1", filename: "a.png", mime: "image/png", sizeBytes: 1, localImage };
+  expect(canOpenPhoto({ ...chip, state: "local" })).toBe(true);
+  expect(canOpenPhoto({ ...chip, state: "ready", attachmentId: "att_1", mime: "image/jpeg" })).toBe(true);
+  for (const other of [
+    { ...chip, state: "checking" as const }, { ...chip, state: "local" as const, mime: "image/gif" }, { ...chip, state: "local" as const, localImage: undefined },
+  ]) expect(canOpenPhoto(other)).toBe(false);
+});
+
 it("suggests a distinct, bounded PNG copy without a path or control characters", () => {
   expect(editedPhotoName("Ảnh nhà.PNG")).toBe("Ảnh nhà-edited.png");
   expect(editedPhotoName("..\\private/a:*?\u202e.png")).toBe("a-edited.png");
   expect(editedPhotoName("")).toBe("photo-edited.png");
   expect(editedPhotoName("x-edited.png")).toBe("x-edited-edited.png");
+  expect(editedPhotoName("Màn hình.jpg", "crop")).toBe("Màn hình-crop.png");
   const long = "a".repeat(60) + "-edited.png";
   expect(editedPhotoName(long)).not.toBe(long);
   expect(Buffer.byteLength(editedPhotoName("𠮷".repeat(100) + ".png"))).toBeLessThanOrEqual(255);

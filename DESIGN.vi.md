@@ -270,6 +270,9 @@ nó thành máy tính bảng, và một cửa sổ hẹp trên máy tính vẫn 
 - **Nút chụp ảnh nằm cạnh nút đính kèm** trên điện thoại và máy tính bảng. Nút này mở máy ảnh của chính thiết bị, nên trang
   không xin thêm quyền nào, và tấm ảnh chờ cùng tin nhắn như mọi tệp được chọn. Trên màn hình hẹp, khi đã có chữ thì nút
   nhường chỗ cho phần chữ. Máy tính chỉ có nút đính kèm.
+- **Có thể gửi một phần của tấm ảnh thay cho cả tấm.** Phần sửa ảnh đính kèm vùng đã khoanh thành một ảnh riêng, có ghi cắt
+  từ ảnh nào. Ảnh gốc giữ nguyên, và vẫn đi cùng tin nhắn cho tới khi người dùng bỏ ra. Làm được trước khi bất cứ thứ gì rời
+  thiết bị, bằng ngón tay lẫn bàn phím.
 - **Khi không gặp được node, màn hình hiện bản cuối cùng** cùng tuổi của bản đó, không có gì để duyệt hay khởi chạy. Ghi chú
   sửa trong lúc ấy chờ trong trình duyệt và được đối chiếu với bản mới nhất trước khi gửi; nếu cả hai bên cùng sửa thì giữ cả
   hai cho tới khi người dùng chọn.
