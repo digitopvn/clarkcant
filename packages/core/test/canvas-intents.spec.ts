@@ -154,3 +154,9 @@ describe("/canvas", () => {
     expect(canvasCommandIntent("ảnh hồi nãy")).toEqual({ kind: "canvas.focus", canvasQuery: "ảnh hồi nãy" });
   });
 });
+
+describe("a marked word that only folds to a number", () => {
+  it.each(["đặt sơ đồ", "vẽ sơ đồ", "mở sổ"])("leaves “%s” alone", (text) => {
+    expect(matchLensIntent(text)).toBeUndefined();
+  });
+});
