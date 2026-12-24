@@ -30,10 +30,13 @@ import {
   type BrowserCaptureResult,
   type CaptureObservation,
   type FirstScreen,
+  type PublicLayout,
 } from "./capture.ts";
+import { PublicScripts, stopEndlessMotion, withoutPeerConnections, type PublicPageState } from "./public-scripts.ts";
 import { SUPPORTED_OPERATIONS, managedProfileDescriptor, resolveLocator, reviewAction } from "./index.ts";
 import { captureInProcess, protectedPage, type ProtectedDocumentInput } from "./protected-process.ts";
 
+export { PUBLIC_SCRIPT_LIMITS, type PublicPageState } from "./public-scripts.ts";
 export type { BrowserCaptureArtifact, BrowserCaptureRegion, BrowserCaptureResult, BrowserCaptureSource, FirstScreen } from "./capture.ts";
 
 /** Trusted host only. The operator owns sign-in. Handback never authorizes retention or transfer. */
@@ -71,6 +74,8 @@ export interface DriverProfile {
   allowedOrigins: string[];
   /** Exactly one public document. No cookies from another session, input, active content or foreign assets. */
   publicDocument?: string;
+  /** Let that document run its own code while it opens, for a page that shows nothing without it. See `PublicScripts`. */
+  publicScripts?: boolean;
   downloadRoot?: string;
   /** Ask sites for their reduced-motion layout before the first navigation. */
   reducedMotion?: boolean;
@@ -241,6 +246,8 @@ export class BrowserDriver {
   #captureObservation: CaptureObservation | undefined;
   #captureGeneration = 0;
   #publicLoaded = false;
+  readonly #scripts: PublicScripts | undefined;
+  #publicState: PublicPageState | undefined;
   /** The browser start under way, shared by every caller that needs the page meanwhile and awaited by `close`. */
   #launching: Promise<Page> | undefined;
   #closed = false;
@@ -274,6 +281,7 @@ export class BrowserDriver {
   }) {
     this.#profile = input.profile;
     this.#profileDir = input.profileDir;
+    this.#scripts = input.profile.publicDocument && input.profile.publicScripts ? new PublicScripts() : undefined;
     const bound = input[protectedPage];
     this.#protected = !!bound;
     if (bound) {
@@ -328,6 +336,21 @@ export class BrowserDriver {
     }
   }
 
+  get #publicLayout(): PublicLayout {
+    return !this.#profile.publicDocument ? false : this.#scripts ? "scripted" : "static";
+  }
+
+  /** Whether the page is still the public document that was asked for. Its own code may have added a place within it. */
+  #onPublicDocument(page: Page): boolean {
+    const url = page.url();
+    return (this.#scripts ? url.replace(/#.*$/s, "") : url) === this.#profile.publicDocument;
+  }
+
+  /** What a public page that ran its own code is known to lack, once it has settled. */
+  get publicState(): PublicPageState | undefined {
+    return this.#publicState && { ...this.#publicState };
+  }
+
   /** Whether a document may load: somewhere declared, or a frame's own inline document. */
   #documentAllowed(url: string): boolean {
     return url === "about:srcdoc" || this.#pageAllowed(url);
@@ -353,20 +376,25 @@ export class BrowserDriver {
    * it was. Only documents are held, through the page's own DevTools session, so a page's other requests are never
    * waited on — Playwright's `route` holds every request until the page's own thread is free to describe it, which
    * delays a submission a busy page sent. Redirect hops are held too. The public-document profile cannot
-   * submit anything. Hold its subresources too, permitting only static assets from this exact origin.
+   * submit anything. Hold its subresources too, permitting only static assets from this exact origin, and for one that
+   * draws itself its own scripts and what they read there.
    */
   async #stopForeignDocuments(page: Page, context: BrowserContext): Promise<void> {
     const session: CDPSession = await context.newCDPSession(page);
     const document = this.#profile.publicDocument ? new URL(this.#profile.publicDocument) : undefined;
+    const scripts = document && this.#scripts;
+    const assets = new Set(["Stylesheet", "Font", "Image", ...(scripts ? ["Script", "XHR", "Fetch"] : [])]);
     let started = false;
     session.on("Fetch.requestPaused", (event) => {
       const { requestId } = event;
       if (event.responseStatusCode !== undefined || event.responseErrorReason !== undefined) {
         // An interrupted navigation can race stopLoading. A stale response must never replace the
         // person's page, even if the server has already received the request.
-        const answer = this.#pendingDocuments.delete(requestId)
-          ? session.send("Fetch.continueRequest", { requestId })
-          : session.send("Fetch.fulfillRequest", { requestId, responseCode: 204 });
+        const current = this.#pendingDocuments.delete(requestId);
+        const answer = !current ? session.send("Fetch.fulfillRequest", { requestId, responseCode: 204 })
+          : scripts && event.responseStatusCode === 200
+            ? scripts.answerDocument(session, requestId, event.responseHeaders ?? [], document.origin)
+            : session.send("Fetch.continueRequest", { requestId });
         answer.catch(() => undefined);
         return;
       }
@@ -375,15 +403,21 @@ export class BrowserDriver {
         const url = URL.parse(event.request.url);
         const main = event.resourceType === "Document";
         allowed = !event.redirectedRequestId && !!url && !url.username && !url.password && url.origin === document.origin &&
-          event.request.method === "GET" && (main ? !started && url.href === document.href :
-            ["Stylesheet", "Font", "Image"].includes(event.resourceType));
+          event.request.method === "GET" && (main ? !started && url.href === document.href : assets.has(event.resourceType)) &&
+          // A page that listens for news holds the line open. The browser counts it among the ordinary reads.
+          !Object.entries(event.request.headers).some(([name, value]) => name.toLowerCase() === "accept" && value.includes("text/event-stream"));
         if (main && allowed) started = true;
+        if (scripts) {
+          if (!allowed) scripts.refused();
+          else if (!scripts.admit(event.networkId)) allowed = false;
+        }
       }
       const interceptResponse = allowed && event.resourceType === "Document" && !this.#humanTakeover && !this.#stopped;
       if (interceptResponse) this.#pendingDocuments.add(requestId);
       const answer = allowed
         ? session.send("Fetch.continueRequest", { requestId, interceptResponse })
-        : document ? session.send("Fetch.failRequest", { requestId: event.requestId, errorReason: "BlockedByClient" })
+        // A page that asks to move on stays where it is, instead of giving way to the browser's own error page.
+        : document && !(scripts && event.resourceType === "Document") ? session.send("Fetch.failRequest", { requestId: event.requestId, errorReason: "BlockedByClient" })
         : session.send("Fetch.fulfillRequest", { requestId: event.requestId, responseCode: 204 });
       // A request whose page closed or navigated on meanwhile has nobody left to answer.
       answer.catch(() => undefined);
@@ -391,6 +425,7 @@ export class BrowserDriver {
     await session.send("Fetch.enable", {
       patterns: [{ urlPattern: "*", ...(document ? {} : { resourceType: "Document" as const }), requestStage: "Request" }],
     });
+    await scripts?.watch(session);
     this.#session = session;
     // Even a page-initiated reload at the same URL replaces the document the host saw.
     page.on("framenavigated", () => {
@@ -415,11 +450,19 @@ export class BrowserDriver {
 
   async #launch(): Promise<Page> {
     const isolated = this.#profile.publicDocument !== undefined;
+    const site = this.#profile.publicDocument ? new URL(this.#profile.publicDocument) : undefined;
+    // One site only. A name or port nobody checked is never looked up, whatever asks for it.
+    const at = site && `${site.hostname}:${site.port || (site.protocol === "https:" ? "443" : "80")}`;
+    const rules = !site ? this.#hostResolverRules : [
+      ...(this.#hostResolverRules.length
+        ? this.#hostResolverRules.map((rule) => rule.replace(`MAP ${site.hostname} `, `MAP ${at} `)) : [`MAP ${at} ${site.hostname}`]),
+      "MAP * ~NOTFOUND",
+    ];
     if (!isolated) mkdirSync(this.#profileDir, { recursive: true });
     const context = await chromium.launchPersistentContext(isolated ? "" : this.#profileDir, {
       headless: true,
       ...(isolated ? {
-        chromiumSandbox: true, javaScriptEnabled: false, serviceWorkers: "block" as const,
+        chromiumSandbox: true, javaScriptEnabled: this.#scripts !== undefined, serviceWorkers: "block" as const,
         acceptDownloads: false, reducedMotion: "reduce" as const, timeout: 10_000,
       } : {}),
       ...(this.#profile.reducedMotion ? { reducedMotion: "reduce" as const } : {}),
@@ -427,7 +470,7 @@ export class BrowserDriver {
       args: [
         // An HTTP proxy would resolve the hostname itself instead of using the checked address.
         ...(isolated ? ["--proxy-server=direct://"] : []),
-        ...(this.#hostResolverRules.length ? [`--host-resolver-rules=${this.#hostResolverRules.join(",")}`] : []),
+        ...(rules.length ? [`--host-resolver-rules=${rules.join(",")}`] : []),
       ],
     });
     this.#context = context;
@@ -445,6 +488,7 @@ export class BrowserDriver {
       await context.addInitScript(() => {
         window.open = () => null;
       });
+      if (this.#scripts) await context.addInitScript(withoutPeerConnections);
       context.on("page", (opened) => {
         if (opened !== page) void opened.close().catch(() => undefined);
       });
@@ -483,7 +527,8 @@ export class BrowserDriver {
     signal.addEventListener("abort", cancel, { once: true });
     try {
       return await page.goto(url, this.#profile.publicDocument
-        ? { waitUntil: "load", timeout: 15_000, signal }
+        // What a page with its own code still does after its first answer is `PublicScripts`' to wait for.
+        ? { waitUntil: this.#scripts ? "commit" : "load", timeout: 15_000, signal }
         : { waitUntil: "domcontentloaded", signal });
     } finally {
       signal.removeEventListener("abort", cancel);
@@ -598,11 +643,12 @@ export class BrowserDriver {
       check();
     }
 
+    if (this.#profile.publicDocument && this.#session) await stopEndlessMotion(this.#session).catch(() => undefined);
     this.#invalidateCapture();
     const generation = this.#captureGeneration;
     // Bracket reference collection so a concurrent layout change never becomes the baseline for an earlier view.
     // A page too large to verify can still be observed for ordinary DOM actions.
-    const measure = () => this.#session && readLayout(this.#session, this.#profile.publicDocument !== undefined).catch(() => undefined);
+    const measure = () => this.#session && readLayout(this.#session, this.#publicLayout).catch(() => undefined);
     const before = await measure();
     check();
     // Protected captures need only viewport geometry. Never collect labels or stamp input references there.
@@ -673,7 +719,7 @@ export class BrowserDriver {
     this.#observations.set(observation.observationId, observation);
     if (
       before && after && generation === this.#captureGeneration &&
-      (!this.#profile.publicDocument || (this.#publicLoaded && page.url() === this.#profile.publicDocument)) &&
+      (!this.#profile.publicDocument || (this.#publicLoaded && this.#onPublicDocument(page))) &&
       isDeepStrictEqual(before.layout, after.layout)
     ) {
       // Retain only the latest geometry, separate from the mutable observation returned to the caller.
@@ -685,7 +731,9 @@ export class BrowserDriver {
     }
     const current = this.#captureObservation;
     const settled = current?.observation.observationId === observation.observationId &&
-      current.layout.stable && !containsSensitiveInput && page.frames().length === 1;
+      current.layout.stable && !containsSensitiveInput &&
+      // A public page's frames are never given a document. One that shows ends the picture above it.
+      (this.#profile.publicDocument !== undefined || page.frames().length === 1);
     const captureRegions = settled ? structuredClone(current.layout.regions) : [];
     const captureControls = this.#profile.publicDocument && current && captureRegions.length
       ? elements.flatMap(({ ref, tag, role }) => {
@@ -768,6 +816,7 @@ export class BrowserDriver {
       const result = await capturePng({
         page, session, observed, args: request.arguments, origin: new URL(url).origin, stillCurrent,
         staticDocument: this.#profile.publicDocument !== undefined || this.#protected,
+        publicLayout: this.#publicLayout,
         protectedViewport: this.#protected,
       });
       return stillCurrent() ? result : refuseCapture("capture was interrupted; observe again");
@@ -856,6 +905,16 @@ export class BrowserDriver {
           if (response?.status() !== 200 || page.url() !== url ||
             !/^text\/html(?:;|$)/i.test(response.headers()["content-type"] ?? "")) {
             throw new Error("The requested public page was unavailable.");
+          }
+          if (this.#scripts && this.#session) {
+            this.#publicState = await this.#scripts.settle(this.#session, signal);
+            this.#assertControl(epoch);
+            if (!this.#publicState || !this.#onPublicDocument(page)) {
+              return {
+                status: "failed", verification: "observed-absent", requiresReobservation: true,
+                message: "The page did not come to rest within its limits.",
+              };
+            }
           }
           this.#publicLoaded = true;
         }
@@ -1226,6 +1285,8 @@ export function createDriver(input: {
   profileDir: string;
   /** Use a fresh disposable profile that can only load this document and its own passive assets. */
   publicDocument?: string;
+  /** Let that document run its own code while it opens, within `PUBLIC_SCRIPT_LIMITS`. */
+  publicScripts?: boolean;
   downloadRoot?: string;
   reducedMotion?: boolean;
   deviceScaleFactor?: number;
@@ -1263,7 +1324,7 @@ export function createDriver(input: {
       profile: {
         target,
         allowedOrigins: input.allowedOrigins,
-        ...(input.publicDocument === undefined ? {} : { publicDocument: input.publicDocument }),
+        ...(input.publicDocument === undefined ? {} : { publicDocument: input.publicDocument, publicScripts: input.publicScripts === true }),
         ...(input.reducedMotion === true ? { reducedMotion: true } : {}),
         ...(scale === undefined ? {} : { deviceScaleFactor: scale }),
         ...(input.downloadRoot === undefined ? {} : { downloadRoot: input.downloadRoot }),
