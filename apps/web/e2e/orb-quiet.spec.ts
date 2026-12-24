@@ -138,6 +138,52 @@ test("with reduced motion the Orb stands still, and its tray and controls work t
   }
 });
 
+test("the keyboard stays on the Orb while it covers the page, and goes back to where it was", async ({ page }) => {
+  await openApp(page, "vi");
+  const opener = page.locator('button[data-voice-open="true"]');
+  await opener.press("Enter");
+  await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
+  const on = () => page.evaluate(() => {
+    const here = document.activeElement;
+    return here?.closest(".cc-voice") === null ? `behind the Orb: ${here.outerHTML.slice(0, 80)}` : (here?.getAttributeNames().find((name) => name.startsWith("data-voice-") || name.startsWith("data-tray-")) ?? "");
+  });
+  expect(await on(), "it is on the Orb from the start").not.toContain("behind");
+  const round = async (key: "Tab" | "Shift+Tab"): Promise<string[]> => {
+    const stops: string[] = [];
+    for (let step = 0; step < 14; step += 1) {
+      await page.keyboard.press(key);
+      stops.push(await on());
+    }
+    expect(stops.filter((stop) => stop.startsWith("behind"))).toEqual([]);
+    return [...new Set(stops)];
+  };
+  const forward = await round("Tab");
+  expect(forward).toEqual(expect.arrayContaining(["data-tray-ways", "data-voice-mute", "data-voice-reply-sound", "data-voice-minimize", "data-voice-end", "data-voice-type-instead"]));
+  expect((await round("Shift+Tab")).sort()).toEqual([...forward].sort());
+
+  await page.locator("[data-voice-end]").press("Enter");
+  await expect(orb(page)).toHaveCount(0);
+  await expect(opener).toBeFocused();
+
+  // Escape is heard also when a control that went away took the keyboard's place with it.
+  await openOrb(page);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("Tab");
+  expect(await on()).not.toContain("behind");
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("Escape");
+  await expect(orb(page)).toHaveCount(0);
+  await expect(opener).toBeFocused();
+
+  // Out of the way it covers nothing, and the page behind is there for the keyboard too.
+  await opener.press("Enter");
+  await page.locator("[data-voice-minimize]").press("Enter");
+  await expect(page.getByRole("dialog")).not.toHaveAttribute("aria-modal", "true");
+  await page.locator("[data-voice-type-instead]").focus();
+  await page.keyboard.press("Tab");
+  expect(await on()).toContain("behind");
+});
+
 /** From an Orb that cannot listen: the one way to go on in writing, without the chat having been opened. */
 async function stillTypes(page: Page, words: string): Promise<void> {
   await page.locator("[data-voice-type-instead]").press("Enter");

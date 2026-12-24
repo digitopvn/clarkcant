@@ -30,6 +30,7 @@ import { attachedPrompt, explainPrompt } from "./selection.ts";
 import { SelectionToolbar } from "./selection-toolbar.tsx";
 import { DesktopControls, useDesktopWindow } from "./desktop-chrome.tsx";
 import { DotGrid } from "./dot-grid.tsx";
+import { returnFocusTarget } from "./Modal.tsx";
 import { ConversationHeader, SettingsButton } from "./ConversationHeader.tsx";
 import { InboxPanel } from "./inbox/inbox-panel.tsx";
 import { canOpenOtherConversation, reconcileAlreadyRecorded, sanitizeReason } from "./inbox/inbox-model.ts";
@@ -502,6 +503,17 @@ export function Conversation({
   });
   const { talk } = screens;
   const askFirst = (open: () => void): void => void talk(open);
+  /** Where the keyboard was when the person asked to talk. It goes back there, unless they chose to type instead. */
+  const talkedFrom = useRef<Element | null>(null);
+  const talkFromHere: typeof talk = (open) => {
+    if (!voiceOpen) talkedFrom.current = document.activeElement;
+    return talk(open);
+  };
+  const talked = useRef(false);
+  useEffect(() => {
+    if (talked.current && !voiceOpen && document.activeElement === document.body) returnFocusTarget(talkedFrom.current)?.focus({ preventScroll: true });
+    talked.current = voiceOpen;
+  }, [voiceOpen]);
   const openVoiceNow = useRef(openVoice);
   openVoiceNow.current = openVoice;
   const photoVoice = useMemo<PhotoVoiceClient>(
@@ -614,7 +626,7 @@ export function Conversation({
     // typed command, or the main agent's `control_app` - ensures a conversation exists first exactly as
     // clicking the button does. A surface that could not open is a failed run, not a done one.
     openVoice: async () => {
-      const failed = await talk(openVoice);
+      const failed = await talkFromHere(openVoice);
       if (failed !== undefined) throw new Error(failed);
     },
     // "Dừng lại", typed or said, reaches the same call as the Stop button.
@@ -1086,9 +1098,9 @@ export function Conversation({
             // on an empty draft and would otherwise leave focus on a control that does nothing.
             composerInput.current?.focus();
           }}
-          onOpenVoice={() => void talk(openVoice)}
-          onOpenVoiceWithFiles={(files) => void talk(() => openVoiceWithFiles(files))}
-          onOpenVoiceWithProject={() => void talk(openVoiceWithProject)}
+          onOpenVoice={() => void talkFromHere(openVoice)}
+          onOpenVoiceWithFiles={(files) => void talkFromHere(() => openVoiceWithFiles(files))}
+          onOpenVoiceWithProject={() => void talkFromHere(openVoiceWithProject)}
           voiceOpening={voiceOpening || voiceOpen}
           photoVoiceClient={voiceOpening || voiceOpen ? undefined : photoVoice}
           photoService={conversationId === undefined ? undefined : { client, conversationId, onOpenSettings: () => void appIntents.openSettings("ai") }}
@@ -1174,7 +1186,7 @@ export function Conversation({
       />
 
       {appIntents.deletionQuestion !== undefined && (
-        <section className="cc-intent-notice cc-delete-question" data-owner="host" data-host-card="approval" data-decision="pending" aria-label={localeState.t("intents.deletionQuestion")} aria-busy={appIntents.answeringDeletion}>
+        <section className="cc-intent-notice cc-delete-question" data-over-dialogs data-owner="host" data-host-card="approval" data-decision="pending" aria-label={localeState.t("intents.deletionQuestion")} aria-busy={appIntents.answeringDeletion}>
           <strong>{localeState.t("intents.deletionQuestion")}</strong>
           <p>{appIntents.deletionQuestion.readBack}</p>
           <button type="button" disabled={appIntents.answeringDeletion} onClick={() => appIntents.answerDeletion(false)}>
