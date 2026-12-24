@@ -60,6 +60,41 @@ export function whenReady(root, start) {
 }
 
 /**
+ * Drawing replaces the controls, and a control replaced between a press and its release gets no click. A field is
+ * committed as the pointer goes down somewhere else, so what that commit changes is drawn once the press is over.
+ *
+ * `now` draws at once; `afterPress` draws at once too, unless a pointer is held down.
+ */
+export function pressAwareDrawing(draw) {
+  let pressed = false;
+  let owed = false;
+  const now = () => {
+    owed = false;
+    draw();
+  };
+  const released = () => {
+    pressed = false;
+    // The click follows the release at once, so a timer runs after the control has had it.
+    setTimeout(() => {
+      if (owed && !pressed) now();
+    }, 0);
+  };
+  window.addEventListener("pointerdown", () => {
+    pressed = true;
+  }, true);
+  window.addEventListener("pointerup", released, true);
+  window.addEventListener("pointercancel", released, true);
+  window.addEventListener("blur", released);
+  return {
+    now,
+    afterPress: () => {
+      if (pressed) owed = true;
+      else now();
+    },
+  };
+}
+
+/**
  * Draw again without losing the keyboard: the control that had focus is found again by its own data attribute and gets
  * focus back.
  */

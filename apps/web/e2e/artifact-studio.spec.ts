@@ -211,6 +211,53 @@ test("slides: Clark writes a deck, the person edits it with the keyboard, presen
   await shoot(page, "slides-library");
 });
 
+test("slides: a button pressed straight after typing in a field gets that one press", async ({ page }) => {
+  await install("com.clarkcant.reference.studio");
+  await open(page);
+  await say(page, "soạn slide mẫu");
+  await openLive(page);
+  const deck = frameOf(page);
+  await expect(deck.locator("[data-slide]")).toHaveCount(3, { timeout: 30_000 });
+
+  // The field is saved as the pointer goes down on the button, which must still be there when it comes up.
+  await deck.locator("[data-field='title']").fill("Mở đầu mới");
+  await deck.locator("[data-add-slide]").click();
+  await expect(deck.locator("[data-slide]")).toHaveCount(4);
+  await expect(deck.getByRole("button", { name: "Trang 1: Mở đầu mới" })).toBeVisible();
+
+  await deck.locator("[data-field='body']").fill("Một dòng vừa gõ");
+  await deck.locator("[data-deck-present]").click();
+  await expect(deck.locator("[data-present-count]")).toHaveText("2 / 4");
+  await expect(deck.getByRole("dialog").getByRole("img")).toHaveAttribute("aria-label", /Một dòng vừa gõ/u);
+  await deck.locator("[data-present-exit]").click();
+
+  // A copy is made of the slide as it reads now, not as it was drawn before the typing.
+  await deck.locator("[data-field='title']").fill("Bản gốc để nhân đôi");
+  await deck.locator("[data-duplicate]").click();
+  await expect(deck.getByRole("button", { name: /: Bản gốc để nhân đôi$/u })).toHaveCount(2);
+});
+
+test("a design canvas: what was typed in a field is kept by the next press, on a button or on the canvas", async ({ page }) => {
+  await install("com.clarkcant.reference.studio");
+  await open(page);
+  await say(page, "vẽ canvas mẫu");
+  await openLive(page);
+  const canvas = frameOf(page);
+  await expect(canvas.locator("[data-frame]")).toHaveCount(3, { timeout: 30_000 });
+
+  await canvas.getByRole("button", { name: /^Khung Chọn giọng, 390 nhân 844/u }).first().click();
+  await canvas.locator("[data-field='name']").fill("Khung vừa đặt tên");
+  await canvas.locator("[data-canvas-present]").click();
+  await expect(canvas.locator("[data-present-count]")).toHaveText("2 / 3");
+  await canvas.locator("[data-present-exit]").click();
+  await expect(canvas.getByRole("button", { name: /^Khung Khung vừa đặt tên,/u })).toBeVisible();
+
+  // Pressing on the canvas itself keeps what was typed too.
+  await canvas.locator("[data-field='name']").fill("Tên gõ rồi bấm lên canvas");
+  await canvas.getByRole("button", { name: "Chữ: Chọn giọng nói" }).first().click();
+  await expect(canvas.getByRole("button", { name: /^Khung Tên gõ rồi bấm lên canvas,/u })).toBeVisible();
+});
+
 /** A composed surface with a chart over figures the person stated: what Clark makes when asked for a dashboard. */
 const SALES = {
   title: "Doanh thu quý 4",

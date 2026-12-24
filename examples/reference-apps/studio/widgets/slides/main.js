@@ -6,7 +6,7 @@
  */
 
 import { createDocumentStore, exportFile, fileName } from "../shared/store.js";
-import { button, element, keepingFocus, whenReady } from "../shared/ui.js";
+import { button, element, keepingFocus, pressAwareDrawing, whenReady } from "../shared/ui.js";
 import { canvasBytes, slideCanvas } from "./paint.js";
 import { pdfOfJpegs } from "./pdf.js";
 import {
@@ -79,13 +79,13 @@ whenReady(root, (api) => {
     if (changed === undefined || readOnly()) return false;
     deck = changed.deck;
     index = changed.at;
-    render();
+    drawing.afterPress();
     const written = await store.commit(changed.deck, by);
     if (!written.ok) {
       deck = store.document() ?? deck;
       say(written.elsewhere ? "conflict" : "refused", written.elsewhere ? t().changedElsewhere : written.tooLarge ? t().tooLarge : t().refused(written.reason));
     } else if (by === "you") say("saved", t().saved);
-    render();
+    drawing.afterPress();
     return written.ok;
   }
 
@@ -134,12 +134,13 @@ whenReady(root, (api) => {
     meta.textContent = t().meta(deck.slides.length, store.version());
     const slide = deck.slides[index];
     const none = readOnly() || slide === undefined || exporting;
+    const png = () => canvasBytes(slideCanvas(deck.slides[index], deck.theme, index + 1), "image/png");
     actions.replaceChildren(
       button(t().undo, () => void travel("undo"), { "data-deck-undo": true, disabled: readOnly() || !store.canUndo() }),
       button(t().redo, () => void travel("redo"), { "data-deck-redo": true, disabled: readOnly() || !store.canRedo() }),
       button(t().present, startPresenting, { "data-deck-present": true, disabled: slide === undefined }),
       button(t().exportPdf, () => void exportPdf(), { "data-deck-export-pdf": true, disabled: none }),
-      button(t().exportPng, () => void exportAs("png", "image/png", () => canvasBytes(slideCanvas(slide, deck.theme, index + 1), "image/png")), { "data-deck-export-png": true, disabled: none }),
+      button(t().exportPng, () => void exportAs("png", "image/png", png), { "data-deck-export-png": true, disabled: none }),
       button(t().exportMd, () => void exportAs("md", "text/markdown", () => new window.TextEncoder().encode(deckMarkdown(deck))), { "data-deck-export-md": true, disabled: none }),
     );
   }
@@ -205,7 +206,7 @@ whenReady(root, (api) => {
         { class: "row" },
         button(t().up, () => void keep(moveSlide(deck, index, -1)), { "data-move-up": true, disabled: readOnly() || index === 0 }),
         button(t().down, () => void keep(moveSlide(deck, index, 1)), { "data-move-down": true, disabled: readOnly() || index === deck.slides.length - 1 }),
-        button(t().duplicate, () => void add(slide), { "data-duplicate": true, disabled: readOnly() }),
+        button(t().duplicate, () => void add(deck.slides[index]), { "data-duplicate": true, disabled: readOnly() }),
         button(t().remove, () => void keep(removeSlide(deck, index)), { class: "danger", "data-remove": true, disabled: readOnly() }),
       ),
     );
@@ -275,7 +276,7 @@ whenReady(root, (api) => {
     api.semantic.publish(next.summary, next.selectedIds, next.values);
   }
 
-  function render() {
+  const drawing = pressAwareDrawing(() => {
     index = Math.max(0, Math.min(index, deck.slides.length - 1));
     keepingFocus(root, () => {
       renderHeader();
@@ -285,7 +286,8 @@ whenReady(root, (api) => {
       renderPresent();
     });
     announce();
-  }
+  });
+  const render = drawing.now;
 
   /* ------------------------------------------------------------ what Clark asks */
 

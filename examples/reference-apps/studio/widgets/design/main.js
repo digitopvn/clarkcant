@@ -7,7 +7,7 @@
  */
 
 import { createDocumentStore, exportFile, fileName } from "../shared/store.js";
-import { button, element, keepingFocus, whenReady } from "../shared/ui.js";
+import { button, element, keepingFocus, pressAwareDrawing, whenReady } from "../shared/ui.js";
 import {
   PALETTE,
   addComment,
@@ -120,13 +120,13 @@ whenReady(root, (api) => {
     if (changed === undefined || readOnly()) return false;
     // Drawn at once, so the next gesture works on what the person sees; a refused write draws the saved one again.
     doc = changed.doc;
-    render();
+    drawing.afterPress();
     const written = await store.commit(changed.doc, by);
     if (!written.ok) {
       doc = store.document() ?? doc;
       say(written.elsewhere ? "conflict" : "refused", written.elsewhere ? t().changedElsewhere : written.tooLarge ? t().tooLarge : t().refused(written.reason));
     } else if (by === "you") say("saved", t().saved);
-    render();
+    drawing.afterPress();
     return written.ok;
   }
 
@@ -170,7 +170,11 @@ whenReady(root, (api) => {
         render();
       }, { "data-canvas-comments": true, "aria-pressed": String(panel === "comments") }),
       button(t().present, () => startPresenting(frame), { "data-canvas-present": true, disabled: frame === undefined }),
-      button(t().exportFrame, () => void exportPng([frame], `${title()} - ${frame.name}`), { "data-canvas-export-frame": true, disabled: readOnly() || frame === undefined }),
+      button(t().exportFrame, () => {
+        // As the frame is when pressed, which may be newer than when this button was drawn.
+        const current = findItem(doc, frame.id)?.frame ?? frame;
+        void exportPng([current], `${title()} - ${current.name}`);
+      }, { "data-canvas-export-frame": true, disabled: readOnly() || frame === undefined }),
       button(t().exportPage, () => void exportPng(page().frames, `${title()} - ${page().name}`), { "data-canvas-export-page": true, disabled: readOnly() || frame === undefined }),
     );
   }
@@ -537,7 +541,7 @@ whenReady(root, (api) => {
     event.preventDefault();
   });
 
-  function render() {
+  const drawing = pressAwareDrawing(() => {
     if (!doc.pages.some((entry) => entry.id === pageId)) pageId = doc.pages[0].id;
     if (selection !== undefined && findItem(doc, selection) === undefined) selection = undefined;
     keepingFocus(root, () => {
@@ -549,7 +553,8 @@ whenReady(root, (api) => {
       renderPresent();
     });
     announce();
-  }
+  });
+  const render = drawing.now;
 
   /* ------------------------------------------------------------ pointer and keys */
 
