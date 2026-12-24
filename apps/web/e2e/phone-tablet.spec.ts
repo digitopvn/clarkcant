@@ -299,6 +299,32 @@ test("a question the phone does not have in full cannot be approved there, says 
   await expect(desktop.page.locator(".cc-scroll")).toContainText("fixture ran", { timeout: 20_000 });
 });
 
+test("a command to approve is there to its end, and the header within reach, on the narrowest phone and beside a tablet's canvas", async ({ browser }) => {
+  const home = await ownNode("narrow");
+  await putNotes(api, ["sitem_plan", "Kế hoạch", 0]);
+  const sizes = [["phone", { width: 360, height: 640 }], ["tablet", { width: 1024, height: 768 }]] as const;
+  for (const [kind, viewport] of sizes) {
+    // English says that something waits in the most letters.
+    const { page, context } = await open(browser, home, kind, { viewport, screen: viewport, locale: "en-US" });
+    await page.evaluate(() => localStorage.setItem("cc.locale", "en"));
+    await page.reload();
+    await send(page, "chạy lệnh thử");
+    const card = page.locator("[data-host-card='approval']").last();
+    await expect(card.locator("[data-approve]")).toBeVisible();
+    await expect(page.locator("[data-inbox-mark='waiting']")).toContainText("waiting", { timeout: 30_000 });
+    if (kind === "tablet") {
+      await canvasMark(page).tap();
+      await expect(page.locator("[data-canvas-open='beside']")).toBeVisible();
+    }
+    const off = await page.locator(".cc-header button").evaluateAll((all) => all.filter((one) => one.getBoundingClientRect().right > innerWidth).map((one) => one.getAttribute("aria-label")));
+    expect(off, `${kind}: every button of the header is on the screen`).toEqual([]);
+    const cut = await card.locator("pre").evaluateAll((all) => all.filter((one) => one.scrollWidth > one.clientWidth).length);
+    expect(cut, `${kind}: nothing of the command is off to the side of its answer`).toBe(0);
+    await shoot(page, `narrow-${kind}`);
+    await context.close();
+  }
+});
+
 test("with the node away the phone shows what it last saw and how old it is, and checks words written there before it sends them", async ({ browser }) => {
   const home = await ownNode("away");
   await putNotes(api, ["sitem_plan", "Kế hoạch mở quán", 0], ["sitem_menu", "Thực đơn", 360]);

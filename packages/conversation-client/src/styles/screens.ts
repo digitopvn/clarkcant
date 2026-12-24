@@ -59,8 +59,8 @@ export const SCREENS_CSS = `
   .cc-phone .cc-canvas-foot { grid-area: foot; }
 }
 
-/* A change is read from its first line to its last, so on a phone nothing of it is off to the side or in a box of its own. */
-.cc-shell[data-screen-shape="phone"] :is([data-host-card="approval"] :is(.cc-code-body, .cc-code-body code), .cc-inbox-command, .cc-inbox-command code) {
+/* A change is read from its first line to its last, so in a narrow column nothing of it is off to the side or in a box of its own. */
+.cc-shell:is([data-screen-shape="phone"], [data-canvas-open="beside"]) :is([data-host-card="approval"] :is(.cc-code-body, .cc-code-body code), .cc-inbox-command, .cc-inbox-command code) {
   white-space: pre-wrap; overflow-wrap: anywhere; max-height: none;
 }
 /* The id of a task in a sentence is one long word, and a narrow column has no edge to scroll to. */
