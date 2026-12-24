@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { type Browser, type BrowserContext, type Page, expect, test } from "@playwright/test";
 
+import { readHomeAddress } from "../../desktop/src/other-homes.mjs";
 import { gateVoice, openOrb, rows, said } from "./orb-harness.ts";
 import { type OwnNode, startOwnNode } from "./own-node.ts";
 
@@ -82,13 +83,13 @@ async function signIn(browser: Browser, label: string): Promise<Client & { code:
 }
 
 /** The same page as a person sees it on a desk and on a phone, in both themes. Kept for looking at, not compared. */
-async function photograph(page: Page, name: string): Promise<void> {
+async function photograph(page: Page, name: string, what: string): Promise<void> {
   const before = page.viewportSize() ?? { width: 1280, height: 800 };
   for (const [size, viewport] of [["desktop", { width: 1280, height: 800 }], ["phone", { width: 390, height: 844 }]] as const) {
     await page.setViewportSize(viewport);
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme });
-      await page.locator("[data-phone='showing']").scrollIntoViewIfNeeded();
+      await page.locator(what).evaluate((element) => element.scrollIntoView({ block: "start" }));
       await page.screenshot({ path: join(EVIDENCE, `${name}-${size}-${colorScheme}.png`) });
     }
   }
@@ -458,8 +459,8 @@ test("settings say what is on which computer, and sign other browsers out", asyn
 });
 
 /** The page of the person whose computer it is, opened with the node's own token as the desktop app's window is. */
-async function openOwnersDevices(browser: Browser, at: OwnNode): Promise<Page> {
-  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+async function openOwnersDevices(browser: Browser | BrowserContext, at: OwnNode): Promise<Page> {
+  const context = "newContext" in browser ? await browser.newContext({ storageState: { cookies: [], origins: [] } }) : browser;
   contexts.push(context);
   const page = await context.newPage();
   await page.goto(`${at.origin}/?token=${at.localToken}&gateway=${encodeURIComponent(at.origin)}`);
@@ -482,8 +483,7 @@ test("a phone comes in with the link the owner's Settings show it, and the link 
     await expect(owner.locator(".cc-phone-code")).toBeVisible();
     await expect(owner.locator("[data-phone-left]")).toHaveAttribute("data-phone-left", /^(9|10)$/u);
     await expect(owner.locator("[data-phone-network]")).toBeVisible();
-    await owner.locator("[data-phone='showing']").scrollIntoViewIfNeeded();
-    await photograph(owner, "add-a-phone");
+    await photograph(owner, "add-a-phone", "[data-phone='showing']");
     const secret = (await link.textContent()) ?? "";
 
     const phone = await browser.newContext({ storageState: { cookies: [], origins: [] }, viewport: { width: 390, height: 844 }, hasTouch: true });
@@ -530,6 +530,44 @@ test("a computer nothing else can open says what a phone would need, and offers 
   const owner = await openOwnersDevices(browser, node);
   await expect(owner.locator("[data-phone='nowhere']")).toBeVisible();
   await expect(owner.locator("[data-phone-add]")).toHaveCount(0);
+});
+
+test("the desktop app opens Clark on another computer by its address, and forgets it when told to", async ({ browser }) => {
+  // The app's side is played with the module's own reading of addresses; the window it opens is the desktop smoke's to prove.
+  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  let homes: { origin: string; open: boolean }[] = [];
+  const list = (): object => ({ ok: true, homes });
+  await context.exposeFunction("playOtherHomes", (name: string, input: unknown): object => {
+    if (name === "forget") homes = homes.filter(({ origin }) => origin !== input);
+    if (name !== "open") return list();
+    const read = readHomeAddress((input as { address: string }).address);
+    if (!read.ok) return read;
+    homes = [{ origin: read.origin, open: true }, ...homes.filter(({ origin }) => origin !== read.origin)];
+    return list();
+  });
+  await context.addInitScript(() => {
+    const play = (name: string) => (input?: unknown): unknown => (window as unknown as { playOtherHomes: (name: string, input: unknown) => unknown }).playOtherHomes(name, input);
+    Object.assign(window, { clarkcant: { otherHomes: { list: play("list"), open: play("open"), forget: play("forget") } } });
+  });
+  const page = await openOwnersDevices(context, node);
+  const section = page.locator("[data-other-homes]");
+  const field = section.locator("[data-other-home-address]");
+  await field.fill("http://clark.example.com");
+  await field.press("Enter");
+  await expect(section.locator("[data-other-homes-said='failed']")).toContainText("https://");
+  await expect(field, "what was typed is kept to be put right").toHaveValue("http://clark.example.com");
+  await field.fill("https://clark.example.com/#signin=0000-0000-0000-0000");
+  await section.locator("[data-other-home-submit]").click();
+  await expect(section.locator("[data-other-homes-said='done']")).toContainText("clark.example.com");
+  await expect(field, "a link that was used is not left on the screen").toHaveValue("");
+  await field.fill("100.64.0.9:8765");
+  await field.press("Enter");
+  await expect(section.locator("[data-other-home]")).toHaveCount(2);
+  await photograph(page, "other-homes", "[data-other-homes]");
+  const row = section.locator("[data-other-home='https://clark.example.com']");
+  await row.locator("[data-other-home-forget]").click();
+  await expect(row).toHaveCount(0);
+  await expect(section.locator("[data-other-home]")).toHaveCount(1);
 });
 
 test("a page and a node that do not speak the same version say which one to bring up to date", async ({ browser }) => {

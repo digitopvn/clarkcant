@@ -20,7 +20,7 @@
  * shape and its refusals from inside the renderer.
  */
 
-import { app, BrowserWindow, dialog, ipcMain, Notification, powerMonitor, screen, shell, session } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Notification, powerMonitor, screen, shell, session, systemPreferences, WebContentsView } from "electron";
 import { randomUUID } from "node:crypto";
 
 import { SMOKE_FRAME_PATH, startSmokeNode } from "./smoke-node.mjs";
@@ -93,6 +93,7 @@ import { placementToRemember, restoredPlacement } from "./window-placement.mjs";
 import { applyChromiumSwitches } from "./chromium-switches.mjs";
 import { watchAway } from "./desktop-away.mjs";
 import { settingsFile, startDesktopContext } from "./desktop-context-host.mjs";
+import { createOtherHomes } from "./other-homes.mjs";
 
 // Before anything else and before the app is ready: Electron reads the feature list once the main script has run.
 applyChromiumSwitches(app.commandLine, process.platform);
@@ -216,6 +217,7 @@ const EXPECTED_BRIDGE_METHODS = Object.freeze([
   "onNotificationClicked",
   "onWidgetReattached",
   "openExternal",
+  "otherHomes",
   "pickDirectory",
   "pickFile",
   "requestCredential",
@@ -1658,6 +1660,9 @@ async function runSmokeTest(desktopContext) {
     ["a full-screen request that is not a boolean is refused", observed.refusedNonBooleanFullScreen?.ok === false],
   ];
 
+  const { runOtherHomesSmoke } = await import("./other-homes-smoke.mjs");
+  checks.push(...(await runOtherHomesSmoke()));
+
   // Pictures and selections need another app to look at, which the check brings along on X11 and nowhere else.
   if (windowSession.kind === "x11") {
     const contextWindow = await createShellWindow({ show: false });
@@ -2436,6 +2441,15 @@ app.whenReady().then(async () => {
     settings: smokeTest ? { load: () => undefined, save: () => undefined } : settingsFile(join(app.getPath("userData"), "desktop-context.json")),
     ...(contextSmoke === undefined ? {} : { overrides: contextSmoke.overrides }),
   });
+  const otherHomes = createOtherHomes({
+    electron: { BrowserWindow, WebContentsView, session, dialog, systemPreferences },
+    openExternal: (url) => shell.openExternal(url),
+    settings: smokeTest ? { load: () => undefined, save: () => undefined } : settingsFile(join(app.getPath("userData"), "other-homes.json")),
+    icon: appIcon,
+  });
+  handle("desktop:otherHomes", async () => otherHomes.list());
+  handle("desktop:openOtherHome", (input) => otherHomes.open(input));
+  handle("desktop:forgetOtherHome", (origin) => otherHomes.forget(origin));
   // Only the conversation's page has a microphone and a voice.
   const stopWatchingAway = watchAway(powerMonitor, (message) => {
     const window = liveShellWindow();
@@ -2463,7 +2477,8 @@ app.whenReady().then(async () => {
   await createShellWindow();
 
   app.on("activate", async () => {
-    if (BrowserWindow.getAllWindows().length === 0) await createShellWindow();
+    // Clark on another computer may have a window open while this computer's own has none.
+    if (liveShellWindow() === undefined) await createShellWindow();
   });
 });
 
