@@ -141,6 +141,8 @@ describe("one account of the screen for speech and typing", () => {
     expect(page.forMessage("open the one before")).toBeDefined();
     expect(page.forMessage("so sánh hai ảnh vừa chụp")).toMatchObject({ captures: 2 });
     expect(page.forMessage("so sánh hai ảnh trang giá vừa chụp")).toMatchObject({ captures: 2, about: "trang giá" });
+    // Taking something back is about what was done on this screen, so the node has to know which screen it is.
+    expect(page.forMessage("à nhầm")).toEqual({ snapshot: shown, captures: undefined });
     expect(page.forMessage("hôm nay thời tiết thế nào?")).toBeUndefined();
   });
 
