@@ -344,6 +344,27 @@ cần khởi động bản cũ. Nếu nó thay đổi nhiều hơn, bản cũ n�
 khôi phục bản sao lưu đã tạo trước khi cập nhật. Điều này đúng từ database phiên bản 57, phiên bản đầu tiên có ghi điều
 đó: bản Clark từ trước đó không biết đến phần ghi này, nên chỉ quay lại một bản như vậy bằng bản sao lưu.
 
+Clark tự tạo bản sao lưu đó. Lần khởi động đầu tiên của một bản cập nhật khiến bản cũ không mở được dữ liệu nữa sẽ chép
+thư mục dữ liệu vào `backups/before-update-<thời điểm>` trước khi thay đổi bất cứ thứ gì, nên nếu có nhiều dữ liệu thì mất
+vài phút. Log và một tin trong hộp thư cho bạn lệnh khôi phục: hãy chạy lệnh đó trước khi checkout bản cũ, vì bản cũ có
+thể chưa có lệnh này. Clark chỉ giữ bản mới nhất trong số các bản sao này. Các bản bạn tự tạo thì vẫn còn, và một bản bạn đã
+đổi tên cũng vậy. Bản cập nhật chỉ thêm thứ mới thì không tạo bản sao.
+
+Khi không tạo được bản sao, vì ổ đĩa quá đầy hoặc một Clark khác vẫn đang dùng dữ liệu, Clark dừng lại, không thay đổi gì và
+nói rõ lý do. Trong container, nơi Clark được khởi động lại ngay khi tắt, nếu sao lưu hỏng giữa chừng thì Clark đợi 15 phút
+rồi mới tắt, để không chép lại toàn bộ liên tục; sửa xong nguyên nhân thì khởi động lại. Nếu bạn muốn cập nhật mà không
+sao lưu, thêm `--update-without-backup` vào một lần khởi động:
+
+```sh
+node apps/runtime/src/main.ts --data-dir ./.data --update-without-backup
+
+# Với Docker: dừng container đang chạy, chạy một lần như dưới, khi nó báo đang nghe thì dừng bằng Ctrl+C,
+# rồi khởi động lại như thường
+docker compose stop clarkcant
+docker compose run --rm clarkcant --data-dir /data --update-without-backup
+docker compose up -d
+```
+
 Đây là cách cập nhật duy nhất hiện nay. Clark chưa có bộ tự cập nhật, chưa có ứng dụng đóng gói sẵn và chưa có bản
 stable. `dev` phát hành bản beta dưới dạng mã nguồn: checkout tag của bản đó để chạy, và checkout tag kế tiếp thay cho
 `git pull` để cập nhật ([bản beta từ mã nguồn](releases.vi.md#bản-beta-từ-mã-nguồn)). Cách đánh phiên bản, các kênh, và các bản phát hành có ký số đang được lên
@@ -429,6 +450,12 @@ không cần nữa. Để chuyển sang máy khác hoặc volume mới, đặt b
 kèm `--data-dir` là thư mục Clark dùng khi khởi động. Hãy chạy lệnh bằng chính tài khoản chạy Clark: chỉ tài khoản đó mở
 được những gì được khôi phục.
 
+Nếu việc khôi phục bị ngắt giữa lúc đang di chuyển tệp, do mất điện hay tiến trình bị tắt, lần khởi động kế tiếp của Clark
+sẽ làm nốt trước khi mở bất cứ thứ gì: toàn bộ bản sao đã được kiểm tra trước khi tệp đầu tiên được chuyển. Log và một tin
+trong hộp thư báo lại việc này, và dữ liệu có trước đó vẫn được giữ. Khi không làm nốt được, Clark không khởi động và nói rõ
+lý do, nên không bao giờ bắt đầu lại với dữ liệu trống; hãy sửa điều nó nêu rồi mở lại, hoặc khôi phục lại một bản sao
+lưu, lúc đó vẫn làm được. Trong suốt quá trình không có gì bị xoá.
+
 Thư mục dữ liệu bạn chép bằng công cụ khác lúc Clark đã dừng cũng dùng được: giải nén nó vào một thư mục trống.
 
 - **Những gì bạn đã gỡ sau lúc sao lưu sẽ có lại**, như máy đã bỏ ghép nối hoặc khoá đã xoá. Hãy gỡ lại lần nữa.
@@ -437,6 +464,19 @@ Thư mục dữ liệu bạn chép bằng công cụ khác lúc Clark đã dừn
   `clarkcant web revoke --all`.
 - **Đừng bao giờ chạy bản gốc và bản sao cùng lúc.** Với trình duyệt của bạn và với các máy đã ghép đôi, chúng là cùng một
   node.
+
+### Các tài khoản khác trên cùng máy
+
+Thư mục dữ liệu do Clark tạo chỉ tài khoản của bạn mở được. Thư mục có từ bản 0.3.0-beta.4 trở về trước, hoặc do bạn tự tạo,
+có thể mở được từ các tài khoản khác trên máy, cùng với những tệp bạn đã gửi Clark. Clark để nguyên như vậy, vì có thể bạn
+cố ý dùng chung, và báo cho bạn một lần trong hộp thư. Để đóng lại, kể cả khi Clark đang chạy:
+
+```sh
+pnpm clarkcant status --private --data-dir ./.data
+```
+
+Trên Windows, ai mở được một thư mục được đặt trong Properties của thư mục đó, thẻ Security. Ở đó lệnh này chỉ nói vậy và
+không thay đổi gì.
 
 ## Xử lý sự cố
 
