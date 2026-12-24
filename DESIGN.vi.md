@@ -47,7 +47,7 @@ Default UI chỉ hiển thị điều cần cho bước hiện tại. Chi tiết
 
 Không đưa node ID, digest, package generation, action binding, token budget hoặc provider internals lên main surface nếu user không cần chúng.
 
-Câu chữ cũng vậy. Những gì người dùng đọc hoặc nghe chỉ gọi tên Clark, máy của họ, cuộc trò chuyện và công việc, bằng tiếng Việt hoặc tiếng Anh thường ngày, không gọi tên các bộ phận bên dưới: không node, session, runtime, capability, lease hay id của công cụ. Từ kỹ thuật chỉ ở lại nơi người dùng là lập trình viên đang xem đúng thứ đó. Một unit test đọc cả hai tệp câu chữ để tìm các từ này, và mỗi ngoại lệ được phép đều ghi lý do ngay trong test.
+Câu chữ cũng vậy. Những gì người dùng đọc hoặc nghe chỉ gọi tên Clark, máy của họ, cuộc trò chuyện và công việc, bằng tiếng Việt hoặc tiếng Anh thường ngày, không gọi tên các bộ phận bên dưới: không node, session, runtime, capability, lease hay id của công cụ. Từ kỹ thuật chỉ ở lại nơi người dùng là lập trình viên đang xem đúng thứ đó. Một unit test đọc cả hai tệp câu chữ để tìm các từ này, và mỗi ngoại lệ được phép đều ghi lý do ngay trong test. Các mẫu có sẵn của Thư viện widget được viết một lần và ghép với câu chữ tiếng Anh, nên mẫu mới cần đủ cả hai.
 
 ### 1.3 User-owned autonomy
 

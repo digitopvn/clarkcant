@@ -47,7 +47,7 @@ The default UI only shows what's needed for the current step. Technical detail o
 
 Do not put node IDs, digests, package generations, action bindings, token budgets or provider internals on the main surface if the user doesn't need them.
 
-The same goes for words. What a person reads or hears names Clark, their computer, the conversation and the work, in everyday Vietnamese or English, never the parts underneath: not node, session, runtime, capability, lease or the id of a tool. A technical word stays only where the person is a developer looking at that very thing. A unit test reads both message files for such words, and each exception it allows is listed there with its reason.
+The same goes for words. What a person reads or hears names Clark, their computer, the conversation and the work, in everyday Vietnamese or English, never the parts underneath: not node, session, runtime, capability, lease or the id of a tool. A technical word stays only where the person is a developer looking at that very thing. A unit test reads both message files for such words, and each exception it allows is listed there with its reason. The Widget Library's own samples are written once and paired with English words, so a new sample needs both.
 
 ### 1.3 User-owned autonomy
 
