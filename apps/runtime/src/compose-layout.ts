@@ -59,6 +59,7 @@ import { givenIn } from "./given-values.ts";
 import { hostText } from "./host-text.ts";
 import { MAX_COMPOSED_PICTURES, publishMiniAppData } from "./mini-app-data.ts";
 import type { StatedDataset, StatedLayoutDataset } from "./stated-data.ts";
+import { unworkableControls } from "./unworkable-controls.ts";
 
 /**
  * Composing a surface from a layout tree a model proposed.
@@ -654,6 +655,7 @@ function graphOf(
       problems.push(`${section.sectionId} is a search box that writes no state; give it an "on" rule for "query.change"`);
     }
   }
+  if (problems.length === 0) problems.push(...unworkableControls(graph as CompositionGraph, sections, tables));
   return problems.length > 0 ? { ok: false, problems } : { ok: true, graph: graph as CompositionGraph };
 }
 
