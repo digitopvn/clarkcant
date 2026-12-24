@@ -176,12 +176,13 @@ test("in the chat, a table's rows come before the table, and what is inside a fr
   expect((await kinds()).at(-1), "the app itself has a number").toBe("widget");
 });
 
-test.describe("on a phone", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+// A phone lists the work instead of laying it out, so the smallest screen with a canvas under a finger is a tablet.
+test.describe("on a tablet held upright", () => {
+  test.use({ viewport: { width: 820, height: 1180 }, hasTouch: true });
 
   test("a finger chooses, takes back, goes on with what is chosen, or puts the numbers away", async ({ bench }) => {
     const { page } = bench;
-    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setViewportSize({ width: 820, height: 1180 });
     await openCanvas(bench, ...["Một", "Hai", "Ba"].map((title, at) => note(`t${String(at)}`, title, 0, at * 200 - 200)));
     await page.locator("[data-canvas-tool='number']").tap();
     await expect(numbers(page)).toHaveCount(3);
