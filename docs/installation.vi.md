@@ -335,7 +335,8 @@ docker compose start clarkcant
 
 Với Docker, hãy giữ thêm một bản của `.env`. Trên Windows, chạy lệnh `tar` mà không cần `umask`.
 
-Để khôi phục, giải nén vào một thư mục dữ liệu trống rồi khởi động đúng phiên bản Clark đó hoặc bản mới hơn:
+Để khôi phục, giải nén vào một thư mục dữ liệu trống rồi khởi động đúng phiên bản Clark đó hoặc bản mới hơn. Bản mới hơn
+sẽ nâng cấp bản sao ngay khi khởi động; bản cũ hơn không đọc được thì báo rõ, dừng lại và giữ nguyên bản sao:
 
 ```sh
 # Từ checkout

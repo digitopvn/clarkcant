@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -7,16 +7,17 @@ import { commandEnvelopeSchema, instantSchema, nodeIdSchema } from "@clarkcant/c
 import {
   acceptCommand,
   activeGrants,
+  allRows,
   assertMigrationListIsSane,
   appendMessage,
   latestMessagesContaining,
   messagePage,
   messagesSince,
-  checkRestoreCompatibility,
   claimConversationAuthority,
   closeDatabase,
   createBackup,
   currentSchemaVersion,
+  DatabaseIsNewerError,
   findProjectByPath,
   getProject,
   listProjects,
@@ -353,31 +354,33 @@ describe("consistent backup and restore (T69)", () => {
     expect(verification.problems.join(" ")).toMatch(/digest mismatch|integrity_check/);
   });
 
+  /** A backup of a database left at these steps, put back as the node's own. */
+  function restored(steps: readonly Migration[]): string {
+    const live = openDatabase({ path: join(dir, "live.sqlite") });
+    migrate(live, steps);
+    live.prepare("INSERT INTO conversations (conversation_id, home_node_id, created_at, updated_at) VALUES (?,?,?,?)").run("conv_1", "node_a", AT, AT);
+    createBackup({ db: live, destination: join(dir, "snapshot"), now: () => AT });
+    closeDatabase(live);
+    const path = join(dir, "restored.sqlite");
+    copyFileSync(join(dir, "snapshot", "backup.sqlite"), path);
+    return path;
+  }
+
   it("refuses to restore a backup taken by a newer schema", () => {
-    const manifest = {
-      createdAt: AT,
-      schemaVersion: 99,
-      digest: "sha256:aa",
-      bytes: 1,
-      tableCounts: {},
-      migrations: [],
-      vaultKeyBackedUpSeparately: true as const,
-    };
-    const result = checkRestoreCompatibility(manifest, 7);
-    expect(result.ok).toBe(false);
+    const version = MIGRATIONS.at(-1)!.version + 1;
+    const path = restored([...MIGRATIONS, { version, name: "later", reversible: false, up: (db) => db.exec("CREATE TABLE later (id TEXT)") }]);
+    const db = openDatabase({ path });
+    expect(() => migrate(db)).toThrow(DatabaseIsNewerError);
+    expect(currentSchemaVersion(db)).toBe(version);
+    expect(allRows(db, "SELECT conversation_id FROM conversations")).toEqual([{ conversation_id: "conv_1" }]);
+    closeDatabase(db);
   });
 
   it("migrates forward when the backup is older than the binary", () => {
-    const manifest = {
-      createdAt: AT,
-      schemaVersion: 3,
-      digest: "sha256:aa",
-      bytes: 1,
-      tableCounts: {},
-      migrations: [],
-      vaultKeyBackedUpSeparately: true as const,
-    };
-    expect(checkRestoreCompatibility(manifest, 7)).toEqual({ ok: true, action: "migrate-forward" });
+    const db = openDatabase({ path: restored(MIGRATIONS.slice(0, 5)) });
+    expect(migrate(db)).toMatchObject({ from: 5, to: MIGRATIONS.at(-1)!.version });
+    expect(allRows(db, "SELECT conversation_id FROM conversations")).toEqual([{ conversation_id: "conv_1" }]);
+    closeDatabase(db);
   });
 });
 

@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:f
 import { join } from "node:path";
 
 import { type Database, openDatabase, oneRow, allRows } from "./db.ts";
-import { MIGRATIONS, currentSchemaVersion, recordedOldestBuild } from "./migrate.ts";
+import { MIGRATIONS, currentSchemaVersion } from "./migrate.ts";
 
 /**
  * Consistent backup and restore.
@@ -15,13 +15,14 @@ import { MIGRATIONS, currentSchemaVersion, recordedOldestBuild } from "./migrate
  *
  * The correct primitive is SQLite's own `VACUUM INTO`, which takes a read
  * transaction and writes a complete, consistent database file.
+ *
+ * Whether this build may open a copy is not asked here. The copy says so itself, wherever it came from, and `migrate`
+ * reads that when the node opens its data: it brings an older one forward and refuses one a newer build changed.
  */
 
 export interface BackupManifest {
   createdAt: string;
   schemaVersion: number;
-  /** The oldest build that may open it, by the last schema version that build knows. Absent in an older manifest. */
-  oldestBuild?: number;
   /** Digest of the backup file, so a restore can be verified before it is used. */
   digest: string;
   bytes: number;
@@ -75,12 +76,10 @@ export function createBackup(options: CreateBackupOptions): BackupManifest {
   const bytes = statSync(databasePath).size;
   const digest = `sha256:${createHash("sha256").update(readFileSync(databasePath)).digest("hex")}`;
   const schemaVersion = currentSchemaVersion(db);
-  const oldestBuild = recordedOldestBuild(db);
 
   const manifest: BackupManifest = {
     createdAt: options.now(),
     schemaVersion,
-    ...(oldestBuild === undefined ? {} : { oldestBuild }),
     digest,
     bytes,
     tableCounts: tableCounts(db),
@@ -196,25 +195,4 @@ export function verifyBackup(destination: string): BackupVerification {
   } finally {
     db.close();
   }
-}
-
-/**
- * Version drift between a backup and the binary restoring it.
- *
- * A restore must either migrate forward or be refused. Silently opening an older
- * schema leaves queries failing at random later, which is exactly the "silent
- * corruption" the acceptance test T69 rules out.
- */
-export function checkRestoreCompatibility(
-  manifest: BackupManifest,
-  binarySchemaVersion: number,
-): { ok: true; action: "none" | "migrate-forward" } | { ok: false; reason: string } {
-  if (manifest.schemaVersion === binarySchemaVersion) return { ok: true, action: "none" };
-  if (manifest.schemaVersion < binarySchemaVersion) return { ok: true, action: "migrate-forward" };
-  // Newer, but every step since the binary's own only added what it never reads.
-  if (manifest.oldestBuild !== undefined && manifest.oldestBuild <= binarySchemaVersion) return { ok: true, action: "none" };
-  return {
-    ok: false,
-    reason: `backup was taken at schema version ${manifest.schemaVersion}, which is newer than this binary supports (${binarySchemaVersion}). Restoring would require a downgrade path that does not exist; upgrade the binary instead.`,
-  };
 }

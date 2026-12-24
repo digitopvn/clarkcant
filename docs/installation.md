@@ -343,7 +343,8 @@ docker compose start clarkcant
 
 With Docker, keep a copy of `.env` as well. On Windows, run the `tar` command without `umask`.
 
-To restore, unpack into an empty data directory and start the same version of Clark or a newer one:
+To restore, unpack into an empty data directory and start the same version of Clark or a newer one. A newer one brings
+the copy up to date as it starts; an older one that cannot read it says so, stops, and leaves the copy as it is:
 
 ```sh
 # From the checkout

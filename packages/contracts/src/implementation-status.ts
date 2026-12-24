@@ -398,7 +398,7 @@ export const IMPLEMENTATION_STATUS: readonly ImplementationStatusEntry[] = [
   },
   {
     capabilityId: "V18",
-    summary: "Operations/security: forward-only migrations, verifiable backup, restore compatibility, redaction, durable dedup.",
+    summary: "Operations/security: forward-only migrations, verifiable backup, refusal of a restored copy this build cannot read, redaction, durable dedup.",
     status: "implemented",
     owningPackage: "@clarkcant/storage",
     phase: "P1",
