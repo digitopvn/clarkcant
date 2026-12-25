@@ -165,7 +165,7 @@ ${CLOSED} .cc-assistant-body > .cc-text[data-stage-lines], ${CLOSED} .cc-assista
 }
 
 /* The command bar: the microphone, what is typed, and Stop as a control of its own. */
-${CLOSED} .cc-composer-wrap { margin-top: auto; padding-bottom: 24px; }
+${CLOSED} .cc-composer-wrap { margin-top: auto; padding-bottom: 8px; }
 ${CLOSED} .cc-composer-shell {
   display: flex; align-items: center; gap: 10px; max-width: 700px; min-height: 68px; padding: 6px 10px;
   border-radius: 999px; background: var(--cc-card); border: 1px solid var(--cc-stage-line-strong); box-shadow: var(--cc-stage-shadow);
@@ -190,7 +190,15 @@ ${S} .cc-onstage-stop {
 }
 ${S} .cc-onstage-stop:disabled { opacity: 0.45; cursor: default; }
 ${S} .cc-model-switch:not(:has([data-model-note="true"])) { display: none; }
-${S} .cc-hint[data-statusline="true"] { display: none; }
+${CLOSED}:not([data-stage-status="open"]) .cc-hint[data-statusline="true"] { display: none; }
+${S} .cc-onstage-details {
+  display: flex; align-items: center; gap: 4px; margin: 4px auto 0; min-height: 24px; padding: 0 10px; border: 0; border-radius: 999px;
+  background: transparent; color: var(--cc-text-tertiary); font: inherit; font-size: var(--cc-text-label); cursor: pointer;
+}
+${S} .cc-onstage-details:hover, ${S} .cc-onstage-details:focus-visible { color: var(--cc-text); background: var(--cc-stage-chip); }
+${S} .cc-onstage-details[aria-expanded="true"] svg { transform: rotate(180deg); }
+/* Nothing to unfold until the node has said something about the model. */
+${S} .cc-composer-wrap:not(:has(.cc-statusline-part)) .cc-onstage-details { display: none; }
 
 /* Talking: the open session is the command bar, with the microphone that is on where the microphone was. */
 ${VOICE_BAR} {
@@ -334,6 +342,7 @@ ${S} .cc-onstage-ref-mark {
   ${VOICE_BAR} .cc-onstage-stop { width: 40px; padding: 0; gap: 0; font-size: 0; }
 }
 @media (pointer: coarse) {
+  ${S} .cc-onstage-details { min-height: 44px; }
   ${S} .cc-onstage-chat, ${S} .cc-onstage-model, ${S} .cc-onstage-step, ${S} .cc-onstage-project-pill, ${S} .cc-onstage-popover li button { min-height: 44px; }
   ${S} .cc-header-end .cc-icon-btn { width: 44px; height: 44px; }
   ${VOICE_BAR} .cc-voice-action-icon { width: 44px; height: 44px; }

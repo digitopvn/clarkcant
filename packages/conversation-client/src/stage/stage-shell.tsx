@@ -142,6 +142,7 @@ function useRunningWork(client: GatewayClient, refreshKey: number): readonly Orb
 
 /** Parts of the page the conversation draws, which the stage adds to or lays out around. */
 interface Targets {
+  status: Element | null;
   context: Element | null;
   model: Element | null;
   theme: Element | null;
@@ -153,7 +154,7 @@ interface Targets {
   pinned: boolean;
 }
 
-const NO_TARGETS: Targets = { context: null, model: null, theme: null, chat: null, composer: null, voiceBar: null, canvasOpen: false, pinned: false };
+const NO_TARGETS: Targets = { status: null, context: null, model: null, theme: null, chat: null, composer: null, voiceBar: null, canvasOpen: false, pinned: false };
 
 function applePlatform(): boolean {
   return typeof navigator !== "undefined" && /mac|iphone|ipad|ipod/i.test(navigator.platform);
@@ -163,6 +164,8 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
   const { client, connection, listening, working, composerInput } = props;
   const t = useT();
   const [chatOpen, setChatOpen] = useState(false);
+  // The statusline is folded away on the stage until it is asked for; the drawer, being the chat, always shows it.
+  const [statusOpen, setStatusOpen] = useState(false);
   const [targets, setTargets] = useState<Targets>(NO_TARGETS);
   const satellites = useRunningWork(client, props.workKey);
   const voice = useStageVoice();
@@ -210,8 +213,13 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
     shell.dataset.stageChat = chatOpen ? "open" : "closed";
     showStageView({ active: true, chatOpen, lift });
   }, [chatOpen, lift, shell]);
+  useLayoutEffect(() => {
+    if (statusOpen) shell.dataset.stageStatus = "open";
+    else delete shell.dataset.stageStatus;
+  }, [shell, statusOpen]);
   useLayoutEffect(
     () => () => {
+      delete shell.dataset.stageStatus;
       delete shell.dataset.stageChat;
       showStageView({ active: false, chatOpen: false, lift: false });
     },
@@ -225,6 +233,7 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
   // The header's slots, the composer and the voice bar are drawn by the conversation; they are looked for after every render.
   useLayoutEffect(() => {
     const next: Targets = {
+      status: shell.querySelector('[data-stage-slot="status"]'),
       context: shell.querySelector('[data-stage-slot="context"]'),
       model: shell.querySelector('[data-stage-slot="start"]'),
       theme: shell.querySelector('[data-stage-slot="theme"]'),
@@ -370,6 +379,16 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
         </div>
       )}
 
+      {!chatOpen && targets.status !== null &&
+        createPortal(
+          <button type="button" className="cc-onstage-details" data-stage-details="true" aria-expanded={statusOpen} onClick={() => setStatusOpen((shown) => !shown)}>
+            {t("stage.details")}
+            <svg className="cc-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M7 10l5 5 5-5" />
+            </svg>
+          </button>,
+          targets.status,
+        )}
       {targets.context !== null &&
         createPortal(
           <ProjectPill client={client} references={props.references} messages={props.messages} onChosen={() => composerInput.current?.focus()} />,
