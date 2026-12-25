@@ -399,3 +399,17 @@ describe("the look a theme's identity reaches", () => {
     expect(APP_CSS).toMatch(/\.cc-card\[data-owner="host"\]\s*\{\s*border-color:\s*var\(--cc-border\);/);
   });
 });
+
+describe("what the host draws over the page", () => {
+  /** The layer of the first rule for this selector that names one. */
+  const layer = (selector: string): number => {
+    const rule = new RegExp(`\\n\\${selector} \\{[^}]*?z-index: (\\d+)`, "u").exec(APP_CSS);
+    expect(rule, selector).not.toBeNull();
+    return Number(rule?.[1]);
+  };
+
+  it("keeps the question about a deletion and the screens notice above the view of an agent's run", () => {
+    expect(layer(".cc-intent-notice")).toBeGreaterThan(layer(".cc-agent-view"));
+    expect(layer(".cc-screens-notice")).toBeGreaterThan(layer(".cc-agent-view"));
+  });
+});

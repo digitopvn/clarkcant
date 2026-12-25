@@ -39,7 +39,7 @@ ${(["claude", "codex", "agy", "other"] as const).map((kind) => `[data-agent-kind
 .cc-agent-found-name { font-weight: 700; }
 .cc-agent-found-state { margin-inline-start: auto; text-align: end; color: var(--cc-text-tertiary); font-size: var(--cc-text-label); }
 
-.cc-agent-view { position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column; gap: var(--cc-space-md); box-sizing: border-box; padding: var(--cc-space-md) var(--cc-space-lg) var(--cc-space-lg); overflow: auto; background: var(--cc-canvas); color: var(--cc-text); text-align: start; }
+.cc-agent-view { position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column; gap: var(--cc-space-md); box-sizing: border-box; padding: var(--cc-space-md) var(--cc-space-lg) var(--cc-space-lg); overflow: auto; background: var(--cc-canvas); color: var(--cc-text); text-align: start; }
 .cc-agent-view-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cc-space-sm); }
 .cc-agent-back { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border-radius: var(--cc-radius-field, 10px); border: 1px solid var(--cc-border); background: var(--cc-card); color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
 .cc-agent-switch { min-width: 0; margin-inline-start: auto; }
