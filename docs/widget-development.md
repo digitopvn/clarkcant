@@ -3532,7 +3532,9 @@ refuses a version that violates the rules in §20. This file is the comparison b
 `dist/directory-entry.json` exists but this file is missing (fresh clone, cleaned `dist`), publish warns that the version has not been checked.
 
 A refused publish writes nothing, so `dist/` still holds what the last successful command left and publishing alone
-never uses up a version number. `pack` does record the version it packs ([pack](#pack)).
+never uses up a version number. `pack` does record the version it packs ([pack](#pack)), and packing other bytes under
+that number is refused. `publish` packs such a version again while it has never prepared it, and says so: if you already
+ran `npm publish` on the earlier archive, bump the version instead, because npm keeps the first upload.
 
 ---
 

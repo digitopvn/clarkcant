@@ -3527,7 +3527,9 @@ từ chối version vi phạm quy tắc ở §20. File này là mốc so sánh n
 `dist/directory-entry.json` mà thiếu file này (clone mới, dọn `dist`), publish cảnh báo rằng version chưa được kiểm tra.
 
 Lần publish bị từ chối không ghi gì, nên `dist/` vẫn giữ những gì lệnh thành công gần nhất để lại và riêng việc publish
-không bao giờ làm mất một số version. `pack` thì có ghi lại version nó đã đóng gói ([pack](#pack)).
+không bao giờ làm mất một số version. `pack` thì có ghi lại version nó đã đóng gói ([pack](#pack)), và việc đóng gói
+byte khác dưới số đó bị từ chối. `publish` đóng gói lại version như vậy khi nó chưa từng chuẩn bị version đó, và nói rõ:
+nếu bạn đã chạy `npm publish` với archive trước, hãy tăng version, vì npm giữ bản tải lên đầu tiên.
 
 ---
 
