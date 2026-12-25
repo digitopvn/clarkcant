@@ -20,7 +20,8 @@ import { readDirectory,
   installedThemes,
   listInstalledPackages,
   readRegisteredPreference,
-  resolveLocalSource,
+  installedSource,
+  notInstalledAsListedMessage,
   type InstalledPackageView,
 } from "@clarkcant/core";
 import { CLARK_THEME, customizedTheme, themeDrawProblem, type ThemeDrawProblem } from "@clarkcant/design-tokens";
@@ -123,8 +124,13 @@ export function readThemeRegistry(deps: ThemeRegistryDeps): ThemeRegistry {
     }
     // The declared identity, as the widget listing reports it: a local install records its path as the id.
     const packageId = listed.packageId;
-    // The snapshot a local install runs from, not the path it was copied from.
-    const read = installedThemes({ source: resolveLocalSource(listed, cacheRoot, pkg), skippedAtInstall: pkg.skippedFacets });
+    // The copy that runs, and only when it is what was installed.
+    const source = installedSource(listed, cacheRoot, pkg);
+    if (source === undefined) {
+      unchecked.push({ packageId, version: listed.version, code: "UNREADABLE", message: notInstalledAsListedMessage(packageId, pkg.version) });
+      continue;
+    }
+    const read = installedThemes({ source, skippedAtInstall: pkg.skippedFacets });
     if (!read.ok) {
       unchecked.push({ packageId, version: listed.version, code: read.code, message: read.message });
       continue;

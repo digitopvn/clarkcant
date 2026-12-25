@@ -161,7 +161,6 @@ describe("installing an archive the CLI packed, from an npm registry", () => {
       // The fetched copy itself changed after the install.
       writeFileSync(indexPath, JSON.stringify([entry]));
       expect((await get(frameUrl(entry), false)).status).toBe(200);
-      expect((await get(`/packages/${entry.packageId}/${entry.version}/files/.git/config`)).status).toBe(404);
       const fetched = join(dir, "node", "package-cache", "npm", `quick-notes-${entry.version}`);
       writeFileSync(join(fetched, "added.txt"), "added");
       expect((await get(frameUrl(entry), false)).body).toMatchObject({ code: "NOT_INSTALLED" });

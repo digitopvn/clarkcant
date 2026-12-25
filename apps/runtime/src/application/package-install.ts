@@ -59,7 +59,7 @@ import {
   readPackage,
   recordEffectExecution,
   requestApproval,
-  resolveLocalSource,
+  installedSource,
   snapshotLocalPackage,
   type CoordinationDeps,
   type ExecutionIntent,
@@ -1666,8 +1666,8 @@ export function resolveGenerationGrantedCapabilities(
   if (entry === undefined) return [];
 
   const cacheRoot = join(runtime.dataDir, "package-cache");
-  const resolvedSource = resolveLocalSource(entry, cacheRoot, generation);
-  if (resolvedSource.kind !== "local") return []; // Not fetched onto this node (yet); nothing to read a manifest from.
+  const resolvedSource = installedSource(entry, cacheRoot, generation);
+  if (resolvedSource?.kind !== "local") return []; // Not fetched onto this node (yet); nothing to read a manifest from.
 
   const requested = readPackage(resolvedSource.path, { skippedAtInstall: generation.skippedFacets })
     .manifest.requestedCapabilities?.map((ref) => capabilityRefSchema.safeParse(ref))

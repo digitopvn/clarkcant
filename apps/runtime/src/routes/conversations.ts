@@ -312,11 +312,12 @@ export function locateIsolatedFrame(runtime: { dataDir: string; db: Database; id
    * listing that no longer names what that generation installed is withheld, not read from the path.
    */
   const installed = installedDirectoryEntries(index.kind === "configured" ? index.entries : [], generations, cacheRoot);
-  // An installed git or npm package is described only from the bytes that were installed, as its frame serves them.
+  // An installed package is described only from the bytes that were installed, as its frame serves them.
   const entries = installed.entries.flatMap((entry) => {
-    if (entry.source.kind === "local") return [entry];
-    const generation = generations.find(
-      (candidate) => candidate.packageId === entry.packageId && candidate.version === entry.version,
+    const generation = generations.find((candidate) =>
+      entry.source.kind === "local"
+        ? candidate.snapshotDigest === undefined && idsOf(entry).includes(candidate.packageId)
+        : candidate.packageId === entry.packageId && candidate.version === entry.version,
     );
     if (generation === undefined) return [entry];
     const source = installedSource(entry, cacheRoot, generation);

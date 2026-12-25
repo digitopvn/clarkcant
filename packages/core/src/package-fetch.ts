@@ -367,30 +367,61 @@ export function installedDirectoryEntries<G extends SnapshottedGeneration>(
   return { entries: readable, withheld };
 }
 
+/** Fetched folders already digested, so a request costs a walk of their file stats rather than a read of every byte. */
+const verifiedCopies = new Map<string, { signature: string; digest: string }>();
+const VERIFIED_COPIES = 256;
+
+/** The digest of a fetched copy as it is on disk now, or undefined when it cannot be read as a package. */
+function fetchedCopyDigest(path: string, exclude: readonly string[]): string | undefined {
+  try {
+    const names = readdirSync(path, { recursive: true, encoding: "utf8" })
+      .filter((name) => !exclude.includes(name.split(/[\\/]/)[0] ?? ""))
+      .sort();
+    const signature = names
+      .map((name) => {
+        const stat = lstatSync(join(path, name));
+        return `${name}:${String(stat.ino)}:${String(stat.size)}:${String(stat.mtimeMs)}:${String(stat.ctimeMs)}`;
+      })
+      .join("\n");
+    const known = verifiedCopies.get(path);
+    if (known?.signature === signature) return known.digest;
+    const actual = digestOfDirectory(path, { exclude });
+    if (!actual.ok) return undefined;
+    verifiedCopies.set(path, { signature, digest: actual.digest });
+    if (verifiedCopies.size > VERIFIED_COPIES) verifiedCopies.delete(verifiedCopies.keys().next().value as string);
+    return actual.digest;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The folder to read an installed package from, only when its bytes are the ones `installed` recorded.
  *
  * A listing is re-read on every request and may keep an installed id, version and digest while naming another source,
- * whose cached copy was fetched but never agreed to. So the listed digest is not trusted: the folder is digested again.
- * A local snapshot is already named by its content. A local install made before snapshots, which also predates the
- * recorded directory source, keeps reading its path. Returns the source unchanged when nothing here has its bytes, and
- * undefined when the listing or the folder is not what was installed.
+ * whose cached copy was fetched but never agreed to. So the listed digest is not trusted: a git or npm copy is digested
+ * again. A local snapshot is already named by its content. Returns the source unchanged when nothing here has its
+ * bytes, and undefined when the listing or the copy is not what was installed.
  */
 export function installedSource(
   entry: Pick<DirectoryEntry, "source" | "version" | "digest">,
   cacheRoot: string,
   installed: Pick<PackageGeneration, "version" | "digest" | "snapshotDigest" | "directorySource">,
 ): PackageSource | undefined {
-  // A local install is recorded under its path and runs its snapshot, whatever version the listing gives it.
-  if (entry.source.kind === "local" && (installed.snapshotDigest !== undefined || installed.directorySource === undefined)) {
-    return resolveLocalSource(entry, cacheRoot, installed);
+  if (entry.source.kind === "local") {
+    // A local install is recorded under its path and runs its snapshot, whatever version the listing gives it. With
+    // neither a snapshot nor a recorded directory source it predates both and keeps reading its path. A recorded source
+    // without a snapshot was a git or npm install, so a listing that now names a path is not what was installed.
+    return installed.snapshotDigest !== undefined || installed.directorySource === undefined
+      ? resolveLocalSource(entry, cacheRoot, installed)
+      : undefined;
   }
   if (installed.version !== entry.version || installed.digest !== entry.digest) return undefined;
   const source = resolveLocalSource(entry, cacheRoot, installed);
   if (source.kind !== "local" || !existsSync(source.path)) return source;
-  // An npm digest covers every file of the archive; git and local digests leave out the checkout's own `.git`.
-  const actual = digestOfDirectory(source.path, entry.source.kind === "npm" ? {} : { exclude: [".git"] });
-  return actual.ok && actual.digest === installed.digest ? source : undefined;
+  // An npm digest covers every file of the archive; a git digest leaves out the checkout's own `.git`.
+  const digest = fetchedCopyDigest(source.path, entry.source.kind === "git" ? [".git"] : []);
+  return digest === installed.digest ? source : undefined;
 }
 
 /**

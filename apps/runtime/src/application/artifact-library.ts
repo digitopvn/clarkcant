@@ -22,7 +22,7 @@ import {
   listInstalledPackages,
   normaliseIntentText,
   readDirectory,
-  resolveLocalSource,
+  installedSource,
   type ArtifactKindRegistry,
   type PackageArtifactKind,
 } from "@clarkcant/core";
@@ -111,7 +111,9 @@ function readPackageKinds(services: ArtifactLibraryServices): {
     const listed = entryFor(index.entries, pkg);
     // A package whose files cannot be located or read is already reported by the widget and theme listings.
     if (listed === undefined) continue;
-    const read = installedArtifactKinds({ source: resolveLocalSource(listed, cacheRoot, pkg), skippedAtInstall: pkg.skippedFacets });
+    const source = installedSource(listed, cacheRoot, pkg);
+    if (source === undefined) continue;
+    const read = installedArtifactKinds({ source, skippedAtInstall: pkg.skippedFacets });
     if (!read.ok) continue;
     kinds.push(...read.kinds.map((declaration) => ({ packageId: listed.packageId, widgets: read.widgets, declaration })));
     problems.push(...read.problems.map((problem) => ({ packageId: listed.packageId, ...problem })));
