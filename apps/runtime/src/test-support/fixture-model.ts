@@ -61,6 +61,7 @@ import { capabilityInvokeDeps } from "../application/capability-invoke.ts";
 import { attachmentRefsForLastUserMessage } from "../attachments.ts";
 import { UNISOLATED_COMMANDS_KEY, writePolicyPreference } from "../autonomy-settings.ts";
 import { blobsDir, readBlob } from "../blobs.ts";
+import { DIFF_LINE_NOTE } from "../diff-anchor/turn.ts";
 import { composeMiniApp } from "../compose-mini-app.ts";
 import { createEditViewTool } from "../edit-view-tool.ts";
 import { sweepUnknownEffects } from "../effect-notices.ts";
@@ -439,6 +440,21 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
         selected === null
           ? "Fixture: the host read no selection from the spreadsheet, so there is nothing to format."
           : `format: percent ${selected[1] ?? ""}`;
+      return { text: reply, block: { type: "text", format: "plain", content: reply, streaming: false } };
+    }
+
+    /*
+     * A sentence about a pointed-at line of a change. The reply quotes the line and the request from the turn's data,
+     * where the node put them after reading the diff, so a journey can see what reached the model. Nothing is edited.
+     */
+    if (input.note?.includes(DIFF_LINE_NOTE) === true) {
+      const data = input.dataAtStart?.() ?? input.data ?? "";
+      const { request, diffLine } = JSON.parse(data.slice(data.indexOf("{"), data.lastIndexOf("}") + 1)) as {
+        request?: string;
+        diffLine: { file: string; line: number; text: string };
+      };
+      const reply = `Fixture: nhận dòng ${String(diffLine.line)} của ${diffLine.file}: “${diffLine.text}”.` +
+        (request === undefined ? "" : ` Yêu cầu đã xác nhận: ${request}`);
       return { text: reply, block: { type: "text", format: "plain", content: reply, streaming: false } };
     }
 
