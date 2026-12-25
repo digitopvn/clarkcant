@@ -94,6 +94,10 @@ function Coordination({ cards, compact, onOpen }: { cards: readonly AgentCard[];
   const stateLabel = useStateLabel();
   const working = cards.filter((card) => card.state !== "waiting");
   const waiting = cards.filter((card) => card.state === "waiting");
+  // The chain holds only what really follows from something at work: an agent nothing waits for stays out of it.
+  const follows = (next: AgentCard, first: AgentCard): boolean => next.waitsFor === first.name && next.conversationId === first.conversationId;
+  const before = working.filter((first) => waiting.some((next) => follows(next, first)));
+  const after = waiting.filter((next) => before.some((first) => follows(next, first)));
   const count = working.length === 1 ? t("agents.headline.one") : fillMessage(t("agents.headline.many"), { count: working.length });
   const project = commonProject(cards);
   const chip = (card: AgentCard): ReactElement => (
@@ -109,14 +113,14 @@ function Coordination({ cards, compact, onOpen }: { cards: readonly AgentCard[];
       <p className="cc-agent-headline" role="status">
         {project === undefined ? count : fillMessage(t("agents.headline.project"), { headline: count, project })}
       </p>
-      {waiting.length > 0 && working.length > 0 && (
+      {after.length > 0 && (
         <ul className="cc-agent-chain" aria-label={t("agents.chain")}>
-          {working.map(chip)}
+          {before.map(chip)}
           <li className="cc-agent-chain-then">
             <span aria-hidden="true">→</span>
             <span className="cc-sr-only">{t("agents.chain.then")}</span>
           </li>
-          {waiting.map(chip)}
+          {after.map(chip)}
         </ul>
       )}
       {compact && (
@@ -153,7 +157,7 @@ function StageAgentCard({
       ? t("agents.review")
       : run?.project !== undefined && run.fromBranch !== undefined
         ? fillMessage(t("agents.fromBranch"), { project: run.project, branch: run.fromBranch })
-        : (run?.project ?? (card.waitsFor === undefined ? undefined : fillMessage(t("agents.state.waitingFor"), { agent: card.waitsFor })));
+        : run?.project;
   const current = run?.current;
   const plan = run?.plan;
   const changes = run?.changes;

@@ -123,7 +123,8 @@ button.cc-agent-switch-item[aria-pressed="true"] { border-color: var(--cc-accent
 .cc-agent-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cc-space-xs); }
 .cc-agent-card-actions [data-stop-work] { margin-inline-start: auto; }
 .cc-agent-found-slot { flex: none; }
-.cc-agent-coordination { display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 552px; text-align: center; }
+/* Clear of the Orb's orbit, which is drawn past the Orb's own box. */
+.cc-agent-coordination { display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 552px; margin-top: var(--cc-space-lg); text-align: center; }
 .cc-agent-eyebrow { margin: 0; color: var(--cc-text-tertiary); font-size: var(--cc-text-label); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
 .cc-agent-headline { margin: 0; font-size: var(--cc-text-heading-md); font-weight: 700; letter-spacing: -0.02em; }
 .cc-agent-chain { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--cc-space-xs); }
