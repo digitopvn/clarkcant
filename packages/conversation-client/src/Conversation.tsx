@@ -1354,6 +1354,7 @@ export function Conversation({
       */}
       <SelectionToolbar
         container={scroller}
+        also=".cc-onstage-result"
         onAttach={(text) => setDraft((current) => attachedPrompt(text, current))}
         onExplain={(text) => void send(explainPrompt(text, localeState.t))}
         canBackground={conversationId !== undefined}
