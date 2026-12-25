@@ -389,7 +389,7 @@ function start() {
     void run(async () => {
       say("working", "Đang gửi yêu cầu dựng…");
       // The earlier render stays on screen, with Attach and Save, until this press is accepted: a refused press keeps it.
-      const jobId = await api.actions.invoke(binding, { source: source.artifactId, ...parameters.value }, window.crypto.randomUUID());
+      const jobId = await api.actions.invoke(binding, { source: source.artifactId, ...parameters.value });
       if (typeof jobId !== "string" || !/^job_/.test(jobId)) throw new Error("Host trả lời mà không có việc dựng nào.");
       // Accepted: the earlier output stays a file of its own, but it is not this render's and is no longer shown.
       unfollow();

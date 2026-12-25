@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { VOICE_PROJECT_SELECTION_VERSION, type ComposerReference } from "@clarkcant/contracts";
+import { randomUuid, VOICE_PROJECT_SELECTION_VERSION, type ComposerReference } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "./api.ts";
 import type { VoiceAttachments } from "./attachments.ts";
@@ -172,7 +172,7 @@ export function useVoiceSession({
 
   const openVoice = useCallback(async (reference?: ProjectReference): Promise<string | undefined> => {
     if (creating !== undefined) return creating;
-    const revision = reference && crypto.randomUUID();
+    const revision = reference && randomUuid();
     const openAt = (target: string): void => {
       if (reference && revision) {
         const { projectId, label } = reference;

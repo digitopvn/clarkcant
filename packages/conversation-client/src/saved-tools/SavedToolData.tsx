@@ -1,5 +1,5 @@
 import type { SavedToolDetail, SavedToolOpenRequest, SavedToolPreview, SavedToolSource, SavedToolSummary } from "@clarkcant/contracts";
-import { MAX_SAVED_TOOL_SOURCES, MAX_SAVED_TOOL_SOURCE_CHARS } from "@clarkcant/contracts";
+import { randomUuid, MAX_SAVED_TOOL_SOURCES, MAX_SAVED_TOOL_SOURCE_CHARS } from "@clarkcant/contracts";
 import { useId, useRef, useState, type ReactElement } from "react";
 
 import { GatewayError } from "../api.ts";
@@ -130,7 +130,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
     if (busy || !ready) return;
     const request = toolDataRequest(detail.version, matched, choices);
     const asText = JSON.stringify(request);
-    if (opening.current?.request !== asText) opening.current = { request: asText, id: `open-${crypto.randomUUID()}` };
+    if (opening.current?.request !== asText) opening.current = { request: asText, id: `open-${randomUuid()}` };
     const requestId = opening.current.id;
     await acting.run(() => onOpen({ ...request, requestId }), refusedPreview);
   };

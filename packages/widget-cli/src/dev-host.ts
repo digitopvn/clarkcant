@@ -7,7 +7,7 @@ import type { ViteDevServer } from "vite";
 import { closeDevModuleServer, createDevModuleServer, widgetModuleAllowList } from "./dev-module-server.ts";
 import { browserRuntime, sendPrebundledRuntime } from "./package-assets.ts";
 
-import type { BrowserTokenDeclaration, ResourceRequest, WidgetDevBuild } from "@clarkcant/contracts";
+import { randomUuid, type BrowserTokenDeclaration, type ResourceRequest, type WidgetDevBuild } from "@clarkcant/contracts";
 import { readPackage, startDevEngine, widgetDocumentPolicy, type DevEngine } from "@clarkcant/core";
 import { widgetToHostSchema } from "@clarkcant/widget-sdk";
 import { catalogFrameHtml, catalogTarget } from "./catalog-target.ts";
@@ -177,6 +177,8 @@ export function refusedRequest(request: {
  * `state`, `appendLog` and the panel elements it writes into to be declared by the script around it.
  */
 const BRIDGE_SCRIPT = `
+// The contracts' own helper, written into the page: only a secure page has crypto.randomUUID.
+const randomUuid = ${randomUuid.toString()};
 /* The frame speaks the bridge; a dev host shows what it said rather than silently accepting it. */
 window.addEventListener("message", (event) => {
   if (event.source !== frameElement?.contentWindow || event.data?.nonce !== bridgeNonce) return;
@@ -646,7 +648,7 @@ events.addEventListener("open", () => {
  * @clarkcant/core functions the runtime calls), not a local flag.
  */
 const liveOwnerText = document.querySelector("[data-dev-live-owner]");
-const ownerToken = "shell-" + crypto.randomUUID();
+const ownerToken = "shell-" + randomUuid();
 const detachChannel = new BroadcastChannel("clark-dev-detach");
 
 async function claimInline() {
@@ -703,7 +705,7 @@ events.addEventListener("open", () => {
 });
 
 /* Kept for this window's session, so a reload renews its claim instead of being refused by its own earlier one. */
-const ownerToken = sessionStorage.getItem("clark-dev-detached-owner") ?? "detached-" + crypto.randomUUID();
+const ownerToken = sessionStorage.getItem("clark-dev-detached-owner") ?? "detached-" + randomUuid();
 sessionStorage.setItem("clark-dev-detached-owner", ownerToken);
 const detachChannel = new BroadcastChannel("clark-dev-detach");
 

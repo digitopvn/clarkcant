@@ -2,6 +2,7 @@ import type { LocalPhoto } from "./local-photo.ts";
 import {
   filledFrom, removalFitsHistory, validRemoval, type PhotoRevision, type RemovalInput, type RemovalOutput, type RemovalRequest,
 } from "./local-photo-removal.ts";
+import { randomUuid } from "@clarkcant/contracts";
 
 type RemovalState =
   | { phase: "idle" | "unknown" | "unchanged" }
@@ -34,7 +35,7 @@ export class LocalPhotoJob {
     const { edit, region, originalSha256 } = input;
     if (this.state.phase !== "idle" || originalSha256 !== photo.sha256 ||
       edits[input.revision] !== edit || !validRemoval(photo.source, region) || !removalFitsHistory(edits, region)) return false;
-    const id = crypto.randomUUID();
+    const id = randomUuid();
     const request: RemovalRequest = { id, source: photo.source, adjustment: edit, region };
     const work = { phase: "working", input } as const;
     this.notify(work);

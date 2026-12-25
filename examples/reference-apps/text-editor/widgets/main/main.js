@@ -523,7 +523,7 @@ function start() {
     asked = ask;
     void run("asking", "Đang nhờ Clark…", async () => {
       try {
-        const output = await api.actions.invoke(binding, {}, window.crypto.randomUUID());
+        const output = await api.actions.invoke(binding, {});
         const replacement = extractReplacement(output);
         if (replacement === undefined) {
           // Not a proposal: shown as what Clark said, with nothing to apply.

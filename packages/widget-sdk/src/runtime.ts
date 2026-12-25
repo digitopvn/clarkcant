@@ -1,3 +1,5 @@
+import { randomUuid } from "@clarkcant/contracts";
+
 import {
   ACTIONS_APPROVAL_EXTENSION,
   ACTIONS_PERFORM_EXTENSION,
@@ -631,7 +633,7 @@ export function createWidgetRuntime(deps: RuntimeDeps): WidgetRuntime {
       },
     },
     actions: {
-      invoke: (actionBindingId, input, invocationId) =>
+      invoke: (actionBindingId, input, invocationId = randomUuid()) =>
         new Promise<string | undefined>((resolve, reject) => {
           try {
             requireReady("gọi action");

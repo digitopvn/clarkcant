@@ -2032,7 +2032,7 @@ Author-facing target:
 
     events.emit(name, payload)
 
-    actions.invoke(bindingId, input, invocationId)
+    actions.invoke(bindingId, input, invocationId?)
     actions.availability()
     actions.subscribe(handler)
     actions.offer(name, handler)
@@ -2067,7 +2067,9 @@ The shipped types are `WidgetAuthorApi` in `packages/widget-sdk/src/index.ts`. W
 - `actions.invoke` resolves with the service's text output when the binding calls a package service
   (see [§4](#4-package-manifest)), and with `undefined` otherwise. It rejects with the host's reason, including when
   the action waits on an approval card. Each call is answered by its own `invocationId`, so two calls of one binding
-  settle independently. When the reason says the request reached the service, the service may have done part of it.
+  settle independently. Leave `invocationId` out and the runtime makes one. Prefer that: a node serves its interface
+  over plain HTTP to another device, where a frame has no `crypto.randomUUID`, only `crypto.getRandomValues`.
+  When the reason says the request reached the service, the service may have done part of it.
 - `actions.availability()` returns what the host last said about each service-backed binding: `available`, and the
   reason when it is not. `actions.subscribe(handler)` is called when that changes. The host sends it only for
   service-backed bindings, and only when the answer changed. Disable that control and show the reason; the rest of the

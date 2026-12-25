@@ -73,7 +73,8 @@ function applyAppearance(snapshot) {
   document.documentElement.setAttribute("data-scheme", snapshot.scheme === "dark" ? "dark" : "light");
 }
 
-const randomId = () => `c${window.crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`;
+/* Not `randomUUID`, which a frame on a page opened over plain HTTP does not have. */
+const randomId = () => `c${Array.from(window.crypto.getRandomValues(new Uint8Array(4)), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 
 function start() {
   const runtime = window.clarkcantWidget;

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactElement } from "react";
 
-import { PHOTO_LEVELS, type PhotoEdits } from "@clarkcant/contracts";
+import { randomUuid, PHOTO_LEVELS, type PhotoEdits } from "@clarkcant/contracts";
 
 import { desktopDialogLabels, DesktopFileError } from "./artifact-messages.ts";
 import type { AttachmentChip } from "./attachments.ts";
@@ -195,7 +195,7 @@ function Adjustments({
       setHistory(from);
       return;
     }
-    append({ ...lookOf(next), id: crypto.randomUUID(), ...(previous.fill && { fill: previous.fill }) }, from);
+    append({ ...lookOf(next), id: randomUuid(), ...(previous.fill && { fill: previous.fill }) }, from);
   };
   const versionName = (revision: number): string => revision === EARLIER_VERSION ? t("photo.service.earlier") :
     revision ? fillMessage(t("photo.revision"), { n: revision }) : t("photo.source");

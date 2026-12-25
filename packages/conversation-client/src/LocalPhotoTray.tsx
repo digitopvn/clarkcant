@@ -6,6 +6,7 @@ import { useT } from "./i18n/locale-context.tsx";
 import { LocalPhotoEditor, opensAsPhoto, type LocalPhotoDraft, type PhotoHistories } from "./LocalPhotoEditor.tsx";
 import { MAX_FILE_BYTES } from "./local-photo-png.ts";
 import { openPicture } from "./local-photo.ts";
+import { randomUuid } from "@clarkcant/contracts";
 
 const MAX_DRAFTS = 4;
 
@@ -36,7 +37,7 @@ export function useLocalPhotos() {
       }
     }
     const incoming = valid ? files.map((file) => ({
-      id: crypto.randomUUID(), filename: file.name || nameForPastedFile(file.type, new Date()), localImage: file,
+      id: randomUuid(), filename: file.name || nameForPastedFile(file.type, new Date()), localImage: file,
     })) : [];
     setDrafts((prior) => {
       if (!valid || incoming.length + prior.items.length > MAX_DRAFTS) {

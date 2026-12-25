@@ -545,8 +545,11 @@ export interface WidgetAuthorApi {
     /**
      * Resolves when the host accepted the action — with what the service answered, when the binding called a service
      * capability — and rejects with the host's reason otherwise, including "waiting for your approval".
+     *
+     * `invocationId` names one press. Leave it out and the runtime makes one, which is the way to do it: a frame opened
+     * over plain HTTP has no `crypto.randomUUID`.
      */
-    invoke(actionBindingId: string, input: Record<string, unknown>, invocationId: string): Promise<string | undefined>;
+    invoke(actionBindingId: string, input: Record<string, unknown>, invocationId?: string): Promise<string | undefined>;
     /** The service-backed bindings the host has said cannot run right now, with the reason. Empty until it says. */
     availability(): readonly ActionAvailability[];
     /** Called whenever the host reports a change in which service-backed bindings can run. */

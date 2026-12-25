@@ -57,6 +57,22 @@ export default tseslint.config(
     },
   },
   {
+    /*
+     * Code a browser page runs. A node serves its interface over plain HTTP to another device, where the page is not a
+     * secure context and `crypto.randomUUID` does not exist, so calling it throws.
+     */
+    files: ["apps/web/src/**/*.{ts,tsx}", "packages/conversation-client/src/**/*.{ts,tsx}", "packages/widget-host/src/**/*.ts", "packages/widget-sdk/src/**/*.ts", "**/widgets/**/*.js"],
+    rules: {
+      "no-restricted-properties": [
+        "error",
+        {
+          property: "randomUUID",
+          message: "Only a secure page has crypto.randomUUID. Use randomUuid from @clarkcant/contracts; a widget leaves invocationId to the runtime.",
+        },
+      ],
+    },
+  },
+  {
     // Node scripts and config files run in a Node global scope that the ECMAScript
     // recommended preset does not declare.
     files: ["**/*.mjs", "tools/**/*.mjs", "eslint.config.js"],

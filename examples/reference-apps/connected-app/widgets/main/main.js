@@ -95,7 +95,7 @@ function draw() {
     }
     say("đang lưu…", undefined);
     void api.actions
-      .invoke(UPDATE, { id: task.id, title: field.value.trim() }, crypto.randomUUID())
+      .invoke(UPDATE, { id: task.id, title: field.value.trim() })
       .then((answer) => {
         const updated = readUpdatedTask(answer);
         if (updated !== undefined) field.value = updated.title;
@@ -143,7 +143,7 @@ function draw() {
   load.addEventListener("click", () => {
     say("đang tải…", undefined);
     void api.actions
-      .invoke(LIST, {}, crypto.randomUUID())
+      .invoke(LIST, {})
       .then((answer) => {
         const read = readTaskList(answer);
         if (!read.ok) {

@@ -2029,7 +2029,7 @@ Author-facing target:
 
     events.emit(name, payload)
 
-    actions.invoke(bindingId, input, invocationId)
+    actions.invoke(bindingId, input, invocationId?)
     actions.availability()
     actions.subscribe(handler)
     actions.offer(name, handler)
@@ -2064,7 +2064,9 @@ Kiểu đã ship là `WidgetAuthorApi` trong `packages/widget-sdk/src/index.ts`.
 - `actions.invoke` resolve với text output của service khi binding gọi một package service
   (xem [§4](#4-package-manifest)), và với `undefined` trong các trường hợp khác. Nó reject kèm lý do của host, kể cả
   khi action đang chờ approval card. Mỗi lời gọi được trả lời theo `invocationId` của riêng nó, nên hai lời gọi của cùng
-  một binding kết thúc độc lập. Khi lý do nói yêu cầu đã tới service, service có thể đã làm một phần.
+  một binding kết thúc độc lập. Bỏ trống `invocationId` thì runtime tự tạo. Nên làm vậy: node phục vụ giao diện qua
+  HTTP thường cho thiết bị khác, nơi khung không có `crypto.randomUUID`, chỉ có `crypto.getRandomValues`.
+  Khi lý do nói yêu cầu đã tới service, service có thể đã làm một phần.
 - `actions.availability()` trả về điều host nói gần nhất về từng binding có service phía sau: `available`, và lý do khi
   không available. `actions.subscribe(handler)` được gọi khi điều đó thay đổi. Host chỉ gửi thông tin này cho binding
   có service phía sau, và chỉ khi câu trả lời thay đổi. Hãy vô hiệu hoá control đó và hiển thị lý do; phần còn lại của

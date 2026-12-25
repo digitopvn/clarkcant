@@ -1,4 +1,4 @@
-import { IMAGE_EDIT_INSTRUCTION_MAX, IMAGE_EDIT_VERSION, type ImageEditRequest, type ImageEditStep, type ImageEditView } from "@clarkcant/contracts";
+import { randomUuid, IMAGE_EDIT_INSTRUCTION_MAX, IMAGE_EDIT_VERSION, type ImageEditRequest, type ImageEditStep, type ImageEditView } from "@clarkcant/contracts";
 
 import { toBase64 } from "./attachments.ts";
 import { decodePhotoPng, type Pixels } from "./local-photo-png.ts";
@@ -166,7 +166,7 @@ export async function rebuildVersions(
     if (!validRemoval(photo.source, step.region)) throw new RangeError("Invalid removal area");
     const made = step.kind === "provider-edit"
       ? await serviceRevision(photo, input, step.requestId, await resultOf(step.requestId), signal, step.part)
-      : await fillRevision(photo.source, crypto.randomUUID(), input, {
+      : await fillRevision(photo.source, randomUuid(), input, {
           provider: step.method, patch: fillMarkedArea(photoPixels(photo.source, edit), step.region),
         });
     fill = made.fill;

@@ -1,4 +1,5 @@
 import type { ImageEditDecision, ImageEditReason, ImageEditRequest, ImageEditSetup, ImageEditView } from "@clarkcant/contracts";
+import { randomUuid } from "@clarkcant/contracts";
 
 import { GatewayError } from "./api.ts";
 import { removalFitsHistory, validRemoval, type PhotoRevision, type RemovalInput } from "./local-photo-removal.ts";
@@ -66,7 +67,7 @@ export class PhotoServiceJob {
     const settled = ["idle", "refused", "failed", "unknown"].includes(this.state.phase);
     if (!settled || input.originalSha256 !== photo.sha256 || !validRemoval(photo.source, input.region) ||
       !removalFitsHistory(edits, input.region)) return false;
-    const asked: Asked = { requestId: crypto.randomUUID(), input };
+    const asked: Asked = { requestId: randomUuid(), input };
     this.current = asked;
     this.notify({ ...asked, phase: "working" });
     void this.submit(client, asked, context);

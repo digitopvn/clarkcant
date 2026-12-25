@@ -493,7 +493,7 @@ function start() {
     status.textContent = TEXT.sending;
     status.setAttribute("data-image-state", "sending");
     void api.actions
-      .invoke(binding, { prompt }, crypto.randomUUID())
+      .invoke(binding, { prompt })
       .then((jobId) => {
         if (typeof jobId !== "string") throw new Error("host trả lời mà không kèm job");
         sentPrompts.set(jobId, prompt);
