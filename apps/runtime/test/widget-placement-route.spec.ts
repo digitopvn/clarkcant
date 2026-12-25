@@ -195,6 +195,19 @@ afterEach(async () => {
   await removeTestDirectory(dir);
 });
 
+describe("what an installed package is called and whether a newer version is listed", () => {
+  it("reports its name, listed id, source and the newer version from that source", async () => {
+    const listed = json<{ packages: { packageId: string; listing?: Record<string, unknown> }[] }>(await call("GET", "/packages"));
+    expect(listed.packages.find((entry) => entry.packageId === BOARD)?.listing).toEqual({
+      displayName: "Planning board",
+      listingId: BOARD,
+      sourceId: "local",
+      update: { version: "1.1.0" },
+    });
+    expect(listed.packages.find((entry) => entry.packageId === PICKY)?.listing).not.toHaveProperty("update");
+  });
+});
+
 describe("how a library card can be placed", () => {
   it("places at once what it can title itself, and leaves the rest to Clark", async () => {
     const read = json<ReadWidgets>(await call("GET", "/packages/widgets"));

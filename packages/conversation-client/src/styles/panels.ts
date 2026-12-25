@@ -1106,6 +1106,11 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
 .cc-guard-classes input { accent-color: var(--cc-accent); margin: 0; }
 .cc-setting-row[data-layout="stacked"] .cc-guard-classes { justify-content: flex-start; }
 
+.cc-installed-widgets { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--cc-space-xs); }
+.cc-installed-widgets li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cc-space-sm); }
+.cc-installed-widgets button { cursor: pointer; font: inherit; padding: var(--cc-space-xxs) var(--cc-space-sm); border-radius: var(--cc-radius-button); border: var(--cc-line, 1px solid) var(--cc-border); background: transparent; color: inherit; }
+.cc-installed-widgets button:hover { border-color: var(--cc-accent); }
+.cc-installed-widgets button:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 2px; }
 /* A definition list's value may be a path or an id; it wraps rather than pushing the column off the page. */
 .cc-fields { grid-template-columns: max-content minmax(0, 1fr); }
 .cc-fields dd { min-width: 0; overflow-wrap: anywhere; }

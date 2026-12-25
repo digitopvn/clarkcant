@@ -142,6 +142,12 @@ ${PHASE_MARK_CSS}
 .cc-marketplace-item + .cc-marketplace-item { border-top: 1px solid var(--cc-border); }
 .cc-marketplace-item:first-child { padding-top: 0; }
 .cc-marketplace-item:last-child { padding-bottom: 0; }
+/* What the node has of a package is a sentence, so on a phone it wraps rather than running off the card. */
+.cc-marketplace-item .cc-badge { display: inline-block; white-space: normal; }
+/* Older versions of a package sit folded under its row, so a result is one row per package until asked. */
+.cc-marketplace-versions > summary { cursor: pointer; font-size: var(--cc-text-label); color: var(--cc-text-muted); }
+.cc-marketplace-versions > summary:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 2px; }
+.cc-marketplace-versions li { display: flex; flex-direction: column; gap: var(--cc-space-xxs); padding-block: var(--cc-space-xs); }
 .cc-marketplace-name { font-weight: 600; overflow-wrap: anywhere; }
 .cc-marketplace-version { font-weight: 400; color: var(--cc-text-muted); font-size: var(--cc-text-label); }
 .cc-marketplace-desc { color: var(--cc-text); overflow-wrap: anywhere; }

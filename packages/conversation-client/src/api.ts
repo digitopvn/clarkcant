@@ -751,6 +751,10 @@ export interface InstalledPackageView {
   lock?: { ref: string; digest: string; coverage: string };
   /** The version a rollback would make active again; absent when no other version was ever active here. */
   previousVersion?: string;
+  /** The directory source it was installed from, when the node recorded one. */
+  directorySource?: { id: string; kind: string; label: string };
+  /** What the node can say beyond its record: its name, the id a directory lists it under, and a newer version. */
+  listing?: { displayName?: string; listingId: string; sourceId: string; update?: { version: string } };
   /**
    * The resource profile the package asked for and what this node decided. Absent when the node could not read the
    * package's manifest, which is not the same as the light profile.
@@ -795,6 +799,8 @@ export type ResourceProfileName = "interactive-light" | "interactive-heavy" | "m
 /** A package that was uninstalled here and can be restored without fetching anything. */
 export interface RestorablePackageView {
   packageId: string;
+  /** The name a directory lists it under, when one still does. */
+  displayName?: string;
   version: string;
   digest: string;
   uninstalledAt: string;

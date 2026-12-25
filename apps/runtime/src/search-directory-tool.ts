@@ -75,6 +75,44 @@ const CARD_REASON_MAX = 500;
 const CARD_SOURCES_MAX = 16;
 /** The most versions a details answer lists: the card's own row bound. */
 const DETAILS_MAX = 50;
+/** The most packages a search answers with; each brings its other listed versions, within the row bound. */
+const PACKAGES_MAX = 10;
+
+/** Newest first; ties keep the source order, so the same directory gives the same answer twice. */
+function newestFirst(a: DirectoryEntry, b: DirectoryEntry): number {
+  return isNewerVersion(a.version, b.version) ? -1 : isNewerVersion(b.version, a.version) ? 1 : 0;
+}
+
+/**
+ * A search matched by package, not by version: each package is matched as its newest version and followed by its older
+ * ones, so three versions of one package never take three of the answers and the card can show them as one row.
+ */
+function searchByPackage(
+  state: DirectoryIndexState,
+  entries: readonly DirectoryEntry[],
+  query: string,
+): { results: DirectoryEntry[]; packages: number } {
+  const keyOf = (entry: DirectoryEntry): string => `${originOf(state, entry)?.id ?? ""}\n${entry.packageId}`;
+  const versions = new Map<string, DirectoryEntry[]>();
+  for (const entry of entries) {
+    const listed = versions.get(keyOf(entry));
+    if (listed === undefined) versions.set(keyOf(entry), [entry]);
+    else listed.push(entry);
+  }
+  for (const listed of versions.values()) listed.sort(newestFirst);
+  const matched = searchDirectory({
+    entries: [...versions.values()].map((listed) => listed[0] as DirectoryEntry),
+    query,
+    limit: PACKAGES_MAX,
+  });
+  let room = DETAILS_MAX - matched.length;
+  const results = matched.flatMap((newest) => {
+    const older = (versions.get(keyOf(newest)) ?? []).slice(1, 1 + room);
+    room -= older.length;
+    return [newest, ...older];
+  });
+  return { results, packages: matched.length };
+}
 
 /** The sources that did not fully answer, as the card's notes. */
 function sourceNotes(sources: readonly DirectorySourceStatus[] | undefined) {
@@ -172,20 +210,19 @@ export function createSearchDirectoryTool(input: SearchDirectoryToolInput): Tool
           : installable.filter((entry) => entryFitsHost({ entry, hostApi: host.hostApi, platform: host.platform as Platform }).ok);
       const hidden = installable.length - fitting.length;
 
-      const results =
+      const { results, packages } =
         packageId === undefined
-          ? searchDirectory({ entries: fitting, query })
-          : [...fitting]
-              // Newest first; ties keep the source order, so the same directory gives the same answer twice.
-              .sort((a, b) => (isNewerVersion(a.version, b.version) ? -1 : isNewerVersion(b.version, a.version) ? 1 : 0))
-              .slice(0, DETAILS_MAX);
+          ? searchByPackage(state, fitting, query)
+          : { results: [...fitting].sort(newestFirst).slice(0, DETAILS_MAX), packages: fitting.length === 0 ? 0 : 1 };
       // A listing with fields this node does not read is shown without them, and said so on its row and here.
       const partlyRead = results.filter((entry) => unreadFieldsOf(state, entry) !== undefined).length;
       const subject = packageId === undefined ? `khớp “${query}”` : `có mã ${packageId}`;
       const text =
         (results.length === 0
           ? `Không có gói nào trong ${state.directory} ${subject}.`
-          : `Tìm thấy ${results.length} gói trong ${state.directory}.`) +
+          : packageId === undefined
+            ? `Tìm thấy ${packages} gói trong ${state.directory}.`
+            : `Tìm thấy ${results.length} phiên bản trong ${state.directory}.`) +
         (packageId === undefined || results.length === 0
           ? ""
           : `\n${results.map((entry) => detailLine(state, entry)).join("\n")}\nĐây là thông tin listing tự khai báo; khi cài, Clark kiểm tra digest và manifest thật của gói.`) +

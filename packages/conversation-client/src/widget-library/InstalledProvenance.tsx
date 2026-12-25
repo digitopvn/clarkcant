@@ -78,13 +78,17 @@ export function InstalledProvenance({ client }: { client: GatewayClient }): Reac
               data-installed-lane={row.lane}
               data-provenance-kind={row.kind}
             >
-              <strong>
-                {row.packageId}@{row.version}
-              </strong>
+              <strong>{row.name === row.packageId ? `${row.packageId}@${row.version}` : `${row.name} ${row.version}`}</strong>
               <span className="cc-badge" data-lane={row.lane}>
                 {row.laneLabel}
               </span>
               <dl className="cc-fields">
+                {row.name !== row.packageId && (
+                  <>
+                    <dt>{t("settings.extensions.installed.packageId")}</dt>
+                    <dd>{row.packageId}</dd>
+                  </>
+                )}
                 <dt>{t("widgets.provenance.kindLabel")}</dt>
                 <dd>{row.kind === "local" ? t("widgets.provenance.kindLocal") : t("widgets.provenance.kindInstalled")}</dd>
                 <dt>{t("widgets.provenance.sourceLabel")}</dt>

@@ -2051,6 +2051,17 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
       return { text: answer.text, block: answer.hostCard as unknown as MessageBlock };
     }
 
+    /* A package listed in more than one version, as the real directory search lists it: one row, the others under it. */
+    if (/tìm gói dự báo|find the forecast package/i.test(input.text)) {
+      const tool = createSearchDirectoryTool({
+        directory: { env: process.env, dataDir: deps.services().runtime.dataDir },
+        newId: (prefix) => `${prefix}_forecast`,
+      });
+      const answer = await tool.execute({ query: "forecast" });
+      if (answer.hostCard === undefined) return undefined;
+      return { text: answer.text, block: answer.hostCard as unknown as MessageBlock };
+    }
+
     /*
      * The marketplace-results card, produced without a directory on disk.
      *

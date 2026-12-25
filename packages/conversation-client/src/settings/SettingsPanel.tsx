@@ -144,7 +144,7 @@ export interface SettingsPanelProps {
    * that the Browse button no longer exists when focus is returned, which is why the surface takes
    * an explicit fallback.
    */
-  onOpenWidgetLibrary?: ((mode: "browse" | "develop") => void) | undefined;
+  onOpenWidgetLibrary?: ((mode: "browse" | "develop", target?: { definitionId?: string }) => void) | undefined;
 }
 
 export function SettingsPanel({
@@ -281,9 +281,9 @@ export function SettingsPanel({
     return `${facts.label} · ${t(client.isWebSession ? "webAccess.places.signedIn" : "settings.panel.nodeConnected")}`;
   };
 
-  const openWidgetLibrary = (mode: "browse" | "develop"): void => {
+  const openWidgetLibrary = (mode: "browse" | "develop", target?: { definitionId?: string }): void => {
     onClose();
-    onOpenWidgetLibrary?.(mode);
+    onOpenWidgetLibrary?.(mode, target);
   };
 
   return (

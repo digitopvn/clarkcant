@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 /**
  * Installing from a listing, in the browser.
@@ -38,6 +38,20 @@ async function openSearch(page: Page): Promise<void> {
   await composer.press("Enter");
   await expect(page.locator("[data-marketplace='true']").first()).toBeVisible();
 }
+
+/** An installed package offers no Install on its listing, and the node is shared, so it is removed when another spec left it. */
+async function uninstall(request: APIRequestContext, packageId: string): Promise<void> {
+  const gateway = `http://127.0.0.1:${NODE_PORT}`;
+  const headers = { authorization: `Bearer ${token()}` };
+  const listed = (await (await request.get(`${gateway}/packages`, { headers })).json()) as { packages: { packageId: string }[] };
+  if (!listed.packages.some((entry) => entry.packageId === packageId)) return;
+  const removed = await request.post(`${gateway}/packages/${encodeURIComponent(packageId)}/uninstall`, { headers });
+  expect(removed.ok(), `uninstall answered ${String(removed.status())}: ${await removed.text()}`).toBe(true);
+}
+
+test.beforeEach(async ({ request }) => {
+  await uninstall(request, "com.acme.dashboard");
+});
 
 test("a listing can be installed, and says so", async ({ page }) => {
   await openSearch(page);

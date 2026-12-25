@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 
+import { libraryEntries, type WidgetCatalogEntry } from "@clarkcant/widget-catalog";
 import {
   type ConnectionStatus,
   PACKAGE_INSTRUCTIONS_PREFERENCE,
@@ -23,6 +24,8 @@ import type {
 import { openInSystemBrowser } from "../desktop-compact.ts";
 import { laneLabel } from "../package-provenance.ts";
 import { PackageReach, readReach } from "../package-reach.tsx";
+import { resolveRenderer } from "../renderers.tsx";
+import { widgetsByInstalledPackage } from "../widget-library/installed-entries.ts";
 import { SettingsRow, ToolRow } from "./controls/SettingsRow.tsx";
 
 /**
@@ -62,7 +65,7 @@ interface ToolFacts {
 export interface ExtensionsSettingsProps {
   client: GatewayClient;
   tools: ToolFacts[] | undefined;
-  onOpenWidgetLibrary?: ((mode: "browse" | "develop") => void) | undefined;
+  onOpenWidgetLibrary?: ((mode: "browse" | "develop", target?: { definitionId?: string }) => void) | undefined;
 }
 
 export function ExtensionsSettings({ client, tools, onOpenWidgetLibrary }: ExtensionsSettingsProps): ReactElement {
@@ -95,7 +98,13 @@ export function ExtensionsSettings({ client, tools, onOpenWidgetLibrary }: Exten
         ...
       */}
       <CapabilityApprovalsSection client={client} revision={packagesRevision} />
-      <InstalledPackagesSection client={client} onChanged={() => setPackagesRevision((value) => value + 1)} />
+      <InstalledPackagesSection
+        client={client}
+        onChanged={() => setPackagesRevision((value) => value + 1)}
+        {...(onOpenWidgetLibrary === undefined
+          ? {}
+          : { onOpenWidget: (cardId: string) => onOpenWidgetLibrary("browse", { definitionId: cardId }) })}
+      />
       {/*
         The library entry point.
 
@@ -489,7 +498,15 @@ function PackageConnection({
  * the host; an isolated widget is opaque-origin code in a frame with no Node, no filesystem and no host cookies.
  * Showing them with the same wording would be the one mistake this list exists to prevent.
  */
-function InstalledPackagesSection({ client, onChanged }: { client: GatewayClient; onChanged: () => void }): ReactElement {
+function InstalledPackagesSection({
+  client,
+  onChanged,
+  onOpenWidget,
+}: {
+  client: GatewayClient;
+  onChanged: () => void;
+  onOpenWidget?: (cardId: string) => void;
+}): ReactElement {
   const t = useT();
   const locale = useLocale();
   const [packages, setPackages] = useState<InstalledPackageView[] | undefined>(undefined);
@@ -507,6 +524,21 @@ function InstalledPackagesSection({ client, onChanged }: { client: GatewayClient
    * here the person can see them and turn one off with their own click.
    */
   const [instructions, setInstructions] = useState<PackageInstructionsEnablement[]>([]);
+  /* What of each package can be opened, as the widget library lists it. */
+  const [widgets, setWidgets] = useState<ReadonlyMap<string, readonly WidgetCatalogEntry[]>>(new Map());
+
+  const readWidgets = useCallback(async (): Promise<ReadonlyMap<string, readonly WidgetCatalogEntry[]>> => {
+    try {
+      const answer = await client.packageWidgets();
+      return widgetsByInstalledPackage({
+        packages: answer.packages,
+        known: libraryEntries(),
+        canRender: (definitionId) => resolveRenderer(definitionId) !== undefined,
+      });
+    } catch {
+      return new Map();
+    }
+  }, [client]);
 
   const readInstructions = useCallback(async (): Promise<PackageInstructionsEnablement[]> => {
     try {
@@ -530,8 +562,9 @@ function InstalledPackagesSection({ client, onChanged }: { client: GatewayClient
       setPackages([]);
       setRestorable([]);
     }
+    setWidgets(await readWidgets());
     setInstructions(await readInstructions());
-  }, [client, readInstructions]);
+  }, [client, readInstructions, readWidgets]);
 
   useEffect(() => {
     let cancelled = false;
@@ -548,10 +581,19 @@ function InstalledPackagesSection({ client, onChanged }: { client: GatewayClient
     void readInstructions().then((entries) => {
       if (!cancelled) setInstructions(entries);
     });
+    void readWidgets().then((byPackage) => {
+      if (!cancelled) setWidgets(byPackage);
+    });
     return () => {
       cancelled = true;
     };
-  }, [client, readInstructions]);
+  }, [client, readInstructions, readWidgets]);
+
+  /** What the person calls a package, for a sentence about it: its name when the node knows one. */
+  const nameOf = (packageId: string): string =>
+    packages?.find((entry) => entry.packageId === packageId)?.listing?.displayName ??
+    restorable.find((entry) => entry.packageId === packageId)?.displayName ??
+    packageId;
 
   const turnOffInstructions = (packageId: string, project: string): void => {
     if (busy !== undefined) return;
@@ -563,14 +605,14 @@ function InstalledPackagesSection({ client, onChanged }: { client: GatewayClient
       .then(() => {
         setStatus({
           tone: "done",
-          text: t("settings.extensions.instructions.turnedOff").replace("{package}", packageId).replace("{project}", project),
+          text: t("settings.extensions.instructions.turnedOff").replace("{package}", nameOf(packageId)).replace("{project}", project),
         });
       })
       .catch((cause: unknown) => {
         setStatus({
           tone: "failed",
           text: t("settings.extensions.instructions.failed")
-            .replace("{package}", packageId)
+            .replace("{package}", nameOf(packageId))
             .replace("{reason}", cause instanceof Error ? cause.message : String(cause)),
         });
       })
@@ -593,14 +635,14 @@ function InstalledPackagesSection({ client, onChanged }: { client: GatewayClient
         const text =
           done.action === "uninstall"
             ? t("settings.extensions.installed.uninstalled")
-                .replace("{package}", done.packageId)
+                .replace("{package}", nameOf(done.packageId))
                 .replace("{offline}", String(done.instancesOffline))
             : done.action === "rollback"
               ? t("settings.extensions.installed.rolledBack")
-                  .replace("{package}", done.packageId)
+                  .replace("{package}", nameOf(done.packageId))
                   .replace("{version}", done.activeVersion ?? "")
               : t("settings.extensions.installed.restored")
-                  .replace("{package}", done.packageId)
+                  .replace("{package}", nameOf(done.packageId))
                   .replace("{version}", done.activeVersion ?? "")
                   .replace("{restored}", String(done.instancesRestored));
         setStatus({ tone: "done", text: `${text}${restart}` });
@@ -610,7 +652,7 @@ function InstalledPackagesSection({ client, onChanged }: { client: GatewayClient
           tone: "failed",
           text: t("settings.extensions.installed.failed")
             .replace("{action}", t(`settings.extensions.installed.verb.${action}`))
-            .replace("{package}", packageId)
+            .replace("{package}", nameOf(packageId))
             .replace("{reason}", cause instanceof Error ? cause.message : String(cause)),
         });
       })
@@ -638,7 +680,9 @@ function InstalledPackagesSection({ client, onChanged }: { client: GatewayClient
           {packages.map((entry) => (
             <li key={entry.packageId} data-installed-package={entry.packageId} data-installed-lane={entry.lane}>
               <strong>
-                {entry.packageId}@{entry.version}
+                {entry.listing?.displayName === undefined
+                  ? `${entry.packageId}@${entry.version}`
+                  : `${entry.listing.displayName} ${entry.version}`}
               </strong>
               {/* LANE_LABELS is out of this file's ownership; see the settings translation report for the
                   Vietnamese lane badge still shown here. */}
@@ -646,6 +690,34 @@ function InstalledPackagesSection({ client, onChanged }: { client: GatewayClient
                 {laneLabel(entry.lane, t)}
               </span>
               <dl className="cc-fields">
+                {widgets.get(entry.packageId) !== undefined && onOpenWidget !== undefined && (
+                  <>
+                    <dt>{t("settings.extensions.installed.widgets")}</dt>
+                    <dd data-installed-widgets={entry.packageId}>
+                      <ul className="cc-installed-widgets">
+                        {widgets.get(entry.packageId)?.map((widget) => (
+                          <li key={widget.cardId}>
+                            <span>{widget.displayName}</span>
+                            <button
+                              type="button"
+                              data-installed-open-widget={widget.cardId}
+                              aria-label={t("settings.extensions.installed.openWidgetFor").replace("{name}", widget.displayName ?? widget.cardId)}
+                              onClick={() => onOpenWidget(widget.cardId)}
+                            >
+                              {t("settings.extensions.installed.openWidget")}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </dd>
+                  </>
+                )}
+                {entry.listing?.displayName !== undefined && (
+                  <>
+                    <dt>{t("settings.extensions.installed.packageId")}</dt>
+                    <dd>{entry.packageId}</dd>
+                  </>
+                )}
                 <dt>{t("settings.extensions.installed.source")}</dt>
                 {/* The tier the resolver assigned, so "found on the internet" is never dressed up as first-party. */}
                 <dd data-installed-source-tier={entry.source.sourceTier}>
@@ -753,9 +825,15 @@ function InstalledPackagesSection({ client, onChanged }: { client: GatewayClient
             {restorable.map((entry) => (
               <li key={entry.packageId} data-restorable-package={entry.packageId}>
                 <strong>
-                  {entry.packageId}@{entry.version}
+                  {entry.displayName === undefined ? `${entry.packageId}@${entry.version}` : `${entry.displayName} ${entry.version}`}
                 </strong>
                 <dl className="cc-fields">
+                  {entry.displayName !== undefined && (
+                    <>
+                      <dt>{t("settings.extensions.installed.packageId")}</dt>
+                      <dd>{entry.packageId}</dd>
+                    </>
+                  )}
                   <dt>{t("settings.extensions.installed.digest")}</dt>
                   <dd>
                     <code>{entry.digest}</code>
