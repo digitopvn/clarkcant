@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 
 import type { ResolvedColorScheme } from "@clarkcant/contracts";
 
+import { StageAgents } from "../agents/stage-agents.tsx";
 import type { GatewayClient } from "../api.ts";
 import { useT } from "../i18n/locale-context.tsx";
 import { OrbAura, type OrbSatellite } from "../orb-aura.tsx";
@@ -42,6 +43,10 @@ export interface StageShellProps {
   onOpenModel: () => void;
   onTalk: () => void;
   onOpenLibrary: () => void;
+  conversationId: string | undefined;
+  /** Opens the view of the coding agents, on one run when it is named. */
+  onOpenAgents: (runId?: string) => void;
+  onManageAgents: () => void;
   /** The conversation's own stop: the reply being written and the actions running in this conversation. */
   onStop: () => void;
   composerInput: RefObject<HTMLTextAreaElement | null>;
@@ -161,6 +166,7 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
   const [startSlot, setStartSlot] = useState<HTMLDivElement | null>(null);
   const [endSlot, setEndSlot] = useState<HTMLDivElement | null>(null);
   const [headlineSlot, setHeadlineSlot] = useState<HTMLDivElement | null>(null);
+  const [agentsSlot, setAgentsSlot] = useState<HTMLDivElement | null>(null);
   const pointer = useRef<HTMLElement | null>(shell);
   pointer.current = shell;
   const chatButton = useRef<HTMLButtonElement>(null);
@@ -323,6 +329,7 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
               “{voice.hearing}”
             </p>
           )}
+          <div ref={setAgentsSlot} />
         </div>
         <div className="cc-onstage-headline" ref={setHeadlineSlot} />
         <section className="cc-onstage-results" aria-label={t("stage.results")} aria-live="polite" aria-relevant="additions">
@@ -331,6 +338,16 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
         </section>
         {!chatOpen && lift && <StageLinks frame={frame} orb={orb} />}
       </div>
+      <StageAgents
+        client={client}
+        refreshKey={props.workKey}
+        conversationId={props.conversationId}
+        slots={{ start: startSlot, end: endSlot, center: agentsSlot }}
+        lift={lift}
+        onOpen={props.onOpenAgents}
+        onManage={props.onManageAgents}
+        composerInput={composerInput}
+      />
 
       {chatOpen && (
         <div className="cc-onstage-chat-head" data-stage-chat-head="true">

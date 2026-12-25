@@ -29,6 +29,7 @@ import { instantSchema } from "./primitives.ts";
  * the newest mini-app here as one, through the same `tools.open` and `tools.save` app intents a click reaches.
  * `/library` opens what the person and Clark made, through the same `artifacts.open` app intent "open my documents"
  * reaches.
+ * `/agents` opens the coding agents’ work, through the same `agents.open` app intent "show my agents" reaches.
  * `/tray` changes what the person has brought to the composer: `/tray attach`, `/tray remove 2`, `/tray pin 1`,
  * `/tray clear`. The same app intents a press and a sentence reach; the files themselves stay where they are.
  *
@@ -52,6 +53,7 @@ export const SLASH_COMMANDS = [
   "tools",
   "tray",
   "library",
+  "agents",
 ] as const;
 export const slashCommandSchema = z.enum(SLASH_COMMANDS);
 export type SlashCommand = z.infer<typeof slashCommandSchema>;

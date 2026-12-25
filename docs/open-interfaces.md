@@ -476,6 +476,25 @@ thing shows several pictures, the label names the one the squares are on, and th
 numbers only while squares are up. Clark gets the thing with `onlyPart`, that rectangle and the size it is measured in.
 [`context-lens.ts`](../packages/contracts/src/context-lens.ts) owns the notation.
 
+### This line of a change
+
+In the line-by-line view of an agent's change, a person points at one line and says or types "this line". The shapes are
+in [`diff-anchor.ts`](../packages/contracts/src/diff-anchor.ts). The routes are the person's own: requests marked
+`cli-api`, `mcp` or `relay` get `403 PERSON_ONLY`.
+
+- `POST /conversations/{id}/diff-anchor` with `{version: 1, binding, headSha, digest, taskId, lineId?}` says which change
+  is open and, with `lineId`, which of its lines is pointed at. An id is `patchLineId(digest, path, line)`. The node reads
+  the patch of that revision itself, through the same checks as `selected-patch`, and keeps the line it finds there.
+  `anchored` returns that line with its text; `watching` means no line was named; `changed` means the change is another
+  revision now, and `no-line` that this one has no such line. `changed`, `no-line` and `unavailable` drop what was held.
+  Text sent by a client is refused with the other extra fields (`400`).
+- `GET` returns the held `line` and what became of the last sentence about it (`heard`: `asking`, `sent`, `declined`,
+  `stale` or `unavailable`). `DELETE` forgets both. They are kept in the node's memory for ten minutes at most.
+- While a change is open, a typed or spoken sentence that says "this line" is checked against the change as it is then. A
+  question about the line reaches the model turn with the line in its data. A request to change it is repeated back with
+  the line first, and reaches the turn only after "yes"; "no" changes nothing. The wait for the answer ends after two minutes,
+  or with another sentence. A change that has moved on is refused with that reason.
+
 ### Reading a long conversation
 
 A conversation can grow far past what one read should carry, so the timeline route answers one page of its messages,
@@ -1557,6 +1576,10 @@ reports a command's output only when it ends and no exit code. A `restricted` Cl
 or keep a list of steps, so it reports neither, and some of its models keep no list in any posture. An unknown
 run is `404 RUN_NOT_FOUND`, and a bad query `400 INVALID_SCHEMA`. Runs and what they reported are deleted with their
 conversation.
+
+The app draws these two routes and `GET /work` as one card per agent on the stage, and as a view of one run. The view
+opens for `/agents`, for a whole sentence such as “show my agents”, and for the `agents.open` app intent, which the
+agent's `control_app` can ask for. Stop there is `POST /work/{taskId}/cancel`, one piece of work at a time.
 
 `GET /coding-agents/copies` lists the working copies those agents left on the node's machine, last changed first:
 `{ copies, omitted }`, at most 200. Each has `copyId`, `project`, `path`, `inUse`, `bytes` (at least that many when

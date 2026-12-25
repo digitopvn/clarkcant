@@ -522,6 +522,10 @@ bạn · 1 thông báo mới"), không bằng một chấm màu. Xem §6.7.
 
 Những gì một lượt làm ra hoặc hỏi lại đứng thành thẻ hai bên Orb, nối bằng nét đứt trang trí, khi cửa sổ từ 1180 × 640 và chat đóng, hoặc trên sân khấu cạnh chat đang mở từ 900 × 600, lúc đó chat giữ một nhãn để đưa tiêu điểm tới từng thẻ. Cửa sổ nhỏ hơn, canvas đang mở, hoặc có mục ghim cạnh chat đang mở thì kết quả xếp chồng trong lịch sử; thẻ terminal, trình duyệt và điều khiển máy luôn ở đó. Thẻ vẫn là khối đó, cùng trình vẽ và trạng thái xem, nên việc dời chỗ không đổi điều nó làm được. Các bước của lượt là những nhãn lấy từ hoạt động công cụ đã ghi, chỉ kèm thời lượng khi ghi được cả lúc bắt đầu và kết thúc. Lượt mà node tự làm tiếp sau khi được duyệt vẫn là lượt đó. Header cũng mở được Thư viện Artifact, và ngăn kéo có tiêu đề theo ngày. Phiên nói thường bắt đầu trên sân khấu chính là thanh lệnh, nên sân khấu cùng các trạng thái nghe, nói và tắt mic của Orb vẫn hiển thị; màn hình nói đầy đủ mở ra khi cần người dùng (và từ Orb), còn giọng nói ở bố cục cổ điển không đổi.
 
+**Coding agent.** Khi có coding agent đang làm hoặc đang chờ, sân khấu giữ mỗi agent một thẻ bên cạnh Orb, xếp sau các thẻ của lượt để câu hỏi đang chờ luôn đứng trước: tên, dự án và nhánh, trạng thái, việc được giao, và chỉ những gì agent đã báo (bước đã xong, file mà bản sao của nó đã đổi, lệnh đang chạy hoặc câu cuối nó viết). Dưới Orb có một dòng cho biết bao nhiêu agent đang làm và, khi có việc đang chờ, việc nào làm trước; một khung liệt kê các CLI agent tìm thấy trên máy và mức quyền mà việc giao tiếp theo sẽ có. Nút Dừng trên thẻ chỉ kết thúc đúng việc đó, và là điều khiển khác với nút Dừng của thanh lệnh. Nhắn riêng đặt đầu câu vào composer để người dùng viết tiếp rồi tự gửi. Thẻ biến mất khi việc kết thúc, và cuộc trò chuyện cho biết nó kết thúc ra sao.
+
+Chi tiết mở một lượt chạy thành màn xem riêng: việc được giao và lúc được nhờ, các bước của agent kèm giờ, file đã đổi, việc bắt đầu tiếp theo, cùng các tab Hoạt động, Thay đổi và Kết quả lệnh, các lượt khác chỉ cách một lần bấm. Màn này cũng mở được bằng `/agents`, bằng một câu trọn vẹn như “xem các agent”, và bằng intent `agents.open` của agent, ở cả hai bố cục. Đóng nó không dừng gì cả và trả tiêu điểm về nơi đã mở. Cửa sổ quá hẹp cho thẻ thì giữ một nút dưới Orb để mở màn xem.
+
 ### 6.2 Hero
 
 Giữ orb + prompt, nhưng suggestion chips nên là **dynamic recent intents** thay vì bốn câu cố định lâu dài:
@@ -960,6 +964,17 @@ lại Clark làm, với những gì đang có trên canvas ở trước mặt.
   nói tới tất cả thì Clark chừa nó ra.
 - **Chỉ làm cho người đang ở đây.** Việc chạy nền, nút trong một widget, máy khác, chương trình và coding agent không thể
   thay đổi canvas bằng cách này, kể cả bằng cách hỏi trước để được đồng ý. Chữ viết trong các thứ trên canvas không bao giờ được coi là yêu cầu.
+
+### 7.8 “Dòng này” của một thay đổi
+
+Thay đổi của một coding agent mở ra được theo từng dòng. Người dùng chỉ vào một dòng, bằng cách bấm hoặc bằng phím mũi
+tên và Enter, rồi nói hoặc gõ "dòng này". Dòng được chỉ còn giữ khi tấm xem còn mở, và ô soạn cùng thanh giọng nói vẫn
+trong tầm tay.
+
+- Một dòng thuộc về một phiên bản của thay đổi. Khi thay đổi đã khác đi, Clark nói rõ và không làm gì với dòng cũ;
+- trước khi sửa bất cứ gì, Clark nói mình hiểu là dòng nào, đọc lại yêu cầu, rồi chờ đúng hay không. Câu hỏi về dòng đó
+  được trả lời ngay;
+- đóng tấm xem thì dòng đang chỉ cũng được quên.
 
 ---
 

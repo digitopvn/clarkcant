@@ -24,7 +24,9 @@ import { useTypewriterPlaceholder } from "./typewriter.ts";
 import { VoiceOverlay } from "./VoiceOverlay.tsx";
 import { SettingsPanel } from "./settings/SettingsPanel.tsx";
 import { WidgetLibrarySurface } from "./widget-library/WidgetLibrarySurface.tsx";
+import { AgentView } from "./agents/agent-view.tsx";
 import { ArtifactLibrary } from "./artifact-library/artifact-library.tsx";
+import { requestDraft } from "./dashboard/draft-request.ts";
 import { useLibraryHost } from "./artifact-library/use-library-host.ts";
 import { applyLibraryAction } from "./widget-library/widget-library-state.ts";
 import { COMPOSED, newestComposed } from "./saved-tools/newest-composed.ts";
@@ -76,6 +78,7 @@ import { useSendWithFiles } from "./use-send-with-files.ts";
 import { useRememberedDraft, useSavedDraft } from "./use-saved-draft.ts";
 import { useLookForReply, useRefreshOnReturn, useReplyElsewhere } from "./use-reply-elsewhere.ts";
 import { useBlockActions } from "./use-block-actions.ts";
+import { DiffReviewHost } from "./diff-review/diff-review-sheet.tsx";
 import { createWebsiteReviews } from "./website-reviews.ts";
 import { useComposerTextareaHeight } from "./use-composer-textarea-height.ts";
 import { useSurfaceRenderer } from "./use-surface-renderer.tsx";
@@ -1045,6 +1048,9 @@ export function Conversation({
           onOpenModel={() => void appIntents.openSettings("ai")}
           onTalk={() => void talkFromHere(openVoice)}
           onOpenLibrary={() => appIntents.clickIntent("artifacts.open")}
+          conversationId={conversationId}
+          onOpenAgents={appIntents.openAgentView}
+          onManageAgents={() => void appIntents.openSettings("control")}
           onStop={stopConversation}
           composerInput={composerInput}
         />
@@ -1326,6 +1332,19 @@ export function Conversation({
 
       {/* What the person and Clark made. */}
       {appIntents.artifactsOpen && <ArtifactLibrary client={client} onClose={() => appIntents.setArtifactsOpen(false)} {...library} />}
+      {appIntents.agentView && (
+        <AgentView
+          client={client}
+          conversationId={conversationId}
+          runId={appIntents.agentView.runId}
+          onClose={appIntents.closeAgentView}
+          onManage={() => {
+            appIntents.closeAgentView();
+            void appIntents.openSettings("control");
+          }}
+          onMessage={requestDraft}
+        />
+      )}
 
       {/*
         What a highlighted passage can be turned into.
@@ -1343,6 +1362,17 @@ export function Conversation({
           await client.startBackground({ conversationId, text });
           setBackgroundTick((tick) => tick + 1);
         }}
+      />
+
+      {/* Outside the cards: a change stays open line by line when its card has left the stage for a new turn. */}
+      <DiffReviewHost
+        api={client.diffAnchor}
+        actions={blockActions.gitObservation}
+        conversationId={conversationId}
+        changeKey={String(written)}
+        busy={busy}
+        // Its own sentence: the composer's draft and files stay the person's.
+        send={(text) => void send(text, { references: [] })}
       />
 
       {voiceOpen && (

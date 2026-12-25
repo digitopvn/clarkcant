@@ -61,6 +61,7 @@ const NOTES: Record<SlashCommand, Record<Locale, string>> = {
   tools: { vi: "Mở công cụ đã lưu, hoặc lưu widget mới nhất: /tools save", en: "Open your saved tools, or save the newest widget: /tools save" },
   tray: { vi: "Đổi những gì sẽ đi cùng tin nhắn: /tray remove 2, /tray clear", en: "Change what goes with your message: /tray remove 2, /tray clear" },
   library: { vi: "Mở thư viện những gì bạn và Clark đã tạo", en: "Open the library of what you and Clark made" },
+  agents: { vi: "Xem các agent lập trình đang làm gì", en: "See what your coding agents are doing" },
 };
 
 /** What the composer's picker says beside a command, in the person's language. */
@@ -208,6 +209,7 @@ export async function answerSlashCommand(
     case "tools":
     case "tray":
     case "library":
+    case "agents":
       return appIntentAnswer(services, input, locale);
     case "model":
       return modelAnswer(services, argument, say, card);

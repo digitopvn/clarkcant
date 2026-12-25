@@ -86,6 +86,10 @@ export interface AppIntentSurfacesState {
   /** Whether the library of what the person and Clark made is open over the conversation. */
   artifactsOpen: boolean;
   setArtifactsOpen: (open: boolean) => void;
+  /** The view of the coding agents, when it is open, and the run it was asked to show. */
+  agentView: { runId: string | undefined } | undefined;
+  openAgentView: (runId?: string) => void;
+  closeAgentView: () => void;
   intentNotice: string | undefined;
   deletionQuestion: Extract<AppIntentDecision, {kind: "needs-confirmation"}> | undefined;
   answeringDeletion: boolean;
@@ -250,6 +254,8 @@ export function useAppIntentSurfaces({
   const [inboxTarget, setInboxTarget] = useState<string | undefined>(undefined);
   const clearInboxTarget = useCallback(() => setInboxTarget(undefined), []);
   const [artifactsOpen, setArtifactsOpen] = useState(false);
+  const [agentView, setAgentView] = useState<{ runId: string | undefined } | undefined>(undefined);
+  const closeAgentView = useCallback(() => setAgentView(undefined), []);
   const [intentNotice, setIntentNotice] = useState<string | undefined>(undefined);
   const [noticeUndo, setNoticeUndo] = useState<NoticeUndo | undefined>(undefined);
   const [pendingIntent, setPendingIntent] = useState<AppIntentDecision | undefined>(undefined);
@@ -316,11 +322,14 @@ export function useAppIntentSurfaces({
   }, [currentMode, requestMode, t]);
 
   // Settings can hand off to the library or inbox. Leave that surface usable until it too closes.
-  const panelOpen = uiCheckOpen || widgetLibrary.open || inboxOpen || artifactsOpen;
+  const panelOpen = uiCheckOpen || widgetLibrary.open || inboxOpen || artifactsOpen || agentView !== undefined;
   // Modals do not nest: whatever else opens over the conversation takes the artifact library's place.
   useLayoutEffect(() => {
     if (uiCheckOpen || widgetLibrary.open || inboxOpen) setArtifactsOpen(false);
   }, [uiCheckOpen, widgetLibrary.open, inboxOpen]);
+  useLayoutEffect(() => {
+    if (uiCheckOpen || widgetLibrary.open || inboxOpen || artifactsOpen) setAgentView(undefined);
+  }, [artifactsOpen, uiCheckOpen, widgetLibrary.open, inboxOpen]);
   useLayoutEffect(() => {
     if (!settingsWindow || settingsWindow === "opening" || settingsWindow === "closing") return;
     if (windowMode === "orb" || windowMode === "compact") {
@@ -347,6 +356,15 @@ export function useAppIntentSurfaces({
     cancelPendingSettings();
     setInboxOpen(false);
     setWidgetLibrary((current) => applyLibraryAction(current, { kind: "open", mode, ...(target === undefined ? {} : { target }) }));
+  }, [cancelPendingSettings]);
+
+  const openAgentView = useCallback((runId?: string): void => {
+    cancelPendingSettings();
+    setUiCheckOpen(false);
+    setWidgetLibrary(CLOSED_LIBRARY);
+    setInboxOpen(false);
+    setArtifactsOpen(false);
+    setAgentView({ runId });
   }, [cancelPendingSettings]);
 
   const openSavedTools = useCallback((tools: SavedToolsView): void => {
@@ -428,6 +446,7 @@ export function useAppIntentSurfaces({
       goHome: () => {
         cancelPendingSettings();
         setArtifactsOpen(false);
+        setAgentView(undefined);
         canvas?.close();
         restartSession();
       },
@@ -439,6 +458,11 @@ export function useAppIntentSurfaces({
         setWidgetLibrary(CLOSED_LIBRARY);
         setInboxOpen(false);
         setArtifactsOpen(true);
+      },
+      openAgents: async () => {
+        // As for the library: the Orb and the voice bar have no room for it.
+        if (currentMode.current === "orb" || currentMode.current === "compact") await changeMode("expand");
+        openAgentView();
       },
       openFilePicker: () => attachmentInput.current?.click(),
       endVoice: () => setVoiceOpen(false),
@@ -452,6 +476,7 @@ export function useAppIntentSurfaces({
         setWidgetLibrary(CLOSED_LIBRARY);
         setInboxOpen(false);
         setArtifactsOpen(false);
+        setAgentView(undefined);
         canvas?.close();
       },
       // Awaited, so "switched" is reported only once the pool has switched; a refusal becomes the run's reason.
@@ -509,6 +534,7 @@ export function useAppIntentSurfaces({
               setWidgetLibrary(CLOSED_LIBRARY);
               setInboxOpen(false);
               setArtifactsOpen(false);
+              setAgentView(undefined);
               return canvas.run(intent);
             },
           }),
@@ -524,6 +550,7 @@ export function useAppIntentSurfaces({
                 setWidgetLibrary(CLOSED_LIBRARY);
                 setInboxOpen(false);
                 setArtifactsOpen(false);
+                setAgentView(undefined);
               }
               return lens.run(intent);
             },
@@ -567,6 +594,7 @@ export function useAppIntentSurfaces({
     currentMode,
     openWidgetLibrary,
     openSavedTools,
+    openAgentView,
     openMiniApp,
     latestComposed,
     openSettings,
@@ -764,6 +792,9 @@ export function useAppIntentSurfaces({
     clearInboxTarget,
     artifactsOpen,
     setArtifactsOpen,
+    agentView,
+    openAgentView,
+    closeAgentView,
     intentNotice,
     deletionQuestion,
     answeringDeletion,

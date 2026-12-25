@@ -675,8 +675,9 @@ whenReady(root, (api) => {
       const next = dragged(event);
       dragging = undefined;
       const moved = Object.entries(next).some(([key, value]) => value !== ended.from[key]);
-      if (moved) change(ended.id, next);
-      else render();
+      if (moved) void change(ended.id, next);
+      // A drag brings no click to wait for, so what it changed is drawn now.
+      render();
     }
     dragging = undefined;
   });

@@ -186,6 +186,7 @@ import { answerWidgetPerform } from "./frame-performs.ts";
 import { verifiedPreviewPng, websitePreviewSchema, type WebsitePreviewBinding } from "./website-preview-bytes.ts";
 import { playVoicePreview } from "./voice-preview.ts";
 import { createMemoryApi, type MemoryApi } from "./memory/memory-api.ts";
+import { createDiffAnchorApi, type DiffAnchorApi } from "./diff-review/anchor-api.ts";
 import { createSavedToolsApi, type SavedToolsApi } from "./saved-tools/saved-tools-api.ts";
 import { createScreensApi, type ScreensApi } from "./workspace/handoff.ts";
 import { createWorkspaceApi, type WorkspaceApi } from "./workspace/workspace-api.ts";
@@ -1205,6 +1206,11 @@ export class GatewayClient {
 
   /** What the owner does with what Clark remembers. Reading the notes is `listMemories`. */
   readonly memory: MemoryApi = createMemoryApi((method, path, body) => this.#call(method, path, body));
+
+  /** The change the person has open line by line, and the line they point at (`diff-review/`). */
+  readonly diffAnchor: DiffAnchorApi = createDiffAnchorApi((method, path, body) =>
+    this.#call(method, path, body, { cache: "no-store", signal: AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS) }),
+  );
 
   /** The tools the person saved (`saved-tools/`). */
   readonly savedTools: SavedToolsApi = createSavedToolsApi((method, path, body) =>

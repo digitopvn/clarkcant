@@ -493,6 +493,7 @@ const CONTROL_APP_KINDS = [
   "canvas.change",
   "tools.open",
   "artifacts.open",
+  "agents.open",
   "tools.save",
   "photo.edit",
 ] as const;
@@ -641,6 +642,7 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
       "or open the tools the person saved (tools.open), or open the form that saves the newest mini-app in this " +
       "conversation as a tool (tools.save: the person reviews it and saves; you cannot save, change or export one), " +
       "or open the library of documents, spreadsheets, files and saved tools the person and you made (artifacts.open), " +
+      "or open the view of what the coding agents on this machine are doing (agents.open), " +
       "or edit the photo they have open, have attached or just sent (photo.edit, up to four changes as one step to undo: brightness, contrast, " +
       "saturation, a square crop, undo or redo; select-removal only opens marking, the person marks what to remove and starts it; " +
       "tell them the values the answer reports, not the ones you asked for). " +

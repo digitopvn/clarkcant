@@ -484,6 +484,25 @@ thứ có nhiều ảnh, nhãn nói rõ các ô nằm trên ảnh nào, và các
 số khi các ô đang hiện. Clark nhận thứ đó kèm `onlyPart`, gồm hình chữ nhật ấy và kích thước dùng để đo.
 [`context-lens.ts`](../packages/contracts/src/context-lens.ts) quy định cách ghi này.
 
+### Dòng này của một thay đổi
+
+Ở màn hình xem từng dòng thay đổi của một agent, người dùng chỉ vào một dòng rồi nói hoặc gõ "dòng này". Hình dạng dữ
+liệu nằm ở [`diff-anchor.ts`](../packages/contracts/src/diff-anchor.ts). Các đường dẫn này dành riêng cho người dùng:
+yêu cầu có dấu `cli-api`, `mcp` hoặc `relay` nhận `403 PERSON_ONLY`.
+
+- `POST /conversations/{id}/diff-anchor` với `{version: 1, binding, headSha, digest, taskId, lineId?}` cho biết đang mở
+  thay đổi nào và, khi có `lineId`, đang chỉ dòng nào. Mã dòng là `patchLineId(digest, path, line)`. Node tự đọc bản vá
+  của đúng phiên bản đó, qua cùng các bước kiểm tra như `selected-patch`, và giữ dòng nó tìm thấy ở đó. `anchored` trả
+  dòng đó kèm nội dung; `watching` là chưa chỉ dòng nào; `changed` là thay đổi nay đã ở phiên bản khác, còn `no-line` là
+  phiên bản này không có dòng đó. `changed`, `no-line` và `unavailable` bỏ luôn dòng đang giữ. Nội dung dòng do client
+  gửi lên bị từ chối như mọi trường thừa khác (`400`).
+- `GET` trả `line` đang giữ và kết cục của câu nói gần nhất về dòng đó (`heard`: `asking`, `sent`, `declined`, `stale`
+  hoặc `unavailable`). `DELETE` quên cả hai. Chúng chỉ nằm trong bộ nhớ của node, tối đa mười phút.
+- Khi đang mở một thay đổi, câu gõ hay câu nói có "dòng này" được đối chiếu với thay đổi tại đúng lúc đó. Câu hỏi về
+  dòng đó đi vào lượt của model kèm dòng trong phần dữ liệu. Yêu cầu sửa được đọc lại kèm dòng trước, và chỉ đi vào lượt
+  của model sau khi người dùng nói "đúng"; nói "không" thì không sửa gì. Lời chờ này hết sau hai phút hoặc khi có câu
+  khác. Thay đổi đã khác đi thì bị từ chối kèm lý do.
+
 ### Đọc một hội thoại dài
 
 Một hội thoại có thể dài hơn rất nhiều so với lượng một lần đọc nên mang, nên route timeline trả về một trang tin nhắn,
@@ -1581,6 +1600,10 @@ sao, và không lưu nội dung tệp hay diff. Phần nào agent không báo th
 lệnh kết thúc và không báo mã thoát. Lượt Claude Code ở `restricted` không có công cụ chạy lệnh hay giữ danh sách bước nên
 không báo cả hai, và một số model của nó không giữ danh sách ở mức quyền nào. Lượt không tồn tại trả
 `404 RUN_NOT_FOUND`, query sai trả `400 INVALID_SCHEMA`. Lượt chạy và những gì nó báo bị xóa cùng hội thoại của chúng.
+
+Ứng dụng vẽ hai route này cùng `GET /work` thành một thẻ cho mỗi agent trên sân khấu, và một màn xem riêng cho một lượt
+chạy. Màn đó mở bằng `/agents`, bằng một câu nói trọn vẹn như “xem các agent”, và bằng app intent `agents.open`, mà
+`control_app` của agent có thể yêu cầu. Nút Dừng ở đó là `POST /work/{taskId}/cancel`, mỗi lần một việc.
 
 `GET /coding-agents/copies` liệt kê các bản sao làm việc mà những agent đó để lại trên máy của node, bản đổi gần nhất
 trước: `{ copies, omitted }`, tối đa 200. Mỗi bản có `copyId`, `project`, `path`, `inUse`, `bytes` (ít nhất chừng đó khi

@@ -1,0 +1,171 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import {
+  diffAnchorResponseSchema, diffAnchorStateSchema, gitObservationResponseSchema, patchLineId, readPatch, selectedPatchResponseSchema,
+  type DiffAnchorResponse, type GitObservationBinding, type SelectedPatchRequest,
+} from "@clarkcant/contracts";
+import { afterEach, beforeEach, describe, expect } from "vitest";
+
+import { trackedTests } from "../../../tools/test-cleanup.ts";
+import { agentRunBinding } from "../src/git-observation.ts";
+import { asksAboutLine, mentionsDiffLine, readLineAnswer } from "../src/diff-anchor/words.ts";
+import { agentNode, conversationId, type AgentNode } from "./fixtures/coding-agents/node.ts";
+
+/**
+ * "This line" of a diff: the node reads the line from the agent's real copy, refuses one from an older revision, and
+ * gives Clark a request about it only after the person said yes to what was understood.
+ */
+const { it, settled } = trackedTests(60_000);
+
+const ANCHOR = `/conversations/${conversationId}/diff-anchor`;
+const COMPOSER = { "x-clarkcant-surface": "composer" };
+
+describe("the words about a pointed-at line", () => {
+  it("knows a sentence that means this line, a question about it, and a yes or a no", () => {
+    for (const said of ["dòng này đổi mặc định thành 50", "xoá dòng đó đi", "sua dong nay", "change this line to 50", "what does the selected line do?"]) {
+      expect(mentionsDiffLine(said), said).toBe(true);
+    }
+    for (const said of ["đổi mặc định thành 50", "cái này là gì", "this deadline moved", "dòng tiền tháng này"]) expect(mentionsDiffLine(said), said).toBe(false);
+    for (const said of ["dòng này làm gì?", "what does this line do", "giải thích dòng này", "tại sao dòng này lại vậy"]) expect(asksAboutLine(said), said).toBe(true);
+    for (const said of ["dòng này đổi mặc định thành 50", "change this line to 50"]) expect(asksAboutLine(said), said).toBe(false);
+    for (const said of ["đúng", "Đúng, sửa đi.", "đúng rồi nhé", "yes", "Yes, edit it", "ok"]) expect(readLineAnswer(said), said).toBe("yes");
+    for (const said of ["không", "không phải dòng này", "no", "Not this line", "wrong line"]) expect(readLineAnswer(said), said).toBe("no");
+    for (const said of ["đúng không?", "đổi thành 60", "yes but use 60 instead"]) expect(readLineAnswer(said), said).toBeUndefined();
+  });
+});
+
+describe("pointing at a line of an agent's diff", () => {
+  let node: AgentNode;
+  /** What reached the model: the guidance and the data of each turn. */
+  let turns: { text: string; note: string; data: string }[];
+
+  beforeEach(() => {
+    node = agentNode();
+    turns = [];
+    node.services.conductor.respondWithModel = async (input) => {
+      turns.push({ text: input.text, note: input.note ?? "", data: input.dataAtStart?.() ?? "" });
+      return { text: "Đã rõ.", segments: [], provider: "scripted", model: "scripted", elapsedMs: 1 };
+    };
+  });
+  afterEach(async () => {
+    await settled();
+    await node.close();
+  });
+
+  /** A finished run and the revision of its diff, as the page reads it. */
+  const worked = async (): Promise<{ taskId: string; revision: SelectedPatchRequest; lineId: (text: string) => string }> => {
+    const taskId = await node.started("Have claude work on Atlas", {
+      action: "start", agent: "claude", project: "Atlas", instructions: "[[write account.ts|export function getUserId() { return 2; }]] [[write notes.md|Ghi chú]]",
+    });
+    expect((await node.settled(taskId)).state).toBe("succeeded");
+    const binding = agentRunBinding(node.services, taskId) as GitObservationBinding;
+    const checked = gitObservationResponseSchema.parse((await node.request("POST", `/tasks/${taskId}/diff-status`, binding)).body);
+    if (checked.status === "unavailable") throw new Error("The diff cannot be read.");
+    const revision = { version: 1 as const, binding, headSha: checked.headSha, digest: checked.digest };
+    const read = selectedPatchResponseSchema.parse((await node.request("POST", `/tasks/${taskId}/selected-patch`, revision)).body);
+    if (read.status !== "available") throw new Error(`The patch is ${read.status}.`);
+    const files = readPatch(read.patch);
+    const lineId = (text: string): string => {
+      for (const file of files) {
+        const line = file.hunks.flatMap((hunk) => hunk.lines).find((one) => one.text.includes(text));
+        if (line) return patchLineId(revision.digest, file.path, line);
+      }
+      throw new Error(`No line with ${text}`);
+    };
+    return { taskId, revision, lineId };
+  };
+
+  const point = async (taskId: string, revision: SelectedPatchRequest, lineId?: string): Promise<DiffAnchorResponse> => {
+    const answer = await node.request("POST", ANCHOR, { ...revision, taskId, ...(lineId === undefined ? {} : { lineId }) }, COMPOSER);
+    expect(answer.status).toBe(200);
+    return diffAnchorResponseSchema.parse(answer.body);
+  };
+  const state = async () => diffAnchorStateSchema.parse((await node.request("GET", ANCHOR, undefined, COMPOSER)).body);
+  const type = async (text: string): Promise<void> => {
+    expect((await node.request("POST", `/conversations/${conversationId}/messages`, { text }, COMPOSER)).status).toBeLessThan(300);
+  };
+
+  it("anchors only a line it reads in that revision, with its own words for it", async () => {
+    const { taskId, revision, lineId } = await worked();
+    expect(await point(taskId, revision)).toEqual({ status: "watching" });
+    expect(await point(taskId, revision, lineId("return 2"))).toEqual({
+      status: "anchored",
+      line: { lineId: lineId("return 2"), path: "account.ts", side: "new", number: 1, kind: "add", text: "export function getUserId() { return 2; }" },
+    });
+    expect((await point(taskId, revision, lineId("return 1"))).status).toBe("anchored");
+    expect((await state()).line).toMatchObject({ side: "old", number: 1, kind: "remove" });
+
+    // A line the client made up finds nothing, and drops the one held before.
+    expect(await point(taskId, revision, `${revision.digest.slice(7, 23)}:new:99:account.ts`)).toEqual({ status: "no-line" });
+    expect(await state()).toEqual({});
+    // The text of a line is never taken from a client.
+    const extra = await node.request("POST", ANCHOR, { ...revision, taskId, text: "return 3" }, COMPOSER);
+    expect(extra.status).toBe(400);
+    // Another program on the node's machine surfaces cannot say what the person points at.
+    expect((await node.request("POST", ANCHOR, { ...revision, taskId }, { "x-clarkcant-surface": "mcp" })).status).toBe(403);
+  });
+
+  it("refuses a line of an older revision, when it is pointed at and when it is spoken of", async () => {
+    const { taskId, revision, lineId } = await worked();
+    const id = lineId("return 2");
+    expect((await point(taskId, revision, id)).status).toBe("anchored");
+    writeFileSync(join(node.worktree(taskId) ?? "", "account.ts"), "export function getUserId() { return 3; }\n");
+
+    await type("dòng này đổi thành 50");
+    expect(node.said()).toContain("thuộc bản cũ");
+    expect(turns).toEqual([]);
+    expect((await state()).heard).toMatchObject({ state: "stale", lineId: id });
+    // A yes afterwards has nothing to confirm.
+    await type("đúng");
+    expect(turns.map(({ note }) => note).join()).not.toContain("diffLine");
+
+    expect(await point(taskId, revision, id)).toEqual({ status: "changed" });
+    expect(await state()).toEqual({});
+  });
+
+  it("says what it understood first, and hands Clark the line and the request only after a yes", async () => {
+    const { taskId, revision, lineId } = await worked();
+    await point(taskId, revision, lineId("return 2"));
+
+    await type("đổi dòng này để trả về 50");
+    expect(turns).toEqual([]);
+    expect(node.said()).toContain("Mình hiểu là: dòng 1 của account.ts, đang là “export function getUserId() { return 2; }”.");
+    expect((await state()).heard).toEqual({ sentence: "đổi dòng này để trả về 50", lineId: lineId("return 2"), state: "asking" });
+
+    await type("đúng, sửa đi");
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.note).toContain("diffLine");
+    expect(JSON.parse(turns[0]?.data ?? "{}")).toMatchObject({
+      request: "đổi dòng này để trả về 50",
+      diffLine: { file: "account.ts", side: "new", line: 1, text: "export function getUserId() { return 2; }", run: taskId, revision: { digest: revision.digest } },
+    });
+    expect((await state()).heard?.state).toBe("sent");
+  });
+
+  it("changes nothing on a no, asks about a line without a yes, and asks for one when none is pointed at", async () => {
+    const { taskId, revision, lineId } = await worked();
+    await point(taskId, revision);
+    await type("dòng này đổi thành 50");
+    expect(node.said()).toContain("Bạn chưa chỉ dòng nào");
+
+    await point(taskId, revision, lineId("return 2"));
+    await type("dòng này đổi thành 50");
+    await type("không phải dòng này");
+    expect(node.said()).toContain("mình không sửa gì");
+    expect(turns).toEqual([]);
+    expect((await state()).heard?.state).toBe("declined");
+
+    await type("dòng này làm gì?");
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.note).toContain("asking about that line");
+    expect(JSON.parse(turns[0]?.data ?? "{}")).toMatchObject({ diffLine: { file: "account.ts", line: 1 } });
+    expect(JSON.parse(turns[0]?.data ?? "{}")).not.toHaveProperty("request");
+
+    // Once the diff is closed, "this line" means nothing about it.
+    await node.request("DELETE", ANCHOR, undefined, COMPOSER);
+    await type("dòng này đổi thành 50");
+    expect(turns).toHaveLength(2);
+    expect(turns[1]?.note).not.toContain("diffLine");
+  });
+});

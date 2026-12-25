@@ -50,6 +50,8 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   const [first, second, third, fourth, fifth, sixth] = segments;
   // Private comparisons and draft previews belong to the person.
   if (verb === "POST" && first === "tasks" && (third === "diff-status" || third === "selected-patch" || third === "review-selected-patch" || third === "readme-review" || third === "readme-preview" || third === "readme-undo") && segments.length === 3) return true;
+  // The line of a diff a person points at, and what they then said about it: "this line" acts on what only they may set.
+  if (first === "conversations" && third === "diff-anchor" && segments.length === 3) return true;
   // POST /tasks/:id/changes, /changes/bring and /changes/take-out: what of an agent's work goes into the person's own
   // folder. An agent reaching this node through a relay could otherwise accept its own work.
   if (first === "tasks" && third === "changes") return true;

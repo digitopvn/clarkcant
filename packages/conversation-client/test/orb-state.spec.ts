@@ -49,6 +49,14 @@ describe("the work that orbits the Orb", () => {
 
     expect(runningSatellites(work)).toEqual([]);
   });
+
+  it("carries the colour of the coding agent doing it", () => {
+    const work = [entry("a", { kind: "task", agent: "Claude Code" }), entry("b", { kind: "task", agent: "Codex" }), entry("c")];
+
+    const colours = runningSatellites(work).map((satellite) => satellite.color);
+    expect(new Set(colours).size).toBe(3);
+    expect(colours[2]).toBe("var(--cc-accent)");
+  });
 });
 
 describe("the state around the Orb", () => {

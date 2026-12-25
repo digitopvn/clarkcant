@@ -1,6 +1,7 @@
 /** What the stage draws around the Orb, decided from what is really happening. */
 import type { WorkEntry } from "@clarkcant/contracts";
 
+import { agentKind, agentTint } from "../agents/agent-model.ts";
 import type { OrbAuraState, OrbSatellite } from "../orb-aura.tsx";
 import type { StageVoice } from "./stage-presence.ts";
 
@@ -34,5 +35,5 @@ export function auraState(input: {
 export function runningSatellites(work: readonly WorkEntry[]): OrbSatellite[] {
   return work
     .filter((entry) => entry.state === "running" && entry.idle !== true)
-    .map((entry) => ({ id: entry.workId, color: "var(--cc-accent)" }));
+    .map((entry) => ({ id: entry.workId, color: entry.agent === undefined ? "var(--cc-accent)" : agentTint(agentKind(entry.agent)) }));
 }

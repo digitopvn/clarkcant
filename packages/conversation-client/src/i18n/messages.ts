@@ -34,12 +34,14 @@ import { MESSAGES_PROVIDERS_EN, MESSAGES_PROVIDERS_VI } from "./messages-provide
 import { MESSAGES_MODEL_PICKER_EN, MESSAGES_MODEL_PICKER_VI } from "./messages-model-picker.ts";
 import { MESSAGES_SAVED_TOOLS_EN, MESSAGES_SAVED_TOOLS_VI } from "./messages-saved-tools.ts";
 import { MESSAGES_DASHBOARD_EN, MESSAGES_DASHBOARD_VI } from "./messages-dashboard.ts";
+import { MESSAGES_AGENT_VIEW_EN, MESSAGES_AGENT_VIEW_VI } from "./messages-agent-view.ts";
 import { MESSAGES_ARTIFACT_LIBRARY_EN, MESSAGES_ARTIFACT_LIBRARY_VI } from "./messages-artifact-library.ts";
 import { MESSAGES_SETTINGS_VI, MESSAGES_SETTINGS_EN } from "./messages-settings.ts";
 import { MESSAGES_SHELL_EN, MESSAGES_SHELL_VI } from "./messages-shell.ts";
 import { MESSAGES_SURFACE_STATUS_EN, MESSAGES_SURFACE_STATUS_VI } from "./messages-surface-status.ts";
 import { MESSAGES_TIMELINE_EN, MESSAGES_TIMELINE_VI } from "./messages-timeline.ts";
 import { MESSAGES_STAGE_EN, MESSAGES_STAGE_VI } from "./messages-stage.ts";
+import { MESSAGES_DIFF_REVIEW_EN, MESSAGES_DIFF_REVIEW_VI } from "./messages-diff-review.ts";
 import { MESSAGES_LENS_EN, MESSAGES_LENS_VI } from "./messages-lens.ts";
 import { MESSAGES_ORB_TRAY_EN, MESSAGES_ORB_TRAY_VI } from "./messages-orb-tray.ts";
 import { MESSAGES_TURN_TARGETS_EN, MESSAGES_TURN_TARGETS_VI } from "./messages-turn-targets.ts";
@@ -65,6 +67,7 @@ export const MESSAGES_VI = {
   ...MESSAGES_MODEL_PICKER_VI,
   ...MESSAGES_SAVED_TOOLS_VI,
   ...MESSAGES_ARTIFACT_LIBRARY_VI,
+  ...MESSAGES_AGENT_VIEW_VI,
   ...MESSAGES_SCREENS_VI,
   ...MESSAGES_SETTINGS_VI,
   ...MESSAGES_SHELL_VI,
@@ -76,6 +79,7 @@ export const MESSAGES_VI = {
   ...MESSAGES_MACHINES_VI,
   ...MESSAGES_PROTECTED_SHOT_VI,
   ...MESSAGES_STAGE_VI,
+  ...MESSAGES_DIFF_REVIEW_VI,
   ...MESSAGES_DASHBOARD_VI,
   "settings.title": "Cài đặt",
   "settings.description": "Vài tuỳ chọn. Mọi thứ khác nằm trong hội thoại.",
@@ -134,6 +138,7 @@ export const MESSAGES_EN = {
   ...MESSAGES_MODEL_PICKER_EN,
   ...MESSAGES_SAVED_TOOLS_EN,
   ...MESSAGES_ARTIFACT_LIBRARY_EN,
+  ...MESSAGES_AGENT_VIEW_EN,
   ...MESSAGES_SCREENS_EN,
   ...MESSAGES_SETTINGS_EN,
   ...MESSAGES_SHELL_EN,
@@ -145,6 +150,7 @@ export const MESSAGES_EN = {
   ...MESSAGES_MACHINES_EN,
   ...MESSAGES_PROTECTED_SHOT_EN,
   ...MESSAGES_STAGE_EN,
+  ...MESSAGES_DIFF_REVIEW_EN,
   ...MESSAGES_DASHBOARD_EN,
   "settings.title": "Settings",
   "settings.description": "A few preferences. Everything else lives in the conversation.",

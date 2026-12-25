@@ -91,6 +91,7 @@ import { LiveShadow } from "./voice-live-shadow.ts";
 import { hasPendingApproval } from "./inbox.ts";
 import { SpokenTray } from "./spoken-tray.ts";
 import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
+import type { LineCheck } from "./diff-anchor/turn.ts";
 import type { MeantTurn } from "./scene-grounding/index.ts";
 import type { TurnEvidence } from "./scene-grounding/resolve.ts";
 import { settleSpokenTurn, VoiceTurnScene, type SpokenTurn } from "./scene-grounding/voice-turns.ts";
@@ -402,6 +403,14 @@ export interface VoiceGatewayOptions {
    * host's, or the things themselves for the agent. The typed message goes through the same reading.
    */
   meantBySentence?: (input: { conversationId: ConversationId; text: string; evidence: TurnEvidence | undefined; captures: TurnCaptureRefusal | null | undefined; candidates: readonly string[] | undefined }) => MeantTurn;
+  /**
+   * "This line" while a diff is open (`diff-anchor/turn.ts`). `check` answers `undefined` at once for any sentence that is
+   * not about it; `meant` says what a sentence that is comes to.
+   */
+  diffLine?: {
+    check: (input: { conversationId: ConversationId; text: string }) => Promise<LineCheck> | undefined;
+    meant: (input: { conversationId: ConversationId; text: string; check: LineCheck }) => MeantTurn | undefined;
+  };
   /** Injected by tests so the transport can be exercised without a provider. */
   createAdapter?: () => VoiceProviderAdapter;
   /** A separate adapter that accepts only reply text and identifies its speech frames. */
@@ -762,6 +771,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     type Onset = {
       heard?: true;
       spoken?: SpokenTurn;
+      /** The line of an open diff this sentence is about, read before it was dispatched. */
+      line?: LineCheck;
       /** Another speech start interrupted this receipt before Live settled the original words. */
       interruptedSite?: { offset: number; epoch: number; next?: Onset };
       navigation?: Navigation;
@@ -1199,6 +1210,16 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       });
     };
 
+    /** Read the pointed-at line from its diff before a sentence about it is dispatched; any other sentence goes on at once. */
+    const withDiffLine = (onset: Onset, text: string, run: () => void): void | Promise<void> => {
+      const check = conversationId ? options.diffLine?.check({ conversationId, text }) : undefined;
+      if (check === undefined) return run();
+      return check.then((line) => {
+        onset.line = line;
+        run();
+      });
+    };
+
     /** Who heard a transcript that came from the live session itself. */
     const liveSource = (): { provider: string; model: string } => ({
       provider: adapter?.provider ?? "gemini-live",
@@ -1499,9 +1520,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       freezePicks();
       if (!playbackOnly && queueWorkChoice(heard, at, onset, retryId)) return;
       if (!playbackOnly) settleScene(onset, heard);
-      recognitionQueue = recognitionQueue.then(() => {
+      recognitionQueue = recognitionQueue.then(() => withDiffLine(onset, heard, () => {
         dispatchSentence(playbackOnly ? heard : canonicalWithoutRetry(heard, id, at, liveSource()), at, playbackOnly, onset, retryId, heard);
-      }).catch(dispatchFailed);
+      })).catch(dispatchFailed);
     };
 
     /** Remember an utterance as dispatched, bounded so a long session does not grow this without end. */
@@ -1588,7 +1609,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             if (settled instanceof VoiceInputTooLongError) return rejectOversizedInput();
             if (settled !== undefined) text = settledText(text, settled);
           }
-          dispatchSentence(text, utterance.at, playbackOnly, onset, retryId, utterance.text, undefined, utterance.revision);
+          await withDiffLine(onset, text, () => dispatchSentence(text, utterance.at, playbackOnly, onset, retryId, utterance.text, undefined, utterance.revision));
         })
         .catch(dispatchFailed);
     };
@@ -2109,8 +2130,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // What the sentence points at, by what was on the screen when it began. A canvas action goes on like a spoken
       // command, and anything else reaches the agent with exactly those things beside it.
       const spoken = onset.spoken;
-      const meant = !spoken || symbolEdit || projectMode || pickContextCurrent || reviewIntent || symbolCollisions.length
-        ? undefined : options.meantBySentence?.({ conversationId: askIn, text, evidence: spoken.evidence, captures: spoken.captures, candidates: spoken.candidates });
+      // A line of an open diff was pointed at by hand, so it comes before anything read off the screen.
+      const onLine = onset.line && !projectMode && !pickContextCurrent && !reviewIntent
+        ? options.diffLine?.meant({ conversationId: askIn, text, check: onset.line }) : undefined;
+      const meant = onLine ?? (!spoken || symbolEdit || projectMode || pickContextCurrent || reviewIntent || symbolCollisions.length
+        ? undefined : options.meantBySentence?.({ conversationId: askIn, text, evidence: spoken.evidence, captures: spoken.captures, candidates: spoken.candidates }));
       if (spoken && meant) turnScene?.show(spoken.moment.turn, meant.kind === "none" ? { state: "none", targets: [] } : meant.marks);
       if (meant?.kind === "say" || meant?.kind === "intent") {
         if (meant.kind === "intent") send({ type: "app-intent", decision: meant.decision });

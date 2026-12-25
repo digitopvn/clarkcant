@@ -156,7 +156,19 @@ function start() {
   };
 
   /** A refused text, followed by whatever was typed while it was being saved. */
-  const both = (refused, newer) => (newer ? `${refused} ${newer}` : refused).slice(0, DOC_LIMITS.commentChars);
+  const both = (refused, newer) => (newer ? `${refused} ${newer}` : refused);
+
+  /** What was said about the last attempt no longer holds once another is made. */
+  const retrying = () => {
+    if (/^(refused|conflict)$/u.test(status.getAttribute("data-doc-status") ?? "")) say("idle", "");
+  };
+
+  /** Two texts put back together can be longer than one comment holds; that is said, never cut. */
+  const tooLong = (text) => {
+    if (text.trim().length <= DOC_LIMITS.commentChars) return false;
+    say("refused", t().commentTooLong(DOC_LIMITS.commentChars));
+    return true;
+  };
 
   /* ------------------------------------------------------------ files */
 
@@ -221,8 +233,7 @@ function start() {
     return serial(async () => {
       if (readOnly()) return false;
       saveState = "saving";
-      // A new attempt: what was said about the last one no longer holds.
-      if (/^(refused|conflict)$/u.test(status.getAttribute("data-doc-status") ?? "")) say("idle", "");
+      retrying();
       renderHeader();
       let ref;
       try {
@@ -259,6 +270,7 @@ function start() {
   function saveNotes(extra) {
     return serial(async () => {
       if (readOnly()) return false;
+      retrying();
       const patch = { ...persisted(), ...extra };
       state = readDocumentState(patch);
       if (!(await writeState(patch))) return false;
@@ -656,6 +668,7 @@ function start() {
       reply.addEventListener("keydown", (event) => {
         if (event.key !== "Enter" || reply.value.trim() === "") return;
         event.preventDefault();
+        if (tooLong(reply.value)) return;
         const added = addReply(state, comment.id, { text: reply.value, by: "you", time: new Date().toISOString() });
         if (!added.ok) {
           say("refused", t().commentsFull);
@@ -716,6 +729,7 @@ function start() {
       });
       form.append(field, add);
       add.addEventListener("click", () => {
+        if (tooLong(field.value)) return;
         const added = addComment(state, blocks, { id: randomId(), index: current, text: field.value, by: "you", time: new Date().toISOString() });
         if (!added.ok) {
           if (added.reason === "full") say("refused", t().commentsFull);

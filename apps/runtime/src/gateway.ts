@@ -71,6 +71,7 @@ import { handleSavedToolRoutes } from "./routes/saved-tools.ts";
 import { handleLibraryRoutes } from "./routes/library.ts";
 import { handleMcpRoute } from "./routes/mcp.ts";
 import { handleConversationRoutes, handleRawCommand, letIsolationWaitersGo } from "./routes/conversations.ts";
+import { handleDiffAnchorRoutes } from "./routes/diff-anchor.ts";
 
 /*
  * Re-exported from the module that now owns them, so the voice session keeps importing the same
@@ -472,6 +473,9 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
 
   const libraryResponse = handleLibraryRoutes({ services, request, segments });
   if (libraryResponse !== undefined) return libraryResponse;
+
+  const diffAnchorResponse = await handleDiffAnchorRoutes({ services, request, segments });
+  if (diffAnchorResponse !== undefined) return diffAnchorResponse;
 
   if (segments[0] === "conversations") {
     return await handleConversationRoutes({
