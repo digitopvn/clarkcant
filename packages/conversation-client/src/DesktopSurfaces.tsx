@@ -368,6 +368,16 @@ export function PinnedLiveSurface({
    */
   const graphQueue = useRef({ chain: Promise.resolve(), pending: 0, revision: -1, submitted: 0, lost: false });
   const [graphReadThrough, setGraphReadThrough] = useState(0);
+  /*
+   * A frame is started from the state in `live`, and afterwards keeps its own. So a read taken before the frame was
+   * removed (out of view, or handed to its own window) is older than what it saved, and must not start the next one.
+   */
+  const frameReads = useRef(0);
+  const frameWrite = useRef<Promise<unknown> | undefined>(undefined);
+  const forgetFrameRead = useCallback((): void => {
+    frameReads.current += 1;
+    setLive((previous) => (previous?.kind === "isolated-frame" ? undefined : previous));
+  }, []);
   const latestRevision = useRef(-1);
   if (live !== undefined && "revision" in live) latestRevision.current = live.revision;
 
@@ -391,6 +401,9 @@ export function PinnedLiveSurface({
 
   /** Re-reads the surface; answers whether the read succeeded, so a caller recovering from `error` knows it may. */
   const load = useCallback(async (): Promise<boolean> => {
+    // A frame's write still on its way is part of what this read has to answer with.
+    if (frameWrite.current !== undefined) await frameWrite.current;
+    const reads = frameReads.current;
     const queue = graphQueue.current;
     const submitted = queue.pending === 0 ? queue.submitted : undefined;
     try {
@@ -398,6 +411,8 @@ export function PinnedLiveSurface({
       // A pick can arrive during the previous pick's refresh. The queue reads again after the last write,
       // so an earlier read must leave the newer choice and everything it filters on screen.
       if (submitted !== queue.submitted) return true;
+      // Overtaken: the frame was removed while this was read, and what it saved last may be missing from it.
+      if (reads !== frameReads.current && resolved.kind === "isolated-frame") return true;
       setLive((previous) => keepMountedFrame(previous, resolved));
       setGraphReadThrough(submitted);
       queue.lost = false;
@@ -457,6 +472,7 @@ export function PinnedLiveSurface({
       // The cleanup below released the lease, so the surface must stop saying it holds the live view. Saying
       // "owner" while holding nothing is the exact claim this component exists to avoid making.
       setOwnership("claiming");
+      forgetFrameRead();
       return;
     }
     let cancelled = false;
@@ -535,7 +551,7 @@ export function PinnedLiveSurface({
       // Best effort: the lease is what makes a failed release recoverable.
       void client.releaseLiveOwner(conversationId, instanceId, ownerToken.current).catch(() => undefined);
     };
-  }, [client, conversationId, instanceId, active, load]);
+  }, [client, conversationId, instanceId, active, load, forgetFrameRead]);
 
   const watchesServices =
     active && live?.kind === "isolated-frame" && live.bindings.some((entry) => entry.available !== undefined);
@@ -672,6 +688,8 @@ export function PinnedLiveSurface({
     // A shell older than the unsubscribe returns nothing; there is nothing to remove then.
     const unsubscribe = bridge.onWidgetReattached(() => {
       detachedHere.current = false;
+      // The window's frame saved its own state: this one starts from a read taken after it.
+      forgetFrameRead();
       setDetachedOpen(false);
       void client
         .claimLiveOwner(conversationId, instanceId, {
@@ -686,10 +704,11 @@ export function PinnedLiveSurface({
         })
         .catch(() => {
           setOwnership("elsewhere");
+          return load();
         });
     });
     return typeof unsubscribe === "function" ? unsubscribe : undefined;
-  }, [client, conversationId, instanceId, load]);
+  }, [client, conversationId, instanceId, load, forgetFrameRead]);
 
   /*
    * Leaving with the widget still detached closes its window.
@@ -916,7 +935,11 @@ export function PinnedLiveSurface({
            */
           {...frameHostCallbacks({
             transport: {
-              saveState: (write) => client.saveWidgetState(conversationId, instanceId, write),
+              saveState: (write) => {
+                const saved = client.saveWidgetState(conversationId, instanceId, write);
+                frameWrite.current = saved.catch(() => undefined);
+                return saved;
+              },
               publishSemantic: async (proposal, signal) => {
                 await client.publishWidgetSemantic(conversationId, instanceId, proposal, signal);
               },
