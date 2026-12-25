@@ -29,6 +29,8 @@ async function openNote(): Promise<{ page: Page; frame: FrameLocator }> {
   browser = await chromium.launch({ headless: true, args: await chromiumTestArgs(chromium) });
   const page = await browser.newPage();
   await page.goto(host.url);
+  // The dev host audits the frame half a second after it loads, which takes the focus from a text field being typed in.
+  await page.locator("[data-dev-findings] li").first().waitFor();
   return { page, frame: page.frameLocator("iframe[data-dev-frame]") };
 }
 
@@ -47,6 +49,18 @@ const writeElsewhere = (frame: FrameLocator, patch: Record<string, unknown>): Pr
     await state.update(state.revision(), change);
   }, patch);
 
+/** A write the running frame is not told of, as another surface's reaches a node: its own next write is refused. */
+async function writeAtNode(patch: Record<string, unknown>): Promise<void> {
+  const url = host?.url;
+  const shell = (await (await fetch(new URL("/dev/api/state", url))).json()) as { bridgeNonce: string; widgetState: { revision: number } };
+  const answer = await fetch(new URL("/dev/api/widget-state", url), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ kind: "state.update", nonce: shell.bridgeNonce, expectedRevision: shell.widgetState.revision, patch }),
+  });
+  expect(await answer.json()).not.toHaveProperty("refused");
+}
+
 const status = (frame: FrameLocator, name: string) => frame.locator(`[data-note-status='${name}']`).waitFor({ timeout: 10_000 });
 
 describe("the note example in Chromium", () => {
@@ -56,7 +70,7 @@ describe("the note example in Chromium", () => {
 
     await text.fill("mua sữa");
     await status(frame, "unsaved");
-    expect(await held(frame)).toEqual({ draft: "mua sữa" });
+    expect(await held(frame)).toEqual({ draft: "mua sữa", draftBase: expect.any(String) });
 
     await page.reload();
     await status(frame, "unsaved");
@@ -64,14 +78,14 @@ describe("the note example in Chromium", () => {
 
     await frame.locator("[data-note-save]").click();
     await status(frame, "saved");
-    expect(await held(frame)).toEqual({ body: "mua sữa", draft: null });
+    expect(await held(frame)).toEqual({ body: "mua sữa", draft: null, draftBase: null });
 
     await text.fill("mua sữa và trứng");
     await status(frame, "unsaved");
     await frame.locator("[data-note-discard]").click();
     await status(frame, "discarded");
     expect(await text.inputValue()).toBe("mua sữa");
-    expect(await held(frame)).toEqual({ body: "mua sữa", draft: null });
+    expect(await held(frame)).toEqual({ body: "mua sữa", draft: null, draftBase: null });
   }, 60_000);
 
   it("shows a note saved elsewhere and keeps what was typed, until the person chooses", async () => {
@@ -87,7 +101,7 @@ describe("the note example in Chromium", () => {
 
     await frame.locator("[data-note-save]").click();
     await status(frame, "saved");
-    expect(await held(frame)).toEqual({ body: "bản của tôi", draft: null });
+    expect(await held(frame)).toEqual({ body: "bản của tôi", draft: null, draftBase: null });
     expect(await frame.locator("[data-note-conflict]").isHidden()).toBe(true);
 
     await text.fill("gõ thêm");
@@ -97,6 +111,132 @@ describe("the note example in Chromium", () => {
     await frame.locator("[data-note-discard]").click();
     await status(frame, "discarded");
     expect(await text.inputValue()).toBe("lại đổi");
+  }, 60_000);
+
+  it("keeps a restored draft on screen when the note is saved elsewhere after a reload", async () => {
+    const { page, frame } = await openNote();
+    const text = frame.locator("textarea");
+
+    await text.fill("bản của tôi");
+    await status(frame, "unsaved");
+    await page.reload();
+    await status(frame, "unsaved");
+    // Another surface saves its own text and drops the draft with it.
+    await writeElsewhere(frame, { body: "bản ở nơi khác", draft: null });
+    await status(frame, "conflict");
+    expect(await text.inputValue()).toBe("bản của tôi");
+    expect(await frame.locator("[data-note-conflict]").innerText()).toContain("bản ở nơi khác");
+
+    // The text on screen is the draft again, so it is there after another reload, still beside the newer note.
+    await expect.poll(async () => (await held(frame)).draft).toBe("bản của tôi");
+    await page.reload();
+    await status(frame, "conflict");
+    expect(await text.inputValue()).toBe("bản của tôi");
+    expect(await frame.locator("[data-note-conflict]").innerText()).toContain("bản ở nơi khác");
+  }, 60_000);
+
+  it("shows a note changed elsewhere after a reload before Save can replace it, however many reloads follow", async () => {
+    const { page, frame } = await openNote();
+    const text = frame.locator("textarea");
+
+    await text.fill("bản của tôi");
+    await status(frame, "unsaved");
+    await page.reload();
+    await status(frame, "unsaved");
+    await writeElsewhere(frame, { body: "bản ở nơi khác" });
+    await status(frame, "conflict");
+    expect(await text.inputValue()).toBe("bản của tôi");
+
+    await page.reload();
+    await status(frame, "conflict");
+    expect(await text.inputValue()).toBe("bản của tôi");
+    expect(await frame.locator("[data-note-conflict]").innerText()).toContain("bản ở nơi khác");
+  }, 60_000);
+
+  it("keeps the text when the page is reloaded right after typing", async () => {
+    const { page, frame } = await openNote();
+    const text = frame.locator("textarea");
+
+    await text.pressSequentially("mua sữa và trứng", { delay: 40 });
+    await page.reload();
+    await status(frame, "unsaved");
+    expect(await text.inputValue()).toBe("mua sữa và trứng");
+  }, 60_000);
+
+  it("does not overwrite a note it was never told had changed", async () => {
+    const { frame } = await openNote();
+    const text = frame.locator("textarea");
+
+    await text.fill("bản của tôi");
+    await status(frame, "unsaved");
+    await writeAtNode({ body: "bản ở nơi khác", draft: null });
+    await frame.locator("[data-note-save]").click();
+    await status(frame, "conflict");
+    expect(await text.inputValue()).toBe("bản của tôi");
+    expect(await frame.locator("[data-note-conflict]").innerText()).toContain("bản ở nơi khác");
+    await expect.poll(async () => (await held(frame)).draft).toBe("bản của tôi");
+    expect((await held(frame)).body).toBe("bản ở nơi khác");
+
+    await frame.locator("[data-note-save]").click();
+    await status(frame, "saved");
+    expect(await held(frame)).toEqual({ body: "bản của tôi", draft: null, draftBase: null });
+  }, 60_000);
+
+  it("replaces only a note that was on screen when Save was pressed", async () => {
+    const { frame } = await openNote();
+    const text = frame.locator("textarea");
+
+    await text.fill("bản của tôi");
+    await status(frame, "unsaved");
+    await writeAtNode({ body: "bản ở nơi khác", draft: null });
+    // Typed and pressed in one turn, so the draft is kept only as Save takes the focus, and that write is refused.
+    await text.evaluate((area: HTMLTextAreaElement) => {
+      const save = document.querySelector<HTMLButtonElement>("[data-note-save]");
+      area.focus();
+      area.value = "bản của tôi, thêm";
+      area.dispatchEvent(new Event("input"));
+      save?.dispatchEvent(new PointerEvent("pointerdown"));
+      save?.focus();
+      save?.click();
+    });
+    await status(frame, "conflict");
+    await expect.poll(async () => (await held(frame)).draft).toBe("bản của tôi, thêm");
+    expect((await held(frame)).body).toBe("bản ở nơi khác");
+    expect(await text.inputValue()).toBe("bản của tôi, thêm");
+  }, 60_000);
+
+  it("keeps the draft at once when the focus leaves the text", async () => {
+    const { frame } = await openNote();
+
+    // Typed and left in one turn, so no pause can have passed.
+    const kept = await frame.locator("textarea").evaluate((text: HTMLTextAreaElement) => {
+      text.focus();
+      text.value = "mua sữa";
+      text.dispatchEvent(new Event("input"));
+      text.blur();
+      return Promise.resolve().then(
+        () => (window as unknown as { clarkcantWidget: { api: () => NoteApi } }).clarkcantWidget.api().state.get().draft,
+      );
+    });
+    expect(kept).toBe("mua sữa");
+  }, 60_000);
+
+  it("keeps a draft while the person types without pausing, and not once for every key", async () => {
+    const { frame } = await openNote();
+    const text = frame.locator("textarea");
+
+    let typing = true;
+    const typed = text.pressSequentially("a".repeat(48), { delay: 150 }).then(() => {
+      typing = false;
+    });
+    await expect.poll(async () => typeof (await held(frame)).draft, { timeout: 6_000 }).toBe("string");
+    expect(typing).toBe(true);
+    await typed;
+    await status(frame, "unsaved");
+    await expect.poll(async () => (await held(frame)).draft).toBe("a".repeat(48));
+    // A host takes only so many messages from a frame, so writes are paced rather than sent for every key.
+    const writes = await frame.locator("body").evaluate(() => (window as unknown as { clarkcantWidget: { api: () => NoteApi } }).clarkcantWidget.api().state.revision());
+    expect(writes).toBeLessThanOrEqual(12);
   }, 60_000);
 
   it("says when a note is too long to keep a draft beside it, and Save still keeps it", async () => {
@@ -113,6 +253,6 @@ describe("the note example in Chromium", () => {
     await status(frame, "tooLarge");
     await frame.locator("[data-note-save]").click();
     await status(frame, "saved");
-    expect(await held(frame)).toEqual({ body: `${long}!`, draft: null });
+    expect(await held(frame)).toEqual({ body: `${long}!`, draft: null, draftBase: null });
   }, 60_000);
 });

@@ -40,6 +40,7 @@ export const NOTE_DEFINITION: WidgetDefinition = {
     properties: {
       body: { type: "string", maxLength: 10_000 },
       draft: { type: ["string", "null"], maxLength: 10_000 },
+      draftBase: { type: ["string", "null"], maxLength: 40 },
       revision: { type: "number" },
     },
   },

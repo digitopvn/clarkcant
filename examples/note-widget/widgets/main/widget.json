@@ -17,6 +17,7 @@
     "properties": {
       "body": { "type": "string", "maxLength": 10000 },
       "draft": { "type": ["string", "null"], "maxLength": 10000 },
+      "draftBase": { "type": ["string", "null"], "maxLength": 40 },
       "revision": { "type": "number" }
     }
   },

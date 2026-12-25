@@ -1,8 +1,8 @@
 /*
  * A note with a draft. Typing keeps a draft in the widget's state and never changes the note; Save makes the draft the
- * note, and Discard drops it. A note saved somewhere else while this one is being typed is shown beside it: the typed
- * text stays on screen, and the person decides which of the two to keep. This is the lifecycle `src/editor.ts` runs
- * over the node's draft store, carried here over widget state, which is what a frame can reach.
+ * note, and Discard drops it. A note saved somewhere else while a draft is unsaved is shown beside it, before or after a
+ * reload: the typed text stays on screen, and the person decides which of the two to keep. This is the lifecycle
+ * `src/editor.ts` runs over the node's draft store, carried here over widget state, which is what a frame can reach.
  */
 const WORDS = {
   vi: {
@@ -47,6 +47,18 @@ const WORDS = {
   },
 };
 let TEXT = WORDS.en;
+
+/* The draft is kept after a pause in typing, at this interval while there is no pause, and as the person leaves. A host
+ * takes a limited number of messages from a frame, so it is not written for every key. */
+const PAUSE_MS = 400;
+const LONGEST_MS = 3_000;
+
+/* A short mark of a saved text (FNV-1a), so a draft can say which note it was typed over without keeping a copy. */
+function mark(text) {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193);
+  return `${String(text.length)}.${(hash >>> 0).toString(36)}`;
+}
 
 /* The app's language, or the browser's on a host that does not say. */
 function useLanguage(tag) {
@@ -120,13 +132,22 @@ function start() {
   const saved = () => (typeof api.state.get().body === "string" ? api.state.get().body : "");
   const draft = () => (typeof api.state.get().draft === "string" ? api.state.get().draft : undefined);
 
-  /* Whether the person has typed here since the last save or discard, and the saved text that typing started from. */
+  /* The mark of the note the held draft was typed over. A draft that does not say is taken to be over the note now. */
+  const draftBase = () => (typeof api.state.get().draftBase === "string" ? api.state.get().draftBase : mark(saved()));
+
+  /*
+   * `typed`: the text on screen is the person's and not saved, typed here or found as a draft when this view opened;
+   * nothing written elsewhere replaces it. `base` marks the note it was typed over, `seen` the note last shown.
+   */
   let typed = false;
-  let base = "";
+  let base = mark("");
+  let seen = mark("");
   let conflict = false;
   let notice = "";
   let writing = false;
   let pause;
+  let longest;
+  let pressedOn;
   let turn = Promise.resolve();
   let published = "";
 
@@ -141,6 +162,8 @@ function start() {
     newer.textContent = conflict ? saved() : "";
   };
   const publish = () => {
+    // Said once the typing pauses, not at each write made while it goes on.
+    if (pause !== undefined) return;
     const summary = TEXT.summary(title(), input.value.length, input.value !== saved());
     if (summary === published) return;
     published = summary;
@@ -156,27 +179,35 @@ function start() {
     publish();
   };
 
-  /* Bring the screen up to what the node holds. Text being typed here is never replaced. */
+  /* Bring the screen up to what the node holds. The person's unsaved text is never replaced. */
   const follow = () => {
+    const note = mark(saved());
+    // The note was saved elsewhere and the draft went with it, so the text on screen has to be kept again.
+    const dropped = typed && note !== seen && draft() === undefined && input.value !== saved();
+    seen = note;
     if (!typed) {
-      base = saved();
-      input.value = draft() ?? base;
+      input.value = draft() ?? saved();
+      base = draft() === undefined ? note : draftBase();
       conflict = false;
-      if (input.value !== base && notice === "") notice = "unsaved";
-      else if (input.value === base && notice === "unsaved") notice = "";
-    } else if (saved() !== base) {
+      if (notice === "conflict" || (notice === "unsaved" && input.value === saved())) notice = "";
+      if (notice === "" && input.value !== saved()) notice = "unsaved";
+    }
+    if (note !== base) {
       if (saved() === input.value) {
+        if (typed) notice = "saved";
         typed = false;
         conflict = false;
-        base = saved();
-        notice = "saved";
+        base = note;
       } else {
         conflict = true;
-        notice = "conflict";
+        // A draft that could not be kept is the more urgent thing to say; the other note is shown either way.
+        if (notice !== "tooLarge" && notice !== "notKept") notice = "conflict";
       }
     }
     show();
     publish();
+    // Only while the node holds no draft, so a newer one written meanwhile is not replaced.
+    if (dropped) inTurn(() => (draft() === undefined ? keepDraft(false) : undefined));
   };
 
   /* One write at a time, each at the revision the one before it left. Answers the host's reason when it refuses. */
@@ -200,28 +231,31 @@ function start() {
     if (!typed) return;
     const text = input.value;
     const next = text === saved() ? null : text;
-    if (next === (draft() ?? null)) return;
-    const refused = await write({ draft: next });
-    if (refused === undefined) notice = next === null ? "" : "unsaved";
-    else notice = refused.startsWith("STATE_TOO_LARGE") ? "tooLarge" : "notKept";
+    const refused = next === (draft() ?? null) ? undefined : await write({ draft: next, draftBase: next === null ? null : base });
+    if (refused !== undefined) notice = refused.startsWith("STATE_TOO_LARGE") ? "tooLarge" : "notKept";
+    // While the typing goes on the status stays quiet; the write after the pause says the draft is kept.
+    else if (input.value === text && pause === undefined) notice = next === null ? "" : "unsaved";
+    else if (notice === "tooLarge" || notice === "notKept") notice = "";
     follow();
     // Refused only because something else was written first: keep it at the revision the node holds now.
     if (again && refused?.startsWith("STATE_REVISION_STALE")) await keepDraft(false);
   }
 
-  async function saveNote() {
+  /* `onScreen` marks the note that was shown when Save was pressed: the only one this press may replace. */
+  async function saveNote(onScreen) {
     const text = input.value;
-    // Saved elsewhere since this was typed, and not yet shown: show it first, so replacing it is the person's choice.
-    if (typed && !conflict && saved() !== base && saved() !== text) {
+    // Saved elsewhere and not on screen at the press: show it first, so replacing it is the person's choice.
+    if (mark(saved()) !== onScreen && saved() !== text) {
       follow();
+      if (typed) schedule();
       return;
     }
     notice = "saving";
     show();
-    const refused = await write({ body: text, draft: null });
+    const refused = await write({ body: text, draft: null, draftBase: null });
     if (refused === undefined) {
       typed = input.value !== text;
-      base = text;
+      base = mark(text);
       conflict = false;
       notice = "saved";
       if (typed) schedule();
@@ -234,7 +268,7 @@ function start() {
 
   async function discardDraft() {
     const text = input.value;
-    const refused = draft() === undefined ? undefined : await write({ draft: null });
+    const refused = draft() === undefined ? undefined : await write({ draft: null, draftBase: null });
     if (refused !== undefined) notice = "notDiscarded";
     else if (input.value === text) {
       typed = false;
@@ -244,24 +278,50 @@ function start() {
     follow();
   }
 
+  function stopTimers() {
+    clearTimeout(pause);
+    clearTimeout(longest);
+    pause = longest = undefined;
+  }
+  function keepNow() {
+    stopTimers();
+    // The summary is said here too, for a pause that finds nothing left to write.
+    inTurn(() => keepDraft().then(publish));
+  }
   function schedule() {
     clearTimeout(pause);
-    pause = setTimeout(() => inTurn(() => keepDraft()), 400);
+    pause = setTimeout(keepNow, PAUSE_MS);
+    longest ??= setTimeout(() => {
+      longest = undefined;
+      inTurn(() => keepDraft());
+    }, LONGEST_MS);
   }
 
   input.addEventListener("input", () => {
-    if (!typed) base = saved();
     typed = true;
-    if (!conflict) notice = "";
+    if (!conflict && notice !== "tooLarge" && notice !== "notKept") notice = "";
     show();
     schedule();
   });
+  input.addEventListener("blur", keepNow);
+  // On a reload or a close, this is the event from which a frame's write still reaches the host.
+  window.addEventListener("beforeunload", keepNow);
+  /* Read as the press begins: pressing takes the focus from the text, and the write made then may find a newer note. */
+  const press = () => {
+    pressedOn = seen;
+  };
+  saveButton.addEventListener("pointerdown", press);
+  saveButton.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") press();
+  });
   saveButton.addEventListener("click", () => {
-    clearTimeout(pause);
-    inTurn(saveNote);
+    const onScreen = pressedOn ?? seen;
+    pressedOn = undefined;
+    stopTimers();
+    inTurn(() => saveNote(onScreen));
   });
   discardButton.addEventListener("click", () => {
-    clearTimeout(pause);
+    stopTimers();
     inTurn(discardDraft);
   });
 
@@ -277,6 +337,14 @@ function start() {
   api.state.subscribe(() => {
     if (!writing) follow();
   });
+  // A draft found on opening is text the person typed and has not saved.
+  const found = draft();
+  if (found !== undefined && found !== saved()) {
+    typed = true;
+    input.value = found;
+    base = draftBase();
+    notice = "unsaved";
+  }
   follow();
   relabel();
   new ResizeObserver(() => {
