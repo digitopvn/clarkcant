@@ -1904,8 +1904,9 @@ tới khi gói được cài lại, và các widget của nó vẫn giữ trạn
 với `400 LOCAL_SOURCE_UNREADABLE`: không đọc được, chứa symbolic link, junction hay hard link (thứ mà bản sao từ chối
 thay vì đi theo; trên mọi nền tảng, một tệp bị thay bằng link hay một tệp khác sau khi đã được liệt kê cũng bị từ chối),
 hoặc quá lớn để xác minh (hơn 5.000 tệp, 5.000 thư mục, thư mục lồng sâu 64 cấp hay 64 MiB, giới hạn giữ cho các digest
-của một lần tìm kiếm rẻ; khi đó card không mang `contentDigest` cho nó). Thư mục `.git` ở gốc được bỏ qua dù viết hoa
-hay viết thường. Một bản sao mà node không ghi được vào bộ nhớ đệm của chính nó (đĩa đầy, thư mục bộ nhớ đệm không có
+của một lần tìm kiếm rẻ; khi đó card không mang `contentDigest` cho nó, và lời từ chối nêu giới hạn đã vượt). Những gì
+không bản đóng gói nào của thư mục đem theo thì bị bỏ khỏi bản sao, digest và các giới hạn đó, dù viết hoa hay viết
+thường: thư mục `node_modules` ở bất kỳ đâu, `.git` ở gốc, và những tệp `clark widget publish` ghi trong `dist/`. Một bản sao mà node không ghi được vào bộ nhớ đệm của chính nó (đĩa đầy, thư mục bộ nhớ đệm không có
 quyền ghi, một lần đổi tên mà Windows liên tục từ chối) bị từ chối với `503 PACKAGE_CACHE_UNAVAILABLE` kèm lý do nói rằng
 các tệp không bị thay đổi và hãy thử lại. Các kiểm tra này chạy trước khi chính sách thực thi quyết định, nên một người
 có chế độ sẽ từ chối lần cài vẫn nhận `409`, `400` hay `503` thay vì `403 POLICY_REFUSED`; bản sao mà một lần cài bị từ
@@ -2076,7 +2077,8 @@ cho riêng node này (`<dataDir>/widget-dev/sessions.json`). Không có index, n
 gì được phát hành.
 
 **Những gì được dựng.** Thư mục `node_modules` ở gốc bị loại khỏi digest, bản sao và việc theo dõi, với mọi kiểu chữ hoa
-thường, giống như `.git`. Đầu ra đã dựng như `dist` vẫn được giữ. Một lần dựng không lấy được các tệp sẽ lỗi với một
+thường, giống như `.git`. Các thư mục `node_modules` sâu hơn và những tệp `clark widget publish` ghi trong `dist/` cũng bị
+loại khỏi digest và bản sao. Đầu ra đã dựng khác trong `dist` vẫn được giữ. Một lần dựng không lấy được các tệp sẽ lỗi với một
 mã chẩn đoán, và generation đang chạy vẫn giữ nguyên:
 
 - `FILES_TOO_LARGE`: thư mục chứa hơn 5.000 tệp hoặc 64 MiB. Lần dựng vẫn bị từ chối cho tới khi bớt tệp.

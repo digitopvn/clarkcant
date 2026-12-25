@@ -3344,8 +3344,8 @@ the dev host uses: every change that reads as a package becomes an immutable gen
 files, is copied into the node's package cache and listed for this node alone, and is installed through the ordinary
 install path. Those listings name their own source, `widget-dev`, which the installed generation records, so pressing
 Install on a marketplace row that lists the same id and version is refused rather than installing the session's files.
-Nothing goes through npm, the Marketplace or a directory index, and nothing is published. A root
-`node_modules` folder is left out of each build; built output such as `dist` is kept.
+Nothing goes through npm, the Marketplace or a directory index, and nothing is published. `node_modules` folders and
+the files `clark widget publish` writes under `dist/` are left out of each build; other built output in `dist` is kept.
 
 Clark develops widgets in its own widget workspace (`<dataDir>/widget-workspace`), where it scaffolds a new widget. To
 have Clark work on a widget project you already have, choose its folder yourself: type `/develop` (or
@@ -3970,8 +3970,10 @@ A package listed by a path on this machine is cached the same way, by content: `
 into `local/<sha256>` under the cache (`cachedLocalSnapshotPath`), and the install runs from that copy as it runs a
 git or npm package from its fetched folder. The copy is asynchronous, so the node keeps serving while it runs. The path
 is listed first, with the same bounds as the listing digest (5,000 files, 5,000 folders, 64 levels deep, 64 MiB) and
-the same refusals as `digestOfDirectory` (a symbolic link, a junction, a hard link, a root `.git` left out in any letter
-case). Each file is then opened (with `O_NOFOLLOW` where the platform has it; Windows has none), and the opened handle
+the same refusals as `digestOfDirectory` (a symbolic link, a junction, a hard link). What no package of the folder ships
+is left out of the copy, the digest and those bounds, in any letter case (`leftOutOfLocalPackage`): `node_modules`
+folders anywhere, a root `.git`, and the files `clark widget publish` writes under `dist/` (`*.tgz`, `artifact.json`,
+`directory-entry.json`, `published-definitions.json`). Each file is then opened (with `O_NOFOLLOW` where the platform has it; Windows has none), and the opened handle
 must be the same file, by device and file id, as the one listed, so a name replaced by a link or another file in between
 is refused on every platform; its own size is checked against the remaining byte bound before it is read, and it is read
 no further than that size. The bytes are written to a `.tmp-*` folder and hashed as they are written, in digest order,

@@ -704,7 +704,8 @@ describe("a package listed by a path on this machine", () => {
       const refused = await install();
       expect(refused.status).toBe(400);
       expect(codeOf(refused)).toBe("LOCAL_SOURCE_UNREADABLE");
-      expect((refused.body as { message: string }).message).toContain("too large to verify");
+      // In the owner's language (Vietnamese until they choose), naming the limit that was passed and what to do.
+      expect((refused.body as { message: string }).message).toContain("quá lớn để kiểm tra, vì tổng dung lượng vượt 64 MiB");
       expect(installedVersions()).toEqual([]);
 
       // Asked about in a mode that asks, it is refused the same way rather than pinned to nothing.
@@ -713,6 +714,27 @@ describe("a package listed by a path on this machine", () => {
       expect(asked.status).toBe(400);
       expect(codeOf(asked)).toBe("LOCAL_SOURCE_UNREADABLE");
       expect(approvals()).toEqual([]);
+    });
+
+    it("installs a folder whose size is all dependencies and pack output, which no pack of it ships", async () => {
+      const shipped = onDisk();
+      // Past the bound by size alone, in the two places a built package keeps files it does not ship.
+      mkdirSync(join(localDir, "node_modules", "dependency"), { recursive: true });
+      mkdirSync(join(localDir, "dist"), { recursive: true });
+      for (const file of [join(localDir, "node_modules", "dependency", "big.bin"), join(localDir, "dist", "calendar-1.2.0.tgz")]) {
+        writeFileSync(file, "");
+        truncateSync(file, LOCAL_DIGEST_MAX_BYTES + 1);
+      }
+      writeFileSync(join(localDir, "dist", "artifact.json"), "{}");
+
+      const result = await listed();
+      expect(result).toMatchObject({ contentDigest: shipped });
+
+      expect((await install({ contentDigest: result?.contentDigest })).status).toBe(200);
+      // The digest shown, the digest installed and recorded, and the files served are the same set.
+      expect(executedDescriptions()).toEqual([`install ${PACKAGE_ID}@${VERSION} files ${shipped}`]);
+      expect(snapshotDigests()).toEqual([shipped]);
+      expect(await served("widget.json")).toMatchObject({ status: 200 });
     });
 
     it("refuses a path whose files cannot be read, and installs nothing", async () => {

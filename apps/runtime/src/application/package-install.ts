@@ -20,6 +20,7 @@ import {
   type PackageGeneration,
   type PackageManifest,
   type Principal,
+  type AppIntentLocale,
 } from "@clarkcant/contracts";
 import {
   artifactRequest,
@@ -60,7 +61,9 @@ import {
   recordEffectExecution,
   requestApproval,
   installedSource,
+  leftOutOfLocalPackage,
   snapshotLocalPackage,
+  type PackageLimit,
   type CoordinationDeps,
   type ExecutionIntent,
   type DirectoryIndexState,
@@ -71,6 +74,7 @@ import { type Database, allRows, appendEvent, oneRow, parseJson, toJson, transac
 
 import { hostText, ownerLocale } from "../host-text.ts";
 import { forgetPackageInstructionsQuietly } from "./package-instructions.ts";
+import { packageRefusalText } from "./package-refusal-text.ts";
 import { readNodeDirectory } from "./widget-dev-store.ts";
 
 /**
@@ -390,23 +394,26 @@ export const LOCAL_DIGEST_MAX_BYTES = 64 * 1024 * 1024;
  *
  * Bounded, because it runs on every local row a search lists (ten by default) and every install question the inbox
  * shows: a path past `LOCAL_DIGEST_MAX_FILES` files or `LOCAL_DIGEST_MAX_BYTES` bytes is not digested at
- * all (`tooLarge`). Nothing is skipped to fit: the digest covers every file the listing's own digest covers, so it can
- * be compared with what a publisher packed.
+ * all (`tooLarge`). Nothing is skipped to fit: only what no package of the folder ships is left out
+ * (`leftOutOfLocalPackage`), as the snapshot an install copies leaves it out.
  */
 export function localContentDigest(
   entry: DirectoryEntry,
-): { ok: true; digest: string } | { ok: false; tooLarge: boolean; message: string } | undefined {
+): { ok: true; digest: string } | { ok: false; tooLarge: boolean; message: string; limit?: PackageLimit } | undefined {
   if (entry.source.kind !== "local") return undefined;
   try {
     const digest = digestOfDirectory(entry.source.path, {
-      exclude: [".git"],
-      // As the snapshot leaves it out: `.GIT` is the same folder as `.git` on Windows and macOS.
-      excludeAnyCase: true,
+      skip: leftOutOfLocalPackage,
       limits: { maxFiles: LOCAL_DIGEST_MAX_FILES, maxBytes: LOCAL_DIGEST_MAX_BYTES },
     });
     return digest.ok
       ? { ok: true, digest: digest.digest }
-      : { ok: false, tooLarge: digest.code === "ARTIFACT_TOO_LARGE", message: digest.message };
+      : {
+          ok: false,
+          tooLarge: digest.code === "ARTIFACT_TOO_LARGE",
+          message: digest.message,
+          ...(digest.limit === undefined ? {} : { limit: digest.limit }),
+        };
   } catch (cause) {
     // A path that is gone or unreadable has no digest, and so cannot be the files anybody approved.
     return { ok: false, tooLarge: false, message: cause instanceof Error ? cause.message : String(cause) };
@@ -434,17 +441,18 @@ export function localFilesChangedSinceListingMessage(packageId: string, version:
 
 /** Why a local install was refused before anything was decided: its files could not be digested. */
 function localSourceUnreadable(
-  packageId: string,
-  version: string,
-  failure: { tooLarge: boolean; message: string },
+  entry: DirectoryEntry,
+  locale: AppIntentLocale,
+  failure: { message: string; limit?: PackageLimit },
 ): PackageInstallOutcome {
   return {
     kind: "refused",
     status: 400,
     code: "LOCAL_SOURCE_UNREADABLE",
-    message: failure.tooLarge
-      ? `${packageId}@${version}'s files on this machine are too large to verify: ${failure.message}`
-      : `${packageId}@${version}'s files on this machine could not be read: ${failure.message}`,
+    message:
+      failure.limit === undefined
+        ? `${entry.packageId}@${entry.version}'s files on this machine could not be read: ${failure.message}`
+        : packageRefusalText(locale).folderTooLarge(entry.displayName, failure.limit),
   };
 }
 
@@ -773,9 +781,7 @@ async function installHolding(
         message: `${packageId}@${version} was not installed: this node could not write its copy of the files into its package cache (${taken.message}). The files on this machine were not changed, and whatever was installed before keeps running. Try again; if it keeps failing, check the free space and permissions of ${cacheRoot}.`,
       };
     }
-    if (!taken.ok) {
-      return localSourceUnreadable(packageId, version, { tooLarge: taken.code === "ARTIFACT_TOO_LARGE", message: taken.message });
-    }
+    if (!taken.ok) return localSourceUnreadable(entry, ownerLocale(runtime), taken);
     holds.push(taken.release);
     snapshot = taken.artifact;
   }
