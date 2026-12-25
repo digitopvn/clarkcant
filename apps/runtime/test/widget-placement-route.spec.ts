@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { isPersonOnlyRoute, type CapabilityRef } from "@clarkcant/contracts";
+import { type CapabilityRef, MACHINE_SURFACES, isPersonOnlyRoute } from "@clarkcant/contracts";
 import { registerCapability } from "@clarkcant/core";
 import { messageById } from "@clarkcant/storage";
 
@@ -248,10 +248,10 @@ describe("adding a widget to a conversation", () => {
     expect(count("widget_instances")).toBe(2);
   });
 
-  it("is the person's own press: a machine surface is refused", async () => {
+  it.each(MACHINE_SURFACES)("is the person's own press: the %s surface is refused", async (surface) => {
     expect(isPersonOnlyRoute("POST", "/packages/widgets/place")).toBe(true);
     const conversationId = await newConversation();
-    const refused = await call("POST", "/packages/widgets/place", body(conversationId), { "x-clarkcant-surface": "mcp" });
+    const refused = await call("POST", "/packages/widgets/place", body(conversationId), { "x-clarkcant-surface": surface });
     expect(refused.status).toBe(403);
     expect(count("widget_instances")).toBe(0);
   });

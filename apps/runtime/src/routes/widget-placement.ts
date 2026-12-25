@@ -1,4 +1,4 @@
-import { PERSON_ONLY_REFUSAL, nowInstant } from "@clarkcant/contracts";
+import { machineSurfaceOf, nowInstant, personOnlyRefusal } from "@clarkcant/contracts";
 import { listInstalledPackages } from "@clarkcant/core";
 
 import { readNodeDirectory } from "../application/widget-dev-store.ts";
@@ -24,8 +24,11 @@ export function handleWidgetPlacementRoute({
 }): GatewayResponse | undefined {
   if (segments.length !== 3 || segments[0] !== "packages" || segments[1] !== "widgets" || segments[2] !== "place") return undefined;
   if (request.method !== "POST") return undefined;
-  const marker = request.headers[SURFACE_HEADER];
-  if (marker === "mcp" || marker === "relay") return fail(403, PERSON_ONLY_REFUSAL.code, PERSON_ONLY_REFUSAL.message);
+  const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
+  if (surface !== undefined) {
+    const refusal = personOnlyRefusal(surface, request.method, request.path);
+    return fail(403, refusal.code, refusal.message, { surface });
+  }
   const parsed = readJson(request);
   if (!parsed.ok) return parsed.response;
   const text = (value: unknown, max: number): string => (typeof value === "string" && value.length <= max ? value : "");
