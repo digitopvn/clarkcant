@@ -6,7 +6,7 @@ import { runAppIntent, type AppIntentHost } from "../src/app-intents.ts";
 import { CATALOGS } from "../src/i18n/messages.ts";
 import { standInName } from "../src/saved-tools/saved-tool-text.ts";
 import { moveWordEdits } from "../src/saved-tools/move-word-edits.ts";
-import { NO_CHOICES, fitOf, readRate, reasonTexts, toolDataRequest, withField, withInput, withShownTable } from "../src/saved-tools/tool-data-request.ts";
+import { NO_CHOICES, dataBlockers, fitOf, openQuestions, readRate, reasonTexts, toolDataRequest, withField, withInput, withShownTable } from "../src/saved-tools/tool-data-request.ts";
 import { toolsToShow } from "../src/saved-tools/tools-to-show.ts";
 
 /** What the page does with a person's saved tools before anything is drawn. How it looks is for the browser journeys. */
@@ -90,6 +90,38 @@ describe("what fits and what does not", () => {
       ],
     } as unknown as SavedToolPreview;
     expect(fitOf(preview)).toEqual({ fits: 1, total: 3, open: [{ inputId: "one", key: "b", label: "B" }] });
+  });
+});
+
+describe("data that stops a tool although there is nothing to choose", () => {
+  const input = (extra: Partial<SavedToolInputPreview>): SavedToolInputPreview => ({
+    inputId: "one", label: "Orders", parts: [], sourceId: "file", leftOut: false, fields: [], rowCount: 400, blankRows: 0, skipBlank: false, overLimit: 0, ready: false, ...extra,
+  });
+  const preview = (inputs: SavedToolInputPreview[], problem?: string): SavedToolPreview => ({
+    inputs,
+    sources: [{ sourceId: "file", name: "Data 1", rowCount: 400, columns: [], ...(problem === undefined ? {} : { problem }) }],
+  } as unknown as SavedToolPreview);
+
+  it("says how many rows to take out, without counting it as a choice", () => {
+    const over = preview([input({ overLimit: 100 })]);
+    expect(openQuestions(over)).toBe(0);
+    expect(dataBlockers(over)).toEqual([{ kind: "over-limit", inputId: "one", label: "Orders", max: 300, extra: 100 }]);
+    // Blank rows that are being left out are not among those the tool would show.
+    expect(dataBlockers(preview([input({ overLimit: 80, blankRows: 20, skipBlank: true })]))).toEqual([expect.objectContaining({ max: 300, extra: 80 })]);
+  });
+
+  it("asks for rows when there are none, and for the data to be fixed when it could not be read", () => {
+    const headerOnly = preview([input({ rowCount: 0 })], "empty");
+    expect(openQuestions(headerOnly)).toBe(0);
+    expect(dataBlockers(headerOnly)).toEqual([{ kind: "unreadable", inputId: "one", label: "Orders" }]);
+    expect(dataBlockers(preview([input({ rowCount: 3, blankRows: 3, skipBlank: true })]))).toEqual([{ kind: "no-rows", inputId: "one", label: "Orders" }]);
+  });
+
+  it("still counts what really is a choice", () => {
+    const unchosen = preview([input({ sourceId: null, rowCount: 0 })]);
+    expect(openQuestions(unchosen)).toBe(1);
+    expect(dataBlockers(unchosen)).toEqual([]);
+    expect(dataBlockers(preview([input({ ready: true, rowCount: 3 })]))).toEqual([]);
   });
 });
 
