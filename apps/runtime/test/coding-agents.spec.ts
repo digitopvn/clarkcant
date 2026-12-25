@@ -31,7 +31,7 @@ const claude = (instructions: string) =>
 const codex = (instructions: string) =>
   node.started(`Ask Codex to work on Atlas: ${instructions}`, { action: "start", agent: "codex", project: "Atlas", instructions });
 
-describe.skipIf(process.platform === "win32")("work handed to a coding agent", () => {
+describe("work handed to a coding agent", () => {
   it("finishes only with a structured result and a diff the host read, in a worktree of its own", async () => {
     const head = git(node.project, "rev-parse", "HEAD");
     const taskId = await claude("[[write account.ts|export const getUserId = () => 2;]]");
@@ -152,7 +152,7 @@ describe.skipIf(process.platform === "win32")("work handed to a coding agent", (
   });
 });
 
-describe.skipIf(process.platform === "win32")("an agent that refuses to start", () => {
+describe("an agent that refuses to start", () => {
   for (const version of ["2.1.259", "2.1.273"]) it(`is a failed start with a way on when version ${version} cannot say why`, async () => {
     node.fake.version("claude", version);
     node.fake.set("claude", "refuses-to-start");
@@ -182,7 +182,7 @@ describe.skipIf(process.platform === "win32")("an agent that refuses to start", 
   });
 });
 
-describe.skipIf(process.platform === "win32")("two agents at once", () => {
+describe("two agents at once", () => {
   it("gives each its own copy, and stopping one leaves the other working", async () => {
     const first = await claude("[[write a.txt|from claude]] [[wait one]] [[write b.txt|never]]");
     const second = await codex("[[write a.txt|from codex]] [[wait two]] [[write b.txt|after]]");
@@ -227,7 +227,7 @@ describe.skipIf(process.platform === "win32")("two agents at once", () => {
   });
 });
 
-describe.skipIf(process.platform === "win32")("telling a running agent something", () => {
+describe("telling a running agent something", () => {
   it("reaches the run it names and confirms it from the agent, for both agents", async () => {
     const first = await claude("[[wait one]]");
     const second = await codex("[[wait two]]");
@@ -298,7 +298,7 @@ describe.skipIf(process.platform === "win32")("telling a running agent something
   });
 });
 
-describe.skipIf(process.platform === "win32")("going on from an earlier run", () => {
+describe("going on from an earlier run", () => {
   it("hands the persisted session back to the agent that had it, in the same copy", async () => {
     const first = await claude("[[write a.txt|one]]");
     await node.settled(first);
@@ -345,7 +345,7 @@ describe.skipIf(process.platform === "win32")("going on from an earlier run", ()
   });
 });
 
-describe.skipIf(process.platform === "win32")("one agent reviewing another's changes", () => {
+describe("one agent reviewing another's changes", () => {
   it("reviews exactly the diff it was given, and the review stays with that diff when the work changes", async () => {
     const author = await claude("[[write account.ts|export const getUserId = () => 1;]]");
     await node.settled(author);

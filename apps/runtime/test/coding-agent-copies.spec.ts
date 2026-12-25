@@ -16,7 +16,7 @@ import { agentNode, conversationId, git, until, type AgentNode } from "./fixture
 /** The copies agents worked in: seen, opened and removed by the person, and never thrown away behind their back. */
 const { it, settled } = trackedTests(60_000);
 
-describe.skipIf(process.platform === "win32")("the copies coding agents leave", () => {
+describe("the copies coding agents leave", () => {
   let node: AgentNode;
 
   beforeEach(() => {

@@ -11,7 +11,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { pauseBeforeExit, restoreCommand } from "../src/data-commands.ts";
-import { tellAboutDataFolder } from "../src/data-folder-notices.ts";
+import { keptWhole, tellAboutDataFolder } from "../src/data-folder-notices.ts";
 import { bootRuntime, type Runtime } from "../src/node.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 
@@ -91,7 +91,9 @@ describe("starting on data the version before could not open afterwards", () => 
     expect(said).toContain("đang sao lưu");
     expect(said.split(back)).toHaveLength(3);
     const told = inbox();
-    expect(told).toEqual([{ title: "Đã sao lưu dữ liệu trước khi cập nhật", body: expect.stringContaining(back) }]);
+    // Where Clark is installed under a home folder, the inbox cannot hold the command and says where Settings has it.
+    const shown = keptWhole(back) ? back : "Cài đặt → Trải nghiệm → Sao lưu";
+    expect(told).toEqual([{ title: "Đã sao lưu dữ liệu trước khi cập nhật", body: expect.stringContaining(shown) }]);
 
     const again = await start();
     expect(again.said).not.toContain(name);
@@ -133,9 +135,9 @@ describe("what a start tells the person about the data folder", () => {
     return running;
   }
   let made = 0;
-  const tell = (runtime: Runtime, inDocker = false, installedIn?: string): string[] => {
+  const tell = (runtime: Runtime, inDocker = false): string[] => {
     const log: string[] = [];
-    tellAboutDataFolder({ runtime, conductor: { newId: (prefix) => `${prefix}_${String((made += 1))}` } }, (line) => log.push(line), { inDocker, installedIn });
+    tellAboutDataFolder({ runtime, conductor: { newId: (prefix) => `${prefix}_${String((made += 1))}` } }, (line) => log.push(line), { inDocker });
     return log;
   };
   const notices = (runtime: Runtime) => listNotifications(runtime.db, runtime.identity.ownerPrincipalId);
@@ -151,14 +153,18 @@ describe("what a start tells the person about the data folder", () => {
     expect(notices(runtime)[0]).toMatchObject({ category: "update", severity: "info" });
   });
 
-  it("leaves a long command to Settings instead of cutting it off", () => {
+  it("leaves a command the inbox could not keep as it is to Settings", () => {
+    expect(keptWhole(`run ${"a ".repeat(NOTICE_BODY_MAX)}`)).toBe(false);
+    expect(keptWhole("run clarkcant status")).toBe(true);
+    // Shaped like a secret, so that the inbox would take it out of the command.
+    data = join(dir, ["token", "abcdefgh1234"].join("-"));
     boot();
     const runtime = boot([...MIGRATIONS, later]);
-    // The command names where the node is installed. Only the name is long: Windows opens no database past 260 characters.
-    tell(runtime, false, join(dir, "a".repeat(200), "b".repeat(200)));
+    tell(runtime);
     const [notice] = notices(runtime);
     expect(notice!.body).toContain("Cài đặt → Trải nghiệm → Sao lưu");
     expect(notice!.body).not.toContain("clarkcant backup");
+    expect(notice!.body).not.toContain("[redacted]");
     expect(notice!.body!.length).toBeLessThan(NOTICE_BODY_MAX);
   });
 

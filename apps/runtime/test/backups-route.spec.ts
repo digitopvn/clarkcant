@@ -23,10 +23,9 @@ const data = (): string => node.services.runtime.dataDir;
 
 describe("backing up from the page", () => {
   it("names a way back that runs where this node is installed, from any folder", () => {
-    // The command names the folders as this system writes them in full, which on Windows has a drive.
-    const installed = resolve("/opt/clarkcant");
-    expect(restoreCommand("2026-12-24T10-00-00Z", "/srv/clark data", false, installed))
-      .toBe(`pnpm -C ${installed} clarkcant backup restore 2026-12-24T10-00-00Z --data-dir "${resolve("/srv/clark data")}"`);
+    expect(restoreCommand("2026-12-24T10-00-00Z", "/srv/clark data", false, "/opt/clarkcant"))
+      // On Windows both gain the drive they are on, so that the command works from any other one.
+      .toBe(`pnpm -C ${resolve("/opt/clarkcant")} clarkcant backup restore 2026-12-24T10-00-00Z --data-dir "${resolve("/srv/clark data")}"`);
     expect(restoreCommand("2026-12-24T10-00-00Z", "/data", true)).toBe(
       "docker compose run --rm --entrypoint clarkcant clarkcant backup restore 2026-12-24T10-00-00Z");
   });

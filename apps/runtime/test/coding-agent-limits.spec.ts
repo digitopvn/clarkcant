@@ -1,6 +1,7 @@
 import {
   CODING_AGENT_POSTURE_PREFERENCE, MACHINE_SURFACES, MACHINE_SURFACE_HEADER, codingAgentsResponseSchema,
 } from "@clarkcant/contracts";
+import { delimiter, dirname, join } from "node:path";
 import { setPreference, writeRegisteredPreference } from "@clarkcant/core";
 import { listAuditEvents } from "@clarkcant/storage";
 import { afterEach, describe, expect } from "vitest";
@@ -26,7 +27,7 @@ const start = (on: AgentNode, instructions = "[[write a.txt|one]]") =>
   on.started(`Have Claude work on Atlas: ${instructions}`, { action: "start", agent: "claude", project: "Atlas", instructions });
 const args = (on: AgentNode, at = 0) => (on.fake.notes("claude", "launches") as { args: string[] }[])[at]?.args.join(" ");
 
-describe.skipIf(process.platform === "win32")("how much an agent may touch", () => {
+describe("how much an agent may touch", () => {
   it("is the whole machine when the owner chose nothing, in a copy of its own, and the conversation says so", async () => {
     const on = (node = agentNode());
     expect((await on.request("GET", "/coding-agents")).body).toMatchObject({ posture: "full-access" });
@@ -230,7 +231,7 @@ describe.skipIf(process.platform === "win32")("how much an agent may touch", () 
   });
 });
 
-describe.skipIf(process.platform === "win32")("what a running agent asks for", () => {
+describe("what a running agent asks for", () => {
   const work = (on: AgentNode, instructions: string) =>
     on.started(`Ask Codex to work on Atlas: ${instructions}`, { action: "start", agent: "codex", project: "Atlas", instructions });
   const asked = async (on: AgentNode, count = 1) => {
@@ -279,7 +280,7 @@ describe.skipIf(process.platform === "win32")("what a running agent asks for", (
   });
 });
 
-describe.skipIf(process.platform === "win32")("which agents this machine has", () => {
+describe("which agents this machine has", () => {
   const read = async (on: AgentNode) => codingAgentsResponseSchema.parse((await on.request("GET", "/coding-agents")).body);
 
   it("reports each one found with its version, and claims only what that version has", async () => {
@@ -319,14 +320,17 @@ describe.skipIf(process.platform === "win32")("which agents this machine has", (
   it("takes a program only from an absolute folder, and never through a shell shim", () => {
     const on = open();
     const { PATH } = on.fake.source();
-    expect(findExecutable("claude", PATH)).toEqual({ path: `${PATH}/claude` });
+    const [bin = ""] = (PATH ?? "").split(delimiter);
+    expect(findExecutable("claude", PATH)).toEqual(process.platform === "win32"
+      ? { path: join(dirname(process.execPath), "node.exe"), args: [join(bin, "fake-claude.mjs")] }
+      : { path: join(bin, "claude") });
     expect(findExecutable("claude", "bin:.")).toBeUndefined();
     expect(findExecutable("claude", undefined)).toBeUndefined();
     expect(CODING_AGENTS.map(({ command }) => command)).toEqual(["claude", "codex", "agy"]);
   });
 });
 
-describe.skipIf(process.platform === "win32")("who can hand work to an agent", () => {
+describe("who can hand work to an agent", () => {
   it("is the owner, naming the agent and the project in their own words", async () => {
     const on = open();
     const params = { action: "start", agent: "claude", project: "Atlas", instructions: "fix it" };

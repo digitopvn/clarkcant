@@ -11,7 +11,7 @@ import { waitsInWords } from "../src/coding-agents/after-words.ts";
 import { CODING_AGENTS } from "../src/coding-agents/discovery.ts";
 import { followUpWorkSource, releaseFollowUps } from "../src/coding-agents/follow-up.ts";
 import { stopTask } from "../src/task-dispatch.ts";
-import { agentNode, conversationId, git, until, type AgentNode } from "./fixtures/coding-agents/node.ts";
+import { goesWithItsNode, agentNode, conversationId, git, until, type AgentNode } from "./fixtures/coding-agents/node.ts";
 
 // Each of these runs two or three agents one after the other, every one a program of its own.
 vi.setConfig({ testTimeout: 90_000 });
@@ -44,7 +44,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 400));
 
 const REVIEW = "Khi Claude xong thì Codex rà lại";
 
-describe.skipIf(process.platform === "win32")("work that waits for another agent's", () => {
+describe("work that waits for another agent's", () => {
   it("has the second agent read exactly what the first one made, once the first one is done", async () => {
     const first = await claudeStarts();
     const answer = await node.ask(REVIEW, { action: "review", agent: "codex", after: first });
@@ -125,7 +125,7 @@ describe.skipIf(process.platform === "win32")("work that waits for another agent
   });
 });
 
-describe.skipIf(process.platform === "win32")("two pieces of work that wait for the same one", () => {
+describe("two pieces of work that wait for the same one", () => {
   it("take turns in its copy, and both get done", async () => {
     const first = await claudeStarts();
     const a = await node.started("Khi Claude xong thì Codex viết test", { action: "start", agent: "codex", after: first, instructions: "[[write t.txt|t]]" });
@@ -151,7 +151,7 @@ describe.skipIf(process.platform === "win32")("two pieces of work that wait for 
   });
 });
 
-describe.skipIf(process.platform === "win32")("what counts as the person asking for held work to start", () => {
+describe("what counts as the person asking for held work to start", () => {
   const held = async (): Promise<string> => {
     const first = await claudeStarts("[[write a.txt|one]] [[wait on]] [[error]]");
     const later = await node.started(REVIEW, { action: "review", agent: "codex", after: first });
@@ -179,7 +179,7 @@ describe.skipIf(process.platform === "win32")("what counts as the person asking 
   });
 });
 
-describe.skipIf(process.platform === "win32")("a restart while work waits", () => {
+describe("a restart while work waits", () => {
   it("starts it once when the first one had succeeded, however often that is looked at", async () => {
     const first = await claudeStarts();
     const later = await node.started(REVIEW, { action: "review", agent: "codex", after: first });
@@ -209,8 +209,10 @@ describe.skipIf(process.platform === "win32")("a restart while work waits", () =
     const first = await claudeStarts();
     const later = await node.started("Khi Claude xong thì Codex viết test", { action: "start", agent: "codex", after: first, instructions: "[[write t.txt|two]]" });
     await until("its session is written down", () => node.run(first)?.state === "running");
+    const pid = Number(node.db.prepare("SELECT pid FROM work_runs WHERE work_id = ?").get(first)?.pid);
     node.restart();
     node.wire();
+    await goesWithItsNode(pid);
     recoverNodeTasks(node.services, node.journal.nodeBootId);
     await until("the person is asked", () => asked().length === 1);
     expect(node.said()).toContain("Chưa rõ việc của Claude Code kết thúc ra sao nên Codex chưa bắt đầu “[[write t.txt|two]]”.");
@@ -226,7 +228,7 @@ describe.skipIf(process.platform === "win32")("a restart while work waits", () =
   });
 });
 
-describe.skipIf(process.platform === "win32")("when the first one does not succeed", () => {
+describe("when the first one does not succeed", () => {
   it.each([
     ["failed", "[[write a.txt|one]] [[wait on]] [[error]]", "Claude Code chưa làm xong việc của nó nên Codex chưa bắt đầu"],
     ["stopped", "[[write a.txt|one]] [[wait on]]", "Claude Code đã bị dừng nên Codex chưa bắt đầu"],
@@ -275,7 +277,7 @@ describe.skipIf(process.platform === "win32")("when the first one does not succe
   });
 });
 
-describe.skipIf(process.platform === "win32")("stopping what waits", () => {
+describe("stopping what waits", () => {
   it("takes it off the list like any other work, and it never starts", async () => {
     const first = await claudeStarts();
     const later = await node.started(REVIEW, { action: "review", agent: "codex", after: first });
@@ -305,7 +307,7 @@ describe.skipIf(process.platform === "win32")("stopping what waits", () => {
   });
 });
 
-describe.skipIf(process.platform === "win32")("the person's own words", () => {
+describe("the person's own words", () => {
   it("have the second one wait when the call leaves that out", async () => {
     const first = await claudeStarts();
     expect(await node.ask(REVIEW, { action: "review", agent: "codex" })).toMatch(/^Codex waits for Claude Code/u);

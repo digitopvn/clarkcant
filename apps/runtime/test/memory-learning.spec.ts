@@ -671,10 +671,10 @@ describe("when a check runs by itself, and what it may cost", () => {
   });
 
   it("stops for the day at the owner's limit, asked or not, and starts again the next day", async () => {
-    // The day the limit counts ends at local midnight, so this starts at the next noon whatever time the tests run.
+    // From a noon, so that the waits below stay within one day whatever the hour is when this runs.
     const noon = new Date(node.now());
+    noon.setDate(noon.getDate() + 1);
     noon.setHours(12, 0, 0, 0);
-    if (noon.getTime() <= Date.parse(node.now())) noon.setDate(noon.getDate() + 1);
     node.pass(noon.getTime() - Date.parse(node.now()));
     node.choose({ dailyTokens: 5_000 });
     const learning = node.learning(scriptedReader(keep(), { tokens: 3_500, costUsd: 0.002 }));

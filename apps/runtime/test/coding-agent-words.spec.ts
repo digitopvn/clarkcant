@@ -38,7 +38,7 @@ describe("the last line of what an agent wrote", () => {
   });
 });
 
-describe.skipIf(process.platform === "win32")("while an agent works", () => {
+describe("while an agent works", () => {
   let node: AgentNode;
   let forget: () => void;
   beforeEach(() => {

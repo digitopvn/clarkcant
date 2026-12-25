@@ -55,7 +55,7 @@ const choose = async (how: "typed" | "spoken", questionId: string, by: { optionI
   ? (await answerSpokenQuestion(node.services, { conversationId, questionId, ...by, commandLimit: { forbidden: false } })).ok
   : (await node.request("POST", `/conversations/${conversationId}/questions/${questionId}/answer`, by, { "x-clarkcant-surface": "composer" })).status === 200;
 
-describe.skipIf(process.platform === "win32")("a stop while two agents work", () => {
+describe("a stop while two agents work", () => {
   for (const how of ["typed", "spoken"] as const) for (const words of ["Dừng lại", "Stop", "Stop the agent", "Dừng nó lại", "Stop the second one", "Dừng cái thứ hai"]) {
     it(`asks which one is meant by “${words}” when ${how}, and stops only the one chosen`, async () => {
       const first = await start("claude", "one");

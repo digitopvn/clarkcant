@@ -1,8 +1,24 @@
+import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
+
+/** The command file `npm install -g` writes on Windows for a program that is a script. */
+export const npmCommandFile = (script: string): string => [
+  "@ECHO off", "GOTO start", ":find_dp0", "SET dp0=%~dp0", "EXIT /b", ":start", "SETLOCAL", "CALL :find_dp0", "",
+  'IF EXIST "%dp0%\\node.exe" (', '  SET "_prog=%dp0%\\node.exe"', ") ELSE (", '  SET "_prog=node"',
+  "  SET PATHEXT=%PATHEXT:;.JS;=;%", ")", "",
+  `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${script}" %*`, "",
+].join("\r\n");
+
+/** A stand-in runs its commands in the `sh` that comes with Git, which on Windows is not on any path of its own. */
+function windowsShell(): { sh: string; path: string } {
+  const root = resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8", windowsHide: true }).trim(), "..", "..", "..");
+  const tools = join(root, "usr", "bin");
+  return { sh: join(tools, "sh.exe"), path: [tools, join(root, "mingw64", "bin"), join(root, "cmd")].join(delimiter) };
+}
 
 /** The stand-in agents, installed in a folder of their own, each with its own settings folder as a person's would be. */
 export function installFakeAgents(dir: string, which: readonly ("claude" | "codex" | "agy")[] = ["claude", "codex"]) {
@@ -15,17 +31,23 @@ export function installFakeAgents(dir: string, which: readonly ("claude" | "code
   for (const folder of [bin, ...Object.values(homes).map((home) => join(home, "cache"))]) mkdirSync(folder, { recursive: true });
   // Installed whole, because an agent that is held sees its own program and none of this repository.
   copyFileSync(join(here, "script.mjs"), join(bin, "script.mjs"));
+  if (process.platform === "win32") writeFileSync(join(bin, "shell.json"), JSON.stringify(windowsShell()));
   for (const name of which) {
-    const program = join(bin, name);
     copyFileSync(join(here, `fake-${name}.mjs`), join(bin, `fake-${name}.mjs`));
-    writeFileSync(program, `#!/bin/sh\nexec '${process.execPath}' '${join(bin, `fake-${name}.mjs`)}' "$@"\n`);
+    // Installed the way each system installs a program that is a script.
+    const program = join(bin, process.platform === "win32" ? `${name}.cmd` : name);
+    writeFileSync(program, process.platform === "win32"
+      ? npmCommandFile(`fake-${name}.mjs`)
+      : `#!/bin/sh\nexec '${process.execPath}' '${join(bin, `fake-${name}.mjs`)}' "$@"\n`);
     chmodSync(program, 0o755);
   }
+  // npm's command file runs the Node on the path, where a shell script names its own.
+  const path = process.platform === "win32" ? [bin, dirname(process.execPath)].join(delimiter) : bin;
   return {
     homes,
     /** What the node was started with, holding something of the node's own that must not travel to an agent. */
     source: (): NodeJS.ProcessEnv => ({
-      PATH: bin, HOME: dir, CLAUDE_CONFIG_DIR: homes.claude, CODEX_HOME: homes.codex, NODE_OWN_SETTING: "not-for-agents",
+      PATH: path, HOME: dir, CLAUDE_CONFIG_DIR: homes.claude, CODEX_HOME: homes.codex, NODE_OWN_SETTING: "not-for-agents",
     }),
     /** What an agent wrote down about how it was started, told or answered. */
     notes(agent: Agent, name: string): Record<string, unknown>[] {

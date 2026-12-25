@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect } from "vitest";
+import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { ensureManagedWorktree, planBringing, planTakingOut, writeBrought, type BroughtFile, type PlannedFile } from "../src/index.ts";
@@ -46,6 +46,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await settled();
+  vi.unstubAllEnvs();
   await removeTestDirectory(dir);
 });
 
@@ -164,6 +165,23 @@ describe("changes put into the project", () => {
     expect(states(files)).toEqual({ "long.txt": "modified ready" });
     await writeBrought(project, files);
     expect(read("long.txt")).toBe(lines().replaceAll("\n", "\r\n"));
+  });
+
+  it("are only what the task changed, where the host's Git checks files out with other line ends", async () => {
+    // As Git for Windows is installed: `core.autocrlf` is on for every Git that reads the host's settings.
+    vi.stubEnv("GIT_CONFIG_COUNT", "1");
+    vi.stubEnv("GIT_CONFIG_KEY_0", "core.autocrlf");
+    vi.stubEnv("GIT_CONFIG_VALUE_0", "true");
+    const made = await ensureManagedWorktree({ repoPath: project, worktreesDir: join(dir, "worktrees"), taskId: "task_two" });
+    if (!made.ok) throw new Error(made.message);
+    copy = made.worktree.path;
+    expect(readFileSync(join(copy, "run.sh"), "utf8")).toBe("echo hi\n");
+    write(copy, "long.txt", lines([3, "agent"]));
+    // A tool that writes a file again as it was leaves Git to compare its content.
+    const later = new Date(Date.now() + 5_000);
+    utimesSync(join(copy, "run.sh"), later, later);
+    utimesSync(join(copy, "old/gone.txt"), later, later);
+    expect(states(await plan())).toEqual({ "long.txt": "modified ready" });
   });
 
   it("are listed although one file is far too large to be read", async () => {

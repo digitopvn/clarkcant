@@ -16,6 +16,7 @@ import { codex } from "./codex.ts";
 import { whatStands, type Said } from "./corrections.ts";
 import { heard, isAskedFor, plainWords, WORD_EDGE } from "./heard-names.ts";
 import { holdAgent, type HoldAnswer } from "./hold.ts";
+import { type AgentProgram, npmShim } from "./npm-shim.ts";
 import type { AgentProbe, CodingAgentAdapter } from "./protocol.ts";
 
 /** The agents this node knows how to run. Another one is an adapter added here; nothing that calls this changes. */
@@ -45,12 +46,12 @@ const NO_HOLD: AgentHolds = { restricted: false, ownCopy: false };
  * Where the command is on this node's PATH.
  *
  * Only absolute folders count, so a project a person works in cannot supply the program. On Windows a program is an
- * `.exe`: a `.cmd` shim runs only through a shell, which would read an argument as syntax, so it is reported as
- * something this node cannot start rather than started that way.
+ * `.exe`, or what a command file of npm's starts. A `.cmd` file is never run itself: that takes a shell, which would
+ * read an argument as syntax. One whose target cannot be read is reported as something this node cannot start.
  */
 export function findExecutable(
   command: string, path: string | undefined, platform: NodeJS.Platform = process.platform,
-): { path: string } | "shim" | undefined {
+): AgentProgram | "shim" | undefined {
   let shim = false;
   for (const folder of (path ?? "").split(delimiter)) {
     if (!isAbsolute(folder)) continue;
@@ -62,8 +63,10 @@ export function findExecutable(
       } catch {
         continue;
       }
-      if (name.endsWith(".cmd")) shim = true;
-      else return { path: file };
+      if (!name.endsWith(".cmd")) return { path: file };
+      const program = npmShim(file, folder, path ?? "");
+      if (program !== undefined) return program;
+      shim = true;
     }
   }
   return shim ? "shim" : undefined;
@@ -86,7 +89,7 @@ export class InstalledAgent implements AgentRuntimeAdapter {
   #holdsChecked: { of: string; at: number } | undefined;
   #state: CodingAgentState = "unknown";
   #version: string | undefined;
-  #executable: string | undefined;
+  #executable: AgentProgram | undefined;
   #checked: { at: number; status: Promise<RuntimeStatus> } | undefined;
 
   constructor(input: {
@@ -107,7 +110,7 @@ export class InstalledAgent implements AgentRuntimeAdapter {
   }
 
   /** The program the last look found, only while it is one work can be handed to. */
-  get executable(): string | undefined {
+  get executable(): AgentProgram | undefined {
     return this.#state === "available" ? this.#executable : undefined;
   }
 
@@ -119,7 +122,7 @@ export class InstalledAgent implements AgentRuntimeAdapter {
   /** Prepare to run it held to one folder. `strict` is for a run in which nobody is asked about its commands. */
   hold(input: { folder: string; mode: "write" | "review"; tempDir: string; caches: string; strict: boolean }): HoldAnswer {
     if (this.#executable === undefined) return { ok: false, why: "not-held" };
-    return holdAgent({ ...input, adapter: this.adapter, executable: this.#executable, source: this.#source(), hidden: this.#hidden(input.folder) });
+    return holdAgent({ ...input, adapter: this.adapter, executable: this.#executable.path, source: this.#source(), hidden: this.#hidden(input.folder) });
   }
 
   descriptor(): RuntimeDescriptor {
@@ -169,13 +172,13 @@ export class InstalledAgent implements AgentRuntimeAdapter {
     const found = findExecutable(this.adapter.command, source.PATH ?? source.Path);
     let probe: AgentProbe | undefined;
     if (found !== undefined && found !== "shim") {
-      probe = await this.adapter.probe(probeTools(this.adapter, found.path, this.#cwd, source))
+      probe = await this.adapter.probe(probeTools(this.adapter, found, this.#cwd, source))
         .catch((): AgentProbe => ({ state: "unknown" }));
     }
-    this.#executable = found === undefined || found === "shim" ? undefined : found.path;
+    this.#executable = found === undefined || found === "shim" ? undefined : found;
     this.#version = probe?.version;
     this.#state = found === undefined ? "not-installed" : found === "shim" ? "unsupported" : (probe?.state ?? "unknown");
-    const of = `${String(this.#executable)} ${String(this.#version)}`;
+    const of = `${JSON.stringify(this.#executable)} ${String(this.#version)}`;
     if (this.#state !== "available") {
       this.#holds = NO_HOLD;
       this.#holdsChecked = undefined;
