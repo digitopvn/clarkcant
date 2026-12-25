@@ -2925,6 +2925,18 @@ function PlayerWaiting(props: {
   );
 }
 
+type VideoTrouble = "unplayable" | "noPicture";
+
+/**
+ * What the browser made of a video it was given, when something is wrong. The node checks that a container holds a
+ * picture track and decodes nothing, so only the browser knows whether it can play the file's codecs.
+ */
+export function videoTrouble(video: { error: unknown; readyState: number; videoWidth: number }): VideoTrouble | undefined {
+  if (video.error !== null) return "unplayable";
+  // The metadata is read and there is no picture size: the sound may play, but this browser cannot draw the picture.
+  return video.readyState >= 1 && video.videoWidth === 0 ? "noPicture" : undefined;
+}
+
 function LocalVideo({ props, imageUrl, mediaUrls, state, onAction }: RendererProps): ReactElement {
   const t = useT();
   const ref = String(props.videoRef ?? "");
@@ -2935,6 +2947,11 @@ function LocalVideo({ props, imageUrl, mediaUrls, state, onAction }: RendererPro
   const poster = posterRef === "" ? undefined : imageUrl?.(posterRef);
   const { mediaRef, handlers } = useMediaPlayback<HTMLVideoElement>(state, onAction, pressedPlay);
   useFocusWhenShown(mediaRef, source.kind === "ready", started);
+  // Held with the source it was found on, so new bytes are judged afresh.
+  const [trouble, setTrouble] = useState<{ url: string; kind: VideoTrouble | undefined }>();
+  const url = source.kind === "ready" ? source.url : "";
+  const found = trouble?.url === url ? trouble.kind : undefined;
+  const judge = (video: HTMLVideoElement): void => setTrouble({ url, kind: videoTrouble(video) });
 
   return (
     <Frame title={title} dataset={undefined} role="media">
@@ -2960,11 +2977,21 @@ function LocalVideo({ props, imageUrl, mediaUrls, state, onAction }: RendererPro
             preload="metadata"
             ref={mediaRef}
             {...handlers}
+            onLoadedMetadata={(event) => {
+              handlers.onLoadedMetadata(event);
+              judge(event.currentTarget);
+            }}
+            onError={(event) => judge(event.currentTarget)}
+            onResize={(event) => judge(event.currentTarget)}
             src={source.url}
             {...(poster === undefined ? {} : { poster })}
             aria-label={alt}
             data-video-ref={ref}
           />
+          {/* Drawn empty from the start, so what is said later is announced. */}
+          <p className="cc-freshness" role="status" data-video-trouble={found} style={{ margin: 0 }}>
+            {found === "unplayable" ? t("widgets.video.unplayable") : found === "noPicture" ? t("widgets.video.noPicture") : ""}
+          </p>
           <figcaption className="cc-freshness">{alt}</figcaption>
         </figure>
       )}

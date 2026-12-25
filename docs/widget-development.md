@@ -1681,7 +1681,8 @@ model places `canvas.video@1` with the required `alt` and names the file with `a
 video a widget saved. The node checks that it is a video of this conversation and stores the reference
 (`attachment:<id>` or `artifact:<id>`), so the player reads it from the node. Clark is told the file's name, type and
 size only; it does not see or hear the video. The node does not convert video or make a poster, so whether a file plays
-depends on the codecs the browser has. The browser journey for the player answers a fixture reference with a real clip;
+depends on the codecs the browser has. When the browser cannot play the file, or can only play its sound, the video
+view says so under the player and that the file is unchanged. The browser journey for the player answers a fixture reference with a real clip;
 the authenticated fetch, the object URL, the page policy, the player and the node-held state are the production path.
 That video plays from an
 object URL the client creates from bytes it fetched with the node's token, exactly like an

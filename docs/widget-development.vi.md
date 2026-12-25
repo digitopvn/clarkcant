@@ -1678,7 +1678,9 @@ nhận khi bytes của tệp có track hình, nên tệp chỉ có tiếng và t
 `canvas.video@1` kèm `alt` bắt buộc và nêu tệp bằng `attachmentId`, hoặc `artifactId` với video do một widget lưu. Node
 kiểm tra đó là video của hội thoại này rồi lưu tham chiếu (`attachment:<id>` hoặc `artifact:<id>`), nên trình phát đọc
 tệp từ node. Clark chỉ được biết tên, loại và dung lượng tệp; Clark không xem được hình hay nghe được tiếng. Node không
-chuyển đổi video và không tạo poster, nên tệp có phát được hay không tùy vào codec của trình duyệt. Journey trình duyệt
+chuyển đổi video và không tạo poster, nên tệp có phát được hay không tùy vào codec của trình duyệt. Khi trình duyệt
+không phát được tệp, hoặc chỉ phát được tiếng, khung video nói rõ điều đó ngay dưới trình phát và cho biết tệp vẫn giữ
+nguyên. Journey trình duyệt
 của trình phát trả lời một tham chiếu fixture bằng một clip thật; phần fetch có xác thực, object URL, page policy,
 player và state do node giữ đều là đường production.
 Video đó phát từ object URL mà client tạo từ bytes đã fetch
