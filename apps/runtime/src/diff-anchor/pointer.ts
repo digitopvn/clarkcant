@@ -1,7 +1,8 @@
 /**
  * The diff the person has open and the line of it they pointed at, one for each conversation.
  *
- * Held in memory and gone after ten minutes, with the process, or when the diff is closed. Nothing a page sends is kept
+ * Held in memory and gone ten minutes after the open sheet last asked about it, with the process, or when the diff is
+ * closed. Nothing a page sends is kept
  * as said: the node reads the patch of the named revision itself, through the same checks as opening it, and keeps the
  * line it finds there.
  */
@@ -31,6 +32,17 @@ const POINTER_MS = 10 * 60_000;
 const HELD_MAX = 100;
 
 const shelves = new WeakMap<Database, Map<string, HeldPointer>>();
+/** How many presses and closes each conversation has seen. */
+const presses = new WeakMap<Database, Map<string, number>>();
+
+/** Count one more, and say later whether it is still the latest: a slower read that began before it holds nothing. */
+function press(db: Database, conversationId: string): () => boolean {
+  let counts = presses.get(db);
+  if (counts === undefined) presses.set(db, (counts = new Map()));
+  const mine = (counts.get(conversationId) ?? 0) + 1;
+  counts.set(conversationId, mine);
+  return () => counts.get(conversationId) === mine;
+}
 function shelf(db: Database): Map<string, HeldPointer> {
   let found = shelves.get(db);
   if (found === undefined) shelves.set(db, (found = new Map()));
@@ -43,11 +55,14 @@ export function heldPointer(services: Pick<PointerHost, "runtime">, conversation
 }
 
 export function dropPointer(services: Pick<PointerHost, "runtime">, conversationId: string): void {
+  press(services.runtime.db, conversationId);
   shelf(services.runtime.db).delete(conversationId);
 }
 
 export function pointerState(services: Pick<PointerHost, "runtime">, conversationId: string): DiffAnchorState {
   const held = heldPointer(services, conversationId);
+  // Only the open sheet asks, so "this line" keeps its line for as long as the sheet is on the screen.
+  if (held !== undefined) held.until = Date.now() + POINTER_MS;
   let heard = held?.heard;
   // "Asking" only while an answer would still be taken for one.
   if (heard?.state === "asking") {
@@ -77,7 +92,10 @@ export async function readRevision(services: PointerHost, taskId: string, revisi
  */
 export async function pointAtLine(services: PointerHost, conversationId: string, request: DiffAnchorRequest): Promise<DiffAnchorResponse> {
   const { taskId, lineId, ...revision } = request;
+  const latest = press(services.runtime.db, conversationId);
   const read = await readRevision(services, taskId, revision);
+  // A later press, or closing the sheet, has the last word: nothing is kept for this one.
+  if (!latest()) return { status: "watching" };
   if (read.status !== "available") {
     dropPointer(services, conversationId);
     return { status: read.status };

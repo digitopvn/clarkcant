@@ -17,6 +17,7 @@ import { fillMessage } from "../i18n/fill-message.ts";
 import { useT } from "../i18n/locale-context.tsx";
 import type { MessageKey } from "../i18n/messages.ts";
 import type { DiffAnchorApi } from "./anchor-api.ts";
+import { returnFocusTarget } from "../Modal.tsx";
 import { installDiffReviewStyles } from "./diff-review-styles.ts";
 import { DiffLines } from "./diff-lines.tsx";
 import { diffRows, placeOf, targetGrid, type DiffView } from "./line-grid.ts";
@@ -198,7 +199,8 @@ function DiffReviewSheet({ review, conversationId, api, actions, changeKey, busy
   function close(): void {
     const { opener } = review;
     closeDiffReview();
-    if (opener?.isConnected) opener.focus({ preventScroll: true });
+    // The card that opened it may have left the stage; the composer is then where the next sentence is written.
+    returnFocusTarget(opener ?? null)?.focus({ preventScroll: true });
   }
 
   async function point(lineId: string | undefined): Promise<void> {

@@ -5,7 +5,7 @@
  * nothing is done. A request for a change is first said back with the line it is about, and reaches Clark only after a
  * yes, with the line beside it as data. A question about the line reaches Clark at once.
  */
-import { findPatchLine, markHiddenCharacters, patchLinePlace, sliceCodePoints, type AnchoredDiffLine, type PatchFile } from "@clarkcant/contracts";
+import { findPatchLine, markHiddenCharacters, patchLinePlace, redactSecrets, sliceCodePoints, type AnchoredDiffLine, type PatchFile } from "@clarkcant/contracts";
 import { codingAgentRunForTask, getTask } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "../app-intents.ts";
@@ -120,9 +120,12 @@ export function lineTurn(services: PointerHost, input: { conversationId: string;
   return say(words.understood(read.line, quoted(read.line.text), sliceCodePoints(text, 300)));
 }
 
-/** A line as it is said back: hidden characters marked, and no longer than a sentence can carry. */
+/**
+ * A line as it is said back: secrets taken out, since what Clark says is kept in the conversation and searched, hidden
+ * characters marked, and no longer than a sentence can carry.
+ */
 function quoted(text: string): string {
-  const shown = markHiddenCharacters(text.trim()).text;
+  const shown = markHiddenCharacters(redactSecrets(text.trim())).text;
   return shown.length > 160 ? `${sliceCodePoints(shown, 160)}…` : shown;
 }
 
@@ -179,9 +182,9 @@ interface Words {
 const WORDS: Record<"vi" | "en", Words> = {
   vi: {
     understood: (line, text, sentence) =>
-      `Mình hiểu là: dòng ${String(line.number)}${line.side === "old" ? " (bản trước)" : ""} của ${line.path}, đang là “${text}”. Bạn muốn: “${sentence}”. Nói “đúng” để mình sửa, hoặc “không” để bỏ qua.`,
+      `Mình hiểu là: dòng ${String(line.number)}${line.side === "old" ? " (bản trước)" : ""} của ${redactSecrets(line.path)}, đang là “${text}”. Bạn muốn: “${sentence}”. Nói “đúng” để mình sửa, hoặc “không” để bỏ qua.`,
     stale: (line) =>
-      `${line ? `Dòng ${String(line.number)} của ${line.path} bạn chỉ` : "Diff bạn đang mở"} thuộc bản cũ: các thay đổi đã khác đi từ lúc đó, nên mình chưa làm gì. Bạn tải lại diff rồi chỉ lại dòng nhé.`,
+      `${line ? `Dòng ${String(line.number)} của ${redactSecrets(line.path)} bạn chỉ` : "Diff bạn đang mở"} thuộc bản cũ: các thay đổi đã khác đi từ lúc đó, nên mình chưa làm gì. Bạn tải lại diff rồi chỉ lại dòng nhé.`,
     noLine: "Bạn chưa chỉ dòng nào trong diff. Bấm vào một dòng, hoặc dùng phím mũi tên rồi Enter, rồi nói lại nhé.",
     unavailable: "Lúc này mình không đọc được diff đó nên chưa làm gì. Bạn mở lại diff rồi thử lại nhé.",
     leftAlone: "Được, mình không sửa gì. Bạn chỉ dòng khác nếu muốn.",
@@ -190,9 +193,9 @@ const WORDS: Record<"vi" | "en", Words> = {
   },
   en: {
     understood: (line, text, sentence) =>
-      `I understood: line ${String(line.number)}${line.side === "old" ? " (before the change)" : ""} of ${line.path}, which reads “${text}”. You want: “${sentence}”. Say “yes” and I will change it, or “no” to leave it.`,
+      `I understood: line ${String(line.number)}${line.side === "old" ? " (before the change)" : ""} of ${redactSecrets(line.path)}, which reads “${text}”. You want: “${sentence}”. Say “yes” and I will change it, or “no” to leave it.`,
     stale: (line) =>
-      `${line ? `The line you pointed at, ${String(line.number)} of ${line.path},` : "The diff you have open"} is from an older revision: the changes have moved on since, so I have not done anything. Reload the diff and point at the line again.`,
+      `${line ? `The line you pointed at, ${String(line.number)} of ${redactSecrets(line.path)},` : "The diff you have open"} is from an older revision: the changes have moved on since, so I have not done anything. Reload the diff and point at the line again.`,
     noLine: "You have not pointed at a line of the diff. Press one, or use the arrow keys and Enter, then say it again.",
     unavailable: "I cannot read that diff right now, so I have not done anything. Open it again and try once more.",
     leftAlone: "OK, I have changed nothing. Point at another line if you like.",

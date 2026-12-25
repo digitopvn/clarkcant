@@ -79,11 +79,13 @@ describe("pointing at a line of an agent's diff", () => {
   });
 
   /** A finished run and the revision of its diff, as the page reads it. */
-  const worked = async (): Promise<{ taskId: string; revision: SelectedPatchRequest; lineId: (text: string) => string }> => {
+  const worked = async (rewrite?: string): Promise<{ taskId: string; revision: SelectedPatchRequest; lineId: (text: string) => string }> => {
     const taskId = await node.started("Have claude work on Atlas", {
       action: "start", agent: "claude", project: "Atlas", instructions: "[[write account.ts|export function getUserId() { return 2; }]] [[write notes.md|Ghi chú]]",
     });
     expect((await node.settled(taskId)).state).toBe("succeeded");
+    // What an agent cannot be told in words is written into its copy afterwards.
+    if (rewrite !== undefined) writeFileSync(join(node.worktree(taskId) ?? "", "account.ts"), `${rewrite}\n`);
     const binding = agentRunBinding(node.services, taskId) as GitObservationBinding;
     const checked = gitObservationResponseSchema.parse((await node.request("POST", `/tasks/${taskId}/diff-status`, binding)).body);
     if (checked.status === "unavailable") throw new Error("The diff cannot be read.");
@@ -238,6 +240,37 @@ describe("pointing at a line of an agent's diff", () => {
     expect(steer).not.toHaveBeenCalled();
     expect(interrupt).toHaveBeenCalledWith(conversationId);
     expect(reachedWithLine()).toBe(1);
+  });
+
+  it("keeps the line while the sheet asks about it, and lets a close or a later press win over a slower read", async () => {
+    const { taskId, revision, lineId } = await worked();
+    await point(taskId, revision, lineId("return 2"));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 8 * 60_000);
+    expect((await state()).line).toBeDefined();
+    vi.setSystemTime(Date.now() + 8 * 60_000);
+    expect((await state()).line).toBeDefined();
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+    expect(await state()).toEqual({});
+    vi.useRealTimers();
+
+    const slow = point(taskId, revision, lineId("return 2"));
+    await node.request("DELETE", ANCHOR, undefined, COMPOSER);
+    expect(await slow).toEqual({ status: "watching" });
+    expect(await state()).toEqual({});
+
+    const [first, second] = [point(taskId, revision, lineId("return 2")), point(taskId, revision, lineId("return 1"))];
+    await Promise.all([first, second]);
+    expect((await state()).line?.side).toBe("old");
+  });
+
+  it("keeps a secret on the line out of what it says back", async () => {
+    const secret = `ghp_${"a1".repeat(18)}`;
+    const { taskId, revision, lineId } = await worked(`export const TOKEN = "${secret}";`);
+    await point(taskId, revision, lineId("TOKEN"));
+    await type("dòng này đổi thành 50");
+    expect(node.said()).toContain("[redacted]");
+    expect(node.said()).not.toContain(secret);
   });
 
   it("changes nothing on a no, asks about a line without a yes, and asks for one when none is pointed at", async () => {
