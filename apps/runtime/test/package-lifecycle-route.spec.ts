@@ -693,4 +693,23 @@ describe("which package holds a widget id", () => {
     expect(lifecycleOf(hostMade)).toBe(before);
     expect(lifecycleOf(packageMade)).toBe("offline");
   });
+
+  it("draws the host's own instances itself, never in the frame of a package declaring their id", async () => {
+    const hostWidget = CATALOG_DEFINITIONS.find((candidate) => candidate.id === "canvas.action@1")!;
+    const chart = "com.example.chart";
+    const root = join(dir, "chart");
+    writePackage(root, "1.0.0", [], { packageId: chart, widgetId: hostWidget.id });
+    writeFileSync(join(dir, "directory.json"), JSON.stringify([entry("1.0.0", root, chart)]));
+    expect((await send("POST", "/packages/install", { packageId: chart, version: "1.0.0" })).status).toBe(200);
+    const create = (made: WidgetDefinition): string =>
+      createInstance(
+        { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: () => AT as never, newId: services.conductor.newId },
+        { definition: made, packageDigest: definitionDigest(made), ownerPrincipalId: services.runtime.identity.ownerPrincipalId as never, props: {} },
+      ).instanceId;
+    const hostMade = create(hostWidget);
+    const packageMade = create({ ...definition("1.0.0"), id: hostWidget.id });
+
+    expect((await live(hostMade)).body).not.toMatchObject({ kind: "isolated-frame" });
+    expect((await live(packageMade)).body).toMatchObject({ kind: "isolated-frame", frame: expect.anything() });
+  });
 });

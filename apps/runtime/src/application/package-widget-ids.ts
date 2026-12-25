@@ -5,6 +5,7 @@ import {
   declaredWidgetIds,
   installedArtifactRoot,
   installedSource,
+  packageGenerations,
   readPackage,
   type InstanceOwnership,
   type LegacyWidgetIds,
@@ -92,4 +93,22 @@ export function instanceOwnership(roots: readonly string[]): InstanceOwnership {
     const host = HOST_DEFINITION_DIGESTS.get(definitionId);
     return host === undefined || (packageDigest !== host && own.has(packageDigest));
   };
+}
+
+/**
+ * Whether the host draws this instance although a package declares its widget id: the host provides that id too, and
+ * the instance was not made from the package's own definition. `packageId` is the package whose frame would draw it.
+ */
+export function drawnByHost(
+  dataDir: string,
+  node: InstallRecords,
+  packageId: string | undefined,
+  instance: { definitionId: string; packageDigest: string },
+): boolean {
+  const host = HOST_DEFINITION_DIGESTS.get(instance.definitionId);
+  if (host === undefined) return false;
+  if (instance.packageDigest === host) return true;
+  if (packageId === undefined) return false;
+  const roots = installedRoots(node, [], join(dataDir, "package-cache"), packageGenerations(node, packageId));
+  return !instanceOwnership(roots)(instance);
 }

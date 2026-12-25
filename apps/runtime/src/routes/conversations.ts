@@ -190,7 +190,7 @@ import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from 
 import { STANDING_NOT_OFFERED, mayAnswerForGood, readStanding } from "./approval-standing.ts";
 import { exportTableCsv } from "./table-export.ts";
 import { devSessionRunning, readNodeDirectory } from "../application/widget-dev-store.ts";
-import { installedWidgetIdsReader } from "../application/package-widget-ids.ts";
+import { drawnByHost, installedWidgetIdsReader } from "../application/package-widget-ids.ts";
 
 /**
  * The conversation family: the thread, its messages, its turns, its questions and its approvals, plus
@@ -383,6 +383,22 @@ export function locateIsolatedFrame(runtime: { dataDir: string; db: Database; id
 }
 
 /**
+ * The package frame that draws this instance, or why none does. An id the host also provides (a built-in canvas widget)
+ * is drawn in a package's frame only for an instance made from that package's own definition.
+ */
+export function locateInstanceFrame(
+  runtime: { dataDir: string; db: Database; identity: { nodeId: string } },
+  instance: { definitionRef: { id: string; packageDigest: string } },
+) {
+  const { id, packageDigest } = instance.definitionRef;
+  const located = locateIsolatedFrame(runtime, id);
+  const node = { db: runtime.db, nodeId: runtime.identity.nodeId };
+  return drawnByHost(runtime.dataDir, node, located.ok ? located.packageId : undefined, { definitionId: id, packageDigest })
+    ? { ok: false as const, code: "NOT_AN_ISOLATED_APP" as const, message: `${id} is drawn by the host` }
+    : located;
+}
+
+/**
  * Resolve what a live composed surface shows right now.
  *
  * The rows are read here rather than left to the client to fetch per dataset reference, so the live
@@ -439,7 +455,7 @@ function resolveLiveWidget(
    * and that is what this returns instead. The check comes first because it is what decides which of the two shapes
    * this route answers with, and a client that had to guess would be a client that guessed wrong once.
    */
-  const isolated = locateIsolatedFrame(runtime, instance.definitionRef.id);
+  const isolated = locateInstanceFrame(runtime, instance);
   // The running package's listing changed under it: neither its installed copy nor the path is served (409, as the
   // frame and files routes answer), and the instance and its state are kept for the reinstall.
   if (!isolated.ok && isolated.code === "NOT_INSTALLED") return fail(409, isolated.code, isolated.message);
@@ -2200,7 +2216,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
      * action, validated operation by operation; letting it write a raw patch here would be a second, weaker path
      * around those operations.
      */
-    const isolated = locateIsolatedFrame(runtime, instance.definitionRef.id);
+    const isolated = locateInstanceFrame(runtime, instance);
     if (!isolated.ok) {
       return fail(
         isolated.code === "NOT_AN_ISOLATED_APP" || isolated.code === "NOT_INSTALLED" ? 409 : 404,
@@ -2245,7 +2261,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     }
     // A built-in or composed surface is described by the host from the state it stores; only a frame, whose state the
     // host cannot read the meaning of, says what it shows.
-    const isolated = locateIsolatedFrame(runtime, instance.definitionRef.id);
+    const isolated = locateInstanceFrame(runtime, instance);
     if (!isolated.ok && isolated.code === "NOT_INSTALLED") return fail(409, isolated.code, isolated.message);
     if (!isolated.ok) {
       return fail(409, "NOT_AN_ISOLATED_APP", "this widget is described by the host from its own state");
