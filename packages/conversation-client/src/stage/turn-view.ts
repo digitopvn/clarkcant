@@ -117,6 +117,12 @@ function isMade(result: StageResult): boolean {
 }
 
 /**
+ * The most results the stage holds; older ones stay in their rows. Loaded messages that hold nothing the person sent
+ * are all one turn, and without a bound the stage would lift every result in them.
+ */
+export const MOST_STAGE_RESULTS = 12;
+
+/**
  * The results the stage holds, in the order they were made: those of the turn starting at `turnStart`; when it has made
  * nothing yet, the ones the newest turn that made something left; and a question the person has just answered, while
  * its answer is being handled.
@@ -152,7 +158,7 @@ export function stageResults<M extends StageMessage>(
   const earlier = [...kept, ...answered.filter((result) => !kept.some((other) => other.key === result.key))];
   const at = new Map(messages.map((message, index) => [message.messageId, index]));
   earlier.sort((a, b) => at.get(a.message.messageId)! - at.get(b.message.messageId)! || (a.blockIndex ?? 0) - (b.blockIndex ?? 0));
-  return [...earlier, ...current];
+  return [...earlier, ...current].slice(-MOST_STAGE_RESULTS);
 }
 
 /** A message from an earlier turn, down to the results it left on the stage. */

@@ -55,6 +55,13 @@ describe("what the stage draws from a turn", () => {
     expect(keys([message("a", "user", [text("hi")])], 0)).toEqual([]);
   });
 
+  it("holds only the newest results when the loaded messages have no end to their turn", () => {
+    const many = Array.from({ length: 15 }, (_, index) => message(`n${String(index)}`, "assistant", [surface]));
+    expect(keys(many, 0)).toHaveLength(12);
+    expect(keys(many, 0).at(0)).toBe("n3#0");
+    expect(keys(many, 0).at(-1)).toBe("n14#0");
+  });
+
   it("replaces it once a later turn makes something new", () => {
     const next = [...conversation, message("m4", "user", [text("again")]), message("m5", "assistant", [surface])];
     expect(keys(next, 4)).toEqual(["m5#0"]);
