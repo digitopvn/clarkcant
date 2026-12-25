@@ -778,8 +778,10 @@ duyệt [input-primitives.spec.ts](../apps/web/e2e/input-primitives.spec.ts), ch
 - `canvas.document@1` nêu một tệp PDF hoặc tệp văn bản của hội thoại bằng `attachmentId` hoặc `artifactId`; node đọc
   tệp khi ghép bề mặt.
 
-Các phần này không tác động qua binding riêng. Lựa chọn trên cây hay sơ đồ có thể ghi vào state của bề mặt qua quy tắc
-`on`; nếu không, lựa chọn đó, chuỗi bị ẩn của biểu đồ và trang của tài liệu chỉ nằm trên trang, node không giữ. Bảng
+Lựa chọn trên cây hay sơ đồ có thể ghi vào state của bề mặt qua quy tắc `on`; nếu không, lựa chọn đó chỉ nằm trên
+trang. Chuỗi bị ẩn và điểm đang chọn của một phần biểu đồ vùng hay phân tán, cùng trang đang đọc của một phần tài liệu,
+được node giữ cho đúng phần đó qua một view binding riêng, nên vẫn còn sau khi tải lại. Bề mặt do phiên bản cũ ghép
+không có binding này và chỉ giữ chúng trên trang. Bảng
 kanban (board), trình phát âm thanh và trình phát video bị từ chối, vì board giữ việc di chuyển thẻ còn trình phát giữ vị
 trí phát trong widget riêng của chúng. Không đổi được một phần của bề mặt đã có thành tài liệu, và công cụ đã lưu bỏ mã,
 diff, cây, sơ đồ và tài liệu ra cùng nội dung của chúng.

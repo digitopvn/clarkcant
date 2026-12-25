@@ -776,8 +776,10 @@ browser journey [input-primitives.spec.ts](../apps/web/e2e/input-primitives.spec
 - `canvas.document@1` names a PDF or text file of the conversation with `attachmentId` or `artifactId`; the node reads
   it when the surface is composed.
 
-These parts act through no binding of their own. A tree or diagram selection can write the surface's state through an
-`on` rule; otherwise it, a chart's hidden series and a document's page stay on the page and are not kept by the node. A
+A tree or diagram selection can write the surface's state through an `on` rule; otherwise it stays on the page. An area
+or scatter part's hidden series and selected point, and a document part's page, are kept by the node for that part
+through a view binding of its own, so they are still there after a reload. A surface composed by an earlier version has
+no such binding and keeps them on the page only. A
 board, an audio player and a video player are refused, because a board keeps its moves and a player its position in a
 widget of their own. A part of an existing surface cannot be changed into a document, and a saved tool leaves code,
 diffs, trees, diagrams and documents out with their content.

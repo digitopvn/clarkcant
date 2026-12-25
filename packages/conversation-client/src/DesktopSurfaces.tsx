@@ -1301,6 +1301,7 @@ export function toSurfaceViewFromLive(live: Omit<LiveWidgetResponse, "conversati
     instanceId: live.spec.instanceId,
     ...(live.spec.layout === undefined ? {} : { layout: live.spec.layout }),
     ...(live.spec.graph === undefined ? {} : { graph: live.spec.graph, graphState: live.state.graph }),
+    ...(live.state.parts === undefined ? {} : { partState: live.state.parts }),
     catalogDigest: live.spec.catalogDigest,
     initialState: {
       period: live.period,

@@ -11,6 +11,7 @@ import {
   actionForIntent,
   composedImageRefs,
   emitSurfaceIntent,
+  isQueuedIntent,
   settlePicturePick,
   surfaceGraph,
 } from "../src/mini-app-surface.tsx";
@@ -42,6 +43,34 @@ describe("routing a leaf's report", () => {
     expect(actionForIntent(ACTIONS, { sectionId: "filter-1", action: "period.change" })?.actionBindingId).toBe("act_period");
     // A section with no graph binding has nothing to send a graph event to.
     expect(actionForIntent(ACTIONS, { sectionId: "filter-1", action: STATE_EVENT_OPERATION })).toBeUndefined();
+  });
+
+  it("sends a part's view to the binding that keeps it, and only to that one", () => {
+    const actions = [{ actionBindingId: "act_page", sectionId: "document-1", operation: "media.view" }];
+    expect(actionForIntent(actions, { sectionId: "document-1", action: "media.view" })?.actionBindingId).toBe("act_page");
+    expect(actionForIntent(actions, { sectionId: "document-2", action: "media.view" })).toBeUndefined();
+    expect(actionForIntent(actions, { sectionId: "document-1", action: "view.save" })).toBeUndefined();
+    expect(isQueuedIntent("media.view") && isQueuedIntent("chart.view")).toBe(true);
+  });
+
+  it("opens a part at the view the node holds for it, with no action to press", () => {
+    const view: CompositeSurfaceView = {
+      compositionId: "report", instanceId: "report-1", catalogDigest: "sha256:x", revision: 2,
+      initialState: { period: "week", timezone: "UTC" },
+      actions: [{ actionBindingId: "act_page", sectionId: "document-1", label: "Keep the page being read", kind: "view", effectCategory: "read", operation: "media.view" }],
+      sections: [{
+        ...section("document-1", "canvas.document@1", {
+          name: "report.txt", mimeType: "text/plain", documentRef: "attachment:att_report", pages: ["First page", "Second page"], totalChars: 21, truncated: false,
+        }),
+        slot: "document", dataRefs: [], textAlternative: "report.txt",
+      }],
+      availability: { "document-1": "live" },
+      partState: { "document-1": { page: 1 } },
+    };
+    const drawn = renderToStaticMarkup(createElement(MiniAppSurface, { view }));
+    expect(drawn).toContain('data-document-page="1"');
+    expect(drawn).toContain("Second page");
+    expect(drawn).not.toContain("data-section-action");
   });
 
   it("keeps a map's camera and unwired selection local, forwarding only the graph event", () => {

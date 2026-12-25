@@ -8,6 +8,7 @@ import {
   type CompositionActionRef,
   type CompositionDataSpec,
   type CompositionGraph,
+  type CompositionSection,
   type CompositionInitialState,
   type CompositionProvenance,
   type CompositionSourceRows,
@@ -1513,12 +1514,16 @@ export function invokeMiniAppAction(deps: WidgetDeps, request: MiniAppActionRequ
     };
   }
 
+  // A view made in one part of a composed surface is checked against that part, and kept under its section.
+  const part = operation === "chart.view" || operation === MEDIA_VIEW_OPERATION ? boundPart(deps, instance, request) : undefined;
+  const viewed = part === undefined ? instance : { ...instance, definitionRef: { ...instance.definitionRef, id: part.definitionRef.id }, props: part.props as WidgetInstance["props"] };
+
   const validation =
     operation === BOARD_MOVE_OPERATION || operation === BOARD_APPROVAL_OPERATION || operation === BOARD_RESOLVE_OPERATION || operation === BOARD_ACKNOWLEDGE_OPERATION
       ? { ok: true as const, patch: {} }
       :
     operation === "chart.view"
-      ? chartViewPatch(deps, instance, request.input)
+      ? chartViewPatch(deps, viewed, request.input)
       : operation === CALENDAR_VIEW_OPERATION
         ? calendarViewPatch(deps, instance, request.input)
         : operation === TIMELINE_SELECT_OPERATION
@@ -1528,7 +1533,7 @@ export function invokeMiniAppAction(deps: WidgetDeps, request: MiniAppActionRequ
             : operation === TREE_TOGGLE_OPERATION
               ? treeToggleInputPatch(instance, request.input)
               : operation === MEDIA_VIEW_OPERATION
-                ? mediaViewPatch(instance, request.input)
+                ? mediaViewPatch(viewed, request.input)
                 : operation === DIAGRAM_SELECT_OPERATION
                   ? diagramSelectPatch(instance, request.input)
                   : operation === MAP_SELECT_OPERATION
@@ -1638,17 +1643,22 @@ export function invokeMiniAppAction(deps: WidgetDeps, request: MiniAppActionRequ
       if (!applied.ok) return { ok: false, code: "INVALID_INPUT", message: applied.problem };
       patch = { data: applied.document };
     }
+    if (part !== undefined) {
+      const parts = current?.body.parts;
+      patch = { parts: { ...(typeof parts === "object" && parts !== null ? parts : {}), [part.sectionId]: patch } };
+    }
     // Chart, calendar, timeline and board operations each produce the widget's whole bounded view state, so each
-    // replaces what was stored. This also removes a selection or pending board move that was cleared.
-    const replaces = operation === "chart.view" || operation === CALENDAR_VIEW_OPERATION || operation === TIMELINE_SELECT_OPERATION || operation === MEDIA_VIEW_OPERATION ||
+    // replaces what was stored. This also removes a selection or pending board move that was cleared. A part's view is
+    // one entry of the surface's state, so it replaces only its own.
+    const replaces = part === undefined && (operation === "chart.view" || operation === CALENDAR_VIEW_OPERATION || operation === TIMELINE_SELECT_OPERATION || operation === MEDIA_VIEW_OPERATION ||
       operation === DIAGRAM_SELECT_OPERATION ||
-      operation === BOARD_MOVE_OPERATION || operation === BOARD_APPROVAL_OPERATION || operation === BOARD_RESOLVE_OPERATION || operation === BOARD_ACKNOWLEDGE_OPERATION;
+      operation === BOARD_MOVE_OPERATION || operation === BOARD_APPROVAL_OPERATION || operation === BOARD_RESOLVE_OPERATION || operation === BOARD_ACKNOWLEDGE_OPERATION);
     const body: Record<string, unknown> = replaces ? patch : { ...(current?.body ?? {}), ...patch };
     if ((operation === TREE_SELECT_OPERATION || operation === MAP_SELECT_OPERATION) && request.input.selectedId === "") delete body.selectedId;
     const stateRevision = (current?.revision ?? 0) + 1;
     // A calendar view is written in the calendar's current state shape, so the row says so; a row written in an older
     // shape is replaced whole, which is its migration. Every other operation keeps the version the row already has.
-    const stateVersion = operation === CALENDAR_VIEW_OPERATION ? CALENDAR_STATE_VERSION : operation === MEDIA_VIEW_OPERATION ? MEDIA_STATE_VERSION : undefined;
+    const stateVersion = part !== undefined ? undefined : operation === CALENDAR_VIEW_OPERATION ? CALENDAR_STATE_VERSION : operation === MEDIA_VIEW_OPERATION ? MEDIA_STATE_VERSION : undefined;
 
     if (current === undefined) {
       deps.db
@@ -2313,6 +2323,13 @@ function applyStateEvent(
     }
   }
   return { ok: true, values: applied.values };
+}
+
+/** The part of a composed surface a binding belongs to, when the instance is one. */
+function boundPart(deps: WidgetDeps, instance: WidgetInstance, request: { principalId: string; actionBindingId: string }): CompositionSection | undefined {
+  const composition = findCompositionByInstance(deps.db, instance.instanceId, request.principalId);
+  const sectionId = composition?.actions.find((action) => action.actionBindingId === request.actionBindingId)?.sectionId;
+  return composition?.sections.find((section) => section.sectionId === sectionId);
 }
 
 /**

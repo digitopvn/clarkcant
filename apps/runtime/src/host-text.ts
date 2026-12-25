@@ -61,7 +61,7 @@ export interface HostText {
     templateSummary: (title: string, completed: number, pending: number) => string;
     agendaSummary: (events: number) => string;
     layoutTitle: string;
-    bindings: { periodChange: string; dateSelect: string; viewSave: string; stateEvent: string; data: Record<CompositionOperation, string> };
+    bindings: { periodChange: string; dateSelect: string; viewSave: string; stateEvent: string; chartView: string; documentPage: string; data: Record<CompositionOperation, string> };
   };
   /** Background work: what the conversation and the inbox are told as one runs, ends or is refused. */
   background: {
@@ -630,6 +630,8 @@ const VI: HostText = {
       dateSelect: "Chọn ngày",
       viewSave: "Lưu bản xem",
       stateEvent: "Cập nhật trạng thái bề mặt",
+      chartView: "Giữ cách xem biểu đồ",
+      documentPage: "Giữ trang đang đọc",
       data: {
         "data.edit": "Ghi một chỉnh sửa vào các dòng của bề mặt",
         "data.propose": "Ghi một đề xuất chờ duyệt vào bề mặt",
@@ -1183,6 +1185,8 @@ const EN: HostText = {
       dateSelect: "Pick a day",
       viewSave: "Save this view",
       stateEvent: "Update the surface's state",
+      chartView: "Keep how the chart is viewed",
+      documentPage: "Keep the page being read",
       data: {
         "data.edit": "Write an edit into the surface's rows",
         "data.propose": "Write a proposal that waits on the surface",

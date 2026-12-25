@@ -3,7 +3,7 @@ import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } 
 import { isCompositionOperation } from "@clarkcant/contracts";
 
 import { compositionPictures, liveCompositionData } from "./composition/composition-view.ts";
-import { MiniAppSurface, type MiniAppSurfaceProps, actionForIntent, actsOnWhatIsShown, composedImageRefs, isQueuedIntent } from "./mini-app-surface.tsx";
+import { MiniAppSurface, type MiniAppSurfaceProps, actionForIntent, actsOnWhatIsShown, composedImageRefs, isPartView, isQueuedIntent } from "./mini-app-surface.tsx";
 import { useObjectUrls } from "./use-object-urls.ts";
 import { detachedImageReader } from "./detached-image-reader.ts";
 import { frameStateNotice, keepMountedFrame, toSurfaceViewFromLive } from "./DesktopSurfaces.tsx";
@@ -634,7 +634,8 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
         if (adjustment) Object.assign(queue.acknowledged, adjustment.after);
         onSettled?.("accepted");
         if (isCompositionOperation(intent.action)) setNotice(undefined);
-        const reason = queue.pendingRead ?? (drawnByTheNode(intent) ? "availability" : undefined);
+        // A part's view is read back too: a part that mounts again, as a tab does, draws what the node holds.
+        const reason = queue.pendingRead ?? (drawnByTheNode(intent) || isPartView(intent.action) ? "availability" : undefined);
         if (reason && submitted === queue.submitted) await refresh(submitted, reason);
         return;
       }
