@@ -3268,6 +3268,10 @@ accents, with other characters as hyphens: `Ứng dụng ghi chú` becomes `ung-
 with a letter gets `widget-` in front, and one with no usable characters becomes `widget`. `--help` on any command
 prints the help and changes nothing.
 
+The blank, dashboard, form and pure-ui templates also take their display name from the folder, keeping its letters:
+`weather-board` is called `Weather board`. The first three show Vietnamese or English by the browser's language, because
+the bridge does not give a frame the app's language.
+
 Templates:
 
 - blank: a title and a line of text;

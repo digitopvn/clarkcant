@@ -57,7 +57,7 @@ describe("the pure-ui template", () => {
     expect(out).toContain("created a pure-ui widget package");
     const manifest = readJson(join(root, "clarkcant.json"));
     expect(manifest.id).toBe("com.example.my-editor");
-    expect(manifest.displayName).toBe("My Widget");
+    expect(manifest.displayName).toBe("My editor");
     expect(manifest.version).toBe("0.1.0");
     expect(manifest.facets).toEqual([
       {
@@ -92,7 +92,7 @@ describe("the pure-ui template", () => {
       expect(existsSync(join(root, "fixtures", `${fixture}.json`)), fixture).toBe(true);
     }
     expect(existsSync(join(root, "test", "editor-core.spec.ts"))).toBe(false);
-    expect(readFileSync(join(root, "README.md"), "utf8")).toContain("# My Widget");
+    expect(readFileSync(join(root, "README.md"), "utf8")).toContain("# My editor");
   });
 
   it("passes the conformance suite as it is scaffolded", async () => {

@@ -22,7 +22,7 @@ import { credentialShaped, pnpmPack, readNpmPackageJson, scaffoldPackageJson } f
 import { packageFiles } from "./package-files.ts";
 import { packageVersion, skippedFromReference } from "./package-assets.ts";
 import { REFERENCE_TEMPLATES, referenceCopy, type ReferenceTemplate } from "./reference-templates.ts";
-import { packageSlug, writeNewPackage, type ScaffoldFile } from "./scaffold.ts";
+import { packageDisplayName, packageSlug, writeNewPackage, type ScaffoldFile } from "./scaffold.ts";
 import { STARTER_TEMPLATES, starterStateSchema, starterWidgetFiles, type StarterTemplate } from "./starter-widgets.ts";
 import { runThemeCli, THEME_COMMANDS } from "./theme-cli.ts";
 
@@ -176,8 +176,8 @@ const asJson = (document: Record<string, unknown>): string => `${JSON.stringify(
  * The reference's id becomes the new package's everywhere its text names it — the manifest, the facets, a capability
  * ref, the frame code — so the copy is a package of its own and its capabilities are named under its own id.
  */
-export function initFromReference(root: string, id: string, template: ReferenceTemplate): void {
-  const copy = referenceCopy(template);
+export function initFromReference(root: string, id: string, template: ReferenceTemplate, name?: string): void {
+  const copy = referenceCopy(template, name);
   if (!existsSync(join(copy.source, "clarkcant.json"))) {
     throw new Error(`the ${template} template is copied from ${copy.source}, which is missing from this checkout`);
   }
@@ -236,8 +236,9 @@ const isReferenceTemplate = (template: Template): template is ReferenceTemplate 
 
 function init(root: string, template: Template): void {
   const id = `com.example.${packageSlug(root, "widget")}`;
+  const displayName = packageDisplayName(root, "My Widget");
   if (isReferenceTemplate(template)) {
-    initFromReference(root, id, template);
+    initFromReference(root, id, template, displayName);
     return;
   }
 
@@ -246,7 +247,7 @@ function init(root: string, template: Template): void {
     schemaVersion: packageManifestSchemaVersionFor([{ kind: "ui" }]),
     id,
     version: "0.1.0",
-    displayName: "My Widget",
+    displayName,
     description: `A ${template} widget.`,
     hostApi: { min: 1, max: 1 },
     facets: [
@@ -277,12 +278,13 @@ function init(root: string, template: Template): void {
     [
       { path: "clarkcant.json", contents: asJson(manifest) },
       { path: "widgets/main/widget.json", contents: asJson(definition) },
-      ...starterWidgetFiles(template),
+      ...starterWidgetFiles(template, displayName),
       ...Object.entries(fixtures).map(([name, title]) => ({ path: `fixtures/${name}.json`, contents: asJson({ title }) })),
       {
         path: "README.md",
         contents:
-          "# My Widget\n\nEdit `widgets/main/main.js`, and see it with `clark widget dev`. Run `clark widget test`, then\n" +
+          `# ${displayName}\n\n` +
+          "Edit `widgets/main/main.js`, and see it with `clark widget dev`. Run `clark widget test`, then\n" +
           "`clark widget pack` to build the npm archive in `dist/`, then `clark widget publish` to prepare its directory\n" +
           "entry. Publishing to npm is `npm publish dist/<archive>.tgz`.\n",
       },

@@ -3263,6 +3263,10 @@ tên thư mục (được phân giải trước, nên `.` chỉ thư mục hiệ
 nối: `Ứng dụng ghi chú` thành `ung-dung-ghi-chu`. Tên không bắt đầu bằng chữ cái được thêm `widget-` ở đầu, và tên
 không còn ký tự nào dùng được trở thành `widget`. `--help` trên lệnh nào cũng in trợ giúp và không thay đổi gì.
 
+Template blank, dashboard, form và pure-ui cũng lấy tên hiển thị từ thư mục, giữ nguyên chữ của nó: `weather-board`
+được gọi là `Weather board`. Ba template đầu hiện tiếng Việt hay tiếng Anh theo ngôn ngữ của trình duyệt, vì bridge không
+cho frame biết ngôn ngữ của ứng dụng.
+
 Templates:
 
 - blank: một tiêu đề và một dòng chữ;
