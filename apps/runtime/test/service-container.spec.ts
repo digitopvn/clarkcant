@@ -14,7 +14,10 @@ import {
   readEngineCapacity,
   ROOTLESS_DOCKER_USER,
   SERVICE_IMAGE,
+  remappingNotice,
   serviceContainerName,
+  serviceContainerUser,
+  serviceHostUser,
   serviceRunArgs,
   serviceUser,
   sweepServiceContainers,
@@ -220,6 +223,34 @@ describe("finding an engine that can run a service", () => {
     ]) {
       expect(await detectServiceEngine({ run: docker(unreadable) })).toEqual({ available: true, engine: "docker", version: "29.8.0" });
     }
+  });
+
+  it("says when Docker remaps user namespaces, which user a service then is here, and what that costs", async () => {
+    const docker = (dataRoot: string): EngineRunner => async (binary, args) => {
+      if (binary !== "docker") return { status: null, stdout: "", stderr: "not found" };
+      if (args[0] !== "info") return { status: 0, stdout: "linux 29.8.0\n", stderr: "" };
+      const stdout = args.includes("{{.DockerRootDir}}") ? dataRoot : '["name=seccomp,profile=builtin","name=userns"]\n';
+      return { status: 0, stdout, stderr: "" };
+    };
+    const found = await detectServiceEngine({ run: docker("/var/lib/docker/231072.231072\n") });
+    expect(found).toEqual({ available: true, engine: "docker", version: "29.8.0", remapped: { uid: 231072, gid: 231072 } });
+    if (!found.available) throw new Error("unreachable");
+
+    const inContainer = serviceContainerUser(found);
+    expect(serviceHostUser(found)).toEqual({ uid: 231072 + inContainer.uid, gid: 231072 + inContainer.gid });
+
+    const asRoot = remappingNotice(found, { platform: "linux", uid: 0 });
+    expect(asRoot).toContain("handed to");
+    expect(asRoot).not.toContain("unable");
+    expect(remappingNotice(found, { platform: "linux", uid: 1000 })).toContain("may be unable to write their private folders");
+    expect(remappingNotice(found, { platform: "darwin", uid: 501 })).toBeUndefined();
+
+    const unnamed = await detectServiceEngine({ run: docker("/var/lib/docker\n") });
+    if (!unnamed.available) throw new Error("unreachable");
+    expect(unnamed.remapped).toBeNull();
+    expect(serviceHostUser(unnamed)).toBeUndefined();
+    expect(remappingNotice(unnamed, { platform: "linux", uid: 0 })).toContain("could not be read");
+    expect(remappingNotice({ available: true, engine: "docker", version: "29.8.0" }, { platform: "linux", uid: 1000 })).toBeUndefined();
   });
 
   it("falls back to Podman, and says why Docker was not used", async () => {

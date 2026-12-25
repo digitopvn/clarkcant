@@ -71,10 +71,12 @@ import {
   engineEnvironment,
   ensureServiceImage,
   NEEDS_ENGINE_REASON,
+  remappingNotice,
   removeServiceContainer,
   type ServiceEngine,
   serviceContainerName,
   serviceContainerUser,
+  serviceHostUser,
   serviceRunArgs,
   sweepServiceContainers,
 } from "./service-container.ts";
@@ -595,6 +597,8 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
         if (changed) {
           if (found.available) {
         log(`services: ${found.engine} ${found.version}${found.rootless === true ? " (rootless)" : ""} runs package services on this node`);
+        const notice = remappingNotice(found);
+        if (notice !== undefined) log(`services: ${notice}`);
       }
           else log(`services: not started — ${found.reason} (${found.detail})`);
         }
@@ -1172,9 +1176,13 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
       if (kept.keptForAnother) {
         log(`services: ${entry.key} starts with an empty private folder; the data kept under this id came from another source and stays for it`);
       }
-      const user = serviceContainerUser({ engine: found.engine, rootless: found.rootless === true });
-      const unwritable = await giveServiceDataDir(dataDir, user);
-      const unreadable = await letServiceReadPackage(entry.packageRoot, join(options.dataDir, "package-cache"), user);
+      const runsAs = serviceHostUser(found);
+      // Without Docker's remapping the service would be this user here, so what was handed to it then is still its own.
+      const unmapped = found.remapped === undefined ? undefined : serviceContainerUser(found).uid;
+      const unwritable = runsAs === undefined ? undefined : await giveServiceDataDir(dataDir, runsAs, unmapped);
+      const unreadable = runsAs === undefined
+        ? undefined
+        : await letServiceReadPackage(entry.packageRoot, join(options.dataDir, "package-cache"), runsAs);
       if (!current(entry, epoch)) return;
       if (unwritable !== undefined) log(`services: ${entry.key} may be unable to write its private folder: ${unwritable}`);
       if (unreadable !== undefined) log(`services: ${entry.key} may be unable to read its package: ${unreadable}`);

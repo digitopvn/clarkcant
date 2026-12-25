@@ -336,6 +336,15 @@ thuộc tài khoản khác được để nguyên. Khi chính thư mục thuộc
 log rằng service có thể không ghi được ở đấy. Muốn chạy lại node đó bằng tài khoản thường thì phải trả thư mục dữ liệu
 về cho tài khoản ấy, gồm cả các thư mục của service.
 
+**Docker bật `userns-remap`.** Khi daemon ánh xạ lại user namespace, service trên máy này là một người dùng khác với người
+dùng container ghi: uid 65534 trong container có thể là uid 165534 trên máy. Node chạy bằng root đọc từ daemon điểm bắt
+đầu của ánh xạ rồi giao thư mục của từng service cho người dùng đó, gồm cả những gì đã giao cho uid 65534 trước khi bật
+ánh xạ. Node chạy bằng tài khoản khác không thể giao thư mục cho người dùng khác, và cũng không mở thư mục cho mọi người
+hay tắt ánh xạ cho container để thay thế: service của gói ở đó có thể không ghi được dữ liệu, và log của node nói rõ điều
+này. Hãy dùng Docker rootless hoặc Podman, hoặc tắt `userns-remap`. Nếu sau này tắt đi, các thư mục service của node chạy
+bằng root vẫn thuộc người dùng đã ánh xạ; khi node đã dừng, `chown -R root <dataDir>/services` trả chúng về, và lần khởi
+động sau sẽ giao tiếp.
+
 **Ai đọc được `/pkg`.** Cũng trên node chạy bằng root đó, bản sao gói đã cài mà node tự giữ, trong `package-cache`, có
 thể đóng với uid 65534: khôi phục từ bản sao lưu trả các tệp về ở dạng chỉ root đọc được, và cài đặt dưới umask chặt cũng
 vậy. Khi khởi động, node cho nhóm của service, 65534, quyền đọc các tệp và thư mục đó, không cho quyền ghi. Không có gì

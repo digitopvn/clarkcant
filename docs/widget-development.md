@@ -333,6 +333,15 @@ belongs to another account, the node changes nothing in it and its log says the 
 Running that node as an ordinary account again needs the data folder given back to that account, the service folders
 with it.
 
+**Docker with `userns-remap`.** When the daemon remaps user namespaces, a service is another user on this machine than
+its container says: uid 65534 in the container may be uid 165534 here. A node run as root reads from the daemon where the
+remapping starts and hands each service's folder to that user, with what was handed to uid 65534 before the remapping was
+turned on. A node run as any other account cannot hand a folder to another user, and it does not open the folder to
+everybody or turn the remapping off for the container instead: package services there may be unable to write their data,
+and the node's log says so. Use rootless Docker or Podman, or turn `userns-remap` off. Turning it off later leaves a root
+node's service folders with the remapped user; with the node stopped, `chown -R root <dataDir>/services` gives them back,
+and the next start hands them on.
+
 **Who can read `/pkg`.** On the same root node, the node's own copy of an installed package, under `package-cache`, can be
 closed to uid 65534: a restore brings files back readable by root alone, and so does an install under a strict umask. At
 start, the node gives the service's group, 65534, read access to those files and folders, and no write access. Nothing

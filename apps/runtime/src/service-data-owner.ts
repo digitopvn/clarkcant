@@ -75,25 +75,27 @@ async function visitBelow(folder: string, visit: Visit, found: ReturnType<typeof
 /**
  * Hand what root owns in `folder`, the folder itself included, to the service's user. Only the owner changes: no mode or
  * group is touched. Does nothing unless this node runs as root on Linux and the service does not: anywhere else the
- * service already runs as the account that owns the folder.
+ * service already runs as the account that owns the folder. `earlier` is the user the service was on this machine before
+ * Docker remapped it, whose files are the service's too.
  *
  * Returns why the service may be unable to write there, or undefined. It never throws: a disk that keeps no owners, say,
  * must not stop a service whose folder it lets write anyway.
  */
-export async function giveServiceDataDir(folder: string, user: { uid: number }): Promise<string | undefined> {
+export async function giveServiceDataDir(folder: string, user: { uid: number }, earlier?: number): Promise<string | undefined> {
   if (!handsOver(user)) return undefined;
   const found = problems();
+  const toHandOver = (uid: number): boolean => uid === 0 || uid === earlier;
   await visitBelow(folder, {
     folder: async (held, { uid }, depth) => {
-      if (depth === 0 && uid !== 0 && uid !== user.uid) {
+      if (depth === 0 && uid !== user.uid && !toHandOver(uid)) {
         found.say(`${folder} belongs to user ${String(uid)}, and a node run as root hands over only what root owns`);
         return false;
       }
-      if (uid === 0) await held.chown(user.uid, -1).catch(found.note);
+      if (toHandOver(uid)) await held.chown(user.uid, -1).catch(found.note);
       return true;
     },
     entry: async (path) => {
-      if ((await lstat(path)).uid === 0) await lchown(path, user.uid, -1);
+      if (toHandOver((await lstat(path)).uid)) await lchown(path, user.uid, -1);
     },
   }, found);
   return found.first();

@@ -104,6 +104,19 @@ describe.runIf(asRoot)("on a node run as root", () => {
     expect([owner(folder), owner(roots)]).toEqual([OTHER, 0]);
   });
 
+  it("hands over what was the service's before Docker remapped its user, and nothing of anybody else", async () => {
+    const remapped = { uid: 165534 };
+    const kept = file(join(folder, "kept.json"));
+    const theirs = file(join(folder, "theirs"));
+    chownSync(folder, SERVICE.uid, SERVICE.gid);
+    chownSync(kept, SERVICE.uid, SERVICE.gid);
+    chownSync(theirs, OTHER, OTHER);
+
+    expect(await giveServiceDataDir(folder, remapped, SERVICE.uid)).toBeUndefined();
+
+    expect([owner(folder), owner(kept), owner(theirs)]).toEqual([remapped.uid, remapped.uid, OTHER]);
+  });
+
   it("changes nothing for a service that runs as root in its container, as under rootless Docker", async () => {
     expect(await giveServiceDataDir(folder, { uid: 0 })).toBeUndefined();
     expect(owner(folder)).toBe(0);

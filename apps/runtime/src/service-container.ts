@@ -52,6 +52,11 @@ export type ServiceEngine =
        * the person's own account rather than kept as they are. See `serviceRunArgs`.
        */
       rootless?: true;
+      /**
+       * Set only when Docker remaps user namespaces (`userns-remap`): a container's id N is then these plus N on this
+       * machine, so a service is another user here than `--user` names. `null` when where its ids start is not known.
+       */
+      remapped?: { uid: number; gid: number } | null;
     }
   | {
       available: false;
@@ -159,7 +164,9 @@ export async function detectServiceEngine(options: ServiceEngineOptions = {}): P
     const [os, version] = docker.stdout.trim().split(/\s+/);
     if (os === "linux") {
       const found = { available: true as const, engine: "docker" as const, version: version ?? "unknown" };
-      return (await isRootlessDocker(run, timeoutMs)) ? { ...found, rootless: true } : found;
+      const security = await dockerSecurityOptions(run, timeoutMs);
+      if (security.has("name=rootless")) return { ...found, rootless: true };
+      return security.has("name=userns") ? { ...found, remapped: await remappedIds(run, timeoutMs) } : found;
     }
     dockerOs = os ?? "unknown";
     failures.push(`docker runs ${dockerOs} containers, and a service needs Linux ones`);
@@ -185,20 +192,28 @@ export async function detectServiceEngine(options: ServiceEngineOptions = {}): P
 }
 
 /**
- * Whether the Docker daemon runs rootless, which it says among its security options as `name=rootless`.
+ * What the Docker daemon says among its security options: `name=rootless` when it runs rootless, `name=userns` when it
+ * remaps user namespaces.
  *
- * An answer that cannot be read counts as not rootless, which is how every Docker was treated before this was asked: the
- * service then starts as the node's own ids and, on a rootless daemon, fails on its first write with a reason in its log.
+ * An answer that cannot be read counts as neither, which is how every Docker was treated before this was asked: the
+ * service then starts as the node's own ids and, on such a daemon, fails on its first write with a reason in its log.
  */
-async function isRootlessDocker(run: EngineRunner, timeoutMs: number): Promise<boolean> {
+async function dockerSecurityOptions(run: EngineRunner, timeoutMs: number): Promise<ReadonlySet<string>> {
   const info = await run("docker", ["info", "--format", "{{json .SecurityOptions}}"], timeoutMs);
-  if (info.status !== 0) return false;
+  if (info.status !== 0) return new Set();
   try {
     const options: unknown = JSON.parse(info.stdout);
-    return Array.isArray(options) && options.some((option) => typeof option === "string" && option.split(",").includes("name=rootless"));
+    return new Set(Array.isArray(options) ? options.flatMap((option) => (typeof option === "string" ? option.split(",") : [])) : []);
   } catch {
-    return false;
+    return new Set();
   }
+}
+
+/** Where a remapping Docker's ids start on this machine, which it says in the name of its data folder: `<uid>.<gid>`. */
+async function remappedIds(run: EngineRunner, timeoutMs: number): Promise<{ uid: number; gid: number } | null> {
+  const info = await run("docker", ["info", "--format", "{{.DockerRootDir}}"], timeoutMs);
+  const named = info.status === 0 ? /\/(\d+)\.(\d+)\s*$/.exec(info.stdout) : null;
+  return named === null ? null : { uid: Number(named[1]), gid: Number(named[2]) };
 }
 
 /**
@@ -315,6 +330,38 @@ export const ROOTLESS_DOCKER_USER = { uid: 0, gid: 0 } as const;
 /** The user a service's container runs as on this engine. */
 export function serviceContainerUser(spec: { engine: ContainerEngineName; rootless?: boolean }): { uid: number; gid: number } {
   return spec.engine === "docker" && spec.rootless === true ? ROOTLESS_DOCKER_USER : serviceUser();
+}
+
+/**
+ * The user a service is on this machine, which is whose its folders have to be: the one its container runs as, moved by
+ * Docker's remapping where there is one. Undefined when where the remapping starts is not known.
+ */
+export function serviceHostUser(spec: {
+  engine: ContainerEngineName;
+  rootless?: boolean;
+  remapped?: { uid: number; gid: number } | null;
+}): { uid: number; gid: number } | undefined {
+  const user = serviceContainerUser(spec);
+  if (spec.remapped === undefined) return user;
+  return spec.remapped === null ? undefined : { uid: spec.remapped.uid + user.uid, gid: spec.remapped.gid + user.gid };
+}
+
+/**
+ * What a person is told when Docker remaps user namespaces on a Linux node, or undefined when it does not. A node run as
+ * root hands each service's folder to the user the service is on this machine. Any other node cannot, and could only get
+ * round it by opening the folder to everybody or by turning the remapping off for the container, which an administrator
+ * turned on; it does neither.
+ */
+export function remappingNotice(
+  engine: ServiceEngine,
+  node: { platform: NodeJS.Platform; uid: number | undefined } = { platform: process.platform, uid: process.getuid?.() },
+): string | undefined {
+  if (!engine.available || engine.remapped === undefined || node.platform !== "linux") return undefined;
+  const said = "Docker here remaps user namespaces (userns-remap), so a service is another user on this machine than its container says";
+  const runsAs = serviceHostUser(engine);
+  if (node.uid === 0 && runsAs !== undefined) return `${said}: user ${String(runsAs.uid)}, which each service's private folder is handed to`;
+  const why = node.uid === 0 ? "which user that is could not be read" : "only a node run as root can hand its folder to that user";
+  return `${said}. Services here may be unable to write their private folders: ${why}. Use rootless Docker or Podman, or turn userns-remap off.`;
 }
 
 /**

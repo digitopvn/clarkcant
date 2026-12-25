@@ -31,7 +31,7 @@ import {
   removeServiceContainer,
   runEngine,
   serviceContainerName,
-  serviceContainerUser,
+  serviceHostUser,
   serviceRunArgs,
 } from "../src/service-container.ts";
 import { giveServiceDataDir } from "../src/service-data-owner.ts";
@@ -118,7 +118,9 @@ let name: string;
 async function privateFolder(folder: string): Promise<void> {
   if (!engine.available) throw new Error("unreachable");
   prepareServiceDataDir(folder);
-  expect(await giveServiceDataDir(folder, serviceContainerUser(engine))).toBeUndefined();
+  const runsAs = serviceHostUser(engine);
+  if (runsAs === undefined) throw new Error("this engine does not say which user a service is on this machine");
+  expect(await giveServiceDataDir(folder, runsAs)).toBeUndefined();
 }
 
 /** Who a service's files belong to on this host under Linux: the node's account, unless that is root. */
@@ -126,7 +128,8 @@ function expectServiceOwns(path: string): void {
   const nodeUid = process.getuid?.();
   if (process.platform !== "linux" || nodeUid === undefined) return;
   const rootless = engine.available && engine.rootless === true;
-  expect(statSync(path).uid, path).toBe(nodeUid === 0 && !rootless ? 65534 : nodeUid);
+  // 65534, moved up by Docker's remapping of user namespaces where it is on.
+  expect(statSync(path).uid, path).toBe(nodeUid === 0 && !rootless && engine.available ? serviceHostUser(engine)?.uid : nodeUid);
 }
 
 describe.skipIf(!engine.available)("a service container on a real engine", () => {
