@@ -500,8 +500,9 @@ To go back:
 ## Backing up and restoring
 
 A node is its data directory: `identity.json` (which node this is, and the owner's token), `node.sqlite` (conversations,
-tasks, settings, the keys you gave Clark in the app), `blobs` (files you sent) and `sessions`. A backup holds these in
-readable form, so keep it to yourself. The project folders Clark works in are not part of it.
+tasks, settings, the keys you gave Clark in the app), `blobs` (files you sent), `sessions` and `locks` (the pinned dependencies of installed
+packages). A backup holds these in readable form, so keep it to yourself. The project folders Clark works in are not part
+of it.
 
 Clark can keep running while it is copied:
 

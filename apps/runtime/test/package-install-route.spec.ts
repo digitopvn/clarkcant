@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { platformForHost, DEFAULT_EXECUTION_POLICY_CONFIG, directoryEntrySchema } from "@clarkcant/contracts";
 import { directoryBackedMetadata, isolatedLockedBuild, readDependencyLock } from "@clarkcant/capability-host";
 import { EXECUTION_POLICY_PREFERENCE_KEY, digestOfDirectory, writeRegisteredPreference } from "@clarkcant/core";
+import { backUpDataFolder, restoreDataFolder } from "@clarkcant/storage";
 
 import { freezeInstallClosure } from "../src/application/package-install.ts";
 import { handleRequest, type GatewayDeps, type GatewayRequest, type GatewayResponse } from "../src/gateway.ts";
@@ -382,6 +383,19 @@ describe("the frozen build input the route records", () => {
     const listed = await packages();
     expect(listed.packages[0]?.lock?.digest).toBe(lock.digest);
     expect(listed.packages[0]?.lock?.ref).toBe(lock.ref);
+  });
+
+  it("is still there after a backup is restored into an empty data folder", async () => {
+    writeIndex([entry()]);
+    const response = await install({ packageId: "com.example.calendar", version: "1.2.0" });
+    expect(response.status).toBe(200);
+    const lock = (response.body as Record<string, unknown>)["lock"] as { ref: string; digest: string };
+
+    const backup = backUpDataFolder({ dataDir: dir, now: () => AT });
+    const elsewhere = join(dir, "other-machine");
+    restoreDataFolder({ backup: backup.folder, dataDir: elsewhere, now: () => AT });
+
+    expect(readDependencyLock({ dir: join(elsewhere, "locks"), lockRef: lock.ref, lockDigest: lock.digest })).toMatchObject({ ok: true });
   });
 
   it("refuses a second install whose resolution is not the frozen one, naming the artifact", async () => {

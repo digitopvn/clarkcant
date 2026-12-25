@@ -490,8 +490,8 @@ Muốn thử bản beta trên dữ liệu của bạn, hoặc khi dùng Docker, 
 ## Sao lưu và khôi phục
 
 Một node chính là thư mục dữ liệu của nó: `identity.json` (đây là node nào, và token của chủ máy), `node.sqlite` (cuộc trò
-chuyện, công việc, cài đặt, các khoá bạn đưa cho Clark trong ứng dụng), `blobs` (tệp bạn đã gửi) và `sessions`. Bản sao lưu
-chứa những thứ này ở dạng đọc được, nên hãy giữ riêng cho mình. Các thư mục dự án mà Clark làm việc không nằm trong đó.
+chuyện, công việc, cài đặt, các khoá bạn đưa cho Clark trong ứng dụng), `blobs` (tệp bạn đã gửi), `sessions` và `locks` (các phụ thuộc đã ghim của gói đã
+cài). Bản sao lưu chứa những thứ này ở dạng đọc được, nên hãy giữ riêng cho mình. Các thư mục dự án mà Clark làm việc không nằm trong đó.
 
 Clark vẫn chạy được trong lúc sao lưu:
 

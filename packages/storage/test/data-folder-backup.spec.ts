@@ -192,6 +192,44 @@ describe("backing up a node's data", () => {
   });
 });
 
+describe("the dependency locks of installed packages", () => {
+  const lock = (folder = data): string => join(folder, "locks", "one.lock.json");
+
+  beforeEach(() => {
+    mkdirSync(join(data, "locks"));
+    writeFileSync(lock(), "frozen");
+  });
+
+  it("are copied, and come back in an empty folder", () => {
+    const backup = backUp();
+    const elsewhere = join(dir, "elsewhere");
+    restoreDataFolder({ backup: backup.folder, dataDir: elsewhere, now: () => LATER });
+    expect(readFileSync(lock(elsewhere), "utf8")).toBe("frozen");
+  });
+
+  it("are added to those that are there, and a changed one is kept aside", () => {
+    const backup = backUp();
+    writeFileSync(lock(), "changed");
+    writeFileSync(join(data, "locks", "later.lock.json"), "installed since");
+
+    const restored = putBack(backup.folder);
+
+    expect(readFileSync(lock(), "utf8")).toBe("frozen");
+    expect(readdirSync(join(data, "locks")).sort()).toEqual(["later.lock.json", "one.lock.json"]);
+    expect(readFileSync(lock(restored.before), "utf8")).toBe("changed");
+  });
+
+  it("stay where they are when the backup was made before they were copied", () => {
+    renameSync(join(data, "locks"), join(dir, "aside"));
+    const backup = backUp();
+    renameSync(join(dir, "aside"), join(data, "locks"));
+
+    putBack(backup.folder);
+
+    expect(readFileSync(lock(), "utf8")).toBe("frozen");
+  });
+});
+
 describe("putting a copy back", () => {
   it("brings back what was copied and keeps what was there as a data folder of its own", () => {
     const backup = backUp();
