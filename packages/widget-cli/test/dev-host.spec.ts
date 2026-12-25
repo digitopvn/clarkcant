@@ -348,6 +348,8 @@ describe("the dev host server", () => {
       expect(html).toContain(`nonce="${nonce ?? ""}"`);
       // `base-uri 'none'` would refuse one, and the entry's own URL already resolves its relative paths.
       expect(html).not.toContain("<base");
+      // The node's guard against WebRTC and nested frames runs here too, ahead of every other script.
+      expect(html.indexOf("<script")).toBe(html.indexOf(`<script nonce="${nonce ?? ""}" data-frame-guard>`));
       // A file next to the entry is served without a document policy, as the node serves it.
       const fixture = await fetch(new URL("../../fixtures/default.json", new URL(framePath, url)));
       expect(fixture.headers.get("content-security-policy")).toBeNull();

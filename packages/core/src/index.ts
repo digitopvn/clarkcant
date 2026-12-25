@@ -25,6 +25,7 @@ export * from "./install-from-source.ts";
 export * from "./install-from-entry.ts";
 export * from "./package-files.ts";
 export * from "./widget-document.ts";
+export * from "./frame-egress-guard.ts";
 export * from "./mcp-app-document.ts";
 export * from "./widget-package.ts";
 export * from "./directory-entry-of.ts";

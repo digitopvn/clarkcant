@@ -8,7 +8,7 @@ import { closeDevModuleServer, createDevModuleServer, widgetModuleAllowList } fr
 import { browserRuntime, sendPrebundledRuntime } from "./package-assets.ts";
 
 import { randomUuid, type BrowserTokenDeclaration, type ResourceRequest, type WidgetDevBuild } from "@clarkcant/contracts";
-import { readPackage, startDevEngine, widgetDocumentPolicy, widgetFailureScript, type DevEngine } from "@clarkcant/core";
+import { guardedDocument, readPackage, startDevEngine, widgetDocumentPolicy, widgetFailureScript, type DevEngine } from "@clarkcant/core";
 import { widgetToHostSchema } from "@clarkcant/widget-sdk";
 import { catalogFrameHtml, catalogTarget } from "./catalog-target.ts";
 import {
@@ -1586,7 +1586,8 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
           "content-type": contentType(candidate),
           "content-security-policy": widgetDocumentPolicy({ frameAncestors: "'self'", nonce, allowedOrigins: declaredOrigins(root) }),
         });
-        response.end(prepared);
+        // The node's guard too, so a widget that needs a nested frame or `document.write` fails here, not after install.
+        response.end(guardedDocument(prepared, ` nonce="${nonce}" data-frame-guard`));
       } else {
         response.writeHead(200, { "content-type": contentType(candidate) });
         response.end(contents);
