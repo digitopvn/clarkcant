@@ -225,15 +225,29 @@ const MAIL_FIELDS = Object.freeze(["to", "cc", "bcc", "subject", "body"]);
 /** A line break, which outside the body would start a header of its own. */
 const ENCODED_BREAK = /%0[ad]/i;
 
+/*
+ * An apostrophe, written as it is or encoded. Electron hands a mail link to `xdg-email`, and older releases of it quote
+ * the fields they pass on with one, so a value holding one could close the quote and add a file to attach.
+ */
+const APOSTROPHE = /'|%27/gi;
+const couldAddAField = (text) => text.search(APOSTROPHE) !== -1 && /=|%3d/i.test(text);
+const ADDRESS_FIELDS = Object.freeze(["to", "cc", "bcc"]);
+
 /**
  * A mail link with only what a draft shows. Some mail programs take more from a link than that, a file to attach for one,
  * so every other field is dropped.
  */
 function reviewMailLink(parsed) {
-  if (ENCODED_BREAK.test(parsed.pathname)) return { ok: false };
-  const fields = parsed.search.slice(1).split("&").filter((field) => {
-    const [name, ...value] = field.split("=");
-    return value.length > 0 && MAIL_FIELDS.includes(name.toLowerCase()) && (name.toLowerCase() === "body" || !ENCODED_BREAK.test(field));
+  // Who is written to cannot be rewritten, so an address that could end a quote is refused.
+  if (ENCODED_BREAK.test(parsed.pathname) || couldAddAField(parsed.pathname)) return { ok: false };
+  const fields = parsed.search.slice(1).split("&").flatMap((field) => {
+    const [name, ...rest] = field.split("=");
+    const key = name.toLowerCase();
+    if (rest.length === 0 || !MAIL_FIELDS.includes(key) || (key !== "body" && ENCODED_BREAK.test(field))) return [];
+    const value = rest.join("=");
+    if (ADDRESS_FIELDS.includes(key)) return couldAddAField(value) ? [] : [field];
+    // The words read the same with a typographic apostrophe.
+    return [`${name}=${value.replace(APOSTROPHE, "%E2%80%99")}`];
   });
   // Encoded, so a mail helper that splits the whole link on `&` cannot read a field out of the address.
   const address = parsed.pathname.replaceAll("&", "%26");
