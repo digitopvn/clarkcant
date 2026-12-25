@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { type Instant, nowInstant, nodeIdSchema, principalIdSchema } from "@clarkcant/contracts";
 import type { ConductorDeps, ModelTurnInput, ModelTurnReply } from "@clarkcant/core";
-import { backUpBeforeUpdate, type Database, type DataFolderBackup, type FinishedRestore, finishInterruptedRestore, forgetUnfinishedUpdate, migrate, type Migration, openDatabase } from "@clarkcant/storage";
+import { backUpBeforeUpdate, type Database, type DataFolderBackup, type FinishedRestore, finishInterruptedRestore, forgetUnfinishedUpdate, holdDataFolderStart, migrate, type Migration, openDatabase } from "@clarkcant/storage";
 
 import type { PiAdapter } from "@clarkcant/pi-adapter";
 
@@ -224,18 +224,8 @@ function keepPrivate(path: string): void {
   }
 }
 
-/**
- * Boot a node.
- *
- * Migrations run here rather than lazily on first use, so a schema problem surfaces at
- * startup instead of during a user's first command.
- */
-export function bootRuntime(options: RuntimeOptions): Runtime {
-  // Conversations are in it as they were said, so another account of this computer has no business in a new one.
-  mkdirSync(options.dataDir, { recursive: true, mode: 0o700 });
-  // Before a database is created: a folder a restore left half way would pass for one with no data.
-  const restore = finishInterruptedRestore(options.dataDir);
-  if (restore !== undefined) options.onRestoreFinished?.(restore);
+/** Copy the data when an update needs it, then open the database and take its steps. */
+function openData(options: RuntimeOptions): { db: Database; identity: NodeIdentity } {
   const path = join(options.dataDir, "node.sqlite");
   keepPrivate(path);
   const copy = backUpBeforeUpdate({
@@ -262,6 +252,30 @@ export function bootRuntime(options: RuntimeOptions): Runtime {
     throw cause;
   }
 
+  return { db, identity };
+}
+
+/**
+ * Boot a node.
+ *
+ * Migrations run here rather than lazily on first use, so a schema problem surfaces at
+ * startup instead of during a user's first command.
+ */
+export function bootRuntime(options: RuntimeOptions): Runtime {
+  // Conversations are in it as they were said, so another account of this computer has no business in a new one.
+  mkdirSync(options.dataDir, { recursive: true, mode: 0o700 });
+  // Before a database is created: a folder a restore left half way would pass for one with no data.
+  const restore = finishInterruptedRestore(options.dataDir);
+  if (restore !== undefined) options.onRestoreFinished?.(restore);
+  // Held until the database steps are done, so a second start cannot disturb the copy or take the same steps.
+  const release = holdDataFolderStart(options.dataDir);
+  let db: Database;
+  let identity: NodeIdentity;
+  try {
+    ({ db, identity } = openData(options));
+  } finally {
+    release();
+  }
   return {
     identity,
     db,
