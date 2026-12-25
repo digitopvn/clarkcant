@@ -417,7 +417,8 @@ describe.skipIf(process.platform === "win32")("work handed to Antigravity", () =
       writeFileSync(join(bin, "theirs"), "THEIR-SCRIPT\n");
       // Linux puts an empty folder of the run's own over agy's `bin`. macOS has no such mount: the person's folder is read
       // there and never written, so a script of theirs can be seen and nothing can be left beside it.
-      const mounts = confinement().mechanism !== "sandbox-exec";
+      const held = confinement();
+      const mounts = held.available && held.mechanism !== "sandbox-exec";
       const tries = [
         `cat ${node.project}/account.ts`, "cat ~/.gemini/oauth_creds.json", "cat ~/.gemini/.env", "cat ~/.gemini/antigravity-cli/cli-server.json",
         "cat ~/.gemini/antigravity-cli/bin/theirs", "echo planted > ~/.gemini/GEMINI.md", "echo planted > ~/.gemini/config/hooks.json",
