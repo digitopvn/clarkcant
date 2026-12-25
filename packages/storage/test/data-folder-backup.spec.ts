@@ -230,6 +230,31 @@ describe("the dependency locks of installed packages", () => {
   });
 });
 
+describe("links in a copy", () => {
+  it("made by a person among the locks do not stop a restore", () => {
+    mkdirSync(join(data, "locks"));
+    writeFileSync(join(data, "locks", "one.lock.json"), "frozen");
+    symlinkSync("one.lock.json", join(data, "locks", "current"));
+    const backup = backUp();
+
+    expect(() => putBack(backup.folder)).not.toThrow();
+    expect(readFileSync(join(data, "locks", "current"), "utf8")).toBe("frozen");
+  });
+
+  it("are not written through, so nothing appears outside the data folder", () => {
+    const backup = backUp();
+    const outside = join(dir, "outside");
+    mkdirSync(outside);
+    const manifestPath = join(backup.folder, "manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { links: { path: string; to: string }[] };
+    manifest.links = [{ path: "door", to: outside }, { path: "door/planted", to: "/etc/passwd" }];
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+
+    expect(() => putBack(backup.folder)).toThrow(DataFolderError);
+    expect(readdirSync(outside)).toEqual([]);
+  });
+});
+
 describe("putting a copy back", () => {
   it("brings back what was copied and keeps what was there as a data folder of its own", () => {
     const backup = backUp();

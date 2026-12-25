@@ -178,7 +178,8 @@ function* walk(root: string, below = ""): Generator<Found> {
   }
   for (const entry of entries) {
     const path = below === "" ? entry.name : `${below}/${entry.name}`;
-    if (LEFT_OUT.has(path) || isLeftByRestore(path)) continue;
+    // Half of a lock that was being written as the copy was made is not a lock.
+    if (LEFT_OUT.has(path) || isLeftByRestore(path) || (below === LOCKS && path.endsWith(".partial"))) continue;
     let kind = kindOf(entry);
     if (kind === "link" && below === "") {
       const leadsTo = statSync(join(root, path), { throwIfNoEntry: false });
@@ -464,6 +465,13 @@ function inspect(folder: string): { manifest: DataFolderManifest; problems: stri
     }
   }
   problems.push(...manifest.links.filter(({ path }) => !staysInside(path)).map(({ path }) => `${String(path)} points outside the copy`));
+  // Anything listed below a link would be written through it, to wherever it leads. No copy of this node has that.
+  const linked = new Set<unknown>(manifest.links.map(({ path }) => path));
+  for (const { path } of [...manifest.files, ...manifest.links]) {
+    if (!staysInside(path)) continue;
+    const parts = path.split("/");
+    if (parts.some((_, at) => at > 0 && linked.has(parts.slice(0, at).join("/")))) problems.push(`${path} is listed below a link`);
+  }
   return { manifest, problems };
 }
 
@@ -761,7 +769,8 @@ function moveIn({ folder, manifest, dataDir, now, refuseInUse }: {
       const below = file.path.split("/");
       if (copyFile(join(folder, FILES, ...below), join(staged, ...below)).digest !== file.digest) throw new Error(`${file.path} is not what was checked`);
     }
-    for (const { path, to } of manifest.links) {
+    // Only lock files go back into the lock folder. A link there would need the folder moved aside.
+    for (const { path, to } of manifest.links.filter((link) => link.path !== LOCKS && !isLock(link.path))) {
       const link = join(staged, ...path.split("/"));
       mkdirSync(dirname(link), { recursive: true, mode: 0o700 });
       symlinkSync(to, link);

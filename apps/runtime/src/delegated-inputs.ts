@@ -44,6 +44,7 @@ import type { MeshTexts } from "./mesh-texts.ts";
 import type { NodeIdentity } from "./node.ts";
 import { outboundPeerToken } from "./peers.ts";
 import type { PlacedInputs } from "./task-dispatch.ts";
+import type { InputProblem } from "./task-settled-text.ts";
 import { lookThroughText } from "./text-pieces.ts";
 
 /**
@@ -375,9 +376,9 @@ export function placeInputs(
       // Copies of files this node also holds; the next run of the task writes over them.
     }
   };
-  const refuse = (detail: string): PlacedInputs => {
+  const refuse = (detail: string, problem?: { why: InputProblem; file: string }): PlacedInputs => {
     release();
-    return { ok: false, detail };
+    return { ok: false, detail, ...problem };
   };
   try {
     const held = listTaskArtifacts(deps.db, input.taskId, "received");
@@ -388,7 +389,7 @@ export function placeInputs(
       const arrived = route.role === "home" || held.some((one) => one.peerArtifactId === file.artifactId && one.state === "received");
       const blobPath = arrived ? blobPathForDigest({ dataDir: deps.dataDir, digest: file.digest }) : undefined;
       const blob = blobPath === undefined ? undefined : readBlob({ dataDir: deps.dataDir, blobPath });
-      if (blob?.ok !== true || sha256(blob.bytes) !== file.digest) return refuse(`${file.name} is not here as it was approved`);
+      if (blob?.ok !== true || sha256(blob.bytes) !== file.digest) return refuse(`${file.name} is not here as it was approved`, { why: "not-here", file: file.name });
       const copy = join(folder, plainName(file.name, index));
       writeFileSync(copy, blob.bytes, { mode: 0o600 });
       if (file.placeIn === undefined) {
@@ -396,14 +397,14 @@ export function placeInputs(
         continue;
       }
       const root = input.writable[0];
-      if (root === undefined) return refuse(`${file.name} is meant for a folder this task may not change`);
+      if (root === undefined) return refuse(`${file.name} is meant for a folder this task may not change`, { why: "no-folder", file: file.name });
       const target = targetInside(root, file.placeIn);
-      if (target === undefined) return refuse(`${file.placeIn} leads outside the folder this task may change`);
+      if (target === undefined) return refuse(`${file.placeIn} leads outside the folder this task may change`, { why: "outside", file: file.placeIn });
       const existing = existsSync(target) ? lstatSync(target) : undefined;
-      if (existing !== undefined && !existing.isFile()) return refuse(`${file.placeIn} is not a file`);
+      if (existing !== undefined && !existing.isFile()) return refuse(`${file.placeIn} is not a file`, { why: "not-a-file", file: file.placeIn });
       const same = existing !== undefined && sha256(readFileSync(target)) === file.digest;
       if (existing !== undefined && !same && !input.checkouts.includes(root)) {
-        return refuse(`${file.placeIn} already holds something else, and nothing there is replaced`);
+        return refuse(`${file.placeIn} already holds something else, and nothing there is replaced`, { why: "occupied", file: file.placeIn });
       }
       if (!same) placements.push({ from: copy, to: target, bytes: blob.bytes });
       lines.push(`- ${target}`);

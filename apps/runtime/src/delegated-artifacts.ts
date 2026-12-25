@@ -514,7 +514,8 @@ export function describeResultArtifacts(
     } else if (file.state === "accepted") {
       parts.push(say.downloading(name));
     } else {
-      parts.push(say.notTaken(name));
+      // A refusal is this node holding to what was allowed; anything else is a file that did not arrive.
+      parts.push(file.state === "refused" ? say.notTaken(name) : say.notReceived(name));
     }
   }
   return { text: say.summary(parts.join("; ")), blocks };

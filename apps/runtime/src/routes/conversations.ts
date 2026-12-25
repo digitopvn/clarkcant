@@ -135,6 +135,7 @@ import { answerSymbolQuestion } from "../spoken-symbol-turn.ts";
 import { resolveLiveSections } from "../mini-app-data.ts";
 import { packageResourceGrant } from "../package-resources.ts";
 import { resourceProfilePolicy } from "../service-host.ts";
+import { isDataClassUnavailable } from "../send-boundary.ts";
 import { SpokenError, WorkAbort, nodeWork } from "../work-supervisor.ts";
 import { folderRetryId, isProjectToken, projectCorrection, verifiedLookupId } from "../local-project-turn.ts";
 import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
@@ -1124,7 +1125,8 @@ function backgroundEndingReply(
     // A deadline is worded here, from the limit it carries.
     if (reason.cause_ === "deadline" && reason.limitMs !== undefined) return say.failedReply(say.deadline(text.duration(reason.limitMs)));
   }
-  if (cause instanceof SpokenError) return say.failedReply(cause.message.replace(/\.$/u, ""));
+  // A model that may not receive the data says which, and what to change: written for the person, like a `SpokenError`.
+  if (cause instanceof SpokenError || isDataClassUnavailable(cause)) return say.failedReply(cause.message.replace(/\.$/u, ""));
   process.stderr.write(`background: “${title}” did not finish (${cause instanceof Error ? cause.message : String(cause)})\n`);
   return say.failed;
 }

@@ -212,6 +212,15 @@ describe("the host's sentence for a settled task", () => {
     );
   });
 
+  it("keeps what to check, and which file, where this node knows them", () => {
+    const edit: DispatchRefusal = { code: "worker-failed", detail: "No edit was confirmed.", check: "edit" };
+    expect(taskSettledText({ message: "", reason: edit }, "en")).toContain("check the selected file");
+    expect(taskSettledText({ message: "", reason: edit })).toContain("hãy kiểm tra tệp đã chọn");
+    const occupied: DispatchRefusal = { code: "inputs-not-placed", detail: "raw", why: "occupied", file: "docs/a.md" };
+    expect(taskSettledText({ message: "", reason: occupied }, "en")).toContain("“docs/a.md” already holds something else");
+    expect(taskSettledText({ message: "", reason: occupied })).toContain("“docs/a.md” đang có nội dung khác");
+  });
+
   it("quotes what a run reported instead of blending it in", () => {
     expect(
       taskSettledText({ message: "", reason: { code: "not-accepted", gate: { kind: "nothing-verified" }, runSummary: "ran the tests" } }, "en"),

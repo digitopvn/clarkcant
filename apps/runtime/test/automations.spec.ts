@@ -312,7 +312,7 @@ describe("a task set up in the conversation", () => {
     const waiting = assistantTexts(conversationId).filter((text) => text.includes("đang chờ"));
     expect(waiting).toHaveLength(1);
     // Why it waits, in the same language as the sentence around it.
-    expect(waiting[0]).toContain("máy này hiện chưa sẵn sàng cho loại việc này");
+    expect(waiting[0]).toContain("máy này chưa có thứ làm được loại việc này");
     expect(waiting[0]).not.toMatch(/@\d|[a-z]+\.[a-z-]+\.[a-z-]+/u);
     expect(waiting[0]).not.toContain("waiting for");
     registerCapability({ db: services.runtime.db, nodeId: services.runtime.identity.nodeId }, codeChange());

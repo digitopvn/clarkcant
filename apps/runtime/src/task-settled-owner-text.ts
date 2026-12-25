@@ -5,7 +5,7 @@ import { codingAgentProblemText } from "./coding-agents/texts.ts";
 import { hostText } from "./host-text.ts";
 import { projectOwnerText } from "./project-owner-text.ts";
 import { durationWords } from "./run-command.ts";
-import type { DispatchRefusal } from "./task-settled-text.ts";
+import type { DispatchRefusal, InputProblem } from "./task-settled-text.ts";
 
 /**
  * How a settled task's host-written reason is worded for this node's owner, in English or Vietnamese.
@@ -33,6 +33,39 @@ const SETTINGS = { en: "Settings → AI & Routing", vi: "Cài đặt → AI & Đ
 export function dispatchRefusalOwnerText(reason: DispatchRefusal, locale: AppIntentLocale): string {
   return locale === "en" ? dispatchRefusalEn(reason) : dispatchRefusalVi(reason);
 }
+
+/** What to look at, where the node knows. */
+const TO_CHECK = {
+  en: {
+    edit: "no edit was confirmed; check the selected file, the project's revision, the model and the permissions",
+    schedule: "it could not run; check the timer, the model, access to the project and what it is allowed to do",
+    capture: "it could not run; check the public project website and the capture permissions",
+    draft: "it could not run; check the selected images, access to the project and the README revision",
+  },
+  vi: {
+    edit: "chưa xác nhận được bản sửa; hãy kiểm tra tệp đã chọn, phiên bản dự án, mô hình và quyền truy cập",
+    schedule: "việc không chạy được; hãy kiểm tra lịch hẹn, mô hình, quyền truy cập dự án và những gì việc này được phép làm",
+    capture: "việc không chạy được; hãy kiểm tra trang web công khai của dự án và quyền chụp",
+    draft: "việc không chạy được; hãy kiểm tra các ảnh đã chọn, quyền truy cập dự án và phiên bản README",
+  },
+} as const;
+
+const INPUT_PROBLEM: Record<"en" | "vi", Record<InputProblem, (file: string) => string>> = {
+  en: {
+    "not-here": (file) => `the file “${file}” sent with this task is not here as it was approved`,
+    "no-folder": (file) => `the file “${file}” is meant for a folder this task may not change`,
+    outside: (file) => `“${file}” leads outside the folder this task may change`,
+    "not-a-file": (file) => `“${file}” is already there and is not a file`,
+    occupied: (file) => `“${file}” already holds something else, and nothing there is replaced`,
+  },
+  vi: {
+    "not-here": (file) => `tệp “${file}” gửi kèm việc này không có ở đây đúng như bản đã duyệt`,
+    "no-folder": (file) => `tệp “${file}” cần đặt vào một thư mục mà việc này không được sửa`,
+    outside: (file) => `“${file}” dẫn ra ngoài thư mục việc này được sửa`,
+    "not-a-file": (file) => `“${file}” đã có sẵn và không phải là tệp`,
+    occupied: (file) => `“${file}” đang có nội dung khác, và Clark không ghi đè`,
+  },
+};
 
 function dispatchRefusalEn(reason: DispatchRefusal): string {
   const never = "it was never started";
@@ -86,7 +119,9 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
     case "project-owner":
       return projectOwnerText(reason, "en");
     case "inputs-not-placed":
-      return `refused: the files sent with this task could not be used; ${never}`;
+      return reason.why === undefined || reason.file === undefined
+        ? `refused: the files sent with this task could not be used; ${never}`
+        : `refused: ${INPUT_PROBLEM.en[reason.why](reason.file)}; ${never}`;
     case "no-browser":
       return `refused: this machine gives no task a browser; ${never}`;
     case "browser-policy-unknown":
@@ -98,7 +133,7 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
     case "token-budget":
       return `the token budget of ${String(reason.maxTokens)} was exceeded (it used ${String(reason.used)}); the run already happened but is not accepted, and can be retried with a higher budget`;
     case "worker-failed":
-      return "something went wrong and it could not run; you can ask for it again";
+      return reason.check === undefined ? "something went wrong and it could not run; you can ask for it again" : TO_CHECK.en[reason.check];
     case "coding-agent":
       return codingAgentProblemText(reason, "en");
     case "shutting-down":
@@ -159,7 +194,9 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
     case "project-owner":
       return projectOwnerText(reason, "vi");
     case "inputs-not-placed":
-      return `đã từ chối: không dùng được các tệp gửi kèm việc này; ${never}`;
+      return reason.why === undefined || reason.file === undefined
+        ? `đã từ chối: không dùng được các tệp gửi kèm việc này; ${never}`
+        : `đã từ chối: ${INPUT_PROBLEM.vi[reason.why](reason.file)}; ${never}`;
     case "no-browser":
       return `đã từ chối: máy này không cấp trình duyệt cho việc nào; ${never}`;
     case "browser-policy-unknown":
@@ -171,7 +208,7 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
     case "token-budget":
       return `đã vượt giới hạn ${String(reason.maxTokens)} token (đã dùng ${String(reason.used)}); lần chạy đã diễn ra nhưng kết quả không được nhận, và có thể chạy lại với giới hạn cao hơn`;
     case "worker-failed":
-      return "có lỗi nên việc không chạy được; bạn có thể yêu cầu lại";
+      return reason.check === undefined ? "có lỗi nên việc không chạy được; bạn có thể yêu cầu lại" : TO_CHECK.vi[reason.check];
     case "coding-agent":
       return codingAgentProblemText(reason, "vi");
     case "shutting-down":

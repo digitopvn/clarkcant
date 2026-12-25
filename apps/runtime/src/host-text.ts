@@ -235,6 +235,7 @@ export interface HostText {
     received: (name: string) => string;
     downloading: (name: string) => string;
     notTaken: (name: string) => string;
+    notReceived: (name: string) => string;
     receivedLater: (name: string, peer: string, work: string) => string;
     failedLater: (name: string, peer: string, work: string) => string;
     /** The evidence a received file leaves on its task: its size, the machine it came from, and that it is the one offered. */
@@ -779,7 +780,7 @@ const VI: HostText = {
     parked: (summary, because, reason) =>
       `Việc tự động "${summary}" đã khớp ${because}, nhưng đang chờ: ${reason}. Nó sẽ tiếp tục khi có thứ chạy được nó.`,
     parkedTitle: "Việc tự động đang chờ",
-    waitingForCapability: "máy này hiện chưa sẵn sàng cho loại việc này",
+    waitingForCapability: "máy này chưa có thứ làm được loại việc này, hãy cài hoặc bật gói phù hợp",
     scheduledWait: {
       scope: "hãy kiểm tra lịch và quyền đọc, ghi cục bộ cho một kho mã",
       project: "hãy kiểm tra kho Git đã được lập chỉ mục và quyền truy cập thư mục",
@@ -868,7 +869,8 @@ const VI: HostText = {
     notOffered: (name) => `chưa nhận được đề nghị gửi ${name}`,
     received: (name) => `đã nhận ${name}`,
     downloading: (name) => `đang tải ${name} về`,
-    notTaken: (name) => `không nhận ${name}`,
+    notTaken: (name) => `không nhận ${name} vì ngoài những gì việc này được phép gửi về`,
+    notReceived: (name) => `không tải được ${name}`,
     receivedLater: (name, peer, work) => `Đã nhận tệp ${name} từ ${peer} cho việc ${work}.`,
     failedLater: (name, peer, work) => `Không nhận được tệp ${name} từ ${peer} cho việc ${work}. Bạn có thể yêu cầu chạy lại việc.`,
     receivedEvidence: (name, bytes, peer) => `${name} (${String(bytes)} byte) từ ${peer}, đúng bản máy đó đã báo`,
@@ -1335,7 +1337,7 @@ const EN: HostText = {
     parked: (summary, because, reason) =>
       `The automation "${summary}" matched ${because}, but is waiting: ${reason}. It carries on once something can run it.`,
     parkedTitle: "An automation is waiting",
-    waitingForCapability: "this machine is not ready for this kind of work yet",
+    waitingForCapability: "nothing on this machine can do this kind of work yet; install or turn on a package that can",
     scheduledWait: {
       scope: "check the schedule and the read and local write permissions for one repository",
       project: "check that the Git repository is indexed and its folder is accessible",
@@ -1417,7 +1419,8 @@ const EN: HostText = {
     notOffered: (name) => `no offer to send ${name} has arrived yet`,
     received: (name) => `received ${name}`,
     downloading: (name) => `downloading ${name}`,
-    notTaken: (name) => `did not take ${name}`,
+    notTaken: (name) => `did not take ${name}, which is outside what this task may send back`,
+    notReceived: (name) => `could not download ${name}`,
     receivedLater: (name, peer, work) => `Received the file ${name} from ${peer} for ${work}.`,
     failedLater: (name, peer, work) => `Could not receive ${name} from ${peer} for ${work}. You can ask for the work to run again.`,
     receivedEvidence: (name, bytes, peer) => `${name} (${String(bytes)} bytes) from ${peer}, exactly the file it said it made`,

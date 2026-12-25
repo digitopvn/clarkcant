@@ -142,6 +142,31 @@ describe("a background turn the provider refused", () => {
     }
   });
 
+  it("says why nothing was sent when no model may receive the data, and what to change", async () => {
+    const { turn } = await build({ language: "vi", allowed: () => ["public", "internal"] });
+    const dir = mkdtempSync(join(tmpdir(), "clark-background-data-class-"));
+    const services = bootNodeServices({ dataDir: dir, label: "background data class" });
+    const { db, identity } = services.runtime;
+    const { now } = services.conductor;
+    const previous = nodeWork();
+    const work = configureNodeWork(createWorkSupervisor({ journal: createWorkJournal({ db, nodeId: identity.nodeId, machineBootId: undefined }) }));
+    try {
+      services.turnControl = turn;
+      createConversation(db, { conversationId: CONVERSATION, homeNodeId: identity.nodeId, at: now() });
+      const principal: Principal = { kind: "user", principalId: identity.ownerPrincipalId, nodeId: identity.nodeId };
+      const started = startBackgroundWork(services, principal, now, CONVERSATION, "Send the report to jane.doe@example.com");
+      if ("refusal" in started) throw new Error(started.refusal);
+      await vi.waitFor(() => expect(work.background().running).toBe(0));
+      expect(readInbox(services, now()).notices).toMatchObject([{ body: expect.stringContaining("Cài đặt → AI & Định tuyến") }]);
+    } finally {
+      await work.drain(1000);
+      configureNodeWork(previous);
+      await turn.dispose();
+      services.runtime.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("keeps a refusal local to its worker while another answers and a later turn succeeds", async () => {
     const adapter = new RefusingAdapter({ script: ["ok", "later answer"] });
     adapter.refusing.set("anthropic/claude-opus-5-5", REFUSAL);

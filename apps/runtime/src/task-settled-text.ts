@@ -13,6 +13,9 @@ import { dataClassTaskRefusal } from "./send-boundary.ts";
  * evidence records and what a peer that handed the task over is sent, both unchanged. The owner of this node is told
  * the same thing in their own language (`taskSettledText`), where the text of an error and internal codes are left out.
  */
+/** Why a file sent with a task could not be put where its worker finds it. */
+export type InputProblem = "not-here" | "no-folder" | "outside" | "not-a-file" | "occupied";
+
 export type DispatchRefusal =
   | { code: "stopped-before-start" }
   /** `waitedMs` is how long the task waited for its turn before it gave up. */
@@ -36,13 +39,14 @@ export type DispatchRefusal =
   /** Pictures for a README go into a draft, and there is no checkout to draft in. */
   | { code: "readme-draft-not-made" }
   /** The files that came with a task another node handed over could not be put where its worker finds them. */
-  | { code: "inputs-not-placed"; detail: string }
+  | { code: "inputs-not-placed"; detail: string; file?: string; why?: InputProblem }
   | { code: "no-browser" }
   | { code: "browser-policy-unknown" }
   | { code: "wall-clock"; maxMs: number }
   | { code: "stopped-during-run" }
   | { code: "token-budget"; maxTokens: number; used: number }
-  | { code: "worker-failed"; detail: string }
+  /** `check` is set where this node knows what to look at; without it, `detail` is the text of an error. */
+  | { code: "worker-failed"; detail: string; check?: "edit" | "schedule" | "capture" | "draft" }
   /** A coding agent installed on this node: why it was not started, or did not finish. */
   | CodingAgentRefusal
   | { code: "shutting-down" }
