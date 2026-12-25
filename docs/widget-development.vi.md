@@ -899,6 +899,10 @@ dành riêng:
 | `canvas.picks@1` | Nhiều nhất 60 ứng viên để chọn, loại, xếp thứ tự và cắt khung. Phát `picks.select`. |
 | `canvas.sketch@1` | Một nét vẽ, một ví dụ và một ghi chú của người dùng, đều không bắt buộc. |
 
+Bảng có `rowId` gọi tên mỗi dòng theo cột đó, và các bảng khác bám theo một dòng bằng tên ấy. Lệnh `add` có thể cho sẵn
+tên, và bị từ chối nếu tên đã có. Dòng được thêm mà chưa có tên thì được điền một lần ngay trong ô, các dòng đang bám
+theo nó vẫn bám theo; sau đó tên giữ nguyên.
+
 Feed còn lọc được các dòng bằng `{ "op": "filter-range", "field", "key", "side": "from" | "to" }`. Trên các dòng này,
 `filter-equals` còn nhận khoá kiểu `string-list` và giữ những dòng có một trong các giá trị đó, nên chip, ô chọn nhiều hay
 các dòng được chọn ở một phần lọc được phần khác. Khoá bằng `""` hoặc danh sách rỗng thì không lọc gì, và ô điều khiển bị

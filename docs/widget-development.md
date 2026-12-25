@@ -898,6 +898,10 @@ exist for them:
 | `canvas.picks@1` | Up to 60 candidates to choose, leave out, put in order and crop. Emits `picks.select`. |
 | `canvas.sketch@1` | An optional drawing, example and note from the person. |
 
+A table with `rowId` names each row by that column, and other tables follow a row by that name. An `add` may give the
+name and is refused when it is taken. A row added without one can be given it once in its cell, and the rows that
+followed it keep following it; after that the name stays.
+
 A feed can also narrow rows with `{ "op": "filter-range", "field", "key", "side": "from" | "to" }`. On such rows
 `filter-equals` also takes a `string-list` key and keeps the rows that hold any of its values, so chips, a multiselect or
 the rows selected in one part narrow another. A key at `""` or an empty list filters nothing, and an emptied control sets

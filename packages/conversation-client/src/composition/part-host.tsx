@@ -81,3 +81,12 @@ export function focusUndo(from: Element): void {
   const surface = from.closest(".cc-surface");
   requestAnimationFrame(() => surface?.querySelector<HTMLElement>("[data-composition-undo]")?.focus());
 }
+
+/** Puts focus in the row that now holds a cell, unless the person has already moved it somewhere that still exists. */
+export function focusRow(surface: Element | null, cell: string): void {
+  requestAnimationFrame(() => {
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    const found = [...surface?.querySelectorAll<HTMLElement>("[data-cell]") ?? []].find((element) => element.dataset.cell === cell);
+    (found?.closest("tr") ?? found)?.querySelector<HTMLElement>("button, input, select")?.focus();
+  });
+}

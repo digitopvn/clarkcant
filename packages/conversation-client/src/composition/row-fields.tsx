@@ -5,7 +5,7 @@ import { type CompositionColumn, type DerivedRow, type DerivedTable, type ValueO
 import { fillMessage } from "../i18n/fill-message.ts";
 import { useT } from "../i18n/locale-context.tsx";
 import type { MessageKey } from "../i18n/messages.ts";
-import { type PartHost, daysItCouldBe, findRow, focusUndo, followedTable, placeColumns, typedText, typedValue, usePartHost, wantedText } from "./part-host.tsx";
+import { type PartHost, daysItCouldBe, findRow, focusRow, focusUndo, followedTable, placeColumns, typedText, typedValue, usePartHost, wantedText } from "./part-host.tsx";
 
 export const ORIGIN_KEYS: Readonly<Record<ValueOrigin, MessageKey>> = {
   user: "composition.origin.user",
@@ -86,6 +86,13 @@ export function RowValueField({ host, table, row, column, id, onDone, autoFocus,
     if (read.value === (row.cells[column.key] ?? null) && !(meant && row.origins[column.key] === "assumed" && read.value !== null)) return true;
     return host.edit({ kind: "set", table: table.key, row: row.id, cells: { [column.key]: read.value } });
   };
+  /** Keeps what was typed. A row given its name is a new element under that name, so focus is brought to it there. */
+  const keep = (from: Element, value: string, meant?: boolean): boolean => {
+    const surface = from.closest(".cc-surface");
+    if (!write(value, meant)) return false;
+    if (column.key === table.spec.rowId && value.trim() !== "") focusRow(surface, `${value.trim()}.${column.key}`);
+    return true;
+  };
   const common = {
     id, "aria-label": id === undefined ? label : undefined, "data-row-field": `${table.key}.${column.key}`, className: "cc-field-input",
     "aria-invalid": problem === undefined ? undefined : true, "aria-describedby": problem === undefined ? undefined : problemId,
@@ -116,13 +123,13 @@ export function RowValueField({ host, table, row, column, id, onDone, autoFocus,
         onChange={(event) => { setText(event.currentTarget.value); setProblem(undefined); setDays([]); }}
         onBlur={(event) => {
           if (settled.current) return;
-          if (write(event.currentTarget.value)) onDone?.(true);
+          if (keep(event.currentTarget, event.currentTarget.value)) onDone?.(true);
         }}
         onKeyDown={(event) => {
           if (event.key === "Enter") {
             event.preventDefault();
             event.stopPropagation();
-            if (write(event.currentTarget.value, true)) { settled.current = onDone !== undefined; onDone?.(true); }
+            if (keep(event.currentTarget, event.currentTarget.value, true)) { settled.current = onDone !== undefined; onDone?.(true); }
           } else if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
@@ -251,7 +258,8 @@ export function TableCell({ rowId, field, text, first }: { rowId: string; field:
   const name = rowLabel(table.spec, row, undefined, host.locale);
   const origin = row.origins[field];
   const missing = row.missing.includes(field);
-  const editable = host.editable && isEditable(table.spec, column) && field !== table.spec.rowId && placed(column);
+  // The column that names rows takes a value only while the row has none, as for a row added here.
+  const editable = host.editable && isEditable(table.spec, column) && (field !== table.spec.rowId || (row.cells[field] ?? null) === null) && placed(column);
   const followed = followedTable(table.spec, column);
   const target = followed === undefined || row.cells[field] === null ? undefined : findRow(host, followed, String(row.cells[field]));
   const shown = target === undefined ? text : rowLabel(target.table.spec, target.row, undefined, host.locale);
