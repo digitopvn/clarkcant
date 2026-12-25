@@ -4,9 +4,13 @@ import {
   digestSchema, effectCategorySchema, instantSchema, nodeIdSchema, resourceHandleIdSchema, runIdSchema, runtimeIdSchema, taskIdSchema,
 } from "./primitives.ts";
 import { codingAgentPostureSchema } from "./coding-agents.ts";
+import { projectRelativePathSchema } from "./composer-references.ts";
 import { resourceLabelSchema, resourceReferenceKindSchema } from "./resource-references.ts";
 import { turnOriginSchema } from "./turn-origin.ts";
 import { websiteReviewSchema } from "./website-review.ts";
+
+/** A README of a repository, in the root, in the folder of a package or for one language. Names no other system holds are left out. */
+export const readmeFileSchema = z.string().max(220).regex(/^(?:\.github\/)?(?:@?[\w-][\w.-]*\/)*readme(?:[._-][\w-]+)*\.md$/i);
 
 /** How many things a person can hand a coding agent with one request: as many as one message can carry. */
 export const CODING_AGENT_INPUTS_MAX = 8;
@@ -446,7 +450,23 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
       present: z.array(digestSchema).min(1).max(7).optional(),
       /** The path of one of those in the README at `head`. The others join the section it stands in. */
       beside: z.string().min(1).max(1024).optional(),
-    }).optional(),
+      /**
+       * The rules the pictures are placed by. A request without it was stored before `readmes` and `pictures` were. Its
+       * review, its preview and its Undo keep working out the first rules, which put everything in README.md.
+       */
+      placement: z.literal(2).optional(),
+      /** The READMEs to change, the one that names the files first. `present` and `beside` are about that README. */
+      readmes: z.array(z.strictObject({
+        file: readmeFileSchema,
+        present: z.array(digestSchema).min(1).max(7).optional(),
+        beside: z.string().min(1).max(1024).optional(),
+      })).min(1).max(2).optional(),
+      /** The file of each picture, chosen once. `kept` marks one the repository had already, which is shown and not written. */
+      pictures: z.array(z.strictObject({
+        digest: digestSchema, path: projectRelativePathSchema.max(220), kept: z.literal(true).optional(),
+      })).min(1).max(8).optional(),
+    }).refine(({ placement, readmes, pictures, present, beside }) => placement === undefined
+      ? !readmes && !pictures : Boolean(readmes && pictures && !present && !beside), "a place belongs to the rules it was chosen by").optional(),
     /**
      * Who asked for the turn that started this task (`TurnOrigin`): the person, or a program on one of the node's
      * machine surfaces. Absent on tasks created before it was recorded, which are read as the person's.

@@ -17,6 +17,8 @@ import { mkdir, readFile, rmdir, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
+import { readmeFileSchema } from "@clarkcant/contracts";
+
 import { draftLinks } from "./draft-links.ts";
 import {
   canonical, effectiveSymlinks, gitDirectories, inspectionGit, managedGitBytes, managedRepositoryId, pointer, STAY_OUT_OF_SUBMODULES,
@@ -44,8 +46,12 @@ async function checkConfig(path: string, signal?: AbortSignal, mode: "inspect" |
   }
 }
 
-/** Pin a named repository and its tracked README before creating a task checkout. */
-export async function inspectReadmeSource(root: string, taskId: string, signal: AbortSignal) {
+/**
+ * Pin a named repository and one of its tracked READMEs before creating a task checkout. `name` is the file as Git lists
+ * it, never a path a person or a model wrote.
+ */
+export async function inspectReadmeSource(root: string, taskId: string, signal: AbortSignal, name = "README.md") {
+  if (!readmeFileSchema.safeParse(name).success) throw new Error("Choose a README of this repository.");
   if (lstatSync(root).isSymbolicLink()) throw new Error("Check the project folder.");
   const repositoryId = managedRepositoryId(taskId, root);
   await checkConfig(root, signal);
@@ -53,20 +59,20 @@ export async function inspectReadmeSource(root: string, taskId: string, signal: 
   if (await git("rev-parse", "--show-prefix")) throw new Error("Choose the repository root.");
   const head = await git("rev-parse", "--verify", "HEAD");
   const branch = await git("rev-parse", "--abbrev-ref", "HEAD");
-  const entry = await git("ls-tree", head, "--", "README.md");
-  if (!/^100(?:644|755) blob [0-9a-f]+\tREADME\.md$/.test(entry) ||
-    await git("status", "--porcelain", "--", "README.md")) throw new Error("Choose a tracked, unchanged README.md.");
-  const file = join(root, "README.md");
+  const [mode, tracked] = (await git("ls-tree", head, "--", name)).split("\t");
+  if (!/^100(?:644|755) blob [0-9a-f]+$/.test(mode ?? "") || tracked !== name ||
+    await git("status", "--porcelain", "--", name)) throw new Error("Choose a tracked, unchanged README.");
+  const file = join(root, name);
   const info = lstatSync(file);
-  if (!info.isFile() || info.size > 1024 * 1024 || await git("ls-files", "-v", "--", "README.md") !== "H README.md") {
-    throw new Error("Choose a regular tracked README.md without hidden index changes.");
+  if (!info.isFile() || info.size > 1024 * 1024 || await git("ls-files", "-v", "--", name) !== `H ${name}`) {
+    throw new Error("Choose a regular tracked README without hidden index changes.");
   }
-  const bytes = await managedGitBytes(root, ["show", head + ":README.md"], signal);
+  const bytes = await managedGitBytes(root, ["show", `${head}:${name}`], signal);
   const local = await readFile(file, { signal });
-  if (bytes.length > 1024 * 1024 || local.length > 1024 * 1024) throw new Error("README.md is too large.");
+  if (bytes.length > 1024 * 1024 || local.length > 1024 * 1024) throw new Error("The README is too large.");
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const text = decoder.decode(local);
-  if (text.replaceAll("\r\n", "\n") !== decoder.decode(bytes).replaceAll("\r\n", "\n")) throw new Error("README.md changed.");
+  if (text.replaceAll("\r\n", "\n") !== decoder.decode(bytes).replaceAll("\r\n", "\n")) throw new Error("The README changed.");
   return { repositoryId, head, branch, text };
 }
 

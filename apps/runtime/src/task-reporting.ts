@@ -16,7 +16,7 @@ import { gitObservationCard } from "./git-observation.ts";
 import { hostText, ownerHostText, ownerLocale } from "./host-text.ts";
 import { workOf } from "./machine-names.ts";
 import { readmeDraftAnswer } from "./peer-answers.ts";
-import { draftLocationMessageId, readmeFailedCard, readmeTaskCard } from "./readme-review.ts";
+import { draftLocationMessageId, readmeFailedCard, readmeTaskCard, readmeUndoneText } from "./readme-review.ts";
 import { tryRecordNodeNotice, workerSettledNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
@@ -114,7 +114,7 @@ export function taskDispatchReports(
       const task = outcome === "succeeded" || outcome === "failed" ? getTask(services.runtime.db, taskId) : undefined;
       const origin = outcome === "succeeded" ? task?.origin : undefined;
       const git = task?.state === outcome && ran ? gitObservationCard(services, task, conversationId) : undefined;
-      const restored = origin?.kind === "interactive" && origin.readmeUndo ? hostText(language).tasks.draftUndone : undefined;
+      const restored = origin?.kind === "interactive" && origin.readmeUndo ? readmeUndoneText(services, origin.readmeUndo.taskId) : undefined;
       const report: MessageBlock = review ?? { type: "text", format: "plain", content: restored ?? text, streaming: false };
       // Store the verified result and both literal values together. A crash before cleanup must not leave
       // a result without its location. A failure or a recovery without the original checkout stays explicit.

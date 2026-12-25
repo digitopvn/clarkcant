@@ -88,6 +88,22 @@ it("shows the selected images in a README with a centered title, settings, notes
   expect(await verifyReadmeImages(`<a href="x" style="display:none">\n\n${icon}`, [square], signal)).toMatchObject({ ok: false });
 });
 
+it("shows pictures side by side with a width of their own, under a table of badges, and from another folder", async () => {
+  const { signal } = new AbortController();
+  const sized = (path: string, alt = "App icon") => `<img src="${path}" alt="${alt}" width="240">`;
+  const table = "<table>\n<tr><td><img src=\"https://ci.example/a.svg\"></td></tr>\n</table>";
+  const second = image("docs/demo/second.png", wide.bytes);
+  expect(await verifyReadmeImages(`# Tool\n\n${table}\n\n${sized(square.path)}\n${sized(second.path, "Màn hình")}\n\n${overview}`, [square, second, wide], signal))
+    .toEqual({ ok: true, widths: [390, 1280], count: 3 });
+  const far = [image("../../.github/assets/icon.png", square.bytes), image("../../packages/@atlas/web.png", wide.bytes)];
+  expect(await verifyReadmeImages(`![Icon](${far[0]!.path})\r\n\r\n${sized(far[1]!.path)}\r\n`, far, signal)).toMatchObject({ ok: true, count: 2 });
+  // Inside a table, in a fold and with anything more in the tag it is not the host's own line.
+  for (const markdown of [
+    table.replace("</tr>", `<td>\n${sized(square.path)}\n</td></tr>`), `<details>\n<summary>More</summary>\n\n${icon}\n\n</details>`,
+    `<img src="${square.path}" alt="App icon" width="240" style="display:none">`, `<p hidden>\n${sized(square.path)}\n</p>`,
+  ]) expect(await verifyReadmeImages(markdown, [square], signal), markdown).toMatchObject(refused);
+});
+
 it("requires each exact relative path once in the rendered Markdown and in the selected order", async () => {
   const { signal } = new AbortController();
   for (const markdown of [

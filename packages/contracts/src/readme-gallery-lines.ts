@@ -2,8 +2,7 @@
 // The preview must still reject raw HTML in the remaining Markdown.
 const destination = /^(?:https?:\/\/[\w.-]+(?::\d{1,5})?(?:[/?#][^\s"'<>\\]*)?|[\p{L}\p{M}\p{N}_./ %()+@~#-]+)$/iu;
 const alt = /^[^<>]*$/;
-const width = /^[1-9]\d{0,3}$/;
-const label = /^(?:\u200d|\ufe0f|[\p{L}\p{M}\p{N}\p{Sc}\p{Extended_Pictographic}\p{Regional_Indicator} \t.,;!?|…’'"“”()&:+/%•·→–—-])+$/u;
+const label = /^(?:\u200d|\ufe0f|[\p{L}\p{M}\p{N}\p{Sc}\p{Extended_Pictographic}\p{Regional_Indicator} \t.,;!?|…’'"“”()&:+/%•·→–—\u200c、。，．：；！？（）「」『』《》【】｜～・،؛؟«»-])+$/u;
 const size = /^(?:\d{1,4}(?:px)?|\d{1,3}%)$/;
 const place = /^[\w-]{1,100}$/;
 const maxBlockLength = 16_384;
@@ -30,8 +29,17 @@ const startsBlock = /^ {0,3}<(?:[!?]|\/?(?:address|article|aside|base|basefont|b
 const inlineTag = /^<\/?(?:b|br|code|em|i|kbd|mark|s|small|strong|sub|sup|u)[ \t]*\/?>$/i;
 const blank = (raw: string | undefined) => raw === undefined || /^[ \t]*(?:\r?\n)?$/.test(raw);
 
+/** The README has a block whose end or contents are not certain. `line` is where it starts, counted from one. */
+export class UnsupportedReadme extends Error {
+  readonly line: number | undefined;
+  constructor(message = "Unsupported README block.", line?: number) {
+    super(message);
+    this.line = line;
+  }
+}
+
 function unsupported(): never {
-  throw new Error("Unsupported README block.");
+  throw new UnsupportedReadme();
 }
 
 /** One tag in a sentence that shows a link, a picture or an emphasis and nothing else. */
@@ -61,37 +69,92 @@ function checkAttributes(raw: string, rules: Record<string, RegExp>, ...required
   if (required.some((name) => !seen.has(name))) unsupported();
 }
 
-// Only a standalone table of linked logos, linked names and plain descriptions.
-// Each cell occupies one complete line so no Markdown or unrelated table can be hidden.
-function sponsorTableEnd(lines: readonly string[], start: number) {
-  let end = start;
-  let size = 0;
-  function take() {
-    const raw = lines[end++];
-    if (raw === undefined || end - start > maxBlockLines) unsupported();
-    size += raw.length;
-    if (size > maxBlockLength) unsupported();
-    return raw.trim();
+/** Elements a browser reads up to their own end, or by other rules. A tag inside one of them may not be a tag. */
+const opaque = /^(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext|select|template|svg|math)$/;
+const tableTag = /<\/?table\b/i;
+/** A line of notes to the authors, which nobody sees on the page. */
+const noteLine = /^ {0,3}<!--(?!-?>)(?:(?!-->).)*-->(?:[ \t]*<!--(?!-?>)(?:(?!-->).)*-->)*[ \t]*$/;
+
+/** Where the tag that starts at `at` ends. A `>` between quotes does not end it. */
+function tagEnd(text: string, at: number) {
+  for (let i = at + 1; i < text.length; i++) {
+    const mark = text[i];
+    if (mark === ">") return i + 1;
+    if (mark === "<") unsupported();
+    if (mark !== '"' && mark !== "'") continue;
+    if (!/=[ \t\r\n]*$/.test(text.slice(Math.max(at, i - 8), i))) unsupported();
+    i = text.indexOf(mark, i + 1);
+    if (i < 0) unsupported();
   }
-  if (take() !== "<table>") unsupported();
-  for (;;) {
-    if (take() !== "<tr>") unsupported();
-    const logo = /^<td\b([^<>]*)><a\b([^<>]*)><img\b([^<>]*)><\/a><\/td>$/.exec(take());
-    const name = /^<td><strong><a\b([^<>]*)>([^<>]+)<\/a><\/strong><\/td>$/.exec(take());
-    const description = /^<td>([^<>]+)<\/td>$/.exec(take());
-    if (!logo || !name || !description || take() !== "</tr>") unsupported();
-    checkAttributes(logo[1]!, { width, align: /^center$/ }, "width", "align");
-    checkAttributes(logo[2]!, { href: destination, target: /^_blank$/ }, "href", "target");
-    checkAttributes(logo[3]!.replace(/\/$/, "").trimEnd(), { src: destination, alt, width }, "src", "alt", "width");
-    checkAttributes(name[1]!, { href: destination }, "href");
-    if (!label.test(name[2]!.trim()) || !label.test(description[1]!.trim())) unsupported();
-    if (lines[end]?.trim() === "</table>") {
-      take();
-      if (!blank(lines[end])) unsupported();
-      return end;
+  return unsupported();
+}
+
+// A table is left out as a whole, whatever it holds: nothing is written into it. Only its real end matters, because a
+// picture put before that would land in a cell. HTML runs to a blank line, and after one the text is Markdown again.
+function tableEnd(lines: readonly string[], start: number) {
+  let depth = 0;
+  let html = true;
+  let fence: string | undefined;
+  for (let i = start; i < lines.length;) {
+    const line = lines[i] ?? "";
+    if (blank(line)) {
+      html = false;
+      i++;
+      continue;
     }
-    if (blank(lines[end])) take();
+    if (!html) {
+      const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+      if (fence || marker) {
+        if (tableTag.test(line)) unsupported();
+        fence = !fence ? marker : marker?.startsWith(fence) && !line.trim().slice(marker.length) ? undefined : fence;
+        i++;
+        continue;
+      }
+      html = startsBlock.test(line);
+      if (!html) {
+        if (tableTag.test(line) || line.lastIndexOf("<!--") > line.lastIndexOf("-->")) unsupported();
+        i++;
+        continue;
+      }
+    }
+    let end = i;
+    while (end < lines.length && !blank(lines[end])) end++;
+    const text = lines.slice(i, end).join("");
+    for (let at = text.indexOf("<"); at >= 0; at = text.indexOf("<", at)) {
+      if (text.startsWith("<!--", at)) {
+        const close = text.indexOf("-->", at + 4);
+        if (close < 0 || /^-?>/.test(text.slice(at + 4, at + 6))) unsupported();
+        at = close + 3;
+        continue;
+      }
+      const name = /^<(\/?)([a-z][^\s/>]*)/i.exec(text.slice(at, at + 80));
+      if (!name) {
+        if (/[!?/]/.test(text[at + 1] ?? "")) unsupported();
+        at++;
+        continue;
+      }
+      if (opaque.test(name[2]!.toLowerCase())) unsupported();
+      at = tagEnd(text, at);
+      if (name[2]!.toLowerCase() !== "table") continue;
+      depth += name[1] ? -1 : 1;
+      if (depth) continue;
+      const rest = text.indexOf("\n", at);
+      if (text.slice(at, rest < 0 ? undefined : rest).trim()) unsupported();
+      return i + (text.slice(0, at).match(/\n/g)?.length ?? 0) + 1;
+    }
+    i = end;
   }
+  return unsupported();
+}
+
+/** What stands right under a table belongs to the same HTML. Words there may be a heading that was meant to be one. */
+function afterTable(lines: readonly string[], start: number) {
+  let end = tableEnd(lines, start);
+  while (!blank(lines[end])) {
+    if (!noteLine.test((lines[end] ?? "").replace(/\r?\n$/, "")) && !/^ {0,3}<br[ \t]*\/?>[ \t]*(?:\r?\n)?$/i.test(lines[end] ?? "")) unsupported();
+    end++;
+  }
+  return end;
 }
 
 // A short, blank-line-delimited group of centered paragraphs/headings and breaks.
@@ -99,13 +162,18 @@ function sponsorTableEnd(lines: readonly string[], start: number) {
 function decorationEnd(lines: readonly string[], start: number) {
   const stack: string[] = [];
   let size = 0;
+  let count = 0;
   let i = start;
   for (; i < lines.length; i++) {
     const raw = lines[i] ?? "";
     const empty = blank(raw);
     if (empty && !stack.length) break;
+    if (stack.at(-1) === "div" && /^[ \t]*<table\b/i.test(raw)) {
+      i = tableEnd(lines, i) - 1;
+      continue;
+    }
     size += raw.length;
-    if (size > maxBlockLength || i - start >= maxBlockLines) unsupported();
+    if (size > maxBlockLength || ++count > maxBlockLines) unsupported();
     if (empty) {
       // Some projects leave an empty centered heading between the logo and the body.
       if (stack.length === 1 && stack[0]?.startsWith("h") && centered.test(lines[i - 1]?.trim() ?? "") &&
@@ -219,14 +287,30 @@ function settingsEnd(lines: readonly string[]) {
 
 /** Keep original lines for insertion and collision checks. Only decoration is omitted from the offline preview. */
 export function readmeGalleryLines(readme: string) {
-  if (readme.includes("\0") || /\r(?!\n)/.test(readme)) throw new Error("Unsupported README text.");
+  if (readme.includes("\0") || /\r(?!\n)/.test(readme)) throw new UnsupportedReadme("Unsupported README text.");
   const bom = readme.startsWith("\uFEFF") ? "\uFEFF" : "";
   const lines = readme.slice(bom.length).split(/(?<=\n)/);
-  const kinds = new Array<"markdown" | "code" | "decoration">(lines.length).fill("markdown");
+  const kinds = new Array<Kind>(lines.length).fill("markdown");
+  let at = 0;
+  try {
+    return { bom, lines, kinds: kindsOf(lines, kinds, (line) => { at = line; }) };
+  } catch (cause) {
+    if (cause instanceof UnsupportedReadme && cause.line === undefined) throw new UnsupportedReadme(cause.message, at + 1);
+    throw cause;
+  }
+}
+
+type Kind = "markdown" | "code" | "decoration";
+
+function kindsOf(lines: readonly string[], kinds: Kind[], reading: (line: number) => void): Kind[] {
   let fence: string | undefined;
+  let fenceLine = 0;
   let centeredEnd: number | undefined;
+  // A new block can start here: under a blank line, or right under a note that ends on its own line.
+  const fresh = (i: number) => blank(lines[i - 1]) || (kinds[i - 1] !== "code" && noteLine.test((lines[i - 1] ?? "").trimEnd()));
   for (let i = 0; i < lines.length; i++) {
     const line = (lines[i] ?? "").replace(/\r?\n$/, "");
+    reading(i);
     if (i === 0 && /^(?:---|\+\+\+)[ \t]*$/.test(line)) {
       const end = settingsEnd(lines);
       kinds.fill("decoration", 0, end);
@@ -236,7 +320,10 @@ export function readmeGalleryLines(readme: string) {
     const marker = /^ {0,3}(`{3,}|~{3,})([\s\S]*)$/.exec(line);
     if (fence || marker) {
       kinds[i] = "code";
-      if (!fence) fence = marker?.[1];
+      if (!fence) {
+        fence = marker?.[1];
+        fenceLine = i;
+      }
       else if (marker?.[1]?.startsWith(fence) && !marker[2]?.trim()) fence = undefined;
       continue;
     }
@@ -245,11 +332,11 @@ export function readmeGalleryLines(readme: string) {
       centeredEnd = undefined;
       continue;
     }
-    if (blank(lines[i - 1]) && centeredEnd === undefined && (centeredEnd = centeredMarkdownEnd(lines, i)) !== undefined) {
+    if (fresh(i) && centeredEnd === undefined && (centeredEnd = centeredMarkdownEnd(lines, i)) !== undefined) {
       kinds[i] = "decoration";
       continue;
     }
-    if (/^ {0,3}<details>[ \t]*$/i.test(line) && blank(lines[i - 1])) {
+    if (/^ {0,3}<details>[ \t]*$/i.test(line) && fresh(i)) {
       const end = foldedEnd(lines, i);
       kinds.fill("decoration", i, end);
       i = end - 1;
@@ -273,13 +360,20 @@ export function readmeGalleryLines(readme: string) {
       i = end - 1;
       continue;
     }
+    if (/^ {0,3}<table\b/i.test(line)) {
+      const end = afterTable(lines, i);
+      if (centeredEnd !== undefined && end > centeredEnd) unsupported();
+      kinds.fill("decoration", i, end);
+      i = end - 1;
+      continue;
+    }
     // The rest of a sentence, or one that begins with a link or a mark. The preview refuses any other tag in it.
     const sentence = blank(lines[i - 1])
       ? /^ {0,3}(?:<https?:\/\/[^\s<>]+>|<(?:b|code|em|i|kbd|mark|s|small|strong|sub|sup|u)>)/i.test(line)
       : /^ {0,3}</.test(line) && !startsBlock.test(line);
     if (sentence && line.lastIndexOf("<!--") <= line.lastIndexOf("-->")) continue;
-    if (/^ {0,3}<(?:p|h[1-6]|br|table|div)\b/i.test(line) && blank(lines[i - 1])) {
-      const end = /^ {0,3}<table\b/i.test(line) ? sponsorTableEnd(lines, i) : decorationEnd(lines, i);
+    if (/^ {0,3}<(?:p|h[1-6]|br|div)\b/i.test(line) && fresh(i)) {
+      const end = decorationEnd(lines, i);
       kinds.fill("decoration", i, end);
       i = end - 1;
       continue;
@@ -287,6 +381,6 @@ export function readmeGalleryLines(readme: string) {
     if ((/^ {0,3}</.test(line) && !/^ {0,3}<!--(?:(?!-->).)*-->[ \t]*$/.test(line)) ||
       line.lastIndexOf("<!--") > line.lastIndexOf("-->")) unsupported();
   }
-  if (fence) throw new Error("Unclosed README code fence.");
-  return { bom, lines, kinds };
+  if (fence) throw new UnsupportedReadme("Unclosed README code fence.", fenceLine + 1);
+  return kinds;
 }

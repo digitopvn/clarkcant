@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readmeGalleryLines, type Digest } from "@clarkcant/contracts";
 
 import { managedGitBytes } from "./managed-git.ts";
+import { readmePictureLinks } from "./readme-layout.ts";
 
 /** A picture file of the repository a README shows, written as Markdown or in a centered block. */
 const reference = /(?:!\[[^\][\\]*\]\(|\bsrc=["'])(?:\.\/)?((?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.png)(?=[)"'\s])/gi;
@@ -15,14 +16,20 @@ const reference = /(?:!\[[^\][\\]*\]\(|\bsrc=["'])(?:\.\/)?((?:[\w-][\w.-]*\/)*[
  */
 export async function readmeImagesPresent(
   repoPath: string, head: string, readme: string, images: readonly { sha256: Digest; sizeBytes: number }[], signal: AbortSignal,
+  /** Which README this is. Left out for a request stored before that was, whose README.md is read as it was then. */
+  file?: string,
 ): Promise<Map<Digest, string>> {
   const present = new Map<Digest, string>();
-  const { lines, kinds } = readmeGalleryLines(readme);
   const paths = new Set<string>();
-  for (const [index, line] of lines.entries()) {
-    // An example in a code block shows nobody the image.
-    if (kinds[index] === "code" || /^(?: {4}|\t)/.test(line) || line.includes("`") || line.includes("<!--")) continue;
-    for (const [, path] of line.matchAll(reference)) if (path) paths.add(path);
+  if (file !== undefined) {
+    for (const { path } of readmePictureLinks(readme, file)) if (/\.png$/i.test(path)) paths.add(path);
+  } else {
+    const { lines, kinds } = readmeGalleryLines(readme);
+    for (const [index, line] of lines.entries()) {
+      // An example in a code block shows nobody the image.
+      if (kinds[index] === "code" || /^(?: {4}|\t)/.test(line) || line.includes("`") || line.includes("<!--")) continue;
+      for (const [, path] of line.matchAll(reference)) if (path) paths.add(path);
+    }
   }
   if (!paths.size) return present;
   const listed = (await managedGitBytes(repoPath, ["ls-tree", "-l", "-z", head, "--", ...paths], signal)).toString();

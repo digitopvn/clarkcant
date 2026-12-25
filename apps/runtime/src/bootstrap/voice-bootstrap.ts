@@ -50,7 +50,7 @@ import {
 import type { WidgetPerformer } from "../application/widget-actions.ts";
 import { carryOutSpokenStop } from "../application/stop-turn.ts";
 import { readThemeRegistry, themeRegistryDeps } from "../application/themes.ts";
-import { cancelQuestion, FOLLOW_UP_QUESTION, pendingForConversation, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "../interactions.ts";
+import { cancelQuestion, FOLLOW_UP_QUESTION, pendingForConversation, PROJECT_LOOKUP_QUESTION, README_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "../interactions.ts";
 import { redactLocalPaths } from "../model-turn.ts";
 import { credentialSources } from "../readiness.ts";
 import { voiceCredential } from "../voice-live-check.ts";
@@ -356,7 +356,8 @@ export async function answerSpokenQuestion(
   { conversationId, questionId, text, optionIds, confirmed, commandLimit, cancel, symbolSignal, onAppIntent }: Parameters<NonNullable<VoiceGatewayOptions["answerQuestion"]>>[0],
 ): Promise<VoiceQuestionResult> {
   const workChoice = questionId.startsWith(WORK_QUESTION);
-  if (cancel && (workChoice || questionId.startsWith(SYMBOL_QUESTION))) {
+  const started = questionId.startsWith(SYMBOL_QUESTION) || questionId.startsWith(README_QUESTION);
+  if (cancel && (workChoice || started)) {
     const deps = interactionDepsFor(services, conversationId);
     const ok = cancelQuestion(deps, questionId);
     const en = deps.language?.() === "en";
@@ -395,7 +396,7 @@ export async function answerSpokenQuestion(
   });
   if (!result.ok) return { ok: false, message: result.message };
   if (result.lookup) return spokenLookupResult(result.lookup, interactionDepsFor(services, conversationId).language?.() === "en");
-  return { ok: true, message: workChoice || questionId.startsWith(SYMBOL_QUESTION) ? result.note : "Đã ghi câu trả lời." };
+  return { ok: true, message: workChoice || started ? result.note : "Đã ghi câu trả lời." };
 }
 
 type VoiceQuestion = Extract<PendingVoiceInteraction, { kind: "question" }>;
@@ -415,7 +416,7 @@ export function voiceQuestion(card: Omit<VoiceQuestion, "kind" | "voicePrompt"> 
 
 function hostQuestion(blocks: readonly MessageBlock[]): VoiceQuestion | undefined {
   const next = blocks.findLast((block) => block.type === "question-card" && block.status === "waiting" &&
-    (block.questionId.startsWith(PROJECT_LOOKUP_QUESTION) || block.questionId.startsWith(WORK_QUESTION)));
+    [PROJECT_LOOKUP_QUESTION, WORK_QUESTION, README_QUESTION].some((kind) => block.questionId.startsWith(kind)));
   return next?.type === "question-card" ? voiceQuestion(next) : undefined;
 }
 
