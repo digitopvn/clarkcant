@@ -665,15 +665,16 @@ function mount(api) {
     const textAt = (row) => displayValue(valueAt(row, column), formatAt(formatsOf(current), row, column));
     shownRows = filter === null ? null : matchingRows(filteredRows, textAt, filter.text);
     filterCount.textContent = shownRows === null ? "" : t().filterCount(shownRows.length - 1, Math.max(0, filteredRows - 1));
+    // The cursor never rests on a row the filter hides: typing there would change a cell nobody can see.
+    if (shownRows !== null && !shownRows.includes(active.row)) {
+      active = { row: shownRows[positionOf(shownRows, active.row)], column: active.column };
+      anchor = active;
+    }
   };
 
   const applyFilter = () => {
     filter = { column: Number(filterColumn.value), text: filterText.value };
     refilter();
-    if (shownRows !== null && !shownRows.includes(active.row)) {
-      active = { row: shownRows[positionOf(shownRows, active.row)], column: active.column };
-      anchor = active;
-    }
     viewport.scrollTop = 0;
     renderGrid(true);
     renderFormula();
@@ -1388,6 +1389,8 @@ function mount(api) {
     if (index !== current) switchSheet(index);
     const first = plan.cells[0];
     const last = plan.cells[plan.cells.length - 1];
+    // Filled cells wait for Keep or Undo, so every one of them has to be on screen.
+    closeFilter();
     anchor = { row: first.row, column: first.column };
     active = { row: last.row, column: last.column };
     scrollIntoView();

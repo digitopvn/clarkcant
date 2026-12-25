@@ -344,8 +344,11 @@ test("a spreadsheet: Clark fills a column from another sheet, the person undoes 
   await cell("C2").click();
   await selected;
 
+  // A filter left on would hide what Clark fills: it is closed so every filled cell can be kept or undone.
+  await sheet.locator("[data-sheet-filter-toggle]").click();
   await say(page, "điền cột này");
   await expect(sheet.locator("[data-sheet-fill]")).toBeVisible({ timeout: 30_000 });
+  await expect(sheet.locator("[data-sheet-filter]")).toBeHidden();
   await expect(cell("C2")).toHaveText("414");
   await expect(cell("C3")).toHaveText("84");
   await sheet.locator("[data-sheet-undo-fill]").click();
