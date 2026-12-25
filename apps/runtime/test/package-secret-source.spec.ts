@@ -240,6 +240,50 @@ describe("a key typed for a package", () => {
     expect(sent()).toEqual(header(FIRST_VALUE));
   });
 
+  it("sends the newest value when the key is stored again without naming who it is for", () => {
+    install("1.0.0", FIRST);
+    type(FIRST_VALUE);
+
+    storeFor(undefined, SECOND_VALUE);
+
+    expect(sent()).toEqual(header(SECOND_VALUE));
+    expect(problem()).toBeUndefined();
+  });
+
+  it("does not hand a value stored without naming anyone to a source the earlier one was not typed for", () => {
+    install("1.0.0", FIRST);
+    type(FIRST_VALUE);
+    uninstall();
+    install("2.0.0", SECOND);
+
+    storeFor(undefined, SECOND_VALUE);
+
+    expect(sent()).toMatchObject(REFUSED);
+    expect(problem()).toContain("another source");
+    uninstall();
+    install("1.1.0", FIRST);
+    expect(sent()).toEqual(header(FIRST_VALUE));
+  });
+
+  it("sends the newest value to a source whose key was kept while another source's holds the name", () => {
+    install("1.0.0", FIRST);
+    type(FIRST_VALUE);
+    uninstall();
+    install("2.0.0", SECOND);
+    type(SECOND_VALUE);
+    uninstall();
+    install("1.1.0", FIRST);
+    const newest = "fixture-value-typed-last";
+
+    storeFor(undefined, newest);
+
+    expect(sent()).toEqual(header(newest));
+    expect(problem()).toBeUndefined();
+    uninstall();
+    install("2.1.0", SECOND);
+    expect(sent()).toEqual(header(SECOND_VALUE));
+  });
+
   it("takes the values kept for other sources with it when a build that does not know them deletes the key", () => {
     install("1.0.0", FIRST);
     type(FIRST_VALUE);

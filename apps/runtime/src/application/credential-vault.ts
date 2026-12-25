@@ -13,7 +13,7 @@ import {
   mapTileOriginSchema,
   nowInstant,
 } from "@clarkcant/contracts";
-import { keepReplacedPackageSecrets, recordPackageSecrets } from "@clarkcant/core";
+import { keepReplacedPackageSecrets, recordPackageSecrets, storingConsumers } from "@clarkcant/core";
 import {
   credentialNames,
   deleteCredential,
@@ -133,12 +133,13 @@ export function storeCredentialFields(
   for (const field of fields as CredentialFieldInput[]) {
     const name = typeof field.name === "string" ? field.name.trim() : "";
     const value = typeof field.value === "string" ? field.value : "";
-    /*
-     * The consumer is recorded as the form said it. It is what the broker checks before handing the value to
-     * anything, so it is the honest answer to "what will this be used for" rather than a label.
-     */
-    const consumers = consumersOf(field.consumer);
     transaction(deps.db, () => {
+      /*
+       * The consumer is recorded as the form said it. It is what the broker checks before handing the value to
+       * anything, so it is the honest answer to "what will this be used for" rather than a label. A form that names
+       * nobody, such as a key entered again in Settings, keeps the packages that use the name.
+       */
+      const consumers = storingConsumers(packages, { principalId: deps.ownerPrincipalId, name, consumers: consumersOf(field.consumer) });
       // A package's key belongs to the source it was given to: one another source's package replaces is kept for it.
       keepReplacedPackageSecrets(packages, { principalId: deps.ownerPrincipalId, name, consumers, at });
       putCredential(deps.db, { principalId: deps.ownerPrincipalId, name, value, at });

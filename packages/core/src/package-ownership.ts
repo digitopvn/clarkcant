@@ -16,6 +16,7 @@ import {
   listKeptPackageSecrets,
   oneRow,
   packageConnectionsOf,
+  packagesWithKeptSecret,
   parseJson,
   putPackageInstanceSource,
   putPackageSecretSource,
@@ -236,6 +237,30 @@ export function choosePackageSecret(
   const found = usable.find((entry) => entry.owner.kind !== "local") ?? usable[0];
   if (found !== undefined) return { use: "kept", source: found.source, injectionPolicy: found.injectionPolicy };
   return { use: "none", otherSource: live !== undefined || kept.length > 0 };
+}
+
+/**
+ * Who a value being stored under `name` is for. A store that names nobody is the person entering that key again, so it
+ * stays the key of each package that uses a value under the name as installed now: the newest value they typed is the one
+ * sent. A package whose installed source the earlier value was not for is left out, and is asked for its own. A package
+ * with a value set aside, under a name since stored for something else, goes on with its own.
+ */
+export function storingConsumers(
+  deps: OwnershipDeps,
+  input: { principalId: string; name: string; consumers: readonly string[] },
+): string[] {
+  const { principalId, name, consumers } = input;
+  if (consumers.length > 0) return [...consumers];
+  const before = getSecretMetadata(deps.db, principalId, name)?.allowedConsumers ?? [];
+  const others = before.filter((consumer) => !consumer.startsWith(PACKAGE_CONSUMER_PREFIX));
+  const named = before
+    .filter((consumer) => consumer.startsWith(PACKAGE_CONSUMER_PREFIX))
+    .map((consumer) => consumer.slice(PACKAGE_CONSUMER_PREFIX.length));
+  const setAside = others.length === 0 ? packagesWithKeptSecret(deps.db, principalId, name) : [];
+  const using = [...new Set([...named, ...setAside])].filter(
+    (packageId) => choosePackageSecret(deps, { principalId, packageId, name }).use !== "none",
+  );
+  return using.length === 0 ? [] : [...others, ...using.map(packageConsumer)];
 }
 
 /**
