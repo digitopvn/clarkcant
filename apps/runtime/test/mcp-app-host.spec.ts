@@ -15,6 +15,7 @@ import {
 import { EXECUTION_POLICY_PREFERENCE_KEY, writeRegisteredPreference } from "@clarkcant/core";
 import { FakePiAdapter } from "@clarkcant/pi-adapter";
 
+import { compileWidgetAction } from "../src/application/action-bindings.ts";
 import { capabilityInvokeDeps, invokeCapability } from "../src/application/capability-invoke.ts";
 import { handleRequest, type GatewayDeps, type GatewayResponse } from "../src/gateway.ts";
 import { createInvokeCapabilityTool } from "../src/invoke-capability-tool.ts";
@@ -247,6 +248,31 @@ describe("a package service with an MCP app", () => {
     const listed = await adapter.callToolResult(session.sessionId, "invoke_capability", { action: "list" });
     expect(listed.text).toContain(SHOW);
     expect(listed.text).not.toContain(ADD);
+  });
+
+  it("lets no button the model composes call an app-only tool, alone or in a workflow", () => {
+    const bindingDeps = {
+      db: services.runtime.db,
+      nodeId: services.runtime.identity.nodeId,
+      serviceHost: services.serviceHost,
+      now: () => AT,
+      newId: services.conductor.newId,
+    };
+    const compile = (action: unknown) =>
+      compileWidgetAction(bindingDeps, {
+        definitionRef: { id: "canvas.action@1", version: "1.0.0", packageDigest: GENERATION },
+        label: "Cộng",
+        action,
+      });
+
+    expect(compile({ kind: "invoke", capabilityRef: SHOW, args: {} })).toMatchObject({ ok: true });
+    for (const action of [
+      { kind: "invoke", capabilityRef: ADD, args: { amount: 1 } },
+      { kind: "invoke", capabilityRef: WIPE, args: {} },
+      { kind: "workflow", steps: [{ stepId: "wipe", kind: "invoke", capabilityRef: WIPE, args: {}, dependsOn: [] }] },
+    ]) {
+      expect(compile(action)).toMatchObject({ ok: false, message: expect.stringContaining("kept to its own app's view") });
+    }
   });
 
   it("shows the result in the conversation with the app, and runs the app's own tool through the widget gate", async () => {

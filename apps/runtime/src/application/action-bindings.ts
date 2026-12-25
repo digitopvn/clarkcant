@@ -31,7 +31,7 @@ export interface ActionBindingDeps {
   db: Database;
   nodeId: string;
   /** Absent on a node that runs no package services, where no `invoke` binding can be made or run. */
-  serviceHost?: Pick<ServiceHost, "serves"> | undefined;
+  serviceHost?: Pick<ServiceHost, "serves" | "visibleToModel"> | undefined;
   now: () => string;
   newId: (prefix: string) => string;
 }
@@ -111,6 +111,8 @@ function proposalProblem(issues: readonly { path: readonly PropertyKey[]; messag
     .join("; ");
 }
 
+const appOnly = (ref: string): string => `${ref} is kept to its own app's view by its package; a button cannot call it`;
+
 /**
  * Compile the action a model asked a button to perform.
  *
@@ -137,6 +139,11 @@ export function compileWidgetAction(
      * description — is read later only from that exact generation (`focusedWidgetActionsContext`).
      */
     widgetGeneration?: string;
+    /**
+     * Set only for an MCP app's own view. A tool its server keeps to its app (`_meta.ui.visibility` without `model`) is
+     * not the model's, so a button or workflow anyone else composes may not call it either.
+     */
+    appView?: boolean;
   },
 ): WidgetActionCompile {
   const carries = input.carries;
@@ -190,6 +197,9 @@ export function compileWidgetAction(
       }
       const foreign = notOwnPackage(proposal.capabilityRef, served.generationId, input.widgetGeneration);
       if (foreign !== undefined) return { ok: false, message: foreign };
+      if (input.appView !== true && deps.serviceHost?.visibleToModel?.(ref.data as CapabilityRef) === false) {
+        return { ok: false, message: appOnly(proposal.capabilityRef) };
+      }
       const descriptor = getCapability({ db: deps.db, nodeId: deps.nodeId }, ref.data as CapabilityRef, deps.nodeId);
       if (descriptor === undefined) {
         return {
@@ -285,6 +295,9 @@ export function compileWidgetAction(
         }
         const foreign = notOwnPackage(step.capabilityRef, served.generationId, input.widgetGeneration);
         if (foreign !== undefined) return { ok: false, message: `step ${step.stepId}: ${foreign}` };
+        if (input.appView !== true && deps.serviceHost?.visibleToModel?.(step.capabilityRef as CapabilityRef) === false) {
+          return { ok: false, message: `step ${step.stepId}: ${appOnly(step.capabilityRef)}` };
+        }
         const descriptor = getCapability({ db: deps.db, nodeId: deps.nodeId }, step.capabilityRef as CapabilityRef, deps.nodeId);
         if (descriptor === undefined) continue;
         knownCapabilities.add(step.capabilityRef);

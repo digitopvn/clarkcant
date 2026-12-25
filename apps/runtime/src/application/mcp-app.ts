@@ -129,6 +129,7 @@ function compileAppTools(
       carries: { source: "user-input", noun: "app", keys, schema: (_keys, capabilitySchema) => capabilitySchema ?? { type: "object" } },
       ownerPrincipalId: services.runtime.identity.ownerPrincipalId,
       widgetGeneration: app.generationId,
+      appView: true,
     });
     if (result.ok) compiled.push({ name: offered.tool.name, bindTo: result.bindTo });
     else process.stderr.write(`mcp app: ${offered.ref} cannot be called from the app: ${result.message.slice(0, 300)}\n`);
