@@ -119,6 +119,8 @@ export default tseslint.config(
       globals: {
         document: "readonly",
         window: "readonly",
+        navigator: "readonly",
+        ResizeObserver: "readonly",
         setTimeout: "readonly",
         clearTimeout: "readonly",
         crypto: "readonly",
