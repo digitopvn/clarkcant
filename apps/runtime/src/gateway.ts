@@ -524,6 +524,7 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
     segments,
     grant: grantCovers ? grant : undefined,
     runtime: services.runtime,
+    serviceHost: services.serviceHost,
   });
   if (widgetResponse !== undefined) return widgetResponse;
 

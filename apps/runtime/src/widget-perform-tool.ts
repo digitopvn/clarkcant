@@ -488,7 +488,8 @@ export function listPlaceableWidgets(services: PlaceServices, locate: PlaceableW
     if (mine.length === 0) continue;
     // What a capability button on this package's widgets may call: the package's own service, nothing else.
     const own = provided
-      .filter((entry) => entry.generation === generation.generationId)
+      // A capability its service keeps for its own view (MCP Apps `visibility: ["app"]`) is not offered to the model.
+      .filter((entry) => entry.generation === generation.generationId && services.serviceHost?.visibleToModel?.(entry.ref) !== false)
       .flatMap((entry) => {
         const descriptor = getCapability(node, entry.ref, node.nodeId);
         if (descriptor === undefined) return [];

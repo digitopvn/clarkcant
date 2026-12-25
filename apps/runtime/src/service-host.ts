@@ -14,6 +14,7 @@ import {
   type EngineCapacity,
   type InputArtifactsDeclaration,
   type Instant,
+  networkOriginSchema,
   type PackageGeneration,
   RESOURCE_PROFILES,
   type ResourceGrant,
@@ -47,12 +48,17 @@ import {
 import {
   JSON_RPC_METHOD_NOT_FOUND,
   MAX_MESSAGE_CHARS,
+  MCP_APP_MIME_TYPE,
+  MCP_UI_EXTENSION_ID,
+  type McpAppResource,
+  mcpToolUi,
   McpRequestCancelled,
   McpRequestNotSent,
   McpRequestTimeout,
   McpServerRequestError,
   type McpToolMetadata,
   type McpToolResult,
+  readMcpAppResource,
   StdioMcpTransport,
   acceptOutputSchema,
   type StdioMcpTransportOptions,
@@ -128,6 +134,8 @@ const PING_INTERVAL_MS = 30_000;
 const ENGINE_RETRY_MS = 60_000;
 /** A container's first answer includes Node starting inside it, which is slower than a bare process. */
 const HANDSHAKE_TIMEOUT_MS = 30_000;
+/** How long a service may take to hand over an app document; a slower one is not shown, and the tools still start. */
+const APP_READ_TIMEOUT_MS = 10_000;
 /** What a service runs in when its package asks for nothing, or before a grant was decided. */
 const LIGHT_PROFILE = RESOURCE_PROFILES[DEFAULT_RESOURCE_PROFILE];
 
@@ -164,6 +172,8 @@ export interface ServiceConnection {
     args: Record<string, unknown>,
     options?: { timeoutMs?: number; signal?: AbortSignal; onProgress?: (progress: { current: number; total?: number; message?: string }) => void },
   ): Promise<McpToolResult>;
+  /** Absent in a stand-in connection that serves no resources; then no tool of the service has an app. */
+  readResource?(uri: string, options?: { timeoutMs?: number }): Promise<unknown>;
   ping(): Promise<void>;
   close(): Promise<void>;
   readonly stderrTail: string;
@@ -297,6 +307,28 @@ export interface ServiceArtifactInput {
 }
 
 /**
+ * An MCP app a running service offers for one of its declared tools, with what the node lets it reach.
+ *
+ * The HTML is the server's own, read once when the service started. The domains are what the resource asks for,
+ * narrowed to the origins the package's manifest declares: installing the package was consent to those and no others.
+ */
+export interface ServiceApp {
+  packageId: string;
+  version: string;
+  generationId: string;
+  generationDigest: string;
+  ref: CapabilityRef;
+  tool: McpToolMetadata;
+  resource: McpAppResource;
+  csp: { connectDomains: string[]; resourceDomains: string[] };
+  /**
+   * The facet's declared tools an app of this facet may call: listed by the running service, served by this node, and
+   * not hidden from apps by their own `_meta.ui.visibility`.
+   */
+  appTools: { ref: CapabilityRef; tool: McpToolMetadata }[];
+}
+
+/**
  * The largest file one service answer can carry back: a result is one stdio message, base64 inflates bytes by a third,
  * and the rest of the answer needs room. Never above the granted profile's artifact ceiling.
  */
@@ -342,6 +374,13 @@ export interface ServiceHost {
    * another package holds, or one a package no longer active declared, is not something this host runs.
    */
   serves(ref: CapabilityRef): { packageId: string; generationId: string } | undefined;
+  /** The MCP app of a ref's tool on the running service, or undefined when it has none. */
+  app?(ref: CapabilityRef): ServiceApp | undefined;
+  /**
+   * Whether the model may see and call a ref. False only for a tool its service declared app-only
+   * (`_meta.ui.visibility` without "model"), which only that package's UI may call.
+   */
+  visibleToModel?(ref: CapabilityRef): boolean;
   /** The manifest's explicit execution mode; omission preserves synchronous capability calls. */
   execution?(ref: CapabilityRef): { kind: "job"; version: 1 } | undefined;
   /** The profile granted to the facet that serves a ref: its deadlines, job limit and artifact ceiling. */
@@ -375,6 +414,12 @@ interface ServiceEntry {
   packageRoot: string;
   /** What the package's manifest asks for; undefined asks for the light profile. */
   resources: ResourceRequest | undefined;
+  /** The origins the package's manifest declares, which bound what one of its apps may reach. */
+  networkOrigins: readonly string[];
+  /** Declared ref → the app document its tool names, as read from the running service. */
+  apps: Map<CapabilityRef, McpAppResource>;
+  /** Refs whose tool is app-only, kept across restarts so a stopped service's tool stays hidden from the model. */
+  appOnly: Set<CapabilityRef>;
   /** The decision made at the last start. */
   grant?: ResourceGrant | undefined;
   /** The stable part of the container's name; each run adds its epoch, so a late cleanup never removes a newer run. */
@@ -788,6 +833,8 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
     listed: ReadonlyMap<string, McpToolMetadata>,
   ): void {
     const tool = listed.get(declaration.tool);
+    entry.appOnly.delete(declaration.ref);
+    if (tool !== undefined && !mcpToolUi(tool).visibility.includes("model")) entry.appOnly.add(declaration.ref);
     if (tool === undefined) {
       register(entry, declaration, {
         readiness: readiness({
@@ -867,7 +914,61 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
     }
   }
 
-  type Wanted = Pick<ServiceEntry, "key" | "generation" | "facet" | "packageRoot" | "containerName" | "resources">;
+  /**
+   * Read the app documents the declared tools name, once per run of the service.
+   *
+   * One that cannot be read, or is not an MCP app, is logged and left out: the tool still works and answers in text.
+   */
+  async function readApps(
+    entry: ServiceEntry,
+    connection: ServiceConnection,
+    listed: ReadonlyMap<string, McpToolMetadata>,
+    stillCurrent: () => boolean,
+  ): Promise<Map<CapabilityRef, McpAppResource>> {
+    const apps = new Map<CapabilityRef, McpAppResource>();
+    const read = new Map<string, McpAppResource | undefined>();
+    for (const declaration of entry.facet.capabilities) {
+      const tool = listed.get(declaration.tool);
+      const uri = tool === undefined ? undefined : mcpToolUi(tool).resourceUri;
+      if (uri === undefined || connection.readResource === undefined) continue;
+      if (!read.has(uri)) {
+        let resource: McpAppResource | undefined;
+        try {
+          const result = readMcpAppResource(await connection.readResource(uri, { timeoutMs: APP_READ_TIMEOUT_MS }), uri);
+          if (result.ok) {
+            resource = result.resource;
+            if (resource.refused.length > 0) {
+              log(`services: ${entry.key} ${uri} asks for ${resource.refused.join(", ")}, which this node does not give an app`);
+            }
+          } else log(`services: ${entry.key} app not shown: ${result.reason}`);
+        } catch (cause) {
+          log(`services: ${entry.key} app not shown: ${uri} could not be read (${(cause instanceof Error ? cause.message : String(cause)).slice(0, 200)})`);
+        }
+        if (!stillCurrent()) return apps;
+        read.set(uri, resource);
+      }
+      const resource = read.get(uri);
+      if (resource !== undefined) apps.set(declaration.ref, resource);
+    }
+    return apps;
+  }
+
+  /** The requested origins the package declared, compared as origins; anything else is dropped, never widened. */
+  function declaredOrigins(entry: ServiceEntry, requested: readonly string[]): string[] {
+    const declared = new Set(entry.networkOrigins.map((origin) => new URL(origin).origin));
+    const approved = new Set<string>();
+    for (const candidate of requested) {
+      if (!networkOriginSchema.safeParse(candidate).success) continue;
+      const origin = new URL(candidate).origin;
+      if (declared.has(origin)) approved.add(origin);
+    }
+    return [...approved];
+  }
+
+  type Wanted = Pick<
+    ServiceEntry,
+    "key" | "generation" | "facet" | "packageRoot" | "containerName" | "resources" | "networkOrigins"
+  >;
 
   function desired(): Map<string, Wanted> {
     const wanted = new Map<string, Wanted>();
@@ -895,6 +996,7 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
           facet,
           packageRoot: resolve(root),
           resources: manifest.resources,
+          networkOrigins: manifest.permissions?.networkOrigins ?? [],
           containerName: serviceContainerName({
             nodeId: registry.nodeId,
             generationId: generation.generationId,
@@ -934,6 +1036,7 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
     entry.connection = undefined;
     entry.runName = undefined;
     entry.listed = undefined;
+    entry.apps.clear();
     entry.callScope.abort(new Error(reason));
     entry.callScope = new AbortController();
     entry.flushEgressAudit?.();
@@ -979,6 +1082,7 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
     clearTimers(entry);
     entry.connection = undefined;
     entry.runName = undefined;
+    entry.apps.clear();
     entry.state = "restarting";
     log(`services: ${entry.key} stopped: ${reason.message.slice(0, 300)}`);
     // What a person reads: the MCP client names the server by its internal generation id, which says nothing to them.
@@ -1082,6 +1186,8 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
         inheritEnv: false,
         requestTimeoutMs: HANDSHAKE_TIMEOUT_MS,
         onExit: (reason) => onGone(entry, epoch, runName, reason),
+        // What MCP Apps servers read before offering their UI (`io.modelcontextprotocol/ui`).
+        extensions: { [MCP_UI_EXTENSION_ID]: { mimeTypes: [MCP_APP_MIME_TYPE] } },
         ...serverRequestsFor(entry),
       });
       if (!current(entry, epoch)) throw new Error("superseded");
@@ -1103,11 +1209,21 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
       return;
     }
 
+    const byName = new Map(listed.map((tool) => [tool.name, tool]));
+    // Read before the tools are registered, so a call that can run can also show its app.
+    const apps = await readApps(entry, connection, byName, () => current(entry, epoch));
+    if (!current(entry, epoch)) {
+      await connection.close().catch(() => undefined);
+      await removeContainer(runName);
+      return;
+    }
+
     entry.connection = connection;
     entry.state = "running";
     entry.reason = undefined;
     entry.tools.clear();
-    entry.listed = new Map(listed.map((tool) => [tool.name, tool]));
+    entry.listed = byName;
+    entry.apps = apps;
     const declaredNames = new Set(entry.facet.capabilities.map((declaration) => declaration.tool));
     for (const declaration of entry.facet.capabilities) registerListed(entry, declaration, entry.listed);
     const undeclared = listed.filter((tool) => !declaredNames.has(tool.name)).map((tool) => tool.name);
@@ -1183,6 +1299,8 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
         epoch: 0,
         refused: new Set(),
         authReasons: new Map(),
+        apps: new Map(),
+        appOnly: new Set(),
         calls: 0,
         callEffects: [],
         callScope: new AbortController(),
@@ -1314,6 +1432,39 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
     profile(ref) {
       const entry = [...entries.values()].find((candidate) => candidate.tools.has(ref));
       return entry === undefined ? undefined : grantedProfile(entry);
+    },
+
+    app(ref) {
+      const entry = [...entries.values()].find((candidate) => candidate.tools.has(ref));
+      if (entry === undefined || entry.state !== "running") return undefined;
+      const resource = entry.apps.get(ref);
+      const tool = entry.listed?.get(entry.tools.get(ref) ?? "");
+      if (resource === undefined || tool === undefined) return undefined;
+      const appTools: ServiceApp["appTools"] = [];
+      for (const [declared, name] of entry.tools) {
+        const listed = entry.listed?.get(name);
+        if (listed !== undefined && owns(entry, declared) && mcpToolUi(listed).visibility.includes("app")) {
+          appTools.push({ ref: declared, tool: listed });
+        }
+      }
+      return {
+        packageId: entry.generation.packageId,
+        version: entry.generation.version,
+        generationId: entry.generation.generationId,
+        generationDigest: entry.generation.digest,
+        ref,
+        tool,
+        resource,
+        csp: {
+          connectDomains: declaredOrigins(entry, resource.csp.connectDomains),
+          resourceDomains: declaredOrigins(entry, resource.csp.resourceDomains),
+        },
+        appTools,
+      };
+    },
+
+    visibleToModel(ref) {
+      return ![...entries.values()].some((entry) => entry.appOnly.has(ref) && !entry.refused.has(ref));
     },
 
     resourceGrant(packageId) {

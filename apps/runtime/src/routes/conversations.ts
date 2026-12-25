@@ -172,6 +172,7 @@ import {
   capabilityInvokeDeps,
   isCapabilityPayload,
   runApprovedCapability,
+  type CapabilityInvokeOutcome,
 } from "../application/capability-invoke.ts";
 import { madeOnThisComputer } from "../exposure.ts";
 import { isOpenHomepagePayload, runApprovedHomepage } from "../open-homepage-tool.ts";
@@ -196,6 +197,7 @@ import { exportTableCsv } from "./table-export.ts";
 import { recordTableView } from "../widget-view-reports.ts";
 import { devSessionRunning, readNodeDirectory } from "../application/widget-dev-store.ts";
 import { drawnByHost, installedWidgetIdsReader } from "../application/package-widget-ids.ts";
+import { placeMcpAppView, resolveLiveMcpApp } from "../application/mcp-app.ts";
 
 /**
  * The conversation family: the thread, its messages, its turns, its questions and its approvals, plus
@@ -452,6 +454,10 @@ function resolveLiveWidget(
   if (instance.ownerPrincipalId !== principalId) {
     return fail(403, "NOT_AUTHORIZED", "that instance belongs to another principal");
   }
+  // A tool result drawn by its MCP server's app is its own shape: the server's HTML, the data, and the tools it may call.
+  const grantLifetime = Math.min(services.frameGrantFixture?.lifetimeMs() ?? FRAME_GRANT_LIFETIME_MS, FRAME_GRANT_LIFETIME_MS);
+  const appView = resolveLiveMcpApp(services, instance, grantLifetime);
+  if (appView !== undefined) return json(200, appView);
 
   /*
    * A widget that runs in its own frame has no composition to resolve.
@@ -1213,6 +1219,25 @@ function viewInFront(request: GatewayRequest, openMiniApp: unknown): { viewInFro
  */
 function performsWidgets(request: GatewayRequest): boolean {
   return request.headers[WIDGET_PERFORM_HEADER] === String(WIDGET_PERFORM_VERSION);
+}
+
+/** The MCP app view of an approved call the person asked for in the conversation, when its tool has one. */
+function approvedAppView(
+  services: Pick<NodeServices, "runtime" | "conductor" | "serviceHost">,
+  input: { conversationId: string; messageId: string; payload: string; outcome: CapabilityInvokeOutcome },
+): MessageBlock | undefined {
+  if (input.outcome.kind !== "done") return undefined;
+  // The payload was checked against the digest the person decided on before the call ran.
+  const asked = JSON.parse(input.payload) as { source?: unknown; args?: Record<string, unknown> };
+  if (asked.source === "widget" || asked.args === undefined) return undefined;
+  return placeMcpAppView(services, {
+    conversationId: input.conversationId,
+    messageId: input.messageId,
+    ref: input.outcome.ref,
+    args: asked.args,
+    output: input.outcome.output,
+    ...(input.outcome.structuredContent === undefined ? {} : { structuredContent: input.outcome.structuredContent }),
+  })?.block;
 }
 
 export function appendHostReply(
@@ -3018,7 +3043,16 @@ export async function decideApprovalForNode(
         jobId: invoked.job.record.jobId,
       });
     }
-    appendHostReply(services, { conversationId: input.conversationId, blocks: invoked.blocks, at: input.at });
+    // A call asked for in the conversation is shown with its tool's MCP app, as one that needed no approval is. A
+    // widget's own press shows its result itself.
+    const replyId = services.conductor.newId("msg");
+    const shown = approvedAppView(services, { conversationId: input.conversationId, messageId: replyId, payload, outcome: invoked.outcome });
+    appendHostReply(services, {
+      conversationId: input.conversationId,
+      messageId: replyId,
+      blocks: shown === undefined ? invoked.blocks : [...invoked.blocks, shown],
+      at: input.at,
+    });
     appendAuditEvent(services.runtime.db, {
       auditId: services.conductor.newId("audit"),
       principalId: services.runtime.identity.ownerPrincipalId,

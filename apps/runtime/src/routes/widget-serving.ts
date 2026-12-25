@@ -16,7 +16,9 @@ import {
 import type { Database } from "@clarkcant/storage";
 
 import { type GatewayRequest, type GatewayResponse, fail } from "./http.ts";
+import { serveMcpAppDocument } from "../application/mcp-app.ts";
 import { readNodeDirectory } from "../application/widget-dev-store.ts";
+import type { ServiceHost } from "../service-host.ts";
 
 /**
  * A package's files, reached through a frame grant.
@@ -30,7 +32,9 @@ export interface WidgetServingRouteDeps {
   request: GatewayRequest;
   segments: string[];
   /** The grant that was presented and verified, or `undefined` when none was. */
-  grant: { packageId: string; version: string } | undefined;
+  grant: { instanceId: string; packageId: string; version: string } | undefined;
+  /** Where an MCP app's document comes from: the running service of the package that answered the call. */
+  serviceHost?: ServiceHost | undefined;
   /** Where the node keeps what it installed: a local package is served from the snapshot its generation records. */
   runtime: { db: Database; identity: { nodeId: string }; dataDir: string };
 }
@@ -98,6 +102,17 @@ export function handleWidgetServingRoutes(deps: WidgetServingRouteDeps): Gateway
   const { grant } = deps;
   if (grant === undefined) return undefined;
   if (!(request.method === "GET" && segments.length >= 3 && segments[0] === "frame")) return undefined;
+
+  // An MCP app view reads its server's app document, never the package's files, so it is answered before the directory.
+  const ancestors = resolveFrameAncestors(process.env["CC_APP_ORIGIN"]);
+  const appDocument = serveMcpAppDocument({
+    db: deps.runtime.db,
+    serviceHost: deps.serviceHost,
+    grant,
+    path: segments.slice(2).join("/"),
+    frameAncestors: ancestors.ok ? ancestors.sources : "'self'",
+  });
+  if (appDocument !== undefined) return appDocument;
 
   const index = readNodeDirectory(deps.runtime.dataDir);
   if (index.kind !== "configured") {

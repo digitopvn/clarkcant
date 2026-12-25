@@ -8,6 +8,7 @@ import {
   type CapabilityInvokeOutcome,
   invokeCapability,
 } from "./application/capability-invoke.ts";
+import { placeMcpAppView } from "./application/mcp-app.ts";
 import {
   type CapabilityBindingTarget,
   type WidgetActionServices,
@@ -37,6 +38,11 @@ export interface InvokeCapabilityToolDeps {
    * this conversation's widget bindings to it, which is what follows the job; without these, such a call is refused.
    */
   widgets?: () => WidgetActionServices;
+  /**
+   * The message this turn's answer is written as. A finished call whose tool has an MCP app is shown with that app in
+   * it; without a message there is nowhere to show one, and the result is answered in text only.
+   */
+  messageId?: () => string | undefined;
 }
 
 const ACTIONS = ["list", "invoke"] as const;
@@ -65,7 +71,10 @@ const INVOKE_OUTPUT_SCHEMA = {
 type InvokeToolResult = Awaited<ReturnType<ToolDefinition["execute"]>>;
 
 /** A result carrying its text both for the model and, in the declared envelope, for a program calling the tool. */
-function answer(text: string, extra: { structuredContent?: McpJsonObject; isError?: true; hostCard?: Record<string, unknown> } = {}): InvokeToolResult {
+function answer(
+  text: string,
+  extra: { structuredContent?: McpJsonObject; isError?: true; hostCard?: Record<string, unknown>; hostBlocks?: Record<string, unknown>[] } = {},
+): InvokeToolResult {
   return {
     text,
     structuredContent: {
@@ -74,6 +83,7 @@ function answer(text: string, extra: { structuredContent?: McpJsonObject; isErro
       ...(extra.isError === undefined ? {} : { isError: true }),
     },
     ...(extra.hostCard === undefined ? {} : { hostCard: extra.hostCard }),
+    ...(extra.hostBlocks === undefined ? {} : { hostBlocks: extra.hostBlocks }),
   };
 }
 
@@ -162,7 +172,8 @@ function describeList(deps: CapabilityInvokeDeps): string {
   const services = deps.serviceHost?.status() ?? [];
   const lines: string[] = [];
   for (const service of services) {
-    for (const ref of service.refs) {
+    // A capability its service keeps for its own view (MCP Apps `visibility: ["app"]`) is not the model's to call.
+    for (const ref of service.refs.filter((candidate) => deps.serviceHost?.visibleToModel?.(candidate) !== false)) {
       const descriptor = getCapability({ db: deps.db, nodeId: deps.nodeId }, ref, deps.nodeId);
       if (descriptor === undefined) {
         lines.push(`- ${ref} (${service.packageId}): chưa đăng ký — ${service.reason ?? "service đang khởi động"}`);
@@ -275,9 +286,23 @@ export function createInvokeCapabilityTool(input: InvokeCapabilityToolDeps): Too
         ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
         ...(origin === undefined ? {} : { origin }),
       });
-      // The approval card is the host's own record of what was asked, so it is the only block this returns; nothing in a
-      // service's structured result is ever made into one.
-      return answer(describeCapabilityOutcome(outcome), {
+      // The blocks this returns are the host's own: the approval card for what was asked, or the view of a tool's MCP app,
+      // which the node builds from its own record of the call. Nothing in a service's result is ever made into a block.
+      const messageId = input.messageId?.();
+      const shown =
+        outcome.kind === "done" && widgets !== undefined && messageId !== undefined && input.conversationId !== undefined
+          ? placeMcpAppView(widgets, {
+              conversationId: input.conversationId,
+              messageId,
+              ref,
+              args,
+              output: outcome.output,
+              ...(outcome.structuredContent === undefined ? {} : { structuredContent: outcome.structuredContent }),
+            })
+          : undefined;
+      const described = describeCapabilityOutcome(outcome);
+      return answer(shown === undefined ? described : `${described}\nKết quả cũng được hiện trong cuộc trò chuyện bằng giao diện của tính năng.`, {
+        ...(shown === undefined ? {} : { hostBlocks: [shown.block as unknown as Record<string, unknown>] }),
         ...(outcome.kind === "done" && outcome.structuredContent !== undefined ? { structuredContent: outcome.structuredContent } : {}),
         ...(outcome.kind === "refused" ? { isError: true as const } : {}),
         ...(outcome.kind === "approval-required" ? { hostCard: outcome.card as unknown as Record<string, unknown> } : {}),

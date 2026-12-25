@@ -61,6 +61,7 @@ export type CapabilityInvokeRefusal =
   | "CAPABILITY_NOT_READY"
   | "CAPABILITY_NOT_AUTHENTICATED"
   | "NOT_A_SERVICE_CAPABILITY"
+  | "APP_ONLY"
   | "BINDING_STALE"
   | "INVALID_INPUT"
   | "POLICY_REFUSED"
@@ -347,6 +348,11 @@ export async function invokeCapability(
       "NOT_A_SERVICE_CAPABILITY",
       `${request.ref} is not a service capability of an active package on this node`,
     );
+  }
+  // A tool its service declares app-only (MCP Apps `visibility: ["app"]`) is for that package's own view; a sentence
+  // typed or spoken to the model does not reach it.
+  if (request.source !== "widget" && host.visibleToModel?.(ref) === false) {
+    return refused(403, "APP_ONLY", `${request.ref} is only for its package's own view, so it is not called from the conversation; nothing was run`);
   }
   if (
     request.bindingGeneration !== undefined &&

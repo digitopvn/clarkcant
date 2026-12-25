@@ -3059,6 +3059,28 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     }
 
     /*
+     * A tool whose result is drawn by its own MCP app. The decision to call `invoke_capability` is scripted; the tool is
+     * the real one, so the call, the app view it places and the block it hands back are the node's own.
+     */
+    if (/^(?:xem bảng đếm|show the tally)$/iu.test(input.text.trim())) {
+      const tool = createInvokeCapabilityTool({
+        deps: () => capabilityInvokeDeps(deps.services()),
+        conversationId: input.conversationId,
+        channel: () => input.channel ?? "chat",
+        origin: () => input.origin,
+        widgets: () => deps.services(),
+        messageId: () => input.messageId,
+      });
+      const answer = await tool.execute({ action: "invoke", ref: "com.example.tally.show@1", args: {} });
+      const shown = answer.hostBlocks?.[0];
+      // SAFETY: the surface block `placeMcpAppView` built in the message-block union; the node validates it before storing.
+      return {
+        text: "Fixture: tui gọi invoke_capability (không phải model thật).",
+        block: (shown ?? { type: "text", format: "plain", content: answer.text, streaming: false }) as unknown as MessageBlock,
+      };
+    }
+
+    /*
      * The agent calling the same capability the notes widget's button calls.
      *
      * The decision to call `invoke_capability` is scripted; the tool is the real one, so the gate, the policy card and
