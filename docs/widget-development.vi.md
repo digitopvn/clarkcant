@@ -3165,9 +3165,10 @@ Uninstall presentation facet không tự xóa domain data của user. Gỡ packa
 chạy: instance chuyển offline với text fallback, state và snapshot được giữ. Việc này áp dụng cho mọi widget mà manifest
 khai báo, kể cả widget có definition node này không nạp được và widget của package không còn file trên node: id lấy từ
 các facet `ui` của manifest và từ danh sách node ghi lại lúc cài package. **Khôi phục** kích hoạt lại đúng
-generation vừa gỡ; **Quay về** kích hoạt generation bị thay gần nhất. Cả ba đi qua cùng một action từ
+generation vừa gỡ; **Quay về** kích hoạt generation cùng nguồn bị thay gần nhất. Cả ba đi qua cùng một action từ
 Settings, chat và voice. Cài lại package sau khi gỡ, cùng phiên bản hay phiên bản khác, cũng đưa các instance đang offline trở lại
-cùng state như **Khôi phục**, và khi đó không còn gì để khôi phục.
+cùng state như **Khôi phục**, và khi đó không còn gì để khôi phục. Một gói npm hay kho git khác được liệt kê cùng id thì
+không nhận được instance hay state nào; thư mục trên máy này thì có, vì nó được thay mọi nguồn.
 
 ---
 

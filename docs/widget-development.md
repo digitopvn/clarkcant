@@ -3167,9 +3167,10 @@ Uninstalling a presentation facet does not automatically delete the user's domai
 generation: instances go offline with a text fallback, and state and snapshots are kept. That reaches every widget the manifest
 declares, including one whose definition this node could not load, and one whose package files are no longer on this node: the ids
 come from the manifest's `ui` facets and from the list the node recorded when the package was installed. **Restore** reactivates exactly the
-generation that was just removed; **Roll back** activates the most recently replaced generation. All three go through the same action from
-Settings, chat and voice. Installing the package again after removing it, in the same version or another, also brings its offline instances back
-with their state, as Restore would, and there is then nothing left to restore.
+generation that was just removed; **Roll back** activates the most recently replaced generation from the same source. All three go through
+the same action from Settings, chat and voice. Installing the package again after removing it, in the same version or another, also brings its
+offline instances back with their state, as Restore would, and there is then nothing left to restore. Another npm package or git repository
+listed under the same id gets neither the instances nor their state; a folder on this machine does, as it may replace any source.
 
 ---
 

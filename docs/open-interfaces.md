@@ -1880,13 +1880,16 @@ its installs as Clark's own proposal.
 **One holder per widget id, one source per package.** A widget id belongs to one installed package on a node. Install,
 restore and roll back answer `409 WIDGET_ID_TAKEN`, naming both packages, when they would newly claim an id another
 installed package holds; uninstalling that one frees it. Packages installed before this rule may share an id: each can
-still be updated, the one installed first owns it, and uninstalling one leaves the other's widgets running. Instances
-the node itself made of a widget it also provides stay when a package declaring that id is uninstalled.
+still be updated, and the one installed first owns it, so uninstalling that one takes those widgets offline and
+uninstalling the other leaves them running. A widget the node also provides stays the node's: instances the node made
+are drawn by the node, not in a package's frame, and stay when a package declaring that id is uninstalled.
 Installing over an installed package is accepted only from the npm name or git repository its files came from
-(`409 PACKAGE_SOURCE_CHANGED` otherwise, on the direct and the approved path), and the update check offers only that
-source. A folder on this machine may replace, or be replaced by, any source. The generation records the source
-(`fetchedFrom`); for an older install it is read from the consented plan, and one that cannot be placed takes neither npm
-nor git until it is uninstalled.
+(`409 PACKAGE_SOURCE_CHANGED` otherwise, on the direct and the approved path, and again as the generation is activated),
+and both the update check and the installed list offer only that source. A folder on this machine may replace, or be
+replaced by, any source. What a package leaves behind stays with its source too: the widgets an uninstall took offline
+and their state come back to a later install, and **Roll back** reaches an earlier version, only under the same rule.
+The generation records the source (`fetchedFrom`); for an older install it is read from the consented plan, and one that
+cannot be placed takes neither npm nor git until it is uninstalled.
 
 For a package listed by a path on this machine the node copies its files into its package cache
 (`<dataDir>/package-cache/local/<sha256>`) and digests the copy (`digestOfDirectory`, the digest a git or npm fetch

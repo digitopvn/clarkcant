@@ -1903,12 +1903,15 @@ theo dõi không gian widget riêng của Clark và những thư mục chính ng
 **Mỗi widget id một chủ, mỗi gói một nguồn.** Một widget id chỉ thuộc về một package đã cài trên một node. Cài, khôi phục
 và quay lại bản trước trả `409 WIDGET_ID_TAKEN`, nêu cả hai package, khi chúng sắp nhận mới một id mà package đã cài khác
 đang giữ; gỡ package đó thì id được trả lại. Các package cài trước khi có luật này có thể trùng id: mỗi package vẫn cập
-nhật được, package cài trước sở hữu id, và gỡ một package không làm widget của package kia ngừng chạy. Những instance do
-chính node tạo từ một widget mà node cũng có sẵn vẫn còn khi gỡ một package khai báo id đó. Cài đè lên một package đã cài
-chỉ được chấp nhận từ đúng tên npm hoặc kho git mà tệp của nó được lấy về (nếu không, trả `409 PACKAGE_SOURCE_CHANGED`,
-trên cả đường cài trực tiếp lẫn đường chấp thuận), và lần kiểm tra cập nhật chỉ đề xuất từ nguồn đó. Một thư mục trên
-máy này có thể thay, hoặc được thay bằng, bất kỳ nguồn nào. Generation ghi lại nguồn (`fetchedFrom`); với lần cài cũ hơn,
-nguồn được đọc từ plan đã chấp thuận, và lần cài không xác định được nguồn thì không nhận npm hay git nào cho tới khi gỡ.
+nhật được, và package cài trước sở hữu id, nên gỡ package đó thì các widget đó chuyển offline, còn gỡ package kia thì
+chúng vẫn chạy. Widget mà node cũng có sẵn thì vẫn là của node: instance do node tạo được node tự vẽ, không vẽ trong
+frame của package, và vẫn còn khi gỡ một package khai báo id đó. Cài đè lên một package đã cài chỉ được chấp nhận từ đúng
+tên npm hoặc kho git mà tệp của nó được lấy về (nếu không, trả `409 PACKAGE_SOURCE_CHANGED`, trên cả đường cài trực tiếp
+lẫn đường chấp thuận, và kiểm tra lại lúc kích hoạt generation), và cả lần kiểm tra cập nhật lẫn danh sách đã cài chỉ đề
+xuất từ nguồn đó. Một thư mục trên máy này có thể thay, hoặc được thay bằng, bất kỳ nguồn nào. Những gì package để lại
+cũng thuộc về nguồn của nó: widget bị lần gỡ chuyển offline và state của chúng chỉ trở lại với lần cài sau, và **Roll
+back** chỉ tới được bản trước, theo đúng luật này. Generation ghi lại nguồn (`fetchedFrom`); với lần cài cũ hơn, nguồn
+được đọc từ plan đã chấp thuận, và lần cài không xác định được nguồn thì không nhận npm hay git nào cho tới khi gỡ.
 
 Với một gói được liệt kê bằng đường dẫn trên máy này, node sao chép các tệp của nó vào bộ nhớ đệm gói
 (`<dataDir>/package-cache/local/<sha256>`) và tính digest của bản sao (`digestOfDirectory`, cùng digest mà một lần
