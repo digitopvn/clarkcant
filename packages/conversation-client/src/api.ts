@@ -59,6 +59,8 @@ import type {
   TimelineWindow,
   WebsiteReview,
   WidgetFixture,
+  WidgetDraftRead,
+  WidgetDraftWriteRequest,
 } from "@clarkcant/contracts";
 
 import {
@@ -2460,6 +2462,21 @@ export class GatewayClient {
       { instanceId, ...invocation, variant: "view-state" },
       options.keepalive === true ? { keepalive: true } : {},
     );
+  }
+
+  /** What this person typed into a note or form and has not saved or sent. */
+  readWidgetDraft(conversationId: string, instanceId: string): Promise<WidgetDraftRead> {
+    return this.#call("GET", `/conversations/${conversationId}/widgets/${instanceId}/draft`);
+  }
+
+  /** Keep or drop that draft. A newer one written elsewhere is refused with `DRAFT_CHANGED` and the one the node holds. */
+  writeWidgetDraft(
+    conversationId: string,
+    instanceId: string,
+    request: WidgetDraftWriteRequest,
+    options: { keepalive?: true } = {},
+  ): Promise<{ version: number }> {
+    return this.#call("PUT", `/conversations/${conversationId}/widgets/${instanceId}/draft`, request, options);
   }
 
   /**

@@ -84,6 +84,9 @@ import {
   readMap,
   mapSelectProblems,
   mapViewProblems,
+  NOTE_BODY_MAX,
+  NOTE_ID,
+  NOTE_SAVE_OPERATION,
   type BoardState,
   readBoard,
   readBoardState,
@@ -112,6 +115,7 @@ import {
 
 import { type CompositionHost, MAX_COMPOSITION_EDIT_CHARS, applyCompositionAction, rowSelectionProblem } from "./composition-data.ts";
 import { decideExecution } from "./execution-policy.ts";
+import { dropSavedDraft } from "./widget-lifecycle.ts";
 
 /**
  * Widget and action service.
@@ -1261,6 +1265,7 @@ export const M1_VIEW_OPERATIONS = [
   MEDIA_VIEW_OPERATION,
   MAP_SELECT_OPERATION,
   MAP_VIEW_OPERATION,
+  NOTE_SAVE_OPERATION,
 ] as const;
 
 /** Bumped when a filter changes the range, because the underlying rows are re-read. */
@@ -1291,6 +1296,8 @@ const OPERATION_BUMP: Record<string, "presentation" | "data"> = {
   // Selecting a place or moving the map changes what the map shows, not the features it holds.
   [MAP_SELECT_OPERATION]: "presentation",
   [MAP_VIEW_OPERATION]: "presentation",
+  // Saving a note changes the words it shows.
+  [NOTE_SAVE_OPERATION]: "presentation",
   [BOARD_MOVE_OPERATION]: "presentation",
   [BOARD_APPROVAL_OPERATION]: "presentation",
   [BOARD_RESOLVE_OPERATION]: "presentation",
@@ -1558,6 +1565,16 @@ export function invokeMiniAppAction(deps: WidgetDeps, request: MiniAppActionRequ
         ? [...new Set([...state.expandedIds, nodeId])]
         : state.expandedIds.filter((id) => id !== nodeId);
       patch = { expandedIds, ...(state.selectedId === undefined ? {} : { selectedId: state.selectedId }) };
+    }
+    if (operation === NOTE_SAVE_OPERATION) {
+      const body = validation.patch.body;
+      if (instance.definitionRef.id !== NOTE_ID || typeof body !== "string") {
+        return { ok: false, code: "INVALID_INPUT", message: "only a note is saved this way" };
+      }
+      const saved = current?.body.revision;
+      patch = { body, revision: (typeof saved === "number" ? saved : 0) + 1 };
+      // The draft that held these words is done with; one with other words is newer work and stays.
+      dropSavedDraft(deps, { instanceId: instance.instanceId, body: { body } });
     }
     if (operation === BOARD_MOVE_OPERATION || operation === BOARD_APPROVAL_OPERATION || operation === BOARD_RESOLVE_OPERATION || operation === BOARD_ACKNOWLEDGE_OPERATION) {
       const board = instance.definitionRef.id === BOARD_ID ? readBoard(instance.props) : undefined;
@@ -2504,6 +2521,13 @@ function validateViewInput(operation: string, input: Record<string, unknown>): I
     }
     case "view.save":
       return { ok: true, patch: {} };
+    case NOTE_SAVE_OPERATION: {
+      const body = input.body;
+      if (Object.keys(input).length !== 1 || typeof body !== "string" || body.length > NOTE_BODY_MAX) {
+        return { ok: false, message: `saving a note carries its body, at most ${String(NOTE_BODY_MAX)} characters` };
+      }
+      return { ok: true, patch: { body } };
+    }
     case "state.event": {
       // Only the envelope here; what the event may carry depends on the graph, which is read with the state it changes.
       const extra = Object.keys(input).filter((key) => key !== "event" && key !== "payload");

@@ -228,6 +228,8 @@ This records which parts of §4 are already in the repo and which are still desi
   - Tests: `packages/contracts/test/table-view.spec.ts`, `packages/conversation-client/test/table-model.spec.ts`, `apps/runtime/test/table-export-route.spec.ts`, and the browser journey `apps/web/e2e/table-contract.spec.ts`.
   - Clark and voice read a table from the node's rows and the view the page reports: counts, sort, search, filters, selection and a capped sample, with `tableSemanticState` writing the summary ([widget development §9](widget-development.md#9-semantic-contract-for-voice-and-the-next-turn)).
   - **Not yet:** the sort, page, search and selection are held by the client (per instance, for the life of the page) and are **not persisted on the node**; the node only keeps the last reported view in memory for that description. What a surface needs to keep, such as the rows a person selected, is kept by wiring `row.select` into the surface's state graph (above).
+- **Notes, and drafts that are kept** (migration 61). `canvas.note@1` can be asked for like any other view and is drawn on the canvas. Save goes through the `note.save` view operation, which commits `{ body, revision }` to the instance state; the semantic document carries the saved text only. What is typed into a note or a form and not yet saved is kept on the node as the instance's draft, with its own version, so it survives a reload and a restart. A write names the version it read, and a mismatch shows both texts and asks which to keep. The draft routes are person-only.
+  - Tests: [widget-drafts.spec.ts](../apps/runtime/test/widget-drafts.spec.ts), [widget-drafts.spec.ts](../packages/conversation-client/test/widget-drafts.spec.ts).
 
 **Not present (deferred, must not be claimed as done):**
 
@@ -319,6 +321,8 @@ A pin points at the same logical instance. The timeline can show its snapshot an
 ### 6.2 Drafts and conflicts
 
 The note editor, forms and the messaging composer have a draft store separate from external committed state. Remote autosave happens only after a grant covering the content; show saving/saved/conflict. If the API supports ETag/version, use it; if not, fetch-compare or warn of a best-effort merge, and do not pretend editing is conflict-free.
+
+Built today: note and form drafts are kept on the node per widget, written a moment after typing stops and again when the page is hidden, and dropped once the same words are saved or the form is sent. A save the node could not take is shown as not kept and tried again. The conversation composer's draft stays in the page's session storage. There is no remote autosave, because neither widget has an external target.
 
 A schema change does not automatically send a draft into different fields. State migrations have version/test/backup; a failing upgrade keeps the snapshot and recovery choices. No multi-user CRDT in the first release.
 

@@ -46,6 +46,7 @@ import {
   readArtifactViewer,
   type ArtifactRef,
   emptyValueOf,
+  NOTE_BODY_MAX,
   eventDayCount,
   eventsOnDay,
   fieldFromProps,
@@ -1159,72 +1160,73 @@ function DataTable({ props, dataset, state, onAction, onStateChange, onViewRepor
 function Note({ props, state, onStateChange, onAction }: RendererProps): ReactElement {
   const t = useT();
   const title = String(props.title ?? t("widgets.note.title"));
-  const initialBody = typeof state?.body === "string" ? state.body : String(props.body ?? "");
-  const serverRevision = typeof state?.revision === "number" ? state.revision : 0;
+  const saved = typeof state?.body === "string" ? state.body : String(props.body ?? "");
+  const revision = typeof state?.revision === "number" ? state.revision : 0;
+  const kept = typeof state?.draft === "string" ? state.draft : undefined;
+  // A host that keeps drafts holds the words being typed; without one they stay here.
+  const [local, setLocal] = useState<string | undefined>(undefined);
+  const text = (onStateChange === undefined ? local : kept) ?? saved;
 
-  const [draft, setDraft] = useSurfaceViewState("note.draft", initialBody);
-  const [revision, setRevision] = useState(serverRevision);
-  const [conflict, setConflict] = useState(false);
-  const [saved, setSaved] = useState(false);
-
-  const dirty = draft !== initialBody;
-  const status = useMemo(() => {
-    if (conflict) return "conflict";
-    if (dirty) return "draft";
-    if (saved) return "saved";
-    return "idle";
-  }, [conflict, dirty, saved]);
+  const dirty = text !== saved;
+  const { pending, message, tone, unavailableReason } = actionStatus(state);
+  const savedSinceTyping = dirty && typeof state?.draftBase === "number" && state.draftBase < revision;
+  const status = pending
+    ? "saving"
+    : tone === "refused" && message !== undefined
+      ? "refused"
+      : unavailableReason !== undefined
+        ? "unavailable"
+        : savedSinceTyping
+        ? "conflict"
+        : dirty
+          ? "draft"
+          : revision > 0
+            ? "saved"
+            : "idle";
 
   return (
     <Frame title={title} dataset={undefined} role="note">
       <>
         <textarea
           className="cc-note-area"
-          value={draft}
+          value={text}
+          maxLength={NOTE_BODY_MAX}
           aria-label={t("widgets.note.bodyAria")}
           placeholder={t("widgets.note.placeholder")}
           onChange={(event) => {
-            // The draft lives locally until it is saved, so a failed save cannot lose text.
-            setDraft(event.target.value);
-            setSaved(false);
+            setLocal(event.target.value);
+            onStateChange?.({ draft: event.target.value });
           }}
         />
         <div className="cc-note-meta" data-note-status={status} role="status">
-          {status === "draft" && t("widgets.note.unsaved")}
-          {status === "saved" && t("widgets.note.saved")}
-          {status === "idle" &&
-            (revision === 0 ? t("widgets.note.neverSaved") : t("widgets.note.currentRevision").replace("{revision}", String(revision)))}
+          {status === "saving" && t("widgets.action.pending")}
+          {status === "refused" && message}
+          {status === "unavailable" && unavailableReason}
           {status === "conflict" && t("widgets.note.conflict")}
+          {status === "draft" && (state?.draftSave === "kept" ? t("widgets.note.draftKept") : t("widgets.note.unsaved"))}
+          {status === "saved" && t("widgets.note.currentRevision").replace("{revision}", String(revision))}
+          {status === "idle" && t("widgets.note.neverSaved")}
         </div>
         <div className="cc-card-actions">
           <button
             type="button"
             className="cc-action"
             data-emphasis="primary"
-            disabled={!dirty}
-            onClick={() => {
-              // A save reports the revision the user actually saw. If the server has moved
-              // on, the save is refused and the draft is preserved rather than overwritten.
-              onStateChange?.({ body: draft, revision: revision + 1 });
-              onAction?.("save.requested", { body: draft, expectedRevision: revision });
-              setRevision((current) => current + 1);
-              setSaved(true);
-              setConflict(false);
-              onAction?.("draft.changed", { length: draft.length });
-            }}
+            // Saved only by the node: a copy with nowhere to save offers no working button.
+            disabled={!dirty || pending || onAction === undefined || unavailableReason !== undefined}
+            onClick={() => onAction?.("save.requested", { body: text })}
           >
             {t("widgets.note.save")}
           </button>
           <button
             type="button"
             className="cc-action"
-            // Nothing to discard until there is a draft or a conflict; an enabled button that changes nothing
-            // is a control that looks usable before its action exists.
-            disabled={!dirty && !conflict}
+            // Nothing to discard until there is a draft; an enabled button that changes nothing is a control that looks
+            // usable before its action exists.
+            disabled={!dirty || pending}
             onClick={() => {
-              // Explicit conflict resolution: fetch the newer body rather than guessing.
-              setConflict(false);
-              setDraft(initialBody);
+              setLocal(undefined);
+              onStateChange?.({ draft: undefined });
             }}
           >
             {t("widgets.note.discard")}

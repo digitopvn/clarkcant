@@ -120,6 +120,7 @@ import {
   settleCallOutcome,
   writeWidgetViewState,
 } from "../application/widget-actions.ts";
+import { readWidgetDraft, writeWidgetDraft } from "../application/widget-drafts.ts";
 import { resolveAttachmentRefs } from "../attachments.ts";
 import {
   type ChannelToolPayload,
@@ -2289,6 +2290,21 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     }
     recordWidgetProposal(runtime.db, { instanceId, conversationId, proposal: proposal.data, at: nowInstant() });
     return json(200, { accepted: true });
+  }
+
+  // /conversations/:id/widgets/:instanceId/draft — what the person typed into a note or form and has not saved,
+  // person-only for reading and writing (see `isPersonOnlyRoute`).
+  if (
+    segments.length === 5 &&
+    segments[2] === "widgets" &&
+    segments[4] === "draft" &&
+    (request.method === "GET" || request.method === "PUT")
+  ) {
+    const instanceId = segments[3] ?? "";
+    if (request.method === "GET") return readWidgetDraft(services, conversationId, instanceId);
+    const parsed = readJson(request);
+    if (!parsed.ok) return parsed.response;
+    return writeWidgetDraft(services, conversationId, instanceId, parsed.value);
   }
 
   // /conversations/:id/widgets/:instanceId/export — a table's CSV, person-only (see `isPersonOnlyRoute`).

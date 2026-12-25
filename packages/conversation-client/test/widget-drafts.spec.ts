@@ -1,0 +1,159 @@
+import { describe, expect, it } from "vitest";
+
+import type { WidgetDraftRead, WidgetDraftWriteRequest } from "@clarkcant/contracts";
+
+import { GatewayError } from "../src/api.ts";
+import { createDraftStore, type DraftNode } from "../src/widget-drafts.ts";
+
+/** A node that keeps one draft per widget by the gateway's rules, and a clock the test moves. */
+function fakeNode() {
+  const held = new Map<string, { version: number; draft: Record<string, unknown> | null }>();
+  const writes: { instanceId: string; draft: Record<string, unknown> | null; keepalive: boolean }[] = [];
+  let failing = false;
+  const node: DraftNode = {
+    async read(_conversationId, instanceId): Promise<WidgetDraftRead> {
+      if (failing) throw new Error("offline");
+      const row = held.get(instanceId);
+      return { version: row?.version ?? 0, ...(row?.draft === null || row === undefined ? {} : { draft: row.draft }) };
+    },
+    async write(_conversationId, instanceId, request: WidgetDraftWriteRequest, options) {
+      if (failing) throw new Error("offline");
+      writes.push({ instanceId, draft: request.draft, keepalive: options.keepalive === true });
+      const row = held.get(instanceId) ?? { version: 0, draft: null };
+      if (JSON.stringify(row.draft) === JSON.stringify(request.draft)) return { version: row.version };
+      if (row.version !== request.expectedVersion) {
+        throw new GatewayError(409, "DRAFT_CHANGED", "changed", { version: row.version, ...(row.draft === null ? {} : { draft: row.draft }) });
+      }
+      held.set(instanceId, { version: row.version + 1, draft: request.draft });
+      return { version: row.version + 1 };
+    },
+  };
+  return {
+    node,
+    held,
+    writes,
+    offline: (value: boolean) => {
+      failing = value;
+    },
+  };
+}
+
+function clock() {
+  const waiting = new Set<() => void>();
+  return {
+    schedule: (run: () => void) => {
+      waiting.add(run);
+      return () => void waiting.delete(run);
+    },
+    async pass() {
+      for (const run of [...waiting]) {
+        waiting.delete(run);
+        run();
+      }
+      for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+    },
+  };
+}
+
+const settle = async (): Promise<void> => {
+  for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+};
+
+describe("the draft store", () => {
+  it("writes once when the person pauses, and gives the words back to a page that reloads", async () => {
+    const node = fakeNode();
+    const time = clock();
+    const first = createDraftStore(node.node, { schedule: time.schedule });
+    first.load("conv", "w1");
+    await settle();
+    first.change("conv", "w1", { body: "e" });
+    first.change("conv", "w1", { body: "eggs" }, 2);
+    expect(node.writes).toHaveLength(0);
+    await time.pass();
+    expect(node.writes.map((write) => write.draft)).toEqual([{ body: "eggs" }]);
+    expect(first.snapshot("conv", "w1").save).toBe("kept");
+
+    const reloaded = createDraftStore(node.node, { schedule: time.schedule });
+    expect(reloaded.snapshot("conv", "w1").status).toBe("loading");
+    reloaded.load("conv", "w1");
+    await settle();
+    expect(reloaded.snapshot("conv", "w1")).toMatchObject({ status: "ready", draft: { body: "eggs" } });
+  });
+
+  it("writes what is waiting at once when the page goes away", async () => {
+    const node = fakeNode();
+    const time = clock();
+    const store = createDraftStore(node.node, { schedule: time.schedule });
+    store.load("conv", "w1");
+    await settle();
+    store.change("conv", "w1", { body: "half a sent" });
+    store.flushAll({ keepalive: true });
+    await settle();
+    expect(node.writes).toEqual([{ instanceId: "w1", draft: { body: "half a sent" }, keepalive: true }]);
+  });
+
+  it("asks the person which words to keep when another window wrote different ones", async () => {
+    const node = fakeNode();
+    const time = clock();
+    const store = createDraftStore(node.node, { schedule: time.schedule });
+    store.load("conv", "w1");
+    await settle();
+    node.held.set("w1", { version: 3, draft: { body: "from the other window" } });
+    store.change("conv", "w1", { body: "mine" });
+    await time.pass();
+    expect(store.snapshot("conv", "w1")).toMatchObject({ draft: { body: "mine" }, conflict: { draft: { body: "from the other window" } } });
+    expect(node.held.get("w1")?.draft).toEqual({ body: "from the other window" });
+
+    store.keepMine("conv", "w1");
+    await settle();
+    expect(node.held.get("w1")?.draft).toEqual({ body: "mine" });
+
+    node.held.set("w1", { version: 9, draft: { body: "newer elsewhere" } });
+    store.change("conv", "w1", { body: "mine again" });
+    await time.pass();
+    const before = store.snapshot("conv", "w1").generation;
+    store.takeTheirs("conv", "w1");
+    expect(store.snapshot("conv", "w1")).toMatchObject({ draft: { body: "newer elsewhere" }, generation: before + 1 });
+    expect(store.snapshot("conv", "w1").conflict).toBeUndefined();
+  });
+
+  it("drops what was sent, and keeps what was typed after it was sent", async () => {
+    const node = fakeNode();
+    const time = clock();
+    const store = createDraftStore(node.node, { schedule: time.schedule });
+    store.load("conv", "w1");
+    await settle();
+    store.change("conv", "w1", { values: { who: "An" } });
+    await time.pass();
+    const sent = store.snapshot("conv", "w1").draft;
+    store.settle("conv", "w1", sent);
+    await settle();
+    expect(node.held.get("w1")?.draft).toBeNull();
+    expect(store.snapshot("conv", "w1").draft).toBeUndefined();
+
+    store.change("conv", "w1", { body: "saved" });
+    const saved = store.snapshot("conv", "w1").draft;
+    store.change("conv", "w1", { body: "saved, then more" });
+    store.settle("conv", "w1", saved, 4);
+    await time.pass();
+    expect(node.held.get("w1")?.draft).toEqual({ body: "saved, then more" });
+    expect(store.snapshot("conv", "w1").baseRevision).toBe(4);
+  });
+
+  it("keeps the words on screen while the node is away and writes them once it answers", async () => {
+    const node = fakeNode();
+    const time = clock();
+    const store = createDraftStore(node.node, { schedule: time.schedule });
+    store.load("conv", "w1");
+    await settle();
+    node.offline(true);
+    store.change("conv", "w1", { body: "offline words" });
+    await time.pass();
+    expect(store.snapshot("conv", "w1")).toMatchObject({ draft: { body: "offline words" }, save: "failed" });
+    node.offline(false);
+    store.retryFailed();
+    await settle();
+    expect(node.held.get("w1")?.draft).toEqual({ body: "offline words" });
+    expect(store.snapshot("conv", "w1").save).toBe("kept");
+  });
+});

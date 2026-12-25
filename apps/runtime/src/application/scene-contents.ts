@@ -13,6 +13,7 @@ import {
   type SceneTarget,
   type SurfaceCompositionSpec,
   type TaskState,
+  NOTE_ID,
 } from "@clarkcant/contracts";
 import { WIDGETS as CATALOG_WIDGETS } from "@clarkcant/data-canvas";
 import {
@@ -83,7 +84,8 @@ const LOOKS: Readonly<Record<string, SceneItemLook>> = {
   "canvas.tree@1": "diagram",
   "canvas.note@1": "note",
 };
-const CATALOG_IDS: ReadonlySet<string> = new Set(CATALOG_WIDGETS.map((definition) => definition.id));
+// The note is a built-in drawn by the host though it is not one of the widgets a layout is composed from.
+const CATALOG_IDS: ReadonlySet<string> = new Set([...CATALOG_WIDGETS.map((definition) => definition.id), NOTE_ID]);
 
 /** One line, bounded, cut between words where it can be. */
 function line(value: unknown, max: number): string | null {

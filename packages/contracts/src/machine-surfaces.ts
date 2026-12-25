@@ -100,6 +100,9 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   // PUT and DELETE /peers/:id/allowance: what another machine may do on this one. An AI client that could write it could
   // let a machine in, or shut out one the person counts on. Reading it stays reachable.
   if (first === "peers" && third === "allowance") return verb !== "GET";
+  // GET and PUT /conversations/:id/widgets/:instanceId/draft: words the person typed into a note or a form and has not
+  // saved or sent. An AI client reads what they saved, never what they are still writing, and writes no words for them.
+  if (first === "conversations" && third === "widgets" && fifth === "draft" && segments.length === 5) return true;
   if (verb !== "POST") return false;
   switch (segments.length) {
     case 1:
@@ -188,7 +191,7 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
 export const PERSON_ONLY_REFUSAL = Object.freeze({
   code: "PERSON_ONLY",
   message:
-    "approvals, grants, trust, pairing machines and letting one work here, running a task on another machine, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, the execution policy and every other setting that widens what Clark may do, removing a copy a coding agent worked in, writing, changing or bringing back what Clark remembers, storing or removing a stored credential, which of two edits stays on a workspace scene, which code in their editor their next words mean, which of their screens they talk to, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
+    "approvals, grants, trust, pairing machines and letting one work here, running a task on another machine, file exports, what is typed into a widget and not yet saved, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, the execution policy and every other setting that widens what Clark may do, removing a copy a coding agent worked in, writing, changing or bringing back what Clark remembers, storing or removing a stored credential, which of two edits stays on a workspace scene, which code in their editor their next words mean, which of their screens they talk to, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
 });
 
 /** How each machine surface is named in a refusal, so the caller knows which one turned the request away. */

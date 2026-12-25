@@ -68,6 +68,7 @@ export * from "./diagram-layout.ts";
 export * from "./diagram-mermaid.ts";
 export * from "./board-view.ts";
 export * from "./media-view.ts";
+export * from "./widget-draft.ts";
 export * from "./map-view.ts";
 export * from "./media-content.ts";
 export * from "./text-rules.ts";

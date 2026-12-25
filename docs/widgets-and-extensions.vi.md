@@ -227,6 +227,8 @@ Ghi rõ phần nào của §4 đã có trong repo và phần nào còn là thi�
   - Test: `packages/contracts/test/table-view.spec.ts`, `packages/conversation-client/test/table-model.spec.ts`, `apps/runtime/test/table-export-route.spec.ts`, và hành trình trình duyệt `apps/web/e2e/table-contract.spec.ts`.
   - Clark và voice đọc bảng từ các dòng của node và khung nhìn trang báo lên: số lượng, sắp xếp, tìm kiếm, bộ lọc, lựa chọn và một mẫu có giới hạn, với phần summary do `tableSemanticState` viết ([phát triển widget §9](widget-development.vi.md#9-semantic-contract-cho-voice-và-lượt-kế-tiếp)).
   - **Chưa có:** sắp xếp, trang, từ khoá tìm và lựa chọn do client giữ (theo từng instance, trong vòng đời của trang) và **chưa được lưu trên node**; node chỉ giữ khung nhìn được báo gần nhất trong bộ nhớ để mô tả. Những gì bề mặt cần giữ, chẳng hạn các dòng người dùng đã chọn, được giữ bằng cách nối `row.select` vào đồ thị state của bề mặt (ở trên).
+- **Ghi chú, và bản nháp được giữ lại** (migration 61). `canvas.note@1` có thể được yêu cầu như mọi view khác và được vẽ trên canvas. Nút lưu đi qua view operation `note.save`, ghi `{ body, revision }` vào state của instance; tài liệu ngữ nghĩa chỉ mang chữ đã lưu. Những gì gõ vào ghi chú hoặc form mà chưa lưu được node giữ làm bản nháp của instance, có version riêng, nên còn nguyên sau khi tải lại trang và khởi động lại. Mỗi lần ghi nêu version đã đọc; nếu lệch thì hiện cả hai bản và hỏi giữ bản nào. Các route bản nháp chỉ dành cho người dùng.
+  - Kiểm thử: [widget-drafts.spec.ts](../apps/runtime/test/widget-drafts.spec.ts), [widget-drafts.spec.ts](../packages/conversation-client/test/widget-drafts.spec.ts).
 
 **Chưa có (deferred, không được claim là đã xong):**
 
@@ -318,6 +320,8 @@ Pin points tới cùng logical instance. Timeline có thể hiện snapshot củ
 ### 6.2 Drafts và xung đột
 
 Note editor, form và messaging composer có draft store tách external committed state. Autosave remote chỉ sau grant có nội dung; hiện saving/saved/conflict. API supports ETag/version thì dùng; không có thì fetch-compare hoặc cảnh báo merge best effort, không giả conflict-free editing.
+
+Đã làm: bản nháp của ghi chú và form được node giữ theo từng widget, ghi ngay sau khi ngừng gõ và ghi lại lần nữa khi trang bị ẩn, rồi bỏ đi khi đúng những chữ đó đã lưu hoặc form đã gửi. Lần ghi mà node không nhận được sẽ hiện là chưa giữ được và được thử lại. Bản nháp của ô soạn hội thoại vẫn nằm trong session storage của trang. Chưa có autosave ra bên ngoài, vì cả hai widget này không có đích bên ngoài.
 
 Thay schema không tự gửi draft sang fields khác. State migrations có version/test/backup, failing upgrade giữ snapshot và recovery choices. Không multi-user CRDT trong release đầu.
 

@@ -1733,6 +1733,8 @@ carries a path.
 | POST | `/conversations/{id}/widgets/{instanceId}/artifacts/{artifactId}/finalize` | – fixes the bytes after checking them against the declared type |
 | POST | `/conversations/{id}/widgets/{instanceId}/artifacts/{artifactId}/attach` | `{ name? }` – `201 { artifactRef, attachmentRef }` through the attachment pipeline; the person sends it with their next message. `name` is the widget's proposed file name, which the node sanitizes, as it sanitizes the artifact's own name when `name` is absent (a non-string `name` is `400 INVALID_SCHEMA`). The first attach decides the name: attaching the same artifact again returns that attachment, whatever `name` it proposes |
 | DELETE | `/conversations/{id}/widgets/{instanceId}/artifacts/{artifactId}` | – discards a file this instance made, with its bytes unless an attachment or another record still points at them; another's is `403 ARTIFACT_NOT_CREATOR` |
+| GET | `/conversations/{id}/widgets/{instanceId}/draft` | – `{ version, draft?, baseRevision?, savedAt? }`: what was typed into a note or a form and not yet saved. **Person-only** |
+| PUT | `/conversations/{id}/widgets/{instanceId}/draft` | `{ expectedVersion, draft, baseRevision? }`, `draft: null` to drop it; `200 { version }`, or `409 DRAFT_CHANGED` with what is kept now. Only `canvas.note@1` and `canvas.form@1` (`400 DRAFT_UNSUPPORTED`). **Person-only** |
 
 **On a machine surface, the five write routes go through the execution policy.** Create, chunks, finalize, attach and
 discard are a widget's acts. The person's own app calls them as before. When MCP, the WebSocket relay or
@@ -2362,7 +2364,9 @@ removing a credential also forgets the description stored beside it; listing nam
 (`POST /effects/{effectId}/reconcile`; an AI client that could say "that push landed" could clear its own task's
 uncertainty and then report its own success). Exporting a table as a CSV file
 (`POST /conversations/{id}/widgets/{instanceId}/export`) is refused on the same relays too: the file is written for
-the person who is looking at the table, not handed to a machine client. Saving a widget's artifact
+the person who is looking at the table, not handed to a machine client. Reading or writing what is typed into a note or a
+form and not yet saved (`GET` and `PUT /conversations/{id}/widgets/{instanceId}/draft`) is refused too: unsent words are
+the person's until they save or send them. Saving a widget's artifact
 (`POST /artifacts/{artifactId}/export`) and handing a widget a file the person picked
 (`POST /conversations/{id}/widgets/{instanceId}/artifacts/pick`) are refused the same way. What is held back is the
 act, not the data: saving is the person choosing to keep a file, and a machine client can still read a finalized

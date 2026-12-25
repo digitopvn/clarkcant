@@ -61,6 +61,7 @@ import {
   MAX_TIMELINE_ACTOR,
   MAX_TIMELINE_DESCRIPTION,
   MAX_TIMELINE_ENTRIES,
+  NOTE_BODY_MAX,
   MAX_TIMELINE_TITLE,
   COLUMN_TYPES,
   EXPRESSION_OPS,
@@ -137,6 +138,7 @@ import {
   FORM,
   INPUT,
   LIST,
+  NOTE,
   OVERVIEW,
   PROGRESS,
   SCATTER_CHART,
@@ -167,6 +169,7 @@ import {
   compileWidgetAction,
 } from "./application/action-bindings.ts";
 import { calendarViewBinding } from "./calendar-binding.ts";
+import { noteSaveBinding } from "./note-binding.ts";
 import { COMPOSITION_TEMPLATES, type ComposeDeps, type ComposeInput, composeMiniApp } from "./compose-mini-app.ts";
 import { composeLayout, layoutLeafWidgets, pictureLimit } from "./compose-layout.ts";
 import { MAX_COMPOSED_PICTURES } from "./mini-app-data.ts";
@@ -367,6 +370,7 @@ export function buildViewCatalog(
 
   if (actions !== undefined) simple.push(actionView(deps, actions), formView(deps, actions));
   simple.push(
+    noteView(deps),
     listView(deps, actions),
     ...statusCardViews(deps),
     ...artifactViews(deps),
@@ -979,6 +983,48 @@ function nodeTimeZone(): string {
  */
 function timelineTimeZone(zone: string): string {
   return zone.length <= MAX_TIMELINE_TIMEZONE && new RegExp(TIMELINE_TIMEZONE_PATTERN).test(zone) && isKnownTimeZone(zone) ? zone : "UTC";
+}
+
+/**
+ * A note: words the person edits and saves.
+ *
+ * It is placed with the one view binding its Save writes through. What they type before saving is their draft, kept by
+ * the node for them and never shown to the model; what they saved is in the note's widget state.
+ */
+function noteView(deps: WidgetDeps): ViewDescriptor {
+  const definition = NOTE;
+  return {
+    id: definition.id,
+    label: definition.semanticDescription,
+    notes:
+      `props.title is the note's name (at most 120 characters); optional props.body is its starting text, plain, at most ` +
+      `${String(NOTE_BODY_MAX)} characters. The person can edit it and press Save; you read what they saved in the note's ` +
+      `widget state, never what they are still typing.`,
+    shownText: `Shown: ${definition.id}. The person can edit it and press Save.`,
+    build: (request) => {
+      const checked = validateProps(definition, request.props);
+      if (!checked.ok) throw new Error(`${definition.id} has props that do not fit its schema: ${checked.problems.join(", ")}`);
+      const packageDigest = definitionDigest(definition);
+      const body = typeof request.props.body === "string" ? request.props.body : "";
+      const textAlternative = keptText(
+        definition.id,
+        request.caption,
+        `${String(request.props.title)}${body === "" ? "" : `\n${body}`}`,
+      );
+      const { snapshot } = placeInstance(deps, {
+        definition,
+        packageDigest,
+        ownerPrincipalId: request.principal.principalId,
+        props: request.props,
+        bind: (instanceId) =>
+          noteSaveBinding(deps, { instanceId, definitionRef: { id: definition.id, version: definition.version, packageDigest } }),
+        messageId: request.messageId,
+        textAlternative,
+        presentationRef: `catalog:${definition.id}`,
+      });
+      return { type: "surface", definitionRef: { id: definition.id, version: definition.version }, snapshot };
+    },
+  };
 }
 
 /**

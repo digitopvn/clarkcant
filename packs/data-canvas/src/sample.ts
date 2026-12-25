@@ -89,10 +89,7 @@ const noteRecipe: SampleRecipe = {
     packageDigest: "sha256:data-canvas-sample-v1",
     props: { title: sampleText(locale).noteTitle, body: "" },
     text: sampleText(locale).note,
-    actions: [
-      { label: "draft.changed", proposal: { kind: "view", operation: "update-draft", args: {} } },
-      { label: "save.requested", proposal: { kind: "view", operation: "save-note", args: {} } },
-    ],
+    // Its Save writes through the binding the node gives every note; see `NOTE_SAVE_OPERATION`.
   }),
 };
 

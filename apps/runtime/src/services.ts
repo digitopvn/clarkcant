@@ -40,6 +40,7 @@ import {
 import { bindingAvailability } from "./application/action-bindings.ts";
 import { forgetUninstalledPackageInstructions } from "./application/package-instructions.ts";
 import { withCalendarViewBinding } from "./calendar-binding.ts";
+import { withNoteSaveBinding } from "./note-binding.ts";
 import { loadLocalEmbedder } from "./embeddings-local.ts";
 import { readModelPool } from "./model-registry.ts";
 import { allowedDataClassesForModel } from "./model-router.ts";
@@ -1020,7 +1021,8 @@ export function buildTimeline(
     if (!placed) continue;
     // A calendar placed before it had views gets the view binding a new one is placed with, so what a person switches
     // to is saved and described like on any other calendar.
-    const instance = withCalendarViewBinding(deps, placed);
+    // A note placed before notes could be saved is given the binding its Save writes through, the same way.
+    const instance = withNoteSaveBinding(deps, withCalendarViewBinding(deps, placed));
     // A built-in widget's state saved by an older version of it is read in the shape its renderer draws today.
     const definition = CATALOG_WIDGETS.find((candidate) => candidate.id === instance.definitionRef.id);
     const state = liveStateOf(deps, instance.instanceId, definition);
