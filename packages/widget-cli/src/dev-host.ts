@@ -22,6 +22,7 @@ import {
 } from "./dev-shell.ts";
 import { createDevArtifactBroker, readFixtureFiles, type DevArtifactEvent, type DevFixtureFile } from "./dev-artifacts.ts";
 import { createDevJobBroker, type DevJobEvent } from "./dev-jobs.ts";
+import { createDevStateStore, type DevStateRules } from "./dev-state.ts";
 import { createDevTokenBroker, simulateResourceGrant, type DevTokenEvent } from "./dev-resources.ts";
 import { openDevLeaseStore } from "./dev-lease.ts";
 import {
@@ -456,9 +457,9 @@ function sendInit() {
     instanceId: "dev-instance",
     nonce: bridgeNonce,
     props: state.props ?? {},
-    state: {},
+    state: state.widgetState?.state ?? {},
     revision: 0,
-    stateRevision: 0,
+    stateRevision: state.widgetState?.revision ?? 0,
     brokeredCapabilities: Object.entries(state.capabilities).filter(([, decision]) => decision === "granted").map(([ref]) => ref),
     allowedOrigins: [],
     extensions: ["artifacts@1", "jobs@1", "jobs.list@1", ...(state.browserTokens.length > 0 ? ["tokens@1"] : [])],
@@ -466,6 +467,30 @@ function sendInit() {
 }
 frameElement?.addEventListener("load", sendInit);
 sendInit();
+
+/* state.update, answered by the dev host with a node's state rules; the frame's write resolves on this reply. */
+window.addEventListener("message", async (event) => {
+  const data = event.data;
+  if (event.source !== frameElement?.contentWindow || data?.kind !== "state.update" || data.nonce !== bridgeNonce) return;
+  let answer;
+  try {
+    const response = await fetch("/dev/api/widget-state", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    answer = await response.json();
+  } catch (error) {
+    answer = { ...state.widgetState, refused: { code: "STATE_NOT_WRITTEN", message: "the dev host did not take the write: " + String(error) } };
+  }
+  state.widgetState = { state: answer.state, revision: answer.revision };
+  appendLog(
+    "state.update " +
+      (answer.refused === undefined ? "saved at revision " + answer.revision : "refused " + answer.refused.code + ": " + answer.refused.message),
+  );
+  frameElement.contentWindow?.postMessage({ kind: "state", nonce: bridgeNonce, ...answer }, "*");
+});
 
 function announceActions() {
   if (state.bridge !== true || !state.serviceBindings?.length) return;
@@ -689,6 +714,23 @@ function declaredOrigins(root: string): readonly string[] {
   }
 }
 
+/**
+ * The current definition's state rules, read per write so an edited `stateSchema` applies at once. A definition that
+ * cannot be read mid-edit keeps the last rules that could.
+ */
+function stateRulesReader(root: string | undefined): () => DevStateRules {
+  let rules: DevStateRules = {};
+  return () => {
+    try {
+      const definition = root === undefined ? undefined : readPackage(root).facets[0]?.definition;
+      if (definition !== undefined) rules = definition;
+    } catch {
+      // Kept as they were.
+    }
+    return rules;
+  };
+}
+
 function packageSource(requested: string): ShellSource {
   const root = resolve(requested);
   const found = statSync(root, { throwIfNoEntry: false });
@@ -824,6 +866,8 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
   const artifacts = createDevArtifactBroker({ files: source.files, choosePick: () => state.pickFile });
   const jobs = createDevJobBroker();
   const declaredTokens = source.resources?.browserTokens ?? [];
+  // Read on every write, so the shell's read-only control changes the next answer.
+  const widgetState = createDevStateStore({ rules: stateRulesReader(source.root), readOnly: () => state.readOnly });
   // Read on every request, so the shell's "Provider unavailable" control changes the next answer.
   const tokens = createDevTokenBroker({ declared: declaredTokens, mode: () => state.tokens });
   /*
@@ -935,8 +979,36 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
             profileRefusal(),
           ),
           browserTokens: declaredTokens.map((entry) => entry.provider),
+          widgetState: widgetState.current(),
         }),
       );
+      return;
+    }
+
+    if (path === "/dev/api/widget-state" && request.method === "POST") {
+      let body = "";
+      request.on("data", (chunk: unknown) => {
+        body += String(chunk);
+        // Above the state limit, so an oversized write gets the node's refusal rather than a dropped connection.
+        if (body.length > 65_536) request.destroy();
+      });
+      request.on("end", () => {
+        let raw: unknown;
+        try {
+          raw = JSON.parse(body);
+        } catch {
+          raw = undefined;
+        }
+        const parsed = widgetToHostSchema.safeParse(raw);
+        const write = parsed.success && parsed.data.kind === "state.update" ? parsed.data : undefined;
+        if (write === undefined || write.nonce !== bridgeNonce) {
+          response.writeHead(400, { "content-type": "application/json" });
+          response.end(JSON.stringify({ error: "write must be a valid state.update message" }));
+          return;
+        }
+        response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+        response.end(JSON.stringify(widgetState.update(write.expectedRevision, write.patch)));
+      });
       return;
     }
 

@@ -23,6 +23,7 @@ import { packageFiles } from "./package-files.ts";
 import { packageVersion, skippedFromReference } from "./package-assets.ts";
 import { REFERENCE_TEMPLATES, referenceCopy, type ReferenceTemplate } from "./reference-templates.ts";
 import { packageSlug, writeNewPackage, type ScaffoldFile } from "./scaffold.ts";
+import { STARTER_TEMPLATES, starterStateSchema, starterWidgetFiles, type StarterTemplate } from "./starter-widgets.ts";
 import { runThemeCli, THEME_COMMANDS } from "./theme-cli.ts";
 
 /**
@@ -39,7 +40,7 @@ import { runThemeCli, THEME_COMMANDS } from "./theme-cli.ts";
  * opposite.
  */
 
-const TEMPLATES = ["blank", "form", "dashboard", ...REFERENCE_TEMPLATES] as const;
+const TEMPLATES = [...STARTER_TEMPLATES, ...REFERENCE_TEMPLATES] as const;
 type Template = (typeof TEMPLATES)[number];
 
 /**
@@ -131,7 +132,7 @@ function argumentProblem(args: readonly string[], options: readonly string[]): s
 
 /* ------------------------------------------------------------------ init */
 
-function definitionFor(id: string, template: Template): Record<string, unknown> {
+function definitionFor(id: string, template: StarterTemplate): Record<string, unknown> {
   const props =
     template === "form"
       ? { title: { type: "string", maxLength: 200 }, fields: { type: "number" } }
@@ -150,7 +151,7 @@ function definitionFor(id: string, template: Template): Record<string, unknown> 
       additionalProperties: false,
     },
     eventSchemas: {},
-    stateSchema: { type: "object", properties: {}, additionalProperties: true },
+    stateSchema: starterStateSchema(template),
     stateVersion: 0,
     semanticDescription: `A ${template} widget.`,
     requestedCapabilities: [],
@@ -276,16 +277,14 @@ function init(root: string, template: Template): void {
     [
       { path: "clarkcant.json", contents: asJson(manifest) },
       { path: "widgets/main/widget.json", contents: asJson(definition) },
-      {
-        path: "widgets/main/index.html",
-        contents: `<!doctype html>\n<html lang="vi">\n  <head><meta charset="utf-8" /><title>My Widget</title></head>\n  <body>\n    <main id="root"></main>\n    <!-- The runtime is imported from the SDK; nothing here reaches the host directly. -->\n    <script type="module" src="./main.js"></script>\n  </body>\n</html>\n`,
-      },
+      ...starterWidgetFiles(template),
       ...Object.entries(fixtures).map(([name, title]) => ({ path: `fixtures/${name}.json`, contents: asJson({ title }) })),
       {
         path: "README.md",
         contents:
-          "# My Widget\n\nRun `clark widget test`, then `clark widget pack` to build the npm archive in `dist/`, then\n" +
-          "`clark widget publish` to prepare its directory entry. Publishing to npm is `npm publish dist/<archive>.tgz`.\n",
+          "# My Widget\n\nEdit `widgets/main/main.js`, and see it with `clark widget dev`. Run `clark widget test`, then\n" +
+          "`clark widget pack` to build the npm archive in `dist/`, then `clark widget publish` to prepare its directory\n" +
+          "entry. Publishing to npm is `npm publish dist/<archive>.tgz`.\n",
       },
       { path: "LICENSE", contents: "MIT\n" },
       {
