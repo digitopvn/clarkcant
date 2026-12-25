@@ -13,6 +13,7 @@ import {
   mapTileOriginSchema,
   nowInstant,
 } from "@clarkcant/contracts";
+import { keepReplacedPackageSecrets, recordPackageSecrets } from "@clarkcant/core";
 import {
   credentialNames,
   deleteCredential,
@@ -128,27 +129,33 @@ export function storeCredentialFields(
     }
   }
   const at = nowInstant();
+  const packages = { db: deps.db, nodeId: deps.nodeId };
   for (const field of fields as CredentialFieldInput[]) {
     const name = typeof field.name === "string" ? field.name.trim() : "";
     const value = typeof field.value === "string" ? field.value : "";
-    putCredential(deps.db, { principalId: deps.ownerPrincipalId, name, value, at });
     /*
      * The consumer is recorded as the form said it. It is what the broker checks before handing the value to
      * anything, so it is the honest answer to "what will this be used for" rather than a label.
      */
     const consumers = consumersOf(field.consumer);
-    putSecretMetadata(deps.db, {
-      secretId: deps.newId("secret"),
-      principalId: deps.ownerPrincipalId,
-      name,
-      description: typeof field.description === "string" ? field.description.slice(0, 1_000) : "",
-      kind: secretKindOr(field.kind),
-      backend: "node-store",
-      backendRef: name,
-      allowedConsumers: consumers,
-      injectionPolicy: injectionPolicyFor(consumers),
-      nodeId: deps.nodeId,
-      at,
+    transaction(deps.db, () => {
+      // A package's key belongs to the source it was given to: one another source's package replaces is kept for it.
+      keepReplacedPackageSecrets(packages, { principalId: deps.ownerPrincipalId, name, consumers, at });
+      putCredential(deps.db, { principalId: deps.ownerPrincipalId, name, value, at });
+      putSecretMetadata(deps.db, {
+        secretId: deps.newId("secret"),
+        principalId: deps.ownerPrincipalId,
+        name,
+        description: typeof field.description === "string" ? field.description.slice(0, 1_000) : "",
+        kind: secretKindOr(field.kind),
+        backend: "node-store",
+        backendRef: name,
+        allowedConsumers: consumers,
+        injectionPolicy: injectionPolicyFor(consumers),
+        nodeId: deps.nodeId,
+        at,
+      });
+      recordPackageSecrets(packages, { principalId: deps.ownerPrincipalId, name });
     });
   }
   return { ok: true, names: credentialNames(deps.db, deps.ownerPrincipalId) };

@@ -2,10 +2,11 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 
-import { type Instant, packageFetchedFromSchema, type PackageGeneration } from "@clarkcant/contracts";
+import type { Instant, PackageGeneration } from "@clarkcant/contracts";
 import {
   installedSourceIdentity,
   type InstalledSourceIdentity,
+  installedSourceIdentitySchema,
   packageGenerations,
   packageProvidedCapabilities,
   type RegistryDeps,
@@ -30,18 +31,7 @@ import { prepareServiceDataDir } from "./service-container.ts";
  * used goes to the first npm package or repository that takes it over, as the person publishing their own package does.
  */
 
-const sourceSchema = z.union([
-  packageFetchedFromSchema,
-  z.strictObject({
-    kind: z.literal("fetched-copy"),
-    registry: z.enum(["npm", "git"]),
-    folder: z.string().min(1),
-    version: z.string().min(1),
-  }),
-  z.strictObject({ kind: z.literal("unknown") }),
-]);
-
-const recordSchema = z.strictObject({ source: sourceSchema, usedAt: z.string() });
+const recordSchema = z.strictObject({ source: installedSourceIdentitySchema, usedAt: z.string() });
 type FolderRecord = { source: InstalledSourceIdentity; usedAt: string };
 
 const RECORD_SUFFIX = ".source.json";

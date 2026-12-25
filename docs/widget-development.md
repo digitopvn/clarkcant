@@ -2893,6 +2893,16 @@ lifecycle state `needs_auth`, which stays unset. Storing the key (`POST /credent
 also stored for a `command:` consumer is given to that command as an environment variable. Egress does not use such a
 secret, so store a separate one for the package.
 
+**Whose a stored key is.** A key stored for `package:<id>` belongs to the source the package is installed from: the npm
+name, git repository or folder ([package-ownership.ts](../packages/core/src/package-ownership.ts)). Another source
+listed under the same id is never sent it. Its capabilities read as not signed in, with a reason that says to enter the
+key again, and `request_secret` opens the form for it. The new value does not overwrite the earlier one, which is kept
+for its source and used again when that source is installed again. A folder install is given whatever is stored. What
+is stored while a folder continues an npm package or repository stays that one's, and what only folder installs have had
+goes to the first npm package or repository that takes it over. Uninstalling removes no key; deleting a key removes
+every source's value. Storing another value under the same name for someone else leaves the package the one typed for
+it. The package's widgets and their state, and its account connection (§14.6), follow the same rule.
+
 **What install consent shows.** A directory entry states the package's reach in `declaredReach`
 (`{ origins, secrets, browserTokens, connections }`, [declared-reach.ts](../packages/contracts/src/declared-reach.ts)); a listing
 without it says the package reaches nothing. The directory card in the conversation, the install question in the inbox,
@@ -3139,7 +3149,9 @@ the widget sees a status. Neither ever holds an access token, a refresh token or
    revocation endpoint when one is declared, deletes the tokens, and the status reads `revoked` before the request
    answers, even when a renewal was in flight. *Reconnect* runs step 1 again. Uninstalling the package, from Settings
    or by asking Clark (`manage_package`), forgets the connection the same way, and an authorization still waiting for
-   its callback can no longer finish.
+   its callback can no longer finish. A connection belongs to the source the package was installed from when it was
+   made. Another source installed under the id reads `not-connected` and cannot use, revoke or remove it; if the person
+   connects an account for that source, the new connection replaces the stored one.
 6. **A new version.** The node keeps a fingerprint of where the declaration let the account's tokens go: the provider,
    client id, authorization, token and revocation endpoints, the endpoints and the probe. If an update or a rollback
    changes any of them, the connection reads `revoked`, its tokens are deleted without being sent to the new

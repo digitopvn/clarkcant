@@ -9,6 +9,7 @@ import {
   type PackageSource,
 } from "@clarkcant/contracts";
 import { oneRow, parseJson, type Database } from "@clarkcant/storage";
+import { z } from "zod";
 
 import { cachedGitPath, cachedLocalSnapshotPath, cachedNpmPath, fetchedCopyDigest, redactCredentials } from "./package-fetch.ts";
 
@@ -30,6 +31,18 @@ export type InstalledSourceIdentity =
   | { kind: "fetched-copy"; registry: "npm" | "git"; folder: string; version: string }
   /** Nothing on this node says where the files came from. */
   | { kind: "unknown" };
+
+/** An installed source identity as it is written down beside what belongs to it. */
+export const installedSourceIdentitySchema = z.union([
+  packageFetchedFromSchema,
+  z.strictObject({
+    kind: z.literal("fetched-copy"),
+    registry: z.enum(["npm", "git"]),
+    folder: z.string().min(1),
+    version: z.string().min(1),
+  }),
+  z.strictObject({ kind: z.literal("unknown") }),
+]);
 
 /** What a generation records for a listing's source. A git address is kept without its password. */
 export function fetchedFromOf(source: PackageSource): PackageFetchedFrom {

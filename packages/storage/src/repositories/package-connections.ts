@@ -26,6 +26,8 @@ export interface StoredConnection {
   reason?: string;
   connectedAt: Instant;
   updatedAt: Instant;
+  /** The source of the package it was connected for, as `package-ownership.ts` stores it; absent before that was kept. */
+  source?: string;
 }
 
 interface ConnectionRow {
@@ -40,6 +42,7 @@ interface ConnectionRow {
   reason: string | null;
   connected_at: string;
   updated_at: string;
+  source: string | null;
 }
 
 function fromRow(row: ConnectionRow): StoredConnection {
@@ -56,6 +59,7 @@ function fromRow(row: ConnectionRow): StoredConnection {
     ...(row.reason === null ? {} : { reason: row.reason }),
     connectedAt: row.connected_at as Instant,
     updatedAt: row.updated_at as Instant,
+    ...(row.source === null ? {} : { source: row.source }),
   };
 }
 
@@ -89,8 +93,8 @@ export function savePackageConnection(
     db.prepare("DELETE FROM package_connections WHERE principal_id = ? AND package_id = ?").run(input.principalId, input.packageId);
     db.prepare(
       `INSERT INTO package_connections
-         (connection_ref, principal_id, package_id, provider, declaration_digest, state, granted_scopes, access_expires_at, reason, connected_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (connection_ref, principal_id, package_id, provider, declaration_digest, state, granted_scopes, access_expires_at, reason, connected_at, updated_at, source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       input.connectionRef,
       input.principalId,
@@ -103,6 +107,7 @@ export function savePackageConnection(
       input.reason ?? null,
       input.connectedAt,
       input.connectedAt,
+      input.source ?? null,
     );
     writeTokens(db, input.connectionRef, input.accessToken, input.refreshToken);
   });
@@ -165,6 +170,16 @@ export function endPackageConnection(
     );
     db.prepare("DELETE FROM package_connection_tokens WHERE connection_ref = ?").run(input.connectionRef);
   });
+}
+
+/** Record which source a connection belongs to (`@clarkcant/core`'s `package-ownership.ts`). */
+export function setPackageConnectionSource(db: Database, connectionRef: string, source: string): void {
+  db.prepare("UPDATE package_connections SET source = ? WHERE connection_ref = ?").run(source, connectionRef);
+}
+
+/** Every connection of a package, whoever's. Status only. */
+export function packageConnectionsOf(db: Database, packageId: string): StoredConnection[] {
+  return allRows<ConnectionRow>(db, "SELECT * FROM package_connections WHERE package_id = ?", packageId).map(fromRow);
 }
 
 /** Forget a connection and its tokens: a disconnect, or the package being uninstalled. */

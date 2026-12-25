@@ -1,8 +1,10 @@
 import type { Instant } from "@clarkcant/contracts";
+import { choosePackageSecret, packageConsumer } from "@clarkcant/core";
 import {
   type Database,
   type SecretMetadata,
   getSecretMetadata,
+  keptPackageSecretValue,
   markSecretUsed,
   secretBackendFor,
 } from "@clarkcant/storage";
@@ -55,6 +57,11 @@ export type SecretDenial = { ok: false; code: SecretDenialCode; message: string 
 export interface SecretBrokerDeps {
   db: Database;
   principalId: string;
+  /**
+   * This node, whose install history says which source a package's secret belongs to. A broker without it hands a
+   * `package:` consumer nothing.
+   */
+  nodeId?: string;
   now: () => Instant;
   /**
    * Where a use is written down, when this node keeps a trail.
@@ -80,10 +87,55 @@ function exposureAllowed(policy: string, requested: SecretExposure): boolean {
   return policy === requested;
 }
 
-function resolve(
-  deps: SecretBrokerDeps,
-  request: SecretUseRequest,
-): { ok: true; metadata: SecretMetadata; value: string } | SecretDenial {
+type Resolved = { ok: true; metadata: SecretMetadata; value: string } | SecretDenial;
+
+/** Write the use down, by name and consumer, and answer with the value. */
+function used(deps: SecretBrokerDeps, request: SecretUseRequest, metadata: SecretMetadata, value: string): Resolved {
+  deps.audit?.({
+    summary: `dùng secret “${request.name}” cho ${request.consumer} qua ${request.exposure}`,
+    ref: request.name,
+  });
+  return { ok: true, metadata, value };
+}
+
+const PACKAGE_CONSUMER_PREFIX = packageConsumer("");
+
+/**
+ * A package's secret belongs to the source it was given to (`package-ownership.ts`). Answers with the value kept for the
+ * installed source, or a refusal; undefined when the value under the name is that source's and the ordinary rules apply.
+ */
+function packageSecret(deps: SecretBrokerDeps, request: SecretUseRequest, consumer: string): Resolved | undefined {
+  if (!consumer.startsWith(PACKAGE_CONSUMER_PREFIX)) return undefined;
+  const notAllowed: SecretDenial = {
+    ok: false,
+    code: "CONSUMER_NOT_ALLOWED",
+    message: `“${request.name}” không cho phép ${consumer} dùng nó.`,
+  };
+  if (deps.nodeId === undefined) return notAllowed;
+  const packageId = consumer.slice(PACKAGE_CONSUMER_PREFIX.length);
+  const input = { principalId: deps.principalId, packageId, name: request.name };
+  const choice = choosePackageSecret({ db: deps.db, nodeId: deps.nodeId }, input);
+  if (choice.use === "live") return undefined;
+  if (choice.use === "none") {
+    // Nothing of this package's under the name at all: the ordinary rules say what is wrong.
+    return choice.otherSource ? notAllowed : undefined;
+  }
+  const metadata = getSecretMetadata(deps.db, deps.principalId, request.name);
+  const value = keptPackageSecretValue(deps.db, { ...input, source: choice.source });
+  if (metadata === undefined || value === undefined) return notAllowed;
+  if (!exposureAllowed(choice.injectionPolicy, request.exposure)) {
+    return {
+      ok: false,
+      code: "EXPOSURE_NOT_ALLOWED",
+      message: `“${request.name}” chỉ cho phép ${choice.injectionPolicy}, không cho phép ${request.exposure}.`,
+    };
+  }
+  return used(deps, request, { ...metadata, allowedConsumers: [consumer], injectionPolicy: choice.injectionPolicy as SecretMetadata["injectionPolicy"] }, value);
+}
+
+function resolve(deps: SecretBrokerDeps, request: SecretUseRequest): Resolved {
+  const ofPackage = packageSecret(deps, request, request.consumer.trim());
+  if (ofPackage !== undefined) return ofPackage;
   const metadata = getSecretMetadata(deps.db, deps.principalId, request.name);
   if (metadata === undefined) {
     return { ok: false, code: "SECRET_NOT_FOUND", message: `Clark chưa có khóa “${request.name}”.` };
@@ -121,11 +173,7 @@ function resolve(
   }
 
   markSecretUsed(deps.db, deps.principalId, request.name, deps.now());
-  deps.audit?.({
-    summary: `dùng secret “${request.name}” cho ${request.consumer} qua ${request.exposure}`,
-    ref: request.name,
-  });
-  return { ok: true, metadata, value };
+  return used(deps, request, metadata, value);
 }
 
 export interface SecretBroker {

@@ -1914,8 +1914,10 @@ tên npm hoặc kho git mà tệp của nó được lấy về (nếu không, t
 lẫn đường chấp thuận, và kiểm tra lại lúc kích hoạt generation), và cả lần kiểm tra cập nhật lẫn danh sách đã cài chỉ đề
 xuất từ nguồn đó. Một thư mục trên máy này có thể thay, hoặc được thay bằng, bất kỳ nguồn nào. Những gì package để lại
 cũng thuộc về nguồn của nó: widget bị lần gỡ chuyển offline và state của chúng chỉ trở lại với lần cài sau, **Roll
-back** chỉ tới được bản trước, và service chỉ nhận lại thư mục dữ liệu riêng của nó
-([widget development](widget-development.vi.md)), theo đúng luật này. Generation ghi lại nguồn (`fetchedFrom`); với lần cài cũ hơn, nguồn
+back** chỉ tới được bản trước, service chỉ nhận lại thư mục dữ liệu riêng của nó, key lưu cho package chỉ được gửi cho
+nguồn đó và kết nối tài khoản chỉ được nguồn đó dùng ([widget development](widget-development.vi.md)), theo đúng luật
+này. Một lần cài từ thư mục ở giữa không đổi chủ của những thứ đó, nên nguồn cài sau nó không nhận được gì của nguồn
+khác. Generation ghi lại nguồn (`fetchedFrom`); với lần cài cũ hơn, nguồn
 được đọc từ plan đã chấp thuận, và lần cài không xác định được nguồn thì không nhận npm hay git nào cho tới khi gỡ.
 
 Với một gói được liệt kê bằng đường dẫn trên máy này, node sao chép các tệp của nó vào bộ nhớ đệm gói

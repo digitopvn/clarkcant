@@ -17,7 +17,7 @@ import {
 import { type Database, oneRow, parseJson, toJson, transaction } from "@clarkcant/storage";
 
 import { artifactIsSnapshot } from "./package-fetch.ts";
-import { bringBackUninstalledWidgets } from "./package-lifecycle.ts";
+import { handOver, leaveBehind, type InstanceOwnership } from "./package-lifecycle.ts";
 import { fetchedFromOf, installedSourceIdentity, takesFrom, type InstalledSourceIdentity } from "./package-source-identity.ts";
 import { conflictingWidgetClaim, widgetClaimMessage, type LegacyWidgetIds, type WidgetClaimConflict } from "./widget-claims.ts";
 
@@ -262,6 +262,8 @@ export function activateGeneration(
     uiOnlyFacets: string[];
     /** The widget ids the package declares, kept on the generation for uninstall; see `PackageGeneration.widgetIds`. */
     widgetIds?: readonly string[];
+    /** Which instances of those ids are this package's rather than the host's own; see `InstanceOwnership`. */
+    ownsInstance?: InstanceOwnership;
     /** For a local install: the digest of the snapshot it runs from; see `PackageGeneration.snapshotDigest`. */
     snapshotDigest?: string;
     /** The directory source the installed listing came from; see `PackageGeneration.directorySource`. */
@@ -381,10 +383,12 @@ export function activateGeneration(
     deps.db.prepare("UPDATE install_plans SET state = 'active' WHERE plan_id = ?").run(input.planId);
 
     // Installing a package that was uninstalled here brings its widgets back, as Restore would: an instance an
-    // uninstall took offline is not left saying the package is not installed once it is. Widget instances belong to
-    // this node, so only an install on this node touches them.
-    if (running === undefined && generation.nodeId === deps.nodeId) {
-      bringBackUninstalledWidgets(deps, generation, input.widgetIds ?? []);
+    // uninstall took offline is not left saying the package is not installed once it is. Widgets of another source than
+    // the one installed now stay offline, or go offline, until that source is installed again. Widget instances belong
+    // to this node, so only an install on this node touches them.
+    if (generation.nodeId === deps.nodeId) {
+      if (running !== undefined) leaveBehind(deps, running, input.widgetIds ?? [], input.ownsInstance);
+      handOver(deps, generation, input.widgetIds ?? [], input.ownsInstance);
     }
 
     const refreshScope = requiredRefreshScope({
@@ -441,6 +445,12 @@ export function rollbackGeneration(
     );
     if (!previous) {
       return { ok: false as const, message: `no previous generation of ${input.packageId} exists on ${input.nodeId}` };
+    }
+
+    if (input.nodeId === deps.nodeId) {
+      const running = activeGeneration(deps, input.packageId, input.nodeId);
+      if (running !== undefined) leaveBehind(deps, running, []);
+      handOver(deps, parseJson<PackageGeneration>(previous.document, "package_generations.document"), []);
     }
 
     // Order matters: the partial unique index allows only one active generation per

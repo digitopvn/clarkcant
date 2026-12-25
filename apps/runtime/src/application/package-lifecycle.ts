@@ -2,14 +2,17 @@ import { join } from "node:path";
 
 import { nowInstant, type DirectoryEntry, type TurnOrigin } from "@clarkcant/contracts";
 import {
+  currentPackageSource,
   decideExecution,
   declaredWidgetIds,
   listInstalledPackages,
+  mayReceive,
   packageGenerations,
   readExecutionPolicy,
   recordEffectExecution,
   restorePackage,
   rollbackPackage,
+  storingSource,
   uninstallPackage,
   type GenerationAvailable,
   type InstallDeps,
@@ -161,12 +164,14 @@ export function changePackage(
   // Native code is judged on the generation that was running before an uninstall and on the one running after a
   // restore or rollback: either way, it is the code Pi has to load or unload.
   const nativeBefore = input.action === "uninstall" ? isNative(deps, input.packageId) : false;
+  const sourceBefore = storingSource(core, input.packageId);
+  const ownsInstance = instanceOwnership(roots);
   const outcome =
     input.action === "uninstall"
-      ? uninstallPackage(core, { packageId: input.packageId, widgetIds, aliases, ownsInstance: instanceOwnership(roots) })
+      ? uninstallPackage(core, { packageId: input.packageId, widgetIds, aliases, ownsInstance })
       : input.action === "restore"
-        ? restorePackage(core, { packageId: input.packageId, widgetIds, aliases, available })
-        : rollbackPackage(core, { packageId: input.packageId, aliases, available });
+        ? restorePackage(core, { packageId: input.packageId, widgetIds, aliases, available, ownsInstance })
+        : rollbackPackage(core, { packageId: input.packageId, widgetIds, aliases, available, ownsInstance });
 
   if (!outcome.ok) {
     const message =
@@ -206,9 +211,10 @@ export function changePackage(
   /*
    * An uninstalled package's instructions are forgotten right after it, and a restored one starts with none: installed
    * again, under any source, it states nothing until the person decides again. A rollback keeps the package installed,
-   * so what the person turned on stays on. Last, and never failing the change: the cleanup above is what must run.
+   * so what the person turned on stays on, unless it lands on a version from another source. Last, and never failing
+   * the change: the cleanup above is what must run.
    */
-  if (input.action !== "rollback") {
+  if (input.action !== "rollback" || !mayReceive(sourceBefore, currentPackageSource(core, input.packageId))) {
     forgetPackageInstructionsQuietly({ db: deps.runtime.db, now: nowInstant }, { principalId, packageId: input.packageId, source: input.source });
   }
   return {

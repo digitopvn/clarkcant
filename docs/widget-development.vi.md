@@ -2891,6 +2891,15 @@ chối với `CAPABILITY_NOT_AUTHENTICATED`. Đây là trạng thái "cần đă
 service mà không cần khởi động lại, và xóa key thì đăng xuất. Secret cũng được lưu cho một consumer `command:` sẽ được
 đưa vào lệnh đó dưới dạng biến môi trường. Egress không dùng loại secret này, nên hãy lưu một secret riêng cho package.
 
+**Key đã lưu là của ai.** Key lưu cho `package:<id>` thuộc về nguồn mà package được cài từ đó: tên npm, kho git hoặc thư
+mục ([package-ownership.ts](../packages/core/src/package-ownership.ts)). Nguồn khác được liệt kê dưới cùng id không bao
+giờ được gửi key đó. Capability của nó được báo là chưa đăng nhập, kèm lý do yêu cầu nhập lại key, và `request_secret` mở
+form cho nó. Giá trị mới không ghi đè giá trị cũ: giá trị cũ được giữ cho nguồn của nó và được dùng lại khi nguồn đó được
+cài lại. Một lần cài từ thư mục được nhận mọi thứ đang lưu. Những gì được lưu khi thư mục đang tiếp nối một npm package
+hoặc kho git thì vẫn thuộc nguồn đó, còn những gì chỉ các lần cài từ thư mục từng có sẽ thuộc về npm package hoặc kho git
+đầu tiên tiếp nhận. Gỡ cài đặt không xoá key nào; xoá một key thì xoá giá trị của mọi nguồn. Lưu một giá trị khác dưới cùng tên cho bên khác thì package vẫn giữ giá trị đã nhập cho nó. Widget của package cùng
+state của chúng, và kết nối tài khoản của nó (§14.6), theo cùng quy tắc này.
+
 **Sự đồng ý khi cài hiện những gì.** Một mục trong thư mục nêu phạm vi tiếp cận của package trong `declaredReach`
 (`{ origins, secrets, browserTokens, connections }`, [declared-reach.ts](../packages/contracts/src/declared-reach.ts)); mục không có
 trường này nghĩa là package không tiếp cận gì. Thẻ thư mục trong cuộc trò chuyện, câu hỏi cài đặt trong hộp thư, và chi
@@ -3135,7 +3144,9 @@ widget thấy một trạng thái. Cả hai không bao giờ giữ access token,
 5. **Thu hồi.** *Revoke* trong Settings gọi `POST /packages/:id/connection/revoke`. Node gọi revocation endpoint của nhà
    cung cấp nếu có khai báo, xoá token, và trạng thái thành `revoked` trước khi request trả lời, kể cả khi một lần làm
    mới đang chạy. *Reconnect* chạy lại bước 1. Gỡ package, từ Settings hoặc bằng cách nhờ Clark (`manage_package`),
-   cũng quên kết nối theo cách đó, và một lần uỷ quyền còn đang chờ callback không thể hoàn tất nữa.
+   cũng quên kết nối theo cách đó, và một lần uỷ quyền còn đang chờ callback không thể hoàn tất nữa. Một kết nối thuộc
+   về nguồn mà package được cài từ đó lúc kết nối. Nguồn khác được cài dưới cùng id đọc là `not-connected` và không dùng,
+   thu hồi hay xoá được kết nối đó; nếu người dùng kết nối tài khoản cho nguồn này, kết nối mới thay thế kết nối đang lưu.
 6. **Phiên bản mới.** Node giữ một dấu vân tay về nơi mà khai báo cho phép token của tài khoản đi tới: nhà cung cấp,
    client id, các endpoint uỷ quyền, token và thu hồi, các endpoint và probe. Nếu một lần cập nhật hay quay về phiên bản
    cũ thay đổi bất kỳ mục nào, kết nối thành `revoked`, token bị xoá mà không được gửi tới địa chỉ mới, và người dùng

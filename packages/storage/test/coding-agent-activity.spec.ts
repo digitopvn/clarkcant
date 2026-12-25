@@ -88,7 +88,7 @@ describe("what a coding agent's run reported", () => {
     db = openDatabase({ path: ":memory:" });
     migrate(db, MIGRATIONS.filter(({ version }) => version < 59));
     open("earlier");
-    expect(migrate(db).applied).toEqual([59]);
+    expect(migrate(db).applied).toEqual([59, 60]);
     expect(recentCodingAgentRuns(db, "node_1", { limit: 10 }).map(({ runId }) => runId)).toEqual(["earlier"]);
     expect(read("earlier")).toEqual([]);
   });

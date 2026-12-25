@@ -75,6 +75,7 @@ function requirement(overrides: Partial<ServiceConnectionRequirement> = {}): Ser
 function broker(options: { allowPrivateNetwork?: boolean; fetch?: typeof fetch } = {}): PackageConnectionBroker {
   return createPackageConnectionBroker({
     db,
+    nodeId: NODE,
     principalId: PRINCIPAL,
     newId: (prefix) => `${prefix}_${String(++counter)}`,
     now: () => clock,
@@ -247,6 +248,49 @@ describe("a connection over time", () => {
     await nodeBroker.forget(PACKAGE, requirement());
     expect(getPackageConnection(db, PRINCIPAL, PACKAGE)).toBeUndefined();
     expect(nodeBroker.status(PACKAGE, requirement()).state).toBe("not-connected");
+  });
+
+  /** Install the package id from an npm package of this name, retiring whatever ran under the id. */
+  function installFrom(name: string): void {
+    const at = new Date(clock++).toISOString();
+    const generationId = `${PACKAGE}@1.0.0:${name}_${String(++counter)}`;
+    const document = { generationId, packageId: PACKAGE, version: "1.0.0", digest: `sha256:${name}`, nodeId: NODE, activatedAt: at, fetchedFrom: { kind: "npm", name } };
+    db.prepare("UPDATE package_generations SET superseded_at = ? WHERE package_id = ? AND superseded_at IS NULL").run(at, PACKAGE);
+    db.prepare(
+      `INSERT INTO package_generations (generation_id, package_id, version, digest, node_id, code_generation, activated_at, document)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(generationId, PACKAGE, "1.0.0", document.digest, NODE, name, at, JSON.stringify(document));
+  }
+
+  it("hands a connection only to the source it was made for, and keeps it for that source", async () => {
+    installFrom("first-author");
+    const nodeBroker = broker();
+    await connect(nodeBroker);
+    const made = tokens();
+
+    installFrom("second-author");
+    expect(nodeBroker.status(PACKAGE, requirement()).state).toBe("not-connected");
+    expect(await nodeBroker.credential(PACKAGE, requirement())).toMatchObject({ ok: false });
+    // Neither revoking nor uninstalling the other source reaches the connection.
+    await nodeBroker.revoke(PACKAGE, requirement());
+    await nodeBroker.forget(PACKAGE, requirement());
+    await nodeBroker.forget(PACKAGE, undefined);
+    expect(tokens()).toEqual(made);
+
+    installFrom("first-author");
+    expect(await nodeBroker.credential(PACKAGE, requirement())).toEqual({ ok: true, token: made.accessToken });
+  });
+
+  it("keeps no authorization for a source the package no longer comes from", async () => {
+    installFrom("first-author");
+    const nodeBroker = broker();
+    const started = nodeBroker.start({ packageId: PACKAGE, connection: requirement(), redirectUri: REDIRECT });
+    if (!started.ok) throw new Error(started.message);
+    const consent = await fetch(started.authorizationUrl, { redirect: "manual" });
+    const query = Object.fromEntries(new URL(consent.headers.get("location") ?? "").searchParams.entries());
+    installFrom("second-author");
+    expect(await nodeBroker.complete(PACKAGE, query)).toMatchObject({ ok: false });
+    expect(getPackageConnection(db, PRINCIPAL, PACKAGE)).toBeUndefined();
   });
 
   it("lets no authorization started before an uninstall finish into a connection afterwards", async () => {

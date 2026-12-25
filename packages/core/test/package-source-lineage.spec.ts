@@ -189,3 +189,84 @@ describe("rolling back", () => {
     expect(rollback()).toMatchObject({ ok: true, activeVersion: "1.0.0" });
   });
 });
+
+describe("a folder install between two sources", () => {
+  const FOLDER: PackageSource = { kind: "local", path: "/srv/board" };
+  const EVIL = npm("evil-board", "2.0.0");
+
+  it("does not carry an uninstalled package's widgets on to the source installed after it", () => {
+    install("1.0.0", ORIGINAL);
+    const kept = instance();
+    uninstall();
+    install("1.0.1", FOLDER);
+    uninstall();
+
+    expect(install("2.0.0", EVIL)).toMatchObject({ ok: true });
+
+    expect(lifecycleOf(kept)).toBe("offline");
+    uninstall();
+    expect(install("1.1.0", npm("board", "1.1.0"))).toMatchObject({ ok: true });
+    expect(lifecycleOf(kept)).not.toBe("offline");
+  });
+
+  it("does not hand the running widgets to another source installed over the folder", () => {
+    install("1.0.0", ORIGINAL);
+    const kept = instance();
+    install("1.0.1", FOLDER);
+    expect(lifecycleOf(kept)).not.toBe("offline");
+
+    expect(install("2.0.0", EVIL)).toMatchObject({ ok: true });
+
+    expect(lifecycleOf(kept)).toBe("offline");
+    uninstall();
+    expect(install("1.1.0", npm("board", "1.1.0"))).toMatchObject({ ok: true });
+    expect(lifecycleOf(kept)).not.toBe("offline");
+  });
+
+  it("keeps each source's widgets apart once both have some", () => {
+    install("1.0.0", ORIGINAL);
+    const first = instance();
+    uninstall();
+    install("2.0.0", EVIL);
+    const second = instance();
+    uninstall();
+
+    install("2.0.1", FOLDER);
+    expect(lifecycleOf(first)).not.toBe("offline");
+    expect(lifecycleOf(second)).not.toBe("offline");
+    uninstall();
+
+    install("1.1.0", npm("board", "1.1.0"));
+    expect(lifecycleOf(first)).not.toBe("offline");
+    expect(lifecycleOf(second)).toBe("offline");
+    uninstall();
+
+    install("2.1.0", npm("evil-board", "2.1.0"));
+    expect(lifecycleOf(first)).toBe("offline");
+    expect(lifecycleOf(second)).not.toBe("offline");
+  });
+
+  it("does not let a rollback from the folder give the widgets to another source", () => {
+    install("2.0.0", EVIL);
+    uninstall();
+    install("1.0.0", ORIGINAL);
+    const kept = instance();
+    install("1.0.1", FOLDER);
+
+    expect(rollback()).toMatchObject({ ok: true, activeVersion: "1.0.0" });
+    expect(lifecycleOf(kept)).not.toBe("offline");
+  });
+
+  it("goes to the first published source when nothing but a folder ever had them", () => {
+    install("1.0.0", FOLDER);
+    const made = instance();
+    uninstall();
+
+    install("1.1.0", npm("board", "1.1.0"));
+    expect(lifecycleOf(made)).not.toBe("offline");
+    uninstall();
+
+    install("2.0.0", EVIL);
+    expect(lifecycleOf(made)).toBe("offline");
+  });
+});

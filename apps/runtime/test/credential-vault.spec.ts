@@ -84,7 +84,7 @@ describe("the policy a stored secret gets", () => {
       allowedConsumers: ["package:com.example.search"],
       injectionPolicy: "http-header",
     });
-    const broker = createSecretBroker({ db, principalId: "owner_1", now: () => AT });
+    const broker = createSecretBroker({ db, principalId: "owner_1", nodeId: "node_1", now: () => AT });
     expect(broker.headersFor({ name: "github_token", consumer: "package:com.example.search" }, "authorization")).toEqual({
       ok: true,
       headers: { authorization: VALUE },

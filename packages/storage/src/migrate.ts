@@ -2512,6 +2512,56 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 60,
+    name: "package_data_sources",
+    // Only additions an older build never reads.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- Which npm package, git repository or folder each thing kept under a package id belongs to, so that another
+        -- source listed under the same id is not given it. The source is the JSON of an installed source identity.
+        CREATE TABLE package_instance_sources (
+          instance_id  TEXT PRIMARY KEY,
+          package_id   TEXT NOT NULL,
+          source       TEXT NOT NULL,
+          recorded_at  TEXT NOT NULL
+        );
+
+        -- value_updated_at names the stored value the record is about: a value written without one (by an older build)
+        -- is placed again from the install history.
+        CREATE TABLE package_secret_sources (
+          principal_id      TEXT NOT NULL,
+          name              TEXT NOT NULL,
+          package_id        TEXT NOT NULL,
+          source            TEXT NOT NULL,
+          value_updated_at  TEXT NOT NULL,
+          PRIMARY KEY (principal_id, name, package_id)
+        );
+
+        -- A value that another source's value replaced under the same name, kept for the source it was given to.
+        -- Read only by the secret broker, like credentials; removing the name removes these with it.
+        CREATE TABLE package_kept_secrets (
+          principal_id      TEXT NOT NULL,
+          name              TEXT NOT NULL,
+          package_id        TEXT NOT NULL,
+          source            TEXT NOT NULL,
+          value             TEXT NOT NULL,
+          injection_policy  TEXT NOT NULL,
+          kept_at           TEXT NOT NULL,
+          PRIMARY KEY (principal_id, name, package_id, source)
+        );
+
+        -- An older build removes a key without knowing the values kept beside it; they go with the name all the same.
+        CREATE TRIGGER package_kept_secrets_go_with_the_name AFTER DELETE ON credentials
+        BEGIN
+          DELETE FROM package_kept_secrets WHERE principal_id = OLD.principal_id AND name = OLD.name;
+        END;
+
+        ALTER TABLE package_connections ADD COLUMN source TEXT;
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {
