@@ -855,7 +855,8 @@ export async function answerQuestionForNode(
   const outcome = await handleUserMessage(services.conductor, {
     conversationId: input.conversationId as never,
     principal: input.principal as never,
-    text: answered.note,
+    // Stored and shown as the person's message, so without the question's id; the note the model reads keeps it.
+    text: answered.said,
     ...(input.viaVoice && input.commandLimit ? { channel: "voice" as const, commandLimit: input.commandLimit } : {}),
     ...(folder ? { resolveAccepted: resolveFolder } : lookup
       ? {

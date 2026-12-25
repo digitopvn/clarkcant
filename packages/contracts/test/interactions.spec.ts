@@ -4,6 +4,7 @@ import {
   ANSWER_TEXT_LIMIT,
   answerFromUtterance,
   answerNote,
+  answerSaid,
   foldWords,
   isWaiting,
   normalizeAnswer,
@@ -138,6 +139,13 @@ describe("the turn an answer becomes", () => {
     expect(note).toContain("Production");
     // Not the id: the model needs the choice, not the wire format.
     expect(note).not.toContain("production.");
+  });
+
+  it("shows the person their own answer without the question's id", () => {
+    const said = answerSaid({ prompt: "Chọn môi trường triển khai.", options: OPTIONS }, { kind: "single-choice", optionIds: ["production"] });
+    expect(said).toContain("Chọn môi trường triển khai.");
+    expect(said).toContain("Production");
+    expect(said).not.toContain("q_");
   });
 
   it("reads a confirmation as a sentence", () => {
