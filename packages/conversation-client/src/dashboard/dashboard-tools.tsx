@@ -1,7 +1,7 @@
 /**
  * What can be done with a dashboard's live view as a whole: show it on the full screen, take its figures away as CSV,
  * and ask Clark to bring them up to date. A composed surface with no chart or figure gets none of this, and neither does
- * the saved copy in the transcript, whose own parts say it cannot export.
+ * the saved copy in the transcript.
  */
 import { toCsv } from "@clarkcant/contracts";
 import { useEffect, useRef, useState, type ReactElement } from "react";

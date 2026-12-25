@@ -10,6 +10,7 @@ import {
   formatAmount,
   formatCell,
   rowLabel,
+  unnamedRowName,
   writeDay,
 } from "@clarkcant/contracts";
 
@@ -39,7 +40,7 @@ export function PreviewTable({ preview, spec, locale }: { preview: EditPreview; 
     };
     return (
       <li key={`${row.table}.${row.row}`} data-preview-row={row.row} data-preview-change={row.change}>
-        <strong>{writeDay(row.name, locale)}</strong> <small>{table?.label}</small>
+        <strong>{row.name === row.row ? unnamedRowName(row.row, locale) : writeDay(row.name, locale)}</strong> <small>{table?.label}</small>
         {row.change !== "changed" && <span className="cc-badge">{t(row.change === "added" ? "composition.preview.added" : "composition.preview.removed")}</span>}
         <ul>
           {row.cells.map((cell) => (

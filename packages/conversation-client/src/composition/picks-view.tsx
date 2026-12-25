@@ -29,7 +29,7 @@ export function placeBefore(all: readonly string[], shown: readonly string[], id
   return by === -1 ? beside : all[all.indexOf(beside) + 1] ?? null;
 }
 
-export function PicksView({ props, state, imageUrl, onAction, onStateChange }: RendererProps): ReactElement {
+export function PicksView({ props, state, imageUrl, onAction, onStateChange, noMatch }: RendererProps): ReactElement {
   const t = useT();
   const host = usePartHost();
   const items = Array.isArray(props.items) ? props.items.filter(isItem) : [];
@@ -70,7 +70,7 @@ export function PicksView({ props, state, imageUrl, onAction, onStateChange }: R
         <span className="cc-freshness" role="status" data-picks-count={chosen}>{fillMessage(t("composition.picks.count"), { chosen, left, total: items.length })}</span>
       </figcaption>
       <div className="cc-card-body">
-        {items.length === 0 && <p className="cc-freshness" data-picks-state="empty" style={{ margin: 0 }}>{t("composition.picks.empty")}</p>}
+        {items.length === 0 && <p className="cc-freshness" data-picks-state="empty" style={{ margin: 0 }}>{t(noMatch === true ? "composition.noMatch" : "composition.picks.empty")}</p>}
         <ol className="cc-picks" ref={list}>
           {items.map((item, index) => {
             const url = item.picture === undefined ? undefined : imageUrl?.(item.picture);
