@@ -20,7 +20,7 @@ describe("the note for parts of a package that are not loaded", () => {
     const en = inLocale("en", createElement(UnloadedPartsNote, { kinds }));
     expect(en).toContain("ClarkCant does not load this package&#x27;s skills, prompts, setup steps yet.");
     const vi = inLocale("vi", createElement(UnloadedPartsNote, { kinds }));
-    expect(vi).toContain("ClarkCant chưa nạp skill, prompt, các bước thiết lập của gói này.");
+    expect(vi).toContain("ClarkCant chưa nạp skill, câu lệnh mẫu, các bước thiết lập của gói này.");
   });
 
   it("says nothing for a package whose parts all load, or a value that is not a list", () => {
