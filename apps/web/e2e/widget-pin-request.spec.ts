@@ -95,3 +95,33 @@ test("Not now holds, so a widget cannot ask over and over", async ({ bench }) =>
   await expect(question).toHaveCount(0);
   expect(await isPinned(bench, instanceId)).toBe(false);
 });
+
+test("the host's questions about a link and about a file are in sight on a canvas item", async ({ bench }) => {
+  const { page } = bench;
+  await frameOnCanvas(bench);
+  const handle = await page.locator("[data-canvas-item] [data-widget-frame] iframe").elementHandle();
+  const frame = await handle?.contentFrame();
+  if (frame === null || frame === undefined) throw new Error("no frame");
+  const ask = (what: "link" | "file") =>
+    frame.evaluate((kind) => {
+      const api = (window as unknown as {
+        clarkcantWidget: { api: () => { host: { openExternal: (url: string) => void }; artifacts: { pick: () => Promise<unknown> } } };
+      }).clarkcantWidget.api();
+      if (kind === "link") api.host.openExternal("https://docs.example.test/guide");
+      else void api.artifacts.pick().catch(() => undefined);
+    }, what);
+
+  // A canvas item has a fixed height and its body scrolls: what has to be in sight is the question and its answers.
+  await ask("link");
+  const link = page.locator("[data-canvas-item] [data-widget-link]");
+  await expect(link.locator("[data-widget-link-address]")).toBeInViewport({ ratio: 1 });
+  await expect(link.locator("[data-widget-link-open]")).toBeInViewport({ ratio: 0.9 });
+  await link.locator("[data-widget-link-close]").click();
+  await expect(link).toHaveCount(0);
+
+  await ask("file");
+  const file = page.locator("[data-canvas-item] [data-artifact-prompt]");
+  await expect(file.locator("[data-artifact-title]")).toBeInViewport({ ratio: 1 });
+  // This question is taller than a small item, so its button may need the item's own scroll to be seen whole.
+  await expect(file.locator("[data-artifact-choose]")).toBeInViewport();
+});

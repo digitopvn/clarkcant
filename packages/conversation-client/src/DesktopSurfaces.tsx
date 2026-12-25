@@ -901,6 +901,8 @@ export function PinnedLiveSurface({
         )}
         {/* Above the frame: a canvas item has a fixed height, and a question below the frame would be out of sight. */}
         {frame !== null && !detachedOpen && pinHost.chrome}
+        {frame !== null && !detachedOpen && artifactHost.chrome}
+        {frame !== null && !detachedOpen && linkHost.chrome}
         {/*
           No frame means the package is gone: what the widget said about itself is what is left to show, and it is
           shown as text rather than as an empty box or a frame that would fail to load.
@@ -988,8 +990,6 @@ export function PinnedLiveSurface({
           tokens={offersBrowserTokens(frame) ? frameTokenBroker(shellTokenTransport(client, conversationId, instanceId)) : undefined}
         />
         )}
-        {frame !== null && !detachedOpen && artifactHost.chrome}
-        {frame !== null && !detachedOpen && linkHost.chrome}
       </div>
     );
   }
