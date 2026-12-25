@@ -215,7 +215,8 @@ test("a bound board confirms a capability move and rolls back one refused by pol
     await page.keyboard.press("Space");
     await page.keyboard.press("ArrowLeft");
     await page.keyboard.press("Space");
-    await expect(board.locator("[data-board-status='refused']")).toContainText(/policy|chính sách|từ chối/iu, { timeout: 30_000 });
+    // Said in everyday words: the person's settings do not allow it.
+    await expect(board.locator("[data-board-status='refused']")).toContainText("Cài đặt của bạn không cho phép việc này", { timeout: 30_000 });
     await expect.poll(() => heldState(page, conversation, instanceId), { timeout: 10_000 }).toMatchObject({ order: { todo: [], doing: ["schema", "review"] } });
   } finally {
     const restored = await page.request.put(`${GATEWAY}/preferences/execution.policy`, { headers: authorized(), data: { value: originalPolicy } });

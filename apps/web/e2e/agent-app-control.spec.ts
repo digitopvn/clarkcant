@@ -176,7 +176,7 @@ test("the agent returns to the conversation from Settings without leaving it, un
   await page.locator('[data-send="true"]').click();
   // Both calls answered done, each only after the page said so, in the order they were asked, in one reply said once.
   const reply = page.locator('[data-role="assistant"]').last();
-  await expect(reply).toContainText(new RegExp(`${DONE}: .*Settings.*${DONE}: .*cuộc trò chuyện`, "su"), { timeout: 20_000 });
+  await expect(reply).toContainText(new RegExp(`${DONE}: .*Cài đặt.*${DONE}: .*cuộc trò chuyện`, "su"), { timeout: 20_000 });
   await expect(page.getByText(DONE)).toHaveCount(1);
 
   expect(await page.evaluate(() => (window as unknown as { sawSettings?: boolean }).sawSettings)).toBe(true);
