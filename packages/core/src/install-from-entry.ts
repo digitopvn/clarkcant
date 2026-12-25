@@ -54,6 +54,8 @@ export interface InstallFromEntryRequest {
   directorySource?: DirectorySourceRef;
   /** The facets the fetched package declares that this node skipped; see `InstallFromSourceInput.skippedFacets`. */
   skippedFacets?: readonly RecordedSkippedFacet[];
+  /** The entry's source as listed, when `entry` was re-pointed at a fetched copy; see `InstallFromSourceInput.listedSource`. */
+  listedSource?: DirectoryEntry["source"];
 }
 
 /**
@@ -81,6 +83,7 @@ export function installFromEntry(deps: InstallDeps, request: InstallFromEntryReq
     ...(request.snapshotDigest === undefined ? {} : { snapshotDigest: request.snapshotDigest }),
     ...(request.directorySource === undefined ? {} : { directorySource: request.directorySource }),
     ...(request.skippedFacets === undefined ? {} : { skippedFacets: request.skippedFacets }),
+    ...(request.listedSource === undefined ? {} : { listedSource: request.listedSource }),
     // One plan per package version, so two turns that ask for the same package share it rather than installing it
     // twice — which is what the requirement key exists for.
     requirementKey: `pkg:${request.entry.packageId}@${request.entry.version}`,
