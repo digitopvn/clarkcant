@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { WidgetDefinition } from "@clarkcant/contracts";
@@ -157,5 +159,12 @@ describe("abandoning is separate from approving", () => {
     expect(abandonNote(deps, mine)).toEqual({ discarded: true });
     expect(previewNote(deps, mine).unsaved).toBe(false);
     expect(previewNote(deps, mine).committedText).toBe("milk");
+  });
+});
+
+describe("the installable package", () => {
+  it("ships the definition the draft lifecycle is tested with", () => {
+    const shipped: unknown = JSON.parse(readFileSync(new URL("../widgets/main/widget.json", import.meta.url), "utf8"));
+    expect(shipped).toEqual(NOTE_DEFINITION);
   });
 });

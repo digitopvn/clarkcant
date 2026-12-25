@@ -648,7 +648,7 @@ export const IMPLEMENTATION_STATUS: readonly ImplementationStatusEntry[] = [
     ],
     externalGate: {
       reason:
-        "the manifest and the draft lifecycle exist; the isolated build that would produce a shippable bundle for the example does not",
+        "the package installs and its frame saves against the node's state revision; the frame does not yet drive the host's draft lifecycle in editor.ts",
     },
   },
   {
