@@ -273,3 +273,43 @@ describe("the dev host's windows over the frame", () => {
     expect(failures).toEqual([]);
   }, 60_000);
 });
+
+describe("the dev host's motion checks", () => {
+  it("names text over a moving background and a zero-duration animation, and leaves a spinner and an entrance alone", async () => {
+    const root = await formPackage();
+    const styles = join(root, "widgets", "main", "main.css");
+    const original = readFileSync(styles, "utf8");
+    // A spinner after the title and an entrance that ends: neither is motion behind text.
+    writeFileSync(
+      styles,
+      `${original}
+@keyframes spin { to { transform: rotate(1turn); } }
+@keyframes enter { from { opacity: 0; } }
+h1::after { content: ""; display: inline-block; width: 12px; height: 12px; border: 2px solid; animation: spin 1s linear infinite; }
+main { animation: enter 300ms ease; }
+`,
+    );
+    host = await startDevHost({ root, port: 0 });
+    const { page, failures } = await watchedPage();
+    await page.goto(host.url);
+    const findings = (): Promise<string> =>
+      page
+        .locator("[data-dev-findings]")
+        .innerText()
+        .catch(() => "");
+    await eventually(async () => (await findings()) !== "", "the first audit");
+    expect(await findings()).toBe("không có phát hiện nào");
+
+    writeFileSync(
+      styles,
+      `${original}
+@keyframes drift { to { background-position: 100% 100%; } }
+body { background: linear-gradient(90deg, #fff, #ddd, #fff); background-size: 200% 100%; animation: drift 8s linear infinite; }
+h1 { animation: drift 0s linear infinite; }
+`,
+    );
+    await eventually(async () => (await findings()).includes("animated background"), "the moving background");
+    expect(await findings()).toContain("zero duration");
+    expect(failures).toEqual([]);
+  }, 60_000);
+});

@@ -54,6 +54,70 @@ function tabStops(view: Window): { name: string; focusVisible: boolean }[] {
   return stops;
 }
 
+/** An animation that runs longer than this keeps moving while someone reads (WCAG 2.2.2). */
+const LASTING_MOTION_MS = 5_000;
+
+/** The middle of every line of text on screen, with the element that holds it. */
+function textPoints(view: Window): { x: number; y: number; holder: Element }[] {
+  const document = view.document;
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  const points: { x: number; y: number; holder: Element }[] = [];
+  for (let node = walker.nextNode(); node !== null && points.length < 1_000; node = walker.nextNode()) {
+    const holder = node.parentElement;
+    if (holder === null || (node.textContent ?? "").trim() === "" || holder.closest("script, style") !== null) continue;
+    if (!holder.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+    range.selectNodeContents(node);
+    for (const box of range.getClientRects()) points.push({ x: box.left + box.width / 2, y: box.top + box.height / 2, holder });
+  }
+  return points;
+}
+
+/**
+ * Whether text sits over something that keeps moving: an animated background of its own or of a box around it, a moving
+ * layer with no text of its own behind it, or a playing video. A spinner beside a label, or an entrance that ends, is not.
+ */
+function textOverMotion(view: Window): boolean {
+  const text = textPoints(view);
+  const under = (element: Element) => {
+    const box = element.getBoundingClientRect();
+    return text.some((point) => point.x >= box.left && point.x <= box.right && point.y >= box.top && point.y <= box.bottom);
+  };
+  for (const animation of view.document.getAnimations()) {
+    const effect = animation.effect as KeyframeEffect | null;
+    const target = effect?.target;
+    if (effect === null || target === null || target === undefined || animation.playState !== "running") continue;
+    if (!(Number(effect.getComputedTiming().endTime) > LASTING_MOTION_MS)) continue;
+    const background = effect.getKeyframes().some((frame) => Object.keys(frame).some((key) => key.startsWith("background")));
+    if (effect.pseudoElement !== null) {
+      // Only a pseudo-element laid over (or under) at least half of its element is a layer text can sit on.
+      const layer = view.getComputedStyle(target, effect.pseudoElement);
+      if (layer.position !== "absolute" && layer.position !== "fixed") continue;
+      const box = target.getBoundingClientRect();
+      const covers = layer.position === "fixed" || (parseFloat(layer.width) >= box.width / 2 && parseFloat(layer.height) >= box.height / 2);
+      if (covers && (layer.position === "fixed" ? text.length > 0 : under(target))) return true;
+      continue;
+    }
+    // A box that moves with its own words is moving text, not text over motion.
+    if (!background && (target.textContent ?? "").trim() !== "") continue;
+    if (under(target)) return true;
+  }
+  return [...view.document.querySelectorAll("video")].some((video) => !video.paused && !video.ended && under(video));
+}
+
+/** Whether an element or its pseudo-elements run a CSS animation that takes no time at all. */
+function zeroDurationAnimation(view: Window): boolean {
+  return [...view.document.querySelectorAll("*")].some((element) =>
+    [null, "::before", "::after"].some((pseudo) => {
+      const style = view.getComputedStyle(element, pseudo);
+      if (style.animationName === "none" || style.animationName === "") return false;
+      const durations = style.animationDuration.split(",").map((value) => parseFloat(value));
+      // Durations repeat to match the names, as CSS does.
+      return style.animationName.split(",").some((name, index) => name.trim() !== "none" && durations[index % durations.length] === 0);
+    }),
+  );
+}
+
 function collectFacts(view: Window) {
   const document = view.document;
   const targets = [...document.querySelectorAll("button, a[href], input[type=checkbox]")]
@@ -65,7 +129,9 @@ function collectFacts(view: Window) {
     src: element.getAttribute("src") ?? "",
     alt: element.getAttribute("alt") ?? "",
   }));
-  return { tabbable: tabStops(view), targets, images, textOverMotion: false, zeroDurationAnimation: false };
+  // Read before the tab stops are walked, which moves focus and may start or stop animations.
+  const motion = { textOverMotion: textOverMotion(view), zeroDurationAnimation: zeroDurationAnimation(view) };
+  return { tabbable: tabStops(view), targets, images, ...motion };
 }
 
 /** Call before anything else listens for the host's messages, so the request reaches only this. */

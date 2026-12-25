@@ -3360,7 +3360,9 @@ sẽ bị từ chối.
 
 Frame nhận cùng một bridge trong shell và trong cửa sổ tách rời, và widget có thể import `/widget-runtime.js` ở đó như
 trên một nút. Kiểm tra trợ năng chạy bên trong frame đã sandbox: nó lần lượt đặt focus vào từng control và báo control
-trông y hệt khi có và không có focus, nút hay liên kết nhỏ hơn 24 px, và ảnh không có văn bản thay thế.
+trông y hệt khi có và không có focus, nút hay liên kết nhỏ hơn 24 px, ảnh không có văn bản thay thế, animation CSS
+có thời lượng bằng 0, và chữ nằm trên chuyển động kéo dài quá năm giây (nền động, một lớp chuyển động không có chữ của
+riêng nó, hoặc video đang phát). Spinner nằm cạnh nhãn hay hiệu ứng xuất hiện rồi dừng thì không bị báo.
 
 Các module của frame chỉ được phục vụ dưới một đường dẫn mang nonce riêng của tiến trình dev host
 (`/dev/modules/<nonce>/`), và origin mờ `null` của frame chỉ được trả lời ở đó và dưới đường dẫn

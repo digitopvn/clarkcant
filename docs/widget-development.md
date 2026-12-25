@@ -3367,8 +3367,10 @@ accepted on that port. Open the URL the dev host prints. A custom hostname, a tu
 
 The frame gets the same bridge in the shell and in the detached window, and a widget may import
 `/widget-runtime.js` there as it does on a node. The accessibility check runs inside the sandboxed frame: it focuses
-each control in turn and reports one that looks the same with and without focus, a button or link under 24 px, and an
-image without alternative text.
+each control in turn and reports one that looks the same with and without focus, a button or link under 24 px, an
+image without alternative text, a CSS animation with a zero duration, and text over motion that keeps going past five
+seconds (an animated background, a moving layer without text of its own, or a playing video). A spinner beside a label
+or an entrance that ends is not reported.
 
 The frame's modules are served only under a path that carries the dev host's per-process nonce
 (`/dev/modules/<nonce>/`), and the frame's opaque `null` origin is answered only there and under the frame's own
