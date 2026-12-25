@@ -1976,12 +1976,13 @@ Những gì widget đang hiển thị đến được với Clark theo hai đư�
 
 - **Voice** đọc summary, lựa chọn và các giá trị của widget đang được focus trước khi quyết định một câu nói có nghĩa gì.
 - **Lượt gõ hoặc nói kế tiếp** kết thúc bằng một ghi chú ngắn về các widget mà người dùng đã thay đổi trong cuộc trò
-  chuyện này. Khi người dùng chọn, tìm hay lưu trên một widget, không có lượt nào được bắt đầu và không có tin nhắn nào
-  được ghi: node chỉ ghi nhận widget đã được chạm vào, rồi tính xem thay đổi đó có nghĩa gì khi lượt kế tiếp bắt đầu.
+  chuyện này, và về bảng hoặc biểu đồ mới nhất mà cuộc trò chuyện đang hiển thị. Khi người dùng chọn, tìm hay lưu trên
+  một widget, không có lượt nào được bắt đầu và không có tin nhắn nào được ghi: node chỉ ghi nhận widget đã được chạm
+  vào, rồi tính xem thay đổi đó có nghĩa gì khi lượt kế tiếp bắt đầu.
 
 Tài liệu gồm một summary, vài giá trị có tên (khoảng thời gian, chuỗi số liệu được chọn, từ khóa tìm, trang), các
 selected ID và những action widget đang cung cấp. Tài liệu ở dạng chuẩn tắc và có giới hạn: tối đa 16 giá trị, danh
-sách 12 mục ngắn, 20 selected ID, 12 action và tổng cộng 4 KB. Ký tự điều khiển và ký tự đổi chiều văn bản bị loại bỏ,
+sách 12 mục ngắn, 20 selected ID, 12 action, 24 dòng dữ liệu của bảng hoặc biểu đồ và tổng cộng 4 KB. Ký tự điều khiển và ký tự đổi chiều văn bản bị loại bỏ,
 mọi thứ trông giống secret đều bị che. Revision chỉ tăng khi tài liệu thay đổi, nên lưu lại cùng một giá trị, một lần
 lưu chỉ thuộc view hay mười lần sửa giữa hai lượt đều được tính là một thay đổi hoặc không thay đổi nào.
 
@@ -1999,6 +2000,15 @@ Ai viết tài liệu:
   kích thước đã biết của ảnh, mục đang chọn của gallery hoặc carousel (`selectedNumber`, đếm từ 1), trạng thái phát và
   vị trí của video cục bộ (một "playing" mà player không còn ghi mới được đọc là đang dừng), cùng
   id đã kiểm tra và title của video YouTube ([§8.11](#811-widget-media-và-trạng-thái-semantic)).
+- **Bảng và biểu đồ**, đứng riêng hay là một phần của surface ghép, được host mô tả từ chính các dòng node đang giữ,
+  không bao giờ từ thứ trang gửi lên. Một bảng cho biết số dòng, bao nhiêu dòng khớp và bao nhiêu dòng không được liệt
+  kê, cách người dùng đang sắp xếp, tìm, lọc và chọn, nhãn các cột, các dòng tổng, số liệu (nhỏ nhất, lớn nhất, tổng)
+  trên mọi dòng khớp khi có dòng bị bỏ lại, và các dòng đầu theo thứ tự của người dùng (tối đa 8; ít hơn cho mỗi phần
+  khi surface có nhiều phần). Biểu đồ cột, đường hoặc vành khuyên cho biết các chuỗi và các điểm, hoặc những điểm đầu
+  và cuối kèm số liệu trên toàn bộ. Trang báo khung nhìn của bảng qua cùng route đó (`tableView`: sắp xếp, từ khoá tìm,
+  bộ lọc, trang và ID các dòng đã chọn). Node chỉ giữ khung nhìn đó trong bộ nhớ: sau khi khởi động lại, bảng được mô
+  tả theo thứ tự mặc định cho đến khi khung nhìn đổi lần nữa, và cửa sổ tách rời không báo khung nhìn của nó. Mẫu dữ
+  liệu đi cùng lượt đến nhà cung cấp model, được trích dẫn như dữ liệu.
 - **Widget chạy trong frame riêng** đề xuất summary, selected ID và giá trị bằng
   `semantic.publish(summary, selectedIds, values?)`. Host gửi lần publish cuối của một loạt sau 250 ms, kiểm tra theo
   schema chặt (`POST …/widgets/{instanceId}/semantic`), làm sạch và đánh dấu đó là lời của chính widget. Frame không
@@ -2032,7 +2042,8 @@ Ví dụ, từ một frame:
     )
 
 Test: [widget-semantic.spec.ts](../packages/contracts/test/widget-semantic.spec.ts) cho tài liệu và ghi chú,
-[widget-semantic.spec.ts](../apps/runtime/test/widget-semantic.spec.ts) cho prompt, các route và `inspect_ui`, và
+[widget-semantic.spec.ts](../apps/runtime/test/widget-semantic.spec.ts) cho prompt, các route và `inspect_ui`,
+[widget-data-semantic.spec.ts](../apps/runtime/test/widget-data-semantic.spec.ts) cho bảng và biểu đồ, và
 journey trình duyệt [widget-semantic.spec.ts](../apps/web/e2e/widget-semantic.spec.ts).
 
 ---

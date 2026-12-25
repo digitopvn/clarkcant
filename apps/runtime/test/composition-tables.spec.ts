@@ -875,3 +875,17 @@ describe("a missing ability", () => {
     expect(await edit(instanceId, { kind: "gap", gap: "teleport", choice: "manual" })).toMatchObject({ ok: false });
   });
 });
+
+describe("what a model reads of a surface's tables", () => {
+  it("follows the person's own edits and the order they chose", async () => {
+    const instanceId = place(TABLE_EXAMPLE);
+    await edit(instanceId, { kind: "set", table: "scenes", row: "s2", cells: { name: "Closing", rate: 70 } });
+    await edit(instanceId, { kind: "place", table: "scenes", row: "s2", before: "s1" });
+
+    const content = buildWidgetSemantic(services.conductor, instanceId)?.content ?? [];
+
+    expect(content.join("\n")).toMatch(/^Table[^\n]*2 rows/mu);
+    expect(content.find((line) => line.startsWith("row 1: "))).toContain("Closing");
+    expect(content.find((line) => line.startsWith("row 1: "))).toContain("840");
+  });
+});

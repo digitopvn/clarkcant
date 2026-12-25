@@ -23,6 +23,7 @@ import { liveActionRefusal, nodeDecidedRefusal, retryableFailure } from "./node-
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS, type MessageKey } from "./i18n/messages.ts";
 import { compositionPictures, liveCompositionData } from "./composition/composition-view.ts";
+import { tableViewReporterFor } from "./table-view-reports.ts";
 import { MiniAppSurface, type CompositeSurfaceView, actionForIntent, actsOnWhatIsShown, composedImageRefs, isQueuedIntent } from "./mini-app-surface.tsx";
 import { type FrameSource, WidgetFrame } from "./WidgetFrame.tsx";
 import {
@@ -1024,6 +1025,7 @@ export function PinnedLiveSurface({
         title={title}
         busy={busy}
         imageUrl={imageUrl}
+        onTableView={(sectionId, tableView, cause) => tableViewReporterFor(client)({ conversationId, instanceId, sectionId }, tableView, cause)}
         onIntent={
           readOnly
             ? undefined

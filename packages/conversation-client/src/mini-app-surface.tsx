@@ -32,6 +32,8 @@ import { CompositionBar } from "./composition/composition-bar.tsx";
 import { CompositionRules } from "./composition/composition-rules.tsx";
 import type { CompositionDataView } from "./composition/composition-view.ts";
 import { PartFooter } from "./composition/part-footer.tsx";
+import { type TableViewState } from "./table-model.ts";
+import { type TableViewCause } from "./table-view-reports.ts";
 import { type PartHost, PartHostProvider } from "./composition/part-host.tsx";
 import { useComposition } from "./composition/use-composition.ts";
 import { useLocale, useT } from "./i18n/locale-context.tsx";
@@ -161,6 +163,8 @@ export interface MiniAppSurfaceProps {
   imageUrl?: ((imageRef: string) => string | undefined) | undefined;
   /** Set while a change is in flight, so a control can be disabled rather than double-submitted. */
   busy?: boolean | undefined;
+  /** How a table part is being looked at, for the node to describe to Clark. */
+  onTableView?: ((sectionId: string, view: TableViewState, cause: TableViewCause) => void) | undefined;
 }
 
 const AVAILABILITY_TEXT_KEY: Record<RegionAvailability, MessageKey | undefined> = {
@@ -511,6 +515,14 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
               }))}
               statedAt={view.capturedAt}
               {...(props.imageUrl === undefined ? {} : { imageUrl: props.imageUrl })}
+              {...(props.onTableView === undefined
+                ? {}
+                : {
+                    onViewReport: (tableView: TableViewState, cause: TableViewCause) => {
+                      // A part drawn from history says only what the person does with it, not what it opens with.
+                      if (!readOnly || cause === "changed") props.onTableView?.(section.sectionId, tableView, cause);
+                    },
+                  })}
               {...(section.rowsFrom === undefined && view.availability?.[section.sectionId] === "live" ? { availablePictures: resolvedPictures(section) } : {})}
               // Local view state stays interactive everywhere: which day is selected and which
               // period is on screen are presentation, not a change to the node. Only the action

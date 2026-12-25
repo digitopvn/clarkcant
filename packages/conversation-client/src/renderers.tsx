@@ -227,6 +227,7 @@ import {
   togglePageSelection,
   toggleTableSelection,
 } from "./table-model.ts";
+import type { TableViewCause } from "./table-view-reports.ts";
 import type { MessageKey } from "./i18n/messages.ts";
 
 /**
@@ -286,6 +287,8 @@ export interface RendererProps {
    */
   onAction?: ((action: string, payload: Record<string, unknown>, options?: { leaving?: boolean; stateOnly?: boolean }) => void) | undefined;
   onStateChange?: ((patch: Record<string, unknown>) => void) | undefined;
+  /** A table says how it is being looked at, when drawn and after each change, for the node to describe to Clark. */
+  onViewReport?: ((view: TableViewState, cause: TableViewCause) => void) | undefined;
   /**
    * Resolves an imported image to a fetchable URL, or `undefined` while it is not available.
    *
@@ -805,7 +808,7 @@ function clearFrozenColumns(event: ReactFocusEvent<HTMLElement>): void {
  * carry ids and view parameters only: `row.select` sends row ids, never row contents, and
  * `export.requested` asks the host for a file rather than building one in the page.
  */
-function DataTable({ props, dataset, state, onAction, onStateChange, canExport, composed, noMatch }: RendererProps): ReactElement {
+function DataTable({ props, dataset, state, onAction, onStateChange, onViewReport, canExport, composed, noMatch }: RendererProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   const title = typeof props.title === "string" && props.title.trim() !== "" ? props.title : t("widgets.table.title");
@@ -819,11 +822,26 @@ function DataTable({ props, dataset, state, onAction, onStateChange, canExport, 
   const externalKey = JSON.stringify(readTableViewState(state));
   const [view, setView] = useState<TableViewState>(() => readTableViewState(state));
   const adoptedKey = useRef(externalKey);
+  const viewCause = useRef<TableViewCause>("opened");
   useEffect(() => {
     if (adoptedKey.current === externalKey) return;
     adoptedKey.current = externalKey;
+    // The person's own change comes back through the host too; that one has been said already.
+    if (externalKey !== JSON.stringify(view)) viewCause.current = "followed";
     setView(JSON.parse(externalKey) as TableViewState);
-  }, [externalKey]);
+  }, [externalKey, view]);
+  const report = useRef(onViewReport);
+  useEffect(() => {
+    report.current = onViewReport;
+  });
+  const reported = useRef<TableViewState | undefined>(undefined);
+  useEffect(() => {
+    // The same view again, as when React runs effects twice, is nothing new to say.
+    if (reported.current === view) return;
+    reported.current = view;
+    report.current?.(view, viewCause.current);
+    viewCause.current = "followed";
+  }, [view]);
 
   // Typing stays immediate in the box; the view over every row follows when the browser has time, so a large dataset
   // never makes a keystroke wait for a full search.
@@ -880,6 +898,7 @@ function DataTable({ props, dataset, state, onAction, onStateChange, canExport, 
         : t("widgets.table.selectedCount").replace("{count}", count(selectedIds.length));
 
   const update = (patch: Partial<TableViewState>): void => {
+    viewCause.current = "changed";
     setView((current) => ({ ...current, ...patch }));
     onStateChange?.({ ...patch });
   };

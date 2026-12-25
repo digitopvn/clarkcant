@@ -55,6 +55,7 @@ import { pageForInstance } from "./timeline-window.ts";
 import { desktopDialogLabels } from "./artifact-messages.ts";
 import { downloadBlob, saveForPerson } from "./download.ts";
 import { capturedCompositionData } from "./composition/composition-view.ts";
+import { tableViewReporterFor } from "./table-view-reports.ts";
 import { MiniAppSurface, type CompositeSurfaceView } from "./mini-app-surface.tsx";
 import type { ObjectUrls } from "./use-object-urls.ts";
 import { WidgetBoundary, WidgetFailed } from "./widget-boundary.tsx";
@@ -653,6 +654,12 @@ export function useSurfaceRenderer({
                 view={toSurfaceViewFromSnapshot(captured, instance.revision)}
                 title={typeof instance.props.title === "string" ? instance.props.title : undefined}
                 imageUrl={imageUrl}
+                {...(conversationId === undefined
+                  ? {}
+                  : {
+                      onTableView: (sectionId, view, cause) =>
+                        tableViewReporterFor(client)({ conversationId, instanceId: instance.instanceId, sectionId }, view, cause),
+                    })}
               />
             )}
             {conversationId !== undefined && input.bare !== true && (
@@ -807,6 +814,11 @@ export function useSurfaceRenderer({
                   }
                 : {})}
               {...(isTable ? { canExport: conversationId !== undefined } : {})}
+              {...(isTable && conversationId !== undefined
+                ? {
+                    onViewReport: (view, cause) => tableViewReporterFor(client)({ conversationId, instanceId: instance.instanceId }, view, cause),
+                  }
+                : {})}
               {...(conversationId === undefined ? {} : { artifactFiles })}
               {...(conversationId === undefined || definitionId !== MAP_ID ? {} : { mapTiles })}
               {...(needsBinding && !actionReady

@@ -1981,13 +1981,14 @@ keyboard and keeps the page over a reload, and covers both themes, 390 px, reduc
 What a widget shows now reaches Clark in two ways, both built from one document per widget:
 
 - **Voice** reads the focused widget's summary, selection and values before it decides what a sentence means.
-- **The next typed or spoken turn** ends with a short note about the widgets the person changed in this conversation.
-  A person picking, searching or saving on a widget starts no turn and writes no message: the node only records that
-  the widget was touched, and works out what the change meant when the next turn starts.
+- **The next typed or spoken turn** ends with a short note about the widgets the person changed in this conversation,
+  and about the newest table or chart the conversation shows. A person picking, searching or saving on a widget starts
+  no turn and writes no message: the node only records that the widget was touched, and works out what the change meant
+  when the next turn starts.
 
 The document holds a summary, a few named values (a period, a chosen series, a query, a page), the selected IDs and the
 actions the widget offers. It is canonical and bounded: at most 16 values, lists of 12 short entries, 20 selected IDs,
-12 actions and 4 KB in all. Control and direction-changing characters are removed and anything secret-shaped is
+12 actions, 24 lines of table or chart data and 4 KB in all. Control and direction-changing characters are removed and anything secret-shaped is
 redacted. Its revision moves only when the document changes, so saving the same value, a view-only save or ten edits
 between two turns count as one change or none.
 
@@ -2004,6 +2005,15 @@ Who writes the document:
   declared graph values. Media widgets are described from validated props and their bounded view state only: an
   image's alt text and known dimensions, a gallery's or carousel's selected item (`selectedNumber`, counted from
   1), a local video's playback status and position (a "playing" the player stopped renewing is read as paused), and a YouTube video's validated id and title ([§8.11](#811-media-widgets-and-semantic-state)).
+- **Tables and charts**, on their own or as parts of a composed surface, are described by the host from the node's
+  own rows, never from anything a page sends. A table gives its row count, how many rows match and how many are not
+  listed, the person's sort, search, filters and selection, its column labels, its totals, figures (min, max, sum) over
+  every matching row when rows are left out, and the first rows in the person's order (at most 8; fewer per part when a
+  surface has several). A bar, line or donut chart gives its series and its points, or the first and last of them with
+  figures over all. The page reports a table's view through the same route (`tableView`: sort, search, filters, page and
+  selected row IDs). The node keeps that view in memory only: after a restart the table is described in its default
+  order until the view changes again, and a detached window does not report its view. The sample travels to the model
+  provider with the turn, quoted as data.
 - **A widget in its own frame** proposes a summary, selected IDs and values with
   `semantic.publish(summary, selectedIds, values?)`. The host sends the last of a burst after 250 ms, validates it
   against a strict schema (`POST …/widgets/{instanceId}/semantic`), cleans it and marks it as the widget's own words. A
@@ -2037,7 +2047,8 @@ Example, from a frame:
     )
 
 Tests: [widget-semantic.spec.ts](../packages/contracts/test/widget-semantic.spec.ts) for the document and the note,
-[widget-semantic.spec.ts](../apps/runtime/test/widget-semantic.spec.ts) for the prompt, the routes and `inspect_ui`, and
+[widget-semantic.spec.ts](../apps/runtime/test/widget-semantic.spec.ts) for the prompt, the routes and `inspect_ui`,
+[widget-data-semantic.spec.ts](../apps/runtime/test/widget-data-semantic.spec.ts) for tables and charts, and
 the browser journey [widget-semantic.spec.ts](../apps/web/e2e/widget-semantic.spec.ts).
 
 ---

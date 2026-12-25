@@ -189,6 +189,7 @@ import { indexMessages, textOfMessage } from "../session-search.ts";
 import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from "./http.ts";
 import { STANDING_NOT_OFFERED, mayAnswerForGood, readStanding } from "./approval-standing.ts";
 import { exportTableCsv } from "./table-export.ts";
+import { recordTableView } from "../widget-view-reports.ts";
 import { devSessionRunning, readNodeDirectory } from "../application/widget-dev-store.ts";
 import { drawnByHost, installedWidgetIdsReader } from "../application/package-widget-ids.ts";
 
@@ -2255,7 +2256,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     });
   }
 
-  // /conversations/:id/widgets/:instanceId/semantic — what a frame says it shows, for the next turn (#195).
+  // /conversations/:id/widgets/:instanceId/semantic — what a frame says it shows, or how the page shows a table, for the
+  // next turn (#195).
   if (
     segments.length === 5 &&
     segments[2] === "widgets" &&
@@ -2265,6 +2267,9 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     const parsed = readJson(request);
     if (!parsed.ok) return parsed.response;
     const instanceId = segments[3] ?? "";
+    if (parsed.value.tableView !== undefined) {
+      return recordTableView(services, { conversationId, instanceId, report: parsed.value.tableView });
+    }
     const instance = getInstance(services.conductor, instanceId);
     if (instance === undefined) return fail(404, "RESOURCE_NOT_FOUND", "that instance is not on this node");
     if (instance.ownerPrincipalId !== runtime.identity.ownerPrincipalId) {

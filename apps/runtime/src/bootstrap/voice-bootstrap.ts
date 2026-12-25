@@ -54,6 +54,7 @@ import { cancelQuestion, FOLLOW_UP_QUESTION, pendingForConversation, PROJECT_LOO
 import { redactLocalPaths } from "../model-turn.ts";
 import { credentialSources } from "../readiness.ts";
 import { voiceCredential } from "../voice-live-check.ts";
+import { noteFocusedData } from "../widget-semantic.ts";
 import { meantByTurn, type MeantInput, type MeantTurn } from "../scene-grounding/index.ts";
 import { indexMessages } from "../session-search.ts";
 import { type NodeServices } from "../services.ts";
@@ -452,6 +453,9 @@ export async function answerSpokenSentence(
   services: NodeServices,
   { conversationId, text, at: spokenAt, commandLimit, voiceRevision, elsewhere, heard, onText, onProgress, onAppIntent, onWidgetPerform, widgetContext, widgetTarget, pointed, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal, voiceProject, symbolEdit, independentOfLookup }: SpokenSentenceInput,
 ): Promise<VoiceAnswerResult> {
+  // The widget a sentence was said to is the one on screen: a table or chart among them goes in the turn's note first,
+  // whether or not anyone has changed it.
+  if (widgetTarget !== undefined) noteFocusedData(services.conductor, conversationId, widgetTarget.instanceId);
   const forwardText = onText === undefined ? undefined : accumulateAnswerText(onText);
   // Bind the live row to the stored user message. Local voice replies can overlap
   // this work, so a final transcript cannot stand in for the end of the turn.

@@ -56,13 +56,17 @@ import {
   getDatasetForPrincipal,
   getLocalImage,
   getWidgetSemantic,
+  instanceIsInConversation,
+  listConversationInstanceIds,
   listTouchedWidgets,
   recordWidgetSemantic,
+  touchWidgetSemantic,
 } from "@clarkcant/storage";
 
 import { composedViewValues, readComposedView } from "./composition-view.ts";
 import { readMapTilePolicy } from "./map-tiles.ts";
 import { statedLayoutRows } from "./stated-data.ts";
+import { composedDataContent, showsRows, standaloneDataSemantic } from "./widget-data-semantic.ts";
 
 /**
  * What a widget a person changed means now, built from what this node holds (#195).
@@ -74,6 +78,8 @@ import { statedLayoutRows } from "./stated-data.ts";
 
 /** How many touched widgets a turn looks at. The note names fewer; `inspect_ui` can read these. */
 export const UI_CONTEXT_WIDGETS_READ = 8;
+/** How far back a turn looks for the newest table or chart the conversation shows. */
+const SHOWN_LOOKBACK = 10;
 
 export type SemanticDeps = WidgetDeps;
 
@@ -97,8 +103,9 @@ function actionsOf(deps: SemanticDeps, bindingIds: readonly string[]): SemanticA
 /**
  * The document for one instance, or undefined when this node no longer holds it.
  *
- * A composition says its period, its selected day and its graph values, read from the state row the node stores. A
- * status, progress or details card says what its props say. A widget in its own frame says what it proposed about
+ * A composition says its period, its selected day and its graph values, read from the state row the node stores, and a
+ * sample of its tables and charts. A table or chart of its own says the same of itself. A status, progress or details
+ * card says what its props say. A widget in its own frame says what it proposed about
  * itself, cleaned and bounded, marked as its own words. Anything else says what it is.
  */
 export function buildWidgetSemantic(
@@ -134,7 +141,22 @@ export function buildWidgetSemantic(
         ...(graph?.values ?? {}),
       },
       freshness: own?.ok === true ? "cached" : saved.size === 0 ? "live" : [...saved.values()].includes(undefined) ? "unknown" : "cached",
+      content: composedDataContent(deps, { instanceId, ownerPrincipalId: instance.ownerPrincipalId, composition, body, own, saved }),
       availableActions,
+    });
+  }
+
+  const data = standaloneDataSemantic(deps, instance);
+  if (data !== undefined) {
+    return normalizeSemanticDoc({
+      instanceId,
+      definitionId,
+      ...(typeof instance.props.title === "string" ? { title: instance.props.title } : {}),
+      summary: data.summary,
+      content: data.lines,
+      ...(data.selectedIds === undefined ? {} : { selectedIds: data.selectedIds }),
+      availableActions,
+      freshness: data.freshness,
     });
   }
 
@@ -456,14 +478,44 @@ export function voiceWidgetTarget(deps: SemanticDeps, instanceId: string) {
   };
 }
 
-/** The widgets a person changed in a conversation, newest first, each as it means now. */
+/** Whether a widget holds rows a person can ask about: a table, a chart, or a surface with one. */
+function holdsRows(deps: SemanticDeps, instanceId: string): boolean {
+  const instance = getInstance(deps, instanceId);
+  if (instance === undefined) return false;
+  if (showsRows(instance.definitionRef.id)) return true;
+  const composition = findCompositionByInstance(deps.db, instanceId, instance.ownerPrincipalId);
+  return composition?.sections.some((section) => showsRows(section.definitionRef.id)) === true;
+}
+
+/** A table or chart this conversation shows, which a turn may read although no one has changed it. */
+export function shownData(deps: SemanticDeps, conversationId: string, instanceId: string): boolean {
+  return instanceIsInConversation(deps.db, { conversationId, instanceId }) && holdsRows(deps, instanceId);
+}
+
+/** Put a focused table or chart first among what the next turn reads: a spoken question is about what is in front. */
+export function noteFocusedData(deps: SemanticDeps, conversationId: string, instanceId: string): void {
+  if (holdsRows(deps, instanceId)) touchWidgetSemantic(deps.db, { instanceId, conversationId, at: deps.now() as Instant });
+}
+
+/**
+ * The widgets a person changed in a conversation, newest first, each as it means now, and after them the newest table or
+ * chart the conversation shows: "which is the largest?" is asked of a table nobody has touched as often as of one
+ * somebody has.
+ */
 export function conversationUiContext(
   deps: SemanticDeps,
   conversationId: string,
   limit = UI_CONTEXT_WIDGETS_READ,
 ): { doc: WidgetSemanticDoc; revision: number }[] {
-  return listTouchedWidgets(deps.db, conversationId, limit).flatMap((row) => {
+  const touched = listTouchedWidgets(deps.db, conversationId, limit);
+  const entries = touched.flatMap((row) => {
     const current = refreshWidgetSemantic(deps, row.instanceId);
     return current === undefined ? [] : [current];
   });
+  const newest = listConversationInstanceIds(deps.db, conversationId, SHOWN_LOOKBACK).find((instanceId) => holdsRows(deps, instanceId));
+  if (newest !== undefined && !touched.some((row) => row.instanceId === newest)) {
+    const current = refreshWidgetSemantic(deps, newest);
+    if (current !== undefined) entries.push(current);
+  }
+  return entries;
 }

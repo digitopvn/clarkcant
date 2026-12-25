@@ -120,7 +120,7 @@ interface TaskRow {
  * be unit tested without a database.
  */
 export function taskMetricsForRange(
-  deps: MiniAppDataDeps,
+  deps: Pick<MiniAppDataDeps, "db" | "nodeId" | "now">,
   /** `locale` is the language the tiles' labels and hints are written in; Vietnamese when absent. */
   input: { period: CompositionPeriod; timezone: string; reference?: Date; locale?: AppIntentLocale },
 ): TaskMetricsResult {

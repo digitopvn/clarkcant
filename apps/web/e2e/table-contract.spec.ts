@@ -235,3 +235,27 @@ test("the table stays usable on a phone-sized screen", async ({ page }) => {
   await expect(frozen).toBeVisible();
   expect(checked).toBeGreaterThan(0);
 });
+
+test("Clark is told the rows in the order the person sees them", async ({ page }) => {
+  const widget = await openRevenueTable(page);
+  const reported = page.waitForResponse((response) => {
+    if (!/\/widgets\/[^/]+\/semantic$/u.test(response.url())) return false;
+    const body = response.request().postDataJSON() as { tableView?: { changed?: boolean; sort?: { direction?: string } | null } };
+    return body.tableView?.changed === true && body.tableView.sort?.direction === "desc";
+  });
+  await widget.locator("[data-sort-column='revenue']").click();
+  await widget.locator("[data-sort-column='revenue']").click();
+  await expect(revenueHeader(widget)).toHaveAttribute("aria-sort", "descending");
+  expect((await reported).status()).toBe(200);
+
+  // The fixture's model turn answers with the prompt it was given, so the reply shows what a model would read.
+  const question = "giao diện đang cho thấy gì";
+  await page.locator("[data-composer='true']").fill(question);
+  await page.locator("[data-composer='true']").press("Enter");
+  const reply = page.locator("[data-role='assistant']").filter({ hasText: `scripted reply to: ${question}` }).last();
+  await expect(reply).toContainText("60 rows", { timeout: 30_000 });
+  await expect(reply).toContainText("descending");
+  // Sixty rows, the largest revenue first: a sample, said to be one.
+  await expect(reply).toContainText("not listed");
+  await expect(reply).toContainText(/row 1: [^\n]*977/u);
+});

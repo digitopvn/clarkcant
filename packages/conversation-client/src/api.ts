@@ -180,6 +180,7 @@ import {
   type PairingList,
   type WebSessionView,
   type WebSignInCodeState,
+  type TableViewReport,
 } from "@clarkcant/contracts";
 import { JOB_LIST_LIMIT, browserTokenWireSchema, jobSnapshotWireSchema, type BrowserToken, type JobSnapshot, type TokenRequest } from "@clarkcant/widget-sdk";
 import { answerWidgetPerform } from "./frame-performs.ts";
@@ -2941,6 +2942,19 @@ export class GatewayClient {
     }
     const blob = await response.blob();
     return URL.createObjectURL(blob);
+  }
+
+  /** Tell the node how a table is being looked at: its order, search, filters, page and selected rows, never rows. */
+  async reportTableView(conversationId: string, instanceId: string, tableView: TableViewReport): Promise<void> {
+    const response = await this.#fetch(
+      `${this.#baseUrl}/conversations/${encodeURIComponent(conversationId)}/widgets/${encodeURIComponent(instanceId)}/semantic`,
+      {
+        method: "POST",
+        headers: { authorization: `Bearer ${this.#token}`, "content-type": "application/json" },
+        body: JSON.stringify({ tableView }),
+      },
+    );
+    if (!response.ok) throw new GatewayError(response.status, "TABLE_VIEW_REFUSED", "the table view could not be reported");
   }
 
   /**
