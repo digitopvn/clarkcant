@@ -68,6 +68,13 @@
     check("model-only tool", outcome(await request("tools/call", { name: "reset_tally", arguments: {} })));
     check("resources/read", outcome(await request("resources/read", { uri: "ui://tally/app.html" })));
     check("unknown method", outcome(await request("sampling/createMessage", {})));
+    check("webrtc", typeof window.RTCPeerConnection === "undefined" ? "unavailable" : "available");
+    // A nested frame would bring its own constructors, so it is taken out before it can load.
+    const nested = document.createElement("iframe");
+    nested.srcdoc = "<p>nested</p>";
+    document.body.appendChild(nested);
+    await new Promise((done) => setTimeout(done, 0));
+    check("nested frame", nested.isConnected ? "kept" : "removed");
     check("cookie", blockedBy(() => document.cookie));
     check("storage", blockedBy(() => window.localStorage.getItem("x")));
     check("host page", blockedBy(() => window.parent.document.title));

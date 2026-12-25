@@ -83,6 +83,8 @@ test("an action the widget invokes reaches the host and comes back", async ({ pa
    */
   await expect(document.locator("[data-widget-outcome-state='accepted']")).toBeVisible({ timeout: 20_000 });
   await expect(document.locator("[data-widget-outcome]")).toContainText("host đã nhận hành động");
+  // A connection the policy cannot limit is not offered to the widget.
+  expect(await document.locator("body").evaluate(() => typeof window.RTCPeerConnection)).toBe("undefined");
 });
 
 /*

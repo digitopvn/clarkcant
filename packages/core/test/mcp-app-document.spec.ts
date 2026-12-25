@@ -35,6 +35,9 @@ describe("the sandbox document of an MCP app", () => {
     expect(document).not.toContain(html);
     expect(document.match(/<\/script>/g)).toHaveLength(2);
     const data = /<script type="application\/json" id="app-document">(.*?)<\/script>/s.exec(document)?.[1] ?? "";
-    expect(JSON.parse(data)).toBe(html);
+    // The app runs behind the guard, which takes away what the policy cannot limit.
+    const carried = JSON.parse(data) as string;
+    expect(carried.endsWith(html)).toBe(true);
+    expect(carried.slice(0, carried.length - html.length)).toContain("RTCPeerConnection");
   });
 });

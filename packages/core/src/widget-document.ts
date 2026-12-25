@@ -14,6 +14,8 @@
 
 import { networkOriginProblem } from "@clarkcant/contracts";
 
+import { guardedDocument } from "./frame-egress-guard.ts";
+
 export interface WidgetDocumentInput {
   /** The author's entry file, as it is on disk. */
   html: string;
@@ -252,7 +254,8 @@ function beforeFirstScript(html: string, addition: string): string | undefined {
 }
 
 /**
- * The author's document, with the bootstrap added.
+ * The author's document, with the bootstrap added, and the guard that takes away what the policy cannot limit
+ * (`frame-egress-guard.ts`) in front of everything.
  *
  * Inserted before `</body>` when there is one, and appended otherwise — a widget whose markup is a bare fragment
  * still gets a bridge, because "your HTML was not well-formed" is not a reason for the bridge to be missing without
@@ -345,5 +348,6 @@ export function widgetDocument(input: WidgetDocumentInput): string {
   const html = watched ?? input.html;
   const added = watched === undefined ? `${failures}\n${bootstrap}` : bootstrap;
   const closing = html.lastIndexOf("</body>");
-  return closing === -1 ? `${html}\n${added}\n` : `${html.slice(0, closing)}${added}\n${html.slice(closing)}`;
+  const assembled = closing === -1 ? `${html}\n${added}\n` : `${html.slice(0, closing)}${added}\n${html.slice(closing)}`;
+  return guardedDocument(assembled, ` nonce="${input.nonce}" data-frame-guard`);
 }

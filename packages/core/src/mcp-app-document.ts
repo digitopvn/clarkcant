@@ -17,6 +17,8 @@
 
 import { MCP_APP_LEFT_METHOD, MCP_APP_MESSAGE_MAX_CHARS, networkOriginProblem } from "@clarkcant/contracts";
 
+import { guardedDocument } from "./frame-egress-guard.ts";
+
 export interface McpAppDocumentPolicyInput {
   /** `frame-ancestors` sources, from `resolveFrameAncestors`. */
   frameAncestors: string;
@@ -65,7 +67,7 @@ export function mcpAppProxyDocument(html: string): string {
 <style>html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent}iframe{display:block;width:100%;height:100%;border:0;background:transparent}</style>
 </head>
 <body>
-<script type="application/json" id="app-document">${scriptJson(html)}</script>
+<script type="application/json" id="app-document">${scriptJson(guardedDocument(html))}</script>
 <script>
 (() => {
   "use strict";
