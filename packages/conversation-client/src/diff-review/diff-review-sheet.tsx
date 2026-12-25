@@ -68,13 +68,16 @@ async function readChange(actions: GitObservationActions, review: OpenDiffReview
   return { status: "ready", revision, files: readPatch(patch.patch), canBringIn: checked.canBringIn === true };
 }
 
+/** The composer, the voice bar and what the voice bar stands above it. */
+const BOTTOM_BARS = [".cc-composer-wrap", ...[".cc-voice", ".cc-orb-tray-wrap", ".cc-orb-tray-ways"].map((part) => `.cc-voice-scrim[data-voice-collapsed="true"] ${part}`)].join(", ");
+
 /** How far from the bottom of the window the composer and the voice bar reach, so the sheet ends above them. */
 function useAboveComposer(): number {
   const [bottom, setBottom] = useState(120);
   useLayoutEffect(() => {
     const measure = (): void => {
       let top = window.innerHeight;
-      for (const bar of document.querySelectorAll('.cc-composer-wrap, .cc-voice-scrim[data-voice-collapsed="true"] .cc-voice')) {
+      for (const bar of document.querySelectorAll(BOTTOM_BARS)) {
         const box = bar.getBoundingClientRect();
         if (box.height > 0) top = Math.min(top, box.top);
       }

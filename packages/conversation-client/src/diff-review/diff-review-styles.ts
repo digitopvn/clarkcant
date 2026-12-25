@@ -35,7 +35,7 @@ button.cc-diff-line { cursor: pointer; }
 .cc-diff-line[data-kind="remove"] { background: color-mix(in srgb, var(--cc-danger) 14%, transparent); }
 button.cc-diff-line:hover { box-shadow: inset 0 0 0 1px var(--cc-border); }
 button.cc-diff-line:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: -2px; }
-.cc-diff-line[data-pointed="true"] { box-shadow: inset 0 0 0 2px var(--cc-accent); background: color-mix(in srgb, var(--cc-accent) 18%, transparent); }
+.cc-diff-line[data-pointed="true"], button.cc-diff-line[data-pointed="true"]:hover { box-shadow: inset 0 0 0 2px var(--cc-accent); background: color-mix(in srgb, var(--cc-accent) 18%, transparent); }
 .cc-diff-number { color: var(--cc-text-tertiary); text-align: end; padding-inline-end: 1ch; user-select: none; }
 .cc-diff-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cc-diff-chip { margin: var(--cc-space-xxs) var(--cc-space-sm) var(--cc-space-xs); padding: var(--cc-space-xs) var(--cc-space-sm); border: 1px solid var(--cc-accent); border-radius: var(--cc-radius-badge); background: var(--cc-elevated); font-family: inherit; }
