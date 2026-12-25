@@ -47,6 +47,9 @@ export const SENSITIVE_APPS = Object.freeze([
  */
 const PERSON_ANSWERS_MS = 60_000;
 
+/** A file URL the Mac gave, read as a path on the Mac whatever system reads the answer, as the tests of it do. */
+const macPath = (url) => fileURLToPath(url, { windows: false });
+
 const plain = (name) => name.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 /** The starts of the names of every app that is kept out. Letters and digits only. @param {readonly string[]} excluded */
@@ -147,7 +150,7 @@ export function createDesktopSystem(input) {
       answer = await helper(signal, selectionScript(ownPid), readWindowsSelection, { told: { [KEPT_OUT_VARIABLE]: keptOut(excluded()).join(" ") } });
     } else if (session.kind === "macos") {
       const trusted = input.accessibilityTrusted?.() === true;
-      answer = await helper(signal, osascriptArgs(MACOS_SELECTION, ownPid, trusted ? 1 : 0, keptOut(excluded()).join(" "), SENSITIVE_APPS.join(" ")), (stdout) => readMacosSelection(stdout, fileURLToPath), { asksPerson: known.selection !== "ok" });
+      answer = await helper(signal, osascriptArgs(MACOS_SELECTION, ownPid, trusted ? 1 : 0, keptOut(excluded()).join(" "), SENSITIVE_APPS.join(" ")), (stdout) => readMacosSelection(stdout, macPath), { asksPerson: known.selection !== "ok" });
     } else if (session.kind === "x11") {
       answer = await x11Selection();
     } else {
