@@ -221,8 +221,8 @@ describe("fitting data to a tool", () => {
 
   it("counts only the values that do not read, in a column that reads mostly as words", () => {
     const read = field("read", "Đã đọc", { type: "boolean", cell: "boolean" });
-    expect(bind([read], "Đã đọc\ncó\nchưa\nCó").preview.fields[0]?.issues).toEqual([
-      { code: "type", choice: false, detail: { count: 1, total: 3, expected: "boolean", example: "chưa" } },
+    expect(bind([read], "Đã đọc\ncó\nđể sau\nCó").preview.fields[0]?.issues).toEqual([
+      { code: "type", choice: false, detail: { count: 1, total: 3, expected: "boolean", example: "để sau" } },
     ]);
     const day = field("day", "Ngày", { type: "date" });
     expect(bind([day], "Ngày\n2027-01-02\nmai\nmốt\n2027-02-03").preview.fields[0]?.issues).toEqual([
@@ -232,6 +232,20 @@ describe("fitting data to a tool", () => {
     expect(bind([amount], "Số\n1,5\nchưa\nrồi").preview.fields[0]?.issues).toEqual([
       { code: "type", choice: false, detail: { count: 2, total: 3, expected: "number", example: "chưa" } },
     ]);
+  });
+
+  it("reads \"rồi\" and \"chưa\" as yes and no, and shows yes and no in the reader's words", () => {
+    const paid = field("paid", "Đã trả", { type: "boolean", cell: "boolean" });
+    const written = bind([paid], "Đã trả\nrồi\nChưa\ncó");
+    expect(written.preview.fields[0]?.issues).toEqual([]);
+    expect(written.filled?.rows).toEqual([{ paid: true }, { paid: false }, { paid: true }]);
+    expect(written.preview.fields[0]?.examples).toEqual([{ from: "rồi", to: "có" }, { from: "Chưa", to: "không" }, { from: "có", to: "có" }]);
+    // A JSON source writes its own true and false, which are nobody's words.
+    expect(bind([paid], '[{"Đã trả":true},{"Đã trả":false}]').preview.fields[0]?.examples).toEqual([
+      { from: "có", to: "có" },
+      { from: "không", to: "không" },
+    ]);
+    expect(profileColumn("Đã trả", ["rồi", "chưa"]).type).toBe("boolean");
   });
 
   it("reads an average as databases write it, with more decimals than anybody measures", () => {

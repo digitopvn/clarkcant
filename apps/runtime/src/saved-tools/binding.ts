@@ -11,6 +11,7 @@ import type {
   SavedToolRow,
   SavedToolUnit,
 } from "@clarkcant/contracts";
+import { formatCell } from "@clarkcant/contracts";
 
 import { type Match, proposeColumns, typeFits } from "./matching.ts";
 import type { SourceTable } from "./sources.ts";
@@ -184,7 +185,7 @@ function readField(
 
 /**
  * A column that is mostly of another kind than the field. Only the values that do not read as the field's kind are
- * counted and one of those is quoted: a "chưa" among "có" is what is wrong, not every value.
+ * counted and one of those is quoted: a "để sau" among "có" is what is wrong, not every value.
  */
 function readOtherKind(
   field: SavedToolField,
@@ -297,10 +298,14 @@ export function bindInput(request: BindInput): BoundInput {
     }
     readers.set(field.key, { column: match.column, read: reading.read });
     if (reading.shownUnit !== undefined) units.set(field.key, reading.shownUnit);
+    // A yes or no is shown as the tool will show it, in the reader's words, never as "true".
+    const yesNo = (value: boolean): string => formatCell(value, { type: "boolean" }, request.locale === "vi" ? "vi" : "en");
     const examples = cells.filter((cell) => !isBlank(cell)).slice(0, EXAMPLES).map((cell) => {
       const to = reading.read(cell);
-      return { from: String(cell).slice(0, 80), to: to === undefined || to === null ? "" : field.cell === "number" && typeof to === "number"
-        ? writeQuantity(to, reading.shownUnit, request.locale) : String(to).slice(0, 80) };
+      const shown = to === undefined || to === null ? ""
+        : typeof to === "boolean" ? yesNo(to)
+        : field.cell === "number" && typeof to === "number" ? writeQuantity(to, reading.shownUnit, request.locale) : String(to).slice(0, 80);
+      return { from: typeof cell === "boolean" ? yesNo(cell) : String(cell).slice(0, 80), to: shown };
     });
     return {
       ...fieldPreview(field, match, choice, reading.issues, examples),
