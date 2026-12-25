@@ -629,6 +629,26 @@ describe("what is running while a message arrives", () => {
     await machine.catch(() => undefined);
   });
 
+  it("keeps the person's words out of a turn that may not change the canvas, and answers them in one that may", async () => {
+    const adapter = new HangingAdapter({ script: ["Đã bấm nút.", "Đã đổi canvas."] });
+    const turn = await createModelTurn({ env: ENV, cwd: process.cwd(), adapter });
+    // A widget's button or an approval's continuation: the person's channel, but not words they typed.
+    const button = turn!.answer({ conversationId: CONVERSATION, principal: PRINCIPAL, text: "làm tiếp", messageId: "msg_1", origin: "person" });
+    await adapter.promptsReached(1);
+
+    expect(await turn!.steer(CONVERSATION, "xoá ảnh đó đi", "person", undefined, true)).toBe(false);
+    const typed = turn!.answer({ conversationId: CONVERSATION, principal: PRINCIPAL, text: "xoá ảnh đó đi", messageId: "msg_2", origin: "person", personAsked: true });
+    expect(adapter.steered).toEqual([]);
+
+    adapter.release?.();
+    await button;
+    await adapter.promptsReached(2);
+    // Their own turn takes what they add to it.
+    expect(await turn!.steer(CONVERSATION, "cả ảnh kia nữa", "person", undefined, true)).toBe(true);
+    adapter.release?.();
+    expect((await typed).steered).toBeUndefined();
+  });
+
   it("reads a waiting message's start-time data only once its own turn starts, after the running turn ended", async () => {
     const adapter = new HangingAdapter({ script: ["Câu trả lời.", "Câu thứ hai."] });
     const turn = await createModelTurn({ env: ENV, cwd: process.cwd(), adapter });

@@ -81,6 +81,8 @@ describe("a restart while a task only waits for a place", () => {
     await goesWithItsNode(pid);
     recoverNodeTasks(node.services, node.journal.nodeBootId);
     expect(node.task(working)?.state).toBe("uncertain");
+    // The record of its process was overwritten above, so nothing in the node can end it.
+    if (process.platform !== "win32") process.kill(pid, "SIGKILL");
   });
 });
 

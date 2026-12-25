@@ -1603,7 +1603,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
        */
       const needsOwnTurn = attachedFiles || imageToolScope(text, "chat", []) === "website";
       if (action === "steer" || (action === "background" && needsOwnTurn)) {
-        if (!needsOwnTurn && (await control.steer(conversationId, text, composerSurface(request).origin))) {
+        const from = composerSurface(request);
+        if (!needsOwnTurn && (await control.steer(conversationId, text, from.origin, undefined, from.surface !== undefined && from.origin === "person"))) {
           return json(202, {
             accepted: true,
             resolution: "steered",
@@ -1893,13 +1894,11 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     const parsed = readJson(request);
     if (!parsed.ok) return parsed.response;
 
-    // Held back until the turn is over, like the plain message route: the page runs it when it hears the answer was taken.
-    const hostControl: AppIntentDecision[] = [];
-    const answered = await answerQuestionForNode(services, {
+    const answer = (onAppIntent: (decision: AppIntentDecision) => void) => answerQuestionForNode(services, {
       conversationId,
       principal,
       questionId,
-      onAppIntent: (decision) => void hostControl.push(decision),
+      onAppIntent,
       text: parsed.value.text,
       optionIds: parsed.value.optionIds,
       confirmed: parsed.value.confirmed,
@@ -1908,10 +1907,36 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       // Who answered, from the surface mark like a message: the page's card, or a program on a machine surface.
       origin: composerSurface(request).origin,
     });
-    if (!answered.ok) {
-      const status = answered.code === "QUESTION_NOT_FOUND" ? 404 : 409;
-      return fail(status, answered.code, answered.message);
+    const refusedStatus = (code: string): number => (code === "QUESTION_NOT_FOUND" ? 404 : 409);
+
+    // A page that reads the answer as a stream runs what Clark asks of the screen while the turn goes on, so Clark
+    // hears whether it was done, as with a streamed message.
+    if (request.headers.accept?.includes("text/event-stream")) {
+      return {
+        status: 200,
+        body: null,
+        stream: {
+          contentType: "text/event-stream",
+          run: async (send) => {
+            try {
+              const answered = await answer((decision) => {
+                services.hostControl.expect(decision);
+                send(sse("host-control", { decision }));
+              });
+              if (!answered.ok) return send(sse("error", { status: refusedStatus(answered.code), code: answered.code, message: answered.message }));
+              send(sse("done", { ok: true, note: answered.note, timeline: buildTimeline(services, { conversationId }) }));
+            } catch (cause) {
+              send(sse("error", { status: 500, code: "TURN_FAILED", message: cause instanceof Error ? cause.message : String(cause) }));
+            }
+          },
+        },
+      };
     }
+
+    // Without a stream it is held back until the turn is over, like the plain message route: the caller runs it then.
+    const hostControl: AppIntentDecision[] = [];
+    const answered = await answer((decision) => void hostControl.push(decision));
+    if (!answered.ok) return fail(refusedStatus(answered.code), answered.code, answered.message);
 
     return json(200, {
       ok: true,

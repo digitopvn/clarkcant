@@ -2244,15 +2244,72 @@ export class GatewayClient {
     conversationId: string,
     questionId: string,
     answer: { text?: string; optionIds?: string[]; confirmed?: boolean; viaVoice?: boolean },
+    /** Run what Clark asks of the screen while it carries on, so it hears whether that was done. */
+    onDecision?: (decision: AppIntentDecision) => void,
   ): Promise<{ ok: boolean; note: string; timeline: Timeline; hostControl: AppIntentDecision[] }> {
-    const result = await this.#call<{ ok: boolean; note: string; timeline: Timeline; hostControl?: unknown[] }>(
-      "POST",
-      `/conversations/${conversationId}/questions/${encodeURIComponent(questionId)}/answer`,
-      answer,
-      // The answer opens a turn, and it is the person's, clicked or said on this page.
-      { composer: true },
-    );
-    return { ...result, hostControl: (result.hostControl ?? []).flatMap((sent) => appIntentDecisionSchema.safeParse(sent).data ?? []) };
+    const path = `/conversations/${conversationId}/questions/${encodeURIComponent(questionId)}/answer`;
+    if (onDecision === undefined) {
+      const result = await this.#call<{ ok: boolean; note: string; timeline: Timeline; hostControl?: unknown[] }>(
+        "POST",
+        path,
+        answer,
+        // The answer opens a turn, and it is the person's, clicked or said on this page.
+        { composer: true },
+      );
+      return { ...result, hostControl: (result.hostControl ?? []).flatMap((sent) => appIntentDecisionSchema.safeParse(sent).data ?? []) };
+    }
+
+    const response = await this.#fetch(`${this.#baseUrl}${path}`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${this.#token}`,
+        "content-type": "application/json",
+        accept: "text/event-stream",
+        [COMPOSER_SURFACE_HEADER]: "composer",
+      },
+      body: JSON.stringify(answer),
+    });
+    const refused = (status: number, record: Record<string, unknown>): GatewayError =>
+      new GatewayError(
+        status,
+        typeof record.code === "string" ? record.code : "UNKNOWN",
+        typeof record.message === "string" ? record.message : "the request failed",
+      );
+    if (!response.ok) {
+      let record: Record<string, unknown> = {};
+      try {
+        record = (await response.json()) as Record<string, unknown>;
+      } catch {
+        // The refusal is still a refusal; only its wording is missing.
+      }
+      throw refused(response.status, record);
+    }
+    const incomplete = (): GatewayError =>
+      new GatewayError(response.status, "STREAM_INCOMPLETE", "the node ended the stream before the answer was finished");
+    const reader = response.body?.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const chunk = await reader?.read().catch((): never => {
+        throw incomplete();
+      });
+      if (chunk === undefined || chunk.done) throw incomplete();
+      buffer += decoder.decode(chunk.value, { stream: true });
+      const parsed = parseSseChunk(buffer);
+      buffer = parsed.rest;
+      for (const frame of parsed.events) {
+        const payload = JSON.parse(frame.data) as Record<string, unknown>;
+        if (frame.event === "host-control") {
+          const decision = appIntentDecisionSchema.safeParse(payload.decision);
+          if (decision.success) onDecision(decision.data);
+        } else if (frame.event === "error") {
+          throw refused(typeof payload.status === "number" ? payload.status : response.status, payload);
+        } else if (frame.event === "done") {
+          // SAFETY: the node's own timeline, read defensively at each use, as on every other route here.
+          return { ok: true, note: typeof payload.note === "string" ? payload.note : "", timeline: payload.timeline as Timeline, hostControl: [] };
+        }
+      }
+    }
   }
 
   cancelQuestion(conversationId: string, questionId: string): Promise<{ ok: boolean; timeline: Timeline }> {
