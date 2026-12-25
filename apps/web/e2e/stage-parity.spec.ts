@@ -197,3 +197,29 @@ test("a change in a card beside the Orb wraps rather than running out of sight",
   expect(hidden.length).toBeGreaterThan(0);
   expect(Math.max(...hidden)).toBeLessThanOrEqual(0);
 });
+
+test("while talking, the words being heard and Clark's reply are read on the stage above the voice bar", async ({ page, request }) => {
+  const HEARING = "đặt cho tui một biểu đồ";
+  // The fixture only ever sends finished sentences, so its transcript frames are replaced by one still being heard.
+  // The turn the node runs for what was said is untouched, and so is the reply it writes into the conversation.
+  await page.routeWebSocket(/\/voice(?:\?|$)/u, (socket) => {
+    const node = socket.connectToServer();
+    node.onMessage((message) => {
+      const transcript = typeof message === "string" && message.includes('"type":"transcript"');
+      socket.send(transcript ? JSON.stringify({ type: "transcript", role: "user", text: HEARING, final: false }) : message);
+    });
+  });
+  await openStage(page, request);
+  await page.locator('[data-voice-open="true"]').click();
+  await expect(page.locator('.cc-voice-scrim[data-voice-collapsed="true"]')).toBeVisible();
+  const heard = page.locator("[data-stage-hearing]");
+  await expect(heard).toContainText(HEARING, { timeout: 20_000 });
+  await expect(heard).toBeInViewport({ ratio: 1 });
+  const reply = page.locator('[data-role="assistant"]').last();
+  await expect(reply).toContainText(FIXTURE_REPLY, { timeout: 20_000 });
+  await expect(reply).toBeInViewport();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(heard).toBeInViewport({ ratio: 1 });
+  await expect(reply).toBeInViewport();
+  await page.locator("[data-voice-end]").click();
+});
