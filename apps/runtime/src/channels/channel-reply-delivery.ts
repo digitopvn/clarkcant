@@ -129,7 +129,7 @@ export async function deliverChannelReply(
       settle({ state: decision.kind === "ask" ? "held" : "refused", reason: decision.reason });
       appendHostReply(services, {
         conversationId: input.message.conversationId,
-        text: words.replyNotSent(provider, { kind: "policy", reason: decision.reason }),
+        text: words.replyNotSent(provider, { kind: "policy" }),
         at: deps.now(),
       });
       break;
@@ -196,7 +196,7 @@ export async function deliverChannelReply(
       settle({ state: "failed", effectId: opened.effect.effectId, reason: outcome.reason.slice(0, 1000) });
       appendHostReply(services, {
         conversationId: input.message.conversationId,
-        text: words.replyNotSent(provider, { kind: "provider", reason: outcome.reason.slice(0, 300) }),
+        text: words.replyNotSent(provider, { kind: "provider" }),
         at: deps.now(),
       });
       break;

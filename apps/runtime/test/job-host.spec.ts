@@ -94,7 +94,8 @@ describe("durable package job host", () => {
     expect(host.recover()).toBe(1);
     expect(reports).toHaveLength(1);
     expect(reports[0]).toContain("may have finished part of it");
-    expect(reports[0]).toContain("example.export@1");
+    expect(reports[0]).toContain("Its work was interrupted");
+    expect(reports[0]).not.toContain("example.export@1");
     expect(host.canAdmit()).toBe(true);
     expect(host.recover()).toBe(0);
     expect(reports).toHaveLength(1);
@@ -110,7 +111,7 @@ describe("durable package job host", () => {
 
     expect(host.recover()).toBe(1);
     expect(reports).toEqual([{
-      text: "Việc example.export@1 của gói bị gián đoạn khi Clark khởi động lại. Gói có thể đã làm xong một phần; hãy xem lại trước khi thử lại.",
+      text: "Việc được giao của gói bị gián đoạn khi Clark khởi động lại. Gói có thể đã làm xong một phần; hãy xem lại trước khi thử lại.",
       language: "vi",
     }]);
   });
@@ -233,8 +234,8 @@ describe("durable package job host", () => {
 
   it("names what a finished job produced and what to do next", () => {
     const ref = (name: string) => ({ v: 1, artifactId: `art_${name}`, kind: "fixed", mimeType: "image/png", sizeBytes: 1, name }) as never;
-    expect(jobEndNotice({ capabilityRef: "example.export@1" as never, status: "completed", resultRefs: [ref("a.png")] }, { status: "completed" }, "en"))
-      .toBe("The package finished example.export@1 and made “a.png”. Open its widget to use it.");
+    expect(jobEndNotice({ capabilityRef: "example.export@1" as never, status: "completed", resultRefs: [ref("a.png")] }, { status: "completed" }, "en", "Export pictures"))
+      .toBe("The package finished “Export pictures” and made “a.png”. Open its widget to use it.");
     expect(jobEndNotice({
       capabilityRef: "example.export@1" as never, status: "completed",
       resultRefs: [ref("1.png"), ref("2.png"), ref("3.png"), ref("4.png")],
@@ -255,7 +256,7 @@ describe("durable package job host", () => {
       jobEndNotice({ capabilityRef: "example.export@1" as never, status: "cancelled", resultRefs: [] }, { status: "cancelled", sent: false }),
       jobEndNotice({ capabilityRef: "example.export@1" as never, status: "failed", resultRefs: [] }, { status: "failed", sent: true }),
     ];
-    expect(said[0]).toBe("Việc example.export@1 của gói đã xong và tạo ra “a.png”. Mở widget của nó để dùng tệp này.");
+    expect(said[0]).toBe("Việc được giao của gói đã xong và tạo ra “a.png”. Mở widget của nó để dùng tệp này.");
     for (const sentence of said) expect(sentence).not.toMatch(english);
   });
 

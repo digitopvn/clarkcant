@@ -83,7 +83,7 @@ import { runReadmeUndo } from "./readme-undo.ts";
 import { signalTree, stopTree } from "./process-tree.ts";
 import { stopCommandsForTask } from "./run-command.ts";
 import { enforceSendBoundary, isDataClassUnavailable, modelName } from "./send-boundary.ts";
-import { type DispatchRefusal, type TaskSettledReason, dispatchRefusalMessage } from "./task-settled-text.ts";
+import { type DispatchRefusal, type InputProblem, type TaskSettledReason, dispatchRefusalMessage } from "./task-settled-text.ts";
 import {
   BROWSER_CAPABILITY,
   type TaskBrowserAdmission,
@@ -378,7 +378,9 @@ export interface TaskDispatcherDeps {
 }
 
 /** Where a task's files were put: `read` to be added to what its worker reads, and `note` to say where they are. */
-export type PlacedInputs = { ok: true; read: readonly string[]; note: string; release: () => void } | { ok: false; detail: string };
+export type PlacedInputs =
+  | { ok: true; read: readonly string[]; note: string; release: () => void }
+  | { ok: false; detail: string; file?: string; why?: InputProblem };
 
 /** What a run may touch, decided from the task before a worker exists. */
 type RootPlan =
@@ -1018,7 +1020,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     };
     const editRefusal = (): DispatchRefusal => {
       if (stopped.aborted) return { code: "stopped-before-start" };
-      return { code: "worker-failed", detail: editLocale() === "vi"
+      return { code: "worker-failed", check: "edit", detail: editLocale() === "vi"
         ? "Chưa xác nhận được bản sửa. Hãy kiểm tra tệp đã chọn, phiên bản dự án, mô hình và quyền truy cập."
         : "No edit was confirmed. Check the selected file, project revision, model and permissions." };
     };
@@ -1064,7 +1066,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
 
     const scheduled = isScheduledProject(deps, task);
-    const changedSchedule = { code: "worker-failed", detail: "Check the timer, model, project access and execution policy." } as const;
+    const changedSchedule = { code: "worker-failed", check: "schedule", detail: "Check the timer, model, project access and execution policy." } as const;
     if (scheduled && (job.capabilityRef !== CONTROLLED_CODE_TASK.ref || job.executionNodeId !== deps.conductor.nodeId ||
         scheduledProjectWait(deps, task, "started"))) {
       freeLease();
@@ -1100,7 +1102,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     const hostDraft = gallery || undo;
     const website = task.origin?.kind === "interactive" ? task.origin.websiteCapture : undefined;
     const websiteOwner = website && deps.ownerPrincipalId?.();
-    const invalidCapture = { code: "worker-failed", detail: "Check the public project website and capture permissions." } as const;
+    const invalidCapture = { code: "worker-failed", check: "capture", detail: "Check the public project website and capture permissions." } as const;
     if ((website || job.capabilityRef === PUBLIC_HOMEPAGE.ref) &&
       (!website || hostDraft || !websiteOwner || !deps.websiteProjects || job.executionNodeId !== deps.conductor.nodeId ||
       job.capabilityRef !== PUBLIC_HOMEPAGE.ref || !validWebsiteTask(deps.conductor, task, websiteOwner, website) ||
@@ -1110,7 +1112,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       return;
     }
     const galleryHost = deps.readmeImages;
-    const invalidDraft = { code: "worker-failed", detail: README_DRAFT_FAILURES.source } as const;
+    const invalidDraft = { code: "worker-failed", check: "draft", detail: README_DRAFT_FAILURES.source } as const;
     const draftRefusal = (): DispatchRefusal => stopped.aborted ? { code: "stopped-before-start" } : invalidDraft;
     if (hostDraft && ((gallery && undo) || task.origin?.kind !== "interactive" || task.origin.turnOrigin !== "person" ||
       task.origin.principalId !== deps.ownerPrincipalId?.() || !galleryHost || job.executionNodeId !== deps.conductor.nodeId ||
@@ -1402,7 +1404,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     if (inputs !== undefined && !inputs.ok) {
       freeLease();
       await takeAwayWorktrees(job.taskId, task.conversationId, worktrees);
-      await refuse(job, { code: "inputs-not-placed", detail: inputs.detail });
+      const { ok: _, ...problem } = inputs;
+      await refuse(job, { code: "inputs-not-placed", ...problem });
       return;
     }
     if (inputs !== undefined) read.push(...inputs.read);

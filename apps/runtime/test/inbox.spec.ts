@@ -36,6 +36,7 @@ import {
   transaction,
 } from "@clarkcant/storage";
 
+import { SpokenError } from "../src/work-supervisor.ts";
 import { AGENT_FILES_DIGEST } from "../src/coding-agents/agent-requests.ts";
 import { handleRequest, type GatewayDeps, type GatewayRequest, type GatewayResponse } from "../src/gateway.ts";
 import { QUESTION_TTL_MS, answerQuestion, createQuestion } from "../src/interactions.ts";
@@ -1024,7 +1025,7 @@ describe("background work reports into the inbox", () => {
       interrupt: () => false,
       steer: async () => false,
       runInBackground: async () => {
-        throw new Error("hết hạn mức model");
+        throw new SpokenError("hết hạn mức model");
       },
     };
 
@@ -1036,6 +1037,31 @@ describe("background work reports into the inbox", () => {
     const [notice] = (await readInboxOverHttp()).notices;
     expect(notice).toMatchObject({ severity: "error" });
     expect(notice?.body).toContain("hết hạn mức model");
+  });
+
+  it("says a plain failure, not the error itself, when nobody wrote the error for a person", async () => {
+    const conversationId = await createConversation();
+    services.turnControl = {
+      running: () => [],
+      interrupt: () => false,
+      steer: async () => false,
+      runInBackground: async () => {
+        throw new Error("ENOSPC: no space left on device, write");
+      },
+    };
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      await request("POST", "/background-sessions", { conversationId, text: "đọc log" });
+      await vi.waitFor(async () => {
+        expect((await readInboxOverHttp()).notices).toHaveLength(1);
+      });
+      const [notice] = (await readInboxOverHttp()).notices;
+      expect(notice?.body).toContain("Việc nền không xong vì có lỗi khi chạy");
+      expect(notice?.body).not.toContain("ENOSPC");
+      expect(stderr.mock.calls.map((call) => String(call[0])).join("")).toContain("ENOSPC");
+    } finally {
+      stderr.mockRestore();
+    }
   });
 });
 

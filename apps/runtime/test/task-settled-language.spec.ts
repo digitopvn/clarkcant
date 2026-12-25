@@ -195,20 +195,33 @@ describe("the host's sentence for a settled task", () => {
     }
   });
 
-  it("quotes text the node did not write, in either language, instead of blending it in", () => {
-    const quotedDetails: Array<[DispatchRefusal, string]> = [
-      [{ code: "worker-failed", detail: "spawn ENOENT" }, "“spawn ENOENT”"],
-      [{ code: "model-not-chosen", detail: "routing table is empty" }, "“routing table is empty”"],
-      [{ code: "worktree-failed", detail: "fatal: not a git repository" }, "“fatal: not a git repository”"],
-      [{ code: "capability-busy", capabilityRef: "project.file.read@1", detail: "lease store unavailable" }, "“lease store unavailable”"],
+  it("leaves the text of an error to the task's evidence, in either language", () => {
+    const withDetails: Array<[DispatchRefusal, string]> = [
+      [{ code: "worker-failed", detail: "spawn ENOENT" }, "spawn ENOENT"],
+      [{ code: "model-not-chosen", detail: "routing table is empty" }, "routing table is empty"],
+      [{ code: "worktree-failed", detail: "fatal: not a git repository" }, "fatal: not a git repository"],
+      [{ code: "inputs-not-placed", detail: "EACCES: permission denied" }, "EACCES"],
+      [{ code: "capability-busy", capabilityRef: "project.file.read@1", detail: "lease store unavailable" }, "lease store unavailable"],
     ];
-    for (const [reason, quote] of quotedDetails) {
-      expect(taskSettledText({ message: "", reason }, "en"), reason.code).toContain(quote);
-      expect(taskSettledText({ message: "", reason }), reason.code).toContain(quote);
+    for (const [reason, detail] of withDetails) {
+      expect(taskSettledText({ message: "", reason }, "en"), reason.code).not.toContain(detail);
+      expect(taskSettledText({ message: "", reason }), reason.code).not.toContain(detail);
     }
     expect(taskSettledText({ message: "", reason: { code: "worker-failed", detail: "spawn ENOENT" } }, "en")).toBe(
-      "it could not run: “spawn ENOENT”",
+      "something went wrong and it could not run; you can ask for it again",
     );
+  });
+
+  it("keeps what to check, and which file, where this node knows them", () => {
+    const edit: DispatchRefusal = { code: "worker-failed", detail: "No edit was confirmed.", check: "edit" };
+    expect(taskSettledText({ message: "", reason: edit }, "en")).toContain("check the selected file");
+    expect(taskSettledText({ message: "", reason: edit })).toContain("hãy kiểm tra tệp đã chọn");
+    const occupied: DispatchRefusal = { code: "inputs-not-placed", detail: "raw", why: "occupied", file: "docs/a.md" };
+    expect(taskSettledText({ message: "", reason: occupied }, "en")).toContain("“docs/a.md” already holds something else");
+    expect(taskSettledText({ message: "", reason: occupied })).toContain("“docs/a.md” đang có nội dung khác");
+  });
+
+  it("quotes what a run reported instead of blending it in", () => {
     expect(
       taskSettledText({ message: "", reason: { code: "not-accepted", gate: { kind: "nothing-verified" }, runSummary: "ran the tests" } }, "en"),
     ).toContain("“ran the tests”");

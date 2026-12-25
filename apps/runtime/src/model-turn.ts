@@ -116,6 +116,7 @@ import {
   reportSessionTelemetry,
   topicShift,
 } from "./session-policy.ts";
+import { SpokenError } from "./work-supervisor.ts";
 
 /**
  * One view a model may ask for.
@@ -3568,7 +3569,7 @@ export async function createModelTurn(options: {
         if (!backgroundStops.has(stop)) throw new DOMException("The background worker was stopped.", "AbortError");
         // Pi can resolve a failed prompt after streaming partial text. Only a successful run may publish its reply.
         // Provider diagnostics can echo credentials. The conversation and inbox persist this message.
-        if (providerFailed) throw new Error(language() === "vi"
+        if (providerFailed) throw new SpokenError(language() === "vi"
           ? "nhà cung cấp mô hình đã báo lỗi. Hãy thử lại hoặc chọn mô hình khác."
           : "the model provider reported an error. Retry or choose another model.");
       } finally {

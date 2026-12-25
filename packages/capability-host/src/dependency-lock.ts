@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 
 import {
@@ -393,7 +393,10 @@ export function writeDependencyLock(input: {
 
   const directory = dirname(path);
   mkdirSync(directory, { recursive: true });
-  writeFileSync(path, `${JSON.stringify(input.lock, null, 2)}\n`, { mode: 0o600 });
+  // Whole or not at all: a backup copies this folder while the node runs.
+  const unfinished = `${path}.partial`;
+  writeFileSync(unfinished, `${JSON.stringify(input.lock, null, 2)}\n`, { mode: 0o600 });
+  renameSync(unfinished, path);
   return { ok: true, path };
 }
 

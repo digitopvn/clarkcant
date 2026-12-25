@@ -177,7 +177,7 @@ describe("the notices about lost messages, a stuck pairing, expiry, GitHub watch
       ...Object.values(en.expired),
       ...Object.values(en.packageJob),
       en.githubPolling.title("acme/widgets"),
-      en.githubPolling.keepsFailing("acme/widgets", 3, "timeout"),
+      en.githubPolling.keepsFailing("acme/widgets", 3),
       en.githubPolling.tokenRefused("github_token", "acme/widgets", 401),
       en.githubPolling.refused("acme/widgets", 404),
     ];
@@ -210,14 +210,15 @@ describe("what an approval card says a task needs", () => {
     for (const category of effectCategorySchema.options) expect(en.categoryEffect(category)).not.toMatch(VIETNAMESE_LETTER);
     expect(en.needsApproval("an action to send")).not.toMatch(VIETNAMESE_LETTER);
     expect(browserTaskApprovalText(["https://example.com"], "buy it", "en")).toBe("use the browser on example.com for “buy it”");
-    expect(en.capabilityRan("failed", "pkg.cap")).toBe("Could not call pkg.cap");
+    expect(en.capabilityRan("failed", "Add a note")).toBe("Could not run “Add a note”");
+    expect(en.capabilityRan("done", undefined)).toBe("Ran the package’s action");
   });
 
   it("keeps the Vietnamese words when no language is named", () => {
     const vi = hostText().approvals;
     expect(vi.needsApproval("x")).toMatch(/^Cần được duyệt trước khi thực hiện: x\. /u);
     expect(browserTaskApprovalText(["https://example.com"], "buy it")).toBe("dùng trình duyệt trên example.com cho việc “buy it”");
-    expect(vi.capabilityRan("done", "pkg.cap")).toBe("Đã gọi pkg.cap");
+    expect(vi.capabilityRan("done", "Thêm ghi chú")).toBe("Đã chạy “Thêm ghi chú”");
     expect(vi.commandCard("/w")).toBe("Chạy một lệnh trong /w");
   });
 });

@@ -135,7 +135,8 @@ import { answerSymbolQuestion } from "../spoken-symbol-turn.ts";
 import { resolveLiveSections } from "../mini-app-data.ts";
 import { packageResourceGrant } from "../package-resources.ts";
 import { resourceProfilePolicy } from "../service-host.ts";
-import { WorkAbort, nodeWork } from "../work-supervisor.ts";
+import { isDataClassUnavailable } from "../send-boundary.ts";
+import { SpokenError, WorkAbort, nodeWork } from "../work-supervisor.ts";
 import { folderRetryId, isProjectToken, projectCorrection, verifiedLookupId } from "../local-project-turn.ts";
 import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
 import { rememberedTurn } from "../memory-forget-turn.ts";
@@ -1121,11 +1122,13 @@ function backgroundEndingReply(
   if (reason instanceof WorkAbort) {
     if (reason.cause_ === "shutdown") return undefined;
     if (reason.cause_ === "stopped") return say.stoppedReply(title);
-    // A deadline is worded here, from the limit it carries; anything else keeps the reason it was given.
-    const why = reason.cause_ === "deadline" && reason.limitMs !== undefined ? say.deadline(text.duration(reason.limitMs)) : reason.message;
-    return say.failedReply(why);
+    // A deadline is worded here, from the limit it carries.
+    if (reason.cause_ === "deadline" && reason.limitMs !== undefined) return say.failedReply(say.deadline(text.duration(reason.limitMs)));
   }
-  return say.failed(cause instanceof Error ? cause.message : String(cause));
+  // A model that may not receive the data says which, and what to change: written for the person, like a `SpokenError`.
+  if (cause instanceof SpokenError || isDataClassUnavailable(cause)) return say.failedReply(cause.message.replace(/\.$/u, ""));
+  process.stderr.write(`background: “${title}” did not finish (${cause instanceof Error ? cause.message : String(cause)})\n`);
+  return say.failed;
 }
 
 /**
@@ -2965,7 +2968,7 @@ async function runApprovedChannelTool(
   },
 ): Promise<{ ok: true; outcome?: string; continuation?: string } | { ok: false; code: string; message: string }> {
   const say = hostText(input.locale).channels;
-  const notRun = (code: string, reason: string): { ok: false; code: string; message: string } => {
+  const notRun = (code: string, why: "call-changed" | "chat-gone", reason: string): { ok: false; code: string; message: string } => {
     // The approval is spent, so the card is answered here too, or it would keep offering Approve.
     appendHostReply(services, {
       conversationId: input.conversationId,
@@ -2974,7 +2977,7 @@ async function runApprovedChannelTool(
           type: "tool-activity",
           toolCallId: `channel-tool-${input.approvalId}`,
           name: input.call.tool,
-          label: say.toolApprovedNotRun(reason),
+          label: say.toolApprovedNotRun(why),
           status: "failed",
           args: { approvalId: input.approvalId, decision: "granted" },
           startedAt: input.at,
@@ -2986,11 +2989,11 @@ async function runApprovedChannelTool(
     return { ok: false, code, message: reason };
   };
   if (channelToolDigest(input.payload) !== input.operationDigest) {
-    return notRun("APPROVAL_DIGEST_MISMATCH", "the call changed after it was shown");
+    return notRun("APPROVAL_DIGEST_MISMATCH", "call-changed", "the call changed after it was shown");
   }
   const binding = getChannelBinding(services.runtime.db, input.call.bindingId);
   if (binding === undefined || binding.state !== "active" || binding.conversationId !== input.conversationId) {
-    return notRun("CHANNEL_BINDING_UNAVAILABLE", "the chat it was asked from is no longer connected here");
+    return notRun("CHANNEL_BINDING_UNAVAILABLE", "chat-gone", "the chat it was asked from is no longer connected here");
   }
   appendAuditEvent(services.runtime.db, {
     auditId: services.conductor.newId("audit"),

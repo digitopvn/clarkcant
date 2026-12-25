@@ -128,7 +128,7 @@ describe("a restore that is cut off", () => {
     const restored = restoreDataFolder({ backup: backup.folder, dataDir: data, now: () => NOW });
     // Moved aside, a second start would make a new lock file and hold that one beside the first.
     expect(existsSync(join(data, "start.lock"))).toBe(true);
-    // The copy does not have these, and the database it brings back refers to them.
+    // A copy made before they were copied does not have these, and the database it brings back refers to them.
     expect(existsSync(join(data, "locks", "a.json"))).toBe(true);
     expect(existsSync(join(restored.before!, "start.lock"))).toBe(false);
   });
