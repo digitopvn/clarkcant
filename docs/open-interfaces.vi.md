@@ -1760,6 +1760,8 @@ câu trả lời nào mang đường dẫn.
 | DELETE | `/conversations/{id}/widgets/{instanceId}/artifacts/{artifactId}` | – bỏ một tệp instance này đã tạo, cùng byte của nó trừ khi một tệp đính kèm hoặc bản ghi khác vẫn trỏ tới; tệp của instance khác là `403 ARTIFACT_NOT_CREATOR` |
 | GET | `/conversations/{id}/widgets/{instanceId}/draft` | – `{ version, draft?, baseRevision?, savedAt? }`: những gì đã gõ vào ghi chú hoặc form mà chưa lưu. **Chỉ người dùng** |
 | PUT | `/conversations/{id}/widgets/{instanceId}/draft` | `{ expectedVersion, draft, baseRevision? }`, `draft: null` để bỏ; `200 { version }`, hoặc `409 DRAFT_CHANGED` kèm bản đang giữ. Chỉ `canvas.note@1` và `canvas.form@1` (`400 DRAFT_UNSUPPORTED`). **Chỉ người dùng** |
+| PUT | `/conversations/{id}/pins/{pinId}/refresh-policy` | `{ refreshPolicy: "on-open" \| "bounded-interval" }` — quyền thường trực người dùng cấp để một view đã ghim được cập nhật, và thu lại quyền đó. **Chỉ người dùng** |
+| POST | `/conversations/{id}/pins/{pinId}/refresh` | – `{ allowed, nextInMs? }`: view đã ghim có được tự đọc lại lúc này không, tối đa 15 phút một lần cho mỗi pin; không có quyền thì `{ allowed: false }`. **Chỉ người dùng** |
 
 **Trên bề mặt máy, năm route ghi đi qua chính sách thực thi.** Tạo, ghi chunk, chốt, đính kèm và bỏ tệp là việc của
 widget. App của chính người dùng vẫn gọi chúng như trước. Khi MCP, relay WebSocket hoặc `clarkcant api` mang một lời gọi

@@ -1735,6 +1735,8 @@ carries a path.
 | DELETE | `/conversations/{id}/widgets/{instanceId}/artifacts/{artifactId}` | – discards a file this instance made, with its bytes unless an attachment or another record still points at them; another's is `403 ARTIFACT_NOT_CREATOR` |
 | GET | `/conversations/{id}/widgets/{instanceId}/draft` | – `{ version, draft?, baseRevision?, savedAt? }`: what was typed into a note or a form and not yet saved. **Person-only** |
 | PUT | `/conversations/{id}/widgets/{instanceId}/draft` | `{ expectedVersion, draft, baseRevision? }`, `draft: null` to drop it; `200 { version }`, or `409 DRAFT_CHANGED` with what is kept now. Only `canvas.note@1` and `canvas.form@1` (`400 DRAFT_UNSUPPORTED`). **Person-only** |
+| PUT | `/conversations/{id}/pins/{pinId}/refresh-policy` | `{ refreshPolicy: "on-open" \| "bounded-interval" }` — the person's standing grant to keep a pinned view up to date, and taking it back. **Person-only** |
+| POST | `/conversations/{id}/pins/{pinId}/refresh` | – `{ allowed, nextInMs? }`: whether a pinned view may read itself again now, at most once in 15 minutes per pin; without the grant, `{ allowed: false }`. **Person-only** |
 
 **On a machine surface, the five write routes go through the execution policy.** Create, chunks, finalize, attach and
 discard are a widget's acts. The person's own app calls them as before. When MCP, the WebSocket relay or

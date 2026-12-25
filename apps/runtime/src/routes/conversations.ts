@@ -38,6 +38,7 @@ import {
   openMiniAppSchema,
   parseSlashCommand,
   parseTimelinePageQuery,
+  pinRefreshPolicyRequestSchema,
   semanticProposalSchema,
   surfaceCompositionSpecSchema,
   trayItemsSchema,
@@ -71,6 +72,8 @@ import {
   FRAME_GRANT_LIFETIME_MS,
   mintFrameGrant,
   pinInstance,
+  pollPinnedView,
+  setPinRefreshPolicy,
   prepareFrameState,
   readSnapshotForDisplay,
   readyCapabilities,
@@ -2477,6 +2480,25 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       return fail(status, result.code, result.message);
     }
     return json(201, { pinId: result.pinId, timeline: buildTimeline(services, { conversationId }) });
+  }
+
+  // /conversations/:id/pins/:pinId/refresh-policy: the person turns a pinned view's standing refresh on or off.
+  if (segments.length === 5 && segments[2] === "pins" && segments[4] === "refresh-policy" && request.method === "PUT") {
+    const pinId = segments[3] ?? "";
+    const parsed = readJson(request);
+    if (!parsed.ok) return parsed.response;
+    const body = pinRefreshPolicyRequestSchema.safeParse(parsed.value);
+    if (!body.success) return fail(400, "INVALID_SCHEMA", "refreshPolicy must be on-open or bounded-interval");
+    const changed = setPinRefreshPolicy(services.conductor, { conversationId, pinId, ...body.data });
+    if (!changed) return fail(404, "RESOURCE_NOT_FOUND", "that pin is not on this conversation");
+    return json(200, { pinId, ...body.data, timeline: buildTimeline(services, { conversationId }) });
+  }
+
+  // /conversations/:id/pins/:pinId/refresh: asked by a pinned view that is on screen, before it reads itself again.
+  if (segments.length === 5 && segments[2] === "pins" && segments[4] === "refresh" && request.method === "POST") {
+    const answer = pollPinnedView(services.conductor, { conversationId, pinId: segments[3] ?? "", offscreen: false });
+    if (answer === undefined) return fail(404, "RESOURCE_NOT_FOUND", "that pin is not on this conversation");
+    return json(200, answer);
   }
 
   // /conversations/:id/pins/:pinId

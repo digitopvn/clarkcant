@@ -61,6 +61,7 @@ import type {
   WidgetFixture,
   WidgetDraftRead,
   WidgetDraftWriteRequest,
+  PinRefreshAnswer,
 } from "@clarkcant/contracts";
 
 import {
@@ -1812,6 +1813,15 @@ export class GatewayClient {
 
   unpin(conversationId: string, pinId: string): Promise<{ removed: boolean; timeline: Timeline }> {
     return this.#call("DELETE", `/conversations/${conversationId}/pins/${pinId}`);
+  }
+
+  setPinRefreshPolicy(conversationId: string, pinId: string, refreshPolicy: "on-open" | "bounded-interval"): Promise<{ timeline: Timeline }> {
+    return this.#call("PUT", `/conversations/${conversationId}/pins/${pinId}/refresh-policy`, { refreshPolicy });
+  }
+
+  /** Asked before a pinned view reads itself again on its own; the node holds the bound. */
+  refreshPin(conversationId: string, pinId: string): Promise<PinRefreshAnswer> {
+    return this.#call("POST", `/conversations/${conversationId}/pins/${pinId}/refresh`, {});
   }
 
   capabilities(): Promise<{ capabilities: { ref: string; summary: string; usable: boolean; blockedReason?: string }[] }> {    return this.#call("GET", "/capabilities");

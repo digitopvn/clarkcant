@@ -46,6 +46,7 @@ export * from "./widget-claims.ts";
 export * from "./widget-service.ts";
 export * from "./composition-data.ts";
 export * from "./widget-lifecycle.ts";
+export * from "./pin-refresh.ts";
 export * from "./widget-state.ts";
 export * from "./preferences.ts";
 export * from "./preference-registry.ts";

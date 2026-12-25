@@ -108,6 +108,8 @@ export function ConversationPinSurfaces({
               client={client}
               conversationId={conversationId}
               instanceId={pin.instanceId}
+              pinId={pin.pinId}
+              refreshPolicy={pin.refreshPolicy}
               refreshSignal={liveRefresh}
               knownRevision={instanceById.get(pin.instanceId)?.revision}
               title={typeof instanceById.get(pin.instanceId)?.props.title === "string" ? String(instanceById.get(pin.instanceId)?.props.title) : undefined}

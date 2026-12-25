@@ -17,7 +17,7 @@ import {
   type LiveWidgetResponse,
   type Timeline,
 } from "./api.ts";
-import { useT } from "./i18n/locale-context.tsx";
+import { useLocale, useT } from "./i18n/locale-context.tsx";
 import { DashboardTools } from "./dashboard/dashboard-tools.tsx";
 import { liveActionRefusal, nodeDecidedRefusal, retryableFailure } from "./node-view-refusal.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
@@ -44,6 +44,7 @@ import { type AppearanceSnapshot, type AttachmentRef, type WidgetPerformRequest,
 import { readAppearanceSnapshot } from "./appearance.ts";
 import { useImageUrls } from "./use-image-urls.ts";
 import { offscreenPlayback } from "./offscreen-playback.ts";
+import { pagePinnedRefresh } from "./pinned-refresh.ts";
 import { type LiveLeaseRefresh, refreshLiveLease } from "./live-lease-refresh.ts";
 
 export interface MenuBarPopoverProps {
@@ -169,6 +170,9 @@ export interface PinnedLiveSurfaceProps {
   knownRevision?: number | undefined;
   /** A widget in this surface attached a finalized file: it goes into the composer for the person to send or remove. */
   onAttachArtifact?: ((attachment: AttachmentRef) => void) | undefined;
+  /** The pin this view is the expanded one of. Only then can the person ask for it to be kept up to date. */
+  pinId?: string | undefined;
+  refreshPolicy?: string | undefined;
 }
 
 /** How long a claim is held before it is refreshed. Shorter than the server's lease on purpose. */
@@ -291,8 +295,13 @@ export function PinnedLiveSurface({
   refreshSignal,
   knownRevision,
   onAttachArtifact,
+  pinId,
+  refreshPolicy,
 }: PinnedLiveSurfaceProps): ReactElement {
   const t = useT();
+  const locale = useLocale();
+  // When what is on screen was last read, for a view that says how fresh it is.
+  const [readAt, setReadAt] = useState<number | undefined>(undefined);
   /*
    * Files for a widget in its own frame: requests the node answers against this instance's grant, and a pick or a save
    * the person answers in host chrome drawn beside the frame (`widget-artifacts.tsx`).
@@ -417,6 +426,7 @@ export function PinnedLiveSurface({
       if (reads !== frameReads.current && resolved.kind === "isolated-frame") return true;
       viewChanges.observeLive(conversationId, resolved);
       setLive((previous) => keepMountedFrame(previous, resolved));
+      setReadAt(Date.now());
       setGraphReadThrough(submitted);
       queue.lost = false;
       return true;
@@ -578,6 +588,16 @@ export function PinnedLiveSurface({
     const timer = setInterval(() => { if (document.visibilityState === "visible") void load(); }, FOLLOW_MS);
     return () => clearInterval(timer);
   }, [follows, load]);
+
+  /*
+   * A pinned view the person asked to keep up to date reads itself again while it is on screen, at most as often as the
+   * node allows. Only a composed surface: a frame keeps its own state, so reading around it would change nothing shown.
+   */
+  const keptUpToDate = active && composition && refreshPolicy === "bounded-interval";
+  useEffect(() => {
+    if (!keptUpToDate || pinId === undefined) return undefined;
+    return pagePinnedRefresh(() => client.refreshPin(conversationId, pinId), load);
+  }, [keptUpToDate, client, conversationId, pinId, load]);
 
   /*
    * Escape closes the expanded view, from anywhere inside it.
@@ -1025,6 +1045,28 @@ export function PinnedLiveSurface({
         <p className="cc-freshness" data-live-notice="true" style={{ margin: "0 0 var(--cc-space-xs)" }}>
           {notice}
         </p>
+      )}
+      {pinId !== undefined && (
+        <div className="cc-live-refresh" data-pin-refresh={refreshPolicy}>
+          <span className="cc-freshness">
+            {refreshPolicy === "bounded-interval" && readAt !== undefined
+              ? t("shell.live.refreshBounded").replace("{time}", new Date(readAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }))
+              : t("shell.live.refreshOnOpen")}
+          </span>
+          <button
+            type="button"
+            className="cc-action"
+            data-refresh-toggle="true"
+            onClick={() => {
+              void client
+                .setPinRefreshPolicy(conversationId, pinId, refreshPolicy === "bounded-interval" ? "on-open" : "bounded-interval")
+                .then((result) => onTimeline(result.timeline))
+                .catch((cause: unknown) => setNotice(liveActionRefusal(cause, t)));
+            }}
+          >
+            {t(refreshPolicy === "bounded-interval" ? "shell.live.refreshTurnOff" : "shell.live.refreshTurnOn")}
+          </button>
+        </div>
       )}
       <DashboardTools view={view} title={title} />
       <MiniAppSurface

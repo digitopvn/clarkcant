@@ -259,6 +259,18 @@ export const pinSchema = z.strictObject({
 });
 export type Pin = z.infer<typeof pinSchema>;
 
+/** What the person may ask of a pinned view: read it again when it is opened, or also on a bounded interval. */
+export const pinRefreshPolicyRequestSchema = z.strictObject({
+  refreshPolicy: z.enum(["on-open", "bounded-interval"]),
+});
+
+/** Whether a pinned view may be read again now, and how long until it may ask again. */
+export const pinRefreshAnswerSchema = z.strictObject({
+  allowed: z.boolean(),
+  nextInMs: z.int().nonnegative().optional(),
+});
+export type PinRefreshAnswer = z.infer<typeof pinRefreshAnswerSchema>;
+
 /* ------------------------------------------------------------------ *
  * Agent-defined actions
  * ------------------------------------------------------------------ */

@@ -287,6 +287,27 @@ test("the expanded view is operable and dismissible from the keyboard alone", as
   await context.close();
 });
 
+test("a pinned view is kept up to date only when the person asks", async ({ page }) => {
+  await openApp(page);
+  await openOverview(page);
+  await page.locator("[data-open-live]").first().click();
+  const row = page.locator("[data-pin-live] [data-pin-refresh]");
+  await expect(row).toHaveAttribute("data-pin-refresh", "on-open", { timeout: 30_000 });
+  await expect(row).toContainText("Cập nhật khi mở.");
+
+  // Turning it on asks the node before reading again, and the node allows the first read.
+  const asked = page.waitForResponse((response) => response.url().endsWith("/refresh") && response.request().method() === "POST");
+  await row.locator("[data-refresh-toggle]").click();
+  expect(await (await asked).json()).toEqual({ allowed: true, nextInMs: 900_000 });
+  await expect(row).toHaveAttribute("data-pin-refresh", "bounded-interval");
+  await expect(row).toContainText("Tự cập nhật mỗi 15 phút");
+
+  await row.locator("[data-refresh-toggle]").click();
+  await expect(row).toHaveAttribute("data-pin-refresh", "on-open");
+  await page.locator("[data-close-live]").click();
+  await expect(page.locator("[data-pin-live]")).toHaveCount(0);
+});
+
 test("a second surface is refused the live view and says so instead of taking over", async ({ browser }) => {
   const context = await browser.newContext();
   const first = await context.newPage();

@@ -2604,6 +2604,19 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 62,
+    name: "pin_last_refresh",
+    // Only an added nullable column, which an older build never reads.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- When a pinned view the person asked to keep up to date was last let read again, so the bound holds across
+        -- reloads and several windows.
+        ALTER TABLE pins ADD COLUMN last_polled_at TEXT;
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

@@ -318,6 +318,8 @@ A pin points at the same logical instance. The timeline can show its snapshot an
 - Offline keeps the cached read view and field drafts; mutations are not sent automatically when the network returns unless there is a policy queue the user understands/accepted. A sensitive mutation needs revalidation before sending.
 - An unavailable widget/server/package still shows text/snapshot; it does not "disappear from history".
 
+Built today: the expanded pin of a composed surface says "Updates when opened" and offers "Update every 15 minutes" (migration 62). With it on, the view asks the node before each read; the node decides with `decidePoll` and keeps the last allowed time on the pin, so reloading or a second window does not earn an extra read, and nothing is asked while the view is off screen or the page is hidden. The view shows when it was last read. A widget running in its own frame has no such control, because reading around the frame would change nothing it shows. No TTL or backoff beyond the fixed interval exists yet.
+
 ### 6.2 Drafts and conflicts
 
 The note editor, forms and the messaging composer have a draft store separate from external committed state. Remote autosave happens only after a grant covering the content; show saving/saved/conflict. If the API supports ETag/version, use it; if not, fetch-compare or warn of a best-effort merge, and do not pretend editing is conflict-free.

@@ -103,6 +103,9 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   // GET and PUT /conversations/:id/widgets/:instanceId/draft: words the person typed into a note or a form and has not
   // saved or sent. An AI client reads what they saved, never what they are still writing, and writes no words for them.
   if (first === "conversations" && third === "widgets" && fifth === "draft" && segments.length === 5) return true;
+  // PUT /conversations/:id/pins/:pinId/refresh-policy and POST .../refresh: keeping a pinned view up to date is a
+  // standing grant only the person gives, and each allowed read spends that grant's budget. Pinning itself stays open.
+  if (first === "conversations" && third === "pins" && (fifth === "refresh-policy" || fifth === "refresh")) return true;
   if (verb !== "POST") return false;
   switch (segments.length) {
     case 1:
