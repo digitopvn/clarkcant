@@ -339,6 +339,15 @@ describe("show_view with rows in a layout", () => {
     expect(savedIds()).toEqual([]);
   });
 
+  it("reads a diagram's own layout word as its setting, not as a composed layout", async () => {
+    const tool = await showView();
+    const nodes = [{ id: "a", label: "Draft" }, { id: "b", label: "Publish" }];
+    const props = { layout: "tree", nodes, edges: [{ from: "a", to: "b" }] };
+    const result = await tool.execute({ view: "canvas.diagram@1", data, props });
+    expect(result.text).toContain("Shown: canvas.diagram@1");
+    expect(findCompositionByMessage(services.runtime.db, MESSAGE, principal.principalId)).toBeUndefined();
+  });
+
   it("does not allow an existing dataset id to stand in for a name in this call", async () => {
     const tool = await showView();
     for (const principalId of [principal.principalId, "another_principal"]) {

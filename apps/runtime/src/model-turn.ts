@@ -2043,7 +2043,9 @@ export async function createModelTurn(options: {
             ? (params.props as Record<string, unknown>)
             : {};
         const overview = requested === "canvas.overview@1";
-        if (stated.datasets.length > 0 && given.layout !== undefined && !overview) {
+        // A layout tree is an object. A word under the same key is a setting, as a diagram's "layered" or "tree" is.
+        const composed = given.layout !== undefined && typeof given.layout !== "string";
+        if (stated.datasets.length > 0 && composed && !overview) {
           return {
             text: `The view "${requested}" was not shown: use this view on its own, not in a composed layout. To arrange several views use canvas.overview@1 with props.layout.`,
           };
