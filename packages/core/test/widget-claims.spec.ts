@@ -208,13 +208,22 @@ describe("two packages installed with the same widget id before that was refused
     expect(widgetOwner(deps, WIDGET)?.packageId).toBe(BOARD);
   });
 
-  it.each([BOARD, OTHER])("leaves the instances running for the other one when %s is uninstalled", (gone) => {
+  it("takes the widgets offline with the package installed first, so the other one is not handed their state", () => {
+    recordLegacy(BOARD, "1.0.0");
+    recordLegacy(OTHER, "1.0.0");
+    const instanceId = makeInstance();
+
+    expect(uninstall(BOARD)).toMatchObject({ ok: true, instancesOffline: 1 });
+    expect(lifecycleOf(instanceId)).toBe("offline");
+  });
+
+  it("leaves the instances running when the one installed second is uninstalled", () => {
     recordLegacy(BOARD, "1.0.0");
     recordLegacy(OTHER, "1.0.0");
     const instanceId = makeInstance();
     const before = lifecycleOf(instanceId);
 
-    expect(uninstall(gone)).toMatchObject({ ok: true, instancesOffline: 0 });
+    expect(uninstall(OTHER)).toMatchObject({ ok: true, instancesOffline: 0 });
     expect(lifecycleOf(instanceId)).toBe(before);
   });
 });

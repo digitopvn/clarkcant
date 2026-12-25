@@ -300,12 +300,17 @@ export function uninstallPackage(
     if (current === undefined) {
       return { ok: false as const, code: "NOT_INSTALLED" as const, message: `${input.packageId} is not installed on this node` };
     }
+    // Read while this package is still active: of two installed before one package held each id, the earlier owns it.
+    const owners = widgetIdsHeldElsewhere(deps, []);
+    const own = [input.packageId, ...(input.aliases ?? [])];
     const at = deps.now();
     deps.db
       .prepare("UPDATE package_generations SET superseded_at = ? WHERE generation_id = ?")
       .run(at, current.generation_id);
-    const elsewhere = widgetIdsHeldElsewhere(deps, [input.packageId, ...(input.aliases ?? [])]);
-    const widgetIds = widgetIdsFor(deps, input.packageId, input.widgetIds).filter((id) => !elsewhere.has(id));
+    const widgetIds = widgetIdsFor(deps, input.packageId, input.widgetIds).filter((id) => {
+      const owner = owners.get(id);
+      return owner === undefined || own.includes(owner.packageId);
+    });
     const instances = instancesOf(deps, widgetIds, input.ownsInstance);
     const offline = takeOffline(deps, input.packageId, instances, at);
     return {
