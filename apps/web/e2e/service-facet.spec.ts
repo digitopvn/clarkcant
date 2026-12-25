@@ -117,7 +117,7 @@ test("the agent calls the same capability, and the widget reads back what it add
 
   await say(page, `ghi chú giúp tui: ${note}`);
   // The tool's answer names the capability and quotes the service; a refusal would say "Không gọi được".
-  await expect(page.getByText("Đã chạy “Add a note to the notes the service keeps”").last()).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(`Đã gọi com.example.notes.add@1`).last()).toBeVisible({ timeout: 60_000 });
 
   const widget = await openNotes(page);
   await press(widget, "list");

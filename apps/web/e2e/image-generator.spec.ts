@@ -34,7 +34,8 @@ if (NODE_PORT === undefined || NODE_PORT === "") {
 }
 const GATEWAY = `http://127.0.0.1:${NODE_PORT}`;
 const PACKAGE = "com.clarkcant.reference.image-generator";
-const GENERATE = `${PACKAGE}.image.generate@1`;
+/** What the package calls that work, which is how the conversation names it. */
+const GENERATE_NAME = "Generate an image from a prompt, as a job the widget can follow and stop";
 const WIDGET_ID = `${PACKAGE}.main@1`;
 const SECRET = "IMAGE_PROVIDER_KEY";
 /** The origin the package declares. Fixed, because a declared origin is part of what the person consented to. */
@@ -380,7 +381,7 @@ test("a prompt becomes a job whose progress survives a reload, and its image lan
   // The bytes the widget read from the result artifact are the provider's image for this prompt.
   expect(await image.getAttribute("src")).toBe(`data:image/png;base64,${renderImage(prompt).toString("base64")}`);
   // The node's note, in its owner's language: the suite's node keeps the default, Vietnamese.
-  await expect(page.getByText(`Việc ${GENERATE} của gói đã xong`).last()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(`Việc “${GENERATE_NAME}” của gói đã xong`).last()).toBeVisible({ timeout: 30_000 });
 
   // Every request reached the provider with the key, which only the node could have added. The capability is declared
   // external-write, so the node sent the start as a POST with the prompt in its body; following it were reads.
@@ -446,7 +447,7 @@ test("every running job keeps its own Stop, a stopped job asks the provider noth
     await expect(panel).toContainText("Đã dừng");
     await expect(panel.locator("[data-image-cancel]")).toBeHidden();
     // The node's note, in its owner's language: the suite's node keeps the default, Vietnamese.
-    await expect(page.getByText(`Việc ${GENERATE} của gói đã bị dừng`).nth(1)).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(`Việc “${GENERATE_NAME}” của gói đã bị dừng`).nth(1)).toBeVisible({ timeout: 30_000 });
     const asked = fake().requests.length;
     await page.waitForTimeout(3_000);
     expect(fake().requests.length, "the service kept polling the provider after the job was stopped").toBe(asked);
