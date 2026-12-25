@@ -902,6 +902,15 @@ export const MESSAGES_TIMELINE_VI = {
   "widgets.toolLists.agentToolsEmpty": "Agent không báo công cụ gốc nào.",
 
   // WidgetFrame.tsx
+  "widgets.link.title": "Widget này muốn mở một trang ở {host}",
+  "widgets.link.titleNamed": "“{widget}” muốn mở một trang ở {host}",
+  "widgets.link.body": "Trang mở trong trình duyệt của bạn, bên ngoài ClarkCant.",
+  "widgets.link.cannotOpenHere": "Cửa sổ này không mở được địa chỉ đó. Hãy chép địa chỉ rồi dán vào trình duyệt.",
+  "widgets.link.open": "Mở trang",
+  "widgets.link.copy": "Chép địa chỉ",
+  "widgets.link.copied": "Đã chép địa chỉ.",
+  "widgets.link.copyFailed": "Chưa chép được. Hãy bôi đen địa chỉ ở trên rồi chép.",
+  "widgets.link.refused": "Widget muốn mở một địa chỉ không phải trang web, nên không có gì được mở.",
   "widgets.frame.opening": "Đang mở widget…",
   "widgets.frame.reloadFailed":
     "Không tải lại được widget này: liên kết truy cập đã hết hạn và liên kết mới cũng không dùng được. Những gì widget đã lưu vẫn được giữ. Hãy thử lại, hoặc đóng rồi mở lại widget.",
@@ -2145,6 +2154,15 @@ export const MESSAGES_TIMELINE_EN = {
   "widgets.toolLists.modelNote": "Technical details",
   "widgets.toolLists.agentToolsEmpty": "The agent reports no native tools.",
 
+  "widgets.link.title": "This widget wants to open a page on {host}",
+  "widgets.link.titleNamed": "“{widget}” wants to open a page on {host}",
+  "widgets.link.body": "The page opens in your browser, outside ClarkCant.",
+  "widgets.link.cannotOpenHere": "This window cannot open that address. Copy it and paste it into your browser.",
+  "widgets.link.open": "Open page",
+  "widgets.link.copy": "Copy address",
+  "widgets.link.copied": "Address copied.",
+  "widgets.link.copyFailed": "The address was not copied. Select it above and copy it.",
+  "widgets.link.refused": "The widget asked to open something that is not a web address, so nothing was opened.",
   "widgets.frame.opening": "Opening widget…",
   "widgets.frame.reloadFailed":
     "This widget could not load again: its access link had expired, and a fresh one did not work. What it saved is kept. Try again, or close and reopen the widget.",

@@ -614,4 +614,18 @@ describe("what a person reads about rows they added and rows a control hides", (
     const named = edit(added, { kind: "set", table: "books", row: "n1", cells: { name: "Dune" } }, editContext(books));
     expect(rowLabel(table.spec, derivedOf(named)[0]!.rows[1]!, undefined, "en")).toBe("Dune");
   });
+
+  it("calls a row from data that has no id and no name by its place, and a row with its own id by that", () => {
+    const [table] = derivedOf(start(books, { books: [{ name: "Số đỏ", pages: 250 }, { name: "", pages: 10 }] }));
+    const unnamed = table?.rows[1];
+    if (table === undefined || unnamed === undefined) throw new Error("the rows were not read");
+    expect([rowLabel(table.spec, unnamed, undefined, "en"), rowLabel(table.spec, unnamed, undefined, "vi")]).toEqual(["Row 2", "Dòng 2"]);
+
+    const coded: CompositionDataSpec = {
+      tables: [{ key: "rooms", label: "Rooms", origin: "assumed", rowId: "code", columns: [{ key: "code", label: "Code", type: "text" }, { key: "name", label: "Name", type: "text" }], roles: { label: "name" } }],
+    };
+    const [rooms] = deriveTables(coded, start(coded, { rooms: [{ code: "r7", name: "" }] }).tables);
+    if (rooms?.rows[0] === undefined) throw new Error("the room was not read");
+    expect(rowLabel(rooms.spec, rooms.rows[0], undefined, "en")).toBe("r7");
+  });
 });

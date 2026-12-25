@@ -592,3 +592,25 @@ test("files that were changed, are too large or come from a newer version import
   });
   expect(overflow).toEqual([0, 0]);
 });
+
+test("data pasted past what a tool reads at once is all kept, and is not read until it fits", async ({ page }) => {
+  const node = await start("one client", "vi");
+  await open(page, node, "vi");
+  await saveSurvey(page);
+  await page.locator("[data-widget-library-close]").click();
+  await say(page, "/tools khảo sát");
+  await button(page, "use").click();
+  const box = page.locator("[data-saved-tool-data] textarea");
+  // Few long lines: a browser takes minutes to insert tens of thousands of short ones.
+  const table = `name,note\n${`Porto depot,${"x".repeat(20_000)}\n`.repeat(27)}`;
+  await box.fill(table);
+
+  await expect.poll(async () => (await box.inputValue()).length).toBe(table.length);
+  await expect(box).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("[data-saved-tool-too-long]")).toContainText("524.288");
+  await expect(button(page, "match")).toHaveAttribute("aria-disabled", "true");
+
+  await box.fill(SECOND_PROJECT_CSV);
+  await expect(page.locator("[data-saved-tool-too-long]")).toHaveCount(0);
+  await expect(button(page, "match")).not.toHaveAttribute("aria-disabled", "true");
+});

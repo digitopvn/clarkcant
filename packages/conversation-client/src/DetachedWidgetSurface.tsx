@@ -27,6 +27,7 @@ import {
 import { answerForwardedPerforms } from "./frame-performs.ts";
 import { type FrameSource, WidgetFrame } from "./WidgetFrame.tsx";
 import { useWidgetArtifactHost } from "./widget-artifacts.tsx";
+import { noLinkOpener, useWidgetLinkHost } from "./widget-links.tsx";
 import { WidgetDevStatus } from "./widget-dev-status.tsx";
 
 /**
@@ -333,6 +334,8 @@ function DetachedWidgetFrame({
   const files = useMemo(() => detachedArtifactFiles(relays.artifacts), [relays]);
   // An attached file goes to the conversation's composer: the host hands it to the shell, never this window's.
   const artifactHost = useWidgetArtifactHost({ files, widgetTitle: title });
+  // This window cannot open a link itself, so the person is shown the address to copy.
+  const linkHost = useWidgetLinkHost({ instanceId: live.instanceId, widgetTitle: title, opener: noLinkOpener });
   const jobs = useMemo(() => frameJobBroker(detachedJobTransport(relays.jobs)), [relays]);
   const tokens = useMemo(() => frameTokenBroker(detachedTokenTransport(relays.tokens)), [relays]);
   return (
@@ -378,13 +381,14 @@ function DetachedWidgetFrame({
           focus,
           resize: () => undefined,
           requestPin: () => undefined,
-          openExternal: () => undefined,
+          openExternal: linkHost.open,
         }}
         artifacts={artifactHost.broker}
         jobs={jobs}
         tokens={offersBrowserTokens(frame) ? tokens : undefined}
       />
       {artifactHost.chrome}
+      {linkHost.chrome}
     </>
   );
 }

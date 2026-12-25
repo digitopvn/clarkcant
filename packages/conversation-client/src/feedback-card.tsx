@@ -8,10 +8,12 @@ import {
   type FeedbackPublishIntent,
   type FeedbackRequestInput,
   type SurfacePhase,
+  REPORT_DESCRIPTION_MAX_CHARS,
   canRetry,
 } from "@clarkcant/contracts";
 
 import type { BlockActions, FeedbackCardState } from "./blocks.tsx";
+import { useLocale } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
 import { LiveNote } from "./surface-status.tsx";
 
@@ -339,6 +341,11 @@ function FeedbackComposer({
   const busy = state?.status === "preparing" || state?.status === "publishing";
   const done = state?.status === "done";
   const empty = description.trim() === "";
+  // Counted as the node counts it. Longer words are kept in the box and said to be too long, never cut.
+  const length = description.trim().length;
+  const tooLong = length > REPORT_DESCRIPTION_MAX_CHARS;
+  const locale = useLocale();
+  const count = (value: number): string => new Intl.NumberFormat(locale).format(value);
   const requestKey = JSON.stringify(request);
   const preview = state?.status === "prepared" && state.requestKey === requestKey ? state : undefined;
   const idPrefix = `feedback-${block.cardId}`;
@@ -372,12 +379,18 @@ function FeedbackComposer({
           className="cc-field-input cc-feedback-description"
           data-feedback-description
           rows={4}
-          maxLength={4000}
+          aria-invalid={tooLong || undefined}
+          {...(tooLong ? { "aria-describedby": `${idPrefix}-too-long` } : {})}
           disabled={busy || done}
           placeholder={t(kind === "bug" ? "feedback.description.placeholderBug" : "feedback.description.placeholderFeature")}
           value={description}
           onChange={(event) => setDescription(event.target.value)}
         />
+        {tooLong ? (
+          <p className="cc-field-error" id={`${idPrefix}-too-long`} role="status" data-feedback-too-long>
+            {fill(t("feedback.description.tooLong"), { limit: count(REPORT_DESCRIPTION_MAX_CHARS), length: count(length) })}
+          </p>
+        ) : null}
         <label className="cc-feedback-include">
           <input
             type="checkbox"
@@ -443,7 +456,7 @@ function FeedbackComposer({
                 type="button"
                 className="cc-action"
                 data-feedback-preview-button
-                disabled={busy || empty}
+                disabled={busy || empty || tooLong}
                 onClick={() => actions?.onFeedbackPreview?.({ cardId: block.cardId, request })}
               >
                 {t("feedback.preview")}
@@ -453,7 +466,7 @@ function FeedbackComposer({
                 className="cc-action"
                 data-emphasis="primary"
                 data-feedback-create
-                disabled={busy || empty}
+                disabled={busy || empty || tooLong}
                 onClick={() => actions?.onFeedbackCreate?.({ cardId: block.cardId, request })}
               >
                 {t("feedback.create")}

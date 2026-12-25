@@ -169,3 +169,18 @@ test("search results are one row per package, marked installed or updatable", as
     expect.arrayContaining([expect.objectContaining({ packageId: FORECAST, version: "1.1.0" })]),
   );
 });
+
+test("search results already on screen mark an install made elsewhere once the person comes back to the window", async ({ page, request }) => {
+  await uninstall(request, FORECAST);
+  await openApp(page);
+  await say(page, "tìm gói dự báo");
+  const row = page.locator(`[data-marketplace-package='${FORECAST}']`).last();
+  await expect(row).toHaveAttribute("data-marketplace-state", "not-installed");
+
+  // Another client of the same node, which this page is not told about.
+  await install(request, FORECAST, "1.1.0");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+
+  await expect(row).toHaveAttribute("data-marketplace-state", "installed");
+  await uninstall(request, FORECAST);
+});

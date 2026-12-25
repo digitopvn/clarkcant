@@ -1878,7 +1878,8 @@ và `POST /packages/approvals/{id}/decision` với `granted` trả `409 DIRECTOR
 
 **Kết quả theo gói, và những gì đã cài.** Một lần tìm không có `packageId` khớp theo gói chứ không theo phiên bản: tối
 đa 10 gói, mỗi gói kèm các phiên bản được liệt kê, mới nhất trước, trong phạm vi 50 dòng. Card hiển thị một dòng cho mỗi
-gói và nguồn, gập các phiên bản khác bên dưới, và đọc `GET /packages` để nói node đã có gì. Route đó cho mỗi gói đã cài
+gói và nguồn, gập các phiên bản khác bên dưới, và đọc `GET /packages` để nói node đã có gì: khi card được vẽ, sau khi
+client này đổi một gói, và khi người dùng quay lại cửa sổ, vì node không đẩy thay đổi về gói. Route đó cho mỗi gói đã cài
 `listing: { displayName?, listingId, sourceId, update? }` — tên của gói, id mà một thư mục liệt kê nó, nguồn của nó và
 một phiên bản mới hơn từ chính nguồn đó mà chạy được trên máy này — và cho mỗi gói có thể khôi phục một `displayName`
 khi còn thư mục liệt kê nó.

@@ -35,6 +35,7 @@ import {
 } from "./frame-host-callbacks.ts";
 import { type DetachedPerformHandoff, markFrameDetached } from "./frame-performs.ts";
 import { shellArtifactFiles, useWidgetArtifactHost } from "./widget-artifacts.tsx";
+import { useWidgetLinkHost } from "./widget-links.tsx";
 import { WidgetDevStatus } from "./widget-dev-status.tsx";
 import { type AppearanceSnapshot, type AttachmentRef, type WidgetPerformRequest, isCompositionOperation } from "@clarkcant/contracts";
 import { readAppearanceSnapshot } from "./appearance.ts";
@@ -295,6 +296,8 @@ export function PinnedLiveSurface({
    */
   const artifactFiles = useMemo(() => shellArtifactFiles(client, conversationId, instanceId), [client, conversationId, instanceId]);
   const artifactHost = useWidgetArtifactHost({ files: artifactFiles, widgetTitle: title, onAttach: onAttachArtifact });
+  // A link the frame asks to open waits for the person here, beside the frame.
+  const linkHost = useWidgetLinkHost({ instanceId, widgetTitle: title });
   const panel = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const [live, setLive] = useState<LiveWidgetResponse | IsolatedFrameLiveResponse | undefined>(undefined);
@@ -939,7 +942,7 @@ export function PinnedLiveSurface({
             focus: () => panel.current?.focus(),
             resize: () => undefined,
             requestPin: () => undefined,
-            openExternal: () => undefined,
+            openExternal: linkHost.open,
           }}
           artifacts={artifactHost.broker}
           jobs={frameJobBroker(shellJobTransport(client, conversationId, instanceId))}
@@ -947,6 +950,7 @@ export function PinnedLiveSurface({
         />
         )}
         {frame !== null && !detachedOpen && artifactHost.chrome}
+        {frame !== null && !detachedOpen && linkHost.chrome}
       </div>
     );
   }

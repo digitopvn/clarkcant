@@ -2838,26 +2838,38 @@ export function MarketplaceResultsBlock({
   );
 }
 
-/** What is installed now, read again whenever this client changes it. */
+/**
+ * What is installed now, read again whenever this client changes it and whenever the person comes back to this window:
+ * the node does not push package changes, so that is when an install made elsewhere is heard of.
+ */
 function useInstalledPackages(client: GatewayClient | undefined): readonly InstalledPackageView[] {
   const [installed, setInstalled] = useState<readonly InstalledPackageView[]>([]);
   useEffect(() => {
     if (client === undefined) return;
     let cancelled = false;
+    let asked = 0;
     const read = (): void => {
+      const mine = ++asked;
       // A node that cannot say leaves the rows as a search result: offering Install is still true of them.
       void client.packages().then(
         (answer) => {
-          if (!cancelled) setInstalled(answer.packages);
+          if (!cancelled && mine === asked) setInstalled(answer.packages);
         },
         () => undefined,
       );
     };
     read();
     const unsubscribe = client.onPackagesChanged(read);
+    const onReturn = (): void => {
+      if (document.visibilityState === "visible") read();
+    };
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onReturn);
     return () => {
       cancelled = true;
       unsubscribe();
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onReturn);
     };
   }, [client]);
   return installed;

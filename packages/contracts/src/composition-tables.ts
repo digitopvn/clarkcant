@@ -562,12 +562,14 @@ export interface DerivedRow {
 }
 
 /**
- * What a person is told an added row is called while it has no name of its own. Its id (`n1`) is how the node tells
- * rows apart, and means nothing to them.
+ * What a person is told a row is called while it has no name of its own. An id the node made, `n1` for a row added here
+ * and `r3` for the third row of data that brought none, is how it tells rows apart and means nothing to them.
  */
 export function unnamedRowName(id: string, locale: WrittenDateLocale): string {
-  const added = /^n(\d+)$/u.exec(id)?.[1];
-  return added === undefined ? id : locale === "vi" ? `Mục mới ${added}` : `New item ${added}`;
+  const [, made, number] = /^([nr])(\d+)$/u.exec(id) ?? [];
+  if (number === undefined) return id;
+  if (made === "n") return locale === "vi" ? `Mục mới ${number}` : `New item ${number}`;
+  return locale === "vi" ? `Dòng ${number}` : `Row ${number}`;
 }
 
 /**
@@ -578,7 +580,7 @@ export function rowLabel(table: CompositionTable, row: Pick<DerivedRow, "id" | "
   const key = field ?? table.roles?.label;
   const value = key === undefined ? null : row.cells[key] ?? null;
   if (value === null || value === "") {
-    // A row that brought its own id is called by it, whatever it looks like; only a row added here was given one.
+    // A row that brought its own id is called by it, whatever it looks like; only the others were given one.
     const own = table.rowId !== undefined && (row.cells[table.rowId] ?? null) !== null;
     return locale === undefined || own ? row.id : unnamedRowName(row.id, locale);
   }

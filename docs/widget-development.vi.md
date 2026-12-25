@@ -2121,8 +2121,11 @@ sẵn để sửa. Policy của frame (§14) cũng quyết định các file đ�
 - `import "some-library"` theo tên trần không phân giải được. Hãy gộp thư viện vào các file package mang theo.
 - Script, style, ảnh và font chỉ đến từ package. Request chỉ tới được origin đã khai báo trong
   `permissions.networkOrigins`.
-- Frame không tự mở được website. Hãy nhờ host bằng `api.host.openExternal(url)`; giao diện của node chưa thực hiện
-  yêu cầu này, nên hãy hiện thêm địa chỉ dưới dạng chữ để người dùng sao chép.
+- Frame không tự mở được website. Hãy nhờ host bằng `api.host.openExternal(url)`. Việc nhờ chưa mở gì cả: host hiện
+  địa chỉ cho người dùng ngay cạnh frame, và trang chỉ mở trong trình duyệt của họ khi họ bấm nút của host. Chỉ địa chỉ
+  `http:` và `https:` không kèm tên đăng nhập hay mật khẩu mới được đề nghị mở, tối đa 600 ký tự. Ứng dụng máy tính chỉ
+  mở `https:`, còn cửa sổ widget tách rời không mở gì; trong cả hai trường hợp người dùng chép được địa chỉ. Khi một câu
+  hỏi đang mở, các yêu cầu tiếp theo bị bỏ qua. Widget không được cho biết người dùng đã chọn gì.
 
 ### Diện mạo (`appearance@1`)
 

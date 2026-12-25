@@ -835,20 +835,30 @@ export function VoiceOverlay({
    * What is said belongs on screen: things in the tray must not push the words, and Clark's answer to them, under the
    * controls. A line is brought in as it begins and followed while its end is in view, so somebody who went back up to
    * the tray meanwhile is left there.
+   *
+   * A browser reports a scroll on its next frame, so more words can be drawn between a scroll and its report. An end
+   * out of view therefore means the line was left only when the view has also gone up since it was last seen.
    */
   const spokenBody = useRef<HTMLDivElement>(null);
-  const spokenLines = useRef({ count: 0, followed: true });
+  const spokenLines = useRef({ count: 0, followed: true, top: 0 });
   const lineEnd = (): HTMLElement | undefined => [...(spokenBody.current?.querySelectorAll<HTMLElement>("[data-voice-transcript], [data-voice-transcript-agent]") ?? [])].at(-1);
+  const noteSpokenPosition = (): void => {
+    const body = spokenBody.current;
+    const end = lineEnd()?.getBoundingClientRect().bottom;
+    if (body === null || end === undefined) return;
+    if (end <= body.getBoundingClientRect().bottom + 1) spokenLines.current.followed = true;
+    else if (body.scrollTop < spokenLines.current.top - 1) spokenLines.current.followed = false;
+    spokenLines.current.top = body.scrollTop;
+  };
   useEffect(() => {
     const began = utterances.length !== spokenLines.current.count;
     spokenLines.current.count = utterances.length;
-    if (began || spokenLines.current.followed) void lineEnd()?.scrollIntoView({ block: "nearest" });
+    // A scroll up that has not been reported yet counts too: the person is not taken back down by the next words.
+    noteSpokenPosition();
+    if (!began && !spokenLines.current.followed) return;
+    void lineEnd()?.scrollIntoView({ block: "nearest" });
+    spokenLines.current.top = spokenBody.current?.scrollTop ?? 0;
   }, [utterances]);
-  const noteSpokenPosition = (): void => {
-    const end = lineEnd()?.getBoundingClientRect().bottom;
-    const edge = spokenBody.current?.getBoundingClientRect().bottom;
-    if (end !== undefined && edge !== undefined) spokenLines.current.followed = end <= edge + 1;
-  };
 
   if (client === undefined) {
     return (
