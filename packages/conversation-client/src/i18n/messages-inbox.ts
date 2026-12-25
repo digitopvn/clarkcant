@@ -58,7 +58,7 @@ export const MESSAGES_INBOX_VI = {
   "package.unreadFields.notNamed": "Còn {count} thông tin khác không được nêu tên ở đây.",
   "package.notLoaded": "ClarkCant chưa nạp {parts} của gói này. Cài gói không thêm những phần này vào Clark.",
   "package.notLoaded.skills": "skill",
-  "package.notLoaded.prompts": "prompt",
+  "package.notLoaded.prompts": "câu lệnh mẫu",
   "package.notLoaded.setup": "các bước thiết lập",
   "package.notLoaded.driver": "driver",
   "package.notLoaded.voice": "bộ giọng nói",
