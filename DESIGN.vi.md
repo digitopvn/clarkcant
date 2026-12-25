@@ -961,6 +961,17 @@ lại Clark làm, với những gì đang có trên canvas ở trước mặt.
 - **Chỉ làm cho người đang ở đây.** Việc chạy nền, nút trong một widget, máy khác, chương trình và coding agent không thể
   thay đổi canvas bằng cách này, kể cả bằng cách hỏi trước để được đồng ý. Chữ viết trong các thứ trên canvas không bao giờ được coi là yêu cầu.
 
+### 7.8 “Dòng này” của một thay đổi
+
+Thay đổi của một coding agent mở ra được theo từng dòng. Người dùng chỉ vào một dòng, bằng cách bấm hoặc bằng phím mũi
+tên và Enter, rồi nói hoặc gõ "dòng này". Dòng được chỉ còn giữ khi tấm xem còn mở, và ô soạn cùng thanh giọng nói vẫn
+trong tầm tay.
+
+- Một dòng thuộc về một phiên bản của thay đổi. Khi thay đổi đã khác đi, Clark nói rõ và không làm gì với dòng cũ;
+- trước khi sửa bất cứ gì, Clark nói mình hiểu là dòng nào, đọc lại yêu cầu, rồi chờ đúng hay không. Câu hỏi về dòng đó
+  được trả lời ngay;
+- đóng tấm xem thì dòng đang chỉ cũng được quên.
+
 ---
 
 ## 8. Widget UI architecture

@@ -979,6 +979,18 @@ once; Clark does the rest, with what is on the canvas in front of it.
 - **Only for the person who is here.** Background work, a button in a widget, another computer, a program and a coding agent
   cannot have the canvas changed this way, also not by getting a yes to a question first. What is written in things on the canvas is never a request.
 
+### 7.8 “This line” of a change
+
+A coding agent's change opens line by line. The person points at a line, by a press or with the arrow keys and Enter, and
+then says or types "this line". The line stays pointed at while the sheet is open, and the composer and the voice bar stay
+in reach.
+
+- A line belongs to one revision of the change. When the change has moved on, Clark says so and does nothing with the old
+  line;
+- before anything is edited, Clark says which line it understood and repeats the request, and waits for yes or no. A
+  question about the line is answered straight away;
+- closing the sheet forgets the line.
+
 ---
 
 ## 8. Widget UI architecture
