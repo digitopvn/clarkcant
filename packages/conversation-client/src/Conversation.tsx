@@ -1044,7 +1044,8 @@ export function Conversation({
           orbProfile={orbProfile}
           resolvedTheme={resolvedTheme}
           onToggleScheme={applyThemeChoice}
-          model={modelAlias ?? activeModel?.id}
+          // Like the composer's label: no model is named while the node says one still has to be chosen.
+          model={needsModel === true ? undefined : modelAlias ?? activeModel?.id}
           onOpenModel={() => void appIntents.openSettings("ai")}
           onTalk={() => void talkFromHere(openVoice)}
           onOpenLibrary={() => appIntents.clickIntent("artifacts.open")}
