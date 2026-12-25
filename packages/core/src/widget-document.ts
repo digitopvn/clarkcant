@@ -183,10 +183,26 @@ export function widgetFailureScript(nonce: string): string {
   ].join("\n");
 }
 
-/** `html` with `addition` in front of its first script, leaving comments that mention one alone; unchanged without one. */
+/** Elements whose content is text, inert or foreign markup, where `<script` is not a script this document runs first. */
+const NO_SCRIPT_INSIDE = new Set(["iframe", "math", "noembed", "noframes", "noscript", "style", "svg", "template", "textarea", "title", "xmp"]);
+
+/**
+ * `html` with `addition` in front of its first script, or nothing without one.
+ *
+ * `<script` written in a comment, an attribute or the content of the elements above is left alone: adding a script there
+ * would break the widget's own markup, or put the watcher where it never runs.
+ */
 function beforeFirstScript(html: string, addition: string): string | undefined {
-  for (const match of html.matchAll(/<!--[\s\S]*?-->|<script\b/gi)) {
-    if (!match[0].startsWith("<!--")) return `${html.slice(0, match.index)}${addition}\n${html.slice(match.index)}`;
+  // A comment, or a whole start tag. A quote opens an attribute value only after `=`.
+  const token = /<!--[\s\S]*?-->|<([a-z][^\s/>]*)(?:[^>=]|=\s*"[^"]*"|=\s*'[^']*'|=(?!\s*["']))*>/gi;
+  for (let match = token.exec(html); match !== null; match = token.exec(html)) {
+    const name = match[1]?.toLowerCase();
+    if (name === "script") return `${html.slice(0, match.index)}${addition}\n${html.slice(match.index)}`;
+    if (name === undefined || !NO_SCRIPT_INSIDE.has(name) || match[0].endsWith("/>")) continue;
+    const closing = new RegExp(`</${name}(?=[\\s/>])`, "gi");
+    closing.lastIndex = token.lastIndex;
+    if (closing.exec(html) === null) return undefined;
+    token.lastIndex = closing.lastIndex;
   }
   return undefined;
 }

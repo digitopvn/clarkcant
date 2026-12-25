@@ -178,6 +178,20 @@ describe("the script that reports a widget's own failure", () => {
     ]);
   });
 
+  it.each([
+    ['an attribute', `<div data-sample="<script>x</script>">a</div>`],
+    ['a single-quoted attribute that holds the end of a tag', `<div data-sample='> <script>'>a</div>`],
+    ['the title', `<title>About <script> tags</title>`],
+    ['a text box', `<textarea><script>x</script></textarea>`],
+    ['a style sheet', `<style>p::after{content:"<script>"}</style>`],
+    ['a template, where nothing runs', `<template><script>x</script></template>`],
+  ])("leaves a `<script` written in %s as the author wrote it", (_, markup) => {
+    const document = widgetDocument({ html: `<body>${markup}<script src="./main.js"></script></body>`, nonce: "n" });
+    expect(document).toContain(markup);
+    expect(document.indexOf('<script nonce="n">')).toBeGreaterThan(document.indexOf(markup));
+    expect(document.indexOf('<script nonce="n">')).toBeLessThan(document.indexOf('<script src="./main.js">'));
+  });
+
   it("is there for a document with no script of its own, which may still act through inline handlers", () => {
     expect(scripts(widgetDocument({ html: "<body><p>hi</p></body>", nonce: "n" }))).toEqual([
       '<script nonce="n">',
