@@ -173,217 +173,10 @@ export function refusedRequest(request: {
 }
 
 /**
- * The in-page script.
- *
- * It collects facts and forwards control changes; every decision is a function in `dev-shell.ts`. Kept small on
- * purpose: logic in a page cannot be tested without a browser, and the checks an author relies on most are the ones
- * most likely to be written as a badge that always passes.
+ * The host's side of the bridge, for the window that shows the frame: the shell, and the detached window. It expects
+ * `state`, `appendLog` and the panel elements it writes into to be declared by the script around it.
  */
-const SHELL_SCRIPT = `
-const stateUrl = "/dev/api/state";
-let state = await (await fetch(stateUrl)).json();
-
-const width = state.viewportWidths[state.viewport];
-document.documentElement.style.setProperty("--frame-width", width + "px");
-
-const log = document.querySelector("[data-dev-log]");
-const semantic = document.querySelector("[data-dev-semantic]");
-const semanticDropped = document.querySelector("[data-dev-semantic-dropped]");
-const semanticDelta = document.querySelector("[data-dev-semantic-delta]");
-const semanticContext = document.querySelector("[data-dev-semantic-context]");
-const semanticInspectUi = document.querySelector("[data-dev-semantic-inspect-ui]");
-const semanticChurn = document.querySelector("[data-dev-semantic-churn]");
-const compositionName = document.querySelector("[data-dev-composition-name]");
-const compositionPayload = document.querySelector("[data-dev-composition-payload]");
-const compositionResult = document.querySelector("[data-dev-composition-result]");
-const findings = document.querySelector("[data-dev-findings]");
-
-function appendLog(line) {
-  log.textContent = (log.textContent ?? "") + line + "\\n";
-}
-
-async function send(action) {
-  const response = await fetch("/dev/api/action", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(action),
-  });
-  state = await response.json();
-  if (action.kind === "service-restart") setTimeout(() => location.reload(), 500);
-  else location.reload();
-}
-
-for (const button of document.querySelectorAll("[data-dev-action][data-dev-value]")) {
-  button.addEventListener("click", () => {
-    if (button.tagName === "INPUT") return;
-    void send({ kind: button.dataset.devAction, value: button.dataset.devValue });
-  });
-}
-for (const input of document.querySelectorAll("input[data-dev-action]")) {
-  input.addEventListener("change", () => {
-    void send({ kind: input.dataset.devAction, value: input.dataset.devValue ?? input.checked });
-  });
-}
-for (const select of document.querySelectorAll("select[data-dev-action='service-readiness']")) {
-  select.addEventListener("change", () => {
-    const reason = [...document.querySelectorAll("[data-dev-reason]")].find((input) => input.dataset.devReason === select.dataset.devValue)?.value ?? "";
-    void send({ kind: "service-readiness", capabilityRef: select.dataset.devValue, status: select.value, reason });
-  });
-}
-document.querySelector("[data-dev-action='service-restart']")?.addEventListener("click", () => {
-  void send({ kind: "service-restart", value: true });
-});
-/* The controls are drawn before this script has read the state; a change made before now would go nowhere. */
-document.body.dataset.devShellReady = "true";
-
-compositionName?.addEventListener("change", () => {
-  const option = compositionName.selectedOptions[0];
-  try {
-    compositionPayload.value = JSON.stringify(JSON.parse(option?.dataset.example ?? "{}"), null, 2);
-    compositionResult.textContent = "";
-  } catch {
-    compositionResult.textContent = "Không đọc được ví dụ event đã khai báo.";
-  }
-});
-document.querySelector("[data-dev-composition-send]")?.addEventListener("click", async () => {
-  try {
-    const response = await fetch("/dev/api/composition-event", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        nonce: bridgeNonce,
-        name: compositionName.value,
-        payload: JSON.parse(compositionPayload.value),
-      }),
-    });
-    const result = await response.json();
-    if (!response.ok) {
-      compositionResult.textContent = "Từ chối event: " + result.problem;
-      appendLog("composition event refused: " + result.problem);
-      return;
-    }
-    const values = result.event.values ?? result.event.payload;
-    const mode = result.event.values === undefined ? "đã được kiểm tra theo schema khai báo" : "đã được kiểm tra và áp dụng vào graph mô phỏng";
-    compositionResult.textContent = "Event " + result.event.name + " " + mode + ":\\n" + JSON.stringify(values);
-    appendLog("composition event " + result.event.name + " " + JSON.stringify(result.event.payload));
-  } catch (error) {
-    compositionResult.textContent = "Payload phải là JSON hợp lệ: " + String(error);
-  }
-});
-
-/* The audit runs over facts collected here; the decision about what they mean lives in the CLI's tested code. */
-function collectFacts(frame) {
-  const doc = frame.contentDocument;
-  const tabbable = [...doc.querySelectorAll("a[href], button, input, select, textarea, [tabindex]")]
-    .filter((element) => element.tabIndex >= 0)
-    .map((element) => ({
-      name: element.getAttribute("aria-label") ?? element.textContent?.trim().slice(0, 40) ?? element.tagName,
-      focusVisible: getComputedStyle(element).outlineStyle !== "none" || element.matches(":focus-visible"),
-    }));
-  const targets = [...doc.querySelectorAll("button, a[href], input[type=checkbox]")].map((element) => {
-    const box = element.getBoundingClientRect();
-    return { name: element.tagName, width: box.width, height: box.height };
-  });
-  const images = [...doc.querySelectorAll("img")].map((element) => ({
-    src: element.getAttribute("src") ?? "",
-    alt: element.getAttribute("alt") ?? "",
-  }));
-  return { tabbable, targets, images, textOverMotion: false, zeroDurationAnimation: false, declaredTextFallback: document.querySelector("[data-dev-frame]").title };
-}
-
-function renderFindings(list) {
-  findings.innerHTML = "";
-  if (list.length === 0) {
-    const item = document.createElement("li");
-    item.textContent = "không có phát hiện nào";
-    findings.append(item);
-    return;
-  }
-  for (const finding of list) {
-    const item = document.createElement("li");
-    item.dataset.severity = finding.severity;
-    item.textContent = finding.severity + ": " + finding.message;
-    findings.append(item);
-  }
-}
-
-async function audit() {
-  const frame = document.querySelector("[data-dev-frame]");
-  try {
-    const response = await fetch("/dev/api/a11y", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(collectFacts(frame)),
-    });
-    renderFindings((await response.json()).findings);
-  } catch (error) {
-    renderFindings([{ severity: "warning", message: "không đọc được frame: " + error.message }]);
-  }
-}
-
-document.querySelector("[data-dev-action='a11y-audit']")?.addEventListener("click", () => void audit());
-window.addEventListener("load", () => void audit());
-
-/* Reload on change, so an author sees the edit rather than having to remember to refresh. */
-const events = new EventSource("/dev/events");
-events.addEventListener("reload", () => location.reload());
-
-/*
- * A build that failed leaves the frame on the last version that read as a package. Said beside the frame, in the
- * shell's own chrome, so old code is never mistaken for the files as they are now.
- */
-function showBuild(build) {
-  let status = document.querySelector("[data-dev-build]");
-  if (build === null || build === undefined || build.ok) {
-    status?.remove();
-    return;
-  }
-  if (status === null) {
-    status = document.createElement("section");
-    status.setAttribute("data-dev-build", "");
-    status.setAttribute("role", "status");
-    status.style.whiteSpace = "pre-line";
-    document.querySelector("main")?.prepend(status);
-  }
-  const lines = build.diagnostics.map((item) => (item.path === undefined ? "" : item.path + ": ") + item.message);
-  status.textContent = "Bản dựng mới lỗi — đang hiện bản dựng thành công gần nhất.\\n" + lines.join("\\n");
-}
-/*
- * The build state is asked for once the stream is open, because a build reported before then was sent to no one. The
- * answer and the stream's events travel on separate connections, in no fixed order. The stream is registered before the
- * answer is served, so any event on it is at least as new as the answer: once one has arrived, the answer is old news
- * and is left unshown. Stream events are always shown, so no clock decides what is current.
- *
- * Each opening is counted, so only the answer to the latest one counts, and only while no event has come since it.
- *
- * The stream opens again when the dev host went away and came back, most likely restarted on the same port. The answer
- * names the process by its bridge nonce. A new process has a new frame address and nonce, and a start build it
- * reported to no one, so the page is reloaded rather than left on the old process's frame looking current. A stream
- * that reopened on the same process, such as one that is still closing, only asks again.
- */
-let opens = 0;
-let streamedOn = 0;
-events.addEventListener("build", (event) => {
-  streamedOn = opens;
-  showBuild(JSON.parse(event.data));
-});
-events.addEventListener("open", () => {
-  const asked = ++opens;
-  void fetch("/dev/api/build")
-    .then((response) => response.json())
-    .then((body) => {
-      if (body.bridgeNonce !== state.bridgeNonce) {
-        location.reload();
-        return;
-      }
-      if (asked !== opens) return;
-      if (streamedOn !== asked) showBuild(body.build);
-      // Said once the answer is handled, shown or not, so a reader of the page can tell the shell is in step.
-      document.body.dataset.devBuildSynced = "true";
-    })
-    .catch(() => undefined);
-});
-
+const BRIDGE_SCRIPT = `
 /* The frame speaks the bridge; a dev host shows what it said rather than silently accepting it. */
 window.addEventListener("message", (event) => {
   if (event.source !== frameElement?.contentWindow || event.data?.nonce !== bridgeNonce) return;
@@ -618,8 +411,235 @@ window.addEventListener("message", async (event) => {
   frameElement.contentWindow?.postMessage({ kind: "token-result", nonce: bridgeNonce, requestId: data.requestId, ...outcome }, "*");
   appendLog("simulated token " + String(data.request?.provider) + " -> " + (outcome.status === "ok" ? "issued" : outcome.code));
 });
+`;
+
+/**
+ * The in-page script.
+ *
+ * It collects facts and forwards control changes; every decision is a function in `dev-shell.ts`. Kept small on
+ * purpose: logic in a page cannot be tested without a browser, and the checks an author relies on most are the ones
+ * most likely to be written as a badge that always passes.
+ */
+const SHELL_SCRIPT = `
+const stateUrl = "/dev/api/state";
+let state = await (await fetch(stateUrl)).json();
+
+const width = state.viewportWidths[state.viewport];
+document.documentElement.style.setProperty("--frame-width", width + "px");
+
+const log = document.querySelector("[data-dev-log]");
+const semantic = document.querySelector("[data-dev-semantic]");
+const semanticDropped = document.querySelector("[data-dev-semantic-dropped]");
+const semanticDelta = document.querySelector("[data-dev-semantic-delta]");
+const semanticContext = document.querySelector("[data-dev-semantic-context]");
+const semanticInspectUi = document.querySelector("[data-dev-semantic-inspect-ui]");
+const semanticChurn = document.querySelector("[data-dev-semantic-churn]");
+const compositionName = document.querySelector("[data-dev-composition-name]");
+const compositionPayload = document.querySelector("[data-dev-composition-payload]");
+const compositionResult = document.querySelector("[data-dev-composition-result]");
+const findings = document.querySelector("[data-dev-findings]");
+
+function appendLog(line) {
+  log.textContent = (log.textContent ?? "") + line + "\\n";
+}
+
+async function send(action) {
+  const response = await fetch("/dev/api/action", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(action),
+  });
+  state = await response.json();
+  if (action.kind === "service-restart") setTimeout(() => location.reload(), 500);
+  else location.reload();
+}
+
+for (const button of document.querySelectorAll("[data-dev-action][data-dev-value]")) {
+  button.addEventListener("click", () => {
+    if (button.tagName === "INPUT") return;
+    void send({ kind: button.dataset.devAction, value: button.dataset.devValue });
+  });
+}
+for (const input of document.querySelectorAll("input[data-dev-action]")) {
+  input.addEventListener("change", () => {
+    void send({ kind: input.dataset.devAction, value: input.dataset.devValue ?? input.checked });
+  });
+}
+for (const select of document.querySelectorAll("select[data-dev-action='service-readiness']")) {
+  select.addEventListener("change", () => {
+    const reason = [...document.querySelectorAll("[data-dev-reason]")].find((input) => input.dataset.devReason === select.dataset.devValue)?.value ?? "";
+    void send({ kind: "service-readiness", capabilityRef: select.dataset.devValue, status: select.value, reason });
+  });
+}
+document.querySelector("[data-dev-action='service-restart']")?.addEventListener("click", () => {
+  void send({ kind: "service-restart", value: true });
+});
+/* The controls are drawn before this script has read the state; a change made before now would go nowhere. */
+document.body.dataset.devShellReady = "true";
+
+compositionName?.addEventListener("change", () => {
+  const option = compositionName.selectedOptions[0];
+  try {
+    compositionPayload.value = JSON.stringify(JSON.parse(option?.dataset.example ?? "{}"), null, 2);
+    compositionResult.textContent = "";
+  } catch {
+    compositionResult.textContent = "Không đọc được ví dụ event đã khai báo.";
+  }
+});
+document.querySelector("[data-dev-composition-send]")?.addEventListener("click", async () => {
+  try {
+    const response = await fetch("/dev/api/composition-event", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        nonce: bridgeNonce,
+        name: compositionName.value,
+        payload: JSON.parse(compositionPayload.value),
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      compositionResult.textContent = "Từ chối event: " + result.problem;
+      appendLog("composition event refused: " + result.problem);
+      return;
+    }
+    const values = result.event.values ?? result.event.payload;
+    const mode = result.event.values === undefined ? "đã được kiểm tra theo schema khai báo" : "đã được kiểm tra và áp dụng vào graph mô phỏng";
+    compositionResult.textContent = "Event " + result.event.name + " " + mode + ":\\n" + JSON.stringify(values);
+    appendLog("composition event " + result.event.name + " " + JSON.stringify(result.event.payload));
+  } catch (error) {
+    compositionResult.textContent = "Payload phải là JSON hợp lệ: " + String(error);
+  }
+});
 
 /*
+ * The frame is sandboxed, so this page cannot read it: the frame is asked for its facts, and the decision about what they
+ * mean lives in the CLI's tested code. A frame draws a focus indicator only while it holds the focus, so it is given it.
+ */
+function askFrame(frame) {
+  return new Promise((resolve, reject) => {
+    const done = () => {
+      clearTimeout(timer);
+      window.removeEventListener("message", answer);
+    };
+    const answer = (event) => {
+      if (event.source !== frame.contentWindow || event.data?.devAuditFacts === undefined) return;
+      done();
+      resolve(event.data.devAuditFacts);
+    };
+    const timer = setTimeout(() => {
+      done();
+      reject(new Error("frame không trả lời"));
+    }, 3000);
+    window.addEventListener("message", answer);
+    frame.focus();
+    frame.contentWindow.postMessage({ devAudit: true }, "*");
+  });
+}
+
+function renderFindings(list) {
+  findings.innerHTML = "";
+  if (list.length === 0) {
+    const item = document.createElement("li");
+    item.textContent = "không có phát hiện nào";
+    findings.append(item);
+    return;
+  }
+  for (const finding of list) {
+    const item = document.createElement("li");
+    item.dataset.severity = finding.severity;
+    item.textContent = finding.severity + ": " + finding.message;
+    findings.append(item);
+  }
+}
+
+async function audit() {
+  const frame = document.querySelector("[data-dev-frame]");
+  const focused = document.activeElement;
+  try {
+    const facts = await askFrame(frame);
+    if (focused && focused !== document.body) focused.focus();
+    else frame.blur();
+    const response = await fetch("/dev/api/a11y", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...facts, declaredTextFallback: frame.title }),
+    });
+    renderFindings((await response.json()).findings);
+  } catch (error) {
+    renderFindings([{ severity: "warning", message: "không đọc được frame: " + error.message }]);
+  }
+}
+
+document.querySelector("[data-dev-action='a11y-audit']")?.addEventListener("click", () => void audit());
+/* Once the widget has had time to draw, and not while the author is typing in a control here. */
+window.addEventListener("load", () => {
+  setTimeout(() => {
+    if (!document.activeElement?.matches("input, textarea, select")) void audit();
+  }, 500);
+});
+
+/* Reload on change, so an author sees the edit rather than having to remember to refresh. */
+const events = new EventSource("/dev/events");
+events.addEventListener("reload", () => location.reload());
+
+/*
+ * A build that failed leaves the frame on the last version that read as a package. Said beside the frame, in the
+ * shell's own chrome, so old code is never mistaken for the files as they are now.
+ */
+function showBuild(build) {
+  let status = document.querySelector("[data-dev-build]");
+  if (build === null || build === undefined || build.ok) {
+    status?.remove();
+    return;
+  }
+  if (status === null) {
+    status = document.createElement("section");
+    status.setAttribute("data-dev-build", "");
+    status.setAttribute("role", "status");
+    status.style.whiteSpace = "pre-line";
+    document.querySelector("main")?.prepend(status);
+  }
+  const lines = build.diagnostics.map((item) => (item.path === undefined ? "" : item.path + ": ") + item.message);
+  status.textContent = "Bản dựng mới lỗi — đang hiện bản dựng thành công gần nhất.\\n" + lines.join("\\n");
+}
+/*
+ * The build state is asked for once the stream is open, because a build reported before then was sent to no one. The
+ * answer and the stream's events travel on separate connections, in no fixed order. The stream is registered before the
+ * answer is served, so any event on it is at least as new as the answer: once one has arrived, the answer is old news
+ * and is left unshown. Stream events are always shown, so no clock decides what is current.
+ *
+ * Each opening is counted, so only the answer to the latest one counts, and only while no event has come since it.
+ *
+ * The stream opens again when the dev host went away and came back, most likely restarted on the same port. The answer
+ * names the process by its bridge nonce. A new process has a new frame address and nonce, and a start build it
+ * reported to no one, so the page is reloaded rather than left on the old process's frame looking current. A stream
+ * that reopened on the same process, such as one that is still closing, only asks again.
+ */
+let opens = 0;
+let streamedOn = 0;
+events.addEventListener("build", (event) => {
+  streamedOn = opens;
+  showBuild(JSON.parse(event.data));
+});
+events.addEventListener("open", () => {
+  const asked = ++opens;
+  void fetch("/dev/api/build")
+    .then((response) => response.json())
+    .then((body) => {
+      if (body.bridgeNonce !== state.bridgeNonce) {
+        location.reload();
+        return;
+      }
+      if (asked !== opens) return;
+      if (streamedOn !== asked) showBuild(body.build);
+      // Said once the answer is handled, shown or not, so a reader of the page can tell the shell is in step.
+      document.body.dataset.devBuildSynced = "true";
+    })
+    .catch(() => undefined);
+});
+
+` + BRIDGE_SCRIPT + `/*
  * The live-owner lease, claimed by this window and released before a detached window claims it — the same
  * ordering apps/desktop's shell follows: the shell releases first, so there is never a moment with two owners.
  * Every claim/release here is a real HTTP call into the server's lease store (dev-lease.ts, over the same
@@ -657,9 +677,34 @@ detachChannel.addEventListener("message", (event) => {
 void claimInline();
 `;
 
-/** The detached window's own in-page script: claims the lease for its surface and relays reattach. */
+/**
+ * The detached window's own in-page script: the same bridge as the shell, so the widget starts there too, plus its claim
+ * on the lease for its surface and the reattach relay.
+ */
 const DETACHED_SCRIPT = `
-const ownerToken = "detached-" + crypto.randomUUID();
+let state = await (await fetch("/dev/api/state")).json();
+/* This window shows the widget alone, so what the bridge writes for the shell's panels stays off the page. */
+const [log, semantic, semanticDropped, semanticDelta, semanticContext, semanticInspectUi, semanticChurn, compositionResult] =
+  Array.from({ length: 8 }, () => document.createElement("pre"));
+function appendLog(line) {
+  log.textContent = (log.textContent ?? "") + line + "\\n";
+}
+` + BRIDGE_SCRIPT + `
+/* Reload on change, as the shell does, and when the dev host was restarted on the same port. */
+const events = new EventSource("/dev/events");
+events.addEventListener("reload", () => location.reload());
+events.addEventListener("open", () => {
+  void fetch("/dev/api/build")
+    .then((response) => response.json())
+    .then((body) => {
+      if (body.bridgeNonce !== state.bridgeNonce) location.reload();
+    })
+    .catch(() => undefined);
+});
+
+/* Kept for this window's session, so a reload renews its claim instead of being refused by its own earlier one. */
+const ownerToken = sessionStorage.getItem("clark-dev-detached-owner") ?? "detached-" + crypto.randomUUID();
+sessionStorage.setItem("clark-dev-detached-owner", ownerToken);
 const detachChannel = new BroadcastChannel("clark-dev-detach");
 
 await fetch("/dev/api/live-owner", {
@@ -1512,10 +1557,15 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
          */
         const nonce = randomBytes(16).toString("hex");
         const html = contents.toString("utf8");
-        const runtime = `<script type="module" nonce="${nonce}" src="${framePrefix}/widget-runtime.js"></script>`;
-        const prepared = /<head\b[^>]*>/i.test(html)
-          ? html.replace(/<head\b[^>]*>/i, (head) => `${head}\n  ${runtime}`)
-          : `${runtime}\n${html}`;
+        const runtimeUrl = `${framePrefix}/widget-runtime.js`;
+        // A widget may import the node's `/widget-runtime.js`; here that name is this host's copy, under its own prefix.
+        const bridge =
+          `<script type="importmap" nonce="${nonce}">${JSON.stringify({ imports: { "/widget-runtime.js": runtimeUrl } })}</script>\n  ` +
+          `<script type="module" nonce="${nonce}" src="${runtimeUrl}"></script>`;
+        const page = html.replace(/(<script\b[^>]*?\ssrc\s*=\s*["'])\/widget-runtime\.js(?=["'])/gi, `$1${runtimeUrl}`);
+        const prepared = /<head\b[^>]*>/i.test(page)
+          ? page.replace(/<head\b[^>]*>/i, (head) => `${head}\n  ${bridge}`)
+          : `${bridge}\n${page}`;
         response.writeHead(200, {
           "content-type": contentType(candidate),
           "content-security-policy": widgetDocumentPolicy({ frameAncestors: "'self'", nonce, allowedOrigins: declaredOrigins(root) }),

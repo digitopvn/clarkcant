@@ -3320,6 +3320,10 @@ cầu không phải `GET`, `HEAD` hay `OPTIONS` mà có ghi `Origin` cũng phả
 chấp nhận. Hãy mở URL mà dev host in ra. Một tên máy tự đặt, một tunnel hay một proxy chuyển tiếp `Host` của riêng nó
 sẽ bị từ chối.
 
+Frame nhận cùng một bridge trong shell và trong cửa sổ tách rời, và widget có thể import `/widget-runtime.js` ở đó như
+trên một nút. Kiểm tra trợ năng chạy bên trong frame đã sandbox: nó lần lượt đặt focus vào từng control và báo control
+trông y hệt khi có và không có focus, nút hay liên kết nhỏ hơn 24 px, và ảnh không có văn bản thay thế.
+
 Các module của frame chỉ được phục vụ dưới một đường dẫn mang nonce riêng của tiến trình dev host
 (`/dev/modules/<nonce>/`), và origin mờ `null` của frame chỉ được trả lời ở đó và dưới đường dẫn
 `/dev/frame/<nonce>/` của chính frame. Các đường dẫn trần `/@fs/`, `/@id/`, `/@vite/` và `/src/` của Vite trả về `404`,

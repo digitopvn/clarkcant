@@ -3326,6 +3326,11 @@ too. With `--port 80` a browser leaves the port out, so the bare names `127.0.0.
 accepted on that port. Open the URL the dev host prints. A custom hostname, a tunnel or a proxy that forwards its own
 `Host` is refused.
 
+The frame gets the same bridge in the shell and in the detached window, and a widget may import
+`/widget-runtime.js` there as it does on a node. The accessibility check runs inside the sandboxed frame: it focuses
+each control in turn and reports one that looks the same with and without focus, a button or link under 24 px, and an
+image without alternative text.
+
 The frame's modules are served only under a path that carries the dev host's per-process nonce
 (`/dev/modules/<nonce>/`), and the frame's opaque `null` origin is answered only there and under the frame's own
 `/dev/frame/<nonce>/` path. Vite's bare `/@fs/`, `/@id/`, `/@vite/` and `/src/` paths answer `404`, and no module
