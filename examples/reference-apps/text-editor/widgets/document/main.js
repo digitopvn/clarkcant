@@ -155,6 +155,9 @@ function start() {
     status.textContent = message;
   };
 
+  /** A refused text, followed by whatever was typed while it was being saved. */
+  const both = (refused, newer) => (newer ? `${refused} ${newer}` : refused).slice(0, DOC_LIMITS.commentChars);
+
   /* ------------------------------------------------------------ files */
 
   async function readFile(ref) {
@@ -218,6 +221,8 @@ function start() {
     return serial(async () => {
       if (readOnly()) return false;
       saveState = "saving";
+      // A new attempt: what was said about the last one no longer holds.
+      if (/^(refused|conflict)$/u.test(status.getAttribute("data-doc-status") ?? "")) say("idle", "");
       renderHeader();
       let ref;
       try {
@@ -660,7 +665,7 @@ function start() {
         replyDrafts.delete(comment.id);
         void saveNotes({ comments: added.comments }).then((kept) => {
           if (kept) return;
-          replyDrafts.set(comment.id, typed);
+          replyDrafts.set(comment.id, both(typed, replyDrafts.get(comment.id)));
           renderSide();
         });
       });
@@ -723,7 +728,7 @@ function start() {
             say("saved", t().commented);
             return;
           }
-          commentDraft ||= typed;
+          commentDraft = both(typed, commentDraft);
           renderSide();
         });
       });

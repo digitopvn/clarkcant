@@ -56,8 +56,8 @@ p { margin: 0; }
 .title { flex: 1; min-width: 180px; }
 .meta, .hint { color: var(--st-muted); font-size: 12px; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 6px; }
-.status { min-height: 0; padding: 0 12px; color: var(--st-muted); font-size: 12px; }
-.status:not(:empty) { padding-block: 4px; }
+/* The line keeps its room while empty: a message that arrives during a press must not move the control being pressed. */
+.status { min-height: 26px; padding: 4px 12px; color: var(--st-muted); font-size: 12px; line-height: 18px; }
 .status[data-canvas-status="refused"], .status[data-canvas-status="conflict"],
 .status[data-deck-status="refused"], .status[data-deck-status="conflict"] { color: var(--st-warning); }
 .field { display: grid; gap: 3px; min-width: 0; }

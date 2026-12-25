@@ -8,6 +8,8 @@ const run = promisify(execFile);
 
 const isolatedOptions = [
   "--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+  // Either setting makes Git start itself inside a submodule's folder, where that repository's own settings apply.
+  "-c", "diff.submodule=short", "-c", "status.submoduleSummary=false",
   ...(process.platform === "win32" ? ["-c", "core.longpaths=true"] : []),
 ];
 

@@ -154,6 +154,7 @@ whenReady(root, (api) => {
   async function travel(direction) {
     const done = await store[direction]();
     if (!done.ok) return;
+    held.clear();
     doc = store.document() ?? doc;
     render();
     say("saved", t().saved);
@@ -347,12 +348,17 @@ whenReady(root, (api) => {
       maxlength: attributes.max,
       disabled: readOnly(),
     });
-    const key = `${selection}:${attributes.name}`;
+    const id = selection;
+    const key = `${id}:${attributes.name}`;
     input.value = held.value(key, String(value));
     input.addEventListener("change", () => {
-      const typed = input.value;
-      held.hold(key, typed);
-      void onChange(attributes.type === "number" ? Number(typed) : typed).then((saved) => (saved ? held.release(key) : render()));
+      const refused = held.typed(key, input.value);
+      void onChange(attributes.type === "number" ? Number(input.value) : input.value).then((saved) => {
+        if (saved) return;
+        const found = findItem(doc, id);
+        refused(String((found?.layer ?? found?.frame)?.[attributes.name]));
+        drawing.afterPress();
+      });
     });
     return element("label", { class: "field" }, element("span", {}, label), input);
   }

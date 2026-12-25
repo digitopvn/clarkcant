@@ -59,6 +59,9 @@ export function whenReady(root, start) {
   attempt();
 }
 
+/** How long a release waits for its click before the press is taken to have had none, as after a drag. */
+const CLICK_WAIT_MS = 400;
+
 /**
  * Drawing replaces the controls, and a control replaced between a press and its release gets no click. A field is
  * committed as the pointer goes down somewhere else, so what that commit changes is drawn once the press is over.
@@ -68,23 +71,31 @@ export function whenReady(root, start) {
 export function pressAwareDrawing(draw) {
   let pressed = false;
   let owed = false;
+  let waiting;
   const now = () => {
     owed = false;
     draw();
   };
-  const released = () => {
+  /** The press is over. A timer draws what it held back, after the control has had its click. */
+  const over = () => {
+    clearTimeout(waiting);
     pressed = false;
-    // The click follows the release at once, so a timer runs after the control has had it.
-    setTimeout(() => {
+    waiting = setTimeout(() => {
       if (owed && !pressed) now();
     }, 0);
   };
   window.addEventListener("pointerdown", () => {
+    clearTimeout(waiting);
     pressed = true;
   }, true);
-  window.addEventListener("pointerup", released, true);
-  window.addEventListener("pointercancel", released, true);
-  window.addEventListener("blur", released);
+  // A touch moves the focus, and so commits a field, after the pointer is up: only the click ends the press.
+  window.addEventListener("pointerup", () => {
+    clearTimeout(waiting);
+    waiting = setTimeout(over, CLICK_WAIT_MS);
+  }, true);
+  window.addEventListener("click", over, true);
+  window.addEventListener("pointercancel", over, true);
+  window.addEventListener("blur", over);
   return {
     now,
     afterPress: () => {

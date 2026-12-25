@@ -95,6 +95,7 @@ whenReady(root, (api) => {
   async function travel(direction) {
     const done = await store[direction]();
     if (!done.ok) return;
+    held.clear();
     deck = store.document() ?? deck;
     render();
     say("saved", t().saved);
@@ -183,14 +184,18 @@ whenReady(root, (api) => {
 
   function field(label, name, value, options = {}) {
     const input = element(options.multiline ? "textarea" : "input", { "data-field": name, rows: options.rows, maxlength: options.max, disabled: readOnly() });
-    const key = `${deck.slides[index]?.id}:${name}`;
+    const id = deck.slides[index]?.id;
+    const key = `${id}:${name}`;
     input.value = held.value(key, value);
     input.addEventListener("change", () => {
-      const typed = input.value;
-      const changed = writeSlide(deck, index, { [name]: typed });
-      if (changed === undefined) return held.release(key);
-      held.hold(key, typed);
-      void keep(changed).then((saved) => (saved ? held.release(key) : render()));
+      const refused = held.typed(key, input.value);
+      const changed = writeSlide(deck, index, { [name]: input.value });
+      if (changed === undefined) return;
+      void keep(changed).then((saved) => {
+        if (saved) return;
+        refused(deck.slides.find((slide) => slide.id === id)?.[name]);
+        drawing.afterPress();
+      });
     });
     return element("label", { class: "field" }, element("span", {}, label), input);
   }

@@ -104,6 +104,7 @@ export default tseslint.config(
         document: "readonly",
         window: "readonly",
         setTimeout: "readonly",
+        clearTimeout: "readonly",
         crypto: "readonly",
         CustomEvent: "readonly",
       },

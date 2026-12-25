@@ -12,6 +12,7 @@ import {
   captureManagedDiff, ensureManagedWorktree, findManagedWorktrees, planBringing, readChangedFiles, readKeptWorktree,
   removeManagedWorktree, verifyFreshManagedWorktree, type ManagedWorktree,
 } from "../src/index.ts";
+import { managedGitBytes } from "../src/managed-git.ts";
 
 /**
  * A repository put into a submodule's empty folder after the checkout was found in order, and before Git looks at it.
@@ -121,6 +122,18 @@ describe("a repository moved into a submodule's folder between the check and the
     expect(await removeManagedWorktree(tree)).toEqual({ removed: true });
     expect(trap.moves).toBeGreaterThan(2);
     expect(existsSync(marker)).toBe(false);
+  });
+
+  it("is not gone into when the repository asks for a submodule's own differences", async () => {
+    git(project, "config", "diff.submodule", "diff");
+    // The folder holds another commit, which the project does see; what is inside that commit it must not open.
+    git(trap.from, "commit", "-qam", "moved on");
+    rmdirSync(trap.into);
+    renameSync(trap.from, trap.into);
+    trap.copy = "";
+    const out = (await managedGitBytes(tree.path, ["diff", "--no-ext-diff", "--ignore-submodules=dirty", "HEAD", "--"])).toString("utf8");
+    expect(out).toContain("Subproject commit");
+    expect(out).not.toContain("inside.txt");
   });
 
   it("holds a change that a look which goes in reports", () => {
