@@ -10,6 +10,8 @@ function fakeNode() {
   const held = new Map<string, { version: number; draft: Record<string, unknown> | null }>();
   const writes: { instanceId: string; draft: Record<string, unknown> | null; keepalive: boolean }[] = [];
   let failing = false;
+  let refusal: GatewayError | undefined;
+  let attempts = 0;
   const node: DraftNode = {
     async read(_conversationId, instanceId): Promise<WidgetDraftRead> {
       if (failing) throw new Error("offline");
@@ -17,7 +19,9 @@ function fakeNode() {
       return { version: row?.version ?? 0, ...(row?.draft === null || row === undefined ? {} : { draft: row.draft }) };
     },
     async write(_conversationId, instanceId, request: WidgetDraftWriteRequest, options) {
+      attempts += 1;
       if (failing) throw new Error("offline");
+      if (refusal !== undefined) throw refusal;
       writes.push({ instanceId, draft: request.draft, keepalive: options.keepalive === true });
       const row = held.get(instanceId) ?? { version: 0, draft: null };
       if (JSON.stringify(row.draft) === JSON.stringify(request.draft)) return { version: row.version };
@@ -35,6 +39,10 @@ function fakeNode() {
     offline: (value: boolean) => {
       failing = value;
     },
+    refuseWrites: (value: GatewayError | undefined) => {
+      refusal = value;
+    },
+    attempts: () => attempts,
   };
 }
 
@@ -155,5 +163,108 @@ describe("the draft store", () => {
     await settle();
     expect(node.held.get("w1")?.draft).toEqual({ body: "offline words" });
     expect(store.snapshot("conv", "w1").save).toBe("kept");
+  });
+
+  it("does not try again what the node would refuse every time, and says which refusal it was", async () => {
+    for (const [status, code, save] of [
+      [400, "INVALID_SCHEMA", "refused"],
+      [404, "RESOURCE_NOT_FOUND", "gone"],
+    ] as const) {
+      const node = fakeNode();
+      const time = clock();
+      const store = createDraftStore(node.node, { schedule: time.schedule });
+      store.load("conv", "w1");
+      await settle();
+      node.refuseWrites(new GatewayError(status, code, "no"));
+      store.change("conv", "w1", { body: "words" });
+      await time.pass();
+      await time.pass();
+      store.retryFailed();
+      await settle();
+      expect(node.attempts()).toBe(1);
+      expect(store.snapshot("conv", "w1")).toMatchObject({ draft: { body: "words" }, save });
+
+      // The next change is a new request, which may be one the node takes.
+      node.refuseWrites(undefined);
+      store.change("conv", "w1", { body: "fewer" });
+      await time.pass();
+      expect(node.held.get("w1")?.draft).toEqual({ body: "fewer" });
+      expect(store.snapshot("conv", "w1").save).toBe("kept");
+    }
+  });
+
+  it("tries again after an answer that can change, like a limit or a fault", async () => {
+    for (const status of [429, 500]) {
+      const node = fakeNode();
+      const time = clock();
+      const store = createDraftStore(node.node, { schedule: time.schedule });
+      store.load("conv", "w1");
+      await settle();
+      node.refuseWrites(new GatewayError(status, "BUSY", "later"));
+      store.change("conv", "w1", { body: "words" });
+      await time.pass();
+      expect(store.snapshot("conv", "w1").save).toBe("failed");
+      node.refuseWrites(undefined);
+      await time.pass();
+      expect(node.held.get("w1")?.draft).toEqual({ body: "words" });
+    }
+  });
+
+  it("drops a draft another window saved, and keeps one that says something else", async () => {
+    const node = fakeNode();
+    const time = clock();
+    const store = createDraftStore(node.node, { schedule: time.schedule });
+    store.load("conv", "w1");
+    await settle();
+    store.change("conv", "w1", { body: "shared words" });
+    await time.pass();
+
+    // The other window saved exactly these words, so the node dropped the draft.
+    node.held.set("w1", { version: 2, draft: null });
+    store.recheck("conv", "w1", { body: "shared words" });
+    await settle();
+    expect(store.snapshot("conv", "w1")).toMatchObject({ draft: undefined, save: "idle" });
+
+    // It saved something else: these words are still unsaved, so they are kept again.
+    store.change("conv", "w1", { body: "only here" });
+    await time.pass();
+    node.held.set("w1", { version: 4, draft: null });
+    store.recheck("conv", "w1", { body: "what was saved" });
+    await settle();
+    expect(node.held.get("w1")).toEqual({ version: 5, draft: { body: "only here" } });
+    expect(store.snapshot("conv", "w1")).toMatchObject({ draft: { body: "only here" }, save: "kept" });
+
+    // It holds a different draft: the person chooses.
+    node.held.set("w1", { version: 6, draft: { body: "typed over there" } });
+    store.recheck("conv", "w1", { body: "what was saved" });
+    await settle();
+    expect(store.snapshot("conv", "w1")).toMatchObject({ draft: { body: "only here" }, conflict: { draft: { body: "typed over there" } } });
+  });
+
+  it("keeps what waits on an approval until that has run, and leaves newer words alone", async () => {
+    const node = fakeNode();
+    const time = clock();
+    const store = createDraftStore(node.node, { schedule: time.schedule });
+    store.load("conv", "w1");
+    await settle();
+    store.change("conv", "w1", { values: { who: "An" } });
+    await time.pass();
+    store.awaitApproval("conv", "w1", store.snapshot("conv", "w1").draft, "appr_1");
+    await settle();
+    expect(node.held.get("w1")?.draft).toEqual({ values: { who: "An" }, awaitingApproval: "appr_1" });
+    store.approvalsRan("conv", "w1", new Set(["appr_other"]));
+    expect(store.snapshot("conv", "w1").draft).toBeDefined();
+    const before = store.snapshot("conv", "w1").generation;
+    store.approvalsRan("conv", "w1", new Set(["appr_1"]));
+    await settle();
+    expect(store.snapshot("conv", "w1")).toMatchObject({ draft: undefined, generation: before + 1 });
+    expect(node.held.get("w1")?.draft).toBeNull();
+
+    store.change("conv", "w1", { values: { who: "An" } });
+    const sent = store.snapshot("conv", "w1").draft;
+    store.change("conv", "w1", { values: { who: "Binh" } });
+    store.awaitApproval("conv", "w1", sent, "appr_2");
+    await time.pass();
+    expect(node.held.get("w1")?.draft).toEqual({ values: { who: "Binh" } });
   });
 });

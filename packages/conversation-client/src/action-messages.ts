@@ -29,6 +29,7 @@ const REFUSAL_KEYS: Record<string, MessageKey> = {
   BACKGROUND_UNAVAILABLE: "widgets.action.refused.BACKGROUND_UNAVAILABLE",
   INVOCATION_IN_PROGRESS: "widgets.action.refused.INVOCATION_IN_PROGRESS",
   LEDGER_UNAVAILABLE: "widgets.action.refused.LEDGER_UNAVAILABLE",
+  NOTE_CHANGED: "widgets.action.refused.NOTE_CHANGED",
   INSTANCE_UNKNOWN: "widgets.action.refused.INSTANCE_UNKNOWN",
   ACTION_UNKNOWN: "widgets.action.refused.ACTION_UNKNOWN",
   NOT_AUTHORIZED: "widgets.action.refused.NOT_AUTHORIZED",

@@ -22,6 +22,15 @@ export const DRAFT_WIDGET_IDS: readonly string[] = [NOTE_ID, "canvas.form@1"];
 export const noteBodySchema = z.strictObject({ body: z.string().max(NOTE_BODY_MAX) });
 
 /**
+ * What a note's Save carries: the words, and the saved revision they were typed over. The node refuses a base that is no
+ * longer the saved one (`NOTE_CHANGED`), so words typed before another window's save are never written over it unseen.
+ */
+export const noteSaveInputSchema = z.strictObject({
+  body: z.string().max(NOTE_BODY_MAX),
+  baseRevision: z.number().int().nonnegative(),
+});
+
+/**
  * A form's values as they stand, which need not pass the fields' rules yet: a half-typed number is still what the person
  * typed. Each value is one of the shapes a field control holds, and no larger than a field may be.
  */
@@ -32,7 +41,14 @@ const formDraftValueSchema = z.union([
   z.array(z.string().max(120)).max(MAX_FIELD_OPTIONS),
   z.strictObject({ start: z.string().max(40).optional(), end: z.string().max(40).optional() }),
 ]);
-export const formDraftSchema = z.strictObject({ values: z.record(z.string().max(40), formDraftValueSchema) });
+export const formDraftSchema = z.strictObject({
+  values: z.record(z.string().max(40), formDraftValueSchema),
+  /**
+   * The approval these values were sent to wait on. Once the node has run what was approved, the draft is dropped, so
+   * what was already sent does not come back filled in. Any later change to the form writes the draft without it.
+   */
+  awaitingApproval: z.string().min(1).max(128).optional(),
+});
 
 export const widgetDraftWriteSchema = z.strictObject({
   /** The draft's change count this page last saw; a newer one is refused rather than written over. */

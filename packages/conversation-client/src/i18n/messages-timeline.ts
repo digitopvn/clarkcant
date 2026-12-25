@@ -463,7 +463,11 @@ export const MESSAGES_TIMELINE_VI = {
   "widgets.note.currentRevision": "Đã lưu bản {revision}.",
   "widgets.note.neverSaved": "Chưa lưu lần nào.",
   "widgets.note.conflict":
-    "Ghi chú đã lưu vừa đổi ở chỗ khác. Chữ bạn gõ vẫn còn: bấm Lưu để thay bằng bản này, hoặc Bỏ thay đổi để xem bản đã lưu.",
+    "Ghi chú đã lưu vừa đổi ở chỗ khác. Chữ bạn gõ vẫn ở trong ô, bản đã lưu mới hơn ở bên dưới. Chép lại những gì bạn cần rồi chọn giữ bản nào.",
+  "widgets.note.newerLabel": "Bản đã lưu mới hơn",
+  "widgets.note.newerEmpty": "(để trống)",
+  "widgets.note.saveMine": "Lưu bản của tôi",
+  "widgets.note.useSaved": "Dùng bản mới hơn",
   "widgets.note.draftKept": "Chưa lưu. Bản nháp đã được giữ.",
   "widgets.note.viewOnly": "Chỉ xem: ghi chú này không lưu được ở đây.",
   "widgets.draft.loading": "Đang mở bản nháp…",
@@ -471,6 +475,10 @@ export const MESSAGES_TIMELINE_VI = {
   "widgets.draft.keepMine": "Giữ bản ở đây",
   "widgets.draft.takeTheirs": "Lấy bản kia",
   "widgets.draft.failed": "Chưa giữ được bản nháp. Nội dung vẫn còn trên màn hình và sẽ được giữ khi Clark phản hồi lại.",
+  "widgets.draft.refused":
+    "Clark không nhận bản nháp này nên không giữ được. Nội dung chỉ còn trên màn hình cho tới khi bạn tải lại hoặc đóng trang: hãy rút ngắn hoặc chép lại.",
+  "widgets.draft.gone":
+    "Không giữ được bản nháp: khung này không còn trong cuộc trò chuyện. Nội dung chỉ còn trên màn hình cho tới khi bạn rời đi; hãy chép lại những gì cần.",
   "widgets.note.save": "Lưu",
   "widgets.note.discard": "Bỏ thay đổi",
   "widgets.donut.title": "Phân bố",
@@ -746,6 +754,7 @@ export const MESSAGES_TIMELINE_VI = {
   "widgets.action.refused.INVOCATION_IN_PROGRESS": "Lần bấm này vẫn đang chạy; kết quả sẽ hiện ở lần bấm đầu tiên.",
   "widgets.action.refused.INVOCATION_KEY_REUSED": "Lần bấm này trùng mã với một lần bấm khác. Không có gì được chạy; hãy bấm lại.",
   "widgets.action.refused.LEDGER_UNAVAILABLE": "Máy này không ghi lại được việc sắp làm, nên không gửi gì đi. Không có gì bị thay đổi; hãy thử lại sau.",
+  "widgets.action.refused.NOTE_CHANGED": "Ghi chú đã lưu vừa đổi ở chỗ khác nên chưa lưu gì. Chữ bạn gõ vẫn còn.",
   "widgets.action.refused.INSTANCE_UNKNOWN": "Không tìm thấy khung này trong cuộc trò chuyện. Không có gì được chạy; hãy nhờ Clark hiện lại.",
   "widgets.action.refused.ACTION_UNKNOWN": "Nút này không còn gắn với việc nào. Không có gì được chạy; hãy nhờ Clark hiện lại.",
   "widgets.action.refused.NOT_AUTHORIZED": "Bạn không có quyền dùng nút này. Không có gì được chạy.",
@@ -1741,7 +1750,11 @@ export const MESSAGES_TIMELINE_EN = {
   "widgets.note.currentRevision": "Saved version {revision}.",
   "widgets.note.neverSaved": "Not saved yet.",
   "widgets.note.conflict":
-    "The saved note changed somewhere else. Your text is still here: Save replaces the saved note with it, Discard changes shows the saved note.",
+    "The saved note changed somewhere else. Your text is still in the box, and the newer saved note is below. Copy anything you need, then choose which to keep.",
+  "widgets.note.newerLabel": "Newer saved note",
+  "widgets.note.newerEmpty": "(empty)",
+  "widgets.note.saveMine": "Save my text",
+  "widgets.note.useSaved": "Use the newer note",
   "widgets.note.draftKept": "Not saved yet. Your draft is kept.",
   "widgets.note.viewOnly": "View only: this note cannot be saved here.",
   "widgets.draft.loading": "Opening your draft…",
@@ -1749,6 +1762,10 @@ export const MESSAGES_TIMELINE_EN = {
   "widgets.draft.keepMine": "Keep this one",
   "widgets.draft.takeTheirs": "Use the other one",
   "widgets.draft.failed": "Your draft is not kept yet. It stays on screen and will be kept when Clark answers again.",
+  "widgets.draft.refused":
+    "Clark does not accept this draft, so it is not kept. It stays on screen only until you reload or close the page: shorten it or copy it.",
+  "widgets.draft.gone":
+    "This draft cannot be kept: the view is no longer in a conversation. It stays on screen only until you leave; copy what you need.",
   "widgets.note.save": "Save",
   "widgets.note.discard": "Discard changes",
   "widgets.donut.title": "Distribution",
@@ -2023,6 +2040,7 @@ export const MESSAGES_TIMELINE_EN = {
   "widgets.action.refused.INVOCATION_IN_PROGRESS": "This press is still running; its answer will show on the first press.",
   "widgets.action.refused.INVOCATION_KEY_REUSED": "This press reused another press's id. Nothing ran; press it again.",
   "widgets.action.refused.LEDGER_UNAVAILABLE": "This machine could not write down what it was about to do, so it sent nothing. Nothing was changed; try again later.",
+  "widgets.action.refused.NOTE_CHANGED": "The saved note changed somewhere else, so nothing was saved. Your text is still here.",
   "widgets.action.refused.INSTANCE_UNKNOWN": "This view is not in the conversation. Nothing ran; ask Clark to show it again.",
   "widgets.action.refused.ACTION_UNKNOWN": "This button is no longer bound to anything. Nothing ran; ask Clark to show it again.",
   "widgets.action.refused.NOT_AUTHORIZED": "You are not allowed to use this button. Nothing ran.",

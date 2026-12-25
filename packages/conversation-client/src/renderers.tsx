@@ -46,6 +46,7 @@ import {
   readArtifactViewer,
   type ArtifactRef,
   emptyValueOf,
+  MAX_TEXT_LENGTH,
   NOTE_BODY_MAX,
   eventDayCount,
   eventsOnDay,
@@ -1166,23 +1167,31 @@ function Note({ props, state, onStateChange, onAction }: RendererProps): ReactEl
   // A host that keeps drafts holds the words being typed; without one they stay here.
   const [local, setLocal] = useState<string | undefined>(undefined);
   const text = (onStateChange === undefined ? local : kept) ?? saved;
+  const newerId = useId();
 
   const dirty = text !== saved;
   const { pending, message, tone, unavailableReason } = actionStatus(state);
-  const savedSinceTyping = dirty && typeof state?.draftBase === "number" && state.draftBase < revision;
+  const typedOver = typeof state?.draftBase === "number" ? state.draftBase : revision;
+  // Saved elsewhere since these words were typed: the person sees both and chooses before anything is replaced. This
+  // outranks a refusal of the last press, which is usually how it was found out.
+  const conflicted = dirty && unavailableReason === undefined && typedOver < revision;
   const status = pending
     ? "saving"
-    : tone === "refused" && message !== undefined
-      ? "refused"
-      : unavailableReason !== undefined
-        ? "unavailable"
-        : savedSinceTyping
-        ? "conflict"
-        : dirty
-          ? "draft"
-          : revision > 0
-            ? "saved"
-            : "idle";
+    : conflicted
+      ? "conflict"
+      : tone === "refused" && message !== undefined
+        ? "refused"
+        : unavailableReason !== undefined
+          ? "unavailable"
+          : dirty
+            ? "draft"
+            : revision > 0
+              ? "saved"
+              : "idle";
+  const discard = (): void => {
+    setLocal(undefined);
+    onStateChange?.({ draft: undefined });
+  };
 
   return (
     <Frame title={title} dataset={undefined} role="note">
@@ -1207,6 +1216,16 @@ function Note({ props, state, onStateChange, onAction }: RendererProps): ReactEl
           {status === "saved" && t("widgets.note.currentRevision").replace("{revision}", String(revision))}
           {status === "idle" && t("widgets.note.neverSaved")}
         </div>
+        {conflicted && (
+          <div data-note-newer="true">
+            <p className="cc-freshness" id={newerId}>
+              {t("widgets.note.newerLabel")}
+            </p>
+            <blockquote className="cc-note-newer" aria-labelledby={newerId} tabIndex={0}>
+              {saved === "" ? t("widgets.note.newerEmpty") : saved}
+            </blockquote>
+          </div>
+        )}
         <div className="cc-card-actions">
           <button
             type="button"
@@ -1214,9 +1233,10 @@ function Note({ props, state, onStateChange, onAction }: RendererProps): ReactEl
             data-emphasis="primary"
             // Saved only by the node: a copy with nowhere to save offers no working button.
             disabled={!dirty || pending || onAction === undefined || unavailableReason !== undefined}
-            onClick={() => onAction?.("save.requested", { body: text })}
+            // In a conflict the newer note has been shown, so saving over it is the person's own choice.
+            onClick={() => onAction?.("save.requested", { body: text, baseRevision: conflicted ? revision : typedOver })}
           >
-            {t("widgets.note.save")}
+            {t(conflicted ? "widgets.note.saveMine" : "widgets.note.save")}
           </button>
           <button
             type="button"
@@ -1224,12 +1244,9 @@ function Note({ props, state, onStateChange, onAction }: RendererProps): ReactEl
             // Nothing to discard until there is a draft; an enabled button that changes nothing is a control that looks
             // usable before its action exists.
             disabled={!dirty || pending}
-            onClick={() => {
-              setLocal(undefined);
-              onStateChange?.({ draft: undefined });
-            }}
+            onClick={discard}
           >
-            {t("widgets.note.discard")}
+            {t(conflicted ? "widgets.note.useSaved" : "widgets.note.discard")}
           </button>
         </div>
       </>
@@ -3345,6 +3362,12 @@ function FieldControl({ field, value, onChange, onBlur, error, controlId, disabl
           {error}
         </p>
       )}
+      {/* The control takes no more, so a paste that was cut short is said rather than left to be noticed. */}
+      {field.kind === "text" && textOf(value).length >= MAX_TEXT_LENGTH && (
+        <p className="cc-field-help" role="status" data-field-full={field.name}>
+          {t("widgets.field.maxChars").replace("{n}", String(MAX_TEXT_LENGTH))}
+        </p>
+      )}
     </>
   );
   const options = field.options ?? [];
@@ -3381,6 +3404,8 @@ function FieldControl({ field, value, onChange, onBlur, error, controlId, disabl
             id={controlId}
             className="cc-field-input"
             rows={3}
+            // Longer text than this can be neither kept as a draft nor sent.
+            maxLength={MAX_TEXT_LENGTH}
             value={textOf(value)}
             placeholder={field.placeholder}
             disabled={disabled}
@@ -3393,6 +3418,7 @@ function FieldControl({ field, value, onChange, onBlur, error, controlId, disabl
             id={controlId}
             className="cc-field-input"
             type="text"
+            maxLength={MAX_TEXT_LENGTH}
             value={textOf(value)}
             placeholder={field.placeholder}
             disabled={disabled}
@@ -3419,7 +3445,7 @@ function FieldControl({ field, value, onChange, onBlur, error, controlId, disabl
             const raw = event.currentTarget.value;
             const parsed = Number(raw);
             // Text that is not a number is kept as typed, so the rule can say so instead of the value vanishing.
-            onChange(raw === "" ? undefined : Number.isFinite(parsed) ? parsed : raw);
+            onChange(raw === "" ? undefined : Number.isFinite(parsed) ? parsed : raw.slice(0, MAX_TEXT_LENGTH));
           }}
           onBlur={onBlur}
           {...aria}

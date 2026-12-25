@@ -186,6 +186,7 @@ function statusOf(code: string): number {
     case "ARTIFACT_INPUT_REFUSED":
       return 403;
     case "REVISION_MISMATCH":
+    case "NOTE_CHANGED":
     case "BINDING_STALE":
     case "INVOCATION_KEY_REUSED":
     case "INVOCATION_IN_PROGRESS":

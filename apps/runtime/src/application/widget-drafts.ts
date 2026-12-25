@@ -4,6 +4,9 @@
  * Only the built-in widgets that collect words keep one, and only in a conversation that holds the widget. Nothing here
  * touches the widget's state or revision, so a keystroke never supersedes a history entry, and nothing here is read by
  * Clark.
+ *
+ * A form sent to wait on an approval keeps its draft, marked with that approval, so a "no" loses nothing. Once what was
+ * approved has run, the draft is dropped as it is next read, so a reload does not offer the sent values again.
  */
 
 import {
@@ -16,7 +19,7 @@ import {
   widgetDraftWriteSchema,
 } from "@clarkcant/contracts";
 import { getInstance, type KeptDraft, readKeptDraft, writeKeptDraft } from "@clarkcant/core";
-import { instanceIsInConversation } from "@clarkcant/storage";
+import { approvalRan, instanceIsInConversation } from "@clarkcant/storage";
 
 import { type GatewayResponse, fail, json } from "../routes/http.ts";
 import type { NodeServices } from "../services.ts";
@@ -63,7 +66,13 @@ function draftProblem(definitionId: string, props: Record<string, unknown>, draf
 export function readWidgetDraft(services: DraftServices, conversationId: string, instanceId: string): GatewayResponse {
   const target = draftTarget(services, conversationId, instanceId);
   if (!target.ok) return target.response;
-  return json(200, read(readKeptDraft(services.conductor, instanceId)));
+  const kept = readKeptDraft(services.conductor, instanceId);
+  const approvalId = kept.body?.awaitingApproval;
+  if (typeof approvalId === "string" && approvalRan(services.runtime.db, services.runtime.identity.ownerPrincipalId, approvalId)) {
+    writeKeptDraft(services.conductor, { instanceId, expectedVersion: kept.version, body: undefined });
+    return json(200, read(readKeptDraft(services.conductor, instanceId)));
+  }
+  return json(200, read(kept));
 }
 
 export function writeWidgetDraft(services: DraftServices, conversationId: string, instanceId: string, body: unknown): GatewayResponse {

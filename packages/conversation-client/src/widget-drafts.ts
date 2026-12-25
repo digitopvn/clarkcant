@@ -4,7 +4,7 @@
  * One store per node client, so the same widget drawn twice, in the conversation and on the canvas, shares its words.
  * A change is written after a pause, one write at a time per widget, and at once when the page goes away. The node
  * counts the changes to a draft, so words written from another window are never written over: the person is asked which
- * to keep.
+ * to keep. A write the node will refuse every time is not tried again on a timer, and the widget says so.
  */
 
 import type { WidgetDraftRead, WidgetDraftWriteRequest } from "@clarkcant/contracts";
@@ -24,7 +24,11 @@ export interface HeldDraft {
   baseRevision: number | undefined;
   /** Moves when the draft was replaced by one from elsewhere, so the widget is drawn afresh from it. */
   generation: number;
-  save: "idle" | "saving" | "kept" | "failed";
+  /**
+   * `failed` is tried again; `refused` (the node does not take these words) and `gone` (the widget is no longer in a
+   * conversation) would be answered the same way again, so they are not.
+   */
+  save: "idle" | "saving" | "kept" | "failed" | "refused" | "gone";
   /** Another window's draft, waiting for the person to choose between it and theirs. */
   conflict: WidgetDraftRead | undefined;
 }
@@ -39,6 +43,16 @@ export interface DraftStore {
    * newer words are now typed over.
    */
   settle(conversationId: string, instanceId: string, sent: Record<string, unknown> | undefined, baseRevision?: number): void;
+  /** What was sent to wait on an approval: the node drops it once that has run, unless the person changes it first. */
+  awaitApproval(conversationId: string, instanceId: string, sent: Record<string, unknown> | undefined, approvalId: string): void;
+  /** Drops a sent draft whose approval has run, and draws the widget again so the sent words are not offered twice. */
+  approvalsRan(conversationId: string, instanceId: string, ran: ReadonlySet<string>): void;
+  /**
+   * Reads the node's draft again, when the page is returned to or a save was refused: another window may have changed or
+   * ended it. `saved` is what is saved now: a draft the node dropped that says the same is dropped here too, and one that
+   * says something else is written back, so its words are not lost.
+   */
+  recheck(conversationId: string, instanceId: string, saved?: Record<string, unknown>): void;
   keepMine(conversationId: string, instanceId: string): void;
   takeTheirs(conversationId: string, instanceId: string): void;
   flushAll(options?: { keepalive?: true }): void;
@@ -49,6 +63,16 @@ export interface DraftStore {
 const WRITE_DELAY_MS = 400;
 /** How long after a failed write it is tried again, when nothing else asks sooner. */
 const RETRY_DELAY_MS = 5_000;
+/** The 4xx answers that can differ next time: signing in again, a timeout, a race or a limit. */
+const PASSING_STATUS: ReadonlySet<number> = new Set([401, 408, 409, 425, 429]);
+
+/** Why a write would be refused the same way every time, or undefined when trying again can help. */
+function refusedForGood(cause: unknown): "gone" | "refused" | undefined {
+  if (!(cause instanceof GatewayError) || cause.status < 400 || cause.status >= 500 || PASSING_STATUS.has(cause.status)) return undefined;
+  return cause.status === 404 ? "gone" : "refused";
+}
+
+const sameDraft = (one: Record<string, unknown>, other: Record<string, unknown>): boolean => JSON.stringify(one) === JSON.stringify(other);
 
 const LOADING: HeldDraft = { status: "loading", draft: undefined, baseRevision: undefined, generation: 0, save: "idle", conflict: undefined };
 
@@ -127,8 +151,10 @@ export function createDraftStore(
           } else hold(entry, { conflict: theirs, save: "idle" });
           return;
         }
-        hold(entry, { save: "failed" });
-        wait(entry, RETRY_DELAY_MS);
+        const forGood = refusedForGood(cause);
+        // Still unwritten, so the next change tries again with what is on screen then.
+        hold(entry, { save: forGood ?? "failed" });
+        if (forGood === undefined) wait(entry, RETRY_DELAY_MS);
       });
   };
 
@@ -168,6 +194,53 @@ export function createDraftStore(
       if (entry.held.draft === sent) hold(entry, { draft: undefined, baseRevision: undefined, conflict: undefined });
       else if (baseRevision !== undefined) hold(entry, { baseRevision });
       write(entry, {});
+    },
+    awaitApproval(conversationId, instanceId, sent, approvalId) {
+      const entry = entries.get(keyOf(conversationId, instanceId));
+      // Changed since it was sent: these are new words, waiting on nothing.
+      if (entry === undefined || sent === undefined || approvalId === "" || entry.held.draft !== sent) return;
+      entry.dirty = true;
+      hold(entry, { draft: { ...sent, awaitingApproval: approvalId } });
+      write(entry, {});
+    },
+    approvalsRan(conversationId, instanceId, ran) {
+      const entry = entries.get(keyOf(conversationId, instanceId));
+      const waiting = entry?.held.draft?.awaitingApproval;
+      if (entry === undefined || typeof waiting !== "string" || !ran.has(waiting)) return;
+      entry.dirty = true;
+      hold(entry, { draft: undefined, baseRevision: undefined, conflict: undefined, generation: entry.held.generation + 1 });
+      write(entry, {});
+    },
+    recheck(conversationId, instanceId, saved) {
+      const entry = entries.get(keyOf(conversationId, instanceId));
+      // Words still to be written find out what changed when they are written.
+      const busy = (): boolean => entry === undefined || entry.dirty || entry.writing || entry.held.conflict !== undefined;
+      if (entry === undefined || entry.held.status !== "ready" || busy()) return;
+      void node.read(conversationId, instanceId).then(
+        (read) => {
+          if (busy() || read.version === entry.version) return;
+          entry.version = read.version;
+          const mine = entry.held.draft;
+          if (read.draft === undefined) {
+            if (mine === undefined) return;
+            if (saved !== undefined && sameDraft(mine, saved)) {
+              hold(entry, { draft: undefined, baseRevision: undefined, save: "idle" });
+              return;
+            }
+            entry.dirty = true;
+            write(entry, {});
+            return;
+          }
+          if (mine !== undefined && !sameDraft(mine, read.draft)) {
+            hold(entry, { conflict: read, save: "idle" });
+            return;
+          }
+          const generation = entry.held.generation + (mine === undefined ? 1 : 0);
+          hold(entry, { draft: read.draft, baseRevision: read.baseRevision, save: "kept", generation });
+        },
+        // Not readable now: the next write is checked against the node's count anyway.
+        () => undefined,
+      );
     },
     keepMine(conversationId, instanceId) {
       const entry = entries.get(keyOf(conversationId, instanceId));

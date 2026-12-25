@@ -354,6 +354,11 @@ ${PHASE_MARK_CSS}
 .cc-note-area:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 1px; }
 .cc-note-meta[data-note-status="draft"] { color: var(--cc-warning); }
 .cc-note-meta[data-note-status="conflict"] { color: var(--cc-danger); }
+.cc-note-newer {
+  margin: 0; max-height: 12rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  padding: var(--cc-space-sm); border-inline-start: 2px solid var(--cc-danger); background: var(--cc-elevated);
+}
+.cc-note-newer:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 1px; }
 /* "saved" stays muted: the save is optimistic until the host confirms it, so it is not shown as a success. */
 .cc-note-meta { font-size: var(--cc-text-label); color: var(--cc-text-muted); }
 

@@ -69,7 +69,7 @@ function call(
   });
 }
 
-async function save(instanceId: string, body: string): Promise<GatewayResponse> {
+async function save(instanceId: string, body: string, baseRevision = 0): Promise<GatewayResponse> {
   const instance = getInstance(services.conductor, instanceId);
   const actionBindingId = instance?.actionBindingIds[0] ?? "";
   return handleRequest(deps, {
@@ -82,7 +82,7 @@ async function save(instanceId: string, body: string): Promise<GatewayResponse> 
       actionBindingId,
       expectedRevision: instance?.revision,
       expectedBindingDigest: getActionBinding(services.conductor, actionBindingId)?.bindingDigest,
-      input: { body },
+      input: { body, baseRevision },
       invocationId: `inv_${String(++counter)}`,
     }),
   });
@@ -147,6 +147,23 @@ describe("a placeable note", () => {
     const doc = conversationUiContext(services.conductor, CONVERSATION).find((entry) => entry.doc.instanceId === noteId)?.doc;
     expect(JSON.stringify(doc)).toContain("eggs, milk");
     expect(JSON.stringify(doc)).not.toContain("rice");
+  });
+
+  it("refuses a Save typed over a saved version that was replaced since, and keeps both texts", async () => {
+    const noteId = await place("canvas.note@1", { title: "Ideas" });
+    expect((await save(noteId, "newer words from the second window", 0)).status).toBe(200);
+    expect((await call("PUT", noteId, { expectedVersion: 0, draft: { body: "older words" }, baseRevision: 0 })).status).toBe(200);
+
+    // The first window has read the newer note by now, so its instance revision is current; only its words are old.
+    const refused = await save(noteId, "older words", 0);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ code: "NOTE_CHANGED" });
+    expect(liveStateOf(services.conductor, noteId)?.body).toEqual({ body: "newer words from the second window", revision: 1 });
+    expect((await call("GET", noteId)).body).toMatchObject({ draft: { body: "older words" }, baseRevision: 0 });
+
+    // Having seen the newer note, the person may still choose their own words.
+    expect((await save(noteId, "older words", 1)).status).toBe(200);
+    expect(liveStateOf(services.conductor, noteId)?.body).toEqual({ body: "older words", revision: 2 });
   });
 
   it("keeps a draft newer than what was saved", async () => {

@@ -87,6 +87,7 @@ import {
   NOTE_BODY_MAX,
   NOTE_ID,
   NOTE_SAVE_OPERATION,
+  noteSaveInputSchema,
   type BoardState,
   readBoard,
   readBoardState,
@@ -1332,6 +1333,8 @@ export type MiniAppActionCode =
   | "BINDING_STALE"
   | "INVOCATION_KEY_REUSED"
   | "STATE_CONFLICT"
+  /** A note's Save whose words were typed over a saved version that has since been replaced. */
+  | "NOTE_CHANGED"
   /** Refused by the user's own execution policy, which no mode and no rule may override. */
   | "POLICY_REFUSED";
 
@@ -1571,8 +1574,12 @@ export function invokeMiniAppAction(deps: WidgetDeps, request: MiniAppActionRequ
       if (instance.definitionRef.id !== NOTE_ID || typeof body !== "string") {
         return { ok: false, code: "INVALID_INPUT", message: "only a note is saved this way" };
       }
-      const saved = current?.body.revision;
-      patch = { body, revision: (typeof saved === "number" ? saved : 0) + 1 };
+      const saved = typeof current?.body.revision === "number" ? current.body.revision : 0;
+      // Another save landed since these words were typed: writing them would drop words the person has not seen.
+      if (validation.patch.baseRevision !== saved) {
+        return { ok: false, code: "NOTE_CHANGED", message: "the saved note changed after these words were typed, so nothing was saved" };
+      }
+      patch = { body, revision: saved + 1 };
       // The draft that held these words is done with; one with other words is newer work and stays.
       dropSavedDraft(deps, { instanceId: instance.instanceId, body: { body } });
     }
@@ -2522,11 +2529,11 @@ function validateViewInput(operation: string, input: Record<string, unknown>): I
     case "view.save":
       return { ok: true, patch: {} };
     case NOTE_SAVE_OPERATION: {
-      const body = input.body;
-      if (Object.keys(input).length !== 1 || typeof body !== "string" || body.length > NOTE_BODY_MAX) {
-        return { ok: false, message: `saving a note carries its body, at most ${String(NOTE_BODY_MAX)} characters` };
+      const parsed = noteSaveInputSchema.safeParse(input);
+      if (!parsed.success) {
+        return { ok: false, message: `saving a note carries its body, at most ${String(NOTE_BODY_MAX)} characters, and the baseRevision it was typed over` };
       }
-      return { ok: true, patch: { body } };
+      return { ok: true, patch: parsed.data };
     }
     case "state.event": {
       // Only the envelope here; what the event may carry depends on the graph, which is read with the state it changes.

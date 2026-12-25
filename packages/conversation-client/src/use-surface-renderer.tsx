@@ -412,6 +412,25 @@ export function useSurfaceRenderer({
     },
     [applyTimeline, client],
   );
+  /*
+   * Reads a note again after it may have changed elsewhere (the page is returned to, or a Save was refused): its saved
+   * words first, then the draft the node keeps, so what the note says about them is true.
+   */
+  const rereadNote = useCallback(
+    (conversation: string, instanceId: string): void => {
+      const { page, limit } = pageForInstance(timelineNow.current, instanceId);
+      void client
+        .timelinePage(conversation, page, limit)
+        .then((next) => {
+          applyTimeline(next);
+          const note = next.instances.find((entry) => entry.instanceId === instanceId);
+          if (note === undefined) return;
+          draftStoreFor(client).recheck(conversation, instanceId, { body: String(note.state?.body ?? note.props.body ?? "") });
+        })
+        .catch(() => undefined);
+    },
+    [applyTimeline, client],
+  );
   const refuseView = useCallback(
     (conversation: string, instanceId: string, datasetRef: string | undefined, cause: unknown, refused: MessageKey): void => {
       const code = cause instanceof GatewayError ? cause.code : undefined;
@@ -611,6 +630,21 @@ export function useSurfaceRenderer({
     }
   }, [actionRuns, conversationId, instanceById, sendView, timeline]);
 
+  // A form sent to wait on an approval keeps its draft until the receipt says what was approved has run.
+  useEffect(() => {
+    if (conversationId === undefined || timeline === undefined) return;
+    const ran = new Set<string>();
+    for (const message of timeline.messages) for (const block of message.blocks) {
+      if (block.type !== "tool-activity") continue;
+      const args = (block.args ?? {}) as Record<string, unknown>;
+      if (typeof args.approvalId === "string" && (args.outcome === "done" || args.outcome === "job")) ran.add(args.approvalId);
+    }
+    if (ran.size === 0) return;
+    for (const instance of timeline.instances) {
+      if (instance.definitionId === FORM_DEFINITION_ID) draftStoreFor(client).approvalsRan(conversationId, instance.instanceId, ran);
+    }
+  }, [client, conversationId, timeline]);
+
   const draw = useCallback(
     (input: SurfaceBlockRef): ReactElement => {
       const instance = input.instanceId === undefined ? undefined : instanceById.get(input.instanceId);
@@ -806,18 +840,21 @@ export function useSurfaceRenderer({
           drafts.change(conversationId, id, values);
           return;
         }
-        // Typed over the version saved when the typing began, so a save made elsewhere since is said.
+        // Typed over the version saved when the typing began, so a save made elsewhere since is said. A draft that says
+        // what is saved holds nothing unsaved, so what is typed next is typed over this version.
         const saved = typeof instance.state?.revision === "number" ? instance.state.revision : 0;
-        const base = drafts.snapshot(conversationId, id).baseRevision ?? saved;
+        const held = drafts.snapshot(conversationId, id);
+        const unsaved = held.draft !== undefined && held.draft.body !== String(instance.state?.body ?? instance.props.body ?? "");
+        const base = unsaved ? (held.baseRevision ?? saved) : saved;
         drafts.change(conversationId, id, typeof value === "string" ? { body: value } : undefined, base);
       };
-      const saveNote = (body: string): void => {
+      const saveNote = (body: string, baseRevision: number): void => {
         if (drafts === undefined || conversationId === undefined || saveAction?.available !== true || actionRun?.pending === true) return;
         const id = instance.instanceId;
         const sent = drafts.snapshot(conversationId, id).draft;
-        runAction(conversationId, instance, saveAction, { body }, (result) => {
+        runAction(conversationId, instance, saveAction, { body, baseRevision }, (result) => {
           if (result === undefined) {
-            void readInstanceAgain(conversationId, id);
+            rereadNote(conversationId, id);
             return;
           }
           const revision = result.timeline.instances.find((entry) => entry.instanceId === id)?.state?.revision;
@@ -876,7 +913,7 @@ export function useSurfaceRenderer({
                       return;
                     }
                     if (isNote && action === "save.requested") {
-                      if (typeof payload.body === "string") saveNote(payload.body);
+                      if (typeof payload.body === "string" && typeof payload.baseRevision === "number") saveNote(payload.body, payload.baseRevision);
                       return;
                     }
                     // A chart's, a calendar's or a timeline's view goes through its own binding, without a "done" line: the widget itself
@@ -949,8 +986,11 @@ export function useSurfaceRenderer({
                       if (typeof values === "object" && values !== null && !Array.isArray(values)) {
                         const sent = drafts?.snapshot(conversationId, instance.instanceId).draft;
                         runAction(conversationId, instance, boundAction, values as Record<string, unknown>, (result) => {
-                          // Sent and waiting on nobody: nothing is left to bring back. One waiting on a "no" keeps it.
-                          if (result !== undefined && result.approvalRequired === undefined) drafts?.settle(conversationId, instance.instanceId, sent);
+                          if (result === undefined) return;
+                          // Sent and waiting on nobody: nothing is left to bring back. One waiting on a "yes" keeps it,
+                          // marked, until what was approved has run; a "no" leaves it.
+                          if (result.approvalRequired === undefined) drafts?.settle(conversationId, instance.instanceId, sent);
+                          else drafts?.awaitApproval(conversationId, instance.instanceId, sent, result.approvalRequired.approvalId);
                         });
                       }
                       return;
@@ -982,7 +1022,19 @@ export function useSurfaceRenderer({
               {input.textAlternative}
             </div>
           ) : drafts !== undefined && conversationId !== undefined ? (
-            <DraftedWidget store={drafts} conversationId={conversationId} instanceId={instance.instanceId}>
+            <DraftedWidget
+              store={drafts}
+              conversationId={conversationId}
+              instanceId={instance.instanceId}
+              onReturn={
+                isNote
+                  ? () => {
+                      // With nothing typed there is nothing whose standing could have changed.
+                      if (drafts.snapshot(conversationId, instance.instanceId).draft !== undefined) rereadNote(conversationId, instance.instanceId);
+                    }
+                  : undefined
+              }
+            >
               {(held) => drawRenderer(Renderer, held)}
             </DraftedWidget>
           ) : (
@@ -1027,6 +1079,7 @@ export function useSurfaceRenderer({
       mediaUrls,
       onSaveTool,
       readInstanceAgain,
+      rereadNote,
       runAction,
       sendView,
       setError,
