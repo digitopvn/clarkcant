@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { toneWav } from "../../../apps/runtime/src/test-support/media-fixtures.ts";
+import { toneWav, unplayableWav } from "../../../apps/runtime/src/test-support/media-fixtures.ts";
 
 /**
  * The audio player and the document preview, placed in the conversation and browsed in the library.
@@ -44,6 +44,8 @@ interface OriginRequest {
 let origin: Server | undefined;
 const heard: OriginRequest[] = [];
 const TONE = Buffer.from(toneWav({ seconds: 4, frequency: 330 }));
+/** What `/tone.wav` answers with; the last journey swaps in a file no browser plays. */
+let served = TONE;
 
 test.beforeAll(async () => {
   origin = createServer({ cert: readFileSync(MEDIA_CERT), key: readFileSync(MEDIA_KEY) }, (request, response) => {
@@ -55,8 +57,8 @@ test.beforeAll(async () => {
       referer: request.headers.referer,
     });
     if (request.url === "/tone.wav") {
-      response.writeHead(200, { "content-type": "audio/wav", "content-length": String(TONE.byteLength), "set-cookie": "tracker=1" });
-      response.end(TONE);
+      response.writeHead(200, { "content-type": "audio/wav", "content-length": String(served.byteLength), "set-cookie": "tracker=1" });
+      response.end(served);
       return;
     }
     // Off the allowed origin: the same server under another name is another origin.
@@ -403,4 +405,21 @@ test("the library previews both through the production renderer without loading 
   await settled(page.locator("[data-widget-library='true']"));
   await page.screenshot({ path: testInfo.outputPath("library-canvas-document-1.png") });
   expectOnlyOwnOrigins(urls);
+});
+
+test("an audio file this browser cannot play says so under the player", async ({ page }, testInfo) => {
+  test.setTimeout(90_000);
+  served = Buffer.from(unplayableWav());
+  try {
+    await openApp(page);
+    const card = await place(page, "âm thanh từ nguồn mẫu", "audio");
+    const trouble = card.locator("[data-audio-trouble='unplayable']");
+    await expect(trouble).toHaveText("Trình duyệt này không phát được âm thanh này. Có thể trình duyệt không hỗ trợ cách mã hóa của tệp, hoặc tệp bị hỏng. Tệp vẫn giữ nguyên; hãy thử trình duyệt khác, hoặc gửi lại một bản lưu ở định dạng phổ biến.");
+    await expect(trouble).toHaveAttribute("role", "status");
+    await card.scrollIntoViewIfNeeded();
+    await settled(card);
+    await page.screenshot({ path: testInfo.outputPath("audio-unplayable.png") });
+  } finally {
+    served = TONE;
+  }
 });

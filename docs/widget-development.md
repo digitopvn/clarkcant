@@ -1966,7 +1966,8 @@ The node fills in `audioRef` (`artifact:<id>` or `attachment:<id>`, never a URL)
 claims a type or a length nobody checked. The page plays the file from the node through the same authenticated object
 URL as a picture, read only once the player is needed (§8.11), with the browser's own controls (keyboard included) and
 `preload="metadata"`. It never plays by
-itself, on first draw or on restore. The transcript is drawn as text in a disclosure, with any hidden character shown
+itself, on first draw or on restore. The node reads the file's container and decodes nothing, so when the browser cannot
+play it, the player says so under itself and that the file is unchanged. The transcript is drawn as text in a disclosure, with any hidden character shown
 as a marker. Playback state is the video's: `status`, `position` and `duration` through the `media.view` binding
 (state version 2), written through the shared playback coalescer and restored paused at the stored position. Its
 semantic document reports the status, the position and the duration in tenths of a second, the title and whether it

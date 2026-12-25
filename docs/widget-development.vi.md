@@ -1961,7 +1961,8 @@ Node tự điền `audioRef` (`artifact:<id>` hoặc `attachment:<id>`, không b
 `sizeBytes` và, với tệp được fetch, `sourceOrigin`. Model nào tự đưa các trường này đều bị từ chối, nên player không bao
 giờ tuyên bố một kiểu hay một độ dài mà chưa ai kiểm tra. Trang phát tệp từ node qua cùng object URL có xác thực như ảnh,
 chỉ được đọc khi player thật sự cần (§8.11), với điều khiển gốc của trình duyệt (dùng được bằng bàn phím) và
-`preload="metadata"`. Nó không bao giờ tự phát, kể cả lần vẽ đầu hay khi khôi phục. Bản ghi lời được vẽ thành chữ trong
+`preload="metadata"`. Nó không bao giờ tự phát, kể cả lần vẽ đầu hay khi khôi phục. Node chỉ đọc phần vỏ tệp chứ không
+giải mã, nên khi trình duyệt không phát được tệp, trình phát nói rõ điều đó ngay bên dưới và cho biết tệp vẫn giữ nguyên. Bản ghi lời được vẽ thành chữ trong
 một khối mở/đóng, mọi ký tự ẩn hiện thành dấu đánh dấu. Trạng thái phát giống video: `status`, `position` và `duration` qua binding `media.view` (state version 2), ghi qua
 bộ gộp playback dùng chung và khôi phục ở trạng thái dừng tại vị trí đã lưu. Semantic document báo trạng thái, vị trí và
 thời lượng làm tròn tới một phần mười giây, tiêu đề và việc có bản ghi lời hay không; khi player chưa báo thời lượng,

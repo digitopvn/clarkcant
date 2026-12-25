@@ -3022,6 +3022,11 @@ function LocalAudio({ props, imageUrl, mediaUrls, state, onAction }: RendererPro
   const { source, started, start, observe, pressedPlay } = usePlayerSource(audio?.audioRef ?? "", imageUrl, mediaUrls);
   const { mediaRef, handlers } = useMediaPlayback<HTMLAudioElement>(state, onAction, pressedPlay);
   useFocusWhenShown(mediaRef, source.kind === "ready", started);
+  // The node reads an audio file's container and decodes nothing, so only the browser knows whether it can play it.
+  // Held as the source it failed on, so new bytes are judged afresh.
+  const [failedUrl, setFailedUrl] = useState<string>();
+  const url = source.kind === "ready" ? source.url : undefined;
+  const unplayable = url !== undefined && failedUrl === url;
   const describe = useCallback(
     (hidden: HiddenCharacter) => t(HIDDEN_TITLE[hidden.kind]).replace("{codePoint}", hidden.codePoint),
     [t],
@@ -3055,7 +3060,11 @@ function LocalAudio({ props, imageUrl, mediaUrls, state, onAction }: RendererPro
         />
       ) : (
         <figure className="cc-audio" data-audio-state="ready" data-media-state="ready">
-          <audio controls preload="metadata" ref={mediaRef} {...handlers} src={source.url} aria-label={audio.title} data-audio-ref={audio.audioRef} />
+          <audio controls preload="metadata" ref={mediaRef} {...handlers} onError={() => setFailedUrl(source.url)} src={source.url} aria-label={audio.title} data-audio-ref={audio.audioRef} />
+          {/* Drawn empty from the start, so what is said later is announced. */}
+          <p className="cc-freshness" role="status" data-audio-trouble={unplayable ? "unplayable" : undefined} style={{ margin: 0 }}>
+            {unplayable ? t("widgets.audio.unplayable") : ""}
+          </p>
           {facts.length > 0 && <figcaption className="cc-freshness">{facts.join(" · ")}</figcaption>}
         </figure>
       )}

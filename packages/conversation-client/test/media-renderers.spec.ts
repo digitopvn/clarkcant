@@ -50,6 +50,13 @@ describe("a video the browser cannot play", () => {
   });
 });
 
+describe("an audio file the browser cannot play", () => {
+  it("has an empty status under the player from the start, so what is said later is announced", () => {
+    const props = { title: "Brief", audioRef: "artifact:art_1", mimeType: "audio/wav" };
+    expect(render("canvas.audio@1", props)).toMatch(/<audio[^>]*><\/audio><p[^>]*role="status"[^>]*><\/p>/u);
+  });
+});
+
 describe("media renderers", () => {
   it("draws a stored carousel or gallery that has no state at its first item", () => {
     expect(render("canvas.carousel@1", PICTURES)).toContain('data-carousel-index="0"');
