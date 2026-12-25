@@ -186,23 +186,59 @@ export function widgetFailureScript(nonce: string): string {
 /** Elements whose content is text, inert or foreign markup, where `<script` is not a script this document runs first. */
 const NO_SCRIPT_INSIDE = new Set(["iframe", "math", "noembed", "noframes", "noscript", "style", "svg", "template", "textarea", "title", "xmp"]);
 
+/** Where the tag opened at `from` ends, past its `>`; -1 when it never does. A quote opens a value only after `=`. */
+function endOfTag(html: string, from: number): number {
+  let at = from;
+  while (at < html.length) {
+    const char = html[at];
+    at += 1;
+    if (char === ">") return at;
+    if (char !== "=") continue;
+    while (/\s/.test(html[at] ?? "")) at += 1;
+    const quote = html[at];
+    if (quote === '"' || quote === "'") {
+      const closing = html.indexOf(quote, at + 1);
+      if (closing === -1) return -1;
+      at = closing + 1;
+      continue;
+    }
+    // An unquoted value runs to a space or the end of the tag, whatever it holds.
+    while (at < html.length && !/[\s>]/.test(html[at] ?? "")) at += 1;
+  }
+  return -1;
+}
+
 /**
  * `html` with `addition` in front of its first script, or nothing without one.
  *
  * `<script` written in a comment, an attribute or the content of the elements above is left alone: adding a script there
- * would break the widget's own markup, or put the watcher where it never runs.
+ * would break the widget's own markup, or put the watcher where it never runs. Each character is read once, because the
+ * node does this while it serves the document and the author wrote the input.
  */
 function beforeFirstScript(html: string, addition: string): string | undefined {
-  // A comment, or a whole start tag. A quote opens an attribute value only after `=`.
-  const token = /<!--[\s\S]*?-->|<([a-z][^\s/>]*)(?:[^>=]|=\s*"[^"]*"|=\s*'[^']*'|=(?!\s*["']))*>/gi;
-  for (let match = token.exec(html); match !== null; match = token.exec(html)) {
-    const name = match[1]?.toLowerCase();
-    if (name === "script") return `${html.slice(0, match.index)}${addition}\n${html.slice(match.index)}`;
-    if (name === undefined || !NO_SCRIPT_INSIDE.has(name) || match[0].endsWith("/>")) continue;
-    const closing = new RegExp(`</${name}(?=[\\s/>])`, "gi");
-    closing.lastIndex = token.lastIndex;
-    if (closing.exec(html) === null) return undefined;
-    token.lastIndex = closing.lastIndex;
+  const tagStart = /<(!--|[!?]|\/?[a-z][^\s/>]*)/iy;
+  let at = html.indexOf("<");
+  while (at !== -1) {
+    tagStart.lastIndex = at;
+    const opened = tagStart.exec(html)?.[1]?.toLowerCase();
+    let next = at + 1;
+    if (opened === "!--") {
+      const closing = html.indexOf("-->", at + 4);
+      next = closing === -1 ? -1 : closing + 3;
+    } else if (opened === "!" || opened === "?") {
+      const closing = html.indexOf(">", at + 2);
+      next = closing === -1 ? -1 : closing + 1;
+    } else if (opened !== undefined) {
+      if (opened === "script") return `${html.slice(0, at)}${addition}\n${html.slice(at)}`;
+      next = endOfTag(html, at + 1 + opened.length);
+      if (next !== -1 && NO_SCRIPT_INSIDE.has(opened) && html[next - 2] !== "/") {
+        const closing = new RegExp(`</${opened}(?=[\\s/>])`, "gi");
+        closing.lastIndex = next;
+        next = closing.exec(html)?.index ?? -1;
+      }
+    }
+    // What was opened and never closed holds the rest of the document.
+    at = next === -1 ? -1 : html.indexOf("<", next);
   }
   return undefined;
 }

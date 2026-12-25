@@ -192,6 +192,18 @@ describe("the script that reports a widget's own failure", () => {
     expect(document.indexOf('<script nonce="n">')).toBeLessThan(document.indexOf('<script src="./main.js">'));
   });
 
+  it.each([
+    ["tags that are never closed", "<a".repeat(200_000)],
+    ["quoted values that hide the next tag", ' x="<b "'.repeat(50_000)],
+    ["comments that are never closed", "<!--".repeat(100_000)],
+    ["elements that are never closed", "<title>".repeat(50_000)],
+  ])("reads %s without stalling", (_, html) => {
+    const started = performance.now();
+    widgetDocument({ html: `<p ${html}`, nonce: "n" });
+    widgetDocument({ html, nonce: "n" });
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
   it("is there for a document with no script of its own, which may still act through inline handlers", () => {
     expect(scripts(widgetDocument({ html: "<body><p>hi</p></body>", nonce: "n" }))).toEqual([
       '<script nonce="n">',
