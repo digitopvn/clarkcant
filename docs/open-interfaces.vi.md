@@ -381,7 +381,10 @@ một câu hỏi phát sinh từ các lượt kể trên không cho chúng thêm
 nào đã làm với mục nào, không ghi tên hay lời trong ghi chú.
 
 `POST /conversations/:id/questions/:questionId/answer` đưa cho ứng dụng những gì Clark yêu cầu màn hình làm khi tiếp tục
-công việc, trong `hostControl`: một danh sách quyết định, giống quyết định đi kèm câu trả lời của một tin nhắn.
+công việc, trong `hostControl`: một danh sách quyết định, giống quyết định đi kèm câu trả lời của một tin nhắn. Bên gọi gửi
+`Accept: text/event-stream`, như app vẫn làm, thì nhận từng quyết định thành một khung `host-control` ngay khi lượt còn đang
+chạy, báo lại màn hình đã làm gì như với một tin nhắn dạng luồng, rồi nhận `done` kèm `{ ok, note, timeline }`, hoặc
+`error` kèm `{ status, code, message }`.
 
 **Widget mà chat chưa nhận được** vẫn ở trên canvas; canvas vẫn mở và nói rõ điều đó cho tới lần thử tiếp theo.
 
@@ -459,7 +462,8 @@ cuộc trò chuyện, trên cùng màn hình, sẽ trả lại như trước, c�
 `canvasInstead: true`. Vào lúc khác, hãy nói "hoàn tác trên canvas" hoặc "undo on the canvas".
 Nói câu đó ở màn hình khác, kể cả màn hình chỉ có cuộc trò chuyện, thì ở đó không có gì bị hoàn tác: Clark báo rằng thay đổi
 đã làm ở màn hình kia. Câu gọi đúng thứ đã bỏ ("lấy lại mục vừa xoá", "restore what I deleted") thì lấy lại thứ bị bỏ gần
-nhất, dù sau đó đã đổi thêm gì: intent là `canvas.undo` kèm `canvasRemoval: true`.
+nhất, dù sau đó đã đổi thêm gì: intent là `canvas.undo` kèm `canvasRemoval: true`. Khi câu đó được chuyển tới Clark,
+`control_app` cũng yêu cầu được đúng như vậy.
 
 Thay đổi trên canvas sinh ra từ đó là một app intent bình thường, còn điều nhờ Clark thì tới Clark dưới dạng dữ liệu về
 những thứ ấy. Lời nhận xét không nhờ làm gì, như "cái này khó thật", cho Clark biết đang chọn gì mà không giới hạn câu trả
@@ -1002,7 +1006,8 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   nhập vào một lượt nói. Mọi tin nhắn khác chờ lượt đang chạy kết thúc rồi trở thành một lượt riêng, đọc tệp đính kèm và
   tham chiếu của chính nó. Một tin nhắn đang chờ giữ request HTTP (hoặc stream) của nó mở cho tới khi lượt của chính nó
   trả lời xong. Stop, dừng khẩn cấp hoặc node tắt đều kết thúc mọi tin nhắn còn đang chờ, nên không tin nhắn nào trong số
-  đó được bắt đầu; thẻ trả lời của nó nói rằng nó đã được dừng trước khi bắt đầu và vẫn được lưu.
+  đó được bắt đầu; thẻ trả lời của nó nói rằng nó đã được dừng trước khi bắt đầu và vẫn được lưu. Câu người dùng gõ hoặc nói không nhập vào một lượt không được đổi canvas (nút của
+  widget, phần chạy tiếp sau khi duyệt): chúng chờ và được trả lời trong một lượt riêng.
 - Thao tác widget bị từ chối với `TURN_IN_PROGRESS` khi lượt của cuộc trò chuyện đang chạy hoặc đang được chuẩn bị; hãy
   bấm lại khi câu trả lời đã xong. Thao tác widget cho làn chạy nền không chờ lượt.
 

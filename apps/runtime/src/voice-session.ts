@@ -1419,7 +1419,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         }
         const control = options.services.turnControl;
         if (!target || !control || addition.file !== undefined || !current()) return feedback("skipped");
-        void control.steer(id, addition.instruction, "person", { commandLimit: target.commandLimit, current }).then(
+        void control.steer(id, addition.instruction, "person", { commandLimit: target.commandLimit, current }, true).then(
           (joined) => feedback(joined ? "queued" : "skipped"), () => feedback("unknown"),
         );
         return;

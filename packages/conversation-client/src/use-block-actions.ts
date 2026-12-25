@@ -650,7 +650,7 @@ export function useBlockActions({
       setQuestionPendingId(input.questionId);
       setQuestionDraft(undefined);
       void client
-        .answerQuestion(conversationId, input.questionId, input)
+        .answerQuestion(conversationId, input.questionId, input, runIntent)
         .then((result) => {
           applyTimeline(result.timeline);
           for (const decision of result.hostControl) runIntent?.(decision);

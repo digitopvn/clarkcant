@@ -244,7 +244,8 @@ export interface ModelTurn {
    * running turn's is never added (absent is the person). True means accepted by Pi, not completed.
    * An uncertain submission rejects. A spoken addition must never fall back to a fresh turn.
    */
-  steer: (conversationId: string, text: string, origin?: TurnOrigin, voice?: VoiceSteerTarget) => Promise<boolean>;
+  /** `asked`: the person's own words, typed on their page or spoken (`ModelTurnInput.personAsked`). */
+  steer: (conversationId: string, text: string, origin?: TurnOrigin, voice?: VoiceSteerTarget, asked?: boolean) => Promise<boolean>;
   /**
    * Runs one request in a worker of its own, answering with what that worker said.
    *
@@ -2545,10 +2546,13 @@ export async function createModelTurn(options: {
    * it has landed and been answered.
    */
   async function steerInto(
-    turn: Turn, text: string, origin: TurnOrigin | undefined, restrict: boolean, voice?: VoiceSteerTarget,
+    turn: Turn, text: string, origin: TurnOrigin | undefined, restrict: boolean, voice?: VoiceSteerTarget, asked?: boolean,
   ): Promise<boolean> {
     if (!turn.inFlight || turn.sessionId === "") return false;
     if ((origin ?? "person") !== (turn.origin ?? "person")) return false;
+    // A widget's button or an approval's continuation may not change the canvas. The person's own words joined to it
+    // could not either, so they wait and are answered as a turn of their own.
+    if (asked && !turn.personAsked) return false;
     if (voice && (origin !== "person" || voice.current() !== true)) return false;
     // A capture needs its own accepted message id and tool restrictions, neither of which a steer can carry.
     if (localProjectRequest(text) || imageToolScope(text, "chat", []) === "website") return false;
@@ -2792,7 +2796,7 @@ export async function createModelTurn(options: {
     while (claimed.kind !== "claimed") {
       if (claimed.kind === "stopped") return stoppedBeforeStart();
       const running = claimed.turn;
-      if (steerable && (await steerInto(running, input.text, input.origin, commandLimit.forbidden))) {
+      if (steerable && (await steerInto(running, input.text, input.origin, commandLimit.forbidden, undefined, input.personAsked))) {
         return {
           text: "",
           segments: [],
@@ -3369,9 +3373,9 @@ export async function createModelTurn(options: {
      * person, past "Ask me first", and would be recorded as the person's. A message of another origin answers false,
      * so the caller makes it a turn of its own with its own origin.
      */
-    steer: async (conversationId, text, origin, voice) => {
+    steer: async (conversationId, text, origin, voice, asked) => {
       const turn = turns.get(conversationId);
-      return turn === undefined ? false : await steerInto(turn, text, origin, forbidsCommands(text), voice);
+      return turn === undefined ? false : await steerInto(turn, text, origin, forbidsCommands(text), voice, asked);
     },
 
     runningMs: (conversationId: string): number | undefined => {
