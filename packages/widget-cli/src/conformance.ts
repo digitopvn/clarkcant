@@ -5,10 +5,13 @@ import {
   applyStateMigrationOps,
   describeSkippedFacet,
   isHostOwnedBlock,
+  isPlainPackageId,
   normalizeSemanticDoc,
   stateMigrationGaps,
+  plainPackageIdSchema,
   validateStateAgainstSchema,
   type MessageBlock,
+  type PackageManifest,
   type WidgetDefinition,
 } from "@clarkcant/contracts";
 import { validateProps } from "@clarkcant/widget-host";
@@ -135,10 +138,28 @@ export function skippedFacetChecks(pkg: WidgetPackage): ConformanceCheck[] {
   }));
 }
 
+/**
+ * A node reads any id, for packages installed before ids were restricted, but installs a new one only under a plain
+ * reverse-DNS name (`plainPackageIdSchema`), so an author learns it here rather than from the person installing the package.
+ */
+export function packageIdChecks(pkg: WidgetPackage): ConformanceCheck[] {
+  const { id } = pkg.manifest as Partial<PackageManifest>;
+  if (id === undefined || isPlainPackageId(id)) return [];
+  return [
+    {
+      id: "schema.package.id",
+      group: "schema",
+      name: "the package id is a plain reverse-DNS name",
+      status: "fail",
+      detail: `clarkcant.json: id ${plainPackageIdSchema.safeParse(id).error?.issues[0]?.message ?? "is not a valid package id"}`,
+    },
+  ];
+}
+
 export function runConformance(root: string, options: { frames?: FrameFacts } = {}): ConformanceReport {
   const frames = options.frames;
   const pkg = readPackage(root);
-  const checks: ConformanceCheck[] = [...skippedFacetChecks(pkg)];
+  const checks: ConformanceCheck[] = [...skippedFacetChecks(pkg), ...packageIdChecks(pkg)];
   const add = (
     id: string,
     group: ConformanceCheck["group"],

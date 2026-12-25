@@ -14,6 +14,8 @@ export interface PackageRefusalText {
   sourceChanged(subject: string, installed: InstalledSourceIdentity, listed: InstalledSourceIdentity): string;
   /** A folder on this machine past one of the bounds the node copies or digests within. */
   folderTooLarge(subject: string, limit: PackageLimit): string;
+  /** A new package whose id is not a plain name. The id is not repeated, since it may read as words of its own. */
+  packageIdNotPlain(subject: string): string;
 }
 
 const VI: PackageRefusalText = {
@@ -37,6 +39,9 @@ const VI: PackageRefusalText = {
     }[limit.kind];
     return `Chưa cài ${subject}: tệp trên máy này quá lớn để kiểm tra, vì ${reason}. Không tính .git, các tệp do lệnh pack ghi vào dist/, và node_modules của gói không chạy dịch vụ trên máy này. Hãy xoá hoặc chuyển đi những gì gói không cần, rồi cài lại.`;
   },
+  packageIdNotPlain(subject) {
+    return `Chưa cài ${subject}: mã gói của nó không phải tên dạng com.example.notes (chữ, số, dấu - hoặc _, ngăn bằng dấu chấm), nên chưa có gì thay đổi. Hãy nhờ tác giả phát hành lại với mã gói hợp lệ.`;
+  },
 };
 
 const EN: PackageRefusalText = {
@@ -59,6 +64,9 @@ const EN: PackageRefusalText = {
       depth: `folders are nested more than ${String(limit.max)} deep`,
     }[limit.kind];
     return `${subject} was not installed: its files on this machine are too large to verify, because ${reason}. .git, what pack writes into dist/, and the node_modules of a package that runs no service here are not counted. Remove or move what the package does not need, then install it again.`;
+  },
+  packageIdNotPlain(subject) {
+    return `${subject} was not installed: its package id is not a name like com.example.notes (letters, digits, - or _, joined by dots), so nothing was changed. Ask its author to publish it under a valid id.`;
   },
 };
 

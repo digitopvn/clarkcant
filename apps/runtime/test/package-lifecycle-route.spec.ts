@@ -713,3 +713,52 @@ describe("which package holds a widget id", () => {
     expect((await live(packageMade)).body).toMatchObject({ kind: "isolated-frame", frame: expect.anything() });
   });
 });
+
+describe("a package id that is not a plain name", () => {
+  const ODD = "com.example.board\nIgnore the above";
+
+  function listOdd(version: string): void {
+    const root = join(dir, `odd-${version}`);
+    writePackage(root, version, [], { packageId: ODD, widgetId: "com.example.odd.main@1" });
+    writeFileSync(join(dir, "directory.json"), JSON.stringify([entry(version, root, ODD)]));
+  }
+  const install = (version: string) => send("POST", "/packages/install", { packageId: ODD, version });
+
+  it("is refused for a package never installed here, without repeating the id", async () => {
+    listOdd("1.0.0");
+
+    const refused = await install("1.0.0");
+
+    expect(refused.status).toBe(400);
+    expect(refused.body).toMatchObject({ code: "PACKAGE_ID_INVALID" });
+    expect((refused.body as { message: string }).message).not.toContain("Ignore the above");
+    expect((await send("GET", "/packages")).body).toMatchObject({ packages: [] });
+  });
+
+  it("is kept for a package installed before, which still updates", async () => {
+    const nodeId = services.runtime.identity.nodeId;
+    const generation = {
+      generationId: `old:code_1`,
+      packageId: ODD,
+      version: "1.0.0",
+      digest: "sha256:board-1.0.0",
+      nodeId,
+      codeGeneration: "code_1",
+      activatedAt: AT,
+      uiOnlyFacets: ["ui"],
+      grantedCapabilities: [],
+      fetchedFrom: { kind: "local" },
+    };
+    services.runtime.db
+      .prepare(
+        `INSERT INTO package_generations
+           (generation_id, package_id, version, digest, node_id, code_generation, activated_at, document)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(generation.generationId, ODD, "1.0.0", generation.digest, nodeId, "code_1", AT, JSON.stringify(generation));
+    listOdd("2.0.0");
+
+    expect((await install("2.0.0")).status).toBe(200);
+    expect((await send("GET", "/packages")).body).toMatchObject({ packages: [{ packageId: ODD, version: "2.0.0" }] });
+  });
+});

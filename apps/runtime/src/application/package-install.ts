@@ -1,6 +1,7 @@
 import { join } from "node:path";
 
 import {
+  isPlainPackageId,
   capabilityRefSchema,
   declaredReachMismatch,
   declaredReachOf,
@@ -62,6 +63,7 @@ import {
   requestApproval,
   installedSource,
   installedSourceIdentity,
+  packageGenerations,
   type InstalledSourceIdentity,
   fetchedFromOf,
   takesFrom,
@@ -694,6 +696,21 @@ async function installHolding(
     if (!takesFrom(installedFrom, entry.source)) return sourceChanged(ownerLocale(runtime), entry, installedFrom);
   }
   /*
+   * A package id is put into sentences the person and their agent read, so a new package needs a plain one. A package
+   * installed here before that rule keeps its id and goes on updating.
+   */
+  const idRefusal = (id: string): PackageInstallOutcome | undefined =>
+    isPlainPackageId(id) || packageGenerations(coordination, entry.packageId).length > 0
+      ? undefined
+      : {
+          kind: "refused",
+          status: 400,
+          code: "PACKAGE_ID_INVALID",
+          message: packageRefusalText(ownerLocale(runtime)).packageIdNotPlain(entry.displayName),
+        };
+  const listedIdRefused = idRefusal(entry.packageId);
+  if (listedIdRefused !== undefined) return listedIdRefused;
+  /*
    * Which source a listing comes from is part of what is installed: the same package id in another source is another
    * publisher's claim. An approved install already pins the artifact the person was asked about by its digest, which
    * no other source's listing can satisfy with different bytes, so the check is for the direct path.
@@ -970,6 +987,10 @@ async function installHolding(
   const fetchedPackage = resolvedEntry.source.kind === "local" ? readPackage(resolvedEntry.source.path) : undefined;
   const fetchedManifest = fetchedPackage?.manifest;
   const skippedFacets = fetchedPackage?.skippedFacets ?? [];
+  // The id the package gives itself, which its listing need not repeat. An unreadable package gives none.
+  const manifestId = (fetchedManifest as Partial<PackageManifest> | undefined)?.id;
+  const manifestIdRefused = manifestId === undefined ? undefined : idRefusal(manifestId);
+  if (manifestIdRefused !== undefined) return manifestIdRefused;
 
   /*
    * The listing's host API range was checked above; the package's own manifest says it too, and a listing written by

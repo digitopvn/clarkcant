@@ -161,6 +161,11 @@ The reader also refuses a manifest when:
   capability is declared twice;
 - an `instructions` facet is declared with `"schemaVersion": 2`.
 
+The package `id` is a plain reverse-DNS name such as `com.example.notes`: at least two segments joined by dots, each of
+letters, digits, `-` and `_`, starting and ending with a letter or digit, 160 characters at most. `clark widget test`,
+`pack` and `publish` fail on any other id, and a node answers `400 PACKAGE_ID_INVALID` rather than install it. A package
+installed before this rule keeps its id and goes on loading and updating.
+
 A widget id belongs to one installed package on a node. Installing, restoring or rolling back a package answers
 `409 WIDGET_ID_TAKEN` while another installed package holds an id it would newly claim, so name widgets under your package
 id (`com.example.notes.main@1`), as `clark widget init` does.
