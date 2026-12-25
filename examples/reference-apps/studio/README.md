@@ -6,7 +6,8 @@ A ClarkCant package with two editors. Both keep their versions as files on your 
 and ask for no permission.
 
 - **Design canvas.** Pages of frames (phone screens, logos, posters) made of rectangles, ellipses, text and buttons,
-  variants of a frame, pinned comments, a properties panel, presenting and PNG export.
+  variants of a frame, pinned comments, a properties panel, presenting, and export of a frame or a page to PNG or
+  SVG. The SVG names its font rather than carrying it.
 - **Slides.** A deck with title, bullet and quote layouts, speaker notes, a dark or light theme, presenting, and export
   to PDF, PNG and Markdown.
 

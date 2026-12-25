@@ -6,7 +6,8 @@ Một package ClarkCant gồm hai trình soạn. Cả hai giữ phiên bản dư
 mạng và không xin quyền nào.
 
 - **Canvas thiết kế.** Các trang gồm những khung (màn hình điện thoại, logo, poster) làm từ hình chữ nhật, hình elip,
-  chữ và nút, biến thể của một khung, bình luận ghim, bảng thuộc tính, trình chiếu và xuất PNG.
+  chữ và nút, biến thể của một khung, bình luận ghim, bảng thuộc tính, trình chiếu, và xuất một khung hay một trang ra
+  PNG hoặc SVG. Tệp SVG ghi tên phông chữ chứ không mang theo phông.
 - **Slide.** Một bài trình bày với bố cục tiêu đề, gạch đầu dòng và trích dẫn, ghi chú người nói, giao diện tối hoặc
   sáng, trình chiếu, và xuất PDF, PNG, Markdown.
 
