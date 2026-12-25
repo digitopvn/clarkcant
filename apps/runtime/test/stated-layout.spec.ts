@@ -171,6 +171,8 @@ describe("show_view with rows in a layout", () => {
     const live = resolveLiveSections(services.compose, { principalId: principal.principalId, composition, state: {} });
     expect(live.sections[0]?.props.datasetRef).toBe("inline:metrics:week");
     expect(live.sections.slice(1).map((section) => section.rows)).toEqual([rows, budget]);
+    // The task figures move on their own, so reading this view again can show something else.
+    expect(live.followsRecords).toBe(true);
   });
 
   it("applies a map selection to the saved rows after reloading the live composition", async () => {
@@ -220,6 +222,8 @@ describe("show_view with rows in a layout", () => {
     const resolve = (principalId: Principal["principalId"]) =>
       resolveLiveSections(services.compose, { principalId, composition, state: { period: "month" } });
     expect(resolve(principal.principalId).sections.map((section) => section.rows)).toEqual([rows, rows]);
+    // Stated rows say the same however often they are read.
+    expect(resolve(principal.principalId).followsRecords).toBe(false);
     const missing = (principalId: Principal["principalId"]) => {
       const { sections, availability } = resolve(principalId);
       expect(availability).toEqual({ "table-1": "missing", "trend-1": "missing" });

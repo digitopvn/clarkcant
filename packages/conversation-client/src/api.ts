@@ -417,6 +417,8 @@ export interface LiveWidgetResponse {
   }[];
   sections: CompositionResponse["sections"];
   availability: Record<string, "live" | "missing" | "denied">;
+  /** Whether reading the view again can show something else: some part is drawn from records that change. */
+  followsRecords: boolean;
   revision: number;
   stateRevision: number;
   state: Record<string, unknown>;

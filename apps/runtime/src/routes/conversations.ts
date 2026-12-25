@@ -723,6 +723,7 @@ function resolveLiveWidget(
     bindings,
     sections: resolved.sections,
     availability: resolved.availability,
+    followsRecords: resolved.followsRecords,
     revision: instance.revision,
     stateRevision: state?.revision ?? 0,
     state: composition.data === undefined ? (state?.body ?? {}) : shownState,

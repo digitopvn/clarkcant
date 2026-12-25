@@ -608,10 +608,12 @@ export function PinnedLiveSurface({
   }, [follows, load]);
 
   /*
-   * A pinned view the person asked to keep up to date reads itself again while it is on screen, at most as often as the
-   * node allows. Only a composed surface: a frame keeps its own state, so reading around it would change nothing shown.
+   * A pinned view the person asked to have checked reads itself again while it is on screen, at most as often as the
+   * node allows. Only a composed surface with a part drawn from records that change: a frame keeps its own state, and
+   * stated data says the same however often it is read, so neither is offered the choice.
    */
-  const keptUpToDate = active && composition && refreshPolicy === "bounded-interval";
+  const refreshable = live?.kind === "composition" && live.followsRecords;
+  const keptUpToDate = active && refreshable && refreshPolicy === "bounded-interval";
   useEffect(() => {
     if (!keptUpToDate || pinId === undefined) return undefined;
     return pagePinnedRefresh(() => client.refreshPin(conversationId, pinId), load);
@@ -1177,7 +1179,7 @@ export function PinnedLiveSurface({
           {notice}
         </p>
       )}
-      {pinId !== undefined && (
+      {pinId !== undefined && refreshable && (
         <div className="cc-live-refresh" data-pin-refresh={refreshPolicy}>
           <span className="cc-freshness">
             {refreshPolicy === "bounded-interval" && readAt !== undefined

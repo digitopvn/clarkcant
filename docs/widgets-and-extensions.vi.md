@@ -317,7 +317,7 @@ Pin points tới cùng logical instance. Timeline có thể hiện snapshot củ
 - Offline giữ cached read view, field drafts; mutations không tự gửi khi mạng trở lại trừ policy queue được user hiểu/chấp thuận. Sensitive mutation cần revalidation trước send.
 - Widget/server/package unavailable vẫn hiển thị text/snapshot; không “biến mất khỏi lịch sử”.
 
-Đã làm: pin mở rộng của một composed surface ghi "Cập nhật khi mở" và có nút "Cập nhật mỗi 15 phút" (migration 62). Khi bật, view hỏi node trước mỗi lần đọc; node quyết định bằng `decidePoll` và giữ thời điểm cho phép gần nhất trên pin, nên tải lại trang hay mở cửa sổ thứ hai không được đọc thêm, và không hỏi gì khi view ra khỏi màn hình hoặc trang bị ẩn. View cho biết lần đọc gần nhất. Widget chạy trong frame riêng không có nút này, vì đọc bên ngoài frame không đổi gì những gì nó hiển thị. Chưa có TTL hay backoff nào ngoài khoảng cố định.
+Đã làm: pin mở rộng của một composed surface có phần vẽ từ dữ liệu task hoặc lịch của node ghi "Đọc lại mỗi khi mở" và có nút "Kiểm tra mỗi 15 phút" (migration 62). Khi bật, view hỏi node trước mỗi lần đọc; node quyết định bằng `decidePoll` và giữ thời điểm cho phép gần nhất trên pin, nên tải lại trang hay mở cửa sổ thứ hai không được đọc thêm, và không hỏi gì khi view ra khỏi màn hình hoặc trang bị ẩn. View cho biết lần kiểm tra gần nhất chứ không nói là đã cập nhật, vì đọc lại có thể không thấy gì mới. View chỉ gồm dữ liệu được nêu sẵn hoặc nội dung của chính nó thì không có nút này, widget chạy trong frame riêng cũng vậy, vì đọc lại không đổi gì những gì nó hiển thị. Chưa có TTL hay backoff nào ngoài khoảng cố định.
 
 ### 6.2 Drafts và xung đột
 
