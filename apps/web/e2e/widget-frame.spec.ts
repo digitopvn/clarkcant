@@ -188,3 +188,46 @@ test("state the widget saves is stored by the node and is there when the frame i
   const reopened = page.frameLocator("[data-pin-live] [data-widget-frame] iframe");
   await expect(reopened.locator("[data-widget-count]")).toHaveText("2", { timeout: 20_000 });
 });
+
+test("a link the widget asks for opens only when the person presses the host's button", async ({ page, context }) => {
+  // The address answers here, so the suite never leaves the machine.
+  await context.route("https://docs.example.test/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>Docs</title>" }));
+  await openFrame(page);
+
+  const frame = page.locator("[data-pin-live] [data-widget-frame]");
+  await expect(frame).toHaveAttribute("data-frame-status", "ready", { timeout: 20_000 });
+  const inner = await (await frame.locator("iframe").elementHandle())?.contentFrame();
+  const ask = async (url: string): Promise<void> => {
+    await inner?.evaluate((address) => {
+      (window as unknown as { clarkcantWidget: { api: () => { host: { openExternal: (url: string) => void } } } }).clarkcantWidget
+        .api()
+        .host.openExternal(address);
+    }, url);
+  };
+  const question = page.locator("[data-pin-live] [data-widget-link]");
+
+  await ask("https://docs.example.test/guide?x=1");
+  await expect(question.locator("[data-widget-link-address]")).toHaveText("https://docs.example.test/guide?x=1");
+  await expect(question).toContainText("docs.example.test");
+  // Asking opens nothing, and asking again does not swap the address under the person's press.
+  await ask("https://other.example.test/");
+  await expect(question.locator("[data-widget-link-address]")).toHaveText("https://docs.example.test/guide?x=1");
+  expect(context.pages()).toHaveLength(1);
+
+  await question.locator("[data-widget-link-close]").click();
+  await expect(question).toHaveCount(0);
+  expect(context.pages()).toHaveLength(1);
+
+  await ask("https://docs.example.test/guide?x=1");
+  const opened = context.waitForEvent("page");
+  await question.locator("[data-widget-link-open]").click();
+  const tab = await opened;
+  await expect(tab).toHaveURL("https://docs.example.test/guide?x=1");
+  expect(await tab.evaluate(() => window.opener)).toBeNull();
+  await expect(question).toHaveCount(0);
+  await tab.close();
+
+  await ask("javascript:alert(1)");
+  await expect(question).toHaveAttribute("data-widget-link", "refused");
+  await expect(question.locator("[data-widget-link-open]")).toHaveCount(0);
+});

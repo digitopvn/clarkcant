@@ -2117,8 +2117,11 @@ ready to edit. The frame's policy (§14) also sets what the files may do:
 - A bare `import "some-library"` does not resolve. Bundle libraries into the files the package ships.
 - Scripts, styles, images and fonts come from the package only. A request reaches only an origin declared in
   `permissions.networkOrigins`.
-- A frame cannot open a website itself. Ask the host with `api.host.openExternal(url)`; the node's interface does not
-  act on that request yet, so also show the address as text the person can copy.
+- A frame cannot open a website itself. Ask the host with `api.host.openExternal(url)`. Asking opens nothing: the host
+  shows the person the address beside the frame, and the page opens in their browser only when they press the host's
+  button. Only `http:` and `https:` addresses without a user name or password are offered, up to 600 characters. The
+  desktop app opens only `https:`, and a detached widget window opens nothing; in both cases the person can copy the
+  address. While a question is open, further requests are ignored. The widget is not told what the person chose.
 
 ### Appearance (`appearance@1`)
 

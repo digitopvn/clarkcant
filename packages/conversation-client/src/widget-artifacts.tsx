@@ -408,7 +408,7 @@ export function replaceOriginalLabel(
  * chrome around it — or nowhere at all. A widget that asks again the moment it is answered must not pull the person
  * out of the composer on every ask; the question is announced instead, and waits beside the frame.
  */
-function keyboardIsBesideFrame(chrome: HTMLElement | null): boolean {
+export function keyboardIsBesideFrame(chrome: HTMLElement | null): boolean {
   const active = document.activeElement;
   if (active === null || active === document.body) return true;
   return chrome?.parentElement?.contains(active) ?? false;
