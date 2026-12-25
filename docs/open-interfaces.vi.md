@@ -484,6 +484,25 @@ thứ có nhiều ảnh, nhãn nói rõ các ô nằm trên ảnh nào, và các
 số khi các ô đang hiện. Clark nhận thứ đó kèm `onlyPart`, gồm hình chữ nhật ấy và kích thước dùng để đo.
 [`context-lens.ts`](../packages/contracts/src/context-lens.ts) quy định cách ghi này.
 
+### Dòng này của một thay đổi
+
+Ở màn hình xem từng dòng thay đổi của một agent, người dùng chỉ vào một dòng rồi nói hoặc gõ "dòng này". Hình dạng dữ
+liệu nằm ở [`diff-anchor.ts`](../packages/contracts/src/diff-anchor.ts). Các đường dẫn này dành riêng cho người dùng:
+yêu cầu có dấu `cli-api`, `mcp` hoặc `relay` nhận `403 PERSON_ONLY`.
+
+- `POST /conversations/{id}/diff-anchor` với `{version: 1, binding, headSha, digest, taskId, lineId?}` cho biết đang mở
+  thay đổi nào và, khi có `lineId`, đang chỉ dòng nào. Mã dòng là `patchLineId(digest, path, line)`. Node tự đọc bản vá
+  của đúng phiên bản đó, qua cùng các bước kiểm tra như `selected-patch`, và giữ dòng nó tìm thấy ở đó. `anchored` trả
+  dòng đó kèm nội dung; `watching` là chưa chỉ dòng nào; `changed` là thay đổi nay đã ở phiên bản khác, còn `no-line` là
+  phiên bản này không có dòng đó. `changed`, `no-line` và `unavailable` bỏ luôn dòng đang giữ. Nội dung dòng do client
+  gửi lên bị từ chối như mọi trường thừa khác (`400`).
+- `GET` trả `line` đang giữ và kết cục của câu nói gần nhất về dòng đó (`heard`: `asking`, `sent`, `declined`, `stale`
+  hoặc `unavailable`). `DELETE` quên cả hai. Chúng chỉ nằm trong bộ nhớ của node, tối đa mười phút.
+- Khi đang mở một thay đổi, câu gõ hay câu nói có "dòng này" được đối chiếu với thay đổi tại đúng lúc đó. Câu hỏi về
+  dòng đó đi vào lượt của model kèm dòng trong phần dữ liệu. Yêu cầu sửa được đọc lại kèm dòng trước, và chỉ đi vào lượt
+  của model sau khi người dùng nói "đúng"; nói "không" thì không sửa gì. Lời chờ này hết sau hai phút hoặc khi có câu
+  khác. Thay đổi đã khác đi thì bị từ chối kèm lý do.
+
 ### Đọc một hội thoại dài
 
 Một hội thoại có thể dài hơn rất nhiều so với lượng một lần đọc nên mang, nên route timeline trả về một trang tin nhắn,

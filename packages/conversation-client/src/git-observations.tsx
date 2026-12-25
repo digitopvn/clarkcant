@@ -6,6 +6,7 @@ import {
 } from "@clarkcant/contracts";
 import { AgentChanges, type AgentChangesActions } from "./agent-changes.tsx";
 import type { GatewayClient } from "./api.ts";
+import { openDiffReview } from "./diff-review/review-store.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import type { MessageKey } from "./i18n/messages.ts";
 import { LiveNote } from "./surface-status.tsx";
@@ -185,6 +186,14 @@ export function GitObservation({ taskId, read, preview, review, changes, ...prop
         {...(review && { requestReview })}
         {...(preview && { patch: { state: patch, toggle: (trigger) => void toggle(trigger), compare } })}
       />
+      {preview && "headSha" in result && result.canPreviewPatch && (
+        <div className="cc-card-actions">
+          <button type="button" className="cc-action" data-diff-review-open="true"
+            onClick={(event) => openDiffReview({ taskId: taskIdSchema.parse(taskId), binding: props.binding, opener: event.currentTarget })}>
+            {props.t("diffReview.open")}
+          </button>
+        </div>
+      )}
       {changes && "headSha" in result && result.canBringIn && (
         <AgentChanges key={`${result.headSha} ${result.digest}`} taskId={taskId} binding={props.binding} actions={changes} t={props.t} />
       )}

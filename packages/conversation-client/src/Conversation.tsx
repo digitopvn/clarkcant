@@ -78,6 +78,7 @@ import { useSendWithFiles } from "./use-send-with-files.ts";
 import { useRememberedDraft, useSavedDraft } from "./use-saved-draft.ts";
 import { useLookForReply, useRefreshOnReturn, useReplyElsewhere } from "./use-reply-elsewhere.ts";
 import { useBlockActions } from "./use-block-actions.ts";
+import { DiffReviewHost } from "./diff-review/diff-review-sheet.tsx";
 import { createWebsiteReviews } from "./website-reviews.ts";
 import { useComposerTextareaHeight } from "./use-composer-textarea-height.ts";
 import { useSurfaceRenderer } from "./use-surface-renderer.tsx";
@@ -1361,6 +1362,17 @@ export function Conversation({
           await client.startBackground({ conversationId, text });
           setBackgroundTick((tick) => tick + 1);
         }}
+      />
+
+      {/* Outside the cards: a change stays open line by line when its card has left the stage for a new turn. */}
+      <DiffReviewHost
+        api={client.diffAnchor}
+        actions={blockActions.gitObservation}
+        conversationId={conversationId}
+        changeKey={String(written)}
+        busy={busy}
+        // Its own sentence: the composer's draft and files stay the person's.
+        send={(text) => void send(text, { references: [] })}
       />
 
       {voiceOpen && (
