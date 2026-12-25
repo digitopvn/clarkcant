@@ -1,4 +1,5 @@
-import { basename } from "node:path";
+import { existsSync } from "node:fs";
+import { basename, join } from "node:path";
 
 import {
   packageFetchedFromSchema,
@@ -9,7 +10,7 @@ import {
 } from "@clarkcant/contracts";
 import { oneRow, parseJson, type Database } from "@clarkcant/storage";
 
-import { cachedGitPath, cachedNpmPath, redactCredentials } from "./package-fetch.ts";
+import { cachedGitPath, cachedLocalSnapshotPath, cachedNpmPath, fetchedCopyDigest, redactCredentials } from "./package-fetch.ts";
 
 /**
  * Which npm package, git repository or folder an installed package's files came from, and whether a listing names the
@@ -55,6 +56,12 @@ export function installedSourceIdentity(
   if (recorded.success) return recorded.data;
   if (generation.snapshotDigest !== undefined) return { kind: "local" };
 
+  const artifactUrl = plannedArtifact(deps, generation);
+  return artifactUrl === undefined ? { kind: "unknown" } : artifactIdentity(artifactUrl, generation.version);
+}
+
+/** The artifact address the consented plan of this generation's install named. */
+function plannedArtifact(deps: { db: Database; nodeId: string }, generation: PackageGeneration): string | undefined {
   // The plan made before this generation, when there is one: a later plan of the same bytes may name another source.
   const row = oneRow<{ candidate: string }>(
     deps.db,
@@ -70,8 +77,48 @@ export function installedSourceIdentity(
     generation.digest,
     generation.activatedAt,
   );
-  if (row === undefined) return { kind: "unknown" };
-  return artifactIdentity(parseJson<InstallPlan["candidate"]>(row.candidate, "install_plans.candidate").artifactUrl, generation.version);
+  return row === undefined ? undefined : parseJson<InstallPlan["candidate"]>(row.candidate, "install_plans.candidate").artifactUrl;
+}
+
+/**
+ * The folder holding the files an installed generation was made from, found through what this node recorded rather than
+ * through what a directory lists now: the snapshot it runs from, or the folder its consented plan names. A fetched copy
+ * only while its bytes are still the ones installed. A folder installed before snapshots is read where it is, as such an
+ * install runs.
+ */
+export function installedArtifactRoot(
+  deps: { db: Database; nodeId: string },
+  generation: PackageGeneration,
+  cacheRoot: string,
+): string | undefined {
+  if (generation.snapshotDigest !== undefined) {
+    const snapshot = cachedLocalSnapshotPath(cacheRoot, generation.snapshotDigest);
+    return snapshot !== undefined && existsSync(snapshot) ? snapshot : undefined;
+  }
+  const artifactUrl = plannedArtifact(deps, generation);
+  if (artifactUrl === undefined) return undefined;
+  const identity = artifactIdentity(artifactUrl, generation.version);
+  let copy: { path: string; git: boolean };
+  switch (identity.kind) {
+    case "local": {
+      const path = artifactUrl.slice("file:".length);
+      return generation.directorySource === undefined && existsSync(path) ? path : undefined;
+    }
+    case "fetched-copy":
+      copy = { path: join(cacheRoot, identity.registry, identity.folder), git: identity.registry === "git" };
+      break;
+    case "npm":
+      copy = { path: cachedNpmPath(cacheRoot, identity.name, generation.version), git: false };
+      break;
+    case "git": {
+      const hash = artifactUrl.lastIndexOf("#");
+      copy = { path: cachedGitPath(cacheRoot, artifactUrl.slice(0, hash), artifactUrl.slice(hash + 1)), git: true };
+      break;
+    }
+    case "unknown":
+      return undefined;
+  }
+  return fetchedCopyDigest(copy.path, copy.git ? [".git"] : []) === generation.digest ? copy.path : undefined;
 }
 
 /** What a plan's artifact address says about its source: the address itself, or the cache folder it was fetched into. */
@@ -102,7 +149,7 @@ function artifactIdentity(artifactUrl: string, version: string): InstalledSource
  * switching to or from a folder is allowed. Between npm packages and git repositories the name or address must be the
  * same one; an install this node cannot place takes neither.
  */
-export function takesFrom(identity: InstalledSourceIdentity, source: PackageSource): boolean {
+export function takesFrom(identity: InstalledSourceIdentity, source: PackageSource | PackageFetchedFrom): boolean {
   if (source.kind === "local" || identity.kind === "local") return true;
   switch (identity.kind) {
     case "npm":
@@ -118,4 +165,24 @@ export function takesFrom(identity: InstalledSourceIdentity, source: PackageSour
     case "unknown":
       return false;
   }
+}
+
+/**
+ * Whether two installs under one package id are the same package continuing, so that what the earlier one left (the
+ * widgets an uninstall took offline, a version to roll back to) belongs to the later one: `takesFrom`'s rule, between
+ * two installs. Installs whose source this node cannot read back match only each other, or the same cache folder.
+ */
+export function sameLineage(a: InstalledSourceIdentity, b: InstalledSourceIdentity): boolean {
+  if (a.kind === "local" || b.kind === "local") return true;
+  if (a.kind === "npm" || a.kind === "git") return takesFrom(b, a);
+  if (b.kind === "npm" || b.kind === "git") return takesFrom(a, b);
+  if (a.kind === "unknown" || b.kind === "unknown") return a.kind === b.kind;
+  return a.registry === b.registry && cachedPackage(a) === cachedPackage(b);
+}
+
+/** A cache folder's name without the part that changes from one version of a package to the next. */
+function cachedPackage(copy: { registry: "npm" | "git"; folder: string; version: string }): string {
+  return copy.registry === "npm"
+    ? copy.folder.slice(0, -basename(cachedNpmPath("", "", copy.version)).length)
+    : copy.folder.slice(0, basename(cachedGitPath("", "", "")).length);
 }

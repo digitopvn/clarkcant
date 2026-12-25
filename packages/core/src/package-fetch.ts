@@ -162,18 +162,48 @@ const PACK_OUTPUTS: ReadonlySet<string> = new Set(["artifact.json", "directory-e
 
 /**
  * Whether a path in a package folder on this machine holds something no package made from it ships: `.git` at the root,
- * `node_modules` anywhere, and pack's own output in `dist/`. `rel` uses `/` separators; any letter case matches, as
- * Windows and macOS do not tell it apart.
+ * `node_modules` anywhere unless the package runs code here (`keepDependencies`), npm's command links inside a kept
+ * `node_modules`, and pack's own output in `dist/`. `rel` uses `/` separators; any letter case matches, as Windows and
+ * macOS do not tell it apart.
  *
  * The rest of `dist/` stays, since a built widget's entry may live there. Everything that digests or copies a local
- * folder leaves out the same paths, so the content digest a person is shown is the digest of the copy that installs.
+ * folder leaves out the same paths (`localPackageSkip`), so the content digest a person is shown is the digest of the
+ * copy that installs.
  */
-export function leftOutOfLocalPackage(rel: string): boolean {
+export function leftOutOfLocalPackage(rel: string, keepDependencies = false): boolean {
   const segments = rel.toLowerCase().split("/");
   const name = segments.at(-1) ?? "";
-  if (name === "node_modules") return true;
+  if (name === "node_modules") return !keepDependencies;
+  // npm puts links to its dependencies' commands here, and a package carries no links.
+  if (name === ".bin" && segments.at(-2) === "node_modules") return true;
   if (segments.length === 1) return name === ".git";
   return segments.length === 2 && segments[0] === "dist" && (name.endsWith(".tgz") || PACK_OUTPUTS.has(name));
+}
+
+/**
+ * Whether a package folder's manifest declares a facet that runs code on this node, as a service or with full
+ * privileges. Such code loads what its author vendored, so its `node_modules` is part of the package. Read from the file
+ * as written, so every host answers the same for the same folder; a manifest that cannot be read runs nothing.
+ */
+function runsCodeHere(root: string): boolean {
+  try {
+    const { facets } = JSON.parse(readFileSync(join(root, "clarkcant.json"), "utf8")) as { facets?: unknown };
+    return (
+      Array.isArray(facets) &&
+      facets.some((facet) => {
+        const isolation = (facet as { isolation?: unknown } | null)?.isolation;
+        return isolation === "service" || isolation === "trusted-native";
+      })
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** `leftOutOfLocalPackage` for the package in this folder. */
+export function localPackageSkip(root: string): (rel: string) => boolean {
+  const keepDependencies = runsCodeHere(root);
+  return (rel) => leftOutOfLocalPackage(rel, keepDependencies);
 }
 
 /**
@@ -423,7 +453,7 @@ const verifiedCopies = new Map<string, { signature: string; digest: string }>();
 const VERIFIED_COPIES = 256;
 
 /** The digest of a fetched copy as it is on disk now, or undefined when it cannot be read as a package. */
-function fetchedCopyDigest(path: string, exclude: readonly string[]): string | undefined {
+export function fetchedCopyDigest(path: string, exclude: readonly string[]): string | undefined {
   try {
     const names = readdirSync(path, { recursive: true, encoding: "utf8" })
       .filter((name) => !exclude.includes(name.split(/[\\/]/)[0] ?? ""))
@@ -565,7 +595,7 @@ class PackageCacheFailure extends Error {
  * the install): at most `maxFiles` files and `maxFiles` folders, nested at most `MAX_PACKAGE_DEPTH` deep, and at most
  * `maxBytes` bytes, checked on each opened file's own size before it is read and read no further than that size, so a
  * file that grows during the copy cannot carry it past the bound. What no package ships is left out
- * (`leftOutOfLocalPackage`), as the digest of a local path leaves it out.
+ * (`localPackageSkip`), as the digest of a local path leaves it out.
  *
  * Asynchronous throughout, so a large package does not hold up the node while it is copied.
  *
@@ -590,11 +620,12 @@ export async function snapshotLocalPackage(input: {
 }): Promise<SnapshotOutcome> {
   const snapshotsRoot = join(input.cacheRoot, "local");
   const rootNames = new Set((input.excludeRootNames ?? []).map((name) => name.toLowerCase()));
-  const skip = (rel: string): boolean => leftOutOfLocalPackage(rel) || rootNames.has(rel.toLowerCase());
   const tempDest = join(snapshotsRoot, `.tmp-${fingerprint(`${input.path}#${String(Date.now())}#${String(Math.random())}`)}`);
   const tempContained = containedOrRefuse(input.cacheRoot, tempDest);
   if (!tempContained.ok) return { ok: false, code: "CACHE_ESCAPE", message: tempContained.message };
   const source = resolve(input.path);
+  const keepDependencies = runsCodeHere(source);
+  const skip = (rel: string): boolean => leftOutOfLocalPackage(rel, keepDependencies) || rootNames.has(rel.toLowerCase());
 
   try {
     const listed = await listPackageTree(source, input.limits, skip);
@@ -612,6 +643,10 @@ export async function snapshotLocalPackage(input: {
         code: "ARTIFACT_DIGEST_MISMATCH",
         message: `the files at ${input.path} hash to ${copied.digest}, not ${input.expectedDigest}`,
       };
+    }
+    // What was left out was decided from the manifest before the copy; the copied manifest has to agree.
+    if (runsCodeHere(tempDest) !== keepDependencies) {
+      return { ok: false, code: "LOCAL_SOURCE_CHANGED", message: `the files at ${input.path} changed while they were being copied` };
     }
     if (input.expectedDigest === undefined) {
       const after = await listPackageTree(source, input.limits, skip);

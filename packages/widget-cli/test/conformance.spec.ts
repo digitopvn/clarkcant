@@ -605,3 +605,17 @@ describe("clark widget publish", () => {
     expect(await runCli(["widget", "publish", root])).toBe(1);
   });
 });
+
+describe("a package id that is not a plain reverse-DNS name", () => {
+  it("fails conformance, so it is not packed or published", async () => {
+    const root = await tempPackage();
+    const path = join(root, "clarkcant.json");
+    const manifest = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    writeFileSync(path, JSON.stringify({ ...manifest, id: "com.example.My Board" }));
+
+    const result = runConformance(root);
+
+    expect(result.ok).toBe(false);
+    expect(result.checks.filter((check) => check.status === "fail").map((check) => check.id)).toEqual(["schema.package.id"]);
+  });
+});

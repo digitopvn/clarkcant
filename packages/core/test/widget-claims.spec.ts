@@ -112,6 +112,16 @@ function recordLegacy(packageId: string, version: string): void {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(generation.generationId, packageId, version, generation.digest, deps.nodeId, "legacy", at, JSON.stringify(generation));
+  // The consented plan every install has, which is where an install made before the source was recorded names it.
+  const candidate = { id: packageId, version, digest: generation.digest, artifactUrl: `npm:${packageId}@${version}` };
+  deps.db
+    .prepare(
+      `INSERT INTO install_plans
+         (plan_id, requirement_key, owner_principal_id, target_node_id, candidate, plan_digest, document, state,
+          consented_digest, consented_at, created_at, expires_at)
+       VALUES (?, ?, 'prin_owner', ?, ?, 'sha256:plan', '{}', 'active', 'sha256:plan', ?, ?, ?)`,
+    )
+    .run(`plan_${packageId}`, `pkg:${packageId}@${version}`, deps.nodeId, JSON.stringify(candidate), at, at, EXPIRES);
 }
 
 function makeInstance(): string {
@@ -198,13 +208,22 @@ describe("two packages installed with the same widget id before that was refused
     expect(widgetOwner(deps, WIDGET)?.packageId).toBe(BOARD);
   });
 
-  it.each([BOARD, OTHER])("leaves the instances running for the other one when %s is uninstalled", (gone) => {
+  it("takes the widgets offline with the package installed first, so the other one is not handed their state", () => {
+    recordLegacy(BOARD, "1.0.0");
+    recordLegacy(OTHER, "1.0.0");
+    const instanceId = makeInstance();
+
+    expect(uninstall(BOARD)).toMatchObject({ ok: true, instancesOffline: 1 });
+    expect(lifecycleOf(instanceId)).toBe("offline");
+  });
+
+  it("leaves the instances running when the one installed second is uninstalled", () => {
     recordLegacy(BOARD, "1.0.0");
     recordLegacy(OTHER, "1.0.0");
     const instanceId = makeInstance();
     const before = lifecycleOf(instanceId);
 
-    expect(uninstall(gone)).toMatchObject({ ok: true, instancesOffline: 0 });
+    expect(uninstall(OTHER)).toMatchObject({ ok: true, instancesOffline: 0 });
     expect(lifecycleOf(instanceId)).toBe(before);
   });
 });

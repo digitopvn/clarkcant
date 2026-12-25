@@ -161,6 +161,11 @@ The reader also refuses a manifest when:
   capability is declared twice;
 - an `instructions` facet is declared with `"schemaVersion": 2`.
 
+The package `id` is a plain reverse-DNS name such as `com.example.notes`: at least two segments joined by dots, each of
+letters, digits, `-` and `_`, starting and ending with a letter or digit, 160 characters at most. `clark widget test`,
+`pack` and `publish` fail on any other id, and a node answers `400 PACKAGE_ID_INVALID` rather than install it. A package
+installed before this rule keeps its id and goes on loading and updating.
+
 A widget id belongs to one installed package on a node. Installing, restoring or rolling back a package answers
 `409 WIDGET_ID_TAKEN` while another installed package holds an id it would newly claim, so name widgets under your package
 id (`com.example.notes.main@1`), as `clark widget init` does.
@@ -3162,9 +3167,10 @@ Uninstalling a presentation facet does not automatically delete the user's domai
 generation: instances go offline with a text fallback, and state and snapshots are kept. That reaches every widget the manifest
 declares, including one whose definition this node could not load, and one whose package files are no longer on this node: the ids
 come from the manifest's `ui` facets and from the list the node recorded when the package was installed. **Restore** reactivates exactly the
-generation that was just removed; **Roll back** activates the most recently replaced generation. All three go through the same action from
-Settings, chat and voice. Installing the package again after removing it, in the same version or another, also brings its offline instances back
-with their state, as Restore would, and there is then nothing left to restore.
+generation that was just removed; **Roll back** activates the most recently replaced generation from the same source. All three go through
+the same action from Settings, chat and voice. Installing the package again after removing it, in the same version or another, also brings its
+offline instances back with their state, as Restore would, and there is then nothing left to restore. Another npm package or git repository
+listed under the same id gets neither the instances nor their state; a folder on this machine does, as it may replace any source.
 
 ---
 
@@ -3408,8 +3414,9 @@ the dev host uses: every change that reads as a package becomes an immutable gen
 files, is copied into the node's package cache and listed for this node alone, and is installed through the ordinary
 install path. Those listings name their own source, `widget-dev`, which the installed generation records, so pressing
 Install on a marketplace row that lists the same id and version is refused rather than installing the session's files.
-Nothing goes through npm, the Marketplace or a directory index, and nothing is published. `node_modules` folders and
-the files `clark widget publish` writes under `dist/` are left out of each build; other built output in `dist` is kept.
+Nothing goes through npm, the Marketplace or a directory index, and nothing is published. The root `node_modules` folder
+and the files `clark widget publish` writes under `dist/` are left out of each build, as are deeper `node_modules` folders
+unless the package declares a service or native facet; other built output in `dist` is kept.
 
 Clark develops widgets in its own widget workspace (`<dataDir>/widget-workspace`), where it scaffolds a new widget. To
 have Clark work on a widget project you already have, choose its folder yourself: type `/develop` (or
@@ -4074,9 +4081,11 @@ into `local/<sha256>` under the cache (`cachedLocalSnapshotPath`), and the insta
 git or npm package from its fetched folder. The copy is asynchronous, so the node keeps serving while it runs. The path
 is listed first, with the same bounds as the listing digest (5,000 files, 5,000 folders, 64 levels deep, 64 MiB) and
 the same refusals as `digestOfDirectory` (a symbolic link, a junction, a hard link). What no package of the folder ships
-is left out of the copy, the digest and those bounds, in any letter case (`leftOutOfLocalPackage`): `node_modules`
+is left out of the copy, the digest and those bounds, in any letter case (`localPackageSkip`): `node_modules`
 folders anywhere, a root `.git`, and the files `clark widget publish` writes under `dist/` (`*.tgz`, `artifact.json`,
-`directory-entry.json`, `published-definitions.json`). Each file is then opened (with `O_NOFOLLOW` where the platform has it; Windows has none), and the opened handle
+`directory-entry.json`, `published-definitions.json`). A package whose manifest declares a facet with isolation
+`service` or `trusted-native` keeps its `node_modules`, apart from `node_modules/.bin`, because that code loads what the
+author vendored. Each file is then opened (with `O_NOFOLLOW` where the platform has it; Windows has none), and the opened handle
 must be the same file, by device and file id, as the one listed, so a name replaced by a link or another file in between
 is refused on every platform; its own size is checked against the remaining byte bound before it is read, and it is read
 no further than that size. The bytes are written to a `.tmp-*` folder and hashed as they are written, in digest order,

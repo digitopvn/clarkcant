@@ -7,7 +7,7 @@ import { getInstance } from "@clarkcant/core";
 import { instanceIsInConversation } from "@clarkcant/storage";
 
 import type { NodeServices } from "../services.ts";
-import { locateIsolatedFrame } from "./conversations.ts";
+import { locateInstanceFrame } from "./conversations.ts";
 import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from "./http.ts";
 
 /**
@@ -71,7 +71,7 @@ export async function handleBrowserTokenRoutes(deps: BrowserTokenRouteDeps): Pro
   if (broker === undefined) {
     return fail(503, "TOKEN_PROVIDER_UNAVAILABLE", "browser tokens are not available on this node");
   }
-  const located = locateIsolatedFrame(services.runtime, instance.definitionRef.id);
+  const located = locateInstanceFrame(services.runtime, instance);
   if (!located.ok || !located.active) {
     // An instance whose package is gone is shown from what it kept; it is given nothing new.
     return fail(409, "TOKEN_PACKAGE_NOT_ACTIVE", "this widget's package is not running on this node, so it is given no token");

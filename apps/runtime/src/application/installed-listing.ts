@@ -1,17 +1,11 @@
-import { entryFitsHost, platformForHost, type DirectoryEntry, type Platform } from "@clarkcant/contracts";
-import {
-  HOST_API_VERSION,
-  LOCAL_DIRECTORY_SOURCE_ID,
-  PRE_SOURCES_DIRECTORY_SOURCE,
-  originOf,
-  type DirectoryIndexState,
-} from "@clarkcant/core";
+import { platformForHost, type DirectoryEntry, type Platform } from "@clarkcant/contracts";
+import { PRE_SOURCES_DIRECTORY_SOURCE, originOf, type DirectoryIndexState } from "@clarkcant/core";
 
-import { isNewerVersion } from "../update-checks.ts";
+import { isNewerVersion, isUpdateFor, type InstalledForUpdate } from "../update-checks.ts";
 
 /**
  * What a list of installed packages can say beyond the record: the name people read, the id a directory lists the
- * package under, and whether the same source lists a newer version that runs here.
+ * package under, and whether there is an update to it (`isUpdateFor`).
  */
 export interface InstalledListing {
   displayName?: string;
@@ -20,11 +14,8 @@ export interface InstalledListing {
   update?: { version: string };
 }
 
-/** The version a package installed from a folder is recorded with: there is no published one to compare. */
-const UNPUBLISHED_VERSION = "0.0.0-local";
-
 export function installedListing(input: {
-  installed: { packageId: string; version: string; directorySource?: { id: string } | undefined };
+  installed: InstalledForUpdate;
   /** The name in the installed package's own manifest, when the node could read it. */
   manifestName: string | undefined;
   index: DirectoryIndexState;
@@ -43,18 +34,12 @@ export function installedListing(input: {
   const platform = "platform" in input ? input.platform : platformForHost(process.platform, process.arch);
 
   let newest: DirectoryEntry | undefined;
-  if (installed.version !== UNPUBLISHED_VERSION && platform !== undefined) {
+  if (platform !== undefined) {
     for (const entry of entries) {
-      // The same rule the update notices follow: the same source, installable here, and newer.
-      if (
-        entry.packageId === listingId &&
-        (originOf(index, entry)?.id ?? LOCAL_DIRECTORY_SOURCE_ID) === sourceId &&
-        entry.digest.trim() !== "" &&
-        entryFitsHost({ entry, hostApi: HOST_API_VERSION, platform }).ok &&
-        isNewerVersion(entry.version, newest?.version ?? installed.version)
-      ) {
-        newest = entry;
-      }
+      const origin = originOf(index, entry);
+      const offered = { ...entry, ...(origin === undefined ? {} : { origin }) };
+      if (!isUpdateFor({ ...installed, packageId: listingId }, offered, platform)) continue;
+      if (newest === undefined || isNewerVersion(entry.version, newest.version)) newest = entry;
     }
   }
 

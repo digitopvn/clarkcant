@@ -75,7 +75,7 @@ function installDeps(deps: PackageInstallDeps): InstallDeps {
     nodeId: deps.runtime.identity.nodeId,
     now: nowInstant,
     newId: deps.conductor.newId,
-    legacyWidgetIds: installedWidgetIdsReader(deps.runtime.dataDir),
+    legacyWidgetIds: installedWidgetIdsReader(deps.runtime.dataDir, { db: deps.runtime.db, nodeId: deps.runtime.identity.nodeId }),
   };
 }
 
@@ -148,7 +148,7 @@ export function changePackage(
    * The folders any installed version of the package was read from: every version rather than the active one, since an
    * instance created under 1.0 names the definition 1.0 declared, and uninstalling 2.0 must take it offline too.
    */
-  const roots = installedRoots(entries, join(deps.runtime.dataDir, "package-cache"), packageGenerations(core, input.packageId));
+  const roots = installedRoots(core, entries, join(deps.runtime.dataDir, "package-cache"), packageGenerations(core, input.packageId));
   /*
    * What the manifest declares rather than what loads: a widget whose definition this node cannot read still has
    * instances, and they must go offline with the rest. Core adds the ids each generation recorded at install.

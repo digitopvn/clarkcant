@@ -24,6 +24,7 @@ import {
   cachedLocalSnapshotPath,
   digestOfDirectory,
   installedDirectoryEntries,
+  localPackageSkip,
   resolveLocalSource,
   snapshotLocalPackage,
 } from "../src/package-fetch.ts";
@@ -396,5 +397,49 @@ describe("installedDirectoryEntries", () => {
     const entry = listing({ source: { kind: "npm", name: "com-example-local", version: "1.0.0" } } as Partial<DirectoryEntry>);
     const generation = { packageId: "com.example.local", version: "2.0.0", digest: "sha256:listed", snapshotDigest: digest };
     expect(installedDirectoryEntries([entry], [generation], cacheRoot)).toEqual({ entries: [entry], withheld: [] });
+  });
+});
+
+describe("a package's vendored dependencies", () => {
+  /** A service and a dependency it vendors, with the command link npm makes for it. */
+  function writeVendored(isolation: "service" | "isolated-ui"): boolean {
+    writeFileSync(
+      join(source, "clarkcant.json"),
+      JSON.stringify({ id: "com.example.local", facets: [{ kind: isolation === "service" ? "tools" : "ui", isolation }] }),
+    );
+    mkdirSync(join(source, "node_modules", "dep"), { recursive: true });
+    mkdirSync(join(source, "node_modules", ".bin"), { recursive: true });
+    writeFileSync(join(source, "node_modules", "dep", "index.js"), "export default 1;\n");
+    writeFileSync(join(source, "service.js"), 'import dep from "dep";\n');
+    return trySymlink(join(source, "node_modules", "dep", "index.js"), join(source, "node_modules", ".bin", "dep"));
+  }
+
+  const localDigest = (): string => {
+    const digest = digestOfDirectory(source, { skip: localPackageSkip(source) });
+    if (!digest.ok) throw new Error(digest.message);
+    return digest.digest;
+  };
+
+  it("are part of a package that runs code on this node, without npm's command links", async () => {
+    writeVendored("service");
+
+    const result = await snapshot();
+
+    if (!result.ok) throw new Error(result.message);
+    expect(readFileSync(join(result.artifact.path, "node_modules", "dep", "index.js"), "utf8")).toBe("export default 1;\n");
+    expect(existsSync(join(result.artifact.path, "node_modules", ".bin"))).toBe(false);
+    // The digest a person is shown for the folder is the digest of the copy that installs.
+    expect(result.artifact.digest).toBe(localDigest());
+    expect(digestOf(result.artifact.path)).toBe(result.artifact.digest);
+  });
+
+  it("are left out of a package that runs no code on this node", async () => {
+    writeVendored("isolated-ui");
+
+    const result = await snapshot();
+
+    if (!result.ok) throw new Error(result.message);
+    expect(existsSync(join(result.artifact.path, "node_modules"))).toBe(false);
+    expect(result.artifact.digest).toBe(localDigest());
   });
 });

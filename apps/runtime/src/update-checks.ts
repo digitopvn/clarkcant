@@ -87,7 +87,7 @@ const NOTICE_SOURCE_LABEL_MAX = 120;
  * Whether `candidate` comes from the source an update for `installed` may be offered from: the one recorded at install,
  * or, for a package installed before sources were recorded, the index file (`PRE_SOURCES_DIRECTORY_SOURCE`).
  */
-function fromInstalledSource(candidate: UpdateCandidate, installed: InstalledPackageView): boolean {
+function fromInstalledSource(candidate: Pick<UpdateCandidate, "origin">, installed: InstalledForUpdate): boolean {
   const pinned = (installed.directorySource ?? PRE_SOURCES_DIRECTORY_SOURCE).id;
   return (candidate.origin?.id ?? LOCAL_DIRECTORY_SOURCE_ID) === pinned;
 }
@@ -186,13 +186,40 @@ export interface CheckForUpdatesInput {
  * `installPackage` runs (`entryFitsHost`), plus a non-empty digest. Reusing the shared check rather than
  * re-deriving compatibility here means this module can never offer an update the install path would refuse.
  */
-function isInstallableCandidate(candidate: UpdateCandidate, platform: Platform): boolean {
+function isInstallableCandidate(candidate: Pick<UpdateCandidate, "digest" | "hostApi" | "platforms">, platform: Platform): boolean {
   if (candidate.digest.trim() === "") return false;
   return entryFitsHost({
     entry: { hostApi: candidate.hostApi, platforms: [...candidate.platforms] },
     hostApi: HOST_API_VERSION,
     platform,
   }).ok;
+}
+
+/** What of an installed package an update is judged against, with the id the directory lists it by. */
+export type InstalledForUpdate = Pick<InstalledPackageView, "packageId" | "version" | "directorySource" | "fetchedFrom">;
+
+/** The version a package installed from a folder no listing names is recorded with: there is no published one to compare. */
+const UNPUBLISHED_VERSION = "0.0.0-local";
+
+/**
+ * Whether a listing is an update this node would take for an installed package: the same id, from the directory source it
+ * was installed from, from the same npm name or git repository as its files (`takesFrom`, which the install refuses to
+ * change), accepted by the installer on this host, and newer. The update notices and the installed list both ask here,
+ * so neither offers what an install would refuse.
+ */
+export function isUpdateFor(
+  installed: InstalledForUpdate,
+  candidate: Pick<UpdateCandidate, "packageId" | "version" | "source" | "digest" | "hostApi" | "platforms" | "origin">,
+  platform: Platform,
+): boolean {
+  return (
+    installed.version !== UNPUBLISHED_VERSION &&
+    candidate.packageId === installed.packageId &&
+    fromInstalledSource(candidate, installed) &&
+    takesFrom(installed.fetchedFrom ?? { kind: "unknown" }, candidate.source) &&
+    isInstallableCandidate(candidate, platform) &&
+    isNewerVersion(candidate.version, installed.version)
+  );
 }
 
 /**
@@ -219,15 +246,7 @@ export function checkForUpdates(input: CheckForUpdatesInput): UpdateCheckReport 
     for (const installed of input.installedPackages) {
       const skipped = skippedFor(input.services, "package", installed.packageId);
       const newest = input.directory
-        .filter(
-          (entry) =>
-            entry.packageId === installed.packageId &&
-            fromInstalledSource(entry, installed) &&
-            takesFrom(installed.fetchedFrom ?? { kind: "unknown" }, entry.source) &&
-            isInstallableCandidate(entry, platform) &&
-            isNewerVersion(entry.version, installed.version) &&
-            !skipped(entry.version),
-        )
+        .filter((entry) => isUpdateFor(installed, entry, platform) && !skipped(entry.version))
         .reduce<UpdateCandidate | undefined>(
           (best, entry) => (best === undefined || isNewerVersion(entry.version, best.version) ? entry : best),
           undefined,

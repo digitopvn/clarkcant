@@ -3,7 +3,7 @@ import { compileAppearance, auditThemeDocument, themeDrawProblem } from "@clarkc
 import { MOTION_DURATION_NAMES, MOTION_EASING_NAMES } from "@clarkcant/contracts";
 
 import { packageFiles } from "./package-files.ts";
-import { runConformance, skippedFacetChecks, type ConformanceCheck, type ConformanceReport } from "./conformance.ts";
+import { packageIdChecks, runConformance, skippedFacetChecks, type ConformanceCheck, type ConformanceReport } from "./conformance.ts";
 
 /** Theme facets use the same compiler/audits as installed themes, never a private author palette. */
 export function runThemeConformance(root: string): ConformanceReport {
@@ -13,7 +13,7 @@ export function runThemeConformance(root: string): ConformanceReport {
   };
   const pkg = readPackage(root);
   add("theme-manifest", "schema", "Package manifest and declarations", pkg.problems.length === 0, pkg.problems.join("; ") || "Current generalized package manifest accepted");
-  checks.push(...skippedFacetChecks(pkg));
+  checks.push(...skippedFacetChecks(pkg), ...packageIdChecks(pkg));
   if (pkg.problems.length === 0) {
     const result = installedThemes({ source: { kind: "local", path: root } });
     add("theme-documents", "schema", "Contained Theme documents", result.ok && result.themes.length > 0 && result.problems.length === 0,

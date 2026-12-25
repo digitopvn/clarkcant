@@ -161,6 +161,11 @@ Reader cũng từ chối manifest khi:
   tool hay capability bị khai báo hai lần;
 - một facet `instructions` được khai báo với `"schemaVersion": 2`.
 
+`id` của package là tên reverse-DNS đơn giản như `com.example.notes`: ít nhất hai đoạn nối bằng dấu chấm, mỗi đoạn gồm
+chữ cái, chữ số, `-` và `_`, bắt đầu và kết thúc bằng chữ cái hoặc chữ số, tối đa 160 ký tự. `clark widget test`, `pack`
+và `publish` báo lỗi với mọi id khác, và node trả `400 PACKAGE_ID_INVALID` chứ không cài. Package đã cài trước quy tắc này
+giữ nguyên id, vẫn nạp và cập nhật được.
+
 Mỗi widget id chỉ thuộc về một package đã cài trên một node. Cài, khôi phục hay quay lại bản trước của một package sẽ trả
 `409 WIDGET_ID_TAKEN` khi một package đã cài khác đang giữ một id mà nó sắp nhận mới, nên hãy đặt id widget dưới package
 id của bạn (`com.example.notes.main@1`), như `clark widget init` làm.
@@ -3160,9 +3165,10 @@ Uninstall presentation facet không tự xóa domain data của user. Gỡ packa
 chạy: instance chuyển offline với text fallback, state và snapshot được giữ. Việc này áp dụng cho mọi widget mà manifest
 khai báo, kể cả widget có definition node này không nạp được và widget của package không còn file trên node: id lấy từ
 các facet `ui` của manifest và từ danh sách node ghi lại lúc cài package. **Khôi phục** kích hoạt lại đúng
-generation vừa gỡ; **Quay về** kích hoạt generation bị thay gần nhất. Cả ba đi qua cùng một action từ
+generation vừa gỡ; **Quay về** kích hoạt generation cùng nguồn bị thay gần nhất. Cả ba đi qua cùng một action từ
 Settings, chat và voice. Cài lại package sau khi gỡ, cùng phiên bản hay phiên bản khác, cũng đưa các instance đang offline trở lại
-cùng state như **Khôi phục**, và khi đó không còn gì để khôi phục.
+cùng state như **Khôi phục**, và khi đó không còn gì để khôi phục. Một gói npm hay kho git khác được liệt kê cùng id thì
+không nhận được instance hay state nào; thư mục trên máy này thì có, vì nó được thay mọi nguồn.
 
 ---
 
@@ -3401,8 +3407,9 @@ dùng: mỗi thay đổi đọc được thành một gói trở thành một ge
 chép vào bộ nhớ đệm gói của node, chỉ được liệt kê cho riêng node này, và được cài qua đường cài thông thường. Các listing
 đó mang nguồn riêng, `widget-dev`, được ghi lên generation đã cài, nên bấm Cài trên một dòng marketplace liệt kê cùng id
 và version sẽ bị từ chối thay vì cài các tệp của phiên. Không có gì
-đi qua npm, Marketplace hay một directory index, và không có gì được phát hành. Các thư mục `node_modules` và những tệp
-`clark widget publish` ghi trong `dist/` bị loại khỏi mỗi lần dựng; đầu ra đã dựng khác trong `dist` vẫn được giữ.
+đi qua npm, Marketplace hay một directory index, và không có gì được phát hành. Thư mục `node_modules` ở gốc và những tệp
+`clark widget publish` ghi trong `dist/` bị loại khỏi mỗi lần dựng, các thư mục `node_modules` sâu hơn cũng vậy trừ khi
+gói khai báo facet dịch vụ hoặc native; đầu ra đã dựng khác trong `dist` vẫn được giữ.
 
 Clark phát triển widget trong không gian widget riêng của mình (`<dataDir>/widget-workspace`), nơi Clark dựng khung một
 widget mới. Để Clark làm việc với một dự án widget bạn đã có, hãy tự chọn thư mục của nó: gõ `/develop` (hoặc
@@ -4065,8 +4072,10 @@ một package git hay npm từ thư mục đã fetch. Việc sao chép là bất
 dẫn được liệt kê trước, với cùng giới hạn như digest của listing (5.000 tệp, 5.000 thư mục, lồng sâu 64 cấp, 64 MiB) và
 cùng các lần từ chối như `digestOfDirectory` (symbolic link, junction, hard link). Những gì không bản đóng gói nào của
 thư mục đem theo thì bị bỏ khỏi bản sao, digest và các giới hạn đó, dù viết hoa hay viết thường
-(`leftOutOfLocalPackage`): thư mục `node_modules` ở bất kỳ đâu, `.git` ở gốc, và những tệp `clark widget publish` ghi
-trong `dist/` (`*.tgz`, `artifact.json`, `directory-entry.json`, `published-definitions.json`). Sau đó từng tệp được mở (với `O_NOFOLLOW` ở nền tảng có nó; Windows không có), và handle đã mở phải là
+(`localPackageSkip`): thư mục `node_modules` ở bất kỳ đâu, `.git` ở gốc, và những tệp `clark widget publish` ghi
+trong `dist/` (`*.tgz`, `artifact.json`, `directory-entry.json`, `published-definitions.json`). Gói có manifest khai báo
+một facet có isolation `service` hoặc `trusted-native` thì giữ `node_modules`, trừ `node_modules/.bin`, vì mã đó nạp
+những gì tác giả đóng kèm. Sau đó từng tệp được mở (với `O_NOFOLLOW` ở nền tảng có nó; Windows không có), và handle đã mở phải là
 đúng tệp đã liệt kê, theo thiết bị và mã định danh tệp, nên một tên bị thay bằng link hay một tệp khác ở giữa hai bước
 bị từ chối trên mọi nền tảng; kích thước của chính tệp đó được so với phần giới hạn byte còn lại trước khi đọc, và tệp
 không được đọc quá kích thước đó. Các byte được ghi vào một thư mục `.tmp-*` và được băm ngay khi ghi, theo thứ tự của

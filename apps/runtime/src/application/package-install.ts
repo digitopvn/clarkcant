@@ -1,6 +1,7 @@
 import { join } from "node:path";
 
 import {
+  isPlainPackageId,
   capabilityRefSchema,
   declaredReachMismatch,
   declaredReachOf,
@@ -62,10 +63,12 @@ import {
   requestApproval,
   installedSource,
   installedSourceIdentity,
+  packageGenerations,
+  type InstalledSourceIdentity,
   fetchedFromOf,
   takesFrom,
   conflictingWidgetClaim,
-  leftOutOfLocalPackage,
+  localPackageSkip,
   snapshotLocalPackage,
   type PackageLimit,
   type WidgetClaimConflict,
@@ -401,7 +404,7 @@ export const LOCAL_DIGEST_MAX_BYTES = 64 * 1024 * 1024;
  * Bounded, because it runs on every local row a search lists (ten by default) and every install question the inbox
  * shows: a path past `LOCAL_DIGEST_MAX_FILES` files or `LOCAL_DIGEST_MAX_BYTES` bytes is not digested at
  * all (`tooLarge`). Nothing is skipped to fit: only what no package of the folder ships is left out
- * (`leftOutOfLocalPackage`), as the snapshot an install copies leaves it out.
+ * (`localPackageSkip`), as the snapshot an install copies leaves it out.
  */
 export function localContentDigest(
   entry: DirectoryEntry,
@@ -409,7 +412,7 @@ export function localContentDigest(
   if (entry.source.kind !== "local") return undefined;
   try {
     const digest = digestOfDirectory(entry.source.path, {
-      skip: leftOutOfLocalPackage,
+      skip: localPackageSkip(entry.source.path),
       limits: { maxFiles: LOCAL_DIGEST_MAX_FILES, maxBytes: LOCAL_DIGEST_MAX_BYTES },
     });
     return digest.ok
@@ -459,6 +462,16 @@ function localSourceUnreadable(
       failure.limit === undefined
         ? `${entry.packageId}@${entry.version}'s files on this machine could not be read: ${failure.message}`
         : packageRefusalText(locale).folderTooLarge(entry.displayName, failure.limit),
+  };
+}
+
+/** The refusal for a listing that would install another source's files over the installed package. */
+function sourceChanged(locale: AppIntentLocale, entry: DirectoryEntry, installedFrom: InstalledSourceIdentity): PackageInstallOutcome {
+  return {
+    kind: "refused",
+    status: 409,
+    code: "PACKAGE_SOURCE_CHANGED",
+    message: packageRefusalText(locale).sourceChanged(entry.displayName, installedFrom, fetchedFromOf(entry.source)),
   };
 }
 
@@ -618,7 +631,7 @@ async function installHolding(
     now: () => nowInstant(),
     newId: conductor.newId,
     // A package installed before widget ids were recorded is read from its files for the ids it holds.
-    legacyWidgetIds: installedWidgetIdsReader(runtime.dataDir),
+    legacyWidgetIds: installedWidgetIdsReader(runtime.dataDir, { db: runtime.db, nodeId: runtime.identity.nodeId }),
   };
 
   /*
@@ -680,15 +693,23 @@ async function installHolding(
   const installedNow = activeGeneration(coordination, entry.packageId, runtime.identity.nodeId);
   if (installedNow !== undefined) {
     const installedFrom = installedSourceIdentity(coordination, installedNow);
-    if (!takesFrom(installedFrom, entry.source)) {
-      return {
-        kind: "refused",
-        status: 409,
-        code: "PACKAGE_SOURCE_CHANGED",
-        message: packageRefusalText(ownerLocale(runtime)).sourceChanged(entry.displayName, installedFrom, fetchedFromOf(entry.source)),
-      };
-    }
+    if (!takesFrom(installedFrom, entry.source)) return sourceChanged(ownerLocale(runtime), entry, installedFrom);
   }
+  /*
+   * A package id is put into sentences the person and their agent read, so a new package needs a plain one. A package
+   * installed here before that rule keeps its id and goes on updating.
+   */
+  const idRefusal = (id: string): PackageInstallOutcome | undefined =>
+    isPlainPackageId(id) || packageGenerations(coordination, entry.packageId).length > 0
+      ? undefined
+      : {
+          kind: "refused",
+          status: 400,
+          code: "PACKAGE_ID_INVALID",
+          message: packageRefusalText(ownerLocale(runtime)).packageIdNotPlain(entry.displayName),
+        };
+  const listedIdRefused = idRefusal(entry.packageId);
+  if (listedIdRefused !== undefined) return listedIdRefused;
   /*
    * Which source a listing comes from is part of what is installed: the same package id in another source is another
    * publisher's claim. An approved install already pins the artifact the person was asked about by its digest, which
@@ -966,6 +987,10 @@ async function installHolding(
   const fetchedPackage = resolvedEntry.source.kind === "local" ? readPackage(resolvedEntry.source.path) : undefined;
   const fetchedManifest = fetchedPackage?.manifest;
   const skippedFacets = fetchedPackage?.skippedFacets ?? [];
+  // The id the package gives itself, which its listing need not repeat. An unreadable package gives none.
+  const manifestId = (fetchedManifest as Partial<PackageManifest> | undefined)?.id;
+  const manifestIdRefused = manifestId === undefined ? undefined : idRefusal(manifestId);
+  if (manifestIdRefused !== undefined) return manifestIdRefused;
 
   /*
    * The listing's host API range was checked above; the package's own manifest says it too, and a listing written by
@@ -1200,6 +1225,7 @@ async function installHolding(
   });
 
   if (!outcome.ok) {
+    if (outcome.installedFrom !== undefined) return sourceChanged(ownerLocale(runtime), entry, outcome.installedFrom);
     return outcome.heldBy === undefined
       ? { kind: "refused", status: 400, code: outcome.code, message: outcome.message }
       : widgetIdTaken(ownerLocale(runtime), entry, index.entries, outcome.heldBy);

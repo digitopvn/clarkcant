@@ -227,6 +227,27 @@ export function packageManifestSchemaVersionFor(facets: readonly { kind: FacetKi
 export const MAX_PACKAGE_FACETS = 64;
 
 /**
+ * A package id as an author writes it: a plain reverse-DNS name of at least two segments of letters, digits, `-` and `_`,
+ * each starting and ending with a letter or digit. Ids are shown to people and put into the sentences they give their
+ * agent, so nothing that reads as words of its own (a space, a line break, punctuation) is one.
+ *
+ * Writers and new installs are held to this. A node still reads, lists and updates a package installed before the rule
+ * under its old id (`readPackageManifest`, the directory schema and the generation records accept any).
+ */
+const PACKAGE_ID_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?)+$/;
+
+export const plainPackageIdSchema = z
+  .string()
+  .max(160)
+  .regex(PACKAGE_ID_PATTERN, {
+    error: "must be a reverse-DNS name such as com.example.notes: letters, digits, - and _ in segments joined by dots",
+  });
+
+export function isPlainPackageId(id: string): boolean {
+  return plainPackageIdSchema.safeParse(id).success;
+}
+
+/**
  * The one manifest a ClarkCant package has, at its root as `clarkcant.json`.
  *
  * One identity, one version, one digest for the whole package, while each facet keeps its own execution lane and
@@ -234,7 +255,7 @@ export const MAX_PACKAGE_FACETS = 64;
  */
 export const packageManifestSchema = z.strictObject({
   schemaVersion: z.union([z.literal(2), z.literal(3)]),
-  id: z.string().min(1).max(160),
+  id: plainPackageIdSchema,
   version: semverSchema,
   displayName: z.string().min(1).max(200),
   description: z.string().min(1).max(600),
@@ -292,6 +313,9 @@ export const packageManifestSchema = z.strictObject({
     .default([]),
 });
 export type PackageManifest = z.infer<typeof packageManifestSchema>;
+
+/** The manifest as a node reads one: the id of a package made before ids were restricted is kept. */
+const readableManifestSchema = packageManifestSchema.extend({ id: z.string().min(1).max(160) });
 
 /**
  * A facet kind a reader may skip: a lowercase name, as every kind so far is. A kind that is not one (empty, spaced,
@@ -426,12 +450,12 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
  * `skippedFacets`. It is never passed on, so no consumer (installer, directory, service host, consent) sees a value
  * nobody validated, and it grants nothing: what a host runs, shows and grants comes only from the facets it read.
  *
- * Everything else is held to `packageManifestSchema` exactly as before: a known kind with a bad body, an unknown
+ * Everything else is held to `packageManifestSchema`, apart from the id: a known kind with a bad body, an unknown
  * top-level field, an unknown field inside a known facet, and a `schemaVersion` this build does not read all refuse the
  * manifest. A manifest whose facets are all skipped is refused too, since this host would have nothing of it to run.
  *
- * Writers stay strict: `packageManifestSchema` itself still refuses an unknown kind, and the author's tools fail on
- * one, where it is more likely a misspelling than a newer format.
+ * Writers stay strict: `packageManifestSchema` itself still refuses an unknown kind and an id that is not a plain name
+ * (`plainPackageIdSchema`), and the author's tools fail on either.
  */
 export function readPackageManifest(
   candidate: unknown,
@@ -439,7 +463,7 @@ export function readPackageManifest(
   const facets = isPlainRecord(candidate) ? candidate["facets"] : undefined;
   // Bounded before anything is skipped, so the limit counts every facet the file declares.
   if (!isPlainRecord(candidate) || !Array.isArray(facets) || facets.length > MAX_PACKAGE_FACETS) {
-    const result = packageManifestSchema.safeParse(candidate);
+    const result = readableManifestSchema.safeParse(candidate);
     return result.success ? { success: true, data: result.data, skippedFacets: [] } : { success: false, error: result.error };
   }
   const known: unknown[] = [];
@@ -506,7 +530,7 @@ export function readPackageManifest(
     }
     seenSkippedIds.add(skipped.id);
   }
-  const result = packageManifestSchema.safeParse({ ...candidate, facets: known });
+  const result = readableManifestSchema.safeParse({ ...candidate, facets: known });
   if (result.success) return { success: true, data: result.data, skippedFacets };
   if (skippedFacets.length === 0) return { success: false, error: result.error };
   const issues = result.error.issues.map((issue) => {
