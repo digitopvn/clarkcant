@@ -19,7 +19,7 @@ import { Orb } from "../Orb.tsx";
 import type { ResolvedOrbProfile } from "../orb-profile.ts";
 import type { ConnectionState } from "../use-connection-status.ts";
 import { ORB_RADIUS } from "../use-hero-orb-layout.ts";
-import { holdTranscriptEnd } from "./hold-transcript-end.ts";
+import { holdTranscriptEnd } from "../hold-transcript-end.ts";
 import { auraState, runningSatellites } from "./orb-state.ts";
 import { ProjectPill } from "./project-pill.tsx";
 import { loadShell, showStageView, useShownShell } from "./shell-store.ts";
