@@ -157,3 +157,15 @@ it("replaces in a Vietnamese README too, without adding a section", () => {
   const plan = planReadmeDraft([{ file: "README.md", before }], [home], [{ digest: home.digest, path: "docs/images/homepage-2.png" }]);
   expect(plan.documents[0]!.after).toBe(before.replace("homepage.png", "homepage-2.png"));
 });
+
+it("replaces every earlier picture of one block when one of them changes its form", () => {
+  const pricing = source("website-pricing.png", 390, 2000);
+  const before = '# Atlas\n\nA map for teams.\n\n## Screenshots\n\n<img src="docs/images/homepage.png" alt="Homepage" width="240">\n' +
+    '<img src="docs/images/pricing.png" alt="Pricing" width="240">\n\n## Install\n';
+  const plan = planReadmeDraft([{ file: "README.md", before }], [home, pricing], [
+    { digest: home.digest, path: "docs/images/homepage-2.png" }, { digest: pricing.digest, path: "docs/images/pricing-2.png" },
+  ]);
+  expect(plan.documents[0]!.after).toBe(before
+    .replace('<img src="docs/images/homepage.png" alt="Homepage" width="240">\n', "![Homepage](docs/images/homepage-2.png)\n\n")
+    .replace('docs/images/pricing.png" alt="Pricing" width="240"', 'docs/images/pricing-2.png" alt="Pricing" width="390"'));
+});
