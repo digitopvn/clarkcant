@@ -79,7 +79,7 @@ export function RowValueField({ host, table, row, column, id, onDone, autoFocus,
       return false;
     }
     if (read?.ok !== true) {
-      setProblem(wantedText(t, column, (number) => formatAmount(number, column.unit, host.locale)));
+      setProblem(wantedText(t, column, (number) => formatAmount(number, column.unit, host.locale), typed));
       return false;
     }
     setProblem(undefined);

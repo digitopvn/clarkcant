@@ -670,3 +670,14 @@ describe("the key other rows know a row by", () => {
     expect(taken).toEqual({ ok: false, problem: '"Items" already has a row "A1"' });
   });
 });
+
+describe("a number too large to hold digit for digit", () => {
+  it("is refused instead of being kept rounded, whoever writes it", () => {
+    for (const by of ["person", "agent"] as const) {
+      const outcome = applyCompositionEdit(start(), { kind: "set", table: "scenes", row: "s1", cells: { rate: Number("99999999999999999999") } }, editContext(FILM, { by }));
+      expect(outcome.ok ? "" : outcome.problem).toContain("too large to keep exactly");
+    }
+    const largest = edit(start(), { kind: "set", table: "scenes", row: "s1", cells: { rate: Number.MAX_SAFE_INTEGER } });
+    expect(largest.tables.scenes?.[0]?.cells.rate).toBe(Number.MAX_SAFE_INTEGER);
+  });
+});
