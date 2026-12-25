@@ -149,14 +149,6 @@ describe("recording a notice", () => {
     expect(notice?.title).toContain("[redacted]");
   });
 
-  it("keeps the node's own command as written and redacts the rest of the body", () => {
-    // A path under a home folder is redacted as a rule, which would leave a command that cannot be run.
-    const command = 'pnpm -C "C:\\Users\\Lan Anh\\clarkcant" clarkcant backup restore b1 --data-dir /home/lan/data  dir';
-    record({ body: `Run: ${command} then tell lan@example.com. ${command}`, asWritten: [command] });
-    const [notice] = listNotifications(db, "owner_1");
-    expect(notice?.body).toBe(`Run: ${command} then tell [redacted]. ${command}`);
-  });
-
   it("redacts a secret-shaped body even when nothing needs truncating first", () => {
     // The token sits at the very start of a short body: if redaction only appeared to run because the
     // secret had already been sliced off by the 500-char bound, this would still pass without redacting.

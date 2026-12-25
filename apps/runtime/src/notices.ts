@@ -39,8 +39,6 @@ export interface NodeNotice {
   severity: NoticeSeverity;
   title: string;
   body?: string;
-  /** Parts of the body kept as written: this node's own command or folder (see `recordNotification`). */
-  asWritten?: readonly string[];
   conversationId?: string;
   originNodeId?: string;
   /**
