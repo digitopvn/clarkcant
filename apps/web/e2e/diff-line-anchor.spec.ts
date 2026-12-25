@@ -101,16 +101,11 @@ test("this line, spoken, is the line that was pointed at, said back before anyth
     await shoot(page, "phone");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     const cleared = page.waitForResponse((response) => response.url().endsWith("/diff-anchor") && response.request().method() === "DELETE");
-    // The card that opened the sheet can leave the stage while it is open: focus then goes to the composer.
-    const card = await opener.evaluateHandle((element) => {
-      const at = { element, parent: element.parentNode, next: element.nextSibling };
-      element.remove();
-      return at;
-    });
+    // The card that opened the sheet has left the stage by now: focus goes to the composer instead.
+    await expect(page.locator("[data-diff-review-open]")).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-diff-review]")).toHaveCount(0);
     await expect(page.locator('[data-composer="true"]')).toBeFocused();
-    await card.evaluate(({ element, parent, next }) => parent?.insertBefore(element, next));
     expect((await cleared).status()).toBe(200);
   } finally {
     await bench.close();

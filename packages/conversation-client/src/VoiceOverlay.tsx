@@ -840,6 +840,9 @@ export function VoiceOverlay({
   const spokenLines = useRef({ count: 0, followed: true, top: 0 });
   const lineEnd = (): HTMLElement | undefined => [...(spokenBody.current?.querySelectorAll<HTMLElement>("[data-voice-transcript], [data-voice-transcript-agent]") ?? [])].at(-1);
   const followEnd = (): void => {
+    // The person may have gone back up without that scroll having been reported yet.
+    noteSpokenPosition();
+    if (!spokenLines.current.followed) return;
     void lineEnd()?.scrollIntoView({ block: "nearest" });
     // Noted now: the person can go back up before the scroll of our own has been reported.
     spokenLines.current.top = spokenBody.current?.scrollTop ?? 0;
@@ -847,7 +850,12 @@ export function VoiceOverlay({
   useEffect(() => {
     const began = utterances.length !== spokenLines.current.count;
     spokenLines.current.count = utterances.length;
-    if (began || spokenLines.current.followed) followEnd();
+    // A line is brought in as it begins, wherever the person was.
+    if (began) {
+      spokenLines.current.followed = true;
+      spokenLines.current.top = 0;
+    }
+    followEnd();
   }, [utterances]);
   // Only going back up stops the following: what grows under a scroll of our own must not read as the person leaving.
   const noteSpokenPosition = (): void => {
@@ -862,7 +870,7 @@ export function VoiceOverlay({
   };
   /** A picture of the tray is drawn after its row, and can arrive once the words are already in view under it. */
   const followPicture = (event: SyntheticEvent): void => {
-    if (spokenLines.current.followed && event.target instanceof Element && event.target.matches(".cc-chip-preview")) followEnd();
+    if (event.target instanceof Element && event.target.matches(".cc-chip-preview")) followEnd();
   };
 
   if (client === undefined) {
