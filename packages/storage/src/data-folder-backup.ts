@@ -25,8 +25,10 @@ import { MIGRATIONS, recordedOldestBuild } from "./migrate.ts";
 const DATABASE = "node.sqlite";
 const IDENTITY = "identity.json";
 const BACKUPS = "backups";
-/** What running processes hold. It stays where it is through a restore: a lock that moved would no longer be one. */
+/** The dependency locks of installed packages. No copy takes them, so a restore leaves them where they are. */
 const LOCKS = "locks";
+/** Held by a start or a restore (`holdDataFolderStart`). It never moves: a lock file that moved would no longer be one. */
+const START_LOCK = "start.lock";
 const FILES = "files";
 const MANIFEST = "manifest.json";
 const LAYOUT = 1;
@@ -38,8 +40,9 @@ const LEFT_OUT: ReadonlySet<string> = new Set([
   // Copied by SQLite, never as files.
   DATABASE, `${DATABASE}-wal`, `${DATABASE}-shm`, `${DATABASE}-journal`,
   BACKUPS,
-  // Held by the process that made them.
   LOCKS,
+  // With the journal SQLite keeps beside it while it is held.
+  START_LOCK, `${START_LOCK}-journal`,
   // Sites Clark's own browser is signed in to. Signing in again is cheaper than one more copy of those sign-ins.
   "browser-profiles",
   // Uploads that were never finished.
@@ -517,9 +520,8 @@ const START_WAIT_MS = 2_000;
  * ends, however it ends, so none is ever left behind.
  */
 export function holdDataFolderStart(dataDir: string): () => void {
-  const folder = join(dataDir, LOCKS);
-  mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const db = new DatabaseSync(join(folder, "start.lock"));
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(join(dataDir, START_LOCK));
   try {
     db.exec(`PRAGMA busy_timeout = ${String(START_WAIT_MS)}`);
     db.exec("BEGIN EXCLUSIVE");
@@ -594,7 +596,7 @@ function writeMark(dataDir: string, mark: RestoreMark): void {
 
 /** What the data folder holds as its own: everything but the copies and what restores leave. */
 const presentIn = (dataDir: string): string[] =>
-  readdirSync(dataDir).filter((name) => name !== BACKUPS && name !== LOCKS && !isLeftByRestore(name));
+  readdirSync(dataDir).filter((name) => name !== BACKUPS && name !== LOCKS && !name.startsWith(START_LOCK) && !isLeftByRestore(name));
 
 const isThere = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 

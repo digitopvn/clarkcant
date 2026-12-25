@@ -116,17 +116,21 @@ describe("a restore that is cut off", () => {
     expect(readdirSync(backupsFolder(data)).filter((name) => name.startsWith("before-restore-"))).toHaveLength(2);
   });
 
-  it("is not put back while a start holds the folder, and leaves the locks where they are held", () => {
+  it("is not put back while a start holds the folder, and leaves the lock and the dependency locks where they are", () => {
     const release = holdDataFolderStart(data);
     const held = readdirSync(data).sort();
     expect(() => restoreDataFolder({ backup: backup.folder, dataDir: data, now: () => NOW })).toThrow(/in-use/u);
     expect(readdirSync(data).sort()).toEqual(held);
     release();
+    mkdirSync(join(data, "locks"));
+    writeFileSync(join(data, "locks", "a.json"), "{}");
 
     const restored = restoreDataFolder({ backup: backup.folder, dataDir: data, now: () => NOW });
     // Moved aside, a second start would make a new lock file and hold that one beside the first.
-    expect(existsSync(join(data, "locks", "start.lock"))).toBe(true);
-    expect(existsSync(join(restored.before!, "locks"))).toBe(false);
+    expect(existsSync(join(data, "start.lock"))).toBe(true);
+    // The copy does not have these, and the database it brings back refers to them.
+    expect(existsSync(join(data, "locks", "a.json"))).toBe(true);
+    expect(existsSync(join(restored.before!, "start.lock"))).toBe(false);
   });
 
   it("says why when it cannot be finished, and changes nothing", () => {
