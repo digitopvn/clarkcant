@@ -240,7 +240,13 @@ function ownerAt(node: OwnNode, windows: string, dashboard: Awaited<ReturnType<t
     const file = join(readFileSync(windows, "utf8").trim().split("\n")[opened - 1] ?? "", "DevToolsActivePort");
     const port = (): string => (existsSync(file) ? readFileSync(file, "utf8").split("\n")[0] ?? "" : "");
     await expect.poll(port, { timeout: 20_000 }).toMatch(/^\d+$/u);
-    const window = await chromium.connectOverCDP(`http://127.0.0.1:${port()}`);
+    // Attaching fails when one of those pages closes while it is being attached to, so it is asked again. A window that
+    // has really gone keeps refusing, and the journey fails here all the same.
+    let attached: Browser | undefined;
+    await expect(async () => {
+      attached = await chromium.connectOverCDP(`http://127.0.0.1:${port()}`, { timeout: 10_000 });
+    }).toPass({ timeout: 30_000 });
+    const window = attached!;
     try {
       const found = async (): Promise<Page | undefined> => {
         for (const page of window.contexts().flatMap((context) => context.pages())) {
@@ -282,7 +288,10 @@ function ownerAt(node: OwnNode, windows: string, dashboard: Awaited<ReturnType<t
       for (const [field, value] of Object.entries({ x: 20, y: 124, width: 320, height: 40 })) await page.locator(`#${field}`).fill(String(value));
       await page.locator("#apply").click();
       await expect(page.locator("#share")).toBeEnabled({ timeout: 20_000 });
-      await page.locator("#share").click();
+      // Sharing closes the window, sometimes before the press has been answered.
+      await page.locator("#share").click().catch((cause: unknown) => {
+        if (!page.isClosed()) throw cause;
+      });
     }),
   };
 }

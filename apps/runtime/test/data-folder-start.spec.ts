@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { NOTICE_BODY_MAX, nowInstant } from "@clarkcant/contracts";
 import {
-  backupsFolder, checkDataFolderBackup, currentSchemaVersion, dismissNotificationByKey, listNotifications, migrate, type Migration, MIGRATIONS, openDatabase,
+  backupsFolder, checkDataFolderBackup, currentSchemaVersion, dismissNotificationByKey, holdDataFolderStart, listNotifications, migrate, type Migration, MIGRATIONS, openDatabase,
 } from "@clarkcant/storage";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -76,6 +76,20 @@ function inbox(): { title: string; body: string | undefined }[] {
     db.close();
   }
 }
+
+describe("two starts on a folder a restore left half way", () => {
+  it("leaves finishing it to the one that holds the folder", () => {
+    mkdirSync(data, { mode: 0o700 });
+    writeFileSync(join(data, "restore-not-finished.json"), "{}");
+    const release = holdDataFolderStart(data);
+    try {
+      // Reading the mark before its turn, a second start would move the same files as the first.
+      expect(() => bootRuntime({ dataDir: data, label: "second" })).toThrow(/in-use/u);
+    } finally {
+      release();
+    }
+  });
+});
 
 describe("starting on data the version before could not open afterwards", () => {
   it("backs it up, says so in the log and once to the person, and names the command that leads back", async () => {

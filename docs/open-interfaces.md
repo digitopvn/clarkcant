@@ -375,7 +375,10 @@ started: a yes to a question raised by one of those turns gives them nothing mor
 step were done to which items, without names or the words of a note.
 
 `POST /conversations/:id/questions/:questionId/answer` hands the app what Clark asked of the screen while it carried on, as
-`hostControl`: a list of decisions, the same as the one in a message's answer.
+`hostControl`: a list of decisions, the same as the one in a message's answer. A caller that asks with
+`Accept: text/event-stream`, as the app does, is instead sent each decision as a `host-control` frame while the turn goes on,
+reports what its screen did like a streamed message, and then gets `done` with `{ ok, note, timeline }`, or `error` with
+`{ status, code, message }`.
 
 **A widget the chat could not take over** stays on the canvas, which stays open and says so until the next try.
 
@@ -452,7 +455,8 @@ conversation, on the same screen, takes that back, and "à không, cái bên ph�
 `canvasInstead: true`. At any other time "hoàn tác trên canvas" and "undo on the canvas" do it.
 Said at another screen, even one showing only the conversation, nothing there is undone: Clark says the change was made on the
 other screen. Words that name the removed thing ("lấy lại mục vừa xoá", "restore what I deleted") bring back what was removed
-last, whatever was changed since: the intent is `canvas.undo` with `canvasRemoval: true`.
+last, whatever was changed since: the intent is `canvas.undo` with `canvasRemoval: true`. When the request reaches Clark
+instead, `control_app` can ask for the same.
 
 A change to the canvas that comes of it is an ordinary app intent, and anything that is asked of Clark reaches it as data
 about those things. A remark that asks for nothing to be done, such as "cái này khó thật", tells Clark what is selected
@@ -976,7 +980,9 @@ The origin stays with the work it started:
   answered after it the way the next point describes. Two quick messages after a model switch are both answered.
 - Every other way a turn starts (the streaming route, an approval's continuation, an answered question, voice) never
   sends a running turn a second prompt. Bare text of the same origin, with no attachments, references, guidance or
-  data, can join the active reply unless it is speech or a request to capture a project website. When it joins, the
+  data, can join the active reply unless it is speech or a request to capture a project website. Words the person typed do not
+  join a turn that may not change the canvas (a widget's button, an approval's continuation): they wait for a turn of
+  their own. When it joins, the
   message response and the stream's `done` event report `resolution: "steered"` with no message ids (`clarkcant ask`
   says so on stderr). Typed words never join a spoken turn. Anything else waits for the running turn to end and then
   becomes a turn of its own, reading its own attachments and references. A waiting message holds its HTTP request (or

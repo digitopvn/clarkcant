@@ -629,7 +629,7 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
       "Default, or open the list of themes (each saved the same way the Settings controls save it), " +
       "or show the person's canvas: open it, put the result they are looking at on it, go to one thing on it named in " +
       "their own words, select things on it, show all of it, tidy it, group or ungroup what is selected, take back their last change on it or do it again " +
-      "(canvas.undo, canvas.redo), undo only the last layout, zoom or look to one side (canvas.view), or go back to what they " +
+      "(canvas.undo, canvas.redo), bring back what they removed last even when other things were done since (canvas.undo with canvasRemoval), undo only the last layout, zoom or look to one side (canvas.view), or go back to what they " +
       "had open before, " +
       "or change what is on the canvas as they ask (canvas.change): remove, move, resize, pin, unpin, rename, write a note, " +
       "bring to the front or send behind, " +
@@ -708,6 +708,12 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
           type: "string",
           description:
             "Only for kind \"canvas.focus\": the canvasItemId of an item the canvas list named, to go to exactly that one.",
+        },
+        canvasRemoval: {
+          type: "boolean",
+          description:
+            "Only for kind \"canvas.undo\": true brings back what was removed last, whatever was done after that. Use it when " +
+            "the person asks for what they removed or deleted, not for their last step.",
         },
         canvasPlace: {
           type: "string",
@@ -879,6 +885,7 @@ export function decideControlApp(deps: ControlAppDeps, params: Record<string, un
     ...((kind === "canvas.focus" || kind === "canvas.select") && typeof params.canvasQuery === "string" && params.canvasQuery.trim() !== ""
       ? { canvasQuery: params.canvasQuery.trim().slice(0, 200) }
       : {}),
+    ...(kind === "canvas.undo" && params.canvasRemoval === true ? { canvasRemoval: true } : {}),
     ...(kind === "canvas.open" && canvasPlaceSchema.safeParse(params.canvasPlace).success ? { canvasPlace: params.canvasPlace } : {}),
     ...(kind === "canvas.view" && canvasViewSchema.safeParse(params.canvasView).success ? { canvasView: params.canvasView } : {}),
     ...(kind === "photo.edit" ? { photoEdits: params.photoEdits } : {}),
