@@ -1949,10 +1949,14 @@ understand its kind. Installing the same running version again joins that instal
 a manifest whose own `hostApi` leaves this node out, and its `409 DECLARED_REACH_MISMATCH` message says when a listed
 reach may count facets the node could not read.
 
+`skills`, `prompts`, `setup`, `driver` and `voice` facets are installed and then not loaded. `GET /packages` names the
+ones a package has as `notLoaded` (for example `["skills", "prompts"]`), and the `install-approval` inbox item carries
+the same field; both leave it out when every part loads.
+
 When the person's execution mode asks before installing, it answers `202` with
 `{ "code": "APPROVAL_REQUIRED", "approvalId" }` and installs nothing. The question then waits in `GET /inbox` under
 `waiting` as `{ "kind": "install-approval", approvalId, packageId, version, displayName, riskTier, permissions,
-description, operationDigest, requestedAt, expiresAt, reach?, reachChange?, unreadFields? }`: `permissions` is what the listing says the package asks for,
+description, operationDigest, requestedAt, expiresAt, reach?, reachChange?, unreadFields?, notLoaded? }`: `permissions` is what the listing says the package asks for,
 `reach` what it reaches outside its sandbox, `reachChange` (for an update of an installed package) what that version
 adds to or drops from the installed one's reach, in the same shape as on the update notice, `unreadFields`
 (`{ count, names }`) the fields the listing carries that this node does not read and dropped, counted in full and named only as plain identifier paths, at most 8 (the same

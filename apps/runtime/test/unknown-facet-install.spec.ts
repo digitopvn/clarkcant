@@ -13,6 +13,7 @@ import {
   writeRegisteredPreference,
 } from "@clarkcant/core";
 
+import { createManagePackageTool } from "../src/manage-package-tool.ts";
 import { handleRequest, type GatewayDeps, type GatewayResponse } from "../src/gateway.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 
@@ -133,6 +134,26 @@ describe("installing a package with a facet kind this node does not know", () =>
     const body = plain.body as Installed;
     expect(body.state).toBe("active");
     expect([...body.pendingCapabilities, ...body.deniedCapabilities]).toEqual([]);
+  });
+
+  it("says an installed skills facet is not loaded, in package details and to the model", async () => {
+    const installed = await install({ kind: "skills", id: "com.example.later.skills", entry: "themes/dusk.json", isolation: "declarative" });
+    expect(installed.status, JSON.stringify(installed.body)).toBe(200);
+
+    const listed = await handleRequest(deps, {
+      method: "GET",
+      path: "/packages",
+      query: {},
+      headers: { authorization: `Bearer ${services.runtime.identity.localToken}` },
+      body: undefined,
+    });
+    expect((listed.body as { packages: unknown[] }).packages).toEqual([expect.objectContaining({ notLoaded: ["skills"] })]);
+    const tool = createManagePackageTool({
+      packages: { runtime: services.runtime, conductor: services.conductor },
+      conversationId: "conv_1",
+      channel: () => "chat",
+    });
+    expect(((await tool.execute({ action: "list" })) as { text: string }).text).toContain("chưa được nạp: skills");
   });
 
   it("installs the parts it knows past a declarative facet of an unknown kind, granting as before", async () => {

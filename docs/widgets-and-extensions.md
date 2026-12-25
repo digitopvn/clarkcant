@@ -463,6 +463,8 @@ The manifest is the package's proposal metadata; it does not by itself grant the
 
 Pi-compatible facets can package extensions/skills/prompts/themes according to the upstream manifest, but the app's own lifecycle must not be called an official Pi API [R02–R04]. Independent facets let a UI update happen without restarting Pi; a skill update can reload resources; a connector tool service can restart on its own. Chord is a P0 candidate for the composition implementation, not a security/federation shortcut [R05].
 
+That is the target, not what runs today. A node installs `skills`, `prompts` and `setup` facets (and `driver` and `voice`) and loads none of them, so they add nothing to what Clark knows or can do, and every view of the package says which parts will not load. Loading a third party's skills or prompts puts its text in front of the agent, which is a change of trust: it needs its own consent and lane rules, such as the per-project opt-in instructions have, and those are not defined yet.
+
 <a id="library-kinds"></a>
 **Library kinds.** An `artifact-kinds` facet (declarative) adds one kind to the library of what the person and Clark made. Its `entry` is a JSON declaration (`artifactKindDeclarationSchema`, `packages/contracts/src/artifact-library.ts`):
 

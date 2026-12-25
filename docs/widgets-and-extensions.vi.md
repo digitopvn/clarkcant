@@ -462,6 +462,8 @@ Manifest là proposal metadata của package; tự nó không cấp các host ca
 
 Pi-compatible facets có thể đóng extension/skills/prompts/themes theo manifest upstream, nhưng app lifecycle riêng không được gọi là Pi official API [R02–R04]. Facets độc lập giúp update UI không restart Pi; update skill có thể reload resources; connector tool service có thể restart riêng. Chord là P0 candidate cho composition implementation, không security/federation shortcut [R05].
 
+Đó là mục tiêu, không phải những gì đang chạy hôm nay. Node cài các facet `skills`, `prompts` và `setup` (cả `driver` và `voice`) nhưng không nạp cái nào, nên chúng không thêm gì vào những gì Clark biết hay làm được, và mọi màn hình về gói đều nói phần nào sẽ không được nạp. Nạp skill hay prompt của bên thứ ba là đưa văn bản của họ đến trước agent, tức là thay đổi về tin cậy: việc đó cần quy tắc đồng ý và lane riêng, chẳng hạn bật theo từng dự án như instructions, và các quy tắc này chưa được định nghĩa.
+
 <a id="library-kinds"></a>
 **Loại trong thư viện.** Một facet `artifact-kinds` (khai báo) thêm một loại vào thư viện những gì người dùng và Clark đã tạo. `entry` của nó là một khai báo JSON (`artifactKindDeclarationSchema`, `packages/contracts/src/artifact-library.ts`):
 

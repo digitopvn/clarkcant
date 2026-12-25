@@ -3,6 +3,7 @@ import {
   declaredReachIsEmpty,
   entryFitsHost,
   platformForHost,
+  unloadedFacetKinds,
   type DirectoryEntry,
   type Platform,
 } from "@clarkcant/contracts";
@@ -156,12 +157,14 @@ function detailLine(state: DirectoryIndexState, entry: DirectoryEntry): string {
         ? `git ${entry.source.url}#${entry.source.ref}`
         : `local ${entry.source.path}`;
   const reach = entry.declaredReach === undefined || declaredReachIsEmpty(entry.declaredReach) ? "không" : JSON.stringify(canonicalReach(entry.declaredReach));
+  const notLoaded = unloadedFacetKinds(entry.facets);
   return [
     `- ${entry.displayName} ${entry.version} (${entry.packageId})`,
     `  nguồn: ${source}; digest: ${entry.digest}; làn rủi ro: ${entry.riskTier}`,
     `  nhà phát hành: ${entry.publisher.id}; giấy phép: ${entry.publisher.license}; mã nguồn: ${entry.publisher.sourceUrl}`,
     `  quyền yêu cầu (theo listing): ${entry.permissionsSummary.length === 0 ? "không" : entry.permissionsSummary.join(", ")}`,
     `  phạm vi truy cập khai báo: ${reach}`,
+    ...(notLoaded.length === 0 ? [] : [`  sẽ không được nạp (ClarkCant chưa hỗ trợ, cài gói không thêm vào Clark): ${notLoaded.join(", ")}`]),
     `  nền tảng: ${entry.platforms.join(", ")}; host API: ${String(entry.hostApi.min)}–${String(entry.hostApi.max)}; kích thước: ${String(entry.sizeBytes)} byte`,
     ...(origin === undefined ? [] : [`  liệt kê bởi: ${origin.label}`]),
   ].join("\n");
@@ -216,6 +219,8 @@ export function createSearchDirectoryTool(input: SearchDirectoryToolInput): Tool
           : { results: [...fitting].sort(newestFirst).slice(0, DETAILS_MAX), packages: fitting.length === 0 ? 0 : 1 };
       // A listing with fields this node does not read is shown without them, and said so on its row and here.
       const partlyRead = results.filter((entry) => unreadFieldsOf(state, entry) !== undefined).length;
+      // A search answers with cards, so which packages bring parts that will not load is said in the text as well.
+      const unloaded = results.filter((entry) => unloadedFacetKinds(entry.facets).length > 0);
       const subject = packageId === undefined ? `khớp “${query}”` : `có mã ${packageId}`;
       const text =
         (results.length === 0
@@ -227,6 +232,9 @@ export function createSearchDirectoryTool(input: SearchDirectoryToolInput): Tool
           ? ""
           : `\n${results.map((entry) => detailLine(state, entry)).join("\n")}\nĐây là thông tin listing tự khai báo; khi cài, Clark kiểm tra digest và manifest thật của gói.`) +
         (hidden === 0 ? "" : ` ${hidden} gói bị ẩn vì không chạy được trên máy này (nền tảng hoặc host API).`) +
+        (packageId !== undefined || unloaded.length === 0
+          ? ""
+          : ` ClarkCant chưa nạp ${unloaded.map((entry) => `${unloadedFacetKinds(entry.facets).join(", ")} của ${entry.packageId}`).join("; ")}; cài gói không thêm những phần này vào Clark.`) +
         (partlyRead === 0
           ? ""
           : ` ${partlyRead} gói có thông tin mà bản Clark này không đọc được; thẻ kết quả ghi rõ, và bản Clark mới hơn sẽ hiện đủ.`) +

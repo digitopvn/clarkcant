@@ -1,4 +1,4 @@
-import { type TurnOrigin, nowInstant } from "@clarkcant/contracts";
+import { type TurnOrigin, nowInstant, unloadedFacetKinds } from "@clarkcant/contracts";
 import { listInstalledPackages, listRestorablePackages } from "@clarkcant/core";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 
@@ -11,7 +11,9 @@ import {
   requestPackageInstructions,
 } from "./application/package-instructions.ts";
 import type { PackageChange, PackageChangeOutcome } from "./application/package-lifecycle.ts";
+import { readNodeDirectory } from "./application/widget-dev-store.ts";
 import type { PackageConnectionBroker } from "./package-connections.ts";
+import { installedManifest } from "./package-resources.ts";
 
 /**
  * Uninstalling, restoring and rolling back a package from the conversation.
@@ -97,11 +99,19 @@ function describeList(deps: PackageInstallDeps): string {
   const installed = listInstalledPackages(core);
   const restorable = listRestorablePackages(core);
   const approvals = listPendingCapabilityApprovals(deps);
+  const index = readNodeDirectory(deps.runtime.dataDir);
   const lines = [
     installed.length === 0
       ? "Chưa cài gói nào."
       : `Đang cài: ${installed
-          .map((entry) => `${entry.packageId} ${entry.version}${entry.previousVersion === undefined ? "" : ` (có thể quay về ${entry.previousVersion})`}`)
+          .map((entry) => {
+            const manifest = installedManifest(entry, deps.runtime.dataDir, index);
+            const notLoaded = manifest === "unreadable" ? [] : unloadedFacetKinds(manifest.facets.map((facet) => facet.kind));
+            return (
+              `${entry.packageId} ${entry.version}${entry.previousVersion === undefined ? "" : ` (có thể quay về ${entry.previousVersion})`}` +
+              (notLoaded.length === 0 ? "" : ` (chưa được nạp: ${notLoaded.join(", ")})`)
+            );
+          })
           .join("; ")}.`,
     ...(restorable.length === 0
       ? []

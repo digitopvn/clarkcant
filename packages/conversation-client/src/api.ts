@@ -741,6 +741,8 @@ export interface InstalledPackageView {
   source: { sourceTier: string; rationale: string; artifactUrl: string };
   /** The strongest lane among the package's facets: a package is as trusted as its least isolated part. */
   lane: "isolated-ui" | "service" | "declarative" | "trusted-native";
+  /** Parts it installed that the node does not load (skills, prompts, setup, drivers, voices). Absent when none. */
+  notLoaded?: readonly string[];
   consentedDigest?: string;
   /**
    * The frozen build input this generation was activated against, when there was one.
