@@ -1374,6 +1374,7 @@ export function Conversation({
         conversationId={conversationId}
         changeKey={String(written)}
         busy={busy}
+        messages={timeline?.messages ?? []}
         // Its own sentence: the composer's draft and files stay the person's.
         send={(text) => void send(text, { references: [] })}
       />

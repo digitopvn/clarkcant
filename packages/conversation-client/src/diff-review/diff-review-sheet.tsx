@@ -12,10 +12,13 @@ import {
   type AnchoredDiffLine, type DiffAnchorState, type GitObservationResponse, type PatchFile, type SelectedPatchRequest,
 } from "@clarkcant/contracts";
 import { AgentChanges } from "../agent-changes.tsx";
+import type { Timeline } from "../api.ts";
 import type { GitObservationActions } from "../git-observations.tsx";
 import { fillMessage } from "../i18n/fill-message.ts";
 import { useT } from "../i18n/locale-context.tsx";
 import type { MessageKey } from "../i18n/messages.ts";
+import { useStageView } from "../stage/shell-store.ts";
+import { replyHeadline } from "../stage/turn-view.ts";
 import type { DiffAnchorApi } from "./anchor-api.ts";
 import { installDiffReviewStyles } from "./diff-review-styles.ts";
 import { DiffLines } from "./diff-lines.tsx";
@@ -36,10 +39,12 @@ export interface DiffReviewProps {
   busy: boolean;
   /** Sends a sentence as the composer does. */
   send: (text: string) => void;
+  /** The conversation, which the sheet reads Clark's reply from where the sheet covers it. */
+  messages: Timeline["messages"];
 }
 
 /** The sheet for whatever change was opened in this conversation; nothing otherwise. */
-export function DiffReviewHost({ api, actions, conversationId, changeKey, busy, send }: DiffReviewProps): ReactElement | null {
+export function DiffReviewHost({ api, actions, conversationId, changeKey, busy, send, messages }: DiffReviewProps): ReactElement | null {
   const open = useOpenDiffReview();
   const elsewhere = open !== undefined && conversationId !== undefined && open.binding.conversationId !== conversationId;
   useEffect(() => {
@@ -49,7 +54,7 @@ export function DiffReviewHost({ api, actions, conversationId, changeKey, busy, 
   return (
     <DiffReviewSheet
       key={`${open.taskId} ${open.binding.repositoryId} ${open.binding.digest}`}
-      review={open} conversationId={conversationId} api={api} actions={actions} changeKey={changeKey} busy={busy} send={send}
+      review={open} conversationId={conversationId} api={api} actions={actions} changeKey={changeKey} busy={busy} send={send} messages={messages}
     />
   );
 }
@@ -94,7 +99,7 @@ function useAboveComposer(): number {
   return bottom;
 }
 
-function DiffReviewSheet({ review, conversationId, api, actions, changeKey, busy, send }: {
+function DiffReviewSheet({ review, conversationId, api, actions, changeKey, busy, send, messages }: {
   review: OpenDiffReview;
   conversationId: string;
   api: DiffAnchorApi;
@@ -102,6 +107,7 @@ function DiffReviewSheet({ review, conversationId, api, actions, changeKey, busy
   changeKey: string;
   busy: boolean;
   send: (text: string) => void;
+  messages: Timeline["messages"];
 }): ReactElement {
   const t = useT();
   const titleId = useId();
@@ -221,6 +227,10 @@ function DiffReviewSheet({ review, conversationId, api, actions, changeKey, busy
   const place = (line: AnchoredDiffLine): string => fillMessage(t(`diffReview.place.${line.side}`), { line: line.number });
 
   const heard = held.line && held.heard?.lineId === held.line.lineId ? held.heard : undefined;
+  // On the stage the sheet covers where a reply would be read, so what Clark says while it is open is said here too.
+  const covered = useStageView().active;
+  const openedAfter = useRef(messages.at(-1)?.messageId);
+  const reply = covered ? replyHeadline(messages.slice(messages.findLastIndex((message) => message.messageId === openedAfter.current) + 1)) : undefined;
   return (
     <section
       ref={sheet}
@@ -308,6 +318,12 @@ function DiffReviewSheet({ review, conversationId, api, actions, changeKey, busy
         />
       </div>
 
+      {reply && (
+        <div className="cc-diff-review-reply" role="status" data-diff-review-reply="true">
+          <p className="cc-diff-review-understood">{t("diffReview.reply")}</p>
+          <p>{`${reply.head} ${reply.detail}`.trim()}</p>
+        </div>
+      )}
       <footer className="cc-diff-review-foot" role="status" data-diff-review-status={heard?.state ?? (pointed ? "pointed" : "open")}>
         {loaded.status === "loading" && <p className="cc-diff-review-muted">{t("diffReview.loading")}</p>}
         {loaded.status === "unavailable" && <p>{t("diffReview.unavailable")}</p>}

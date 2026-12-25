@@ -96,6 +96,10 @@ ${S} .cc-onstage-result:focus-visible { outline: 2px solid var(--cc-focus); outl
 ${S} :is(.cc-onstage-result, .cc-assistant-body) > .cc-card { border-radius: 22px; box-shadow: var(--cc-stage-shadow); margin: 0; }
 ${S} .cc-onstage-result .cc-row { animation: none; }
 ${S} .cc-onstage-result .cc-assistant > .cc-avatar { display: none; }
+/* A card beside the Orb is narrow: a long line of a change wraps in it rather than running out of sight. */
+${S} .cc-onstage-result .cc-diff-line { white-space: pre-wrap; }
+${S} .cc-onstage-result :is(.cc-diff-line > code:last-child, .cc-diff-file-head > code) { min-width: 0; overflow-wrap: anywhere; }
+${S} .cc-onstage-result .cc-diff-line > :not(:last-child) { flex: none; white-space: pre; }
 ${S} .cc-onstage-links { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; color: var(--cc-text-tertiary); opacity: 0.6; }
 ${S} .cc-onstage-links path { fill: none; stroke: currentColor; stroke-width: 1.2; stroke-dasharray: 2 6; stroke-linecap: round; }
 ${S} .cc-onstage-links circle { fill: currentColor; }
@@ -118,9 +122,12 @@ ${S} .cc-onstage-step-time, ${S} .cc-onstage-elapsed { font-size: var(--cc-text-
 ${S} .cc-row[data-role="assistant"]:has(.cc-assistant-body:empty) { display: none; }
 ${S} .cc-timeline { padding-bottom: var(--cc-space-lg); }
 
+/* A change opened line by line covers the stage: nothing of the reply peeks out around it, and the sheet says it. */
+${CLOSED}:has(.cc-diff-review) :is(.cc-onstage-top, .cc-scroll) { visibility: hidden; }
+
 /* Chat closed: the Orb with the turn's cards beside it, and the turn's words under it. */
 ${CLOSED} .cc-onstage-top {
-  display: grid; grid-template-columns: minmax(0, 372px) minmax(240px, 552px) minmax(0, 372px); justify-content: center;
+  display: grid; grid-template-columns: minmax(0, 428px) minmax(240px, 528px) minmax(0, 428px); justify-content: center;
   align-items: start; width: 100%; margin-top: auto; padding: clamp(8px, 6vh, 56px) 16px 0;
 }
 ${CLOSED}[data-view="conversation"] .cc-onstage-top { margin-top: 0; z-index: 1; }
@@ -137,7 +144,7 @@ ${CLOSED} .cc-onstage-side {
 }
 /* With cards beside them, the turn's words keep to the middle column. */
 ${CLOSED} .cc-body:has(.cc-onstage-result) :is(.cc-timeline, .cc-onstage-steps) {
-  max-width: min(584px, calc(100vw - 608px)); margin-inline: auto;
+  max-width: min(544px, calc(100vw - 636px)); margin-inline: auto;
 }
 ${CLOSED} .cc-onstage-side[data-side="start"] { grid-column: 1; }
 ${CLOSED} .cc-onstage-side[data-side="end"] { grid-column: 3; }
@@ -155,6 +162,9 @@ ${CLOSED} .cc-row[data-role="user"][data-stage-spoken] .cc-bubble::before { cont
 ${CLOSED} .cc-row[data-role="user"] .cc-bubble p:first-child::before { content: "“"; }
 ${CLOSED} .cc-row[data-role="user"] .cc-bubble p:last-child::after { content: "”"; }
 ${CLOSED} .cc-assistant > .cc-avatar { display: none; }
+/* The Undo under a reply stands under its words: in the middle, or at their start when they are read from the left. */
+${CLOSED} .cc-notice-undo { justify-content: center; padding-left: 0; }
+${CLOSED} .cc-row:has(.cc-text[data-stage-lines]) + .cc-notice-undo { justify-content: flex-start; }
 ${CLOSED} .cc-assistant-body > .cc-evidence { justify-content: center; }
 ${CLOSED} .cc-assistant-body > .cc-text {
   width: 100%; max-width: 640px; margin-inline: auto; text-align: center;

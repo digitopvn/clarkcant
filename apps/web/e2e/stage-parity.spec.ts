@@ -186,3 +186,14 @@ test("an answered question shows the person's words and no internal id", async (
   // The card stays while its answer is handled, saying it was answered.
   await expect(card).toHaveAttribute("data-answered", "true");
 });
+
+test("a change in a card beside the Orb wraps rather than running out of sight", async ({ page, request }) => {
+  await openStage(page, request);
+  await say(page, "đặt bản diff");
+  const card = cards(page).filter({ has: page.locator(".cc-diff-line") });
+  await expect(card.locator(".cc-diff-line").first()).toBeVisible({ timeout: 20_000 });
+  const hidden = await card.evaluate((element) =>
+    [...element.querySelectorAll(".cc-diff-hunk, .cc-diff-file-head")].map((part) => part.scrollWidth - part.clientWidth));
+  expect(hidden.length).toBeGreaterThan(0);
+  expect(Math.max(...hidden)).toBeLessThanOrEqual(0);
+});
