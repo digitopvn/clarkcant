@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto";
 import {
   accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync,
-  readSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statfsSync, statSync, symlinkSync, writeFileSync, writeSync, type Dirent,
+  readSync, readdirSync, realpathSync, renameSync, rmSync, statfsSync, statSync, symlinkSync, writeFileSync, writeSync, type Dirent,
 } from "node:fs";
 import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { createBackup, digestOfFile, verifyBackup, type BackupManifest } from "./backup.ts";
+import { createBackup, digestOfFile, digestOfOpened, verifyBackup, type BackupManifest } from "./backup.ts";
 import { openDatabase } from "./db.ts";
 import { MIGRATIONS, recordedOldestBuild } from "./migrate.ts";
+import { ChangedMeanwhile, holdFolder, openFile, openFileBelow, readLink, type HeldFolder } from "./read-without-links.ts";
 
 /**
  * A copy of everything a node keeps, and the way back from one.
@@ -76,7 +77,7 @@ export interface DataFolderManifest extends BackupManifest {
   label: string;
   files: CopiedFile[];
   links: { path: string; to: string }[];
-  /** Files that were there and could not be read. */
+  /** What was there and could not be read, or changed into something else while it was being copied. */
   unread: string[];
 }
 
@@ -153,48 +154,91 @@ function setMode(path: string, mode: number): void {
   }
 }
 
-type Found = { path: string; kind: "file" | "link" | "closed" | "other" };
+type Found = {
+  /** Below the data folder, with forward slashes. */
+  path: string;
+  kind: "file" | "link" | "closed" | "changed" | "other";
+  /** A path that reaches it without a link on the way, good until the next one is asked for. */
+  at: string;
+};
 
-function kindOf(entry: Pick<Dirent, "isDirectory" | "isFile" | "isSymbolicLink">): Found["kind"] | "folder" {
+function kindOf(entry: Pick<Dirent, "isDirectory" | "isFile" | "isSymbolicLink">): "folder" | "file" | "link" | "other" {
   return entry.isDirectory() ? "folder" : entry.isFile() ? "file" : entry.isSymbolicLink() ? "link" : "other";
 }
 
+const isLeftOut = (path: string): boolean => LEFT_OUT.has(path) || isLeftByRestore(path);
+
 /**
- * Everything below a folder except what is left out. A folder that goes away meanwhile has nothing in it, and one this
- * account may not read is named instead of ending the whole copy.
+ * Everything below a data folder except what is left out. A folder that goes away meanwhile has nothing in it, and one
+ * this account may not read is named instead of ending the whole copy.
  *
  * A link right in the data folder is followed: that is how a person keeps `blobs` on a larger disk, and it is the node's
- * all the same. One further down is part of what the node keeps, and stays a link.
+ * all the same. One further down is part of what the node keeps, and stays a link: also one that a running service puts
+ * there while the folder is walked.
  */
-function* walk(root: string, below = ""): Generator<Found> {
+function* walk(root: string): Generator<Found> {
   let entries: Dirent[];
   try {
-    entries = readdirSync(join(root, below), { withFileTypes: true });
+    entries = readdirSync(root, { withFileTypes: true });
   } catch (cause) {
     if (isMissing(cause)) return;
-    if (below === "" || !isForbidden(cause)) throw cause;
-    yield { path: below, kind: "closed" };
-    return;
+    throw cause;
   }
   for (const entry of entries) {
-    const path = below === "" ? entry.name : `${below}/${entry.name}`;
-    // Half of a lock that was being written as the copy was made is not a lock.
-    if (LEFT_OUT.has(path) || isLeftByRestore(path) || (below === LOCKS && path.endsWith(".partial"))) continue;
+    const path = entry.name;
+    if (isLeftOut(path)) continue;
     let kind = kindOf(entry);
-    if (kind === "link" && below === "") {
+    if (kind === "link") {
       const leadsTo = statSync(join(root, path), { throwIfNoEntry: false });
       if (leadsTo !== undefined) kind = kindOf(leadsTo);
     }
-    if (kind === "folder") yield* walk(root, path);
-    else yield { path, kind };
+    let at = join(root, path);
+    if (kind === "folder" || kind === "file") {
+      try {
+        at = realpathSync.native(at);
+      } catch (cause) {
+        if (isMissing(cause)) continue;
+        if (!isForbidden(cause)) throw cause;
+      }
+    }
+    if (kind === "folder") yield* walkBelow(path, at);
+    else yield { path, kind, at };
   }
 }
 
-/** Copy one file and say what was copied. A copy is readable by its owner alone, whatever the original was. */
-function copyFile(source: string, target: string): { bytes: number; digest: string } {
-  mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-  const from = openSync(source, "r");
+function* walkBelow(below: string, reached: string): Generator<Found> {
+  let folder: HeldFolder | undefined;
   try {
+    let entries: Dirent[];
+    try {
+      folder = holdFolder(reached);
+      entries = folder.entries();
+    } catch (cause) {
+      if (isMissing(cause)) return;
+      if (!(cause instanceof ChangedMeanwhile) && !isForbidden(cause)) throw cause;
+      yield { path: below, kind: cause instanceof ChangedMeanwhile ? "changed" : "closed", at: reached };
+      return;
+    }
+    for (const entry of entries) {
+      const path = `${below}/${entry.name}`;
+      // Half of a lock that was being written as the copy was made is not a lock.
+      if (isLeftOut(path) || (below === LOCKS && path.endsWith(".partial"))) continue;
+      const kind = kindOf(entry);
+      if (kind === "folder") yield* walkBelow(path, folder.at(entry.name));
+      else yield { path, kind, at: folder.at(entry.name) };
+    }
+  } finally {
+    folder?.close();
+  }
+}
+
+/**
+ * Copy one open file, close it, and say what was copied. A copy is readable by its owner alone, whatever the original
+ * was.
+ */
+function copyFile(from: number, target: string): { bytes: number; digest: string } {
+  try {
+    mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
     const to = openSync(target, "wx+", 0o600);
     try {
       const hash = createHash("sha256");
@@ -276,7 +320,7 @@ function refuseWithoutSpace(dataDir: string, parent: string, beforeUpdate: boole
   if (free === undefined) return;
   const database = [DATABASE, `${DATABASE}-wal`].reduce((sum, name) => sum + sizeOf(join(dataDir, name)), 0);
   let files = 0;
-  for (const { path, kind } of walk(dataDir)) if (kind === "file") files += sizeOf(join(dataDir, ...path.split("/")));
+  for (const { kind, at } of walk(dataDir)) if (kind === "file") files += sizeOf(at);
   // The step that follows may write every page of the database once more before the old ones are let go.
   const needs = files + database * (beforeUpdate ? 2 : 1);
   if (free < needs) throw new DataFolderError({ why: "no-space", folder: parent, needs, free });
@@ -351,14 +395,13 @@ export function backUpDataFolder({ dataDir, into, now, beforeUpdate = false, not
     const files: CopiedFile[] = [];
     const links: DataFolderManifest["links"] = [];
     const unread: string[] = [];
-    for (const { path, kind } of walk(dataDir)) {
-      const source = join(dataDir, ...path.split("/"));
+    for (const { path, kind, at } of walk(dataDir)) {
       const target = join(partial, FILES, ...path.split("/"));
       try {
-        if (kind === "closed") unread.push(path);
-        else if (kind === "link") links.push({ path, to: readlinkSync(source) });
+        if (kind === "closed" || kind === "changed") unread.push(path);
+        else if (kind === "link") links.push({ path, to: readLink(at) });
         else if (kind === "file") {
-          let copied = copyFile(source, target);
+          let copied = copyFile(openFile(at), target);
           if (path.startsWith("sessions/") && path.endsWith(".jsonl") && dropHalfLine(target)) {
             copied = { bytes: readFileSync(target).byteLength, digest: digestOfFile(target) };
           }
@@ -366,7 +409,8 @@ export function backUpDataFolder({ dataDir, into, now, beforeUpdate = false, not
         }
       } catch (cause) {
         if (isMissing(cause)) continue;
-        if (path === IDENTITY || !isForbidden(cause)) throw cause;
+        // What a service changed into something else meanwhile is named, not followed.
+        if (path === IDENTITY || !(isForbidden(cause) || cause instanceof ChangedMeanwhile)) throw cause;
         rmSync(target, { force: true });
         unread.push(path);
       }
@@ -457,11 +501,15 @@ function inspect(folder: string): { manifest: DataFolderManifest; problems: stri
       problems.push(`${String(path)} points outside the copy`);
       continue;
     }
-    const file = join(folder, FILES, ...path.split("/"));
     try {
-      if (digestOfFile(file) !== digest) problems.push(`${path} is not what was copied (${String(bytes)} bytes)`);
+      const file = openFileBelow(join(folder, FILES), path);
+      try {
+        if (digestOfOpened(file) !== digest) problems.push(`${path} is not what was copied (${String(bytes)} bytes)`);
+      } finally {
+        closeSync(file);
+      }
     } catch (cause) {
-      problems.push(`${path} could not be read: ${wordsOf(cause)}`);
+      problems.push(cause instanceof ChangedMeanwhile ? `${path} is reached through a link, which no copy holds` : `${path} could not be read: ${wordsOf(cause)}`);
     }
   }
   problems.push(...manifest.links.filter(({ path }) => !staysInside(path)).map(({ path }) => `${String(path)} points outside the copy`));
@@ -705,9 +753,9 @@ function putLocksBack(folder: string, manifest: DataFolderManifest, dataDir: str
     // Beside where it goes, which may be on another disk than the rest of the data.
     const unfinished = `${target}.partial`;
     rmSync(unfinished, { force: true });
-    if (copyFile(join(folder, FILES, ...below), unfinished).digest !== digest) throw new Error(`${path} is not what was checked`);
+    if (copyFile(openFileBelow(join(folder, FILES), path), unfinished).digest !== digest) throw new Error(`${path} is not what was checked`);
     flushToDisk(unfinished);
-    if (there) copyFile(target, join(before, ...below));
+    if (there) copyFile(openSync(target, "r"), join(before, ...below));
     renameSync(unfinished, target);
     flushToDisk(dirname(target));
   }
@@ -763,11 +811,11 @@ function moveIn({ folder, manifest, dataDir, now, refuseInUse }: {
   try {
     const stamp = stampOf(now());
     staged = stage(dataDir, stamp);
-    const { digest } = copyFile(join(folder, "backup.sqlite"), join(staged, DATABASE));
+    const { digest } = copyFile(openSync(join(folder, "backup.sqlite"), "r"), join(staged, DATABASE));
     if (digest !== manifest.digest) throw new Error("the copied database is not the one that was checked");
     for (const file of manifest.files.filter(({ path }) => !isLock(path))) {
-      const below = file.path.split("/");
-      if (copyFile(join(folder, FILES, ...below), join(staged, ...below)).digest !== file.digest) throw new Error(`${file.path} is not what was checked`);
+      const copied = copyFile(openFileBelow(join(folder, FILES), file.path), join(staged, ...file.path.split("/")));
+      if (copied.digest !== file.digest) throw new Error(`${file.path} is not what was checked`);
     }
     // Only lock files go back into the lock folder. A link there would need the folder moved aside.
     for (const { path, to } of manifest.links.filter((link) => link.path !== LOCKS && !isLock(link.path))) {

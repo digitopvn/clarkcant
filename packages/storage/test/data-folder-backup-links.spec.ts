@@ -1,0 +1,144 @@
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { backUpDataFolder, closeDatabase, DataFolderError, migrate, openDatabase, restoreDataFolder } from "../src/index.ts";
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
+
+/** Called just before anything is opened or listed, which is where a running service gets in between two steps of a copy. */
+const meanwhile = vi.hoisted(() => ({ before: undefined as ((path: string) => void) | undefined }));
+
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  const openSync: typeof fs.openSync = (path, flags, mode) => {
+    meanwhile.before?.(String(path));
+    return fs.openSync(path, flags, mode);
+  };
+  const readdirSync = ((path: string, options?: never) => {
+    meanwhile.before?.(path);
+    return fs.readdirSync(path, options);
+  }) as typeof fs.readdirSync;
+  return { ...fs, openSync, readdirSync };
+});
+
+const AT = "2026-12-24T13:30:05.123Z";
+const SECRET = "what only the node may read";
+
+let dir: string;
+let data: string;
+let outside: string;
+/** The private folder of one package service, which that service writes as it likes. */
+let held: string;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "clark-backup-links-"));
+  data = join(dir, "data");
+  outside = join(dir, "outside");
+  held = join(data, "services", "pkg", "facet");
+  mkdirSync(join(held, "sub"), { recursive: true });
+  mkdirSync(outside);
+  writeFileSync(join(outside, "note.txt"), SECRET);
+  writeFileSync(join(held, "note.txt"), "a note");
+  writeFileSync(join(held, "sub", "inner.txt"), "another note");
+  writeFileSync(join(outside, "inner.txt"), SECRET);
+  writeFileSync(join(data, "identity.json"), JSON.stringify({ nodeId: "node_1", label: "my clark" }));
+  const db = openDatabase({ path: join(data, "node.sqlite") });
+  migrate(db);
+  closeDatabase(db);
+});
+
+afterEach(async () => {
+  meanwhile.before = undefined;
+  await removeTestDirectory(dir);
+});
+
+/** Do something once, as the copy (not the count of its size before it) is about to reach a path that ends like this. */
+function whenCopyReaches(ending: string, act: () => void): { happened: () => boolean } {
+  let done = false;
+  const hook = (path: string): void => {
+    if (!path.endsWith(ending)) return;
+    // Taken away while looking, so that what is read here and what `act` does are not seen as the copy's own.
+    meanwhile.before = undefined;
+    done = readdirSync(join(dir, "copies")).some((name) => name.endsWith(".partial"));
+    if (done) act();
+    else meanwhile.before = hook;
+  };
+  meanwhile.before = hook;
+  return { happened: () => done };
+}
+
+const backUp = () => {
+  mkdirSync(join(dir, "copies"), { recursive: true });
+  return backUpDataFolder({ dataDir: data, into: join(dir, "copies"), now: () => AT });
+};
+
+/** Every file a folder holds, by its words. Links are not gone through. */
+function wordsIn(folder: string): string[] {
+  return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(folder, entry.name);
+    if (entry.isDirectory()) return wordsIn(path);
+    return entry.isFile() && !entry.name.endsWith(".sqlite") ? [readFileSync(path, "utf8")] : [];
+  });
+}
+
+/** Making a link on Windows takes a right most accounts do not have. */
+describe.skipIf(process.platform === "win32")("a copy of what a running service writes", () => {
+  it("does not follow a file that became a link after it was listed", () => {
+    const swap = whenCopyReaches("/note.txt", () => {
+      rmSync(join(held, "note.txt"));
+      symlinkSync(join(outside, "note.txt"), join(held, "note.txt"));
+    });
+
+    const backup = backUp();
+
+    expect(swap.happened()).toBe(true);
+    expect(wordsIn(join(backup.folder, "files"))).not.toContain(SECRET);
+    expect(backup.unread).toEqual(["services/pkg/facet/note.txt"]);
+  });
+
+  it("does not go into a folder that became a link after it was listed", () => {
+    const swap = whenCopyReaches("/sub", () => {
+      renameSync(join(held, "sub"), join(held, "moved"));
+      symlinkSync(outside, join(held, "sub"));
+    });
+
+    const backup = backUp();
+
+    expect(swap.happened()).toBe(true);
+    expect(wordsIn(join(backup.folder, "files"))).not.toContain(SECRET);
+  });
+
+  it("does not follow a folder that became a link while its files were being copied", () => {
+    const swap = whenCopyReaches("/inner.txt", () => {
+      renameSync(join(held, "sub"), join(held, "moved"));
+      symlinkSync(outside, join(held, "sub"));
+    });
+
+    const backup = backUp();
+
+    expect(swap.happened()).toBe(true);
+    expect(wordsIn(join(backup.folder, "files"))).not.toContain(SECRET);
+  });
+
+  it.each([
+    ["a file", "services/pkg/facet/note.txt", "a note"],
+    ["a folder", "services/pkg/facet/sub", "another note"],
+  ])("is not put back through %s that is a link inside it", (_what, path, words) => {
+    const backup = backUp();
+    const inside = join(backup.folder, "files", ...path.split("/"));
+    // With the same words behind it, so that only its being a link says anything is wrong.
+    const elsewhere = join(dir, "elsewhere");
+    if (path.endsWith("sub")) {
+      mkdirSync(elsewhere);
+      writeFileSync(join(elsewhere, "inner.txt"), words);
+    } else writeFileSync(elsewhere, words);
+    rmSync(inside, { recursive: true });
+    symlinkSync(elsewhere, inside);
+    writeFileSync(join(held, "note.txt"), "written since");
+
+    expect(() => restoreDataFolder({ backup: backup.folder, dataDir: data, now: () => AT })).toThrow(DataFolderError);
+    expect(readFileSync(join(held, "note.txt"), "utf8")).toBe("written since");
+  });
+});

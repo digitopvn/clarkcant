@@ -528,6 +528,11 @@ Or press **Back up now** in Settings → Experience → Backups. Both write a fo
   with `--to`, or from Docker with `docker compose cp clarkcant:/data/backups ../clarkcant-backups`.
 - **Not in a copy:** earlier copies, sign-ins, the profiles of the browser Clark drives, and `.env` in the checkout, which
   holds the provider keys from onboarding. Copy `.env` yourself.
+- **Links:** a link right in the data directory, such as a `blobs` you keep on a larger disk, is followed and its files are
+  copied. A link further down is copied as a link, never as what it leads to. That holds too when a package service puts
+  one there while the copy is being made: what changed under the copy is named as not copied. A copy with a link where a
+  file should be is damaged, and is not restored. On Windows a file can only be checked after it is opened, so this guard
+  is weaker there than on Linux and macOS.
 - **Where the command looks:** in `~/.clarkcant` and in the checkout's `.data`, unless `--data-dir` names another folder.
   When both hold data it asks which one you mean. A folder it may not read is left out of the copy and named.
 - Do not copy the data directory by hand while Clark runs. A database copied while the node writes to it can open without

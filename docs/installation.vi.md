@@ -517,6 +517,11 @@ Hoặc bấm **Sao lưu ngay** ở Cài đặt → Trải nghiệm → Sao lưu.
   hoặc lấy ra khỏi Docker bằng `docker compose cp clarkcant:/data/backups ../clarkcant-backups`.
 - **Không có trong bản sao:** các bản sao trước đó, các phiên đăng nhập, hồ sơ của trình duyệt mà Clark điều khiển, và
   `.env` ở checkout, nơi giữ khoá của nhà cung cấp nhập khi onboarding. Hãy tự chép `.env`.
+- **Liên kết:** liên kết nằm ngay trong thư mục dữ liệu, như `blobs` bạn để trên ổ đĩa lớn hơn, được đi theo và các tệp
+  trong đó được sao chép. Liên kết nằm sâu hơn được sao chép đúng là liên kết, không bao giờ là thứ nó trỏ tới. Điều đó
+  vẫn đúng khi một dịch vụ của gói đặt liên kết vào lúc đang sao lưu: thứ bị đổi ngay trong lúc sao chép được nêu tên là
+  chưa sao chép. Bản sao có liên kết ở chỗ đáng ra là tệp bị coi là hỏng và không được khôi phục. Trên Windows chỉ kiểm
+  tra được tệp sau khi đã mở, nên lớp chặn này ở đó yếu hơn trên Linux và macOS.
 - **Lệnh tìm dữ liệu ở đâu:** ở `~/.clarkcant` và ở `.data` của checkout, trừ khi `--data-dir` chỉ ra thư mục khác. Khi cả hai
   đều có dữ liệu, lệnh hỏi bạn muốn thư mục nào. Thư mục mà lệnh không có quyền đọc thì không có trong bản sao, và được nêu
   tên.
