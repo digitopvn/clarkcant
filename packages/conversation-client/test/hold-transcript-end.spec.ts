@@ -62,9 +62,18 @@ describe("holding the newest message while rows settle", () => {
     expect(node.scrollTop).toBe(node.scrollHeight - node.clientHeight);
   });
 
-  it("lets go once something takes the view more than a screen up", () => {
+  it("lets go once something scrolls the view up while nothing is being laid out", () => {
+    const node = held(fakeScroller());
+    node.scrollTop -= 90;
+    frame();
+    expect(node.scrollTop).toBe(1510);
+    expect(frames).toHaveLength(0);
+  });
+
+  it("lets go once something takes the view more than a screen up while rows settle", () => {
     const node = held(fakeScroller());
     node.scrollTop = 0;
+    node.scrollHeight = 2100;
     frame();
     expect(node.scrollTop).toBe(0);
     expect(frames).toHaveLength(0);
