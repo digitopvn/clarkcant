@@ -128,7 +128,8 @@ test("public pages and the signed-in dashboard of one request end in one README 
   await card.getByRole("button", { name: "Đưa vào README của demo-app" }).click();
   await expect(page.locator("[data-readme-review]")).toHaveCount(1, { timeout: 60_000 });
   const checkout = /^worktree (.+)$/mu.exec(git("worktree", "list", "--porcelain").split("\n\n")[1] ?? "")?.[1] ?? "";
-  const linked = [...readFileSync(join(checkout, "README.md"), "utf8").matchAll(/!\[[^\]]*\]\(([^)]+)\)/gu)].map(([, path]) => path);
+  const linked = [...readFileSync(join(checkout, "README.md"), "utf8").matchAll(/!\[[^\]]*\]\(([^)]+)\)|<img src="([^"]+)"/gu)].map(([, markdown, html]) => markdown ?? html);
+  // A tall picture is written as HTML, so both forms are read, in the order they stand.
   expect(linked).toEqual([expect.stringContaining("dashboard"), expect.stringContaining("homepage"), expect.stringContaining("pricing")]);
   expect(readFileSync(join(project, "README.md"), "utf8")).toBe(readme);
 });
