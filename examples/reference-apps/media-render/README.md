@@ -34,6 +34,8 @@ Vietnamese: [README.vi.md](README.vi.md).
   so there is no audio player.
 - **Attach and export:** `artifacts.attachToConversation` puts the rendered file in the composer.
   `artifacts.export` offers it as a save, or as a download on the web.
+- **Language:** the widget's words are in the app's language, Vietnamese or English, and change with it. Progress
+  messages are the service's own.
 - **Unavailable profile:** when the host cannot grant the profile (a policy rule refuses it, or the container engine is
   too small), the service is not started at that size or any smaller one. Render is disabled, and the host's reason is
   shown in its place.

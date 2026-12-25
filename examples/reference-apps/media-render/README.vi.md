@@ -32,6 +32,8 @@ Tiếng Anh: [README.md](README.md).
   âm thanh.
 - **Đính kèm và lưu:** `artifacts.attachToConversation` đưa tệp đã dựng vào ô soạn tin. `artifacts.export` mở hộp lưu,
   hoặc tải xuống trên web.
+- **Ngôn ngữ:** chữ của widget theo ngôn ngữ của ứng dụng, tiếng Việt hoặc tiếng Anh, và đổi theo ngay. Thông báo
+  tiến độ là của chính dịch vụ.
 - **Hồ sơ không khả dụng:** khi host không cấp được hồ sơ (một quy tắc chính sách từ chối, hoặc container engine quá
   nhỏ), dịch vụ không được chạy ở mức đó hay ở bất kỳ mức nhỏ hơn nào. Nút Dựng bị tắt, và lý do của host hiện ở chỗ
   đó.

@@ -86,7 +86,8 @@ function start() {
   root.dataset.drawn = "true";
   const api = runtime.api();
   const props = () => api.props.read();
-  const locale = () => (props().locale === "en" ? "en" : "vi");
+  // The app's language as it is now; on a host that does not say it, the one the widget was placed with, or the browser's.
+  const locale = () => (String(api.locale?.current() || props().locale || navigator.language).toLowerCase().startsWith("vi") ? "vi" : "en");
   const t = () => TEXT[locale()];
   const title = () => String(props().title ?? "").trim() || t().documentName;
   document.documentElement.lang = locale();
@@ -987,6 +988,14 @@ function start() {
     });
   });
   api.props.subscribe(() => render());
+  // Everything is drawn again in the new language; the last message was said in the old one.
+  api.locale?.subscribe(() => {
+    document.documentElement.lang = locale();
+    if (!filesAvailable) say("refused", t().noFiles);
+    else if (!unreadable && !loading) say("idle", "");
+    render();
+    if (!loading) publish();
+  });
   api.lifecycle.onDispose(() => {
     disposed = true;
   });

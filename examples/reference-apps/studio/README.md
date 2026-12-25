@@ -3,7 +3,8 @@
 English | [Tiếng Việt](README.vi.md)
 
 A ClarkCant package with two editors. Both keep their versions as files on your own node, work with no network access
-and ask for no permission.
+and ask for no permission. Both are
+shown in the app's language, Vietnamese or English, and change with it.
 
 - **Design canvas.** Pages of frames (phone screens, logos, posters) made of rectangles, ellipses, text and buttons,
   variants of a frame, pinned comments, a properties panel, presenting and PNG export.
