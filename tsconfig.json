@@ -47,6 +47,9 @@
       "@clarkcant/widget-host/session": [
         "packages/widget-host/src/session.ts"
       ],
+      "@clarkcant/widget-host/mcp-app-session": [
+        "packages/widget-host/src/mcp-app-session.ts"
+      ],
       "@clarkcant/widget-catalog": [
         "packages/widget-catalog/src/index.ts"
       ],

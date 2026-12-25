@@ -40,6 +40,7 @@ export default defineConfig({
       // That subpath is the browser-safe half of the package — the frame session — and it exists precisely because the
       // root also carries a digest helper that reads `node:crypto`, which a browser bundle cannot load.
       { find: /^@clarkcant\/widget-host\/session$/, replacement: `${root}packages/widget-host/src/session.ts` },
+      { find: /^@clarkcant\/widget-host\/mcp-app-session$/, replacement: `${root}packages/widget-host/src/mcp-app-session.ts` },
       // Exact matches for the same reason: the catalog declares a `./preview` subpath so the Lab and
       // the CLI dev host share one preview vocabulary, and a prefix alias for the bare package name
       // would rewrite `@clarkcant/widget-catalog/preview` into a path under the barrel that does not

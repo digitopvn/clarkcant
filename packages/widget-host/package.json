@@ -9,7 +9,8 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./session": "./src/session.ts"
+    "./session": "./src/session.ts",
+    "./mcp-app-session": "./src/mcp-app-session.ts"
   },
   "clarkcant": {
     "phase": "P6",
