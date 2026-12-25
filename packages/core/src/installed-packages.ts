@@ -160,7 +160,9 @@ export function listInstalledPackages(deps: InstallDeps): InstalledPackageView[]
               digest: generation.lockDigest,
               coverage: generation.lockCoverage ?? "unknown",
             },
-      previousVersion: previousPackageVersion(deps, row.package_id),
+      // A built-in package runs the copy the app ships, so an older version of it has no files to go back to.
+      previousVersion:
+        directorySource.success && directorySource.data.kind === "bundled" ? undefined : previousPackageVersion(deps, row.package_id),
       ...(generation.snapshotDigest === undefined ? {} : { snapshotDigest: generation.snapshotDigest }),
       ...(directorySource.success ? { directorySource: directorySource.data } : {}),
       ...(skippedFacets !== UNREADABLE_SKIPPED_FACETS && skippedFacets.length === 0 ? {} : { skippedFacets }),

@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import type { DirectoryEntry, DirectorySourceRef, UnreadEntryFields } from "@clarkcant/contracts";
 
+import { BUNDLED_DIRECTORY_SOURCE, readBundledDirectory } from "./bundled-packages.ts";
 import {
   directoryIndexPath,
   listingKey,
@@ -27,7 +28,12 @@ import {
  *
  * 1. `LocalFileDirectory` — the JSON index named by `CC_DIRECTORY_INDEX`, read exactly as before;
  * 2. `CustomMarketplaceDirectory` — each feed URL in `CC_DIRECTORY_MARKETPLACES` (comma or space separated), in order;
- * 3. `OfficialMarketplaceDirectory` — the ClarkCant Marketplace feed, on unless `CC_OFFICIAL_MARKETPLACE=off`.
+ * 3. `BundledDirectory` — the packages that ship with the app (`bundled-packages.ts`), from the app folder
+ *    `CC_BUILTIN_PACKAGES` names; the runtime sets it to its own folder unless it says `off`;
+ * 4. `OfficialMarketplaceDirectory` — the ClarkCant Marketplace feed, on unless `CC_OFFICIAL_MARKETPLACE=off`.
+ *
+ * What the person configured comes before what the app ships, so their index or catalog can replace a built-in; the
+ * app's copy comes before the official Marketplace, so a remote feed cannot take one over.
  *
  * Every source is untrusted discovery data. The composition only decides *which listing* a package id and version
  * names; installing it still goes through the one install path, which re-resolves the source, checks the digest and
@@ -160,6 +166,17 @@ export function customFeedUrls(env: NodeJS.ProcessEnv): string[] {
   return [...new Set(raw.split(/[\s,]+/u).filter((part) => part !== ""))];
 }
 
+/** The app folder whose built-in packages are listed (`CC_BUILTIN_PACKAGES`), or undefined when there are none. */
+export function bundledPackagesRoot(env: NodeJS.ProcessEnv): string | undefined {
+  const root = env["CC_BUILTIN_PACKAGES"]?.trim();
+  return root === undefined || root === "" || isOff(root) ? undefined : root;
+}
+
+/** The packages the app at `root` ships. */
+export function bundledDirectoryProvider(root: string): DirectoryProvider {
+  return { origin: BUNDLED_DIRECTORY_SOURCE, read: () => readBundledDirectory(root), refresh: () => Promise.resolve() };
+}
+
 /** Where the copies of remote sources are kept under a node's data folder. */
 export function directoryCacheDir(dataDir: string): string {
   return join(dataDir, "directory-cache");
@@ -170,10 +187,14 @@ export function directoryProviders(config: DirectoryConfig): DirectoryProvider[]
   const providers: DirectoryProvider[] = [];
   const path = directoryIndexPath(config.env);
   if (path !== undefined) providers.push(localFileDirectory(path));
-  if (config.dataDir !== undefined) {
-    const cacheDir = directoryCacheDir(config.dataDir);
+  const cacheDir = config.dataDir === undefined ? undefined : directoryCacheDir(config.dataDir);
+  if (cacheDir !== undefined) {
     for (const url of customFeedUrls(config.env)) providers.push(customMarketplaceDirectory(url, cacheDir));
-    if (!isOff(config.env["CC_OFFICIAL_MARKETPLACE"])) providers.push(officialMarketplaceDirectory(cacheDir));
+  }
+  const appRoot = bundledPackagesRoot(config.env);
+  if (appRoot !== undefined) providers.push(bundledDirectoryProvider(appRoot));
+  if (cacheDir !== undefined && !isOff(config.env["CC_OFFICIAL_MARKETPLACE"])) {
+    providers.push(officialMarketplaceDirectory(cacheDir));
   }
   return providers;
 }

@@ -20,6 +20,7 @@ export * from "./package-fetch.ts";
 export * from "./install-consent.ts";
 export * from "./directory-index.ts";
 export * from "./directory-sources.ts";
+export * from "./bundled-packages.ts";
 export * from "./marketplace-directory.ts";
 export * from "./install-from-source.ts";
 export * from "./install-from-entry.ts";
