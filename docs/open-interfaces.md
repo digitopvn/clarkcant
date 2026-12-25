@@ -2250,6 +2250,8 @@ write) with the state and revision the node holds now. A `sequence` without the 
 `400 INVALID_SCHEMA`; any other binding is `400 UNSUPPORTED_ACTION`, and any other `variant` value is
 `400 INVALID_SCHEMA`. See [widget development §8.11](widget-development.md#811-media-widgets-and-semantic-state).
 
+An optional `framePress` says the node's own page saw the person press inside the frame that draws the widget. It is read only from a request with the page's composer mark; from any other caller, and when it is absent, a call to a binding a frame draws is decided as made with no press ([widgets and extensions §8.2](widgets-and-extensions.md#82-a-call-from-a-frames-script)). It has no effect on a widget the host draws.
+
 An ordinary invocation that called a service capability answers `200 { outcome: "done", output, structuredContent? }`
 beside the fields above. `output` is the service's text, as before. `structuredContent` is additive and optional: the
 JSON object the service returned as its MCP `structuredContent`, when the node kept it. The node drops it, and says why

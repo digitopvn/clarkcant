@@ -2277,6 +2277,8 @@ lần ghi cũ hơn) cùng state và revision node đang giữ. `sequence` không
 nhận `400 INVALID_SCHEMA`; mọi binding khác nhận `400 UNSUPPORTED_ACTION`, và mọi giá trị `variant` khác nhận
 `400 INVALID_SCHEMA`. Xem [phát triển widget §8.11](widget-development.vi.md#811-widget-media-và-trạng-thái-semantic).
 
+`framePress` (tuỳ chọn) cho biết chính trang của node đã thấy người dùng bấm bên trong frame đang vẽ widget. Node chỉ đọc trường này từ request mang dấu composer của trang; với mọi bên gọi khác, và khi không có trường này, lời gọi tới binding do frame vẽ được quyết định như không có lần bấm ([widgets and extensions §8.2](widgets-and-extensions.vi.md#82-lời-gọi-từ-script-của-frame)). Trường này không ảnh hưởng tới widget do host vẽ.
+
 Một lời gọi thường gọi tới capability của service trả `200 { outcome: "done", output, structuredContent? }` cùng các
 trường ở trên. `output` là phần chữ service trả về, như trước. `structuredContent` là trường bổ sung, tuỳ chọn: object
 JSON mà service trả về trong `structuredContent` của MCP, khi node giữ lại nó. Node bỏ nó, và ghi lý do vào `output`,

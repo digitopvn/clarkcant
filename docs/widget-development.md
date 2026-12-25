@@ -2868,6 +2868,13 @@ too. Data a widget ships goes in a JavaScript module it imports (`export const r
 its own file worked in an older dev host and failed with "Failed to fetch" once placed; the dev host now serves the
 same policy (§16).
 
+The policy cannot limit WebRTC, which browsers apply no content security policy to. The node therefore runs its own
+script before a widget's code. It removes the WebRTC constructors and any nested frame (`iframe`, `object`, `embed`),
+because each would have its own constructors, and with them `document.write`, `setHTMLUnsafe` and declarative shadow
+roots, so build the widget's content with the ordinary DOM. This is best effort, not a boundary. A widget's calls from
+its own script are also not the person's instruction:
+[widgets and extensions §8.2](widgets-and-extensions.md#82-a-call-from-a-frames-script).
+
 A short-lived, scoped browser token is the one exception to "a widget never holds a provider credential", and only
 where a package declares it (§14.3). Long-lived keys stay in the node: a service reaches its provider through the
 node, which adds the key itself (§14.2).

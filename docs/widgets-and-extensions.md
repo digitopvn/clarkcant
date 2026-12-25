@@ -405,14 +405,16 @@ A package service can draw a tool's result with its own UI, following the MCP Ap
 
 **Supported**
 
-- On a tool the manifest declares: `_meta.ui.resourceUri` (a `ui://` address, or the deprecated `_meta["ui/resourceUri"]`) and `_meta.ui.visibility`. The node reads the resource once per run of the service with `resources/read`. It must be `text/html;profile=mcp-app` and at most 2 MiB. A resource that cannot be shown is logged and the tool still answers in text.
+- On a tool the manifest declares: `_meta.ui.resourceUri` (a `ui://` address, or the deprecated `_meta["ui/resourceUri"]`) and `_meta.ui.visibility`. The node reads the resource once per run of the service with `resources/read`. It must be `text/html;profile=mcp-app` and at most 2 MiB. A resource that cannot be shown is logged and the tool still answers in text. That includes one too large for the wire: escaped non-ASCII text can make 2 MiB of HTML about 12 MiB as a message, so a resource read takes that much, and a longer answer loses only that app. An answer past 64 MiB still stops the service.
 - When such a tool finishes for Clark (a typed or spoken request, or an approval card), the conversation keeps the text result and offers **Open current version**, which runs the app in the pinned live view. A call made by another widget's button does not create an app view.
 - The app's HTML runs inside a proxy page the node serves, in an inner `srcdoc` frame. Both frames are `sandbox="allow-scripts"` without `allow-same-origin`, so the app has no origin, cookies, storage or access to the host page. The proxy also drops its own address, which carries the frame grant, before the app exists. The specification asks for a sandbox proxy with `allow-same-origin` on a separate origin; this is stricter, and an app that needs `localStorage` or cookies does not work.
-- The policy is `default-src 'none'` with inline script and style, `frame-src 'none'`, `form-action 'none'` and `base-uri 'none'`. `connectDomains` and `resourceDomains` are the origins the resource asks for **that the package manifest also declares** in `permissions.networkOrigins` (the install question lists them); anything else is dropped. An app that navigates away is removed. As for isolated widgets, the policy does not cover WebRTC.
+- The policy is `default-src 'none'` with inline script and style, `frame-src 'none'`, `form-action 'none'` and `base-uri 'none'`. `connectDomains` and `resourceDomains` are the origins the resource asks for **that the package manifest also declares** in `permissions.networkOrigins` (the install question lists them); anything else is dropped. An app that navigates away is removed.
+- Browsers apply no content security policy to WebRTC, so the node puts its own script first in the document. It removes the WebRTC constructors and any nested frame, which would have constructors of its own; `document.write` and declarative shadow roots are gone with them. This is best effort, not a boundary: treat whatever an app is given as something it could send.
 - From the app: `ui/initialize`, `ui/notifications/initialized`, `ping`, `tools/call`, `ui/open-link` (the person is asked first), `ui/request-display-mode` (always answered `inline`) and `ui/notifications/size-changed` (height 80 to 1200 px). To the app: `ui/notifications/tool-input` and then `tool-result`, after the handshake.
-- A tool call from the app is a press of an action binding the node compiled when it placed the view. It passes the same owner, revision, binding digest, rate limit, input schema, execution policy, approval card and effect ledger as a widget button, and no token or host API reaches the app. The app can call only tools of the same service that are visible to the app. A tool with `visibility: ["app"]` is not offered to the model. A call the policy asks about answers "waiting for approval"; only the person's card can allow it, and its result goes to the conversation rather than back into the app.
-- Limits: 256 KiB per message, 64 KiB of arguments, 4 calls at once, a burst of 100 messages refilled at 30 a second, and 32 tools per view.
-- The view runs only while the package generation that answered is still running. After an update, rollback or uninstall it shows the text result.
+- A tool call from the app is a press of an action binding the node compiled when it placed the view. It passes the same owner, revision, binding digest, rate limit, input schema, execution policy, approval card and effect ledger as a widget button, and no token or host API reaches the app. The app can call only tools of the same service that are visible to the app. A tool with `visibility: ["app"]` is not offered to the model. A call the policy asks about answers "waiting for approval"; only the person's card can allow it, and its result goes to the conversation rather than back into the app. What the app's script calls without a press is not the person's instruction ([§8.2](#82-a-call-from-a-frames-script)). A button or workflow the model composes cannot be bound to an app-only tool.
+- Limits: 256 KiB per message, 64 KiB of arguments, 4 calls at once, a burst of 100 messages refilled at 30 a second, and 32 tools per view. A message must be plain JSON: binary data, which a JSON length would not count, is refused. The limits on waiting questions and calls per view in §8.2 apply too.
+- The view runs only while the package generation that answered is still running. After an update, rollback or uninstall it shows the text result; a view already on screen notices within about five seconds.
+- Outside the frame, the panel names the package, its version and where it came from. The app cannot draw or change that line.
 
 **Refused or not supported**
 
@@ -424,6 +426,20 @@ A package service can draw a tool's result with its own UI, following the MCP Ap
 - Job tools and tools that take a file are not callable from an app, and files in a tool result are not passed to it (text and `structuredContent` only).
 
 Tests: `packages/mcp-adapters/test/apps.spec.ts`, `packages/core/test/mcp-app-document.spec.ts`, `packages/widget-host/test/mcp-app-session.spec.ts`, `apps/runtime/test/mcp-app-host.spec.ts` and the browser journey `apps/web/e2e/mcp-app.spec.ts` with the local fixture package `apps/web/e2e/fixtures/mcp-app-service` (needs Docker or Podman).
+
+### 8.2 A call from a frame's script
+
+An isolated widget and an MCP app run their own script, which can call a bound action with no click. So the node does not take such a call as the person's instruction. The same rules apply to both.
+
+- The node's own page reports whether it saw a fresh press inside that frame: focus is in the frame and the browser counts a user activation that the page's own input cannot account for. When only the page's recent input stands in the way (a Tab into the frame, for example), the page waits for that activation to lapse and asks the browser again, so such a call takes a few seconds. Nothing the frame sends is read. A caller without that report, such as a program using the action route, counts as no press.
+- Without a press, a read runs as before and anything else asks on the host card. The card names the widget and its package and says whether there was a press.
+- With a press, local and external writes run as before. Destructive, financial, communication and media-capture actions still ask.
+- A button that asks Clark has no card to wait on, so a frame's request without a press is refused. With a press, the turn is marked as asked by a widget and asks for the same actions.
+- A rule that allows an action does not remove these questions. Prohibitions and deny rules refuse as before.
+- One view may have three questions waiting (an identical call reuses its card) and make 60 calls a minute across its bindings. Past either limit nothing runs.
+- Host-drawn buttons, voice and typed requests are decided as before. Changes to a widget's own view (filter, sort, zoom) do not ask.
+
+A press is a signal, not proof. The page cannot see inside the frame, and one press covers the calls made in the few seconds the browser counts it.
 
 ## 9. Frontend credentials: an exception that must be designed correctly
 

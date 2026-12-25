@@ -404,14 +404,16 @@ Service trong package có thể vẽ kết quả của một tool bằng giao di
 
 **Được hỗ trợ**
 
-- Trên tool mà manifest khai báo: `_meta.ui.resourceUri` (địa chỉ `ui://`, hoặc dạng cũ `_meta["ui/resourceUri"]`) và `_meta.ui.visibility`. Node đọc tài nguyên một lần cho mỗi lần service chạy bằng `resources/read`. Tài nguyên phải là `text/html;profile=mcp-app` và tối đa 2 MiB. Tài nguyên không hiển thị được thì được ghi log, còn tool vẫn trả lời bằng chữ.
+- Trên tool mà manifest khai báo: `_meta.ui.resourceUri` (địa chỉ `ui://`, hoặc dạng cũ `_meta["ui/resourceUri"]`) và `_meta.ui.visibility`. Node đọc tài nguyên một lần cho mỗi lần service chạy bằng `resources/read`. Tài nguyên phải là `text/html;profile=mcp-app` và tối đa 2 MiB. Tài nguyên không hiển thị được thì được ghi log, còn tool vẫn trả lời bằng chữ. Trường hợp quá lớn để truyền cũng vậy: chữ ngoài ASCII được escape có thể khiến 2 MiB HTML thành khoảng 12 MiB trên đường truyền, nên một lần đọc tài nguyên nhận được tới mức đó, còn câu trả lời dài hơn chỉ làm mất app đó. Câu trả lời vượt 64 MiB vẫn làm service bị dừng.
 - Khi tool đó chạy xong cho Clark (yêu cầu gõ hoặc nói, hoặc thẻ phê duyệt), cuộc trò chuyện giữ kết quả bằng chữ và có nút **Mở bản hiện tại**, chạy app trong khung trực tiếp đã ghim. Lời gọi từ nút của widget khác không tạo khung app.
 - HTML của app chạy trong một trang proxy do node phục vụ, ở khung `srcdoc` bên trong. Cả hai khung đều là `sandbox="allow-scripts"` không có `allow-same-origin`, nên app không có origin, cookie, bộ lưu trữ hay quyền đọc trang host. Proxy cũng bỏ địa chỉ của chính nó, vốn mang frame grant, trước khi app tồn tại. Đặc tả yêu cầu proxy sandbox có `allow-same-origin` trên origin riêng; cách làm này chặt hơn, và app cần `localStorage` hoặc cookie sẽ không chạy được.
-- Chính sách là `default-src 'none'` cho phép script và style viết thẳng trong trang, `frame-src 'none'`, `form-action 'none'` và `base-uri 'none'`. `connectDomains` và `resourceDomains` là những origin tài nguyên yêu cầu **đồng thời được manifest của package khai** trong `permissions.networkOrigins` (câu hỏi cài đặt có liệt kê); phần còn lại bị bỏ. App tự chuyển trang sẽ bị gỡ. Giống widget cô lập, chính sách không kiểm soát được WebRTC.
+- Chính sách là `default-src 'none'` cho phép script và style viết thẳng trong trang, `frame-src 'none'`, `form-action 'none'` và `base-uri 'none'`. `connectDomains` và `resourceDomains` là những origin tài nguyên yêu cầu **đồng thời được manifest của package khai** trong `permissions.networkOrigins` (câu hỏi cài đặt có liệt kê); phần còn lại bị bỏ. App tự chuyển trang sẽ bị gỡ.
+- Trình duyệt không áp content security policy cho WebRTC, nên node đặt script của mình lên đầu tài liệu. Script này bỏ các constructor của WebRTC và mọi khung lồng bên trong (vì mỗi khung lại có constructor riêng); `document.write` và declarative shadow root cũng bị bỏ theo. Đây là biện pháp cố gắng tối đa, không phải ranh giới bảo mật: hãy coi mọi thứ đã đưa cho app là thứ nó có thể gửi đi.
 - Từ app: `ui/initialize`, `ui/notifications/initialized`, `ping`, `tools/call`, `ui/open-link` (hỏi người dùng trước), `ui/request-display-mode` (luôn trả `inline`) và `ui/notifications/size-changed` (chiều cao 80 đến 1200 px). Tới app: `ui/notifications/tool-input` rồi `tool-result`, sau khi bắt tay xong.
-- Mỗi lần app gọi tool là một lần bấm action binding mà node đã biên dịch khi đặt khung. Lời gọi đi qua đúng chủ sở hữu, revision, digest của binding, giới hạn tần suất, schema đầu vào, chính sách thực thi, thẻ phê duyệt và sổ hiệu ứng như nút của widget; không token hay API host nào tới được app. App chỉ gọi được tool của chính service đó và cho phép app dùng. Tool có `visibility: ["app"]` không được đưa cho model. Lời gọi mà chính sách cần hỏi sẽ trả "đang chờ phê duyệt"; chỉ thẻ của người dùng mới cho phép được, và kết quả đi vào cuộc trò chuyện chứ không quay lại app.
-- Giới hạn: 256 KiB mỗi thông điệp, 64 KiB tham số, 4 lời gọi cùng lúc, loạt 100 thông điệp nạp lại 30 cái mỗi giây, và 32 tool mỗi khung.
-- Khung chỉ chạy khi generation package đã trả lời vẫn đang chạy. Sau khi cập nhật, rollback hoặc gỡ cài đặt, khung chỉ hiện kết quả bằng chữ.
+- Mỗi lần app gọi tool là một lần bấm action binding mà node đã biên dịch khi đặt khung. Lời gọi đi qua đúng chủ sở hữu, revision, digest của binding, giới hạn tần suất, schema đầu vào, chính sách thực thi, thẻ phê duyệt và sổ hiệu ứng như nút của widget; không token hay API host nào tới được app. App chỉ gọi được tool của chính service đó và cho phép app dùng. Tool có `visibility: ["app"]` không được đưa cho model. Lời gọi mà chính sách cần hỏi sẽ trả "đang chờ phê duyệt"; chỉ thẻ của người dùng mới cho phép được, và kết quả đi vào cuộc trò chuyện chứ không quay lại app. Lời gọi do script của app tự phát ra mà không có lần bấm không phải là yêu cầu của người dùng ([§8.2](#82-lời-gọi-từ-script-của-frame)). Nút hoặc workflow do model soạn không gắn được vào tool chỉ dành cho app.
+- Giới hạn: 256 KiB mỗi thông điệp, 64 KiB tham số, 4 lời gọi cùng lúc, loạt 100 thông điệp nạp lại 30 cái mỗi giây, và 32 tool mỗi khung. Thông điệp phải là JSON thuần: dữ liệu nhị phân, thứ mà độ dài JSON không đếm được, bị từ chối. Giới hạn số câu hỏi đang chờ và số lời gọi mỗi khung ở §8.2 cũng áp dụng.
+- Khung chỉ chạy khi generation package đã trả lời vẫn đang chạy. Sau khi cập nhật, rollback hoặc gỡ cài đặt, khung chỉ hiện kết quả bằng chữ; khung đang hiện trên màn hình nhận ra trong khoảng năm giây.
+- Bên ngoài frame, bảng ghi tên package, phiên bản và nguồn của nó. App không vẽ hay sửa được dòng này.
 
 **Bị từ chối hoặc chưa hỗ trợ**
 
@@ -423,6 +425,20 @@ Service trong package có thể vẽ kết quả của một tool bằng giao di
 - Tool dạng job và tool nhận tệp không gọi được từ app; tệp trong kết quả tool không được chuyển cho app (chỉ chữ và `structuredContent`).
 
 Kiểm thử: `packages/mcp-adapters/test/apps.spec.ts`, `packages/core/test/mcp-app-document.spec.ts`, `packages/widget-host/test/mcp-app-session.spec.ts`, `apps/runtime/test/mcp-app-host.spec.ts` và hành trình trình duyệt `apps/web/e2e/mcp-app.spec.ts` với package mẫu cục bộ `apps/web/e2e/fixtures/mcp-app-service` (cần Docker hoặc Podman).
+
+### 8.2 Lời gọi từ script của frame
+
+Widget cách ly và MCP app chạy script của riêng chúng, và script đó có thể gọi một action đã gắn mà không cần ai bấm. Vì vậy node không coi lời gọi như thế là yêu cầu của người dùng. Hai loại theo cùng quy tắc.
+
+- Chính trang của node báo có thấy một lần bấm mới bên trong frame đó hay không: focus đang ở frame và trình duyệt ghi nhận một thao tác người dùng mà thao tác trên chính trang không giải thích được. Khi chỉ có thao tác gần đây trên trang là còn vướng (ví dụ vừa Tab vào frame), trang chờ thao tác đó hết hiệu lực rồi hỏi lại trình duyệt, nên lời gọi mất vài giây. Không đọc bất cứ thứ gì frame gửi lên. Bên gọi không có báo cáo này, như một chương trình dùng route action, được tính là không có lần bấm.
+- Không có lần bấm thì thao tác đọc chạy như trước, còn mọi thứ khác sẽ hỏi trên thẻ của host. Thẻ nêu widget, package và có lần bấm hay không.
+- Có lần bấm thì ghi cục bộ và ghi ra bên ngoài chạy như trước. Thao tác phá hủy, tài chính, liên lạc và thu âm/ghi hình vẫn phải hỏi.
+- Nút nhờ Clark không có thẻ để chờ, nên yêu cầu của frame khi không có lần bấm bị từ chối. Khi có lần bấm, lượt đó được ghi là do widget yêu cầu và phải hỏi cho cùng những thao tác trên.
+- Rule cho phép một thao tác không bỏ được các câu hỏi này. Lệnh cấm và rule từ chối vẫn từ chối như trước.
+- Một khung được có tối đa ba câu hỏi đang chờ (lời gọi giống hệt dùng lại thẻ cũ) và 60 lời gọi mỗi phút tính trên mọi binding. Vượt giới hạn nào thì không chạy gì.
+- Nút do host vẽ, giọng nói và yêu cầu gõ được quyết định như trước. Thay đổi cách xem của chính widget (lọc, sắp xếp, phóng to) không hỏi.
+
+Lần bấm là một tín hiệu, không phải bằng chứng. Trang không nhìn được vào trong frame, và một lần bấm bao cả các lời gọi trong vài giây trình duyệt còn ghi nhận nó.
 
 ## 9. Frontend credentials: ngoại lệ phải thiết kế đúng
 

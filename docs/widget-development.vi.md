@@ -2867,6 +2867,13 @@ là một lần fetch. Dữ liệu widget mang theo phải nằm trong một Jav
 Widget fetch file của chính nó từng chạy được trong dev host cũ nhưng báo "Failed to fetch" khi được đặt vào cuộc trò
 chuyện; giờ dev host phục vụ đúng chính sách đó (§16).
 
+Chính sách không giới hạn được WebRTC, vì trình duyệt không áp content security policy cho nó. Do đó node chạy script
+của mình trước mã của widget. Script này bỏ các constructor của WebRTC và mọi khung lồng bên trong (`iframe`, `object`,
+`embed`), vì mỗi khung lại có constructor riêng, đồng thời bỏ `document.write`, `setHTMLUnsafe` và declarative shadow
+root, nên hãy dựng nội dung widget bằng DOM thông thường. Đây là biện pháp cố gắng tối đa, không phải ranh giới bảo mật.
+Lời gọi do script của widget tự phát ra cũng không phải là yêu cầu của người dùng:
+[widgets and extensions §8.2](widgets-and-extensions.vi.md#82-lời-gọi-từ-script-của-frame).
+
 Token trình duyệt ngắn hạn, có phạm vi, là ngoại lệ duy nhất của quy tắc "widget không bao giờ giữ credential của nhà
 cung cấp", và chỉ khi package khai báo nó (§14.3). Key dài hạn ở lại trong node: service gọi tới nhà cung cấp qua node,
 và chính node gắn key vào (§14.2).

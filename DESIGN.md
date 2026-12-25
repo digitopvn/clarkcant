@@ -1123,6 +1123,8 @@ Effect actions go through the host:
 - workflow;
 - external mutation.
 
+A press the person makes and a call a frame makes are not the same thing. A button the host draws, a spoken request and a typed request are the person's instruction. A package widget or MCP app runs its own script, so its call counts as the person's only for a read, or for a write straight after a press inside that frame. Anything else, and every destructive, financial, communication or media-capture action, asks on the host card, which names the widget and says whether there was a press. A frame can never report the press itself. Details: [widgets and extensions §8.2](docs/widgets-and-extensions.md#82-a-call-from-a-frames-script).
+
 The UI must look different enough for the user to tell "viewing" apart from "doing."
 
 ---
