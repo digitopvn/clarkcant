@@ -198,6 +198,21 @@ describe("composing a surface over tables the person can change", () => {
   });
 });
 
+describe("a table the person fills in from nothing", () => {
+  it("starts with its columns and no rows, and takes the first row", async () => {
+    const instanceId = place({
+      data: { items: { columns: ["code", "name", "price"], rows: [] } },
+      props: {
+        tables: [{ key: "items", label: "Hàng", origin: "user", rowId: "code", columns: [{ key: "code", label: "Mã", type: "text" }, { key: "name", label: "Tên", type: "text" }, { key: "price", label: "Giá", type: "number" }], roles: { label: "name" }, totals: [{ label: "Tổng", total: "sum", of: "price" }] }],
+        layout: { kind: "widget", widget: "canvas.table@1", rows: "items" },
+      },
+    });
+    expect((await documentOf(instanceId)).tables.items).toEqual([]);
+    await edit(instanceId, { kind: "add", table: "items", cells: { code: "A1", price: 20000 } });
+    expect((await documentOf(instanceId)).tables.items).toEqual([expect.objectContaining({ id: "A1" })]);
+  });
+});
+
 describe("refusing a surface that could not work or was not asked for", () => {
   const film = structuredClone(TABLE_EXAMPLE) as unknown as { data: Record<string, unknown>; props: Record<string, unknown> & { tables: Record<string, unknown>[]; layout: { children: Record<string, unknown>[] } } };
   const changed = (change: (proposal: typeof film) => void): Proposal => {

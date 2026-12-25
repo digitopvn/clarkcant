@@ -55,6 +55,12 @@ describe("reading stated rows", () => {
     expect(read.ok ? "" : read.problem).toContain(problem);
   });
 
+  it("takes an empty list that says its columns, so a table can start blank", () => {
+    expect(readStatedData({ s: { columns: ["name", "price"], rows: [] } })).toEqual({ ok: true, datasets: [{ name: "s", columns: ["name", "price"], rows: [] }] });
+    expect(readStatedData({ s: { columns: ["name", "name"], rows: [] } }).ok).toBe(false);
+    expect(readStatedData({ s: { columns: ["__proto__"], rows: [] } }).ok).toBe(false);
+  });
+
   it("refuses more datasets and more rows than a tool call should carry", () => {
     const many = Object.fromEntries(
       Array.from({ length: MAX_STATED_DATASETS + 1 }, (_, i) => [`d${String(i)}`, { rows: [{ a: 1 }] }]),
@@ -179,6 +185,18 @@ describe("show_view draws rows the model passes", () => {
       data: { bench: { rows: [{ score: "12%" }, { score: {} }] } },
     });
     expect(result.text).toContain("was not shown");
+    expect(built).toEqual([]);
+  });
+
+  it("refuses a chart over no rows before keeping anything", async () => {
+    const kept: StatedDatasetInput[] = [];
+    const { tool, built } = await chartTool((input) => {
+      kept.push(input);
+      return "dataset_kept";
+    });
+    const result = await tool.execute({ view: "canvas.bar@1", props: { datasetRef: "bench" }, data: { bench: { columns: ["model", "score"], rows: [] } } });
+    expect(result.text).toContain("only a table in props.tables can start empty");
+    expect(kept).toEqual([]);
     expect(built).toEqual([]);
   });
 

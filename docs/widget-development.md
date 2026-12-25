@@ -902,6 +902,9 @@ A table with `rowId` names each row by that column, and other tables follow a ro
 name and is refused when it is taken. A row added without one can be given it once in its cell, and the rows that
 followed it keep following it; after that the name stays.
 
+A table may start with no rows for the person to fill in: give its dataset `columns` and `"rows": []`. Charts and other
+views need rows.
+
 A feed can also narrow rows with `{ "op": "filter-range", "field", "key", "side": "from" | "to" }`. On such rows
 `filter-equals` also takes a `string-list` key and keeps the rows that hold any of its values, so chips, a multiselect or
 the rows selected in one part narrow another. A key at `""` or an empty list filters nothing, and an emptied control sets

@@ -903,6 +903,9 @@ Bảng có `rowId` gọi tên mỗi dòng theo cột đó, và các bảng khác
 tên, và bị từ chối nếu tên đã có. Dòng được thêm mà chưa có tên thì được điền một lần ngay trong ô, các dòng đang bám
 theo nó vẫn bám theo; sau đó tên giữ nguyên.
 
+Bảng có thể bắt đầu chưa có dòng nào để người dùng tự điền: cho dataset của nó `columns` và `"rows": []`. Biểu đồ và các
+kiểu hiển thị khác vẫn cần có dòng.
+
 Feed còn lọc được các dòng bằng `{ "op": "filter-range", "field", "key", "side": "from" | "to" }`. Trên các dòng này,
 `filter-equals` còn nhận khoá kiểu `string-list` và giữ những dòng có một trong các giá trị đó, nên chip, ô chọn nhiều hay
 các dòng được chọn ở một phần lọc được phần khác. Khoá bằng `""` hoặc danh sách rỗng thì không lọc gì, và ô điều khiển bị
