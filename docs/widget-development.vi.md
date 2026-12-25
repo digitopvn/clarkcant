@@ -3605,6 +3605,14 @@ chính gói khi phiên bản thay đổi. Cạnh frame, host nói bản dựng n
 bản dựng mới bị lỗi (kèm các lỗi), nó đang chờ người dùng trong hộp thư, hoặc chính sách đã từ chối nó. Câu "đang hiện bản
 dựng thành công gần nhất" được nói đúng khi đó là thứ cuộc hội thoại đang hiện.
 
+**Điều khiển xem thử.** Cạnh frame widget của một phiên phát triển, **Xem thử** mở các điều khiển như ở dev host. Theme
+và giảm chuyển động áp cho vùng quanh frame, nên widget được báo theo đúng cách nó được báo theme của ứng dụng, còn cài
+đặt của bạn giữ nguyên; yêu cầu giảm chuyển động từ hệ thống hoặc từ cài đặt của bạn vẫn được ưu tiên. Điều khiển khung
+thu frame về một trong các bề rộng xem thử. Điều khiển fixture hiện một tệp trong thư mục `fixtures/` của bản dựng đang
+chạy trên một bản sao thứ hai của frame: không gì bản sao ghi được giữ lại, và nó không được cấp action, tệp, job hay
+token, trong khi widget với dữ liệu của chính nó vẫn được nạp. Các đầu vào migration `state-v<N>.json`,
+`dev-host-services.json` và fixture quá 64 KiB không được liệt kê, và tối đa 32 fixture được liệt kê.
+
 Chính sách thực thi quyết định mỗi lần cài như mọi lần cài khác. Một phiên do Clark bắt đầu được quyết định như đề xuất
 của chính Clark, nên chế độ có kiểm soát hỏi trước lần cài đầu tiên của nó; còn phiên bắt đầu qua route của chủ máy là
 yêu cầu của bạn. Khi chế độ yêu cầu hỏi, lần cài đầu tiên là một câu hỏi, và mỗi lần dựng làm đổi những gì gói tiếp cận cũng vậy:
@@ -4005,8 +4013,8 @@ Mục này nói rõ phần nào của tài liệu đã có code, để không ai
   xuất của Clark, chỉ facet frame và dữ liệu, dọn dẹp các bản dựng đã bị thay thế, chỉ mount lại frame, và trạng thái
   bản dựng do host sở hữu. Ghim một widget đang phát triển đã
   chạy được, và tách nó ra cửa sổ desktop riêng cũng vậy (§11), cửa sổ đó hiện trạng thái bản dựng mà không kèm đường
-  dẫn thư mục. Các điều khiển fixture, viewport, theme và reduced motion của dev host đặt cạnh một frame trên node thì
-  chưa có.
+  dẫn thư mục. Các điều khiển xem thử fixture, viewport, theme và reduced motion nằm cạnh frame trong cửa sổ hội thoại
+  (§16); cửa sổ tách riêng không có.
 - State bền của widget cách ly, migration khai báo do host chạy, và `ephemeralStateKeys` (§15).
 - Gỡ / khôi phục / quay về package từ Settings và qua `manage_package` trong hội thoại; dữ liệu được giữ.
 - Câu hỏi capability đang chờ được trả lời trong Settings (do host sở hữu; model không duyệt được). Frame chỉ

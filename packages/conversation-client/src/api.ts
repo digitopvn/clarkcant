@@ -138,6 +138,7 @@ import {
   type SettingsTab,
   type Suggestion,
   type VoiceCapabilities,
+  type WidgetDevFixtures,
   type WidgetDevFolderForgetResult,
   type WidgetDevSessionCreate,
   type UnreadListingFields,
@@ -176,6 +177,7 @@ import {
   webSessionListSchema,
   webSignInCodeSchema,
   webSignInCodeStateSchema,
+  widgetDevFixturesSchema,
   widgetDevFolderForgetResultSchema,
   widgetDevSessionViewSchema,
   type NodeEnvironment,
@@ -2906,6 +2908,13 @@ export class GatewayClient {
   /** A live widget authoring session: its newest build, what runs, and whether that is the last good build. */
   async widgetDevSession(sessionId: string): Promise<WidgetDevSessionRead> {
     return this.#readDevSession(this.#call("GET", `/widget-dev/sessions/${encodeURIComponent(sessionId)}`));
+  }
+
+  /** The running build's fixtures, for previewing the widget's states beside it. */
+  async widgetDevFixtures(sessionId: string): Promise<WidgetDevFixtures> {
+    const read = widgetDevFixturesSchema.safeParse(await this.#call("GET", `/widget-dev/sessions/${encodeURIComponent(sessionId)}/fixtures`));
+    if (!read.success) throw await this.#unreadable(read.error);
+    return read.data;
   }
 
   /** Start developing the package in a folder on the node, placed in `conversationId` once a build of it runs. */

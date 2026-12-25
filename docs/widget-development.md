@@ -3617,6 +3617,14 @@ package's own migrations when the version changes. Beside the frame, the host sa
 it is not the newest, why: the new build failed (with the problems), it waits for the person in the inbox, or the policy
 refused it. "Showing the last successful build" is said exactly when that is what the conversation shows.
 
+**Preview controls.** Beside the frame of a dev session's widget, **Preview** opens the controls the dev host has.
+Theme and reduced motion apply to the area around the frame, so the widget is told them the way it is told the app's,
+and your own settings stay as they are; reduced motion asked for by the system or by your setting still wins. The width
+control narrows the frame to one of the preview widths. The fixture control shows a file of the running build's
+`fixtures/` folder on a second copy of the frame: nothing the copy writes is kept, and it is offered no action, file,
+job or token, while the widget with its own data stays loaded. The `state-v<N>.json` migration inputs,
+`dev-host-services.json` and a fixture over 64 KiB are not offered, and at most 32 are.
+
 The execution policy decides each install as it decides any other. A session Clark started is decided as Clark's own
 proposal, so guarded mode asks before its first install, while a session started on the owner's route is your request. When the
 mode asks, the first install is a question, and so is every build that changes what the package reaches: declared
@@ -4019,8 +4027,8 @@ This section states which parts of the document already have code, so that nobod
   host, immutable generations, last-known-good, policy-decided installs under a reach-bound consent scope, Clark-started
   sessions confined to the widget workspace and project roots the person configured and decided as Clark's proposal, frame and data facets
   only, cleanup of superseded builds, frame-only remount, and host-owned build status. Pinning a dev widget works, and so does detaching it into its own desktop window (§11),
-  which shows its build status without the folder path. The dev host's fixture, viewport, theme and reduced-motion
-  controls beside a node frame are not yet available.
+  which shows its build status without the folder path. Fixture, viewport, theme and reduced-motion preview controls
+  sit beside the frame in the conversation window (§16); a detached window has none.
 - Durable state for isolated widgets, declarative host-run migrations, and `ephemeralStateKeys` (§15).
 - Remove / restore / roll back a package from Settings and via `manage_package` in the conversation; data is kept.
 - Pending capability questions are answered in Settings (host-owned; the model cannot approve them). The frame only

@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import {
   WIDGET_DEV_ALLOWED_ISOLATIONS,
+  WIDGET_DEV_PREVIEW_LIMITS,
   messageBlockSchema,
   nowInstant,
   type CommandCard,
@@ -11,6 +12,7 @@ import {
   type PackageManifest,
   type TurnOrigin,
   type WidgetDevActivation,
+  type WidgetDevFixtures,
   type WidgetDevSessionView,
   type WidgetDevStopReason,
   type WidgetDevTrigger,
@@ -99,6 +101,8 @@ export interface WidgetDevSessions {
   /** What the node knows about a session now. Reading changes nothing: it neither builds nor installs. */
   get(sessionId: string): WidgetDevSessionView | undefined;
   list(): WidgetDevSessionView[];
+  /** The fixtures of the build the session runs, for a preview. Undefined for a session this node does not have. */
+  fixtures(sessionId: string): WidgetDevFixtures | undefined;
   rebuild(sessionId: string): Promise<WidgetDevResult<WidgetDevSessionView>>;
   stop(sessionId: string): Promise<WidgetDevResult<WidgetDevSessionView>>;
   /**
@@ -195,6 +199,28 @@ const refusal = (status: number, code: string, message: string) => ({ ok: false 
 
 function sameRoot(a: string, b: string): boolean {
   return process.platform === "win32" || process.platform === "darwin" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+/**
+ * The fixtures a built package declares for its own states. The dev host's service and state-migration files sit in the
+ * same folder and are not states of the widget, so they are left out, as is a fixture too large to hand to a page.
+ */
+function previewFixtures(path: string): WidgetDevFixtures["fixtures"] {
+  try {
+    return Object.entries(readPackage(path).fixtures)
+      .filter(
+        ([id, props]) =>
+          id.length <= 80 &&
+          id !== "dev-host-services" &&
+          !/^state-v\d+$/u.test(id) &&
+          Buffer.byteLength(JSON.stringify(props)) <= WIDGET_DEV_PREVIEW_LIMITS.fixtureBytes,
+      )
+      .sort(([left], [right]) => Number(right === "default") - Number(left === "default") || left.localeCompare(right))
+      .slice(0, WIDGET_DEV_PREVIEW_LIMITS.fixtures)
+      .map(([id, props]) => ({ id, props }));
+  } catch {
+    return [];
+  }
 }
 
 function manifestAt(path: string): PackageManifest | undefined {
@@ -1163,6 +1189,15 @@ export function createWidgetDevSessions(
 
     list() {
       return readDevSessions(dataDir()).map(viewOf);
+    },
+
+    fixtures(sessionId) {
+      const stored = read(sessionId);
+      if (stored === undefined) return undefined;
+      const running = stored.running;
+      const path = running === undefined ? undefined : cachedLocalSnapshotPath(cacheRoot(), running.generation.digest);
+      if (running === undefined || path === undefined) return { fixtures: [] };
+      return { generation: running.generation.generation, fixtures: previewFixtures(path) };
     },
 
     async rebuild(sessionId) {

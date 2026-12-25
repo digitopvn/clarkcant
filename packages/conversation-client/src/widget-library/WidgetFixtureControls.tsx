@@ -19,14 +19,20 @@ import { useT } from "../i18n/locale-context.tsx";
  */
 
 export interface WidgetFixtureControlsProps {
-  preview: PreviewState;
+  preview: Omit<PreviewState, "viewport"> & { viewport: string };
   fixtures: readonly string[];
+  /** The viewports offered: the preview vocabulary's, unless a surface adds one of its own. */
+  viewports?: readonly string[];
+  /** How an option reads; the value itself when absent. */
+  label?: (control: "fixture" | "viewport" | "theme", value: string) => string;
   onChange: (action: PreviewAction) => void;
 }
 
 export function WidgetFixtureControls({
   preview,
   fixtures,
+  viewports = PREVIEW_VIEWPORTS,
+  label = (_control, value) => value,
   onChange,
 }: WidgetFixtureControlsProps): ReactElement {
   const t = useT();
@@ -41,7 +47,7 @@ export function WidgetFixtureControls({
         >
           {fixtures.map((id) => (
             <option key={id} value={id}>
-              {id}
+              {label("fixture", id)}
             </option>
           ))}
         </select>
@@ -54,9 +60,9 @@ export function WidgetFixtureControls({
           onChange={(event) => onChange({ kind: "viewport", value: event.target.value })}
           data-widget-lab-viewport="true"
         >
-          {PREVIEW_VIEWPORTS.map((viewport) => (
+          {viewports.map((viewport) => (
             <option key={viewport} value={viewport}>
-              {viewport}
+              {label("viewport", viewport)}
             </option>
           ))}
         </select>
@@ -71,7 +77,7 @@ export function WidgetFixtureControls({
         >
           {PREVIEW_THEMES.map((theme) => (
             <option key={theme} value={theme}>
-              {theme}
+              {label("theme", theme)}
             </option>
           ))}
         </select>

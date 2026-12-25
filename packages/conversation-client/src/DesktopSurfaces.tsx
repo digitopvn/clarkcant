@@ -39,6 +39,7 @@ import { type DetachedPerformHandoff, markFrameDetached } from "./frame-performs
 import { shellArtifactFiles, useWidgetArtifactHost } from "./widget-artifacts.tsx";
 import { useWidgetLinkHost } from "./widget-links.tsx";
 import { useWidgetPinHost } from "./widget-pin-request.tsx";
+import { WidgetDevPreview } from "./widget-dev-preview.tsx";
 import { WidgetDevStatus } from "./widget-dev-status.tsx";
 import { type AppearanceSnapshot, type AttachmentRef, type WidgetPerformRequest, isCompositionOperation, randomUuid } from "@clarkcant/contracts";
 import { readAppearanceSnapshot } from "./appearance.ts";
@@ -360,6 +361,8 @@ export function PinnedLiveSurface({
    * to the window through the host, which reports what the frame there answered.
    */
   const [detachedOpen, setDetachedOpen] = useState(false);
+  // Counts the builds a dev session has put on screen, so what was read from a build is read again.
+  const [devBuild, setDevBuild] = useState(0);
   useEffect(() => {
     if (!detachedOpen) return undefined;
     const forward = shellDetachBridge()?.forwardWidgetPerform;
@@ -835,6 +838,37 @@ export function PinnedLiveSurface({
    */
   if (live.kind === "isolated-frame") {
     const frame = live.frame;
+    const development = live.development;
+    const withDevPreview = (mounted: ReactElement): ReactElement =>
+      development === undefined || frame === null ? (
+        mounted
+      ) : (
+        <WidgetDevPreview
+          client={client}
+          sessionId={development.sessionId}
+          build={devBuild}
+          renderFixture={(fixture) => (
+            // A copy of the running build with stand-in props: no state is kept, no action, file, job or token is offered.
+            <WidgetFrame
+              preview
+              instanceId={live.instanceId}
+              url={client.nodeUrl(frame.url)}
+              urlExpiresAt={frame.urlExpiresAt}
+              renewUrl={renewFrameUrl}
+              title={t("shell.dev.previewTitle").replace("{title}", title ?? instanceId).replace("{name}", fixture.id)}
+              props={fixture.props}
+              brokeredCapabilities={[]}
+              allowedOrigins={frame.allowedOrigins}
+              knownActionBindings={[]}
+              invokeAction={() => Promise.resolve({ status: "refused" as const, message: t("shell.dev.previewRefused") })}
+              revision={live.revision}
+              chrome={{ focus: () => panel.current?.focus(), resize: () => undefined, openExternal: linkHost.open }}
+            />
+          )}
+        >
+          {mounted}
+        </WidgetDevPreview>
+      );
     return (
       <div
         ref={panel}
@@ -852,7 +886,14 @@ export function PinnedLiveSurface({
           running build re-reads this surface, which remounts only the frame.
         */}
         {live.development !== undefined && (
-          <WidgetDevStatus client={client} sessionId={live.development.sessionId} onRunningChange={() => void load()} />
+          <WidgetDevStatus
+            client={client}
+            sessionId={live.development.sessionId}
+            onRunningChange={() => {
+              setDevBuild((count) => count + 1);
+              void load();
+            }}
+          />
         )}
         {playbackAllowed && frame !== null && !detachedOpen && (
           <button
@@ -950,78 +991,80 @@ export function PinnedLiveSurface({
             {live.textFallback ?? title ?? instanceId}
           </p>
         ) : (
-        <WidgetFrame
-          instanceId={live.instanceId}
-          url={client.nodeUrl(frame.url)}
-          urlExpiresAt={frame.urlExpiresAt}
-          renewUrl={renewFrameUrl}
-          {...(frame.offeredActions === undefined ? {} : { offeredActions: frame.offeredActions })}
-          title={title ?? instanceId}
-          props={live.props}
-          state={live.state}
-          stateRevision={live.stateRevision}
-          ephemeralStateKeys={live.ephemeralStateKeys}
-          /*
-           * State writes, what the widget says it shows, and presses: mapped to the widget's answers in one place shared
-           * with the detached window (`frame-host-callbacks.ts`). A read-only frame is wired the same way on purpose —
-           * the node is what refuses, so there is one answer to "may this be written". Every press goes through the
-           * same route a click in the conversation takes, against the same instance, digest and revision — so a widget
-           * in a frame is not a second way to reach an effect.
-           */
-          {...frameHostCallbacks({
-            transport: {
-              saveState: (write) => {
-                const saved = client.saveWidgetState(conversationId, instanceId, write);
-                frameWrite.current = saved.catch(() => undefined);
-                return saved;
+        withDevPreview(
+          <WidgetFrame
+            instanceId={live.instanceId}
+            url={client.nodeUrl(frame.url)}
+            urlExpiresAt={frame.urlExpiresAt}
+            renewUrl={renewFrameUrl}
+            {...(frame.offeredActions === undefined ? {} : { offeredActions: frame.offeredActions })}
+            title={title ?? instanceId}
+            props={live.props}
+            state={live.state}
+            stateRevision={live.stateRevision}
+            ephemeralStateKeys={live.ephemeralStateKeys}
+            /*
+             * State writes, what the widget says it shows, and presses: mapped to the widget's answers in one place shared
+             * with the detached window (`frame-host-callbacks.ts`). A read-only frame is wired the same way on purpose —
+             * the node is what refuses, so there is one answer to "may this be written". Every press goes through the
+             * same route a click in the conversation takes, against the same instance, digest and revision — so a widget
+             * in a frame is not a second way to reach an effect.
+             */
+            {...frameHostCallbacks({
+              transport: {
+                saveState: (write) => {
+                  const saved = client.saveWidgetState(conversationId, instanceId, write);
+                  frameWrite.current = saved.catch(() => undefined);
+                  return saved;
+                },
+                publishSemantic: async (proposal, signal) => {
+                  await client.publishWidgetSemantic(conversationId, instanceId, proposal, signal);
+                },
+                invokeAction: (press, binding) =>
+                  client.invokeAction(conversationId, instanceId, {
+                    actionBindingId: press.actionBindingId,
+                    expectedRevision: press.expectedRevision,
+                    expectedBindingDigest: binding.bindingDigest,
+                    input: press.input,
+                    invocationId: press.invocationId,
+                  }),
               },
-              publishSemantic: async (proposal, signal) => {
-                await client.publishWidgetSemantic(conversationId, instanceId, proposal, signal);
-              },
-              invokeAction: (press, binding) =>
-                client.invokeAction(conversationId, instanceId, {
-                  actionBindingId: press.actionBindingId,
-                  expectedRevision: press.expectedRevision,
-                  expectedBindingDigest: binding.bindingDigest,
-                  input: press.input,
-                  invocationId: press.invocationId,
-                }),
-            },
-            bindings: live.bindings,
-            t,
-            // The conversation is where an approval card, or anything else the action said, appears.
-            onTimeline,
-            // A refusal may be the service having stopped; re-reading shows why without waiting for the next poll.
-            onPressRefused: () => void load(),
-          })}
-          contextBindings={live.bindings.flatMap((entry) =>
-            entry.contextRefs !== undefined && entry.contextRefs.length > 0 ? [entry.actionBindingId] : [],
-          )}
-          brokeredCapabilities={frame.grantedCapabilities}
-          allowedOrigins={frame.allowedOrigins}
-          knownActionBindings={live.bindings.map((entry) => entry.actionBindingId)}
-          actionAvailability={live.bindings.flatMap((entry) =>
-            entry.available === undefined
-              ? []
-              : [
-                  {
-                    actionBindingId: entry.actionBindingId,
-                    available: entry.available,
-                    ...(entry.unavailableReason === undefined ? {} : { reason: entry.unavailableReason }),
-                  },
-                ],
-          )}
-          revision={live.revision}
-          chrome={{
-            focus: () => panel.current?.focus(),
-            resize: () => undefined,
-            requestPin: pinHost.request,
-            openExternal: linkHost.open,
-          }}
-          artifacts={artifactHost.broker}
-          jobs={frameJobBroker(shellJobTransport(client, conversationId, instanceId))}
-          tokens={offersBrowserTokens(frame) ? frameTokenBroker(shellTokenTransport(client, conversationId, instanceId)) : undefined}
-        />
+              bindings: live.bindings,
+              t,
+              // The conversation is where an approval card, or anything else the action said, appears.
+              onTimeline,
+              // A refusal may be the service having stopped; re-reading shows why without waiting for the next poll.
+              onPressRefused: () => void load(),
+            })}
+            contextBindings={live.bindings.flatMap((entry) =>
+              entry.contextRefs !== undefined && entry.contextRefs.length > 0 ? [entry.actionBindingId] : [],
+            )}
+            brokeredCapabilities={frame.grantedCapabilities}
+            allowedOrigins={frame.allowedOrigins}
+            knownActionBindings={live.bindings.map((entry) => entry.actionBindingId)}
+            actionAvailability={live.bindings.flatMap((entry) =>
+              entry.available === undefined
+                ? []
+                : [
+                    {
+                      actionBindingId: entry.actionBindingId,
+                      available: entry.available,
+                      ...(entry.unavailableReason === undefined ? {} : { reason: entry.unavailableReason }),
+                    },
+                  ],
+            )}
+            revision={live.revision}
+            chrome={{
+              focus: () => panel.current?.focus(),
+              resize: () => undefined,
+              requestPin: pinHost.request,
+              openExternal: linkHost.open,
+            }}
+            artifacts={artifactHost.broker}
+            jobs={frameJobBroker(shellJobTransport(client, conversationId, instanceId))}
+            tokens={offersBrowserTokens(frame) ? frameTokenBroker(shellTokenTransport(client, conversationId, instanceId)) : undefined}
+          />,
+        )
         )}
       </div>
     );

@@ -1001,6 +1001,40 @@ describe("a widget dev session", () => {
     expect((await call("DELETE", `/widget-dev/sessions/${started.sessionId}`, undefined, { "x-clarkcant-surface": "mcp" })).status).toBe(200);
   });
 
+  it("hands a client the running build's fixtures for a preview, without the files that are not widget states", async () => {
+    mkdirSync(join(root, "fixtures"), { recursive: true });
+    const fixture = (name: string, value: unknown): void => writeFileSync(join(root, "fixtures", `${name}.json`), JSON.stringify(value));
+    fixture("empty", { title: "" });
+    fixture("default", { title: "Timer" });
+    fixture("compact", { title: "T" });
+    fixture("state-v1", { count: 1 });
+    fixture("dev-host-services", { services: [] });
+    fixture("huge", { title: "x".repeat(70_000) });
+    const started = session(await call("POST", "/widget-dev/sessions", { root }));
+
+    const read = await call("GET", `/widget-dev/sessions/${started.sessionId}/fixtures`, undefined, { "x-clarkcant-surface": "mcp" });
+    expect(read.status).toBe(200);
+    expect(read.body).toEqual({
+      generation: 1,
+      fixtures: [
+        { id: "default", props: { title: "Timer" } },
+        { id: "compact", props: { title: "T" } },
+        { id: "empty", props: { title: "" } },
+      ],
+    });
+
+    // The running build's files, not the folder's: an edit that no build has taken in is not shown.
+    fixture("default", { title: "Edited" });
+    expect((await call("GET", `/widget-dev/sessions/${started.sessionId}/fixtures`)).body).toMatchObject({ fixtures: [{ props: { title: "Timer" } }, {}, {}] });
+    await call("POST", `/widget-dev/sessions/${started.sessionId}/rebuild`);
+    expect((await call("GET", `/widget-dev/sessions/${started.sessionId}/fixtures`)).body).toMatchObject({
+      generation: 2,
+      fixtures: [{ id: "default", props: { title: "Edited" } }, {}, {}],
+    });
+    expect((await call("GET", "/widget-dev/sessions/wds_absent/fixtures")).status).toBe(404);
+    expect((await call("POST", `/widget-dev/sessions/${started.sessionId}/fixtures`)).status).toBe(405);
+  });
+
   it("refuses a package id another session or another install already owns", async () => {
     const first = session(await call("POST", "/widget-dev/sessions", { root }));
     expect(first.activation.state).toBe("active");

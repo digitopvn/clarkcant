@@ -65,6 +65,8 @@ export interface WidgetFrameProps {
   renewUrl?: () => Promise<FrameSource>;
   /** What the frame is a view of, for assistive technology and for the text a loading frame shows. */
   title: string;
+  /** A copy of the widget shown with stand-in data: nothing outside the frame, such as a perform Clark asks for, reaches it. */
+  preview?: boolean | undefined;
   /** The document's declared type, used for the monospace-ish width a widget preview wants. */
   props: Record<string, unknown>;
   /** The durable state the node holds for this instance, already migrated to what this widget version expects. */
@@ -396,7 +398,7 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
     });
     session.current = live;
     // Findable by instance for as long as this document is mounted, so Clark's perform reaches this frame and no other.
-    const unregister = registerMountedFrame(input.instanceId, live);
+    const unregister = latest.current.preview === true ? undefined : registerMountedFrame(input.instanceId, live);
 
     const onMessage = (event: MessageEvent): void => {
       const matches = frame.contentWindow !== null && event.source === frame.contentWindow;
@@ -433,7 +435,7 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
     window.addEventListener("message", onMessage);
     return () => {
       window.removeEventListener("message", onMessage);
-      unregister();
+      unregister?.();
       semantic.dispose();
       live.dispose();
       session.current = undefined;
@@ -507,7 +509,12 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
 
   const failed = mount.failure !== undefined;
   return (
-    <div className="cc-widget-frame" data-widget-frame={input.instanceId} data-frame-status={failed ? "failed" : status}>
+    <div
+      className="cc-widget-frame"
+      data-widget-frame={input.instanceId}
+      data-widget-frame-preview={input.preview === true ? "true" : undefined}
+      data-frame-status={failed ? "failed" : status}
+    >
       <iframe
         ref={element}
         className="cc-widget-frame-document"
