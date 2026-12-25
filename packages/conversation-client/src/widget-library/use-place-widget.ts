@@ -2,6 +2,12 @@ import { useCallback, useRef } from "react";
 
 import type { GatewayClient, Timeline } from "../api.ts";
 
+/** A name for one press of Add. Not `randomUUID`, which a page opened over plain HTTP does not have. */
+export function newPlaceRequestId(): string {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  return `place_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
 /** Puts an installed frame widget into the conversation on screen, or into a new one when there is none yet. */
 export type PlaceWidget = (input: { widgetId: string; packageId: string; requestId: string }) => Promise<void>;
 

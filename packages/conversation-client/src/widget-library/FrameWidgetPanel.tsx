@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 
 import type { WidgetCatalogEntry } from "@clarkcant/widget-catalog";
 
@@ -6,7 +6,7 @@ import { GatewayError } from "../api.ts";
 import { useT } from "../i18n/locale-context.tsx";
 import type { MessageKey } from "../i18n/messages.ts";
 import type { InstalledPlacement } from "./installed-entries.ts";
-import type { PlaceWidget } from "./use-place-widget.ts";
+import { newPlaceRequestId, type PlaceWidget } from "./use-place-widget.ts";
 
 /**
  * The detail of a widget that runs in its own frame, with the one way to put it into the conversation.
@@ -32,14 +32,14 @@ export function FrameWidgetPanel({
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<MessageKey | undefined>(undefined);
   // Named once per card view, so a press after a lost answer is the same request and places nothing twice.
-  const requestId = useRef(`place_${crypto.randomUUID()}`);
+  const [requestId] = useState(newPlaceRequestId);
 
   const add = async (): Promise<void> => {
     if (placement === undefined || placing === undefined || busy) return;
     setBusy(true);
     setFailure(undefined);
     try {
-      await placing.onPlace({ widgetId: placement.widgetId, packageId: placement.packageId, requestId: requestId.current });
+      await placing.onPlace({ widgetId: placement.widgetId, packageId: placement.packageId, requestId });
     } catch (cause) {
       setFailure(failureKey(cause));
     } finally {
