@@ -1179,3 +1179,17 @@ it("tells a newly loaded document again which actions can run, since the one bef
   session.init();
   expect(posted.map((message) => message.kind)).toEqual(["init", "actions", "init", "actions"]);
 });
+
+it("tells the frame the app's language before init, and again only when it changes", () => {
+  const { session, posted } = makeSession({ locale: "vi" });
+  session.announceLocale("vi");
+  session.init();
+  session.announceLocale("vi");
+  session.announceLocale("not a tag");
+  session.announceLocale("en");
+  expect(posted).toEqual([
+    { kind: "locale.changed", nonce: NONCE, locale: "vi" },
+    expect.objectContaining({ kind: "init" }),
+    { kind: "locale.changed", nonce: NONCE, locale: "en" },
+  ]);
+});

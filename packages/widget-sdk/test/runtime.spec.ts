@@ -1094,3 +1094,34 @@ describe("actions.perform@1", () => {
     expect(performed(bus)).toEqual([expect.objectContaining({ status: "refused", code: "EXTENSION_NOT_OFFERED" })]);
   });
 });
+
+describe("the app's language", () => {
+  const speak = (locale: string, nonce = NONCE) => ({ kind: "locale.changed", nonce, locale });
+
+  it("is known when the widget mounts, and followed as it changes", () => {
+    const bus = channel();
+    const runtime = createWidgetRuntime({ endpoint: bus.endpoint });
+    const heard: string[] = [];
+    let atMount: string | undefined;
+    runtime.api().locale.subscribe((locale) => heard.push(locale));
+    runtime.api().lifecycle.onMount(() => {
+      atMount = runtime.api().locale.current();
+    });
+    bus.deliver(speak("vi"));
+    bus.deliver(initMessage());
+    bus.deliver(speak("vi"));
+    bus.deliver(speak("en"));
+    expect(atMount).toBe("vi");
+    expect(heard).toEqual(["vi", "en"]);
+    expect(runtime.api().locale.current()).toBe("en");
+  });
+
+  it("is not taken from another frame's nonce, before or after init", () => {
+    const bus = channel();
+    const runtime = createWidgetRuntime({ endpoint: bus.endpoint });
+    bus.deliver(speak("en", "another-frame-nonce"));
+    bus.deliver(initMessage());
+    bus.deliver(speak("en", "another-frame-nonce"));
+    expect(runtime.api().locale.current()).toBeUndefined();
+  });
+});

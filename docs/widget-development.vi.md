@@ -2044,6 +2044,9 @@ Author-facing target:
 
     semantic.publish(summary, selectedIds, values?)
 
+    locale.current()
+    locale.subscribe(handler)
+
     artifacts.available()
     artifacts.pick({ accept? })
     artifacts.read(ref, { offset, length })
@@ -2071,6 +2074,10 @@ Kiểu đã ship là `WidgetAuthorApi` trong `packages/widget-sdk/src/index.ts`.
   không available. `actions.subscribe(handler)` được gọi khi điều đó thay đổi. Host chỉ gửi thông tin này cho binding
   có service phía sau, và chỉ khi câu trả lời thay đổi. Hãy vô hiệu hoá control đó và hiển thị lý do; phần còn lại của
   widget vẫn hoạt động.
+- `locale.current()` là ngôn ngữ app đang hiển thị (`vi` hoặc `en`), đã có sẵn khi `lifecycle.onMount` chạy, và
+  `locale.subscribe(handler)` theo dõi khi đổi mà không tải lại frame. Nó là `undefined` trên host không nói, nên hãy
+  lùi về `navigator.language`. Host gửi nó dưới dạng `{ kind: "locale.changed", nonce, locale }` ngay trước `init` và
+  mỗi lần đổi; runtime cũ hơn chỉ từ chối đúng message đó và vẫn chạy như trước.
 - `host.resize({ height })` được host tôn trọng: host đặt chiều cao frame theo yêu cầu, giới hạn trong 80–1200 px.
   Frame mở ở 200 px cho tới khi widget yêu cầu.
 - Các message host gửi trước khi runtime của SDK load xong được đệm lại và phát lại đúng thứ tự, nên message
@@ -2122,8 +2129,8 @@ của widget có thể chạy trước khi cầu nối xuất hiện, nên nó �
 
     start();
 
-Các template `blank`, `form` và `dashboard` của `clark widget init` chính là đoạn code này kèm style và theme của host,
-sẵn để sửa. Policy của frame (§14) cũng quyết định các file được làm gì:
+Các template `blank`, `form` và `dashboard` của `clark widget init` chính là đoạn code này kèm style, theme của host và
+ngôn ngữ của app, sẵn để sửa. Policy của frame (§14) cũng quyết định các file được làm gì:
 
 - Code nằm trong file script. Phần tử `<script>` viết thẳng trong trang và thuộc tính `on…` không chạy; style viết
   thẳng thì có.

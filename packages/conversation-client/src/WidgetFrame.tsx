@@ -24,7 +24,7 @@ import {
 } from "@clarkcant/widget-host/session";
 
 import { registerMountedFrame } from "./frame-performs.ts";
-import { useT } from "./i18n/locale-context.tsx";
+import { useLocale, useT } from "./i18n/locale-context.tsx";
 import { useWidgetAppearance } from "./use-widget-appearance.ts";
 import { createSemanticSettler, gatePress } from "./semantic-settle.ts";
 
@@ -221,6 +221,9 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
   const appearance = useWidgetAppearance(element);
   const latestAppearance = useRef(appearance);
   latestAppearance.current = appearance;
+  const locale = useLocale();
+  const latestLocale = useRef(locale);
+  latestLocale.current = locale;
   const session = useRef<FrameSession | undefined>(undefined);
   const nonce = useRef<string>(newNonce());
   /*
@@ -311,6 +314,7 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
       nonce: nonce.current,
       props: latest.current.props,
       ...(latestAppearance.current === undefined ? {} : { appearance: latestAppearance.current }),
+      locale: latestLocale.current,
       ...(latest.current.state === undefined ? {} : { state: latest.current.state }),
       ...(latest.current.stateRevision === undefined ? {} : { stateRevision: latest.current.stateRevision }),
       ...(latest.current.ephemeralStateKeys === undefined ? {} : { ephemeralStateKeys: latest.current.ephemeralStateKeys }),
@@ -444,6 +448,10 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
   useEffect(() => {
     if (appearance !== undefined) session.current?.announceAppearance(appearance);
   }, [appearance]);
+
+  useEffect(() => {
+    session.current?.announceLocale(locale);
+  }, [locale]);
 
   /*
    * What the node last said about the service-backed bindings, passed on as it changes. The session holds it until

@@ -18,6 +18,9 @@ import { appearanceSnapshotSchema, type AppearanceSnapshot } from "@clarkcant/co
 export const BRIDGE_PROTOCOL = "agent.widgetbridge";
 export const BRIDGE_VERSION = 2;
 export const APPEARANCE_EXTENSION = "appearance@1";
+
+/** A language tag such as `vi` or `en-US`. */
+export const localeTagSchema = z.string().max(35).regex(/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/);
 /**
  * The frame's own script failed: `failures@1`.
  *
@@ -244,6 +247,12 @@ export const hostToWidgetSchema = z.discriminatedUnion("kind", [
     revision: appearanceSnapshotSchema.shape.revision,
     appearance: appearanceSnapshotSchema,
   }).refine((message) => message.revision === message.appearance.revision, {message: "appearance revision must match its snapshot"}),
+  /**
+   * The language the app is shown in. Sent before `init`, so `locale.current()` already answers when the widget mounts,
+   * and again when it changes. A message of its own rather than a field of `init`, which a runtime older than this would
+   * refuse whole; such a runtime refuses only this one and carries on.
+   */
+  z.strictObject({ kind: z.literal("locale.changed"), nonce: z.string().min(16).max(200), locale: localeTagSchema }),
   z.strictObject({
     kind: z.literal("props"),
     nonce: z.string().min(16).max(200),
@@ -526,6 +535,11 @@ export interface ActionAvailability {
 }
 
 export interface WidgetAuthorApi {
+  locale: {
+    /** The language the app is shown in, as a tag such as `vi` or `en`; undefined when the host did not say. */
+    current(): string | undefined;
+    subscribe(handler: (locale: string) => void): () => void;
+  };
   appearance: {
     /** Undefined before init, or when an older host does not offer appearance. */
     current(): ReadonlyAppearanceSnapshot | undefined;

@@ -94,6 +94,15 @@ export function createWidgetRuntime(deps: RuntimeDeps): WidgetRuntime {
     appearance = freezeSnapshot(next);
     for (const handler of appearanceHandlers) handler(appearance);
   };
+  let locale: string | undefined;
+  /** A language said before `init`, kept until the nonce it names can be checked. */
+  let earlyLocale: { nonce: string; locale: string } | undefined;
+  const localeHandlers = new Set<(locale: string) => void>();
+  const setLocale = (next: string): void => {
+    if (next === locale) return;
+    locale = next;
+    for (const handler of localeHandlers) handler(next);
+  };
   let instanceId: string | undefined;
   let nonce: string | undefined;
   let props: Record<string, unknown> = {};
@@ -222,6 +231,7 @@ export function createWidgetRuntime(deps: RuntimeDeps): WidgetRuntime {
     brokered = new Set(message.brokeredCapabilities);
     extensions = new Set(message.extensions ?? []);
     if (extensions.has(APPEARANCE_EXTENSION) && message.appearance !== undefined) setAppearance(message.appearance);
+    if (earlyLocale?.nonce === message.nonce) setLocale(earlyLocale.locale);
     status = "ready";
     send({ kind: "ready", nonce, ...(extensions.has(ACTIONS_APPROVAL_EXTENSION) ? { approvalTarget: 1 as const } : {}) });
     for (const handler of mountHandlers) handler();
@@ -266,6 +276,11 @@ export function createWidgetRuntime(deps: RuntimeDeps): WidgetRuntime {
       return;
     }
 
+    if (message.kind === "locale.changed" && status === "awaiting-init") {
+      earlyLocale = message;
+      return;
+    }
+
     if (message.nonce !== nonce) {
       deps.onRejected?.({ code: "NONCE_MISMATCH", message: "message nonce does not match this frame's nonce" });
       return;
@@ -273,6 +288,10 @@ export function createWidgetRuntime(deps: RuntimeDeps): WidgetRuntime {
 
     if (message.kind === "appearance.changed") {
       if (status !== "disposed" && extensions.has(APPEARANCE_EXTENSION)) setAppearance(message.appearance);
+      return;
+    }
+    if (message.kind === "locale.changed") {
+      if (status !== "disposed") setLocale(message.locale);
       return;
     }
     if (message.kind === "props") {
@@ -338,6 +357,7 @@ export function createWidgetRuntime(deps: RuntimeDeps): WidgetRuntime {
       tokenWaiters.clear();
       heldTokens.clear();
       appearanceHandlers.clear();
+      localeHandlers.clear();
       deps.endpoint.removeEventListener("message", handleMessage);
       return;
     }
@@ -579,6 +599,13 @@ export function createWidgetRuntime(deps: RuntimeDeps): WidgetRuntime {
   };
 
   const api: WidgetAuthorApi = {
+    locale: {
+      current: () => locale,
+      subscribe: (handler) => {
+        localeHandlers.add(handler);
+        return () => { localeHandlers.delete(handler); };
+      },
+    },
     appearance: {
       current: () => appearance,
       subscribe: (handler) => {

@@ -285,3 +285,14 @@ test("a widget that runs shows no failure", async ({ page }) => {
   await expect(frame).toHaveAttribute("data-frame-status", "ready", { timeout: 20_000 });
   await expect(frame.locator("[data-frame-script-failure]")).toHaveCount(0);
 });
+
+test("the frame is told the language the app speaks", async ({ page }) => {
+  await openFrame(page);
+  await expect(page.locator("[data-pin-live] [data-widget-frame]")).toHaveAttribute("data-frame-status", "ready", { timeout: 20_000 });
+  const element = await page.locator("[data-pin-live] [data-widget-frame] iframe").elementHandle();
+  const content = await element?.contentFrame();
+  const told = await content?.evaluate(() =>
+    (window as unknown as { clarkcantWidget: { api(): { locale: { current(): string | undefined } } } }).clarkcantWidget.api().locale.current(),
+  );
+  expect(told).toBe("vi");
+});

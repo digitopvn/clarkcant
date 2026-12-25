@@ -249,6 +249,8 @@ const frameElement = document.querySelector("[data-dev-frame]");
 const bridgeNonce = state.bridgeNonce;
 function sendInit() {
   if (state.bridge !== true) return;
+  // Before init, as the app sends it, so the widget mounts in the browser's language.
+  frameElement.contentWindow?.postMessage({ kind: "locale.changed", nonce: bridgeNonce, locale: navigator.language }, "*");
   frameElement.contentWindow?.postMessage({
     kind: "init",
     protocol: "agent.widgetbridge",

@@ -2047,6 +2047,9 @@ Author-facing target:
 
     semantic.publish(summary, selectedIds, values?)
 
+    locale.current()
+    locale.subscribe(handler)
+
     artifacts.available()
     artifacts.pick({ accept? })
     artifacts.read(ref, { offset, length })
@@ -2074,6 +2077,10 @@ The shipped types are `WidgetAuthorApi` in `packages/widget-sdk/src/index.ts`. W
   reason when it is not. `actions.subscribe(handler)` is called when that changes. The host sends it only for
   service-backed bindings, and only when the answer changed. Disable that control and show the reason; the rest of the
   widget keeps working.
+- `locale.current()` is the language the app is shown in (`vi` or `en`), already set when `lifecycle.onMount` runs, and
+  `locale.subscribe(handler)` follows a change without reloading the frame. It is `undefined` on a host that does not say,
+  so fall back to `navigator.language`. The host sends it as `{ kind: "locale.changed", nonce, locale }` just before
+  `init` and again on each change; a runtime older than this refuses only that message and works as before.
 - `host.resize({ height })` is honoured: the host sizes the frame to the request, clamped to 80–1200 px. A frame opens
   at 200 px until the widget asks.
 - Messages the host sends before the SDK runtime has loaded are buffered and replayed in order, so an early
@@ -2125,8 +2132,8 @@ The widget's own script can run before the bridge is there, so it waits for the 
 
     start();
 
-The `blank`, `form` and `dashboard` templates of `clark widget init` are this code with styles and the host's theme,
-ready to edit. The frame's policy (§14) also sets what the files may do:
+The `blank`, `form` and `dashboard` templates of `clark widget init` are this code with styles, the host's theme and the
+app's language, ready to edit. The frame's policy (§14) also sets what the files may do:
 
 - Code goes in script files. Inline `<script>` elements and `on…` attributes do not run; inline styles do.
 - Name the package's own files with relative paths (`./main.js`, `./logo.png`). A path that starts with `/` points at

@@ -89,7 +89,7 @@ li { display: grid; grid-template-columns: 5rem 1fr 2.5rem; align-items: center;
 .value { text-align: right; font-variant-numeric: tabular-nums; }
 `;
 
-/** The words each template shows, in Vietnamese and English, chosen by the browser's language. */
+/** The words each template shows, in Vietnamese and English, chosen by the app's language. */
 const WORDS: Record<StarterTemplate, { vi: Record<string, string>; en: Record<string, string> }> = {
   blank: {
     vi: { untitled: "Chưa có tiêu đề", hint: "Sửa widgets/main/main.js để làm widget của bạn." },
@@ -235,9 +235,19 @@ function script(template: StarterTemplate): string {
  * The frame has no network, storage or session of its own. The host adds a bridge to the page, window.clarkcantWidget,
  * and everything the widget reads or asks for goes through it. See the widget developer docs, "Widget SDK surface".
  */
-const TEXT = navigator.language.toLowerCase().startsWith("vi")
-  ? ${JSON.stringify(words.vi)}
-  : ${JSON.stringify(words.en)};
+const WORDS = {
+  vi: ${JSON.stringify(words.vi)},
+  en: ${JSON.stringify(words.en)},
+};
+let TEXT;
+
+/* The app's language, or the browser's on a host that does not say. */
+function useLanguage(tag) {
+  const language = String(tag || navigator.language).toLowerCase().startsWith("vi") ? "vi" : "en";
+  TEXT = WORDS[language];
+  document.documentElement.lang = language;
+}
+useLanguage();
 
 const root = document.getElementById("root");
 
@@ -277,6 +287,11 @@ function start() {
     return;
   }
   const api = runtime.api();
+  useLanguage(api.locale?.current());
+  api.locale?.subscribe((tag) => {
+    useLanguage(tag);
+    render(api, api.props.read());
+  });
   applyAppearance(api.appearance.current());
   api.appearance.subscribe(applyAppearance);
   api.props.subscribe((props) => render(api, props));
