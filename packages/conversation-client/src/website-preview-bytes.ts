@@ -1,4 +1,4 @@
-import { taskSummaryCardSchema } from "@clarkcant/contracts";
+import { sha256Hex, taskSummaryCardSchema } from "@clarkcant/contracts";
 
 export const websitePreviewSchema = taskSummaryCardSchema.shape.websitePreview.unwrap();
 export type WebsitePreviewBinding = ReturnType<typeof websitePreviewSchema.parse>;
@@ -49,8 +49,6 @@ export async function verifiedPreviewPng(
   if (!width || !height || width > 8192 || height > 8192 || width * height > 16 * 1024 * 1024) {
     throw new Error("Screenshot dimensions exceed the preview limit");
   }
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  const hex = Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  if (`sha256:${hex}` !== binding.digest) throw new Error("Screenshot digest changed");
+  if (`sha256:${await sha256Hex(bytes)}` !== binding.digest) throw new Error("Screenshot digest changed");
   return png;
 }

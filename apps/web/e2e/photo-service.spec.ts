@@ -200,7 +200,7 @@ test("a photo held in a signed-in browser waits for its upload, then is edited t
     expect(node.output()).not.toContain(KEY);
     expect(node.output()).not.toContain(service.submissions[0]!.image.toString("base64").slice(0, 60));
 
-    // Over plain http from another computer a browser withholds what the editor is built on. It says that, not that the file is bad.
+    // Over plain http from another computer a page has no digest of its own. The editor works it out and opens as usual.
     const insecure = await context.newPage();
     await insecure.addInitScript(() => {
       Object.defineProperty(window, "isSecureContext", { value: false });
@@ -208,7 +208,8 @@ test("a photo held in a signed-in browser waits for its upload, then is edited t
     });
     await insecure.goto(node.origin);
     await insecure.locator("[data-photo-edits-open]").first().click();
-    await expect(insecure.locator("[data-photo-error]")).toContainText("HTTPS");
+    await expect(insecure.locator("[data-photo-editor] [data-photo-preview]")).toBeVisible();
+    await expect(insecure.locator("[data-photo-error]")).toHaveCount(0);
   } finally {
     await context.close();
     await node.stop();

@@ -11,6 +11,7 @@
 
 export * from "./primitives.ts";
 export * from "./random-id.ts";
+export * from "./sha256.ts";
 export * from "./turn-origin.ts";
 export * from "./redaction.ts";
 export * from "./data-class.ts";

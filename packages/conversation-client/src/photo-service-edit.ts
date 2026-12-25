@@ -1,4 +1,4 @@
-import { randomUuid, IMAGE_EDIT_INSTRUCTION_MAX, IMAGE_EDIT_VERSION, type ImageEditRequest, type ImageEditStep, type ImageEditView } from "@clarkcant/contracts";
+import { randomUuid, sha256Hex, IMAGE_EDIT_INSTRUCTION_MAX, IMAGE_EDIT_VERSION, type ImageEditRequest, type ImageEditStep, type ImageEditView } from "@clarkcant/contracts";
 
 import { toBase64 } from "./attachments.ts";
 import { decodePhotoPng, type Pixels } from "./local-photo-png.ts";
@@ -46,7 +46,6 @@ export function transformationsOf(edit: PhotoRevision): ImageEditStep[] {
   });
 }
 
-const hex = (bytes: ArrayBuffer): string => Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 export interface ServiceRequestContext {
   photo: LocalPhoto;
@@ -88,7 +87,7 @@ export async function serviceRequest(requestId: string, input: RemovalInput, con
     },
     input: {
       mimeType: "image/png",
-      digest: `sha256:${hex(await crypto.subtle.digest("SHA-256", png))}` as ImageEditRequest["input"]["digest"],
+      digest: `sha256:${await sha256Hex(png)}` as ImageEditRequest["input"]["digest"],
       contentBase64: toBase64(png),
     },
     region: input.region,

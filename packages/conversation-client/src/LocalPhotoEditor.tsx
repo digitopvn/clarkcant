@@ -115,7 +115,7 @@ function PhotoDialog({ chip, histories, onClose, voiceClient, service, command, 
   }, [chip, histories, serviceClient]);
   return (
     <Modal open onClose={onClose} title={t("photo.title")} width="860px">
-      {failed ? <p data-photo-error role="alert">{t(globalThis.isSecureContext === false ? "photo.insecure" : "photo.failed")}</p> :
+      {failed ? <p data-photo-error role="alert">{t("photo.failed")}</p> :
         opened ? <Adjustments chip={chip} {...opened} histories={histories} command={command} onCrop={onCrop} onClose={onClose}
           voiceClient={chip.attachmentId ? voiceClient : undefined} service={chip.attachmentId ? service : undefined} /> : <p role="status">{t("photo.read")}</p>}
     </Modal>

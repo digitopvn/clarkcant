@@ -1,4 +1,4 @@
-import { fitPhoto } from "@clarkcant/contracts";
+import { fitPhoto, sha256Hex } from "@clarkcant/contracts";
 
 import { decodePhotoPng, encodePhotoPng, fitsPhoto, ManagedPngError, MAX_FILE_BYTES, PngTooLargeError, type Pixels } from "./local-photo-png.ts";
 import type { PhotoFill } from "./local-photo-removal.ts";
@@ -28,14 +28,9 @@ export async function readLocalPhoto(blob: Blob, signal: AbortSignal): Promise<L
   signal.throwIfAborted();
   // Hash the exact file, including metadata, before working on a separate RGBA buffer.
   const { data, width, height } = await decodePhotoPng(bytes, signal);
-  const sha256 = await digestOf(bytes);
+  const sha256 = await sha256Hex(bytes);
   signal.throwIfAborted();
   return { source: new ImageData(data, width, height), sha256 };
-}
-
-async function digestOf(bytes: ArrayBuffer): Promise<string> {
-  const hash = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /** Whether a WebP file holds a moving picture, by the flag in its extended header. */
@@ -59,7 +54,7 @@ export async function openPicture(blob: Blob, signal: AbortSignal): Promise<Loca
     }
   }
   const bytes = await blob.arrayBuffer();
-  const sha256 = await digestOf(bytes);
+  const sha256 = await sha256Hex(bytes);
   // By its first byte, as the browser reads it, and not by a name that may be wrong.
   const [first] = new Uint8Array(bytes);
   const converted = first === 0x89 ? "image/png" : first === 0xff ? JPEG : "image/webp";
