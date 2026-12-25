@@ -1583,9 +1583,9 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       projectCorrection(services.projects, services.runtime.identity.ownerPrincipalId, conversationId, {
         principal, text, attachmentRefs, referenceBlocks: references.blocks, ...composerSurface(request),
       }) === undefined;
-    // A message that points at something is its own turn: its references are briefed into the turn it starts, and
-    // joining a running answer or a background worker would carry its words without them.
-    if (control !== undefined && answering && references.blocks.length > 0) {
+    // A message that points at something is its own turn: what it points at is briefed into the turn it starts, and
+    // joining a running answer or a background worker would carry its words without it.
+    if (control !== undefined && answering && (references.blocks.length > 0 || sent.pointed !== undefined)) {
       control.interrupt(conversationId);
     } else if (control !== undefined && answering) {
       const current = control.watchAnswer?.(conversationId) ??

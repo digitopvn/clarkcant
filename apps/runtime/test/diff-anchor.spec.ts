@@ -18,6 +18,12 @@ import { agentNode, conversationId, type AgentNode } from "./fixtures/coding-age
  */
 const { it, settled } = trackedTests(60_000);
 
+// A selector that would put any message sent during a reply into that reply.
+vi.mock("../src/jev-decider.ts", async (original) => ({
+  ...(await original<typeof import("../src/jev-decider.ts")>()),
+  decideTurnAction: async () => ({ status: "decided", action: "steer", confidence: 1, model: "scripted" }),
+}));
+
 const ANCHOR = `/conversations/${conversationId}/diff-anchor`;
 const COMPOSER = { "x-clarkcant-surface": "composer" };
 
@@ -221,6 +227,17 @@ describe("pointing at a line of an agent's diff", () => {
     expect((await state()).heard).toBeUndefined();
     await type("ok");
     expect(reachedWithLine()).toBe(0);
+  });
+
+  it("gives a yes said while a reply is running a turn of its own, with the line", async () => {
+    await asking();
+    const interrupt = vi.fn(() => true);
+    const steer = vi.fn(async () => true);
+    node.services.turnControl = { running: () => [conversationId], interrupt, steer };
+    await type("đúng");
+    expect(steer).not.toHaveBeenCalled();
+    expect(interrupt).toHaveBeenCalledWith(conversationId);
+    expect(reachedWithLine()).toBe(1);
   });
 
   it("changes nothing on a no, asks about a line without a yes, and asks for one when none is pointed at", async () => {
