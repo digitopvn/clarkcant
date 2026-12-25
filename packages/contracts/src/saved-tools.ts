@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { compositionActionRefSchema, surfaceCompositionSpecSchema, type SurfaceCompositionSpec, checkSurfaceCompositionSpec, MAX_COMPOSITION_SPEC_BYTES, utf8Bytes } from "./surface-composition.ts";
+import { compositionActionRefSchema, surfaceCompositionSpecSchema, type CompositionSection, type SurfaceCompositionSpec, checkSurfaceCompositionSpec, MAX_COMPOSITION_SECTIONS, MAX_COMPOSITION_SPEC_BYTES, utf8Bytes } from "./surface-composition.ts";
 import { instantSchema } from "./primitives.ts";
 import { oneLineText } from "./text-rules.ts";
 
@@ -152,6 +152,26 @@ export const savedToolProvenanceSchema = z.strictObject({
 });
 export type SavedToolProvenance = z.infer<typeof savedToolProvenanceSchema>;
 
+/**
+ * Parts that carry what they show in their own settings, with no rows behind them: the slot, and the settings the part
+ * keeps when that content stays behind.
+ */
+export const SAVED_TOOL_CONTENT_PARTS: Readonly<Partial<Record<CompositionSection["slot"], readonly string[]>>> = {
+  code: ["title"],
+  diff: ["title"],
+  tree: ["title"],
+  diagram: ["title", "layout", "direction"],
+  document: ["title"],
+};
+
+/** What such a part showed, for the parts the person asked to keep. Like example rows, it stays on this node. */
+export const savedToolKeptSchema = z.array(z.strictObject({
+  sectionId: sectionIdSchema,
+  /** When the part first showed it, which the opened view goes on saying. */
+  statedAt: instantSchema,
+  props: z.record(z.string().max(64), z.unknown()),
+})).min(1).max(MAX_COMPOSITION_SECTIONS);
+
 /** One version of a tool. */
 export const savedToolRecipeSchema = z.strictObject({
   schemaVersion: z.literal(SAVED_TOOL_SCHEMA_VERSION),
@@ -170,6 +190,7 @@ export const savedToolRecipeSchema = z.strictObject({
   /** The tool in words, for a reader or a node that cannot draw it. */
   textFallback: z.string().min(1).max(MAX_SAVED_TOOL_FALLBACK),
   sample: savedToolSampleSchema.optional(),
+  kept: savedToolKeptSchema.optional(),
 });
 export type SavedToolRecipe = z.infer<typeof savedToolRecipeSchema>;
 
@@ -242,6 +263,14 @@ export function savedToolProblems(recipe: SavedToolRecipe): string[] {
   for (const source of composition.tableSources ?? []) {
     const target = savedToolRef(source.ref);
     if (target === undefined || !("inputId" in target) || !inputs.has(target.inputId)) problems.push(`table "${source.table}" reads data the tool does not name`);
+  }
+  const keptFor = new Set<string>();
+  for (const { sectionId } of recipe.kept ?? []) {
+    const section = composition.sections.find((candidate) => candidate.sectionId === sectionId);
+    if (section === undefined || SAVED_TOOL_CONTENT_PARTS[section.slot] === undefined || keptFor.has(sectionId)) {
+      problems.push(`what "${sectionId}" showed is kept for no part of the layout that holds its own content`);
+    }
+    keptFor.add(sectionId);
   }
   for (const fill of recipe.fills) {
     const where = `the content of "${fill.sectionId}"`;
@@ -379,6 +408,8 @@ export const savedToolCreateRequestSchema = z.strictObject({
   keepWords: z.array(z.string().max(300)).max(200).optional(),
   /** Inputs whose first rows the person chose to keep as an example. */
   sampleInputs: z.array(inputIdSchema).max(MAX_SAVED_TOOL_INPUTS).optional(),
+  /** The parts from `contents` whose content the tool keeps, on this node only. */
+  keepContent: z.array(sectionIdSchema).max(MAX_COMPOSITION_SECTIONS).optional(),
 });
 export type SavedToolCreateRequest = z.infer<typeof savedToolCreateRequestSchema>;
 
@@ -473,6 +504,11 @@ export interface SavedToolDraft {
   leftOut: SavedToolLeftOut[];
   /** The first rows of each input, so a person who keeps an example sees exactly what is kept. */
   samples: { inputId: string; label: string; columns: string[]; rows: string[][]; rowCount: number }[];
+  /**
+   * The parts that carry their own content: code, a diff, a tree, a diagram or a document. Each is left out unless the
+   * person asks to keep what it shows; `preview` is that, in words.
+   */
+  contents: { sectionId: string; label: string; preview: string }[];
 }
 
 export type SavedToolIssueCode =

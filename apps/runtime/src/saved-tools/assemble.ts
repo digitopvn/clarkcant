@@ -27,7 +27,7 @@ import {
 import { primitivePropsProblems } from "@clarkcant/data-canvas";
 import { type CatalogRegistry, definitionDigest, validateProps } from "@clarkcant/widget-host";
 
-import { compileLeaf, sectionText, statedLeafProblem } from "../compose-layout.ts";
+import { compileLeaf, documentAlternative, sectionText, statedLeafProblem } from "../compose-layout.ts";
 import { leafProps } from "../compose-mini-app.ts";
 import type { CompiledTables } from "../compose-tables.ts";
 import { hostText } from "../host-text.ts";
@@ -298,6 +298,8 @@ export function assembleTool(input: AssembleInput): Assembled {
     let props: Record<string, unknown>;
     let rows: Record<string, unknown>[] | undefined;
     let stated: StatedLayoutDataset | undefined;
+    // What the person asked the tool to keep goes back into the part that showed it.
+    const shown = recipe.kept?.find((candidate) => candidate.sectionId === section.sectionId);
     if (fill !== undefined && data !== undefined) {
       const items = fillContent(section, fill, fill.part === "map" ? differentPlaces(fill, data.rows) : data.rows);
       const fields = recipe.inputs.find((candidate) => candidate.inputId === fill.inputId)?.fields ?? [];
@@ -314,7 +316,7 @@ export function assembleTool(input: AssembleInput): Assembled {
       rows = data.rows;
     } else {
       const { datasetRef: _need, ...settings } = section.props;
-      props = leafProps(section.slot, settings, {
+      props = leafProps(section.slot, { ...shown?.props, ...settings }, {
         initialState: state, locale, pictureRefs: input.pictureRefs, ...(input.imageRef === undefined ? {} : { imageRef: input.imageRef }),
       });
       rows = input.rowsBySlot[section.slot];
@@ -343,7 +345,10 @@ export function assembleTool(input: AssembleInput): Assembled {
     sections.push({
       sectionId: section.sectionId, slot: section.slot, definitionRef: section.definitionRef, props, dataRefs,
       ...(rows === undefined ? {} : { rows }),
-      textAlternative: stated === undefined || XY_CHART_KIND[entry.definition.id] !== undefined
+      ...(shown === undefined ? {} : { statedAt: shown.statedAt }),
+      textAlternative: section.slot === "document"
+        ? documentAlternative({ props, fallback: sectionText(entry.definition, section.slot, props, rows, locale) })
+        : stated === undefined || XY_CHART_KIND[entry.definition.id] !== undefined
         ? sectionText(entry.definition, section.slot, props, rows, locale)
         : hostText(locale).miniApp.describeSavedRows(String(props.title || hostText(locale).miniApp.slotTitle.other), stated.rows.length),
     });

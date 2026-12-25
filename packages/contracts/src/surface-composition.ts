@@ -127,6 +127,8 @@ export const compiledSectionSchema = z.strictObject({
   rowsFrom: partRowsSchema.optional(),
   /** Mandatory: history has to read when the renderer is gone (T44). */
   textAlternative: z.string().min(1).max(SECTION_TEXT_LIMIT),
+  /** When what it shows was stated, where that is earlier than the view it is in: content a saved tool kept. */
+  statedAt: instantSchema.optional(),
 });
 export type CompiledSection = z.infer<typeof compiledSectionSchema>;
 
@@ -139,6 +141,7 @@ export const compositionSectionSchema = z.strictObject({
   dataRefs: compiledSectionSchema.shape.dataRefs,
   rowsFrom: compiledSectionSchema.shape.rowsFrom,
   textAlternative: compiledSectionSchema.shape.textAlternative,
+  statedAt: compiledSectionSchema.shape.statedAt,
 });
 export type CompositionSection = z.infer<typeof compositionSectionSchema>;
 
@@ -622,6 +625,7 @@ export function toCompositionSection(section: CompiledSection): CompositionSecti
     dataRefs: section.dataRefs,
     ...(section.rowsFrom === undefined ? {} : { rowsFrom: section.rowsFrom }),
     textAlternative: section.textAlternative,
+    ...(section.statedAt === undefined ? {} : { statedAt: section.statedAt }),
   };
 }
 

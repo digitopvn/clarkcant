@@ -34,8 +34,8 @@ export const savedToolFileSchema = z.strictObject({
   format: z.literal(SAVED_TOOL_FORMAT),
   schemaVersion: z.literal(SAVED_TOOL_SCHEMA_VERSION),
   exportedAt: instantSchema,
-  // No `sample`: example rows are the person's own data, and a file has no place for them.
-  tool: savedToolRecipeSchema.omit({ sample: true }),
+  // No `sample` and no `kept`: example rows and what a part showed are the person's own, and a file has no place for them.
+  tool: savedToolRecipeSchema.omit({ sample: true, kept: true }),
   digest: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
 });
 export type SavedToolFile = z.infer<typeof savedToolFileSchema>;

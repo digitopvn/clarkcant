@@ -1142,14 +1142,14 @@ người dùng mở với dữ liệu khác. Nội dung gửi và câu trả l�
 | Method | Path | Nội dung gửi và câu trả lời |
 |---|---|---|
 | GET | `/saved-tools` · `/saved-tools/{id}?version=` | `{ tools }`, hoặc một công cụ kèm các phiên bản và việc node này có vẽ được nó không |
-| POST | `/saved-tools/draft` | `{ instanceId }` — lưu mini-app đó thì giữ gì và bỏ gì; không lưu gì |
-| POST | `/saved-tools` | Lưu. `409 SAVED_TOOL_WORDS_REPEAT_DATA` cho đến khi mỗi từ lặp lại giá trị dữ liệu được sửa hoặc được chọn giữ |
+| POST | `/saved-tools/draft` | `{ instanceId }` — lưu mini-app đó thì giữ gì và bỏ gì; `contents` liệt kê các phần mã, diff, cây, sơ đồ và tài liệu; không lưu gì |
+| POST | `/saved-tools` | Lưu. Phần trong `contents` bị bỏ ra trừ khi `keepContent` nêu tên; khi đó nội dung nó đang hiện được giữ trên node này. `409 SAVED_TOOL_WORDS_REPEAT_DATA` cho đến khi mỗi từ lặp lại giá trị dữ liệu được sửa hoặc được chọn giữ |
 | POST | `/saved-tools/{id}/versions` · `/restore` · `/undo` | Mỗi lệnh thêm một phiên bản và không sửa phiên bản nào. Bắt buộc có `expectedVersion`; `409 SAVED_TOOL_CHANGED` khi đó không còn là phiên bản mới nhất |
 | GET | `/saved-tools/{id}/diff?from=&to=` | Hai phiên bản khác nhau ở đâu |
 | POST | `/saved-tools/{id}/preview` | `{ sources, bindings?, words?, allow? }` — cột nào vào trường nào, giá trị ví dụ, và còn gì chưa rõ; không lưu gì. Khi không mở được, `reasons` nêu lý do dưới dạng dữ liệu ([`SavedToolReason`](../packages/contracts/src/saved-tools.ts)) để client viết bằng ngôn ngữ của người dùng; `problems` là chữ tiếng Anh cho lập trình viên |
 | POST | `/saved-tools/{id}/open` · `/variant` | Mở thành một view mới trong cuộc trò chuyện (một lần cho mỗi `requestId`), hoặc lưu cách khớp thành công cụ riêng không kèm dữ liệu. `409 SAVED_TOOL_NOT_READY` khi còn câu hỏi |
 | POST | `/saved-tools/{id}/clone` · `/undelete`; DELETE `/saved-tools/{id}` | Nhân bản, xoá, lấy lại. Công cụ đã xoá lấy lại được trong 30 ngày; sau đó nó bị xoá hẳn khi có công cụ khác được lưu hoặc xoá |
-| GET | `/saved-tools/{id}/export` | Tệp công cụ. `409 SAVED_TOOL_NOT_PORTABLE` nêu từng đường dẫn, token, thông tin cá nhân, dòng mẫu, mã hoặc liên kết trong đó |
+| GET | `/saved-tools/{id}/export` | Tệp công cụ, không có các phần giữ nội dung riêng; `/variant` cũng bỏ chúng. `409 SAVED_TOOL_NOT_PORTABLE` nêu từng đường dẫn, token, thông tin cá nhân, dòng mẫu, mã hoặc liên kết trong đó, còn `409 SAVED_TOOL_NOTHING_PORTABLE` cho biết không còn phần nào để đưa vào tệp |
 | POST | `/saved-tools/import/check` · `/import` | Đọc tệp và nói trong đó có gì, rồi mới giữ. Tệp đã bị sửa, quá lớn hoặc có trường lạ bị từ chối toàn bộ; tệp ở định dạng mới hơn chỉ hiện bằng chữ |
 
 Mọi thao tác ghi và việc xuất tệp là **chỉ dành cho người**. Cột ở đơn vị khác không bao giờ được đổi nếu người dùng chưa

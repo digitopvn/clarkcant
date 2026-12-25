@@ -650,6 +650,7 @@ export interface CompositionResponse {
       /** The rows of the surface's own tables this part shows. */
       rowsFrom?: PartRows;
       textAlternative: string;
+      statedAt?: string;
     }[];
     initialState: { period: "week" | "month"; selectedDate?: string; timezone: string };
     actions: { actionBindingId: string; sectionId: string; label: string; kind: string; effectCategory: string; operation?: string }[];
@@ -671,6 +672,7 @@ export interface CompositionResponse {
     dataRefs: string[];
     rows?: Record<string, unknown>[];
     textAlternative: string;
+    statedAt?: string;
   }[];
   capturedAt: string | null;
   byteSize: number;

@@ -622,3 +622,48 @@ test("data pasted past what a tool reads at once is all kept, and is not read un
   await expect(page.locator("[data-saved-tool-too-long]")).toHaveCount(0);
   await expect(button(page, "match")).not.toHaveAttribute("aria-disabled", "true");
 });
+
+/** A view whose code and diagram carry their own content, beside a table whose rows are asked for again. */
+const releaseMiniApp = {
+  title: "Release",
+  data: { builds: { columns: ["build", "minutes"], rows: [{ build: "a1", minutes: 4 }, { build: "a2", minutes: 6 }] } },
+  layout: { kind: "stack", children: [
+    { kind: "widget", widget: "canvas.table@1", props: { datasetRef: "builds" } },
+    { kind: "widget", widget: "canvas.code@1", props: { title: "Setup", language: "sh", code: "pnpm install --kept-setup" } },
+    { kind: "widget", widget: "canvas.diagram@1", props: { title: "Flow", nodes: [{ id: "a", label: "Unkept step" }, { id: "b", label: "Ship" }], edges: [{ from: "a", to: "b" }] } },
+  ] },
+};
+
+test("a part with its own content goes with a tool only when the person keeps it, and never into its file", async ({ page }, testInfo) => {
+  const node = await start("own content", "en");
+  await open(page, node, "en");
+  await say(page, `bố cục JSON ${JSON.stringify(releaseMiniApp)}`);
+  await page.locator("[data-save-as-tool]").last().click({ timeout: 40_000 });
+  const form = page.locator("[data-saved-tool-save]");
+  await expect(form.locator("[data-saved-tool-content]")).toHaveCount(2);
+  const setup = form.getByRole("checkbox", { name: "Keep “Setup” with what it shows now" });
+  await expect(setup).not.toBeChecked();
+  await setup.check();
+  await expect(form.locator("[data-saved-tool-content]").first()).toContainText("--kept-setup");
+  await page.screenshot({ path: testInfo.outputPath("keep.png"), fullPage: true });
+  await button(page, "save").click();
+  await expect(note(page)).toBeVisible();
+  await expect(page.locator("[data-saved-tool-kept-content]")).toBeVisible();
+  const file = await exportTool(page);
+  expect(tracesIn(file.text, ["--kept-setup", "Unkept step", "Setup"])).toEqual([]);
+
+  await button(page, "use").click();
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button(page, "data").click()]);
+  const next = "build,minutes\nb1,9";
+  await chooser.setFiles({ name: "next.csv", mimeType: "text/csv", buffer: Buffer.from(next) });
+  await expect(page.locator("[data-saved-tool-data] textarea")).toHaveValue(next);
+  await button(page, "match").click();
+  await expect(page.locator('[data-saved-tool-readiness="ready"]')).toBeVisible();
+  await button(page, "open").click();
+  await page.locator("[data-widget-library-close]").click({ timeout: 2_000 }).catch(() => undefined);
+  const opened = page.locator("[data-surface-composition]").last();
+  await expect(opened).toContainText("--kept-setup", { timeout: 30_000 });
+  await expect(opened).toContainText("b1");
+  await expect(opened).not.toContainText("Unkept step");
+  await page.screenshot({ path: testInfo.outputPath("opened.png"), fullPage: true });
+});

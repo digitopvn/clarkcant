@@ -1119,14 +1119,14 @@ file is [saved-tool-file.ts](../packages/contracts/src/saved-tool-file.ts). Ever
 | Method | Path | Body and answer |
 |---|---|---|
 | GET | `/saved-tools` · `/saved-tools/{id}?version=` | `{ tools }`, or one tool with its versions and whether this node can draw it |
-| POST | `/saved-tools/draft` | `{ instanceId }` — what saving that mini-app would keep and leave out; stores nothing |
-| POST | `/saved-tools` | Save it. `409 SAVED_TOOL_WORDS_REPEAT_DATA` until every word that repeats a data value is changed or kept by name |
+| POST | `/saved-tools/draft` | `{ instanceId }` — what saving that mini-app would keep and leave out; `contents` lists its code, diff, tree, diagram and document parts; stores nothing |
+| POST | `/saved-tools` | Save it. A part in `contents` is left out unless `keepContent` names it; then what it shows is kept on this node. `409 SAVED_TOOL_WORDS_REPEAT_DATA` until every word that repeats a data value is changed or kept by name |
 | POST | `/saved-tools/{id}/versions` · `/restore` · `/undo` | Each adds a version and changes none. `expectedVersion` is required; `409 SAVED_TOOL_CHANGED` when it is no longer the newest |
 | GET | `/saved-tools/{id}/diff?from=&to=` | What changed between two versions |
 | POST | `/saved-tools/{id}/preview` | `{ sources, bindings?, words?, allow? }` — which column fills which field, example values, and what is still open; stores nothing. When it cannot open, `reasons` says why as data ([`SavedToolReason`](../packages/contracts/src/saved-tools.ts)) for the client to put in the person's language; `problems` is English text for developers |
 | POST | `/saved-tools/{id}/open` · `/variant` | Open it as a new view in a conversation (once per `requestId`), or save the fit as a tool of its own without the data. `409 SAVED_TOOL_NOT_READY` while a question is open |
 | POST | `/saved-tools/{id}/clone` · `/undelete`; DELETE `/saved-tools/{id}` | Copy, remove, bring back. A removed tool can be brought back for 30 days; after that it is erased with the next tool saved or removed |
-| GET | `/saved-tools/{id}/export` | The file. `409 SAVED_TOOL_NOT_PORTABLE` names each path, token, personal detail, sample row, code or link in it |
+| GET | `/saved-tools/{id}/export` | The file, without the parts that keep their content; `/variant` leaves them out too. `409 SAVED_TOOL_NOT_PORTABLE` names each path, token, personal detail, sample row, code or link in it, and `409 SAVED_TOOL_NOTHING_PORTABLE` says no part is left for a file |
 | POST | `/saved-tools/import/check` · `/import` | Read a file and say what is in it, then keep it. A file that was changed, is too large, or holds an unknown field is refused whole; one from a newer format is shown as words only |
 
 Every write and the export are **person-only**. A column in another unit is never converted without a rate the person

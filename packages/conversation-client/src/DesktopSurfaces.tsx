@@ -1326,6 +1326,7 @@ export function toSurfaceViewFromLive(live: Omit<LiveWidgetResponse, "conversati
       dataRefs: section.dataRefs,
       ...(section.rows === undefined ? {} : { rows: section.rows }),
       textAlternative: section.textAlternative,
+      ...(section.statedAt === undefined ? {} : { statedAt: section.statedAt }),
     })),
     revision: live.revision,
     stale: false,

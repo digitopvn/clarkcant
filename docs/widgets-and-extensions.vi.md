@@ -197,6 +197,9 @@ Ghi rõ phần nào của §4 đã có trong repo và phần nào còn là thi�
   mini-app đang mở hoặc đang chọn, và tới cái mới nhất khi không có cái nào. Công cụ giữ cách bố trí, đồ thị trạng
   thái, các phần được ghim phiên bản và các đầu vào có kiểu. Nó không bao giờ giữ các dòng dữ liệu, kết quả, quyền hay thông
   tin đăng nhập; tối đa năm dòng mẫu ở lại node này khi người dùng tự chọn, và không bao giờ vào tệp hay biến thể.
+  - Phần mã, diff, cây, sơ đồ hoặc tài liệu không có dữ liệu mới để thay vào, nên chỉ đi cùng công cụ khi người dùng tự
+    chọn, kèm nội dung nó đang hiện. Nội dung đó theo đúng quy tắc của dòng mẫu: ở lại node này và không có trong tệp hay
+    biến thể nào. Công cụ khi mở hiện nó bên cạnh dữ liệu mới, và vẫn ghi đúng thời điểm nội dung được nêu lần đầu.
   - Mở với dữ liệu khác thì thấy cột nào vào chỗ nào, kèm giá trị ví dụ, trước khi có gì được mở. Cột ở tiền tệ hay đơn vị
     khác, hai cột hợp như nhau, ngày hoặc dấu thập phân đọc được hai cách và ô bắt buộc bị trống đều là câu hỏi; không câu
     nào có sẵn câu trả lời. Số có nhiều chữ số hơn mức một số giữ được, chẳng hạn số tài khoản, vẫn là chữ như lúc viết, và

@@ -73,6 +73,8 @@ export interface CompositeSurfaceSection {
   /** The rows of the surface's own tables this part shows. */
   rowsFrom?: PartRows | undefined;
   textAlternative: string;
+  /** When what it shows was stated, where that is earlier than the view it is in. */
+  statedAt?: string | undefined;
 }
 
 export interface CompositeSurfaceAction {
@@ -548,7 +550,7 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
               calculatedFacts={calculations.filter((feed) => feed.sectionId === section.sectionId).map((feed) => ({
                 feed, value: Number(values[feed.key]),
               }))}
-              statedAt={view.capturedAt}
+              statedAt={section.statedAt ?? view.capturedAt}
               {...(props.imageUrl === undefined ? {} : { imageUrl: props.imageUrl })}
               {...(props.onTableView === undefined
                 ? {}

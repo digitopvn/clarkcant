@@ -781,8 +781,9 @@ or scatter part's hidden series and selected point, and a document part's page, 
 through a view binding of its own, so they are still there after a reload. A surface composed by an earlier version has
 no such binding and keeps them on the page only. A
 board, an audio player and a video player are refused, because a board keeps its moves and a player its position in a
-widget of their own. A part of an existing surface cannot be changed into a document, and a saved tool leaves code,
-diffs, trees, diagrams and documents out with their content.
+widget of their own. A part of an existing surface cannot be changed into a document. A saved tool keeps a code, diff,
+tree, diagram or document part only when the person chooses it, with what it shows, on that node only; an exported file
+and a variant are made without it.
 
 A layout tree ([widgets and extensions §4.1](widgets-and-extensions.md#41-implementation-status-2026-09-17)) places
 widgets. A state graph says how

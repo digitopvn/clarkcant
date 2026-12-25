@@ -93,6 +93,7 @@ function toSurfaceViewFromSnapshot(captured: SnapshotPresentationResponse, revis
       dataRefs: section.dataRefs,
       ...(rows === undefined ? {} : { rows }),
       textAlternative: section.textAlternative,
+      ...(section.statedAt === undefined ? {} : { statedAt: section.statedAt }),
     };
   });
 

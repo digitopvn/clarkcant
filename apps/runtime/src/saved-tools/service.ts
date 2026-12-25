@@ -277,20 +277,29 @@ export function createTool(deps: SavedToolDeps, request: SavedToolCreateRequest)
   // Read again rather than taken from the page: what is stored is what the node took out, not what it was sent back.
   const draft = draftOf(deps, request.instanceId);
   if (!draft.ok) return draft;
-  const { values, rows } = draft.value;
-  const { recipe } = draft.value.draft;
+  const { values, rows, shown } = draft.value;
+  const { recipe, contents } = draft.value.draft;
   const edited = editWords(recipe, request.words ?? []);
   if (!edited.ok) return refuse(400, "SAVED_TOOL_WORD_UNKNOWN", "one of the words is empty or is not on this tool", { path: edited.path });
+  // A part that carries its own content stays only when the person asked to keep what it shows.
+  const asked = new Set(request.keepContent ?? []);
+  const chosen = withoutParts(edited.recipe, new Set(contents.map((part) => part.sectionId).filter((sectionId) => !asked.has(sectionId))));
+  if (chosen === undefined) return refuse(409, "SAVED_TOOL_NO_PART_LEFT", "every part of this mini-app shows its own content; choose one to keep");
+  const content = chosen.composition.sections.flatMap(({ sectionId }) => {
+    const part = shown.get(sectionId);
+    return part === undefined ? [] : [{ sectionId, ...part }];
+  });
   const keep = new Set(request.keepWords ?? []);
-  const sampled = recipe.inputs.flatMap(({ inputId }) => {
+  const sampled = chosen.inputs.flatMap(({ inputId }) => {
     const first = (request.sampleInputs ?? []).includes(inputId) ? rows.get(inputId)?.slice(0, MAX_SAVED_TOOL_SAMPLE_ROWS) ?? [] : [];
     return first.length === 0 ? [] : [{ inputId, rows: first }];
   });
   // Renamed before the words are read again, or a column's old name would still be there to repeat the data.
   const named = renameHeadings({
-    ...edited.recipe, name: request.name,
+    ...chosen, name: request.name,
     ...(request.description === undefined || request.description === "" ? {} : { description: request.description }),
     ...(sampled.length === 0 ? {} : { sample: { inputs: sampled } }),
+    ...(content.length === 0 ? {} : { kept: content }),
   }, recipe, request.words ?? []);
   const traces = toolWords(named, values).filter((word) => word.trace !== undefined && !keep.has(word.path));
   for (const [path, text] of [["name", named.name], ["description", named.description ?? ""]] as const) {
@@ -630,7 +639,7 @@ export function saveVariant(deps: SavedToolDeps, toolId: string, request: SavedT
     [input.inputId, filled.get(input.inputId) ?? { inputId: input.inputId, rows: [], columns: new Map(), units: new Map() }] as const));
   // Needs are not allowed or refused by a variant: it still says what it could use, and is still given none of it.
   const gone = leftOut.size === 0 ? new Set<string>() : partsLeftOut(recipe, stand, new Set(recipe.needs.map((need) => need.needId)));
-  const left = withoutParts(recipe, gone);
+  const left = withoutParts(recipe, new Set([...gone, ...keptParts(recipe)]));
   if (left === undefined) return refuse(409, "SAVED_TOOL_NO_PART_LEFT", "every part of the tool is left out");
   const { sample: _sample, ...kept } = left;
   const { composition } = left;
@@ -675,6 +684,9 @@ function reunitColumn(column: unknown, units: readonly { was: SavedToolUnit; now
 
 export type SavedToolExport = { file: SavedToolFile; filename: string };
 
+/** The parts whose content the person asked the tool to keep. */
+const keptParts = (recipe: SavedToolRecipe): Set<string> => new Set(recipe.kept?.map((part) => part.sectionId));
+
 const blocked = (blockers: SavedToolBlocker[]): SavedToolRefusal =>
   refuse(409, "SAVED_TOOL_NOT_PORTABLE", "the tool holds something a file must not carry; no file was made", { blockers });
 
@@ -687,7 +699,12 @@ function fileNameFor(name: string): string {
 export function exportTool(deps: SavedToolDeps, toolId: string, options: { version?: number; withoutSample: boolean }): SavedToolResult<SavedToolExport> {
   const found = usable(deps, toolId, options.version);
   if (!found.ok) return found;
-  const { sample, ...stored } = found.value.recipe;
+  // A part that kept what it showed stays behind with it: that content never leaves this node.
+  const portable = withoutParts(found.value.recipe, keptParts(found.value.recipe));
+  if (portable === undefined) return refuse(409, "SAVED_TOOL_NOTHING_PORTABLE", "every part of the tool keeps what it showed, which stays on this node; there is nothing to put in a file");
+  const { sample, ...stored } = portable === found.value.recipe
+    ? portable
+    : { ...portable, textFallback: describeTool(portable, localeOf(deps)) };
   // The headings other data had help to match the next file here. No page lists them as words on the tool, so a file
   // carries none but the name the tool itself reads the column by.
   const tool = { ...stored, inputs: stored.inputs.map((input) => ({ ...input, fields: input.fields.map(({ knownAs, ...field }) =>

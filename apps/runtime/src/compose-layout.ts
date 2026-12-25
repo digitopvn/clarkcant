@@ -604,7 +604,7 @@ export function compileLeaf(
 }
 
 /** What a document part says to a reader who cannot see it: what it is, then as much of its text as a part keeps. */
-function documentAlternative(read: { props: Record<string, unknown>; fallback: string }): string {
+export function documentAlternative(read: { props: Record<string, unknown>; fallback: string }): string {
   const pages = Array.isArray(read.props.pages) ? read.props.pages.filter((page): page is string => typeof page === "string") : [];
   const text = markHiddenCharacters(pages.join("\n")).text.trim();
   return clipWithMarker(text === "" ? read.fallback : `${read.fallback}\n${text}`, SECTION_TEXT_LIMIT);

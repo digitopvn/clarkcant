@@ -15,10 +15,11 @@ import type {
   SavedToolPreview,
   SavedToolSummary,
 } from "@clarkcant/contracts";
-import { allRows, createConversation, findCompositionByInstance, getDatasetForPrincipal, getWidgetInstance, oneRow } from "@clarkcant/storage";
+import { allRows, createConversation, findCompositionByInstance, getDatasetForPrincipal, getWidgetInstance, insertAttachment, oneRow } from "@clarkcant/storage";
 import { CatalogRegistry } from "@clarkcant/widget-host";
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
+import { writeBlob } from "../src/blobs.ts";
 import { composeLayout } from "../src/compose-layout.ts";
 import { type GatewayResponse, handleRequest } from "../src/gateway.ts";
 import { decideControlApp } from "../src/node-tools.ts";
@@ -707,5 +708,107 @@ describe("saving a mini-app with a chart that names its fields", () => {
     expect(view?.sections[0]?.textAlternative).toContain("revenue");
     const dataset = getDatasetForPrincipal(first.services.runtime.db, String(view?.sections[0]?.props.datasetRef), owner(first), "owned");
     expect(JSON.stringify(dataset?.document)).toContain("Apr");
+  });
+});
+
+describe("saving a view with parts that carry their own content", () => {
+  const app = {
+    title: "Release",
+    data: { builds: { rows: [{ build: "a1", minutes: 4 }, { build: "a2", minutes: 6 }] } },
+    layout: { kind: "stack", children: [
+      { kind: "widget", widget: "canvas.table@1", props: { datasetRef: "builds" } },
+      { kind: "widget", widget: "canvas.code@1", props: { title: "Setup", language: "sh", code: "pnpm install --kept-code" } },
+      { kind: "widget", widget: "canvas.diff@1", props: { title: "Change", files: [{ path: "notes.txt", hunks: [{ oldStart: 1, newStart: 1, lines: [{ kind: "add", text: "kept-diff line" }] }] }] } },
+      { kind: "widget", widget: "canvas.tree@1", props: { title: "Parts", nodes: [{ id: "root", label: "kept-tree root" }] } },
+      { kind: "widget", widget: "canvas.diagram@1", props: { title: "Flow", layout: "tree", nodes: [{ id: "a", label: "kept-diagram start" }, { id: "b", label: "End" }], edges: [{ from: "a", to: "b" }] } },
+      { kind: "widget", widget: "canvas.document@1", props: { title: "Notes", attachmentId: "att_notes" } },
+    ] },
+  };
+  const parts = ["canvas.table@1", "canvas.code@1", "canvas.diff@1", "canvas.tree@1", "canvas.diagram@1", "canvas.document@1"];
+  const contentTraces = ["kept-code", "kept-diff", "kept-tree", "kept-diagram", "kept-document"];
+  const tracesOfContent = (text: string): string[] => contentTraces.filter((trace) => text.includes(trace));
+
+  function composeRelease(node: Node): string {
+    const bytes = new TextEncoder().encode("The kept-document text.\n");
+    const blob = writeBlob({ dataDir: node.dir, bytes, extension: "txt" });
+    insertAttachment(node.services.runtime.db, {
+      attachmentId: "att_notes", principalId: owner(node), conversationId: "conv_first", filename: "notes.txt",
+      mime: "text/plain", kind: "text", sizeBytes: bytes.byteLength, sha256: blob.digest, blobPath: blob.blobPath, createdAt: AT,
+    } as never);
+    return compose(node, app);
+  }
+
+  const recipeOf = async (toolId: string) => {
+    const recipe = (await first.call<SavedToolDetail>("GET", `/saved-tools/${toolId}`)).body.recipe;
+    if (recipe === undefined) throw new Error("the tool cannot be read");
+    return recipe;
+  };
+  const open = (toolId: string) => first.call<SavedToolOpened>("POST", `/saved-tools/${toolId}/open`, {
+    conversationId: "conv_first", requestId: "request-release",
+    sources: [{ sourceId: "file", name: "next.csv", text: "build,minutes\nb1,9" }],
+    bindings: [{ inputId: "data-1", sourceId: "file" }],
+  });
+  const openedParts = (instanceId: string) => findCompositionByInstance(first.services.runtime.db, instanceId, owner(first) as never)?.sections ?? [];
+
+  async function saveRelease(keep: boolean): Promise<SavedToolSummary> {
+    const instanceId = composeRelease(first);
+    const draft = (await first.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId })).body;
+    expect(draft.contents.map((part) => part.label)).toEqual(["Setup", "Change", "Parts", "Flow", "Notes"]);
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", {
+      instanceId, name: "Release", ...(keep ? { keepContent: draft.contents.map((part) => part.sectionId) } : {}),
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    return saved.body;
+  }
+
+  it("leaves them out unless the person asks to keep what they show", async () => {
+    const tool = await saveRelease(false);
+    expect((await recipeOf(tool.toolId)).composition.sections.map((section) => section.definitionRef.id)).toEqual(["canvas.table@1"]);
+    expect(tracesOfContent(stored(first, "saved_tools") + stored(first, "saved_tool_versions"))).toEqual([]);
+  });
+
+  it("keeps them on this node when asked, and draws them again beside the new data", async () => {
+    const tool = await saveRelease(true);
+    const recipe = await recipeOf(tool.toolId);
+    expect(recipe.composition.sections.map((section) => section.definitionRef.id)).toEqual(parts);
+    // The settings stay with the layout; what was shown is kept apart, where a file and a copy leave it behind.
+    expect(recipe.composition.sections.slice(1).map((section) => section.props)).toEqual([
+      { title: "Setup" }, { title: "Change" }, { title: "Parts" }, { title: "Flow", layout: "tree" }, { title: "Notes" },
+    ]);
+    expect(tracesOfContent(JSON.stringify(recipe.composition))).toEqual([]);
+
+    const opened = await open(tool.toolId);
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const sections = openedParts(opened.body.instanceId);
+    expect(sections.map((section) => section.definitionRef.id)).toEqual(parts);
+    expect(tracesOfContent(JSON.stringify(sections.map((section) => section.props)))).toEqual(contentTraces);
+    expect(sections.at(-1)?.textAlternative).toContain("kept-document");
+    // Each kept part goes on saying when it was first shown, not when the tool was opened.
+    expect(sections.map((section) => section.statedAt)).toEqual([undefined, ...recipe.kept!.map((part) => part.statedAt)]);
+  });
+
+  it("puts none of it in an exported file or a copy made for other data", async () => {
+    const tool = await saveRelease(true);
+    const exported = await first.call<{ file: SavedToolFile }>("GET", `/saved-tools/${tool.toolId}/export`);
+    expect(exported.status, JSON.stringify(exported.body)).toBe(200);
+    expect(tracesOfContent(JSON.stringify(exported.body))).toEqual([]);
+    expect(exported.body.file.tool.composition.sections.map((section) => section.definitionRef.id)).toEqual(["canvas.table@1"]);
+    const imported = await first.call("POST", "/saved-tools/import", { text: JSON.stringify(exported.body.file) });
+    expect(imported.status, JSON.stringify(imported.body)).toBe(201);
+
+    const variant = await first.call<SavedToolSummary>("POST", `/saved-tools/${tool.toolId}/variant`, { name: "Release, other data", sources: [] });
+    expect(variant.status, JSON.stringify(variant.body)).toBe(201);
+    expect((await recipeOf(variant.body.toolId)).composition.sections.map((section) => section.definitionRef.id)).toEqual(["canvas.table@1"]);
+    expect((await recipeOf(variant.body.toolId)).kept).toBeUndefined();
+  });
+
+  it("forgets what a part showed when that part is taken out of the tool", async () => {
+    const tool = await saveRelease(true);
+    const recipe = await recipeOf(tool.toolId);
+    const code = recipe.composition.sections[1]?.sectionId ?? "";
+    const edited = await first.call("POST", `/saved-tools/${tool.toolId}/versions`, { expectedVersion: 1, leaveOut: [code] });
+    expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+    expect((await recipeOf(tool.toolId)).kept?.map((part) => part.sectionId)).not.toContain(code);
+    expect(JSON.stringify((await recipeOf(tool.toolId)).kept)).not.toContain("kept-code");
   });
 });

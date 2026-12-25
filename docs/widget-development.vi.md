@@ -783,8 +783,9 @@ trang. Chuỗi bị ẩn và điểm đang chọn của một phần biểu đ�
 được node giữ cho đúng phần đó qua một view binding riêng, nên vẫn còn sau khi tải lại. Bề mặt do phiên bản cũ ghép
 không có binding này và chỉ giữ chúng trên trang. Bảng
 kanban (board), trình phát âm thanh và trình phát video bị từ chối, vì board giữ việc di chuyển thẻ còn trình phát giữ vị
-trí phát trong widget riêng của chúng. Không đổi được một phần của bề mặt đã có thành tài liệu, và công cụ đã lưu bỏ mã,
-diff, cây, sơ đồ và tài liệu ra cùng nội dung của chúng.
+trí phát trong widget riêng của chúng. Không đổi được một phần của bề mặt đã có thành tài liệu. Công cụ đã lưu chỉ giữ
+phần mã, diff, cây, sơ đồ hoặc tài liệu khi người dùng chọn, cùng nội dung nó đang hiện, và chỉ trên node đó; tệp xuất ra
+và biến thể không có phần ấy.
 
 Cây bố cục ([widget và extension §4.1](widgets-and-extensions.vi.md#41-trạng-thái-triển-khai-2026-09-17)) đặt các
 widget. Đồ thị state nói chúng tác động
