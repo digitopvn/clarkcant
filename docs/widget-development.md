@@ -2117,7 +2117,8 @@ The shipped types are `WidgetAuthorApi` in `packages/widget-sdk/src/index.ts`. W
   `init` and again on each change; a runtime older than this refuses only that message and works as before.
 - `host.resize({ height })` is honoured: the host sizes the frame to the request, clamped to 80–1200 px. A frame opens
   at 200 px until the widget asks.
-- `host.requestPin()` pins nothing. ClarkCant asks the person above the frame, and only their press pins; "Not now"
+- `host.requestPin()` pins nothing. ClarkCant [asks the person](#questions-the-host-asks-about-a-widget), and only their
+  press pins; "Not now"
   holds while the widget stays there, and the widget is not told the answer. It returns `{ status: "sent" }`, or
   `{ status: "unsupported", code: "PIN_REQUEST_UNSUPPORTED" }` where the host has nowhere to pin, such as a detached
   window. A widget already standing in its pin gets no question.
@@ -2194,12 +2195,31 @@ app's language, ready to edit. The frame's policy (§14) also sets what the file
 - Scripts, styles, images and fonts come from the package only. A request reaches only an origin declared in
   `permissions.networkOrigins`.
 - A frame cannot open a website itself. Ask the host with `api.host.openExternal(url)`. Asking opens nothing: the host
-  shows the person the address beside the frame, and the page opens in their browser only when they press the host's
-  button. That button answers only once the question has been in front of them for a second, and the wait starts over
-  when they leave the window, so a double press or the press that brings the window back opens nothing. Only `http:` and
+  shows the person the address in [a question of its own](#questions-the-host-asks-about-a-widget), and the page opens in
+  their browser only when they press the host's button. Only `http:` and
   `https:` addresses without a user name or password are offered, up to 600 characters. The
   desktop app opens only `https:`, and a detached widget window opens nothing; in both cases the person can copy the
   address. While a question is open, further requests are ignored. The widget is not told what the person chose.
+
+### Questions the host asks about a widget
+
+Pinning, opening a link and choosing or saving a file are for the person to decide, but the widget chooses when to ask.
+So the host does not let a question turn a press into an answer the person did not mean:
+
+- The question takes no room beside the frame. It is drawn over the window, off the place where the frame is and where
+  it has just been, so resizing the frame around a request brings no button under the pointer. The host cannot see
+  presses made inside the frame, so it treats the whole frame as the place being pressed. When no room is left, such as
+  a frame grown over a whole detached window, the question lies over the frame, which is dimmed and takes no press until
+  the question is answered.
+- Its buttons answer only a press that stands alone: the question has been in front of the person for a second, and they
+  pressed nothing else on the host in the second before. A run of quick clicks, Enter or Space answers nothing. The wait
+  starts over when they leave the window or the question moves.
+- After the person closes or declines a link or file question, the next one of that kind waits three seconds: meanwhile
+  `openExternal` does nothing, and `pick` and `export` resolve as declined. "Not now" to a pin holds for as long as the
+  widget stays there.
+- While Settings or another dialog is in front, the question waits, and it returns afterwards.
+
+The widget cannot draw over the question or press it.
 
 ### When a widget's script fails (`failures@1`)
 

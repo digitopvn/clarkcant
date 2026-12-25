@@ -2112,7 +2112,8 @@ Kiểu đã ship là `WidgetAuthorApi` trong `packages/widget-sdk/src/index.ts`.
   mỗi lần đổi; runtime cũ hơn chỉ từ chối đúng message đó và vẫn chạy như trước.
 - `host.resize({ height })` được host tôn trọng: host đặt chiều cao frame theo yêu cầu, giới hạn trong 80–1200 px.
   Frame mở ở 200 px cho tới khi widget yêu cầu.
-- `host.requestPin()` không tự ghim gì. ClarkCant hỏi người dùng ngay phía trên frame, và chỉ khi họ bấm mới ghim; bấm
+- `host.requestPin()` không tự ghim gì. ClarkCant [hỏi người dùng](#câu-hỏi-host-đặt-ra-về-một-widget), và chỉ khi họ
+  bấm mới ghim; bấm
   "Để sau" thì không hỏi lại chừng nào widget còn ở đó, và widget không được biết câu trả lời. Lệnh trả về
   `{ status: "sent" }`, hoặc `{ status: "unsupported", code: "PIN_REQUEST_UNSUPPORTED" }` ở host không có chỗ để ghim,
   ví dụ cửa sổ tách rời. Widget đang đứng sẵn trong ghim của nó thì không có câu hỏi nào.
@@ -2190,12 +2191,31 @@ ngôn ngữ của app, sẵn để sửa. Policy của frame (§14) cũng quyế
 - Script, style, ảnh và font chỉ đến từ package. Request chỉ tới được origin đã khai báo trong
   `permissions.networkOrigins`.
 - Frame không tự mở được website. Hãy nhờ host bằng `api.host.openExternal(url)`. Việc nhờ chưa mở gì cả: host hiện
-  địa chỉ cho người dùng ngay cạnh frame, và trang chỉ mở trong trình duyệt của họ khi họ bấm nút của host. Nút đó chỉ
-  nhận bấm sau khi câu hỏi đã hiện trước mặt họ một giây, và họ rời cửa sổ thì tính lại từ đầu, nên bấm đúp hay cú bấm
-  đưa cửa sổ trở lại đều không mở gì. Chỉ địa chỉ `http:` và `https:` không kèm tên đăng nhập hay mật khẩu mới được đề
+  địa chỉ cho người dùng trong [một câu hỏi của riêng host](#câu-hỏi-host-đặt-ra-về-một-widget), và trang chỉ mở trong
+  trình duyệt của họ khi họ bấm nút của host. Chỉ địa chỉ `http:` và `https:` không kèm tên đăng nhập hay mật khẩu mới được đề
   nghị mở, tối đa 600 ký tự. Ứng dụng máy tính chỉ
   mở `https:`, còn cửa sổ widget tách rời không mở gì; trong cả hai trường hợp người dùng chép được địa chỉ. Khi một câu
   hỏi đang mở, các yêu cầu tiếp theo bị bỏ qua. Widget không được cho biết người dùng đã chọn gì.
+
+### Câu hỏi host đặt ra về một widget
+
+Ghim, mở liên kết và chọn hay lưu tệp là việc người dùng quyết, còn widget thì chọn lúc hỏi. Vì vậy host không để một
+câu hỏi biến một cú bấm thành câu trả lời người dùng không chủ ý:
+
+- Câu hỏi không chiếm chỗ cạnh frame. Nó được vẽ đè lên cửa sổ, tránh chỗ frame đang đứng và chỗ frame vừa đứng, nên
+  widget đổi kích thước frame quanh lúc hỏi cũng không đưa được nút nào vào dưới con trỏ. Host không thấy được các cú
+  bấm bên trong frame, nên coi cả frame là chỗ đang được bấm. Khi không còn chỗ trống, ví dụ frame phình ra chiếm hết
+  một cửa sổ tách rời, câu hỏi nằm đè lên frame; frame bị làm mờ và không nhận cú bấm nào cho tới khi câu hỏi được trả
+  lời.
+- Nút của câu hỏi chỉ nhận một cú bấm đứng riêng: câu hỏi đã hiện trước mặt người dùng một giây, và trong một giây ngay
+  trước đó họ không bấm gì khác trên host. Một chuỗi cú bấm chuột, phím Enter hay Space liên tiếp không trả lời được gì.
+  Họ rời cửa sổ hoặc câu hỏi đổi chỗ thì tính lại từ đầu.
+- Sau khi người dùng đóng hoặc từ chối câu hỏi về liên kết hay về tệp, câu hỏi cùng loại tiếp theo phải chờ ba giây:
+  trong lúc đó `openExternal` không làm gì, còn `pick` và `export` trả về như khi bị từ chối. Bấm "Để sau" cho việc ghim
+  thì giữ chừng nào widget còn ở đó.
+- Khi Cài đặt hay một hộp thoại khác đang ở phía trước, câu hỏi chờ và hiện lại sau đó.
+
+Widget không vẽ đè được lên câu hỏi và không bấm được nó.
 
 ### Khi script của widget bị lỗi (`failures@1`)
 
