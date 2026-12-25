@@ -691,10 +691,17 @@ function declaredOrigins(root: string): readonly string[] {
 
 function packageSource(requested: string): ShellSource {
   const root = resolve(requested);
+  const found = statSync(root, { throwIfNoEntry: false });
+  if (found === undefined) throw new Error(`there is no folder at ${root}; name the folder of a widget package`);
+  if (!found.isDirectory()) throw new Error(`${root} is a file, not a folder; name the folder that holds clarkcant.json`);
   const pkg = readPackage(root);
   const facet = pkg.facets[0];
   if (facet === undefined) {
-    throw new Error(`no widget facet is declared in ${root}, so there is nothing to develop`);
+    throw new Error(
+      pkg.problems.length === 0
+        ? `no widget facet is declared in ${root}, so there is nothing to develop`
+        : `no widget facet can be read from ${root}, so there is nothing to develop:\n${pkg.problems.map((problem) => `  - ${problem}`).join("\n")}`,
+    );
   }
   const serviceCapabilities = pkg.manifest.facets.flatMap((item) => item.kind === "tools" ? item.capabilities.map((capability) => capability.ref) : []);
   const jobCapabilities = pkg.manifest.facets.flatMap((item) =>
@@ -749,6 +756,27 @@ function catalogSource(definitionId: string): ShellSource {
     fixtureProps: {},
     files: [],
   };
+}
+
+/** Listens on this machine only, and says a port that cannot be taken in a sentence the author can act on. */
+function listenLocally(server: Server, requested: number): Promise<number> {
+  return new Promise((done, failed) => {
+    const refused = (error: NodeJS.ErrnoException): void => {
+      failed(
+        new Error(
+          error.code === "EADDRINUSE"
+            ? `port ${String(requested)} is already in use; choose another with --port, or leave --port out to pick a free one`
+            : `the dev host could not listen on port ${String(requested)}: ${error.message}`,
+        ),
+      );
+    };
+    server.once("error", refused);
+    server.listen(requested, "127.0.0.1", () => {
+      server.removeListener("error", refused);
+      const address = server.address();
+      done(typeof address === "object" && address !== null ? address.port : 0);
+    });
+  });
 }
 
 export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
@@ -1457,12 +1485,15 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
     await engine.ready;
   }
 
-  const port = await new Promise<number>((resolvePort) => {
-    server.listen(options.port ?? 0, "127.0.0.1", () => {
-      const address = server.address();
-      resolvePort(typeof address === "object" && address !== null ? address.port : 0);
-    });
-  });
+  let port: number;
+  try {
+    port = await listenLocally(server, options.port ?? 0);
+  } catch (error) {
+    // Nothing is left watching or open for a host that never started.
+    engine?.close();
+    lease.close();
+    throw error;
+  }
 
   return {
     url: `http://127.0.0.1:${String(port)}/`,
