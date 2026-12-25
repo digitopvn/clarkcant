@@ -111,4 +111,10 @@ test("an MCP app shows its tool's result, calls its own tool, and is kept inside
   await expect(app).toHaveAttribute("data-mcp-app-status", "left");
   await expect(app.locator("[data-mcp-app-failure='left']")).toBeVisible();
   expect(requested.filter((url) => url.startsWith("http://127.0.0.1:9/"))).toEqual([]);
+
+  // Removing the package takes the mounted view down on its next read, leaving the result's text.
+  const removed = await fetch(`${node.origin}/packages/com.example.tally/uninstall`, { method: "POST", headers });
+  expect(removed.ok, `uninstall answered ${String(removed.status)}: ${await removed.text()}`).toBe(true);
+  await expect(app).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.locator("[data-pin-live] [data-widget-text-fallback]")).toContainText("The tally is");
 });

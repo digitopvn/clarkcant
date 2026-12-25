@@ -590,8 +590,9 @@ export function PinnedLiveSurface({
     [client],
   );
 
+  // An app is re-read too: after its package is updated or removed, or its service stops, it is not left running.
   const watchesServices =
-    active && live?.kind === "isolated-frame" && live.bindings.some((entry) => entry.available !== undefined);
+    active && (live?.kind === "mcp-app" || (live?.kind === "isolated-frame" && live.bindings.some((entry) => entry.available !== undefined)));
   useEffect(() => {
     if (!watchesServices) return;
     const timer = setInterval(() => void load(), SERVICE_AVAILABILITY_MS);
