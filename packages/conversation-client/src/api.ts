@@ -261,6 +261,29 @@ export interface GatewayClientOptions {
    */
   session?: BrowserSession;
 }
+/**
+ * A tool result drawn by the tool's own MCP app (MCP Apps). The node serves the app in its sandbox document at `frame`,
+ * and each tool the app may call is a binding the node compiled for this view.
+ */
+export interface McpAppLiveResponse {
+  kind: "mcp-app";
+  instanceId: string;
+  revision: number;
+  title: string;
+  /** The result's text, shown when the app cannot run. */
+  textFallback: string;
+  /** Null when the service that answered the call no longer runs that code. */
+  frame: { url: string; urlExpiresInMs?: number; urlExpiresAt?: number; document: string } | null;
+  app?: {
+    tool: { name: string; description?: string; inputSchema: Record<string, unknown> };
+    args: Record<string, unknown>;
+    result: { content: { type: "text"; text: string }[]; structuredContent?: Record<string, unknown> };
+    csp: { connectDomains: string[]; resourceDomains: string[] };
+    prefersBorder?: boolean;
+  };
+  tools?: { name: string; actionBindingId: string; bindingDigest: string }[];
+}
+
 /** What a live composed surface resolves to right now. */
 /**
  * A widget that runs in its own frame.
@@ -365,7 +388,7 @@ export interface IsolatedFrameLiveResponse {
  * A frame read with its grant's expiry in this client's clock (`urlExpiresAt`), counted from `sentAt`, the moment the
  * request went out: the node starts the grant's lifetime later than that, so the deadline can only be early, never late.
  */
-export function withFrameExpiry(live: IsolatedFrameLiveResponse, sentAt: number): IsolatedFrameLiveResponse {
+export function withFrameExpiry<Live extends IsolatedFrameLiveResponse | McpAppLiveResponse>(live: Live, sentAt: number): Live {
   if (live.frame === null || typeof live.frame.urlExpiresInMs !== "number") return live;
   return { ...live, frame: { ...live.frame, urlExpiresAt: sentAt + live.frame.urlExpiresInMs } };
 }
@@ -2392,15 +2415,15 @@ export class GatewayClient {
   async liveWidget(
     conversationId: string,
     instanceId: string,
-  ): Promise<LiveWidgetResponse | IsolatedFrameLiveResponse> {
+  ): Promise<LiveWidgetResponse | IsolatedFrameLiveResponse | McpAppLiveResponse> {
     // Read before the request goes out: the node starts the grant's lifetime later than this, so a deadline counted
     // from here can only be early, never late.
     const sentAt = Date.now();
-    const live = await this.#call<LiveWidgetResponse | IsolatedFrameLiveResponse>(
+    const live = await this.#call<LiveWidgetResponse | IsolatedFrameLiveResponse | McpAppLiveResponse>(
       "GET",
       `/conversations/${conversationId}/widgets/${instanceId}/live`,
     );
-    return live.kind === "isolated-frame" ? withFrameExpiry(live, sentAt) : live;
+    return live.kind === "composition" ? live : withFrameExpiry(live, sentAt);
   }
 
   /** The immutable presentation a message captured. Never carries an action binding. */

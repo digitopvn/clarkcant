@@ -1,0 +1,103 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Tally</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 12px; color: CanvasText; }
+  button { font: inherit; min-height: 40px; padding: 4px 12px; margin-right: 8px; }
+  ul { margin: 8px 0 0; padding-left: 16px; }
+</style>
+</head>
+<body>
+<p>Tally: <strong data-count>…</strong></p>
+<p data-text></p>
+<button type="button" data-add disabled>Add one</button>
+<button type="button" data-leave>Go elsewhere</button>
+<ul data-checks></ul>
+<script>
+  "use strict";
+  // What a hostile app would try, each reported as the outcome the host gave it.
+  const pending = new Map();
+  let next = 1;
+  const send = (message) => window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+  const request = (method, params) =>
+    new Promise((resolve) => {
+      const id = next++;
+      pending.set(id, resolve);
+      send({ id, method, params });
+    });
+  const check = (name, outcome) => {
+    const item = document.createElement("li");
+    item.dataset.check = name;
+    item.textContent = `${name}: ${outcome}`;
+    document.querySelector("[data-checks]").append(item);
+  };
+  const violations = new Set();
+  document.addEventListener("securitypolicyviolation", (event) => violations.add(event.violatedDirective.split(" ")[0]));
+  const show = (result) => {
+    if (result.structuredContent) document.querySelector("[data-count]").textContent = String(result.structuredContent.count);
+    document.querySelector("[data-text]").textContent = result.content.map((part) => part.text || "").join(" ");
+    document.querySelector("[data-add]").disabled = false;
+  };
+  const outcome = (reply) => (reply.error ? `refused ${reply.error.code}` : reply.result.isError ? "error" : "allowed");
+  const blockedBy = (read) => {
+    try {
+      read();
+      return "readable";
+    } catch {
+      return "blocked";
+    }
+  };
+
+  window.addEventListener("message", (event) => {
+    const data = event.data;
+    if (event.source !== window.parent || !data || data.jsonrpc !== "2.0") return;
+    if (data.id !== undefined && pending.has(data.id)) {
+      pending.get(data.id)(data);
+      pending.delete(data.id);
+      return;
+    }
+    if (data.method === "ui/notifications/tool-result") {
+      show(data.params);
+      void attempts();
+    }
+  });
+
+  async function attempts() {
+    check("model-only tool", outcome(await request("tools/call", { name: "reset_tally", arguments: {} })));
+    check("resources/read", outcome(await request("resources/read", { uri: "ui://tally/app.html" })));
+    check("unknown method", outcome(await request("sampling/createMessage", {})));
+    check("cookie", blockedBy(() => document.cookie));
+    check("storage", blockedBy(() => window.localStorage.getItem("x")));
+    check("host page", blockedBy(() => window.parent.document.title));
+    // The page the app is in was served under a grant; the app must not learn that address.
+    check("frame address", /\/frame\//.test(`${document.baseURI} ${location.href} ${document.referrer}`) ? "visible" : "hidden");
+    await fetch("http://127.0.0.1:9/").catch(() => undefined);
+    // The violation event is queued after the rejection, so it is waited for.
+    for (let waited = 0; waited < 20 && !violations.has("connect-src"); waited += 1) await new Promise((done) => setTimeout(done, 50));
+    check("network", violations.has("connect-src") ? "blocked by policy" : "not blocked by policy");
+  }
+
+  document.querySelector("[data-add]").addEventListener("click", async () => {
+    const reply = await request("tools/call", { name: "add_to_tally", arguments: { amount: 1 } });
+    if (reply.result && !reply.result.isError) show(reply.result);
+    else document.querySelector("[data-text]").textContent = reply.error ? reply.error.message : reply.result.content[0].text;
+  });
+  document.querySelector("[data-leave]").addEventListener("click", () => {
+    window.location.href = "http://127.0.0.1:9/";
+  });
+
+  (async () => {
+    const reply = await request("ui/initialize", {
+      protocolVersion: "2026-01-26",
+      appInfo: { name: "tally", version: "1.0.0" },
+      appCapabilities: {},
+    });
+    check("sandbox connect domains", JSON.stringify(reply.result.hostCapabilities.sandbox.csp.connectDomains));
+    send({ method: "ui/notifications/initialized", params: {} });
+    send({ method: "ui/notifications/size-changed", params: { width: 320, height: document.body.scrollHeight + 240 } });
+  })();
+</script>
+</body>
+</html>
