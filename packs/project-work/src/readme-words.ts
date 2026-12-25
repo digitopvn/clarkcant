@@ -74,6 +74,12 @@ const machineDate = new RegExp(`^${machineWord} (?:\\w+ )?\\d{4,}\\b`);
 /** Chat apps put their own name or a letter before the time. The name alone may well say what a picture shows. */
 const chatName = /^(?:(?:zalo|signal|message ?image) \d{4,}\b|z\d{10,}(?: [0-9a-f]+)*$)/;
 
+/** The page a picture Clark took itself shows: one of a project's website, or its dashboard. Read from the file name it gave it. */
+export function takenPage(filename: string): string | undefined {
+  const found = /^(?:website-(homepage|guide|pricing)|(dashboard))\.png$/.exec(filename);
+  return found?.[1] ?? found?.[2];
+}
+
 /** What a picture's file name says it shows. Nothing when the name was given by a machine. */
 function named(filename: string): { words: string; page?: (typeof PAGES)[number]; phone?: true } | undefined {
   if (looksLikePathOrUrl(filename)) return;

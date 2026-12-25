@@ -10,6 +10,8 @@ export interface ReadmeShot {
   alt: string;
   width: number;
   height: number;
+  /** Set for a picture Clark took of one page. A newer one takes the line of the earlier one. */
+  taken?: string | undefined;
 }
 
 const galleryTitle = /^(?:demos?|gallery|previews?|screenshots?|screens|screen ?shots?|pictures|(?:hình )?ảnh|hình(?: (?:ảnh|chụp))?|(?:một số )?(?:hình )?ảnh (?:chụp|demo|minh họa|minh hoạ)|(?:ảnh|hình)(?: ảnh)? chụp màn hình|thư viện ảnh|xem trước)$/iu;
@@ -197,9 +199,54 @@ export function pictureLines(shots: readonly ReadmeShot[]): string[][] {
   return blocks;
 }
 
-/** Insert only: every byte that was there stays, in its order. Line endings are the ones the README has at that place. */
-export function insertPictures(readme: string, file: string, language: ReadmeLanguage, shots: readonly ReadmeShot[], beside?: string): string {
-  if (!shots.length) throw new Error("Choose a picture.");
+/**
+ * The line Clark wrote for this page before: the description it gives the page with one of its file names, as they are
+ * written today or as they were first. A line a person worded otherwise, or one in an example, is not found.
+ */
+function earlierLine({ lines, kinds }: Page, { taken, alt }: ReadmeShot): number {
+  if (taken === undefined) return -1;
+  const first = taken === "dashboard" ? "dashboard" : `website-${taken}`;
+  const written = [[alt, `${taken}(?:-\\d{1,3})?`], [first.replace("-", " "), `${first}-[0-9a-f]{12}`]].flatMap(([text, name]) => {
+    const link = `(?:[\\w.@-]+/)*${name!}\\.png`;
+    return [`!\\[${text!}\\]\\(${link}\\)`, `<img src="${link}" alt="${text!}" width="\\d+">`];
+  });
+  const line = new RegExp(`^(?:${written.join("|")})\\r?\\n?$`);
+  // Of the parts that are not Markdown, only a block of pictures, as written here, is one to change.
+  const inPictures = (at: number) => {
+    while (at > 0 && kinds[at - 1] === "decoration" && !isBlank(lines[at - 1])) at--;
+    return lines[at]!.startsWith("<img ");
+  };
+  return lines.findIndex((text, at) => line.test(text) && (kinds[at] === "markdown" || kinds[at] === "decoration" && inPictures(at)));
+}
+
+/** A newer picture of a page takes the line of the earlier one, where it stands. No file is removed. */
+function replaceEarlier(readme: string, shots: readonly ReadmeShot[]) {
+  const sheet = page(readme);
+  const { bom, lines } = sheet;
+  const rest = shots.filter((shot) => {
+    const at = earlierLine(sheet, shot);
+    if (at < 0) return true;
+    const old = lines[at]!;
+    const end = /\r?\n$/.exec(old)?.[0] ?? "";
+    const eol = end || (readme.includes("\r\n") ? "\r\n" : "\n");
+    const line = pictureLines([shot])[0]![0]!;
+    // Markdown right beside HTML would be shown as its text, so a picture that changes form gets a paragraph of its own.
+    const turned = line.startsWith("<") !== old.startsWith("<");
+    lines[at] = (turned && !isBlank(lines[at - 1]) ? eol : "") + line + end + (turned && !isBlank(lines[at + 1]) ? eol : "");
+    return false;
+  });
+  return { readme: bom + lines.join(""), rest };
+}
+
+/**
+ * A newer picture of a page takes the earlier one's line and every other one is inserted: the rest of what was there
+ * stays, in its order. Line endings are the ones the README has at that place.
+ */
+export function insertPictures(original: string, file: string, language: ReadmeLanguage, all: readonly ReadmeShot[], beside?: string): string {
+  if (!all.length) throw new Error("Choose a picture.");
+  pictureLines(all);
+  const { readme, rest: shots } = replaceEarlier(original, all);
+  if (!shots.length) return readme;
   const sheet = page(readme);
   const { bom, lines } = sheet;
   const place = placeOf(sheet, file, beside);

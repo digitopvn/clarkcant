@@ -109,7 +109,8 @@ describe("streaming a message", () => {
       ["Thử lại ảnh dashboard, bỏ thanh bên.", withExtraField, false],
       ["Thử lại ảnh dashboard và tải lên.", review, false],
       ["Thử lại ảnh dashboard.", withExtraField, false],
-      ["Retake screenshot 3.", review, false],
+      // The node answers that this pair has no third picture.
+      ["Retake screenshot 3.", review, true],
       ["Tell me about this screenshot", review, false],
       ["Retake screenshot 2.", websiteReviewSchema.parse({ ...review, conversationId: "conv_other" }), false],
       ["Retake screenshot 1.", withExtraField, false],

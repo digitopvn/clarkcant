@@ -6,6 +6,7 @@ import {
   type VoiceProgress,
   type VoiceProjectSelection,
   type VoiceState,
+  type WebsiteEditOutcome,
   VOICE_ATTACHMENT_PICK_LIMIT,
   VOICE_ATTACHMENT_PICK_VERSION,
   VOICE_ATTACHMENT_SELECTION_VERSION,
@@ -195,9 +196,9 @@ export interface StartVoiceSessionOptions {
   pickWhileSpeaking?: boolean;
   /** Only the dedicated project action opts in to one spoken code lookup. */
   project?: VoiceProject;
-  /** The one visible pair at open, plus a local check run only when the node finalizes a retake. */
+  /** The one visible preview at open, plus a local check run only when the node finalizes a retake. */
   websiteReview?: WebsiteReviewSelection;
-  /** Local edits can include Undo after an omission, when there is no pair to retake. */
+  /** Swapping, leaving out and Undo, which stay on this page and need no picture the node holds. */
   websiteEdit?: WebsiteEditSelection;
   /** What this page shows and what is pressed on it, for sentences that point at something. */
   turnScreen?: TurnScreen;
@@ -283,7 +284,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     throw new Error(CATALOGS[readStoredLocale()]["voice.reviewInvalid"]);
   }
   const edit = options.websiteEdit;
-  let websiteEdit = edit && websiteEditBindingSchema.safeParse({ version: 1, revision: edit.revision }).data;
+  let websiteEdit = edit && websiteEditBindingSchema.safeParse({ version: 2, revision: edit.revision, count: edit.count }).data;
   if (edit && (selection || !conversationIdSchema.safeParse(options.conversationId).success || !websiteEdit
     || (websiteReview && websiteReview.revision !== websiteEdit.revision))) {
     throw new Error(CATALOGS[readStoredLocale()]["voice.reviewInvalid"]);
@@ -629,10 +630,10 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           const requestId = websiteEditRequestSchema.shape.requestId.safeParse(control["requestId"]).data;
           if (!requestId) return;
           const request = websiteEditRequestSchema.safeParse(control).data;
-          const applied = !!request && pending?.requestId === requestId && request.revision === websiteEdit.revision
-            && performance.now() < pending.deadline && !muted && !options.signal?.aborted
-            && edit.current() && edit.apply(request.edit) === true;
-          socket.send(JSON.stringify({ type: "website-edit-result", requestId, applied }));
+          const allowed = !!request && pending?.requestId === requestId && request.revision === websiteEdit.revision
+            && performance.now() < pending.deadline && !muted && !options.signal?.aborted && edit.current();
+          const outcome: WebsiteEditOutcome = allowed ? edit.apply(request.edit) : "unavailable";
+          socket.send(JSON.stringify({ type: "website-edit-result", requestId, outcome }));
           return;
         }
         case "freeze-attachment-picks": {

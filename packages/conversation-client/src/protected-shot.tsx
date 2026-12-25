@@ -9,7 +9,8 @@ import { useLocale } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
 import { LiveNote } from "./surface-status.tsx";
 import { useDesktopContext } from "./use-desktop-context.ts";
-import type { TakeShot } from "./website-preview-shots.ts";
+import { canTakeFromScreen, shotFromFile, shotFromScreen, type LocalShot } from "./local-shot.ts";
+import type { TakeShot, WebsiteShot } from "./website-preview-shots.ts";
 
 export type ShotOutcome = { kind: "taken" } | { kind: "stopped" } | { kind: "desktop"; refusal: ContextRefusal } | { kind: "node"; code: string };
 
@@ -71,42 +72,99 @@ export function shotOutcomeText(t: (key: MessageKey) => string, outcome: ShotOut
   return t(Object.hasOwn(NODE_WORDS, outcome.code) ? NODE_WORDS[outcome.code as keyof typeof NODE_WORDS] : "shot.refused.other");
 }
 
-/** The way on that this very window has. A browser has none: the card's own words already say where there is one. */
-export function ProtectedShotCapture({ taskId, shot, take, t }: {
-  taskId: string; shot: ProtectedShot; take: TakeShot; t: (key: MessageKey) => string;
-}): ReactElement | null {
+const LOCAL_WORDS = {
+  blank: "shot.refused.CAPTURE_REFUSED", repeated: "shot.refused.CAPTURE_REFUSED",
+  cancelled: "shot.refused.cancelled", unreadable: "shot.refused.unreadable",
+} as const satisfies Record<string, MessageKey>;
+
+/**
+ * The step only the person can do: their dashboard, in the same preview as the public pictures.
+ *
+ * The desktop app has them draw a frame and the node keeps that picture. In a browser they pick a tab, or a picture they
+ * have, and it stays in this page until they attach it. With a picture in place, the same step takes another one.
+ */
+export function DashboardStep({ taskId, shot, present, others, add, take, t }: {
+  /** The request the picture belongs to, which a retake of another picture does not change. */
+  taskId: string;
+  shot: ProtectedShot;
+  present: boolean;
+  /** The digests of the pictures beside it. */
+  others: readonly string[];
+  add: (shot: WebsiteShot) => void;
+  take: TakeShot | undefined;
+  t: (key: MessageKey) => string;
+}): ReactElement {
   const { client, status } = useDesktopContext(useLocale());
-  const [state, setState] = useState<"idle" | "working" | ShotOutcome>("idle");
-  const [expired, setExpired] = useState(() => Date.parse(shot.expiresAt) <= Date.now());
+  const [working, setWorking] = useState(false);
+  const [said, setSaid] = useState<string>();
+  const chooser = useRef<HTMLInputElement>(null);
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
-    const timer = setTimeout(() => setExpired(true), Math.max(0, Date.parse(shot.expiresAt) - Date.now()));
-    return () => { live.current = false; clearTimeout(timer); };
-  }, [shot.expiresAt]);
-  if (client === undefined || status === undefined || !shot.ways.includes("desktop-capture")) return null;
-  const { capture, storage, export: leave } = status.grants;
-  const allowed = capture && storage && leave;
-  const outcome = typeof state === "object" ? state : undefined;
-  const said = expired && outcome?.kind !== "taken" ? t("shot.expired") : outcome && shotOutcomeText(t, outcome);
-  const run = async () => {
-    setState("working");
-    const next = await captureForShot(client, taskId, shot, take);
-    if (live.current) setState(next);
+    return () => { live.current = false; };
+  }, []);
+  const desktop = client !== undefined && status !== undefined && take !== undefined && shot.ways.includes("desktop-capture");
+  const allowed = !desktop || (status.grants.capture && status.grants.storage && status.grants.export);
+  const screen = !desktop && canTakeFromScreen();
+
+  const run = async (work: () => Promise<string | undefined>) => {
+    if (working) return;
+    setWorking(true);
+    setSaid(undefined);
+    const message = await work();
+    if (!live.current) return;
+    setWorking(false);
+    setSaid(message);
   };
+  const keep = (made: LocalShot): string | undefined => {
+    if (!live.current) return;
+    const refused = !made.ok ? made.refused : others.includes(made.digest) ? "repeated" : undefined;
+    if (refused || !made.ok) return t(LOCAL_WORDS[refused ?? "unreadable"]);
+    add({
+      slot: "dashboard", file: made.file,
+      preview: { version: 1, conversationId: shot.conversationId, digest: made.digest as WebsiteShot["preview"]["digest"],
+        width: made.width, height: made.height, expiresAt: shot.expiresAt },
+    });
+    return undefined;
+  };
+  const fromDesktop = async () => {
+    if (!client || !take) return;
+    let kept: WebsiteShot["preview"] | undefined;
+    const outcome = await captureForShot(client, taskId, shot, async (...input) => { kept = await take(...input) ?? undefined; });
+    if (live.current && outcome.kind === "taken" && kept) add({ slot: "dashboard", preview: kept, taskId });
+    return shotOutcomeText(t, outcome);
+  };
+  const choose = () => chooser.current?.click();
+  const onScreen = desktop && !present || screen;
+
   return (
-    <div className="cc-card-actions" data-protected-shot={outcome?.kind ?? (expired ? "expired" : allowed ? String(state) : "permission")}>
-      {!expired && outcome?.kind !== "taken" && (
-        <>
-          <button type="button" className="cc-action" data-shot-capture disabled={!allowed || state === "working"} onClick={() => void run()}>
-            {t("shot.capture")}
-          </button>
-          <p className="cc-freshness">{t(allowed ? "shot.hint" : "shot.permission")}</p>
-        </>
+    <div className="cc-card-actions" data-dashboard-step={working ? "working" : present ? "present" : "waiting"}>
+      {!present && (
+        <p className="cc-freshness">
+          {t(desktop ? allowed ? "shot.hint" : "shot.permission" : screen ? "shot.hint.browser" : "shot.hint.choose")} {t("shot.skip")}
+        </p>
       )}
-      <LiveNote phase={state === "working" ? "pending" : outcome?.kind === "taken" ? "success" : said ? "needs-action" : undefined}>
-        {state === "working" ? t("shot.working") : said}
-      </LiveNote>
+      {onScreen && (
+        <button
+          type="button" className="cc-action" data-shot-capture="" aria-disabled={working} disabled={!allowed}
+          onClick={() => void run(desktop ? fromDesktop : async () => keep(await shotFromScreen()))}
+        >
+          {t(present ? "shot.again" : "shot.add")}
+        </button>
+      )}
+      <button type="button" className="cc-action" data-shot-choose="" aria-disabled={working} onClick={() => { if (!working) choose(); }}>
+        {t(present ? "shot.chooseOther" : onScreen ? "shot.choose" : "shot.add")}
+      </button>
+      <input
+        ref={chooser} type="file" accept="image/png,image/jpeg,image/webp" hidden aria-label={t("shot.choose")}
+        onChange={({ currentTarget }) => {
+          const file = currentTarget.files?.[0];
+          // The same file can be chosen again after it was refused.
+          currentTarget.value = "";
+          if (file) void run(async () => keep(await shotFromFile(file)));
+        }}
+      />
+      <LiveNote phase={working ? "pending" : said ? "needs-action" : undefined}>{working ? t("shot.working") : said}</LiveNote>
     </div>
   );
 }

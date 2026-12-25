@@ -16,8 +16,9 @@ import {
   widgetAppearanceClaimsSchema,
 } from "./directory.ts";
 import { directorySourceKindSchema, facetKindSchema } from "./install.ts";
-import { attachmentIdSchema, conversationIdSchema, digestSchema, instantSchema, platformSchema } from "./primitives.ts";
+import { attachmentIdSchema, conversationIdSchema, digestSchema, instantSchema, platformSchema, taskIdSchema } from "./primitives.ts";
 import { turnOriginSchema } from "./turn-origin.ts";
+import { MAX_WEBSITE_SHOTS } from "./website-review.ts";
 import { widgetSnapshotSchema } from "./widgets.ts";
 
 /**
@@ -739,6 +740,8 @@ const protectedShotSchema = z.strictObject({
   headless: z.boolean(),
   ways: z.array(z.enum(["desktop-capture", "operator-handback"])).min(1).max(2),
   expiresAt: instantSchema,
+  /** Where the picture belongs among the others, counted from 0, as the person named them. */
+  position: z.int().min(0).max(MAX_WEBSITE_SHOTS - 1).optional(),
 });
 export type ProtectedShot = z.infer<typeof protectedShotSchema>;
 
@@ -755,8 +758,11 @@ export const taskSummaryCardSchema = z.strictObject({
   gitObservations: z.array(gitObservationBindingSchema).min(1).max(8).optional(),
   patchReview: selectedPatchReviewSchema.optional(),
   websitePreview: websitePreviewBinding.optional(),
-  websiteShots: z.union([z.tuple([overviewShot, sectionShot]), z.tuple([sectionShot, overviewShot])]).optional(),
+  /** The pictures in the order they were asked for. The homepage alone is `websitePreview`. */
+  websiteShots: z.union([z.tuple([overviewShot, sectionShot]), z.tuple([sectionShot, overviewShot]), z.tuple([sectionShot])]).optional(),
   protectedShot: protectedShotSchema.optional(),
+  /** The task these pictures were first taken in, for a card that holds a retake. The dashboard picture stays with that task. */
+  selectionOf: taskIdSchema.optional(),
   /** The project whose README the person asked these pictures for. The preview offers that step; nothing is placed by itself. */
   readmeProject: z.string().min(1).max(100).optional(),
   /** What the second page is, when it is not a guide. */

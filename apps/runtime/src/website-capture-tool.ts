@@ -23,12 +23,14 @@ export type CaptureRequest = NonNullable<Extract<IntentOrigin, { kind: "interact
 /** Neither an attached document nor a remote participant can request a local review action. */
 export function acceptedWebsiteReviewIntent(
   deps: TaskServiceDeps, conversationId: string, principalId: string, messageId: string, reviewConversationId: string,
+  /** How many pictures the review shows, for “the last one”. */
+  count?: number,
 ) {
   const record = messageById(deps.db, conversationId, messageId);
   if (!record || record.hostWritten || record.delivery !== "accepted" || record.origin !== "person" ||
     (record.authorPrincipalId !== undefined && record.authorPrincipalId !== principalId) ||
     reviewConversationId !== conversationId || record.blocks.some((block) => block.type !== "text")) return;
-  return websiteReviewIntent(personTextOf([record], deps.nodeId));
+  return websiteReviewIntent(personTextOf([record], deps.nodeId), count);
 }
 
 /** A review may produce only one replacement, even when reopened or submitted on a second surface. */
@@ -36,7 +38,7 @@ export function websiteRetakeRequested(
   deps: TaskServiceDeps, conversationId: string, principalId: string, messageId: string, retake: NonNullable<CaptureRequest["retake"]>,
 ) {
   const { review } = retake;
-  const asked = acceptedWebsiteReviewIntent(deps, conversationId, principalId, messageId, review.conversationId);
+  const asked = acceptedWebsiteReviewIntent(deps, conversationId, principalId, messageId, review.conversationId, review.shots.length);
   if (!asked || asked === "clarify" || "dashboardRetry" in asked || asked.index !== retake.index ||
     asked.withoutSidebar !== retake.withoutSidebar || asked.chartOnly !== retake.chartOnly) return;
   const key = [deps.nodeId, principalId, conversationId, review.taskId, review.cardId, WEBSITE_CAPTURE_CAPABILITY];
@@ -112,10 +114,10 @@ export function captureRequest(
       (expectedProjectId !== undefined && selected.projectId !== expectedProjectId)) return;
   const words = selected.words.named ? captureWords(text, exact) : selected.words;
   if (!words) return;
-  const { multiple, dashboard, readme, pricing } = words;
+  const { multiple, dashboard, readme, pricing, order } = words;
   const key = [deps.nodeId, principalId, conversationId, messageId, WEBSITE_CAPTURE_CAPABILITY];
   const taskId = taskIdSchema.parse("task_" + createHash("sha256").update(JSON.stringify(key)).digest("hex"));
-  return { taskId, multiple, dashboard, readme, pricing };
+  return { taskId, multiple, dashboard, readme, pricing, order };
 }
 
 export function websiteCaptureRequested(
@@ -128,11 +130,11 @@ export function websiteCaptureRequested(
 
 export function websiteCaptureGoal(name: string, origin: string, locale: "vi" | "en", guidePath?: string, retake?: CaptureRequest["retake"], alternateGuidePath?: string): string {
   if (retake) {
-    const page = origin + (retake.review.shots[retake.index].slot === "section" ? guidePath : "/");
+    const page = origin + (retake.review.shots[retake.index]?.slot === "section" ? guidePath : "/");
     const number = retake.index + 1;
     return locale === "en"
-      ? `Retake screenshot ${number} of ${name} at ${page}${retake.chartOnly ? ", only the chart" : ""}${retake.withoutSidebar ? " without the sidebar" : ""}. Keep the other image unchanged. Preview only. No saving, sending or README edit.`
-      : `Chụp lại ảnh số ${number} của ${name} tại ${page}${retake.chartOnly ? ", chỉ lấy biểu đồ" : ""}${retake.withoutSidebar ? ", bỏ thanh bên" : ""}. Giữ nguyên ảnh còn lại. Chỉ xem trước. Không lưu, gửi ảnh hay sửa README.`;
+      ? `Retake screenshot ${number} of ${name} at ${page}${retake.chartOnly ? ", only the chart" : ""}${retake.withoutSidebar ? " without the sidebar" : ""}. Keep the other images unchanged. Preview only. No saving, sending or README edit.`
+      : `Chụp lại ảnh số ${number} của ${name} tại ${page}${retake.chartOnly ? ", chỉ lấy biểu đồ" : ""}${retake.withoutSidebar ? ", bỏ thanh bên" : ""}. Giữ nguyên các ảnh khác. Chỉ xem trước. Không lưu, gửi ảnh hay sửa README.`;
   }
   if (guidePath && alternateGuidePath) return locale === "en"
     ? `Capture the public homepage of ${name} at ${origin} and the guide at ${origin}${guidePath}. If unavailable, try ${origin}${alternateGuidePath} once. Preview only. No dashboard, saving, sending or README edit.`

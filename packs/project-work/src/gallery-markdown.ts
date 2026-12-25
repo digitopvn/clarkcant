@@ -19,10 +19,25 @@ function galleryImages(shots: readonly Shot[], eol: string): string {
 
 const title = (text: string): string => text.trim().replace(/[ \t]+/g, " ").normalize().toLowerCase();
 
-/** Insert only. Existing prose, tables and user-edited descriptions are never regenerated. */
+/**
+ * A picture Clark placed of one page of a project's website, or of its dashboard: its own file name ends in part of the
+ * picture's digest. A newer picture of the same page takes that line. A line a person wrote or reworded stays.
+ */
+const PAGE_PICTURE = /(?:^|\/)(website-(?:homepage|guide|pricing)|dashboard)-[0-9a-f]{12}\.png$/;
+
+function earlierPictureOf({ path, alt }: Shot): RegExp | undefined {
+  const page = PAGE_PICTURE.exec(path)?.[1];
+  if (page === undefined || alt !== page.replace("-", " ")) return;
+  return new RegExp(`^!\\[${alt}\\]\\((?:[\\w.-]+/)*${page}-[0-9a-f]{12}\\.png\\)$`);
+}
+
+/**
+ * New pictures are inserted, and one that shows a page again takes the place of the earlier picture of it. Existing
+ * prose, tables and user-edited descriptions are never regenerated, and no file is removed.
+ */
 export function composeGalleryMarkdown(readme: string, heading: string, shots: readonly Shot[]): string {
   const eol = readme.match(/\r?\n/)?.[0] ?? "\n";
-  const images = galleryImages(shots, eol);
+  galleryImages(shots, eol);
   const paths = new Set(shots.map(({ path }) => path.toLowerCase()));
   if (paths.size !== shots.length) throw new Error("Duplicate gallery image path.");
   const { bom, lines, kinds } = readmeGalleryLines(readme);
@@ -61,6 +76,16 @@ export function composeGalleryMarkdown(readme: string, heading: string, shots: r
     if (overlaps === shots.length && shots.every(({ path }) => found.has(path))) return readme;
     throw new Error("A gallery image path is already in use.");
   }
+
+  const added = shots.filter((shot) => {
+    const earlier = earlierPictureOf(shot);
+    const index = earlier ? lines.findIndex((raw, at) => kinds[at] === "markdown" && earlier.test(raw.replace(/\r?\n$/, ""))) : -1;
+    if (index < 0) return true;
+    lines[index] = galleryImages([shot], eol) + (/\r?\n$/.exec(lines[index]!)?.[0] ?? "");
+    return false;
+  });
+  if (!added.length) return bom + lines.join("");
+  const images = galleryImages(added, eol);
 
   // A section the README already has may be called anything. One added here is a plain title.
   if (gallery === undefined && (heading !== heading.trim() || !/^[\p{L}\p{N}][\p{L}\p{M}\p{N} .,'’!?()/:+-]*$/u.test(heading))) {

@@ -111,11 +111,11 @@ export function reportDashboardReview(
     : "No dashboard image was shared. Check the project and local access before requesting new screenshots.";
   if (attempt === "taken") text = takenText(vi);
   else if (attempt === "retry") {
-    text = vi ? "Chưa chia sẻ ảnh dashboard. Cặp ảnh này đã hết lượt thử lại."
-      : "No dashboard image was shared. This pair has no more retries.";
+    text = vi ? "Chưa chia sẻ ảnh dashboard. Bộ ảnh này đã hết lượt thử lại."
+      : "No dashboard image was shared. These pictures have no more retries.";
   } else if (attempt === "retryable") {
-    text = vi ? "Chưa chia sẻ ảnh dashboard. Nếu cặp ảnh công khai còn hạn, hãy mở cả hai ảnh rồi nói “Thử lại ảnh dashboard”."
-      : "No dashboard image was shared. If the public pair is still available, open both images and say “Retry the dashboard screenshot”.";
+    text = vi ? "Chưa chia sẻ ảnh dashboard. Nếu bộ ảnh công khai còn hạn, hãy mở bộ ảnh đó rồi nói “Thử lại ảnh dashboard”."
+      : "No dashboard image was shared. If the public pictures are still available, open them and say “Retry the dashboard screenshot”.";
   }
   appendHostReply(services, { conversationId, at, ...(card ? { blocks: [card] } : { text }) });
   // The public capture's notice may have been read minutes ago. Wake the original conversation again.
@@ -173,8 +173,8 @@ export async function offerDashboardReview(
       conversationId, at: conductor.now(), text: !source.card.websiteShots
         ? (language === "vi" ? "Máy đang duyệt một ảnh khác. Hãy yêu cầu lại sau khi duyệt xong."
           : "Another review is open on this computer. Ask again when it finishes.")
-        : language === "vi" ? "Máy đang duyệt ảnh khác. Khi xong, hãy mở cặp ảnh công khai và nói “Thử lại ảnh dashboard”."
-        : "Another review is open. When it finishes, open the public pair and say “Retry the dashboard screenshot”.",
+        : language === "vi" ? "Máy đang duyệt ảnh khác. Khi xong, hãy mở bộ ảnh công khai và nói “Thử lại ảnh dashboard”."
+        : "Another review is open. When it finishes, open the public pictures and say “Retry the dashboard screenshot”.",
     });
     return;
   }
@@ -217,9 +217,9 @@ async function runDashboardReview(
       type: "task-summary-card", owner: "host", taskId, cardId: conductor.newId("card"),
       outcome: "succeeded", evidence: "verified", goal: "Dashboard · " + name,
       changes: [{ target: "dashboard", kind: "read" }], updatedAt: conductor.now(),
-      ...(source.card.readmeProject === undefined ? {} : { readmeProject: source.card.readmeProject }),
-      summary: vi ? "Chủ máy đã chia sẻ bản đã che. Ảnh chỉ ở bộ nhớ tạm. Hãy kiểm tra trước khi đính kèm."
-        : "The owner shared a masked preview in memory. Check it before attaching.",
+      // It joins the pictures of the request, so the step that puts them all in the README stays with those.
+      summary: vi ? "Chủ máy đã chia sẻ bản đã che. Ảnh đã vào bộ ảnh ở trên và chỉ ở bộ nhớ tạm. Hãy kiểm tra trước khi đính kèm."
+        : "The owner shared a masked preview. It has joined the pictures above and is only in memory. Check it before attaching.",
       durationMs: Math.round(performance.now() - started),
       websitePreview: { version: 1, conversationId, width, height, digest, expiresAt: source.frames[0]!.pointer.expiresAt },
     });

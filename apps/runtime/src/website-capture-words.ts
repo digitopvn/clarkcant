@@ -6,6 +6,8 @@
  * here decides what may be captured: it only says which of the few known views were named.
  */
 
+export type CaptureSlot = "overview" | "section" | "dashboard";
+
 export interface CaptureWords {
   /** Several pictures were asked for without naming the home page alone, so a second public page may join it. */
   multiple: boolean;
@@ -13,6 +15,8 @@ export interface CaptureWords {
   readme: boolean;
   /** The person named the page with the prices. */
   pricing: boolean;
+  /** The views in the order they were named. A second public page nobody named follows the home page. */
+  order: CaptureSlot[];
   /** A project, or a word standing where its name would, was said. */
   named: boolean;
 }
@@ -49,6 +53,24 @@ const PHRASES: readonly [RegExp, string][] = [
   [/\bscreen ?shot\b|\b(?:picture|photo|image|shot)\b|\bman hinh\b|\bhinh(?: anh)?\b/gu, " _picture "],
 ];
 
+const HELP = "(?:please|clark|hey|hi|ok|giup minh|giup toi|giup em|giup|hay)";
+const UPDATE = "(?:cap nhat|lam moi|update|refresh)(?: lai)?(?: (?:the|all|cac|may|nhung|het))*";
+const SHOTS = "(?:_picture(?: chup)?(?: man hinh)?|(?:hinh|anh)(?: anh)?(?: chup)?(?: man hinh)?|(?:screen ?)?shots|pictures|photos|images)";
+const PAGE = "(?: (?:trang chu|trang gia|home ?page|pricing page))?";
+const TAIL = "(?: (?:di|nhe|nha|voi|giup|giup minh|please))*[ .!]*$";
+
+/**
+ * “Cập nhật ảnh trong README” names no page: it asks for new pictures of the public website, to go where the earlier
+ * ones are. It is read before anything else, because it has no word for taking a picture.
+ */
+function asksForNewPictures(said: string): boolean {
+  const readme = "(?:the |its |our |my |file |du an |project )*(?:@(?:['’]s)? )?read ?me(?:\\.md)?";
+  const whose = "(?: (?:(?:of|for|cua)(?: the| project| du an)* @|cua (?:no|minh)))?";
+  const tidy = said.replaceAll(/ {2,}/gu, " ");
+  return new RegExp(`^ (?:${HELP},? )*${UPDATE} (?:${SHOTS}${PAGE} (?:in|on|of|trong|o|cua) ${readme}${whose}|${readme} ${SHOTS}${whose})${TAIL}`, "u")
+    .test(tidy);
+}
+
 /**
  * @param text one message, in lower case and composed form
  * @param name the project's name in the same form, or nothing to find out whether some project could stand there
@@ -72,6 +94,15 @@ export function readCaptureWords(text: string, name: string | undefined): Captur
   const asked = /[ ,](?:co )?(?:duoc|dc) (?:khong|ko|hong|chu|k)(?: (?:nhi|a|vay|nhe|em|anh|ban|clark))?[ ?.!]*$/u;
   said = asked.test(said) ? said.replace(asked, " ") : said.replace(polite ? /[?.!]+ $/u : /[.!]+ $/u, " ");
   said = said.replace(/^ (?:(?:hey |hi |ok )?clark(?: oi)?,? )?hay /u, " ");
+  if (asksForNewPictures(said)) {
+    const pricing = /\b(?:trang gia|pricing page)\b/u.test(said);
+    const home = /\b(?:trang chu|home ?page)\b/u.test(said);
+    return {
+      multiple: !home, dashboard: false, readme: true, pricing,
+      order: pricing && !home ? ["section", "overview"] : ["overview", "section"],
+      named: said.includes("@"),
+    };
+  }
   // The README, with what is done there: “to the README”, “rồi nhét vô README”, “Multix's README needs …”.
   const other = name === undefined ? "(?:[\\p{L}\\p{N}_-]+ )?" : "";
   const file = "(?:the |its |their |our |my |file |tep |trong |project |du an |@ )*(?:project |du an )?" + other + "read ?me(?:\\.md)?(?: file)?(?: (?:of|for|cua)(?: the| project| du an)* @(?: project)?| @| cua (?:no|minh))?";
@@ -125,12 +156,20 @@ export function readCaptureWords(text: string, name: string | undefined): Captur
   const picture = has(["_picture", "_pictures", "chup", "capture", "snap"]);
   if (!wants || !picture || (has(PLACING) && !readme) || !has(["_home", "_site", "_guide", "_pricing"])) return;
   const pricing = seen.has("_pricing");
+  const at = (...names: string[]) => parts.findIndex((part) => names.includes(part));
+  const second = at("_pricing", "_guide");
+  // “The website” is the home page, unless it only says whose guide or prices are meant.
+  const home = seen.has("_home") ? at("_home") : second < 0 ? at("_site") : -1;
+  const rank: Record<CaptureSlot, number> = { overview: home, section: second < 0 ? home + 0.5 : second, dashboard: at("_dashboard") };
+  const order = (["overview", "section", "dashboard"] as const).filter((slot) => slot !== "dashboard" || rank.dashboard >= 0)
+    .toSorted((one, other) => rank[one] - rank[other]);
   const several = seen.has("_pictures") || has(SEVERAL) || parts.some((part) => /^[2-9]$/u.test(part));
   return {
     multiple: pricing || seen.has("_guide") || (several && !seen.has("_home")),
     dashboard: seen.has("_dashboard"),
     readme,
     pricing,
+    order,
     named,
   };
 }

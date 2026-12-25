@@ -67,7 +67,7 @@ const REVIEW = {
     { slot: "overview", digest: `sha256:${"b".repeat(64)}` },
   ],
 };
-const EDIT = { version: 1, revision: REVIEW.revision };
+const EDIT = { version: 2, revision: REVIEW.revision, count: 2 };
 
 let counter = 0;
 function buildDeps() {
@@ -2344,7 +2344,7 @@ describe("one spoken turn with selected files", () => {
     const client = connect(url);
     await client.opened;
     client.send({ type: "auth", token, conversationId: CONVERSATION, websiteReview: REVIEW, websiteEdit: EDIT });
-    expect(await client.control("ready")).toMatchObject({ control: { websiteEditVersion: 1, websiteReviewVersion: 1 } });
+    expect(await client.control("ready")).toMatchObject({ control: { websiteEditVersion: 2, websiteReviewVersion: 1 } });
     await sayAndWait(client, "Swap the screenshots.");
     expect(pendingForConversation(questions)).toMatchObject([{ questionId: asked.interaction.questionId, status: "waiting" }]);
     expect(client.received.some((x) => !x.binary && x.control["type"] === "freeze-website-edit")).toBe(false);
@@ -2357,7 +2357,7 @@ describe("one spoken turn with selected files", () => {
     const client = connect(url);
     await client.opened;
     client.send({ type: "auth", token, conversationId: CONVERSATION, websiteReview: REVIEW, websiteEdit: EDIT });
-    expect(await client.control("ready")).toMatchObject({ control: { websiteEditVersion: 1 } });
+    expect(await client.control("ready")).toMatchObject({ control: { websiteEditVersion: 2 } });
     clock = instantSchema.parse("2026-09-17T03:16:00.000Z");
     await sayAndWait(client, "Swap the screenshots.");
     expect(client.received.some((x) => !x.binary && x.control["type"] === "freeze-website-edit")).toBe(false);
@@ -2845,7 +2845,7 @@ describe("a spoken website review request", () => {
       const review = reason === "other conversation" ? { ...REVIEW, conversationId: "conv_elsewhere" }
         : reason === "malformed" ? { ...REVIEW, shots: [REVIEW.shots[0], REVIEW.shots[0]] } : REVIEW;
       const { adapter, requests, freezes, answered } = await openReview({ websiteReview: review }, reason === "machine");
-      sayFor(adapter, reason === "unrelated" ? "Hello" : reason === "ambiguous" ? "Retake screenshot 3." : command);
+      sayFor(adapter, reason === "unrelated" ? "Hello" : reason === "ambiguous" ? "Retake screenshots 1 or 2." : command);
       await answered(1);
       sayFor(adapter, command);
       await answered(2);
@@ -2917,20 +2917,21 @@ describe("a spoken website review request", () => {
   });
 
   it.each([
-    [swap, "swap", "en", "Swapped"],
-    ["Omit the first screenshot.", "omit-first", "en", "Omitted"],
-    ["Bỏ ảnh chụp màn hình thứ hai.", "omit-second", "vi", "Đã bỏ"],
+    [swap, { swap: [1, 2] }, "en", "Swapped pictures 1 and 2."],
+    ["Swap the first two.", { swap: [1, 2] }, "en", "Swapped pictures 1 and 2."],
+    ["Omit the first screenshot.", { omit: 1 }, "en", "Removed picture 1."],
+    ["Bỏ ảnh số hai", { omit: 2 }, "vi", "Đã bỏ ảnh 2."],
     ["Hoàn tác chỉnh sửa ảnh chụp màn hình.", "undo", "vi", "Đã hoàn tác"],
   ] as const)("applies the spoken edit “%s” once and reports only the page's receipt", async (text, edit, locale, confirmation) => {
     const { adapter, client, commands, requests, ready, frames, editCheck, reply, answered } =
       await openEdit(edit === "undo" ? { websiteEdit: EDIT } : both, false, locale);
-    expect(ready).toMatchObject({ control: { websiteEditVersion: 1 } });
+    expect(ready).toMatchObject({ control: { websiteEditVersion: 2 } });
     adapter.emitTranscript(text, "user");
     await new Promise((resolve) => setTimeout(resolve, 40));
     expect(frames("freeze-website-edit")).toHaveLength(0);
     adapter.emitTranscript("", "user", true);
     const check = await editCheck();
-    const receipt = { type: "website-edit-result", requestId: check.requestId, applied: true };
+    const receipt = { type: "website-edit-result", requestId: check.requestId, outcome: "applied" };
     client.send(receipt);
     client.send(check);
     const action = await client.control("apply-website-edit");
@@ -2952,14 +2953,29 @@ describe("a spoken website review request", () => {
   });
 
   it.each([
+    ["Đổi chỗ ảnh 1 và ảnh 3", { swap: [1, 3] }, "missing", "Không có ảnh số 3. Bộ này có 2 ảnh, tôi chưa đổi gì."],
+    ["bỏ ảnh số 9", { omit: 9 }, "missing", "Không có ảnh số 9. Bộ này có 2 ảnh, tôi chưa đổi gì."],
+    ["bỏ ảnh 1", { omit: 1 }, "last", "tôi không bỏ"],
+    ["Hoàn tác chỉnh sửa ảnh", "undo", "nothing", "Không có thay đổi nào để hoàn tác."],
+  ] as const)("says why “%s” changed nothing", async (text, edit, outcome, reason) => {
+    const { adapter, client, requests, editCheck, reply } = await openEdit(both, false, "vi");
+    sayFor(adapter, text);
+    const check = await editCheck();
+    client.send(check);
+    expect(await client.control("apply-website-edit")).toMatchObject({ control: { edit } });
+    client.send({ type: "website-edit-result", requestId: check.requestId, outcome });
+    expect(await reply()).toContain(reason);
+    expect(requests).toEqual([]);
+  });
+
+  it.each([
     ["mismatch", { ...both, websiteEdit: { ...EDIT, revision: "other" } }],
-    ["extra fields", { ...both, websiteEdit: { ...EDIT, edit: "swap" } }],
-    ["unsupported version", { ...both, websiteEdit: { ...EDIT, version: 2 } }],
+    ["extra fields", { ...both, websiteEdit: { ...EDIT, edit: { omit: 1 } } }],
+    ["unsupported version", { ...both, websiteEdit: { version: 1, revision: EDIT.revision } }],
     ["other conversation", { ...both, websiteReview: { ...REVIEW, conversationId: "conv_other" } }],
     ["missing conversation", { websiteEdit: EDIT, conversationId: "conv_unknown" }],
     ["missing offer", { websiteReview: REVIEW }],
     ["machine", both],
-    ["standalone", { websiteEdit: EDIT }],
     ["injected", both],
     ["ambiguous", both],
     ["retake", both],
@@ -2967,7 +2983,7 @@ describe("a spoken website review request", () => {
     "keeps an ineligible spoken edit out of the page and the agent (%s)", async (reason, auth) => {
       const { adapter, client, ready, requests, commands, frames, reply, voiceLiveUtterance, freeze, answered } =
         await openEdit(auth, reason === "machine");
-      if (!["standalone", "injected", "ambiguous", "retake"].includes(reason)) {
+      if (!["injected", "ambiguous", "retake"].includes(reason)) {
         expect(ready).not.toHaveProperty("control.websiteEditVersion");
       }
       if (reason === "retake") {
@@ -2978,7 +2994,7 @@ describe("a spoken website review request", () => {
       const start = client.received.length;
       if (reason === "injected") voiceLiveUtterance.sendUserText!(swap);
       else sayFor(adapter, reason === "ambiguous" ? "Swap the screenshots and publish them." : swap);
-      expect(await reply(start)).toMatch(/preview/i);
+      expect(await reply(start)).toMatch(reason === "ambiguous" ? /number of the picture/i : /preview/i);
       expect(frames("freeze-website-edit")).toHaveLength(0);
       expect(frames("apply-website-edit")).toHaveLength(0);
       expect(requests).toEqual(reason === "retake" ? [{ text: command, websiteReview: REVIEW }] : []);
@@ -3007,17 +3023,17 @@ describe("a spoken website review request", () => {
   );
 
   it.each(["refusal", "wrong id", "extra fields", "timeout"])(
-    "never retries a spoken edit or claims success after a receipt %s", async (reason) => {
+    "never retries a spoken edit or claims success after a receipt: %s", async (reason) => {
       const { adapter, client, editCheck, reply, frames, requests } = await openEdit();
       sayFor(adapter, swap);
       const check = await editCheck();
       client.send(check);
       await client.control("apply-website-edit");
-      const receipt = { type: "website-edit-result", requestId: check.requestId, applied: true };
-      if (reason === "refusal") client.send({ ...receipt, applied: false });
+      const receipt = { type: "website-edit-result", requestId: check.requestId, outcome: "applied" };
+      if (reason === "refusal") client.send({ ...receipt, outcome: "unavailable" });
       if (reason === "wrong id") client.send({ ...receipt, requestId: "stale" });
       if (reason === "extra fields") client.send({ ...receipt, revision: EDIT.revision });
-      expect(await reply()).toMatch(reason === "refusal" ? /didn’t change/i : /couldn’t confirm/i);
+      expect(await reply()).toMatch(reason === "refusal" ? /Nothing changed/i : /couldn’t confirm/i);
       client.send(receipt);
       const start = client.received.length;
       sayFor(adapter, swap);

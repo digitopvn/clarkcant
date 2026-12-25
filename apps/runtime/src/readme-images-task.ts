@@ -138,15 +138,21 @@ export async function runReadmeImages(input: DraftAdmission & { host: ImageDraft
   // Check the proposed render first, while an unreadable or hidden image can still stop the entire edit.
   const { verifyReadmeImages } = await import("@clarkcant/browser-playwright");
   let widths: readonly number[] = [];
+  let replaced = 0;
   for (const [index, { after }] of draft.documents.entries()) {
-    const shots = plan.documents[index]!.shots.map(({ link, digest, bytes }) => ({ path: link, digest, bytes }));
+    const planned = plan.documents[index]!;
+    const shots = planned.shots.map(({ link, digest, bytes }) => ({ path: link, digest, bytes }));
     const preview = await verifyReadmeImages(after, shots, signal);
     if (!preview.ok) return failure(preview.reason === "unavailable"
       ? README_DRAFT_FAILURES.preview : README_DRAFT_FAILURES.layout);
     widths = preview.widths;
+    // A picture that shows a page again takes the line of the earlier one, so fewer lines are there than were added.
+    const kept = new Set(after.split(/\r?\n/));
+    replaced += originals[index]!.split(/\r?\n/).filter((line) => (line.startsWith("![") || line.startsWith("<img ")) && !kept.has(line)).length;
   }
   const drawn = new Set(plan.documents.flatMap(({ shots }) => shots.map(({ digest }) => digest)));
-  const summary = `Added ${drawn.size} selected images to ${readmeTexts("en").files(readmes.map(({ file }) => file))} in the isolated task checkout. ` +
+  const swapped = replaced ? `${replaced} of them in place of an earlier picture of the same page; the earlier files stay. ` : "";
+  const summary = `Added ${drawn.size} selected images to ${readmeTexts("en").files(readmes.map(({ file }) => file))} in the isolated task checkout. ${swapped}` +
     `The offline preview verified them at ${widths.join(" and ")} px. The source checkout is unchanged.`;
   const outcome = await changeReadmeDraft(input, {
     draft, startedAt, summary, operation: "apply",

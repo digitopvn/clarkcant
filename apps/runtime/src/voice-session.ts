@@ -31,6 +31,7 @@ import {
   type VoiceCapabilities,
   type VoiceProgress,
   type VoiceState,
+  type WebsiteEditOutcome,
   type WebsiteReview,
   type WebsiteShotEdit,
   VOICE_ATTACHMENT_PICK_VERSION,
@@ -43,6 +44,7 @@ import {
   VOICE_PROJECT_SELECTION_VERSION,
   voiceProjectSelectionSchema,
   websiteEditBindingSchema,
+  websiteEditOutcomeSchema,
   websiteReviewIntent,
   websiteReviewSchema,
   websiteShotEditIntent,
@@ -67,6 +69,7 @@ import {
 } from "@clarkcant/voice-adapters";
 import { type RawData, WebSocketServer, type WebSocket } from "ws";
 
+import { hostText } from "./host-text.ts";
 import { createReplyReader } from "./live-reply-reader.ts";
 import { readVoicePreview, selectedVoice } from "./voice-preview.ts";
 import { type SpeechLocale, spokenApprovalDecided, spokenApprovalQuestion } from "./application/action-speech.ts";
@@ -136,7 +139,7 @@ import { voiceWidgetTarget } from "./widget-semantic.ts";
  *   `{ type: "tray", version: 1, items, attachmentIds? }` — what the page's context tray holds now (`spoken-tray.ts`)
  *   `{ type: "website-review-current", requestId, current }` — only the original review can still be current
  *   `{ type: "website-edit-current", requestId, current }`
- *   `{ type: "website-edit-result", requestId, applied }` — result of that same request on this page
+ *   `{ type: "website-edit-result", requestId, outcome }` — what came of that same request on this page
  *   `{ type: "playback-drained", version: 1, through }` — all output frames through this count have left the queue
  *   `{ type: "end" }`                          — end the session politely
  *   binary                                     — PCM16, 16 kHz, mono
@@ -638,6 +641,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let review: {
       binding: WebsiteReview | undefined;
       editRevision: string | undefined;
+      /** How many pictures the page shows, when it can change them. */
+      count: number | undefined;
       current: () => boolean;
       utteranceId?: string;
     } | undefined;
@@ -1124,18 +1129,19 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       | { type: "check-voice-project"; requestId: string; revision: string }
       | { type: "freeze-website-review" | "freeze-website-edit"; requestId: string }
       | { type: "apply-website-edit"; requestId: string; revision: string; edit: WebsiteShotEdit },
-    ): Promise<boolean | undefined> => new Promise((resolve) => {
+    ): Promise<boolean | WebsiteEditOutcome | undefined> => new Promise((resolve) => {
       const type = request.type === "check-voice-project" ? "voice-project-current"
         : request.type === "freeze-website-review" ? "website-review-current"
         : request.type === "freeze-website-edit" ? "website-edit-current" : "website-edit-result";
       const binding = request.type === "check-voice-project" ? { revision: request.revision } : {};
-      const flag = type === "website-edit-result" ? "applied" : "current";
+      const flag = type === "website-edit-result" ? "outcome" : "current";
       const deadline = performance.now() + REVIEW_TIMEOUT_MS;
       const settle = (reply?: Record<string, unknown>) => {
         clearTimeout(timer);
         reviewReply = undefined;
-        const value = reply?.[flag];
-        resolve(typeof value === "boolean" && performance.now() < deadline &&
+        const value = flag === "outcome" ? websiteEditOutcomeSchema.safeParse(reply?.[flag]).data
+          : typeof reply?.[flag] === "boolean" ? reply[flag] : undefined;
+        resolve(value !== undefined && performance.now() < deadline &&
           isDeepStrictEqual(reply, { type, requestId: request.requestId, ...binding, [flag]: value }) ? value : undefined);
       };
       const timer = setTimeout(settle, REVIEW_TIMEOUT_MS);
@@ -1144,32 +1150,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     });
 
     const editReview = async (edit: WebsiteShotEdit | "clarify", epoch: number): Promise<string> => {
-      const english = locale() === "en";
-      if (edit === "clarify") return english
-        ? "Which change do you want? Use Swap order, Omit or Undo in the screenshot preview."
-        : "Bạn muốn thay đổi gì? Hãy chọn Đổi thứ tự, Bỏ ảnh hoặc Hoàn tác trong bản xem trước ảnh chụp màn hình.";
+      const said = hostText(locale()).captures.shotEdits;
+      if (edit === "clarify") return said.clarify;
       const requestId = randomUUID();
-      const revision = review?.editRevision;
+      const { editRevision: revision, count } = review ?? {};
       const current = () => epoch === inputEpoch && reviewCurrent();
-      if (!revision || (!review?.binding && edit !== "undo") || !current() ||
-        !await reviewExchange({ type: "freeze-website-edit", requestId }) || !current()) {
-        return english
-          ? "I couldn’t match the screenshot preview. Use its controls or start voice again with one preview open."
-          : "Mình chưa xác định được bản xem trước ảnh chụp màn hình. Bạn có thể dùng các nút ở đó hoặc mở một bản xem trước rồi bật lại mic.";
-      }
-      const applied = await reviewExchange({ type: "apply-website-edit", requestId, revision, edit });
-      if (applied === undefined) return english
-        ? "I couldn’t confirm the change. Check the screenshot preview before trying again."
-        : "Mình chưa xác nhận được thay đổi. Hãy kiểm tra bản xem trước ảnh chụp màn hình trước khi thử lại.";
-      if (!applied) return english
-        ? "I didn’t change the screenshots. Check the preview and use its controls."
-        : "Mình chưa thay đổi ảnh chụp màn hình. Hãy kiểm tra và dùng các nút trong bản xem trước.";
-      switch (edit) {
-        case "swap": return english ? "Swapped the screenshots." : "Đã đổi chỗ hai ảnh chụp màn hình.";
-        case "omit-first": return english ? "Omitted the first screenshot." : "Đã bỏ ảnh chụp màn hình thứ nhất.";
-        case "omit-second": return english ? "Omitted the second screenshot." : "Đã bỏ ảnh chụp màn hình thứ hai.";
-        case "undo": return english ? "Undid the screenshot edit." : "Đã hoàn tác chỉnh sửa ảnh chụp màn hình.";
-      }
+      if (!revision || !current() ||
+        !await reviewExchange({ type: "freeze-website-edit", requestId }) || !current()) return said.unmatched;
+      const outcome = await reviewExchange({ type: "apply-website-edit", requestId, revision, edit });
+      return typeof outcome === "string" ? said.outcome(edit, outcome, count ?? 0) : said.unconfirmed;
     };
 
     const discardPicks = (clarification?: string): void => {
@@ -1831,8 +1820,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (current?.kind !== "question" || current.questionId !== waiting.questionId) waiting = undefined;
       }
       const pending = waiting ?? options.pendingFor?.(askIn);
-      const reviewIntent = websiteReviewIntent(text);
-      const editIntent = websiteShotEditIntent(text);
+      // Plain words like “the second picture” are about the open preview, unless a question is waiting for its answer.
+      const shown = pending || waitingWidget || waitingIntent ? undefined : review?.count;
+      const reviewIntent = websiteReviewIntent(text, shown);
+      const editIntent = websiteShotEditIntent(text, shown);
       // This microphone can only check the chip once and answer the resulting spelling card.
       // It never becomes a general-purpose microphone, even after a split transcript or a click.
       const opening = projectOpening;
@@ -2263,7 +2254,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           if (opening && (!opening.current() || !await reviewExchange({
             type: "check-voice-project", requestId: randomUUID(), revision: opening.revision,
           }) || !opening.current() || check?.signal.aborted || !currentSession())) return rejectProject();
-          // A review request without a current pair goes to the host's clarification path. An echo
+          // A review request without a current preview goes to the host's clarification path. An echo
           // can invalidate the original binding, never supply a replacement.
           let websiteReview: WebsiteReview | undefined;
           if (reviewIntent) {
@@ -2816,15 +2807,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // Only a current conversation can keep a target for the first utterance.
       let editOffered = false;
       if (canReview && conversationId && (reviewOffered || message["websiteEdit"] !== undefined)) {
-        const pair = websiteReviewSchema.safeParse(message["websiteReview"]).data;
-        const binding = pair?.conversationId === conversationId ? pair : undefined;
+        const shots = websiteReviewSchema.safeParse(message["websiteReview"]).data;
+        const binding = shots?.conversationId === conversationId ? shots : undefined;
         const edit = websiteEditBindingSchema.safeParse(message["websiteEdit"]).data;
         const editRevision = edit && (!reviewOffered || binding?.revision === edit.revision) &&
           getConversation(options.services.runtime.db, conversationId) ? edit.revision : undefined;
         editOffered = editRevision !== undefined;
         if (binding || editRevision) {
           const current = unchangedConversation(conversationId);
-          if (current()) review = { binding, editRevision, current };
+          if (current()) review = { binding, editRevision, count: editRevision && edit ? edit.count : binding?.shots.length, current };
         }
       }
 
@@ -3134,7 +3125,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         ...(picks ? { attachmentPickVersion: VOICE_ATTACHMENT_PICK_VERSION } : {}),
         ...(turnScene ? { turnSceneVersion: TURN_SCENE_VERSION } : {}),
         ...(reviewOffered ? { websiteReviewVersion: 1 } : {}),
-        ...(editOffered ? { websiteEditVersion: 1 } : {}),
+        ...(editOffered ? { websiteEditVersion: 2 } : {}),
         inputSampleRateHz: 16000,
         outputSampleRateHz: 24000,
         // Reported rather than assumed, so a client that opened voice without a conversation knows

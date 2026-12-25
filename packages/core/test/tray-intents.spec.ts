@@ -1,4 +1,4 @@
-import { appIntentSchema, describeAppIntent, isPersonOnlyAppIntent, TRAY_INTENT_KINDS, voiceTraySchema } from "@clarkcant/contracts";
+import { appIntentSchema, describeAppIntent, isPersonOnlyAppIntent, TRAY_INTENT_KINDS, voiceTraySchema, websiteShotEditIntent } from "@clarkcant/contracts";
 import { describe, expect, it } from "vitest";
 
 import { matchAppIntent, slashCommandAppIntent } from "../src/index.ts";
@@ -124,6 +124,18 @@ describe("short words about the context tray", () => {
       kind: "refused",
       say: "There is nothing in the tray.",
     });
+  });
+});
+
+describe("the same words with a preview of website pictures open", () => {
+  it("are about the preview until they name the tray", () => {
+    expect(websiteShotEditIntent("bỏ ảnh 2", 3)).toEqual({ omit: 2 });
+    for (const text of ["bỏ ảnh 2 khỏi khay", "remove picture 2 from the tray"]) {
+      expect(websiteShotEditIntent(text, 3), text).toBeUndefined();
+      expect(intentOf(text, 3), text).toMatchObject({ kind: "tray.remove", trayPosition: 2, trayThing: "picture" });
+    }
+    expect(websiteShotEditIntent("bỏ ảnh 1 và 2 khỏi khay", 3)).toBeUndefined();
+    expect(intentOf("bỏ ảnh 1 và 2 khỏi khay", 3)).toMatchObject({ kind: "tray.remove" });
   });
 });
 
