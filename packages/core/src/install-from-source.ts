@@ -28,6 +28,7 @@ import {
   rollbackGeneration,
   type InstallDeps,
 } from "./install-lifecycle.ts";
+import { redactCredentials } from "./package-fetch.ts";
 import { artifactMatchesPlan, resolvePackageSource, type SourceRefusal } from "./package-sources.ts";
 
 /**
@@ -146,7 +147,7 @@ export function installFromSource(deps: InstallDeps, input: InstallFromSourceInp
     listed?.kind === "npm"
       ? { sourceTier: "curated-registry" as const, rationale: `npm ${listed.name}@${listed.version}` }
       : listed?.kind === "git"
-        ? { sourceTier: "curated-registry" as const, rationale: `git ${listed.url}@${listed.ref}` }
+        ? { sourceTier: "curated-registry" as const, rationale: `git ${redactCredentials(listed.url)}@${listed.ref}`.slice(0, 1000) }
         : { sourceTier: resolved.resolved.sourceTier, rationale: resolved.resolved.rationale };
 
   const at = deps.now();

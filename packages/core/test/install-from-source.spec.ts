@@ -373,6 +373,25 @@ describe("the plan a source produces", () => {
     expect(record?.plan.isolationPlan).toEqual([{ facetKind: "ui", isolation: "isolated-ui" }]);
   });
 
+  it("names a fetched git listing without the credentials in its URL", () => {
+    const outcome = installFromSource(
+      deps,
+      input({
+        source: { kind: "local", path: "/tmp/fetched-copy" },
+        directory: [],
+        localDigest: "sha256:fetched",
+        listedSource: { kind: "git", url: "https://someone:not-a-real-token@example.com/repo.git", ref: "v1.2.0" },
+      }),
+    );
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    const candidate = getPlan(deps, outcome.planId)?.plan.candidate;
+    expect(candidate?.rationale).toBe("git https://example.com/repo.git@v1.2.0");
+    expect(candidate?.sourceTier).toBe("curated-registry");
+    expect(candidate?.artifactUrl).toBe("file:/tmp/fetched-copy");
+  });
+
   it("records the isolation the supervisor will apply, not the publisher's claim", () => {
     const outcome = installFromSource(
       deps,
