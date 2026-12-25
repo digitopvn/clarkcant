@@ -645,10 +645,11 @@ export const IMPLEMENTATION_STATUS: readonly ImplementationStatusEntry[] = [
     evidenceTests: [
       { file: "examples/note-widget/test/editor.spec.ts", test: "persists on approve and clears the unsaved flag" },
       { file: "examples/note-widget/test/editor.spec.ts", test: "shows the committed text when another surface holds the draft" },
+      { file: "packages/widget-cli/test/note-frame-real-browser.e2e.spec.ts", test: "keeps a draft while typing, and changes the note only when the person saves" },
     ],
     externalGate: {
       reason:
-        "the package installs and its frame saves against the node's state revision; the frame does not yet drive the host's draft lifecycle in editor.ts",
+        "the package installs and its frame keeps a draft and saves over widget state; the node's draft store, which editor.ts drives, has no bridge message a frame can send",
     },
   },
   {

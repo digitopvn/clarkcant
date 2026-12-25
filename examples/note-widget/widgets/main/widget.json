@@ -1,6 +1,6 @@
 {
   "id": "com.clarkcant.example.note.main@1",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "renderer": "isolated-app",
   "propsSchema": {
     "type": "object",
@@ -14,7 +14,11 @@
   },
   "stateSchema": {
     "type": "object",
-    "properties": { "body": { "type": "string", "maxLength": 10000 }, "revision": { "type": "number" } }
+    "properties": {
+      "body": { "type": "string", "maxLength": 10000 },
+      "draft": { "type": ["string", "null"], "maxLength": 10000 },
+      "revision": { "type": "number" }
+    }
   },
   "stateVersion": 0,
   "semanticDescription": "A personal note with a preserved draft",

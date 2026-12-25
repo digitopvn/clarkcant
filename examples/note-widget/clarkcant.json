@@ -1,9 +1,9 @@
 {
   "schemaVersion": 2,
   "id": "com.clarkcant.example.note",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "displayName": "Note",
-  "description": "A personal note that saves as you type and keeps your text when a save is refused. No network or file access.",
+  "description": "A personal note that keeps a draft as you type, saves it when you say, and keeps your text when a save is refused. No network or file access.",
   "hostApi": {
     "min": 1,
     "max": 1

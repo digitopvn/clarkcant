@@ -1,25 +1,49 @@
 /*
- * A note that saves itself. Every save names the revision it was typed over, so a note changed elsewhere refuses it
- * rather than being overwritten; the text on screen stays, and the person decides whether to save it over.
+ * A note with a draft. Typing keeps a draft in the widget's state and never changes the note; Save makes the draft the
+ * note, and Discard drops it. A note saved somewhere else while this one is being typed is shown beside it: the typed
+ * text stays on screen, and the person decides which of the two to keep. This is the lifecycle `src/editor.ts` runs
+ * over the node's draft store, carried here over widget state, which is what a frame can reach.
  */
 const WORDS = {
   vi: {
     untitled: "Ghi chú",
     note: "Nội dung",
     save: "Lưu",
-    saving: "Đang lưu…",
-    saved: "Đã lưu.",
-    refused: "Chưa lưu được: ghi chú đã thay đổi ở nơi khác. Chữ bạn gõ vẫn còn đây; bấm Lưu để ghi đè.",
-    summary: (title, length) => `${title}: ghi chú ${String(length)} ký tự`,
+    discard: "Bỏ thay đổi",
+    elsewhere: "Bản được lưu ở nơi khác:",
+    status: {
+      unsaved: "Đã giữ bản nháp. Chưa lưu vào ghi chú.",
+      saving: "Đang lưu…",
+      saved: "Đã lưu.",
+      discarded: "Đã bỏ thay đổi.",
+      conflict: "Ghi chú đã được lưu ở nơi khác. Chữ bạn gõ vẫn còn đây; bấm Lưu để ghi đè, hoặc Bỏ thay đổi để dùng bản kia.",
+      tooLarge: "Ghi chú dài quá nên không giữ được bản nháp. Bấm Lưu để không mất khi tải lại.",
+      saveTooLarge: "Chưa lưu được vì ghi chú dài quá. Chữ bạn gõ vẫn còn đây; hãy rút ngắn rồi lưu lại.",
+      notKept: "Chưa giữ được bản nháp. Chữ bạn gõ vẫn còn đây; bấm Lưu để thử lại.",
+      notSaved: "Chưa lưu được. Chữ bạn gõ vẫn còn đây; bấm Lưu để thử lại.",
+      notDiscarded: "Chưa bỏ được thay đổi. Hãy thử lại.",
+    },
+    summary: (title, length, unsaved) => `${title}: ghi chú ${String(length)} ký tự${unsaved ? ", có thay đổi chưa lưu" : ""}`,
   },
   en: {
     untitled: "Note",
     note: "Text",
     save: "Save",
-    saving: "Saving…",
-    saved: "Saved.",
-    refused: "Not saved: the note changed elsewhere. What you typed is still here; press Save to replace it.",
-    summary: (title, length) => `${title}: a note of ${String(length)} characters`,
+    discard: "Discard changes",
+    elsewhere: "Saved elsewhere:",
+    status: {
+      unsaved: "Draft kept. The note is not saved yet.",
+      saving: "Saving…",
+      saved: "Saved.",
+      discarded: "Changes discarded.",
+      conflict: "The note was saved elsewhere. What you typed is still here; press Save to replace it, or Discard changes to use it.",
+      tooLarge: "This note is too long to keep a draft. Press Save so a reload does not lose it.",
+      saveTooLarge: "Not saved: the note is too long. What you typed is still here; shorten it and save again.",
+      notKept: "The draft could not be kept. What you typed is still here; press Save to try again.",
+      notSaved: "Not saved. What you typed is still here; press Save to try again.",
+      notDiscarded: "The changes could not be discarded. Try again.",
+    },
+    summary: (title, length, unsaved) => `${title}: a note of ${String(length)} characters${unsaved ? ", with unsaved changes" : ""}`,
   },
 };
 let TEXT = WORDS.en;
@@ -72,73 +96,189 @@ function start() {
   const input = element("textarea");
   input.maxLength = 10000;
   label.append(caption, input);
-  const button = element("button");
-  button.type = "button";
+  const saveButton = element("button");
+  saveButton.type = "button";
+  saveButton.setAttribute("data-note-save", "");
+  const discardButton = element("button");
+  discardButton.type = "button";
+  discardButton.className = "secondary";
+  discardButton.setAttribute("data-note-discard", "");
+  const actions = element("div");
+  actions.className = "actions";
+  actions.append(saveButton, discardButton);
   const status = element("p");
   status.setAttribute("role", "status");
-  root.replaceChildren(heading, label, button, status);
+  const elsewhere = element("section");
+  elsewhere.setAttribute("data-note-conflict", "");
+  const elsewhereCaption = element("p");
+  const newer = element("p");
+  newer.className = "newer";
+  elsewhere.append(elsewhereCaption, newer);
+  root.replaceChildren(heading, label, actions, status, elsewhere);
 
-  /* What the person has typed and the node has not stored: kept on screen whatever the node says. */
-  let unsaved = false;
-  let saving = false;
+  /* The note and its draft, as the node holds them. */
+  const saved = () => (typeof api.state.get().body === "string" ? api.state.get().body : "");
+  const draft = () => (typeof api.state.get().draft === "string" ? api.state.get().draft : undefined);
+
+  /* Whether the person has typed here since the last save or discard, and the saved text that typing started from. */
+  let typed = false;
+  let base = "";
+  let conflict = false;
+  let notice = "";
+  let writing = false;
   let pause;
+  let turn = Promise.resolve();
+  let published = "";
 
-  const stored = () => (typeof api.state.get().body === "string" ? api.state.get().body : "");
-  const describe = () => {
-    const title = String(api.props.read().title || TEXT.untitled);
-    heading.textContent = title;
+  const title = () => String(api.props.read().title || TEXT.untitled);
+
+  /* What changes as the person works. The fixed words are `relabel`'s, so a press never lands on a replaced label. */
+  const show = () => {
+    discardButton.disabled = input.value === saved() && draft() === undefined;
+    status.textContent = notice === "" ? "" : TEXT.status[notice];
+    status.setAttribute("data-note-status", notice);
+    elsewhere.hidden = !conflict;
+    newer.textContent = conflict ? saved() : "";
+  };
+  const publish = () => {
+    const summary = TEXT.summary(title(), input.value.length, input.value !== saved());
+    if (summary === published) return;
+    published = summary;
+    api.semantic.publish(summary, []);
+  };
+  const relabel = () => {
+    heading.textContent = title();
     caption.textContent = TEXT.note;
-    button.textContent = TEXT.save;
-    api.semantic.publish(TEXT.summary(title, input.value.length), []);
-  };
-  const follow = () => {
-    if (!unsaved) input.value = stored();
+    saveButton.textContent = TEXT.save;
+    discardButton.textContent = TEXT.discard;
+    elsewhereCaption.textContent = TEXT.elsewhere;
+    show();
+    publish();
   };
 
-  async function save() {
-    clearTimeout(pause);
-    if (saving || !unsaved) return;
-    saving = true;
-    const body = input.value;
-    status.textContent = TEXT.saving;
+  /* Bring the screen up to what the node holds. Text being typed here is never replaced. */
+  const follow = () => {
+    if (!typed) {
+      base = saved();
+      input.value = draft() ?? base;
+      conflict = false;
+      if (input.value !== base && notice === "") notice = "unsaved";
+      else if (input.value === base && notice === "unsaved") notice = "";
+    } else if (saved() !== base) {
+      if (saved() === input.value) {
+        typed = false;
+        conflict = false;
+        base = saved();
+        notice = "saved";
+      } else {
+        conflict = true;
+        notice = "conflict";
+      }
+    }
+    show();
+    publish();
+  };
+
+  /* One write at a time, each at the revision the one before it left. Answers the host's reason when it refuses. */
+  const write = async (patch) => {
+    writing = true;
     try {
-      await api.state.update(api.state.revision(), { body });
-      unsaved = input.value !== body;
-      status.textContent = TEXT.saved;
-      describe();
-    } catch {
-      // Not retried on its own: saving again replaces the other change, so that is the person's choice.
-      status.textContent = TEXT.refused;
-      saving = false;
+      await api.state.update(api.state.revision(), patch);
+      return undefined;
+    } catch (error) {
+      return String(error?.message ?? error);
+    } finally {
+      writing = false;
+    }
+  };
+  const inTurn = (task) => {
+    turn = turn.then(task).catch(() => undefined);
+  };
+
+  /* Keep what is typed as the draft. The note itself is not touched. */
+  async function keepDraft(again = true) {
+    if (!typed) return;
+    const text = input.value;
+    const next = text === saved() ? null : text;
+    if (next === (draft() ?? null)) return;
+    const refused = await write({ draft: next });
+    if (refused === undefined) notice = next === null ? "" : "unsaved";
+    else notice = refused.startsWith("STATE_TOO_LARGE") ? "tooLarge" : "notKept";
+    follow();
+    // Refused only because something else was written first: keep it at the revision the node holds now.
+    if (again && refused?.startsWith("STATE_REVISION_STALE")) await keepDraft(false);
+  }
+
+  async function saveNote() {
+    const text = input.value;
+    // Saved elsewhere since this was typed, and not yet shown: show it first, so replacing it is the person's choice.
+    if (typed && !conflict && saved() !== base && saved() !== text) {
+      follow();
       return;
     }
-    saving = false;
-    if (unsaved) pause = setTimeout(save, 800);
+    notice = "saving";
+    show();
+    const refused = await write({ body: text, draft: null });
+    if (refused === undefined) {
+      typed = input.value !== text;
+      base = text;
+      conflict = false;
+      notice = "saved";
+      if (typed) schedule();
+    } else {
+      typed = true;
+      notice = refused.startsWith("STATE_TOO_LARGE") ? "saveTooLarge" : "notSaved";
+    }
+    follow();
+  }
+
+  async function discardDraft() {
+    const text = input.value;
+    const refused = draft() === undefined ? undefined : await write({ draft: null });
+    if (refused !== undefined) notice = "notDiscarded";
+    else if (input.value === text) {
+      typed = false;
+      conflict = false;
+      notice = "discarded";
+    }
+    follow();
+  }
+
+  function schedule() {
+    clearTimeout(pause);
+    pause = setTimeout(() => inTurn(() => keepDraft()), 400);
   }
 
   input.addEventListener("input", () => {
-    unsaved = true;
-    status.textContent = "";
-    clearTimeout(pause);
-    pause = setTimeout(save, 800);
+    if (!typed) base = saved();
+    typed = true;
+    if (!conflict) notice = "";
+    show();
+    schedule();
   });
-  button.addEventListener("click", () => {
-    unsaved = unsaved || input.value !== stored();
-    void save();
+  saveButton.addEventListener("click", () => {
+    clearTimeout(pause);
+    inTurn(saveNote);
+  });
+  discardButton.addEventListener("click", () => {
+    clearTimeout(pause);
+    inTurn(discardDraft);
   });
 
   useLanguage(api.locale?.current());
   api.locale?.subscribe((tag) => {
     useLanguage(tag);
-    status.textContent = "";
-    describe();
+    relabel();
   });
   applyAppearance(api.appearance.current());
   api.appearance.subscribe(applyAppearance);
-  api.props.subscribe(describe);
-  api.state.subscribe(follow);
+  api.props.subscribe(relabel);
+  // The answer to this view's own write is handled where the write is made.
+  api.state.subscribe(() => {
+    if (!writing) follow();
+  });
   follow();
-  describe();
+  relabel();
   new ResizeObserver(() => {
     if (runtime.status() === "ready") api.host.resize({ height: Math.ceil(document.documentElement.scrollHeight) });
   }).observe(document.body);
