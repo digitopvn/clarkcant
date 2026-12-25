@@ -1855,7 +1855,9 @@ exactly the same checks as one from a file.
 
 **Results by package, and what is installed.** A search without `packageId` matches packages rather than versions: at
 most 10 packages, each with its listed versions newest first, within 50 rows. The card shows one row per package and
-source, folds the other versions under it, and reads `GET /packages` to say what this node already has. That route gives
+source, folds the other versions under it, and reads `GET /packages` to say what this node already has: when the card is
+drawn, after this client changes a package, and when the person comes back to the window, because the node does not push
+package changes. That route gives
 each installed package `listing: { displayName?, listingId, sourceId, update? }` — its name, the id a directory lists it
 under, its source and a newer version from that source that runs here — and each restorable one `displayName` when a
 directory still lists it.
