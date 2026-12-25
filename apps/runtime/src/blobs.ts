@@ -19,6 +19,7 @@ import { join, resolve } from "node:path";
 import { DOCX_MIME_TYPE } from "@clarkcant/contracts";
 
 import { isWithinRoot } from "./path-roots.ts";
+import { isStaticSvg } from "./svg-static.ts";
 
 /**
  * The node's blob store.
@@ -519,10 +520,9 @@ export function sniffArtifactType(bytes: Uint8Array, declaredMime: string): Cont
       : { ok: false, code: "ATTACHMENT_TYPE_MISMATCH", message: "the bytes are not a Word document" };
   }
   if (declared === "image/svg+xml") {
-    const svg = looksLikeText(bytes) && /^\s*(?:<\?xml[^>]*\?>\s*)?<svg[\s>]/u.test(new TextDecoder().decode(bytes.subarray(0, 512)));
-    return svg
+    return looksLikeText(bytes) && isStaticSvg(new TextDecoder().decode(bytes))
       ? { ok: true, mime: declared, extension: "svg" }
-      : { ok: false, code: "ATTACHMENT_TYPE_MISMATCH", message: "the bytes are not an SVG drawing" };
+      : { ok: false, code: "ATTACHMENT_TYPE_MISMATCH", message: "the bytes are not an SVG drawing that runs and loads nothing" };
   }
   return sniffContentType(bytes, declaredMime);
 }

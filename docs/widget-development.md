@@ -2056,7 +2056,8 @@ The shipped types are `WidgetAuthorApi` in `packages/widget-sdk/src/index.ts`. W
 - `artifacts.create` takes the attachment types. It also takes two types that exist only to be saved, a Word document
   (`application/vnd.openxmlformats-officedocument.wordprocessingml.document`) and an SVG drawing (`image/svg+xml`):
   make one, `finalize` it, `export` it and `discard` it. The node checks their bytes, never attaches one to a
-  conversation or reads it for Clark, and never serves one to be shown in place.
+  conversation or reads it for Clark, and never serves one to be shown in place. An SVG must be a static drawing: one
+  with a script, an event handler, a style, a link or anything loaded from outside is refused.
 - `host.resize({ height })` is honoured: the host sizes the frame to the request, clamped to 80–1200 px. A frame opens
   at 200 px until the widget asks.
 - Messages the host sends before the SDK runtime has loaded are buffered and replayed in order, so an early

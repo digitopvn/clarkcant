@@ -912,7 +912,7 @@ describe("a copy a widget makes only to be saved", () => {
   }
 
   it("is checked by its bytes, saved under its own extension, never shown in place and never attached", async () => {
-    const svg = await made("image/svg+xml", "Áp phích", '<svg xmlns="http://www.w3.org/2000/svg"><script>x()</script></svg>');
+    const svg = await made("image/svg+xml", "Áp phích", '<svg xmlns="http://www.w3.org/2000/svg"><rect width="4" height="4"/></svg>');
     expect(svg.finalized.status).toBe(200);
     const saved = await call("POST", `/artifacts/${svg.artifactId}/export`, { suggestedName: "Áp phích.html" });
     expect(saved.binary?.headers?.["content-disposition"]).toContain("phich.svg");
@@ -927,5 +927,28 @@ describe("a copy a widget makes only to be saved", () => {
     expect(word.finalized.status).toBe(200);
     expect((await made(DOCX, "khác", "PK\u0003\u0004 notes.txt")).finalized.status).toBeGreaterThanOrEqual(400);
     expect((await made("image/svg+xml", "giả", "<html><svg/></html>")).finalized.status).toBeGreaterThanOrEqual(400);
+  });
+
+  it("is a drawing only: an SVG that would run or load something when opened is refused", async () => {
+    const root = 'xmlns="http://www.w3.org/2000/svg"';
+    const drawing = `<?xml version="1.0"?><!-- ok --><svg ${root} xml:space="preserve"><clipPath id="a"><rect/></clipPath><g clip-path="url(#a)"><text font-family="'A', sans-serif">&lt;script&gt; &amp; "x"</text></g></svg>`;
+    expect((await made("image/svg+xml", "vẽ", drawing)).finalized.status).toBe(200);
+    const refused = [
+      `<svg ${root}><script>x()</script></svg>`,
+      `<svg ${root} onload="x()"/>`,
+      `<svg ${root}><a href="javascript:x()"><rect/></a></svg>`,
+      `<svg ${root}><use href="https://example.com/a.svg#b"/></svg>`,
+      `<svg ${root}><rect fill="url(https://example.com/x)"/></svg>`,
+      `<svg ${root}><rect fill="u\\72l(https://example.com/x)"/></svg>`,
+      `<svg ${root}><rect style="fill:red"/></svg>`,
+      `<svg ${root}><foreignObject><b/></foreignObject></svg>`,
+      `<svg ${root}><g xmlns="http://www.w3.org/1999/xhtml"/></svg>`,
+      `<!DOCTYPE svg [<!ENTITY x "y">]><svg ${root}/>`,
+      `<svg ${root}/><svg ${root}/>`,
+      `<svg ${root}><![CDATA[x]]></svg>`,
+    ];
+    for (const [index, source] of refused.entries()) {
+      expect((await made("image/svg+xml", `x${String(index)}`, source)).finalized.status, source).toBeGreaterThanOrEqual(400);
+    }
   });
 });
