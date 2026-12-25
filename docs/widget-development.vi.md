@@ -2250,6 +2250,11 @@ câu hỏi biến một cú bấm thành câu trả lời người dùng không 
 
 Widget không vẽ đè được lên câu hỏi và không bấm được nó.
 
+Các nút của host nằm trong trang, như nút trên thẻ duyệt, không thể được vẽ tránh ra ngoài frame, và widget đổi chiều
+cao thì làm chúng xê dịch. Khi một nút như vậy đứng ở chỗ frame của bạn đã đứng trong mười giây qua, hoặc ở chỗ người
+dùng vừa bấm trên widget của bạn, nó chỉ nhận một cú bấm đứng riêng, sau khi đã đứng ở đó một giây. Stop không bao giờ
+bị giữ.
+
 ### Khi script của widget bị lỗi (`failures@1`)
 
 Tài liệu frame do node hoặc dev host phục vụ còn mang một script nhỏ của riêng nó, đặt trước script đầu tiên của

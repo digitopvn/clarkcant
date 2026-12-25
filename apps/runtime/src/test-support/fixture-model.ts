@@ -368,6 +368,9 @@ export function controlAppFixtureCalls(text: string): Record<string, unknown>[] 
   return calls;
 }
 
+/** What the scripted frame widget's approval button (`widget cách ly xin duyệt`) asks for. */
+const ASK_APPROVAL_INTENT = "Chạy lệnh thử.";
+
 /** The reference spreadsheet package, served from the browser suite's directory like the other fixture packages. */
 const SPREADSHEET_PACKAGE_ID = "com.example.spreadsheet";
 
@@ -460,7 +463,8 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
           : `Fixture: viết lại đoạn host đọc được "${excerpt}".\n\`\`\`text\n${excerpt.toLocaleUpperCase("vi")}\n\`\`\``;
       return { text: reply, block: { type: "text", format: "plain", content: reply, streaming: false } };
     }
-    if (pressed !== null) {
+    // The one button whose turn is scripted further down: it asks for a command, so the host puts an approval card.
+    if (pressed !== null && (pressed[1] ?? "").trim() !== ASK_APPROVAL_INTENT) {
       const context = (input.data ?? "").split("\n").slice(1).join(" ").replace(/\s+/g, " ").trim();
       const reply =
         `Fixture: đã nhận yêu cầu từ nút "${input.text}". Việc cần làm: ${(pressed[1] ?? "").trim()}` +
@@ -2690,6 +2694,8 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     }
 
     if (/widget cách ly|isolated widget/i.test(input.text)) {
+      // "xin duyệt": the widget's button asks Clark for a command the host has to ask the person about.
+      const asksApproval = /xin duyệt|asks approval/i.test(input.text);
       const definition = {
         id: "com.example.frame-widget.main@1",
         version: "0.1.0",
@@ -2724,8 +2730,11 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
         packageGeneration: `${definition.id}#fixture`,
         // A `view` operation on purpose: it is the one the M1 surface performs, so the round trip is about the
         // frame's plumbing rather than about a policy question that has its own tests.
-        proposal: { kind: "view", operation: "view.save", args: {} },
-        label: "Gửi ý định",
+        proposal: asksApproval
+          ? { kind: "agent", intent: ASK_APPROVAL_INTENT, contextRefs: [] }
+          : { kind: "view", operation: "view.save", args: {} },
+        // An `agent` button's label is the turn it starts, so this one reaches the scripted command proposal.
+        label: asksApproval ? "Chạy lệnh thử" : "Gửi ý định",
         inputSchema: {},
         allowedDataRefs: [],
         fixedConstraints: {},
@@ -2760,7 +2769,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
      * `chậm` its slow add, which a journey stops while it waits; `workflow` adds a note and then reads the list back.
      * `agent ngữ cảnh <instanceId>` asks for a summary of another widget, which the host reads from its own records.
      */
-    const placed = /^(?:đặt nút|place button)\s+(agent ngữ cảnh|view|agent|invoke|workflow|chậm)(?:\s+(\S+))?$/iu.exec(input.text.trim());
+    const placed = /^(?:đặt nút|place button)\s+(agent ngữ cảnh|view|agent|invoke|workflow|chậm|duyệt)(?:\s+(\S+))?$/iu.exec(input.text.trim());
     if (placed !== null) {
       const services = deps.services();
       const view = buildViewCatalog(services.conductor, undefined, () => ({
@@ -2780,6 +2789,13 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
               icon: "save",
               action: { kind: "view", operation: "view.save", args: {} },
             }
+          : kind === "duyệt"
+            ? {
+                label: "Chạy lệnh thử",
+                description: "Clark đề xuất một lệnh và hỏi bạn trước khi chạy.",
+                icon: "play",
+                action: { kind: "agent", intent: ASK_APPROVAL_INTENT },
+              }
           : kind === "agent"
             ? {
                 label: "Tóm tắt cuộc trò chuyện",

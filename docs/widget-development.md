@@ -2253,6 +2253,11 @@ So the host does not let a question turn a press into an answer the person did n
 
 The widget cannot draw over the question or press it.
 
+The host's buttons that stand in the page, such as an approval card's, cannot be drawn clear of the frame, and a widget
+that changes its height moves them. While one stands where your frame has been in the last ten seconds, or where the
+person has just pressed on your widget, it takes only a press that stands alone, after it has been there for a second.
+Stop is never held.
+
 ### When a widget's script fails (`failures@1`)
 
 The frame document a node or the dev host serves also carries a small script of its own, placed before the widget's

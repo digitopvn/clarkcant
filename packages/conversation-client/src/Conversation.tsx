@@ -19,6 +19,7 @@ import { Markdown } from "./markdown.tsx";
 import { Orb } from "./Orb.tsx";
 import { DesktopContextTray } from "./DesktopContextTray.tsx";
 import { onDesktopAway } from "./desktop-away.ts";
+import { guardPresses } from "./press-guard.ts";
 import { LocalPhotoTray, type LocalPhotos } from "./LocalPhotoTray.tsx";
 import { useTypewriterPlaceholder } from "./typewriter.ts";
 import { VoiceOverlay } from "./VoiceOverlay.tsx";
@@ -561,6 +562,8 @@ export function Conversation({
     if (!voiceOpen) dropTalk();
   }, [dropTalk, voiceOpen]);
   useEffect(() => onDesktopAway(dropTalk), [dropTalk]);
+  // A widget that changes its height moves what is around it: the host's decisions are not taken by a run of presses.
+  useEffect(guardPresses, []);
   useEffect(() => {
     if (!talkAsked || (voiceOpen && chips.some((chip) => chip.state === "checking"))) return;
     setTalkAsked(false);

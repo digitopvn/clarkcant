@@ -8,6 +8,7 @@ import {
 
 import { type ActionInvocationResult, codedMessage, type McpAppLiveResponse } from "./api.ts";
 import { freshFramePress } from "./frame-press.ts";
+import { keepFootprint, noteFootprint } from "./host-question-place.ts";
 import { useLocale, useT } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
 import { useWidgetAppearance } from "./use-widget-appearance.ts";
@@ -117,6 +118,9 @@ export function McpAppFrame(input: McpAppFrameProps): ReactElement {
     };
   }, [needsUrl]);
 
+  // Where the frame has stood is where a person may be pressing: the host's questions and buttons take account of it.
+  useEffect(() => (element.current === null ? undefined : keepFootprint(element.current)), []);
+
   // One session per document: a document loaded again starts the handshake again.
   const source = mount.source?.url;
   useEffect(() => {
@@ -144,7 +148,11 @@ export function McpAppFrame(input: McpAppFrameProps): ReactElement {
         latest.current.openExternal(url);
         return true;
       },
-      resize: setHeight,
+      resize: (next) => {
+        // Where the frame stood is kept: the person may still be pressing there.
+        noteFootprint(frame);
+        setHeight(next);
+      },
       left: () => setLeft(true),
       ready: () => setReady(true),
       // The frame has an opaque origin, so there is no origin to name; the session checks which window spoke.
