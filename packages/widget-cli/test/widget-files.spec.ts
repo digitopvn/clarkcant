@@ -90,7 +90,7 @@ describe("the files a widget loads", () => {
   it("reads only what an entry at the package root loads", () => {
     const root = folder({ "index.html": '<script type="module" src="./main.js"></script>', "main.js": "", "tools/build.mjs": 'fetch("https://api.example.org")' });
 
-    expect(inspectWidgetFiles(root, ["index.html"])).toEqual({ missingEntries: [], brokenReferences: [], network: [] });
+    expect(inspectWidgetFiles(root, ["index.html"])).toEqual({ missingEntries: [], brokenReferences: [], network: [], inlineCode: [] });
   });
 });
 
@@ -230,6 +230,31 @@ describe("what the frame certainly reaches for", () => {
   });
 });
 
+describe("code written into a page", () => {
+  it.each([
+    ["an inline script", "<main></main>\n<script>start();</script>", "widgets/main/index.html:2"],
+    ["an inline module", '<script type="module">import "./main.js";</script>', "widgets/main/index.html:1"],
+    ["an import map", '<script type="importmap">{"imports":{}}</script>', "widgets/main/index.html:1"],
+    ["an event attribute", '<button onclick="save()">Save</button>', "widgets/main/index.html:1"],
+  ])("names %s, which the frame never runs", (_name, html, place) => {
+    const inline = read({ "widgets/main/main.js": "", "widgets/main/index.html": html }).inlineCode;
+
+    expect(inline.map((item) => `${item.file}:${String(item.line)}`)).toEqual([place]);
+  });
+
+  it("leaves data blocks, script files and empty scripts alone", () => {
+    const html = [
+      '<script type="application/json">{"a":1}</script>',
+      '<script type="text/template"><p></p></script>',
+      '<script type="module" src="./main.js"></script>',
+      "<script>/* nothing */</script>",
+      '<a href="javascript:void(0)">x</a>',
+    ].join("\n");
+
+    expect(read({ "widgets/main/main.js": "", "widgets/main/index.html": html }).inlineCode).toEqual([]);
+  });
+});
+
 describe("conformance over a scaffolded package", () => {
   async function scaffold(): Promise<string> {
     const root = folder({});
@@ -296,5 +321,15 @@ describe("conformance over a scaffolded package", () => {
     expect(result.checks.find((check) => check.id === "security.undeclaredNetwork")?.warning).toContain(
       "widgets/main/extra.js:1 https://docs.example.org",
     );
+  });
+
+  it("fails code written into the page, and says where it goes instead", async () => {
+    const root = await scaffold();
+    const entry = join(root, "widgets", "main", "index.html");
+    writeFileSync(entry, `${readFileSync(entry, "utf8")}<script>start();</script>\n`);
+
+    expect(failed(root)).toEqual([
+      expect.objectContaining({ id: "rendering.inlineCode", detail: expect.stringContaining("script file") }),
+    ]);
   });
 });

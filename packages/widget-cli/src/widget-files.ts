@@ -39,10 +39,18 @@ export interface BrokenReference {
   reason: string;
 }
 
+/** A script or event handler written into a page, which a frame's policy never runs. */
+export interface InlineCode {
+  file: string;
+  line: number;
+  what: string;
+}
+
 export interface WidgetFileInspection {
   missingEntries: string[];
   brokenReferences: BrokenReference[];
   network: NetworkAddress[];
+  inlineCode: InlineCode[];
 }
 
 /** An address found in a file, before it is sorted into the network or the package. */
@@ -182,8 +190,19 @@ function attributeUses(tag: string, name: string, value: string, rel: string): {
   return NETWORK.test(value) || PROTOCOL_RELATIVE.test(value) ? { use: "text", certain: false } : undefined;
 }
 
-function inMarkup(markup: string, file: string): Found[] {
+/**
+ * The code a page carries that the frame never runs: its policy allows script files of the package only, so a
+ * `<script>` with a body and an `on…` attribute do nothing once installed, and the dev host applies the same policy.
+ */
+function inlineCodeIn(tag: string, attributes: ReadonlyMap<string, string>): string[] {
+  return [...attributes]
+    .filter(([name, value]) => /^on[a-z]+$/.test(name) && value !== "")
+    .map(([name]) => `<${tag} ${name}="…">`);
+}
+
+function inMarkup(markup: string, file: string, inline: InlineCode[]): Found[] {
   const found: Found[] = [];
+  const page = /\.html?$/i.test(file);
   let text = markup.replace(/<!--[\s\S]*?-->/g, blank);
   // Script and style bodies are read as code and styles, not as markup.
   text = text.replace(
@@ -194,6 +213,10 @@ function inMarkup(markup: string, file: string): Found[] {
       else {
         const type = /\stype\s*=\s*["']?([^"'\s>]+)/i.exec(open)?.[1]?.toLowerCase();
         const script = type === undefined || type === "module" || type.endsWith("javascript");
+        const code = body.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+        if (page && (script || type === "importmap") && !/\ssrc\s*=/i.test(open) && code.trim() !== "") {
+          inline.push({ file, line: lineAt(text, offset), what: type === undefined ? "<script>" : `<script type="${type}">` });
+        }
         // What the code names is read for the files it loads; it never runs, so it reaches for nothing.
         if (script) found.push(...inScript(body, file, firstLine).map((item) => ({ ...item, certain: false })));
       }
@@ -210,6 +233,7 @@ function inMarkup(markup: string, file: string): Found[] {
     const add = (value: string, use: NetworkUse, certain: boolean): void => {
       found.push({ value, line, use, certain, kind: "url" });
     };
+    if (page) for (const what of inlineCodeIn(tag, attributes)) inline.push({ file, line, what });
     const rel = (attributes.get("rel") ?? "").toLowerCase();
     for (const [name, value] of attributes) {
       if (name === "style") {
@@ -713,6 +737,7 @@ export function inspectWidgetFiles(root: string, entries: readonly string[]): Wi
   const missingEntries: string[] = [];
   const brokenReferences: BrokenReference[] = [];
   const network: NetworkAddress[] = [];
+  const inlineCode: InlineCode[] = [];
   /** Each loaded file, with the entry page whose address a worker's relative path is read against. */
   const loaded = new Map<string, string>();
   const beside = new Map<string, string>();
@@ -729,7 +754,9 @@ export function inspectWidgetFiles(root: string, entries: readonly string[]): Wi
 
   const read = (file: string, page: string, isLoaded: boolean): void => {
     const text = readFileSync(`${root}/${file}`, "utf8");
-    const found = /\.(?:html?|svg)$/i.test(file) ? inMarkup(text, file) : /\.css$/i.test(file) ? inCss(text, 1) : inScript(text, file, 1);
+    const inline: InlineCode[] = [];
+    const found = /\.(?:html?|svg)$/i.test(file) ? inMarkup(text, file, inline) : /\.css$/i.test(file) ? inCss(text, 1) : inScript(text, file, 1);
+    if (isLoaded) inlineCode.push(...inline);
     for (const item of found) {
       const resolved = resolveFound(item, item.againstPage === true ? page : file);
       if (resolved === undefined) continue;
@@ -759,5 +786,5 @@ export function inspectWidgetFiles(root: string, entries: readonly string[]): Wi
   // A Map visits what is added while it is walked, so this follows references to any depth, each file once.
   for (const [file, page] of loaded) read(file, page, true);
   for (const [file, page] of beside) if (!loaded.has(file)) read(file, page, false);
-  return { missingEntries, brokenReferences, network };
+  return { missingEntries, brokenReferences, network, inlineCode };
 }

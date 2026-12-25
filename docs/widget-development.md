@@ -3594,6 +3594,9 @@ A widget is not publish-ready if any of the following tests are missing:
 - `rendering.entry` fails when a `ui` facet's entry file is not in the package.
 - `rendering.references` fails when the entry page, or a file it loads, names a file the package does not hold, a path
   that starts with `/`, or a bare module name.
+- `rendering.inlineCode` fails when a page the entry loads carries code the frame does not run: a `<script>` element
+  with a body, or an `on…` attribute such as `onclick`. Put the code in a script file and attach handlers with
+  `addEventListener`.
 - `security.undeclaredNetwork` fails only on an address the frame certainly reaches for, in the entry page or a file it
   loads: one passed straight to `fetch`, `WebSocket`, `EventSource`, `XMLHttpRequest.open`, `navigator.sendBeacon` or
   `import`, or named by an attribute or style that loads it (`src`, a stylesheet `<link>`, CSS `url()` and `@import`,

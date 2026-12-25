@@ -361,6 +361,17 @@ export function runConformance(root: string, options: { frames?: FrameFacts } = 
       : listed(files.brokenReferences.map((item) => `${item.file}:${String(item.line)} ${item.reference} (${item.reason})`)),
   );
 
+  add(
+    "rendering.inlineCode",
+    "rendering",
+    "the widget's pages keep their code in script files",
+    files.inlineCode.length === 0 ? "pass" : "fail",
+    files.inlineCode.length === 0
+      ? "no page carries code the frame would not run"
+      : `${listed(files.inlineCode.map((item) => `${item.file}:${String(item.line)} ${item.what}`))}. A frame does not run it: ` +
+          "move it into a script file the page loads, and attach handlers with addEventListener",
+  );
+
   /*
    * A request reaches a declared origin and nothing else; a script, style, image or font comes from the package alone,
    * whatever is declared, because the frame's policy gives those no network source. Only what the frame certainly reaches

@@ -3589,6 +3589,8 @@ Widget không publish-ready nếu thiếu các test sau:
 - `rendering.entry` fail khi file entry của một facet `ui` không có trong package.
 - `rendering.references` fail khi trang entry, hoặc file nó nạp, gọi tới file package không có, đường dẫn bắt đầu bằng
   `/`, hoặc tên mô-đun trần.
+- `rendering.inlineCode` fail khi một trang mà entry nạp có mã frame không chạy: phần tử `<script>` có nội dung, hoặc
+  thuộc tính `on…` như `onclick`. Hãy đưa mã vào file script và gắn handler bằng `addEventListener`.
 - `security.undeclaredNetwork` chỉ fail với địa chỉ mà frame chắc chắn dùng tới, trong trang entry hoặc file nó nạp:
   địa chỉ truyền thẳng cho `fetch`, `WebSocket`, `EventSource`, `XMLHttpRequest.open`, `navigator.sendBeacon` hay
   `import`, hoặc được thuộc tính hay style nạp nó gọi tới (`src`, `<link>` stylesheet, CSS `url()` và `@import`, kể cả
