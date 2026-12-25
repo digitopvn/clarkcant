@@ -1,5 +1,6 @@
 import {
   type ReactElement,
+  type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -774,6 +775,25 @@ const TOTAL_LABEL_KEY: Record<TableTotalFn, MessageKey> = {
 const SORT_ICON = { ascending: "▲", descending: "▼", none: "↕" } as const;
 
 /**
+ * The frozen columns lie over whatever scrolls beneath them, which a browser's own scroll-into-view does not count: a
+ * control it brings to the start edge can end up wholly underneath. A focused one is moved out from under them.
+ */
+function clearFrozenColumns(event: ReactFocusEvent<HTMLElement>): void {
+  const scroller = event.currentTarget;
+  const target = event.target as HTMLElement;
+  const cell = target.closest("th, td");
+  // Only for keyboard focus: moving a control under a pointer that is pressing it would lose the press.
+  if (cell === null || cell.matches(".cc-table-sticky, .cc-table-check-cell") || !target.matches(":focus-visible")) return;
+  const frozen = cell.parentElement?.querySelector(":scope > .cc-table-sticky");
+  if (frozen === null || frozen === undefined) return;
+  // Measured once the browser has done its own scrolling.
+  requestAnimationFrame(() => {
+    const covered = frozen.getBoundingClientRect().right - target.getBoundingClientRect().left;
+    if (covered > 0) scroller.scrollLeft -= covered;
+  });
+}
+
+/**
  * A table over a dataset: sortable, searchable, paged, selectable, with totals and a CSV export.
  *
  * The view (sort, search, filters, page) comes from `tableView`, the same function the node runs
@@ -949,7 +969,7 @@ function DataTable({ props, dataset, state, onAction, onStateChange, canExport, 
          * Scrolls on its own, sideways for wide data and down for a long page, with the header held in place, so a
          * table never pushes the conversation wider than the window. Focusable so the scroll is reachable by keyboard.
          */}
-        <div className="cc-table-scroll" role="region" aria-label={title} tabIndex={0}>
+        <div className="cc-table-scroll" role="region" aria-label={title} tabIndex={0} onFocus={clearFrozenColumns}>
           <table className="cc-table" data-multi={multi ? "true" : undefined}>
             <caption className="cc-sr-only">{title}</caption>
             <thead>

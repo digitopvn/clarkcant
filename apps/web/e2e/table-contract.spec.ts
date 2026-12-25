@@ -210,4 +210,28 @@ test("the table stays usable on a phone-sized screen", async ({ page }) => {
     expect((cellBox?.x ?? 0) + (cellBox?.width ?? 0)).toBeLessThanOrEqual((regionBox?.x ?? 0) + (regionBox?.width ?? 0) + 1);
   }
   await page.screenshot({ path: join(EVIDENCE, "table-contract-05-mobile-scrolled.png"), fullPage: true });
+
+  // Walking backwards by keyboard brings each stop out from under the frozen column that names the rows.
+  await widget.locator("thead [data-sort-column]").last().focus();
+  const frozen = widget.locator("thead .cc-table-sticky");
+  let checked = 0;
+  for (let press = 0; press < 6; press += 1) {
+    await page.keyboard.press("Shift+Tab");
+    const covered = await page.evaluate(() => {
+      const active = document.activeElement;
+      const cell = active?.closest("th, td");
+      if (cell === null || cell === undefined || cell.matches(".cc-table-sticky, .cc-table-check-cell")) return undefined;
+      const sticky = cell.parentElement?.querySelector(".cc-table-sticky");
+      return sticky === null || sticky === undefined || active === null ? undefined : sticky.getBoundingClientRect().right - active.getBoundingClientRect().left;
+    });
+    if (covered === undefined) continue;
+    checked += 1;
+    await expect.poll(async () => (await page.evaluate(() => {
+      const active = document.activeElement as HTMLElement;
+      const sticky = active.closest("tr")?.querySelector(".cc-table-sticky");
+      return (sticky?.getBoundingClientRect().right ?? 0) - active.getBoundingClientRect().left;
+    }))).toBeLessThanOrEqual(1);
+  }
+  await expect(frozen).toBeVisible();
+  expect(checked).toBeGreaterThan(0);
 });
