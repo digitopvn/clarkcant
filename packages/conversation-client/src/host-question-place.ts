@@ -32,7 +32,7 @@ export interface Place {
 const EDGE = 12;
 const APART = 8;
 
-const overlaps = (a: Area, b: Area): boolean => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+export const overlaps = (a: Area, b: Area): boolean => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 const between = (value: number, least: number, most: number): number => Math.max(least, Math.min(value, most));
 
 /** The places worth trying, nearest the widget first. */
@@ -65,16 +65,10 @@ function places(size: Size, view: Size, around: readonly Area[]): { left: number
 
 /**
  * `been` is everywhere the frame has been lately, oldest first: the oldest is where the person was pressing before the
- * widget changed anything, so it is the last to be given up when no place is clear of all of it. `asked` are the other
- * questions on screen, and `rather` what is better left uncovered when there is room.
+ * widget changed anything, so it is the last to be given up when no place is clear of all of it. `rather` is what is
+ * better left uncovered when there is room.
  */
-export function placeQuestion(
-  size: Size,
-  view: Size,
-  been: readonly Area[],
-  asked: readonly Area[] = [],
-  rather: readonly Area[] = [],
-): Place {
+export function placeQuestion(size: Size, view: Size, been: readonly Area[], rather: readonly Area[] = []): Place {
   const covers = (at: { left: number; top: number }): boolean => {
     const area = { left: at.left, top: at.top, right: at.left + size.width, bottom: at.top + size.height };
     return been.some((frame) => overlaps(area, frame));
@@ -86,8 +80,8 @@ export function placeQuestion(
   };
   for (let oldest = been.length; oldest > 0 || been.length === 0; oldest -= 1) {
     const frames = been.slice(0, oldest);
-    const candidates = places(size, view, [...frames, ...asked]);
-    for (const keep of [[...frames, ...asked, ...rather], [...frames, ...asked], frames]) {
+    const candidates = places(size, view, frames);
+    for (const keep of [[...frames, ...rather], frames]) {
       const found = candidates.find((at) => clear(at, keep));
       if (found !== undefined) return { ...found, covers: covers(found) };
     }

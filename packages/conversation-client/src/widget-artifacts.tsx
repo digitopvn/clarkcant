@@ -479,7 +479,11 @@ function ArtifactChrome({
    */
   const promptKind = prompt?.kind;
   const askedBefore = useRef(false);
+  const { shown: onScreen } = question;
   useEffect(() => {
+    if (promptKind === undefined && notice === undefined) askedBefore.current = false;
+    // One waiting for its turn is not on screen yet: it takes no keyboard and is not read out.
+    if (!onScreen) return;
     if (promptKind !== undefined) {
       askedBefore.current = true;
       if (keyboardIsBesideFrame(section.current)) title.current?.focus({ preventScroll: true });
@@ -488,7 +492,7 @@ function ArtifactChrome({
     }
     if (askedBefore.current && notice !== undefined && keyboardIsBesideFrame(section.current)) noticeLine.current?.focus({ preventScroll: true });
     askedBefore.current = false;
-  }, [promptKind, notice, onAnnounce, section]);
+  }, [onScreen, promptKind, notice, onAnnounce, section]);
 
   const types = artifactTypesLabel(prompt?.kind === "pick" ? prompt.accept : [], t);
 

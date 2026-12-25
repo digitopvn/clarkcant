@@ -271,6 +271,99 @@ async function frameInChat({ page, node, api }: Bench): Promise<void> {
   await expect(page.locator("[data-pin-live] [data-widget-frame]")).toHaveAttribute("data-frame-status", "ready", { timeout: 20_000 });
 }
 
+for (const view of ["canvas", "chat"] as const) {
+  test(`in the ${view} view a second question does not arrive over the one the person is reading`, async ({ bench, context }) => {
+    const { page } = bench;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const effects = await watch(page, context);
+    if (view === "canvas") await frameOnCanvas(bench);
+    else await frameInChat(bench);
+    const inView = view === "canvas" ? "[data-canvas-item]" : "[data-pin-live]";
+    const frame = `${inView} [data-widget-frame] iframe`;
+    await arm(page, "file", { now: true, frame });
+    const file = page.locator(`${inView} [data-artifact-prompt='export']`);
+    await expect(file).toBeVisible();
+    const save = middle(await box(file.locator("[data-artifact-save]")));
+
+    // The person is reading it when the widget asks for something else.
+    await page.waitForTimeout(1_500);
+    await arm(page, "link", { now: true, frame });
+    const link = page.locator(`${inView} [data-widget-link]`);
+    await page.waitForTimeout(A_PAUSE_MS);
+    await expect(link, "one question at a time").toBeHidden();
+    await page.mouse.click(save.x, save.y);
+    await expect.poll(effects.downloads).toBe(1);
+    expect(effects.links(), "the press answered the question the person was reading").toBe(0);
+
+    // The next one comes then, and is read on its own: a second press straight after does not answer it.
+    await expect(link).toBeVisible();
+    const open = middle(await box(link.locator("[data-widget-link-open]")));
+    await page.mouse.click(open.x, open.y);
+    await page.waitForTimeout(BETWEEN_PRESSES_MS);
+    await page.mouse.click(open.x, open.y);
+    expect(effects.links()).toBe(0);
+    await page.waitForTimeout(A_PAUSE_MS);
+    await page.mouse.click(open.x, open.y);
+    await expect.poll(effects.links).toBe(1);
+  });
+}
+
+test("a widget that grows under its question takes no press while they overlap", async ({ bench, context }) => {
+  test.setTimeout(90_000);
+  const { page } = bench;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const effects = await watch(page, context);
+  await frameInChat(bench);
+  const selector = "[data-pin-live] [data-widget-frame] iframe";
+  const frame = page.locator(selector);
+  const inside = await widgetDocument(page, selector);
+  const resize = async (height: number): Promise<void> => {
+    await inside.evaluate((value) => {
+      (window as unknown as { clarkcantWidget: { api: () => { host: { resize: (size: { height: number }) => void } } } }).clarkcantWidget
+        .api()
+        .host.resize({ height: value });
+    }, height);
+    await expect.poll(async () => Math.round((await box(frame)).height)).toBe(height);
+  };
+  await inside.evaluate(() => {
+    const seen = window as unknown as { presses: number };
+    seen.presses = 0;
+    window.addEventListener("mousedown", () => (seen.presses += 1), { capture: true });
+  });
+  const presses = (): Promise<number> => inside.evaluate(() => (window as unknown as { presses: number }).presses);
+
+  // Long enough small that where it stood before is forgotten, so the question goes just under it.
+  await resize(80);
+  await page.waitForTimeout(11_000);
+  await arm(page, "link", { now: true, frame: selector });
+  const question = page.locator("[data-pin-live] [data-widget-link]");
+  await expect(question).toBeVisible();
+  await resize(430);
+  const asked = await box(question);
+  const widget = await box(frame);
+  expect(asked.y < widget.y + widget.height && asked.y + asked.height > widget.y, "the widget now reaches under the question").toBe(true);
+  await page.waitForTimeout(A_PAUSE_MS);
+
+  const answer = middle(await box(question.locator("[data-widget-link-open]")));
+  await pressRepeatedly(page, { x: widget.x + 30, y: widget.y + 30 }, 6);
+  await page.mouse.click(answer.x, answer.y);
+  await page.waitForTimeout(500);
+  expect(effects.links(), "a run that ends on the button opens nothing").toBe(0);
+  expect(await presses(), "the widget took no press").toBe(0);
+  await expect(frame).toHaveAttribute("data-held-by-question", "");
+
+  // Clear of each other again, the widget is back in use and the question still answers.
+  await resize(80);
+  await expect(frame).not.toHaveAttribute("data-held-by-question", "");
+  // Read again: in this view the frame's top moves with its height.
+  const small = await box(frame);
+  await page.mouse.click(small.x + 30, small.y + 30);
+  await expect.poll(presses).toBe(1);
+  await page.waitForTimeout(A_PAUSE_MS);
+  await page.mouse.click(answer.x, answer.y);
+  await expect.poll(effects.links).toBe(1);
+});
+
 test("the question waits while Settings is in front, and comes back when it closes", async ({ bench }) => {
   const { page } = bench;
   await page.setViewportSize({ width: 1440, height: 900 });

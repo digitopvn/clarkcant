@@ -133,13 +133,15 @@ function LinkQuestion({
   const address = request.kind === "ask" ? request.address : undefined;
   const openHere = address === undefined ? undefined : opener(address.url);
 
-  // The question takes the keyboard only from beside the frame, and at its title: the widget chose when to ask, and a
-  // key pressed for the widget a moment earlier must not land on Open.
+  useEffect(() => setCopied(undefined), [address?.url]);
+
+  // Once it is on screen, the question takes the keyboard only from beside the frame, and at its title: the widget chose
+  // when to ask, and a key pressed for the widget a moment earlier must not land on Open.
   useEffect(() => {
-    setCopied(undefined);
+    if (!question.shown) return;
     if (keyboardIsBesideFrame(section.current)) title.current?.focus({ preventScroll: true });
     else onAnnounce(title.current?.textContent ?? "");
-  }, [address?.url, onAnnounce, section]);
+  }, [question.shown, address?.url, onAnnounce, section]);
 
   /** Put the keyboard back in the widget when it was here, rather than at the start of the page. */
   const done = (): void => {

@@ -40,10 +40,10 @@ describe("the place of a question", () => {
     expect(under(place, before)).toBe(false);
   });
 
-  it("does not land on another question", () => {
+  it("leaves other widgets uncovered when there is room", () => {
     const frame = { left: 20, top: 100, right: 370, bottom: 300 };
-    const asked = { left: 12, top: 308, right: 378, bottom: 488 };
-    expect(under(placeQuestion(QUESTION, PHONE, [frame], [asked]), asked)).toBe(false);
+    const other = { left: 12, top: 308, right: 378, bottom: 488 };
+    expect(under(placeQuestion(QUESTION, PHONE, [frame], [other]), other)).toBe(false);
   });
 });
 
