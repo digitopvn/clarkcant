@@ -107,6 +107,9 @@ Bề mặt ổn định là phần `/openapi.json` mô tả:
 | GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=` | – những gì ô soạn tin gợi ý sau `/` hoặc `@` |
 | POST | `/stop` | – dừng khẩn cấp |
 
+Một tin nhắn mang tối đa 20.000 ký tự (đơn vị UTF-16). Tin dài hơn bị từ chối với `413 MESSAGE_TOO_LONG` và không phần
+nào được lưu: node không bao giờ cắt tin nhắn. Phần mô tả trong lệnh `/report` gõ tay mang tối đa 4.000 ký tự.
+
 ```bash
 TOKEN=$(jq -r .localToken ~/.clarkcant/identity.json)
 ID=$(curl -s -X POST localhost:8765/conversations -H "authorization: Bearer $TOKEN" | jq -r .conversationId)

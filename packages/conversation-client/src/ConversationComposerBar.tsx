@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
 
-import { referenceToken, type PhotoEdits } from "@clarkcant/contracts";
+import { MESSAGE_TEXT_MAX_CHARS, referenceToken, type PhotoEdits } from "@clarkcant/contracts";
 
 import type { GatewayClient, Timeline } from "./api.ts";
 import { formatFileSize, heldFiles, readyAttachmentIds, splitRefused, voiceAttachments, type AttachmentChip, type ChipSource, type VoiceAttachments } from "./attachments.ts";
 import { ComposerMirror, useComposerMirror } from "./composer-mirror.tsx";
 import { COMPOSER_LISTBOX_ID, ComposerSuggestions, composerOptionId } from "./composer-suggestions.tsx";
 import { fillMessage } from "./i18n/fill-message.ts";
-import { useT } from "./i18n/locale-context.tsx";
+import { useLocale, useT } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
 import { LocalPhotoEditor, canEditPhoto, canOpenPhoto, opensAsPhoto, type PhotoCommand, type PhotoHistories, type PhotoServiceAccess } from "./LocalPhotoEditor.tsx";
 import { lastSentPhotos, offerPhotoEdits } from "./photo-commands.ts";
@@ -355,6 +355,10 @@ export function ConversationComposerBar({
   messages,
 }: ConversationComposerBarProps): ReactElement {
   const t = useT();
+  const locale = useLocale();
+  // The node refuses a longer message whole; said here first, while the whole text is still in the box.
+  const length = draft.trim().length;
+  const tooLong = length > MESSAGE_TEXT_MAX_CHARS;
   const touched = useScreenShape() !== "desktop";
   const [editing, setEditing] = useState<AttachmentChip>();
   const [command, setCommand] = useState<PhotoCommand>();
@@ -389,6 +393,7 @@ export function ConversationComposerBar({
   /** A command that was sent before the photo was chosen, or uploaded, waits for that. */
   const pendingCommand = (): PhotoCommand | undefined => choosePhoto ? typedPhotoCommand(draft) : undefined;
   const onSubmit = () => {
+    if (tooLong) return;
     const [only] = chips;
     const asked = references?.live.length ? undefined : typedPhotoCommand(draft);
     const target = asked && photoCommandTarget(chips);
@@ -617,6 +622,13 @@ export function ConversationComposerBar({
           {t("composer.attachments.keptForCommand")}
         </p>
       ) : null}
+      {tooLong && (
+        <p className="cc-tray-note" id="cc-composer-too-long" data-composer-too-long="true">
+          {/* Only the sentence that does not change with every key is announced as it appears. */}
+          <span role="status">{fillMessage(t("composer.tooLong"), { limit: new Intl.NumberFormat(locale).format(MESSAGE_TEXT_MAX_CHARS) })}</span>{" "}
+          <span>{fillMessage(t("composer.tooLong.length"), { length: new Intl.NumberFormat(locale).format(length) })}</span>
+        </p>
+      )}
       {/* The ring, drawn under the composer so the light travels around its edge rather than across it. */}
       <div className="cc-composer-shell">
         <span className="cc-composer-glow" aria-hidden="true" />
@@ -670,6 +682,7 @@ export function ConversationComposerBar({
               placeholder={placeholder === "" ? t("composer.placeholder") : placeholder}
               rows={1}
               data-composer="true"
+              {...(tooLong ? { "aria-invalid": true, "aria-describedby": "cc-composer-too-long" } : {})}
               // The picker is a listbox this field controls, so focus stays where the person is typing.
               {...(references === undefined ? {} : { role: "combobox", "aria-autocomplete": "list" as const, "aria-expanded": references.open, "aria-controls": COMPOSER_LISTBOX_ID })}
               {...(references?.open === true && references.suggestions.length > 0
@@ -731,7 +744,7 @@ export function ConversationComposerBar({
               className="cc-icon-btn"
               aria-label={sendLabel}
               title={sendLabel}
-              disabled={draft.trim() === "" || chips.some((chip) => chip.state === "checking" || chip.state === "again")}
+              disabled={draft.trim() === "" || tooLong || chips.some((chip) => chip.state === "checking" || chip.state === "again")}
               data-send="true"
             >
               <LineIcon name="arrow-up">

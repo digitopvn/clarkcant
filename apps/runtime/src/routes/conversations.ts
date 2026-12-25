@@ -19,6 +19,8 @@ import {
   ATTACHMENT_LIMITS,
   COMPOSER_SURFACE_HEADER,
   HOST_WRITTEN_MESSAGE_VERSION,
+  MESSAGE_TEXT_MAX_CHARS,
+  REPORT_DESCRIPTION_MAX_CHARS,
   type TurnOrigin,
   VIEW_STATE_WRITE_VARIANT,
   WIDGET_PERFORM_HEADER,
@@ -181,7 +183,7 @@ import {
   runApprovedWidgetArtifactWrite,
 } from "../application/machine-artifact-writes.ts";
 import { type NodeServices, buildTimeline } from "../services.ts";
-import { answerSlashCommand, slashCommandBlocks, type SlashCommandAnswer } from "../application/slash-commands.ts";
+import { answerSlashCommand, reportArgument, slashCommandBlocks, type SlashCommandAnswer } from "../application/slash-commands.ts";
 import { indexMessages, textOfMessage } from "../session-search.ts";
 import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from "./http.ts";
 import { STANDING_NOT_OFFERED, mayAnswerForGood, readStanding } from "./approval-standing.ts";
@@ -1289,6 +1291,27 @@ function namesNoCommand(services: Pick<NodeServices, "runtime" | "conductor">, t
 }
 
 /**
+ * The refusal for a message longer than the node takes, or nothing when it fits.
+ *
+ * Nothing is cut: the composer keeps the whole draft for the person to shorten or attach as a file. A `/report`
+ * description has its own, shorter limit, because a report's draft holds no more.
+ */
+function tooLong(services: ConversationServices, principal: Principal, text: string): GatewayResponse | undefined {
+  const slash = parseSlashCommand(text);
+  const report = slash?.command === "report" ? reportArgument(slash.argument).text : undefined;
+  const [length, most] = report !== undefined && report.length > REPORT_DESCRIPTION_MAX_CHARS
+    ? [report.length, REPORT_DESCRIPTION_MAX_CHARS]
+    : [text.length, MESSAGE_TEXT_MAX_CHARS];
+  if (length <= most) return undefined;
+  const english = services.conductor.locale?.(principal.principalId) === "en";
+  const [has, allows] = [length, most].map((count) => count.toLocaleString(english ? "en-US" : "vi-VN"));
+  const forReport = most === REPORT_DESCRIPTION_MAX_CHARS;
+  return fail(413, "MESSAGE_TOO_LONG", english
+    ? `${forReport ? "The /report description" : "This message"} is ${has} characters long, and at most ${allows} can be sent. Nothing was sent; shorten it${forReport ? "" : " or attach it as a file"}.`
+    : `${forReport ? "Mô tả trong /report" : "Tin nhắn này"} dài ${has} ký tự, còn tối đa chỉ gửi được ${allows}. Chưa có gì được gửi; hãy rút ngắn${forReport ? "" : " hoặc đính kèm thành tệp"}.`);
+}
+
+/**
  * What a sent message is, before any turn machinery sees it: refused for a file it cannot carry, a command the host
  * answers, or a message for a turn with the files it carries.
  *
@@ -1408,7 +1431,7 @@ async function readSentMessage(
     ...message,
     correcting: original !== undefined,
     checkCorrection(blocks) {
-      const current = marker(text.slice(0, 20_000), blocks);
+      const current = marker(text, blocks);
       if (!original && !current) return;
       if (original && services.conductor.resolveProjectCorrection && current?.messageId === original.messageId &&
           current.projectId === original.projectId && current.name === original.name) return;
@@ -1521,6 +1544,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     if (typeof text !== "string" || text.trim().length === 0) {
       return fail(400, "INVALID_SCHEMA", "a message must carry a non-empty text field");
     }
+    const over = tooLong(services, principal, text);
+    if (over !== undefined) return over;
 
     /*
      * A typed command to the application, and the files the message carries (`readSentMessage`).
@@ -1683,7 +1708,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     const outcome = await handleUserMessage(services.conductor, {
       conversationId: conversationId as never,
       principal,
-      text: text.slice(0, 20_000),
+      text,
       at: at_,
       attachmentRefs,
       referenceBlocks: references.blocks,
@@ -1734,6 +1759,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     if (typeof text !== "string" || text.trim().length === 0) {
       return fail(400, "INVALID_SCHEMA", "a message must carry a non-empty text field");
     }
+    const over = tooLong(services, principal, text);
+    if (over !== undefined) return over;
 
     /*
      * A typed command to the application, on the route the composer actually uses, and the files the message carries.
@@ -1800,7 +1827,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
             {
               conversationId,
               principal,
-              text: text.slice(0, 20_000),
+              text,
               at: at_,
               attachmentRefs: sent.attachmentRefs,
               referenceBlocks: references.blocks,

@@ -14,6 +14,8 @@ export const errorCodeSchema = z.enum([
   "UNSUPPORTED_VERSION",
   "MALFORMED_ID",
   "PAYLOAD_TOO_LARGE",
+  // A message longer than the node takes; refused whole rather than cut.
+  "MESSAGE_TOO_LONG",
 
   // Identity and authority
   "UNAUTHENTICATED",
@@ -105,6 +107,7 @@ const RETRYABILITY: Record<ErrorCode, Retryability> = {
   UNSUPPORTED_VERSION: "never",
   MALFORMED_ID: "never",
   PAYLOAD_TOO_LARGE: "never",
+  MESSAGE_TOO_LONG: "after-user-action",
 
   UNAUTHENTICATED: "after-user-action",
   UNAUTHORIZED: "never",
