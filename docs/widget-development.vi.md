@@ -2978,6 +2978,9 @@ cho nó. Một giá trị được lưu mà không nói dành cho ai, chẳng h�
 đang được lưu cho, khi nguồn đang cài từng có key dưới tên đó; nguồn khác được yêu cầu nhập key của mình. Package có giá
 trị đã bị package khác hoặc một lệnh thay chỗ thì tiếp tục dùng giá trị của nó: thứ nhập cho một package không bao giờ
 đến package thứ hai. Widget của package cùng state của chúng, và kết nối tài khoản của nó (§14.6), theo cùng quy tắc này.
+Form do `request_secret` mở ghi nhớ nguồn mà nó được mở cho: thứ nhập vào form sau khi một nguồn khác đã chiếm id sẽ
+không được lưu, và form báo cần hỏi lại khoá. Node giữ điều này trong bộ nhớ, cho 200 form gần nhất có nêu package, nên
+form còn mở qua một lần khởi động lại node cũng bị từ chối như vậy.
 
 **Sự đồng ý khi cài hiện những gì.** Một mục trong thư mục nêu phạm vi tiếp cận của package trong `declaredReach`
 (`{ origins, secrets, browserTokens, connections }`, [declared-reach.ts](../packages/contracts/src/declared-reach.ts)); mục không có

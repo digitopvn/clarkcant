@@ -89,6 +89,7 @@ import type { BackgroundRunInput, VoiceSteerTarget } from "./model-turn.ts";
 import { createMemorySessions, type MemorySessions } from "./memory-sessions.ts";
 import { createTerminalRegistry, type TerminalRegistry } from "./terminal-sessions.ts";
 import { createHostControlAcks, type HostControlAcks } from "./host-control-acks.ts";
+import { createSecretForms, type SecretForms } from "./secret-forms.ts";
 import { createWidgetPerformAcks, type WidgetPerformAcks } from "./widget-perform-acks.ts";
 import type { WidgetDevSessions } from "./application/widget-dev-sessions.ts";
 import { LOOPBACK_ONLY, type Exposure } from "./exposure.ts";
@@ -155,6 +156,8 @@ export interface NodeServices {
   hostControl: HostControlAcks;
   /** The page's reports on actions Clark asked a widget's frame to perform, held per node like hostControl. */
   widgetPerforms: WidgetPerformAcks;
+  /** Which package source each open secret form was asked for, so a value typed on it reaches no other source. */
+  secretForms: SecretForms;
   /**
    * Live widget authoring sessions on this node (`/widget-dev/sessions`, `develop_widget`). Assigned after boot, beside
    * the service host its installs tell; absent on a node that has not started it, which the routes answer as unavailable.
@@ -832,6 +835,7 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
     terminals: createTerminalRegistry({ dataDir: runtime.dataDir }),
     hostControl: createHostControlAcks(),
     widgetPerforms: createWidgetPerformAcks(),
+    secretForms: createSecretForms({ db: runtime.db, nodeId: runtime.identity.nodeId }),
     piSessions: createPiSessionWatcher({ roots: () => defaultPiSessionRoots(runtime.dataDir) }),
     webAccess: new WebAccess({ db: runtime.db, identity: runtime.identity, dataDir: runtime.dataDir, now: () => nowInstant() }),
     uploads: new UploadLedger(),

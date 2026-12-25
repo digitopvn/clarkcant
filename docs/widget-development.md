@@ -2981,7 +2981,10 @@ removes no key; deleting a key removes every source's value. Storing another val
 as a key entered again in Settings, goes only to the package the name is stored for now, when the installed source has
 had a key under it; another source is asked for its own. A package whose value was displaced, by another package or a
 command, goes on using its own: what is typed for one package never reaches a second one. The package's widgets and their
-state, and its account connection (§14.6), follow the same rule.
+state, and its account connection (§14.6), follow the same rule. A form `request_secret` opened remembers the source it
+was asked for: what is typed on it after another source has taken the id is not stored, and the form says to ask for the
+key again. The node remembers this in memory, for the latest 200 forms naming a package, so one left open over a node
+restart is refused the same way.
 
 **What install consent shows.** A directory entry states the package's reach in `declaredReach`
 (`{ origins, secrets, browserTokens, connections }`, [declared-reach.ts](../packages/contracts/src/declared-reach.ts)); a listing

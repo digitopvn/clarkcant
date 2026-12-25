@@ -40,6 +40,8 @@ export interface CredentialVaultDeps {
   ownerPrincipalId: string;
   nodeId: string;
   newId: (prefix: string) => string;
+  /** When the fields were typed on a form: why they may not be stored for the consumers they name (`secret-forms.ts`). */
+  formRefusal?: (consumers: readonly string[]) => { code: string; message: string } | undefined;
 }
 
 /** One field as the request body carried it: unknown until it is read, because the body is data. */
@@ -130,7 +132,8 @@ export function storeCredentialFields(
     if (name === "" || value.trim() === "") {
       return { ok: false, code: "INVALID_SCHEMA", message: "every credential field needs a name and a value" };
     }
-    const refusal = hostOwnedRefusal(name, consumersOf(field.consumer));
+    const consumers = consumersOf(field.consumer);
+    const refusal = hostOwnedRefusal(name, consumers) ?? deps.formRefusal?.(consumers);
     if (refusal !== undefined) return { ok: false, ...refusal };
   }
   const at = nowInstant();

@@ -3498,21 +3498,27 @@ export class GatewayClient {
    * on this side of the wire.
    */
   async putCredential(input: {
+    /** The form the values were typed on, so the node can refuse one that is no longer for the package it names. */
+    requestId?: string;
     fields: { name: string; value: string; kind?: string; description?: string; consumer?: string }[];
   }): Promise<{ names: string[] }> {
     return this.#changingCredentials(this.#storeCredential(input));
   }
 
   async #storeCredential(input: {
+    requestId?: string;
     fields: { name: string; value: string; kind?: string; description?: string; consumer?: string }[];
   }): Promise<{ names: string[] }> {
     const response = await this.#fetch(`${this.#baseUrl}/credentials`, {
       method: "POST",
       headers: { authorization: `Bearer ${this.#token}`, "content-type": "application/json" },
-      body: JSON.stringify({ fields: input.fields }),
+      body: JSON.stringify({ requestId: input.requestId, fields: input.fields }),
     });
     if (!response.ok) {
-      throw new GatewayError(response.status, "CREDENTIAL_REFUSED", "that credential was not stored");
+      // Only the node's code is read: nothing about a request that carried a value is passed on in words.
+      const refused = (await response.json().catch(() => undefined)) as { code?: unknown } | undefined;
+      const code = typeof refused?.code === "string" ? refused.code : "CREDENTIAL_REFUSED";
+      throw new GatewayError(response.status, code, "that credential was not stored");
     }
     const body = (await response.json()) as { names?: unknown };
     return {

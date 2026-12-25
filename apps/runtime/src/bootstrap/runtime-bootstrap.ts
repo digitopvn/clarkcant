@@ -315,6 +315,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
     newId: deps.services.conductor.newId,
     now: () => new Date().toISOString() as Instant,
     nodeId: deps.services.runtime.identity.nodeId,
+    forms: deps.services.secretForms,
   };
 
   // A fixture node arranges its own precondition: the scripted command proposal has to have somewhere to

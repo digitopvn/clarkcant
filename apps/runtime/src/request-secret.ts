@@ -12,6 +12,7 @@ import {
 import { MAX_SECRET_CONSUMERS, distinctConsumers, hostOwnedRefusal } from "./application/credential-vault.ts";
 import { fitHead } from "./card-text.ts";
 import { refusesConsumer } from "./secret-broker.ts";
+import type { SecretForms } from "./secret-forms.ts";
 
 /**
  * Asking the host for a secret, without ever holding one.
@@ -37,6 +38,8 @@ export interface RequestSecretDeps {
   now: () => Instant;
   /** The node's own id, recorded on the card as the scope so a person knows which machine is asking. */
   nodeId?: string;
+  /** Where a form that names a package is remembered. Without it, what is typed on such a form is refused. */
+  forms?: Pick<SecretForms, "opened">;
 }
 
 const KINDS: SecretKind[] = ["api-key", "token", "password", "webhook-secret", "other"];
@@ -181,6 +184,8 @@ export function createRequestSecretTool(deps: RequestSecretDeps): ToolDefinition
       // The label, the purpose and the description are only read, so a long one is shortened to what the card holds. The
       // description is also stored with the secret, and the node keeps the same thousand characters of it.
       const shownDescription = fitHead(description, CARD_PROSE_MAX);
+      const requestId = deps.newId("cred");
+      deps.forms?.opened({ requestId, consumers, at });
       return {
         text: [
           stored === undefined
@@ -194,7 +199,7 @@ export function createRequestSecretTool(deps: RequestSecretDeps): ToolDefinition
         hostCard: {
           type: "credential-card",
           owner: "host",
-          requestId: deps.newId("cred"),
+          requestId,
           purpose: fitHead(description === "" ? `Clark cần ${label}.` : description, CARD_PROSE_MAX),
           destination: "vault-node",
           fields: [{ name, label: fitHead(label, FIELD_LABEL_MAX), masked: true, hostOwned: true }],
