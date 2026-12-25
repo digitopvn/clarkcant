@@ -215,7 +215,7 @@ test("a bound board confirms a capability move and rolls back one refused by pol
     await page.keyboard.press("Space");
     await page.keyboard.press("ArrowLeft");
     await page.keyboard.press("Space");
-    await expect(board.locator("[data-board-status='refused']")).toContainText(/policy|chính sách|từ chối/iu, { timeout: 30_000 });
+    await expect(board.locator("[data-board-status='refused']")).toContainText(/không cho phép/iu, { timeout: 30_000 });
     await expect.poll(() => heldState(page, conversation, instanceId), { timeout: 10_000 }).toMatchObject({ order: { todo: [], doing: ["schema", "review"] } });
   } finally {
     const restored = await page.request.put(`${GATEWAY}/preferences/execution.policy`, { headers: authorized(), data: { value: originalPolicy } });
