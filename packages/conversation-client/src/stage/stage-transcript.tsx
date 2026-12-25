@@ -89,6 +89,13 @@ function useEmbedInUse(nodes: () => readonly (HTMLElement | null | undefined)[],
   return embed;
 }
 
+/** Writes a data attribute only when it changes, so marking the rows again while a reply streams leaves them alone. */
+function mark(element: HTMLElement, name: string, value: string | undefined): void {
+  if (element.dataset[name] === value) return;
+  if (value === undefined) delete element.dataset[name];
+  else element.dataset[name] = value;
+}
+
 /** When each of the person's messages was sent, and whether this window heard it said, for the stage to show. */
 function useRowMarks(scroller: VirtualTranscriptProps["scroller"], messages: readonly Message[], watching: boolean): void {
   const t = useT();
@@ -101,16 +108,14 @@ function useRowMarks(scroller: VirtualTranscriptProps["scroller"], messages: rea
     const label = (): void => {
       for (const holder of node.querySelectorAll<HTMLElement>("[data-row-id]")) {
         const day = days.get(holder.dataset.rowId ?? "");
-        if (day === undefined) delete holder.dataset.stageDay;
-        else holder.dataset.stageDay = day;
+        mark(holder, "stageDay", day);
         const message = sent.get(holder.dataset.rowId ?? "");
         const row = holder.querySelector<HTMLElement>(".cc-row[data-role='user']");
         if (message === undefined || row === null) continue;
         const said = wasSpoken(message.blocks.map((block) => (typeof block.content === "string" ? block.content : "")).join(" "));
         const at = readableInstant(message.createdAt, locale);
-        row.dataset.stageAt = said ? `${t("stage.row.voice")} · ${at}` : at;
-        if (said) row.dataset.stageSpoken = "true";
-        else delete row.dataset.stageSpoken;
+        mark(row, "stageAt", said ? `${t("stage.row.voice")} · ${at}` : at);
+        mark(row, "stageSpoken", said ? "true" : undefined);
       }
       // A reply that is several lines (a list, a command's output) is read from the left, not centred.
       for (const text of node.querySelectorAll<HTMLElement>(".cc-assistant-body > .cc-text")) {

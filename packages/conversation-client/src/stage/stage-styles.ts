@@ -252,12 +252,18 @@ ${OPEN} .cc-onstage-chat-head {
 }
 ${S} .cc-onstage-chat-head h2 { margin: 0; font-size: var(--cc-text-body-lg); }
 ${S} .cc-onstage-chat-head p { margin: 0; font-size: var(--cc-text-label); color: var(--cc-text-muted); }
-${OPEN} .cc-row[data-role="user"][data-stage-at]::before {
-  content: attr(data-stage-at); display: block; font-size: var(--cc-text-label); color: var(--cc-text-tertiary);
+/*
+ * Both marks are written after a row is drawn and measured, so neither may change its height: a row that grew then would
+ * move what is being read. The time's line is there from the start, and the day is written in the gap above its first
+ * row, which also lets it move to an older row when an older page arrives.
+ */
+${OPEN} .cc-row[data-role="user"]::before {
+  content: attr(data-stage-at); display: block; height: 1.4em; line-height: 1.4; font-size: var(--cc-text-label); color: var(--cc-text-tertiary);
 }
+${OPEN} [data-row-id][data-stage-day] { position: relative; }
 ${OPEN} [data-row-id][data-stage-day]::before {
-  content: attr(data-stage-day); display: block; align-self: center; text-align: center;
-  font-size: var(--cc-text-label); font-weight: 700; color: var(--cc-text-tertiary);
+  content: attr(data-stage-day); position: absolute; right: 0; bottom: calc(100% + 1px); left: 0; text-align: center; pointer-events: none;
+  font-size: var(--cc-text-label); line-height: 1.1; font-weight: 700; color: var(--cc-text-tertiary);
 }
 ${OPEN} .cc-row[data-role="user"] .cc-bubble {
   border-radius: 18px 18px 6px 18px; background: var(--cc-stage-highlight); border: 1px solid var(--cc-border);
