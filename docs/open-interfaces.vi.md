@@ -1003,11 +1003,11 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   chiếu, chỉ dẫn hay dữ liệu có thể nhập vào lượt đang chạy, trừ lời nói và yêu cầu chụp trang web dự án. Khi đó,
   câu trả lời đó trả lời luôn tin nhắn này, và phản hồi của tin nhắn cùng event `done` của stream báo
   `resolution: "steered"` và không có message id nào (`clarkcant ask` báo điều này trên stderr). Chữ gõ không bao giờ
-  nhập vào một lượt nói. Mọi tin nhắn khác chờ lượt đang chạy kết thúc rồi trở thành một lượt riêng, đọc tệp đính kèm và
+  nhập vào một lượt nói. Câu người dùng gõ không nhập vào một lượt không được đổi canvas (nút của widget, phần chạy tiếp
+  sau khi duyệt): câu đó chờ và được trả lời trong một lượt riêng. Mọi tin nhắn khác chờ lượt đang chạy kết thúc rồi trở thành một lượt riêng, đọc tệp đính kèm và
   tham chiếu của chính nó. Một tin nhắn đang chờ giữ request HTTP (hoặc stream) của nó mở cho tới khi lượt của chính nó
   trả lời xong. Stop, dừng khẩn cấp hoặc node tắt đều kết thúc mọi tin nhắn còn đang chờ, nên không tin nhắn nào trong số
-  đó được bắt đầu; thẻ trả lời của nó nói rằng nó đã được dừng trước khi bắt đầu và vẫn được lưu. Câu người dùng gõ hoặc nói không nhập vào một lượt không được đổi canvas (nút của
-  widget, phần chạy tiếp sau khi duyệt): chúng chờ và được trả lời trong một lượt riêng.
+  đó được bắt đầu; thẻ trả lời của nó nói rằng nó đã được dừng trước khi bắt đầu và vẫn được lưu.
 - Thao tác widget bị từ chối với `TURN_IN_PROGRESS` khi lượt của cuộc trò chuyện đang chạy hoặc đang được chuẩn bị; hãy
   bấm lại khi câu trả lời đã xong. Thao tác widget cho làn chạy nền không chờ lượt.
 

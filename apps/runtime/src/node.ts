@@ -264,14 +264,15 @@ function openData(options: RuntimeOptions): { db: Database; identity: NodeIdenti
 export function bootRuntime(options: RuntimeOptions): Runtime {
   // Conversations are in it as they were said, so another account of this computer has no business in a new one.
   mkdirSync(options.dataDir, { recursive: true, mode: 0o700 });
-  // Before a database is created: a folder a restore left half way would pass for one with no data.
-  const restore = finishInterruptedRestore(options.dataDir);
-  if (restore !== undefined) options.onRestoreFinished?.(restore);
-  // Held until the database steps are done, so a second start cannot disturb the copy or take the same steps.
+  // Held until the database steps are done, so a second start cannot move the same files, disturb the copy or take the
+  // same steps.
   const release = holdDataFolderStart(options.dataDir);
   let db: Database;
   let identity: NodeIdentity;
   try {
+    // Before a database is created: a folder a restore left half way would pass for one with no data.
+    const restore = finishInterruptedRestore(options.dataDir);
+    if (restore !== undefined) options.onRestoreFinished?.(restore);
     ({ db, identity } = openData(options));
   } finally {
     release();

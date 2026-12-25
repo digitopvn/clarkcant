@@ -1,6 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 
 import {
   BEFORE_UPDATE, backUpDataFolder, backupsFolder, dataFolderInUse, DataFolderError, listDataFolderBackups, namesInBackups,
@@ -64,31 +63,6 @@ function remove(path: string): void {
   } catch {
     // Left where it is: it takes room and nothing else.
   }
-}
-
-/** How long one start waits for another to be through before it gives up. */
-const START_WAIT_MS = 2_000;
-
-/**
- * One start at a time in a data folder, from before the copy an update needs until its database steps are done. Without
- * this, two that begin together both find the folder idle: one clears away the other's unfinished copy, and both take the
- * same steps. The system lets go of the lock when the process ends, however it ends, so none is ever left behind.
- */
-export function holdDataFolderStart(dataDir: string): () => void {
-  // With what else is held by a running process, which no copy takes.
-  const folder = join(dataDir, "locks");
-  mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const db = new DatabaseSync(join(folder, "start.lock"));
-  try {
-    db.exec(`PRAGMA busy_timeout = ${String(START_WAIT_MS)}`);
-    db.exec("BEGIN EXCLUSIVE");
-  } catch (cause) {
-    db.close();
-    // SQLITE_BUSY, also in its extended forms.
-    if ((Number((cause as { errcode?: unknown }).errcode) & 0xff) !== 5) throw cause;
-    throw new DataFolderError({ why: "in-use", dataDir: resolve(dataDir) });
-  }
-  return () => db.close();
 }
 
 export interface UpdateBackupOptions {

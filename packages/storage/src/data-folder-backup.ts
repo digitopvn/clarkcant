@@ -25,6 +25,8 @@ import { MIGRATIONS, recordedOldestBuild } from "./migrate.ts";
 const DATABASE = "node.sqlite";
 const IDENTITY = "identity.json";
 const BACKUPS = "backups";
+/** What running processes hold. It stays where it is through a restore: a lock that moved would no longer be one. */
+const LOCKS = "locks";
 const FILES = "files";
 const MANIFEST = "manifest.json";
 const LAYOUT = 1;
@@ -37,7 +39,7 @@ const LEFT_OUT: ReadonlySet<string> = new Set([
   DATABASE, `${DATABASE}-wal`, `${DATABASE}-shm`, `${DATABASE}-journal`,
   BACKUPS,
   // Held by the process that made them.
-  "locks",
+  LOCKS,
   // Sites Clark's own browser is signed in to. Signing in again is cheaper than one more copy of those sign-ins.
   "browser-profiles",
   // Uploads that were never finished.
@@ -505,6 +507,31 @@ export function dataFolderInUse(dataDir: string): boolean {
   }
 }
 
+/** How long one start waits for another to be through before it gives up. */
+const START_WAIT_MS = 2_000;
+
+/**
+ * One start or restore at a time in a data folder: a start holds this from before it finishes a cut-off restore until its
+ * database steps are done. Without it, two that begin together both find the folder idle: they move the same files, one
+ * clears away the other's unfinished copy, and both take the same steps. The system lets go of the lock when the process
+ * ends, however it ends, so none is ever left behind.
+ */
+export function holdDataFolderStart(dataDir: string): () => void {
+  const folder = join(dataDir, LOCKS);
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(join(folder, "start.lock"));
+  try {
+    db.exec(`PRAGMA busy_timeout = ${String(START_WAIT_MS)}`);
+    db.exec("BEGIN EXCLUSIVE");
+  } catch (cause) {
+    db.close();
+    // SQLITE_BUSY, also in its extended forms.
+    if ((Number((cause as { errcode?: unknown }).errcode) & 0xff) !== SQLITE_BUSY) throw cause;
+    throw new DataFolderError({ why: "in-use", dataDir: resolve(dataDir) });
+  }
+  return () => db.close();
+}
+
 /**
  * Whether the data is another account's. What is put back belongs to whoever runs this and to nobody else, so that
  * account's node could no longer open it; and without a way into the database nobody can tell whether it is in use.
@@ -566,7 +593,8 @@ function writeMark(dataDir: string, mark: RestoreMark): void {
 }
 
 /** What the data folder holds as its own: everything but the copies and what restores leave. */
-const presentIn = (dataDir: string): string[] => readdirSync(dataDir).filter((name) => name !== BACKUPS && !isLeftByRestore(name));
+const presentIn = (dataDir: string): string[] =>
+  readdirSync(dataDir).filter((name) => name !== BACKUPS && name !== LOCKS && !isLeftByRestore(name));
 
 const isThere = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 
@@ -664,6 +692,23 @@ export function restoreDataFolder({ backup: folder, dataDir, now }: { backup: st
     if (dataFolderInUse(dataDir)) throw new DataFolderError({ why: "in-use", dataDir: resolve(dataDir) });
   };
   refuseInUse();
+  // A start that is copying the data has no database open meanwhile, so only this says it is there.
+  const release = holdDataFolderStart(dataDir);
+  try {
+    return moveIn({ folder, manifest, dataDir, now, refuseInUse });
+  } finally {
+    release();
+  }
+}
+
+/** The part of a restore that changes the data folder, with the folder held. */
+function moveIn({ folder, manifest, dataDir, now, refuseInUse }: {
+  folder: string;
+  manifest: DataFolderManifest;
+  dataDir: string;
+  now: () => string;
+  refuseInUse: () => void;
+}): RestoredDataFolder {
   /*
    * One that was cut off before this one is completed first, so that what it left is a whole folder to keep. One that
    * cannot be completed is what this restore is the way out of: what is there is kept aside like any other data, and its

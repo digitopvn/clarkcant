@@ -244,7 +244,7 @@ export interface ModelTurn {
    * running turn's is never added (absent is the person). True means accepted by Pi, not completed.
    * An uncertain submission rejects. A spoken addition must never fall back to a fresh turn.
    */
-  /** `asked`: the person's own words, typed on their page or spoken (`ModelTurnInput.personAsked`). */
+  /** `asked`: the person's own words typed on their page, which may ask for anything (`ModelTurnInput.personAsked`). */
   steer: (conversationId: string, text: string, origin?: TurnOrigin, voice?: VoiceSteerTarget, asked?: boolean) => Promise<boolean>;
   /**
    * Runs one request in a worker of its own, answering with what that worker said.
@@ -2661,6 +2661,7 @@ export async function createModelTurn(options: {
     conversationId: string,
     principal: Principal,
     origin: TurnOrigin | undefined,
+    personAsked: boolean,
     stop: AbortSignal,
   ): Promise<Claim> {
     for (let pending = preparing.get(conversationId); pending !== undefined; pending = preparing.get(conversationId)) {
@@ -2684,6 +2685,7 @@ export async function createModelTurn(options: {
       // session that is actually prompted. The origin is the claim's, so a message arriving next is compared with it.
       turn.inFlight = true;
       turn.origin = origin;
+      turn.personAsked = personAsked;
       let endRun: () => void = () => undefined;
       turn.ended = new Promise<void>((resolve) => {
         let done = false;
@@ -2786,7 +2788,7 @@ export async function createModelTurn(options: {
       input.dataAtStart === undefined &&
       input.attached !== true &&
       input.channel !== "voice";
-    let claimed = await claimTurn(input.conversationId, input.principal, input.origin, stop);
+    let claimed = await claimTurn(input.conversationId, input.principal, input.origin, input.personAsked === true, stop);
     /*
      * A turn is already running. A second prompt on a session that is answering is refused by Pi, and it would make
      * two replies out of one conversation, so bare words of the same origin join the running turn the way a steer
@@ -2808,7 +2810,7 @@ export async function createModelTurn(options: {
       }
       const ended = running.ended.then(() => "ended" as const);
       if ((await Promise.race([ended, untilAborted(stop, ended)])) === "stopped") return stoppedBeforeStart();
-      claimed = await claimTurn(input.conversationId, input.principal, input.origin, stop);
+      claimed = await claimTurn(input.conversationId, input.principal, input.origin, input.personAsked === true, stop);
     }
     // Read now that this turn holds the conversation: what it describes may have changed while it waited. A hook that
     // throws gives no data rather than an error here, before the run's `finally`, that would keep the conversation busy.
@@ -2844,7 +2846,6 @@ export async function createModelTurn(options: {
       turn.onEvent = input.onEvent;
       turn.channel = input.channel ?? "chat";
       turn.origin = input.origin;
-      turn.personAsked = input.personAsked === true;
       turn.workStop = workStop;
       turn.commandLimit = commandLimit;
       turn.projectLookups = projectLookups;

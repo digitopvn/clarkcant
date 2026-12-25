@@ -643,27 +643,49 @@ export function useBlockActions({
   >(undefined);
   const [questionPendingId, setQuestionPendingId] = useState<string | undefined>(undefined);
 
+  /*
+   * The conversation on screen and its latest executor, for an answer that is still being read when either has changed.
+   * Unset once this screen is gone.
+   */
+  const shownConversation = useRef(conversationId);
+  useEffect(() => {
+    shownConversation.current = conversationId;
+    return () => {
+      shownConversation.current = undefined;
+    };
+  }, [conversationId]);
+  const runIntentNow = useRef(runIntent);
+  runIntentNow.current = runIntent;
+
   const answerQuestion = useCallback(
     (input: { questionId: string; text?: string; optionIds?: string[]; confirmed?: boolean }) => {
       if (conversationId === undefined) return;
       setError(undefined);
       setQuestionPendingId(input.questionId);
       setQuestionDraft(undefined);
+      // What the turn does belongs to the conversation that was answered: not to one opened since.
+      const left = (): boolean => shownConversation.current !== conversationId;
+      const run = (decision: AppIntentDecision): void => {
+        if (!left()) runIntentNow.current?.(decision);
+      };
       void client
-        .answerQuestion(conversationId, input.questionId, input, runIntent)
+        .answerQuestion(conversationId, input.questionId, input, run)
         .then((result) => {
+          if (left()) return setQuestionPendingId(undefined);
           applyTimeline(result.timeline);
-          for (const decision of result.hostControl) runIntent?.(decision);
+          for (const decision of result.hostControl) run(decision);
         })
         .catch((cause: unknown) => {
           // The answer was not taken, so the card may be tried again rather than staying disabled.
           setQuestionPendingId(undefined);
+          if (left()) return;
           setError(questionRefusalText(cause, t));
-          // Unless the question was answered on another screen. This one has not read that yet, and still offers its choices.
-          if (cause instanceof GatewayError && cause.code === "QUESTION_CLOSED") refreshTimeline?.();
+          // Unless it was answered on another screen, or this one lost the reply after the node took the answer. This one
+          // has not read that yet, and still offers its choices.
+          if (cause instanceof GatewayError && (cause.code === "QUESTION_CLOSED" || cause.code === "STREAM_INCOMPLETE")) refreshTimeline?.();
         });
     },
-    [applyTimeline, client, conversationId, refreshTimeline, runIntent, setError, t],
+    [applyTimeline, client, conversationId, refreshTimeline, setError, t],
   );
 
   /**

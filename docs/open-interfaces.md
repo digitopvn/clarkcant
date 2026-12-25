@@ -980,9 +980,9 @@ The origin stays with the work it started:
   answered after it the way the next point describes. Two quick messages after a model switch are both answered.
 - Every other way a turn starts (the streaming route, an approval's continuation, an answered question, voice) never
   sends a running turn a second prompt. Bare text of the same origin, with no attachments, references, guidance or
-  data, can join the active reply unless it is speech or a request to capture a project website. Words the person typed or
-  said do not join a turn that may not change the canvas (a widget's button, an approval's continuation): they wait for a
-  turn of their own. When it joins, the
+  data, can join the active reply unless it is speech or a request to capture a project website. Words the person typed do not
+  join a turn that may not change the canvas (a widget's button, an approval's continuation): they wait for a turn of
+  their own. When it joins, the
   message response and the stream's `done` event report `resolution: "steered"` with no message ids (`clarkcant ask`
   says so on stderr). Typed words never join a spoken turn. Anything else waits for the running turn to end and then
   becomes a turn of its own, reading its own attachments and references. A waiting message holds its HTTP request (or
