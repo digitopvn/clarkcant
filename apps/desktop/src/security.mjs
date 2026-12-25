@@ -235,7 +235,9 @@ function reviewMailLink(parsed) {
     const [name, ...value] = field.split("=");
     return value.length > 0 && MAIL_FIELDS.includes(name.toLowerCase()) && (name.toLowerCase() === "body" || !ENCODED_BREAK.test(field));
   });
-  return { ok: true, url: `mailto:${parsed.pathname}${fields.length > 0 ? `?${fields.join("&")}` : ""}` };
+  // Encoded, so a mail helper that splits the whole link on `&` cannot read a field out of the address.
+  const address = parsed.pathname.replaceAll("&", "%26");
+  return { ok: true, url: `mailto:${address}${fields.length > 0 ? `?${fields.join("&")}` : ""}` };
 }
 
 /**

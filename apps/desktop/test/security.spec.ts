@@ -281,6 +281,7 @@ describe("a link the person follows from the window", () => {
     });
     expect(reviewBrowserLink("mailto:a@example.com?subject=x%0D%0ABcc:b@example.com")).toEqual({ ok: true, url: "mailto:a@example.com" });
     expect(reviewBrowserLink("mailto:a@example.com%0ASubject:x").ok).toBe(false);
+    expect(reviewBrowserLink("mailto:a@example.com&attach=/etc/passwd")).toEqual({ ok: true, url: "mailto:a@example.com%26attach=/etc/passwd" });
   });
 
   it("sends nothing else anywhere", () => {
