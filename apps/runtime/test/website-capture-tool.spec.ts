@@ -202,7 +202,7 @@ it("keeps dashboard retries on both message routes and voice out of the model wi
     if (stream) {
       const chunks: string[] = [];
       await response.stream?.run((chunk) => chunks.push(chunk));
-      expect(chunks.join("")).toContain("Chưa thử lại ảnh dashboard");
+      expect(chunks.join("")).toContain("chưa thử lại ảnh dashboard");
     } else expect(response.body).toMatchObject({ resolution: "clarification", taskId: null });
   }
   for (const text of [
@@ -212,7 +212,7 @@ it("keeps dashboard retries on both message routes and voice out of the model wi
     const answer = await answerSpokenSentence(services, {
       conversationId, text, at: services.conductor.now(), websiteReview: review,
     });
-    expect(answer.reply).toContain("Chưa thử lại ảnh dashboard");
+    expect(answer.reply).toContain("chưa thử lại ảnh dashboard");
   }
   expect(projects.db.prepare("SELECT task_id FROM tasks").all()).toEqual([]);
   expect(projects.db.prepare("SELECT run_id FROM runs").all()).toEqual([]);
@@ -408,14 +408,14 @@ it("clarifies missing, malformed and unknown selections on both message routes a
     if (stream) {
       const chunks: string[] = [];
       await response.stream?.run((chunk) => chunks.push(chunk));
-      expect(chunks.join("")).toContain("Chưa chụp lại");
+      expect(chunks.join("")).toContain("chưa chụp lại");
       expect(chunks.join("")).toContain('"resolution":"clarification"');
     } else expect(response.body).toMatchObject({ resolution: "clarification", taskId: null });
   }
   const answer = await answerSpokenSentence(services, {
     conversationId, text: retakeText, at: services.conductor.now(), websiteReview: review,
   });
-  expect(answer.reply).toContain("Chưa chụp lại");
+  expect(answer.reply).toContain("chưa chụp lại");
   const unclear = await answerSpokenSentence(services, {
     conversationId, text: "Chụp lại hình thứ hai, bỏ sải đề ba.", at: services.conductor.now(),
   });

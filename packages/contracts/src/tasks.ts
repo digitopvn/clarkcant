@@ -7,7 +7,7 @@ import { codingAgentPostureSchema } from "./coding-agents.ts";
 import { projectRelativePathSchema } from "./composer-references.ts";
 import { resourceLabelSchema, resourceReferenceKindSchema } from "./resource-references.ts";
 import { turnOriginSchema } from "./turn-origin.ts";
-import { websiteReviewSchema } from "./website-review.ts";
+import { MAX_WEBSITE_SHOTS, websiteReviewSchema } from "./website-review.ts";
 
 /** A README of a repository, in the root, in the folder of a package or for one language. Names no other system holds are left out. */
 export const readmeFileSchema = z.string().max(220).regex(/^(?:\.github\/)?(?:@?[\w-][\w.-]*\/)*readme(?:[._-][\w-]+)*\.md$/i);
@@ -395,7 +395,7 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
       readmeDigest: digestSchema,
       retake: z.strictObject({
         review: websiteReviewSchema,
-        index: z.union([z.literal(0), z.literal(1)]),
+        index: z.int().min(0).max(MAX_WEBSITE_SHOTS - 1),
         withoutSidebar: z.boolean(),
         chartOnly: z.literal(true).optional(),
       }).optional(),

@@ -72,7 +72,7 @@ export interface FirstScreen {
 // Chromium's layout counters advance on an unchanged full-page capture, while a CSSOM edit can move content
 // without a DOM mutation. Measure rendered fragments, including unreferenced elements and text, in an isolated
 // world. Reject oversized layouts instead of hashing a prefix and trusting the rest of the page.
-const DOCUMENT_REVISION = String.raw`((publicDocument) => {
+const DOCUMENT_REVISION = String.raw`((publicDocument, scripted) => {
   if (typeof globalThis.captureChanges?.dom !== "number") {
     const changes = { dom: 0, nestedScroll: 0, fonts: 0, generated: 0 };
     globalThis.captureChanges = changes;
@@ -372,16 +372,39 @@ const DOCUMENT_REVISION = String.raw`((publicDocument) => {
       else if (said(/^(?:http |error |lỗi )?(?:40[0-9]|410|429|50[0-9]|52[0-9])(?:$| ?[-–—|:.,]| (?:error|page|not|bad|forbidden|unauthorized|internal|service|gateway|too|lỗi|không))|(?:page|site) (?:was |is |could )?not (?:be )?found|^not found|this page (?:does not|doesn.t) exist|something went wrong|internal (?:server )?error|application error|bad gateway|service unavailable|access denied|^forbidden|không tìm thấy trang|trang (?:này )?không tồn tại|(?:đã )?(?:có|xảy ra) lỗi/)) trouble = "error";
       else if (said(/(?:down for|under|in|scheduled|undergoing) maintenance|^maintenance(?: mode)?$|be (?:right )?back (?:soon|shortly)|(?:đang|được) bảo trì|^bảo trì|(?:sẽ|sớm) (?:quay|trở) lại/)) trouble = "maintenance";
     }
-    // Page scripts are off. A page that draws its headline with one, or fades it in, shows none here.
+    // With page scripts off, a page that draws its headline with one, or fades it in, shows none here. With them on,
+    // the same emptiness means that its code brought nothing to show.
     const headline = document.querySelector("h1, h2");
-    if (!trouble && !title && document.scripts.length && (words.length < 40 || (words.length < 600 && document.querySelector("noscript")) ||
+    if (!trouble && !title && document.scripts.length && (words.length < 40 ||
+        (!scripted && words.length < 600 && document.querySelector("noscript")) ||
         (headline?.checkVisibility() && !shown(headline)))) trouble = "scripts";
+    // Some of them say so in a headline of their own.
+    if (!trouble && !scripted && words.length < 600 &&
+        said(/(?:enable|requires?|needs?|turn on|without|bật|cần) (?:java ?script|js)(?: |$|[.,!])|java ?script (?:is )?(?:required|disabled|off)/)) trouble = "scripts";
     // Without any of its own style sheets the page is bare text. A font that did not come is no loss.
     const rules = sheet => { try { return sheet?.cssRules.length ?? 0; } catch { return 0; } };
     const linked = Array.from(document.querySelectorAll('link[rel~="stylesheet"]')).filter(link => !/^https?:\/\/fonts\./i.test(link.href));
     if (!trouble && linked.length && !linked.some(link => rules(link.sheet)) &&
         Array.from(document.styleSheets).reduce((count, sheet) => count + rules(sheet), 0) < 20) trouble = "unstyled";
     return { loading, ...(screen && { screen }), ...(trouble && { trouble }) };
+  }
+  // Whether the page itself says that more is coming: a spinner, or gray shapes where the content will be.
+  function waiting() {
+    const marked = '[aria-busy="true" i], [role="progressbar"]:not([aria-valuenow]), progress:not([value]), ' +
+      '[class*="skeleton" i], [class*="shimmer" i], [class*="spin" i], [class*="load" i], [class*="pulse" i]';
+    return Array.from(document.querySelectorAll(marked)).slice(0, 256).some(node => {
+      const box = node.getBoundingClientRect();
+      if (!box.width || !box.height || box.bottom <= 0 || box.top >= innerHeight || box.right <= 0 || box.left >= innerWidth ||
+          !node.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+      if (node.matches('[aria-busy="true" i], [role="progressbar"], progress')) return true;
+      // A picture says for itself whether it has come. A shape with words in it has its content.
+      if (node.matches("img, picture, html, body") || node.querySelector("img")) return false;
+      const words = (node.getAttribute("class") ?? "").toLowerCase().split(/[\s_-]+/);
+      const named = names => names.some(name => words.includes(name));
+      const text = (node.innerText ?? "").trim();
+      if (named(["pulse"])) return !text && box.width * box.height > 2000;
+      return named(["skeleton", "shimmer", "spinner", "spin", "loader", "loading"]) && text.length < 40;
+    });
   }
   // Generated content may include private text. Compare only in this document's isolated world, never send
   // the text or a content digest to the host. A change advances the same revision as a DOM mutation.
@@ -393,12 +416,16 @@ const DOCUMENT_REVISION = String.raw`((publicDocument) => {
   return {
     changes: globalThis.captureChanges, scale: window.devicePixelRatio, geometry, textGeometry, references, regions,
     ...(publicDocument && { firstScreen: firstScreen() }),
+    ...(scripted && { waiting: waiting() }),
     stable: !globalThis.captureChanges.passwordMask && document.fonts.status === "loaded" &&
       !document.getAnimations().some(animation => animation.playState === "running")
   };
 })`;
 
-export async function readLayout(session: CDPSession, publicDocument = false) {
+/** `static`: a public page with its code off. `scripted`: one that drew itself with its own code first. */
+export type PublicLayout = false | "static" | "scripted";
+
+export async function readLayout(session: CDPSession, page: PublicLayout = false) {
   const { frameTree } = await session.send("Page.getFrameTree");
   const { executionContextId } = await session.send("Page.createIsolatedWorld", {
     frameId: frameTree.frame.id,
@@ -406,7 +433,7 @@ export async function readLayout(session: CDPSession, publicDocument = false) {
   });
   const { result } = await session.send("Runtime.evaluate", {
     contextId: executionContextId,
-    expression: `${DOCUMENT_REVISION}(${publicDocument ? "true" : "false"})`,
+    expression: `${DOCUMENT_REVISION}(${String(page !== false)}, ${String(page === "scripted")})`,
     returnByValue: true,
     timeout: 1000,
   });
@@ -419,6 +446,7 @@ export async function readLayout(session: CDPSession, publicDocument = false) {
     references: [string, Rect][];
     regions: BrowserCaptureRegion[];
     firstScreen?: FirstScreen;
+    waiting?: boolean;
   } | null | undefined;
   if (!sample || !Array.isArray(sample.geometry)) throw new Error("browser layout revision unavailable");
   const fingerprint = createHash("sha256").update(JSON.stringify(sample.geometry)).digest("hex");
@@ -433,6 +461,7 @@ export async function readLayout(session: CDPSession, publicDocument = false) {
       textFingerprint,
       regions: sample.regions,
       ...(sample.firstScreen && { firstScreen: sample.firstScreen }),
+      ...(sample.waiting && { waiting: true }),
       viewport: { width: view.clientWidth, height: view.clientHeight, scale: sample.scale },
       stable: sample.stable,
       scroll: { x: view.pageX, y: view.pageY },
@@ -532,7 +561,9 @@ export async function protectedInputsSafe(page: Page, signInPath?: string): Prom
 
 export async function capturePng(input: {
   page: Page;
+  /** The code of the page is off, so what is missing in it stays missing. */
   staticDocument?: boolean;
+  publicLayout?: PublicLayout;
   protectedViewport?: boolean;
   session: CDPSession;
   observed: CaptureObservation;
@@ -573,7 +604,8 @@ export async function capturePng(input: {
     const stale = (reason: string) => refuseCapture(`${reason} ${stage} the screenshot; observe again before capturing`);
     if (!stillCurrent()) return stale("the browser session changed");
     // A child frame may contain a credential prompt that the main document cannot inspect.
-    if (page.frames().length !== 1) return stale("a nested frame was present");
+    // A public page's frames never get a document of their own. One in the picture is refused below.
+    if (!input.publicLayout && page.frames().length !== 1) return stale("a nested frame was present");
     const safe = protectedViewport ? await protectedInputsSafe(page) : (await page.locator(PASSWORDS + ", " + CHALLENGES).count()) === 0;
     if (!safe) return stale("a sensitive input was present");
     // Without page scripts a visible canvas can be completely empty while the surrounding text
@@ -581,7 +613,7 @@ export async function capturePng(input: {
     if (input.staticDocument && await page.evaluate(({ bounds, fullPage }) => {
       const x = bounds.x - (fullPage ? scrollX : 0);
       const y = bounds.y - (fullPage ? scrollY : 0);
-      const nodes = document.querySelectorAll('canvas, video, img, dialog[open], [aria-modal="true"], [aria-busy="true"]');
+      const nodes = document.querySelectorAll('canvas, video, iframe, object, embed, img, dialog[open], [aria-modal="true"], [aria-busy="true"]');
       return Array.from(nodes).some((node) => {
         if (node instanceof HTMLImageElement && node.complete && node.naturalWidth > 0) return false;
         if (!node.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
@@ -600,7 +632,7 @@ export async function capturePng(input: {
       const box = await element.boundingBox({ timeout: 1000 });
       if (!isDeepStrictEqual(box, observed.elements.get(source.elementRef))) return stale("the element moved");
     }
-    const current = await readLayout(session, input.staticDocument && !input.protectedViewport);
+    const current = await readLayout(session, input.publicLayout);
     if (!stillCurrent()) return stale("the browser session changed");
     const next = current.layout;
     if (next.context !== layout.context) return stale("the document changed");

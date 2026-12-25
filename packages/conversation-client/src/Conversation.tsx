@@ -352,8 +352,6 @@ export function Conversation({
   /** The chips as last drawn, for a send whose late answer has to know which were attached since (`readChips`). */
   const chipsNow = useRef(chips);
   chipsNow.current = chips;
-  // Text edits invalidate the selection. Uploads separately check their exact chips in order.
-  useLayoutEffect(() => { websiteReviews.composerChanged(); }, [websiteReviews, draft]);
 
   const references = useComposerReferences({ client, conversationId, draft, setDraft, input: composerInput });
 
@@ -1127,7 +1125,7 @@ export function Conversation({
           busy={busy || actionRunning || (awaited && draft.trim() === "")}
           onSubmit={() => void send(draft, {
             readWebsiteReview: () => websiteReviews.capture()?.review,
-            editWebsiteReview: (edit) => websiteReviews.captureEdit()?.apply(edit) ?? false,
+            editWebsiteReview: () => websiteReviews.captureEdit(),
           })}
           onStop={() => {
             stopConversation();

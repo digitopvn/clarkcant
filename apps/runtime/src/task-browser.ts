@@ -205,6 +205,13 @@ const PRIVATE_ADDRESSES = ((): BlockList => {
 /** Whether an IP address belongs to this machine or a private network, an IPv4 address written as IPv6 included. */
 export function isPrivateAddress(address: string): boolean {
   const bare = address.replace(/^\[|\]$/gu, "");
+  // An IPv6-only network reaches IPv4 through this prefix, so what it carries decides.
+  const carried = isIP(bare) === 6
+    ? /^\[64:ff9b::([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/u.exec(URL.parse(`http://[${bare}]`)?.hostname ?? "") : null;
+  if (carried) {
+    const [high, low] = [parseInt(carried[1]!, 16), parseInt(carried[2]!, 16)];
+    return PRIVATE_ADDRESSES.check(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`, "ipv4");
+  }
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/iu.exec(bare)?.[1];
   if (mapped !== undefined) return PRIVATE_ADDRESSES.check(mapped, "ipv4");
   const family = isIP(bare);

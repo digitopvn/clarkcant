@@ -5,7 +5,7 @@ import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual, promisify } from "node:util";
 
-import type { BrowserCaptureArtifact, BrowserCaptureInspection, BrowserDriver, FirstScreen } from "@clarkcant/browser-playwright";
+import type { BrowserCaptureArtifact, BrowserCaptureInspection, BrowserDriver, FirstScreen, PublicPageState } from "@clarkcant/browser-playwright";
 import { digestSchema, observationIdSchema, type AutomationAction, type Digest } from "@clarkcant/contracts";
 import { inspectReadmeSource, inspectionGit } from "@clarkcant/project-work";
 import { listProjects } from "@clarkcant/storage";
@@ -25,14 +25,17 @@ export type Website = {
   guidePath?: string;
 };
 type WebsitePlan = Readonly<Website & { alternateGuidePath?: string }>;
-/** What the site showed in place of the page that was asked for. */
+/** What the site showed in place of the page that was asked for. `scripts`: nothing, even with its own code running. */
 export type PageTrouble = NonNullable<FirstScreen["trouble"]>;
-export type CaptureRefusal = "project" | "metadata" | "permission" | "unavailable" | "layout" | "stopped" | PageTrouble;
+/** `restless`: the page needed its own code and did not come to rest with it. */
+export type CaptureRefusal = "project" | "metadata" | "permission" | "unavailable" | "layout" | "stopped" | "restless" | PageTrouble;
 type Capture = { ok: false; reason: CaptureRefusal } | {
   ok: true;
   site: Website;
   frame: BrowserCaptureArtifact;
   inspected: Extract<BrowserCaptureInspection, { ok: true }>;
+  /** Present when the page showed nothing until it could run its own code. Says what the picture may lack. */
+  scripted?: PublicPageState;
 };
 
 /** Trusted host callbacks. A repository hint, page or worker cannot issue an observation or capture grant. */
@@ -259,59 +262,71 @@ async function captureProjectDocument(
     if (!await current()) return { ok: false, reason: "project" };
     if (!allowed()) return { ok: false, reason: "permission" };
     const page = origin + (document.purpose === "section" ? document.guidePath : "/");
-    const made = createDriver({
-      profileName: document.purpose === "section" ? projects.newId("guide") : id,
-      profileDir: "", nodeId: projects.nodeId, allowedOrigins: [origin],
-      publicDocument: page, hostResolverRules: pinned.rules,
-    });
-    if (!made.ok) return { ok: false, reason: "unavailable" };
-    const browser = made.driver;
-    driver = browser;
-    const leaseEpoch = browser.startLease();
-    const action = (operation: "navigate" | "screenshot", args: Record<string, unknown>,
-      observationId = observationIdSchema.parse("obs_none")): AutomationAction => ({
-      actionId: projects.newId("act"), targetId: browser.target.targetId, leaseEpoch, operation,
-      arguments: args, expectedTargetVersion: browser.targetVersion, observationId, consequential: false,
-    });
-    const opened = await browser.act(action("navigate", { url: page }), { approvalGranted: false });
-    stop.throwIfAborted();
-    if (opened.status !== "applied") return { ok: false, reason: "unavailable" };
     // The first screen as a visitor sees it makes the better picture. A guide keeps to its own first section, and
     // the last try takes whichever of the two is smaller and so has less on it that could be missing.
     const screenFirst = document.purpose === "overview" || isPricingPath(document.guidePath);
     const wanted = host.chartOnly ? ["chart" as const] : host.withoutSidebar ? [document.purpose]
       : screenFirst ? ["screen" as const, document.purpose] : [document.purpose, "screen" as const];
-    let trouble: PageTrouble | undefined;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      await delay(200 * (attempt + 1), undefined, { signal: stop });
-      if (!allowed()) return { ok: false, reason: "permission" };
-      const view = await browser.observe();
-      if (view.url !== page || view.observation.containsSensitiveInput) break;
-      // An error page that answers with status 200 is not the page. Look again in case it was only on its way.
-      trouble = view.firstScreen?.trouble;
-      if (trouble || (view.firstScreen?.loading && attempt < 2)) continue;
-      const order = attempt === 2 ? wanted.toSorted((a, b) => Number(a === "screen") - Number(b === "screen")) : wanted;
-      const frame = order.map((purpose) => contentFrame(view, purpose, host.withoutSidebar)).find((found) => found);
-      if (!frame) continue;
-      if (!allowed()) return { ok: false, reason: "permission" };
-      const capture = await browser.captureArtifact(action("screenshot", frame, view.observation.observationId),
-        { approvalGranted: false, captureAllowed: true });
+    const look = async (publicScripts: boolean): Promise<Capture> => {
+      const made = createDriver({
+        profileName: document.purpose === "section" ? projects.newId("guide") : id,
+        profileDir: "", nodeId: projects.nodeId, allowedOrigins: [origin],
+        publicDocument: page, publicScripts, hostResolverRules: pinned.rules,
+      });
+      if (!made.ok) return { ok: false, reason: "unavailable" };
+      const browser = made.driver;
+      driver = browser;
+      const leaseEpoch = browser.startLease();
+      const action = (operation: "navigate" | "screenshot", args: Record<string, unknown>,
+        observationId = observationIdSchema.parse("obs_none")): AutomationAction => ({
+        actionId: projects.newId("act"), targetId: browser.target.targetId, leaseEpoch, operation,
+        arguments: args, expectedTargetVersion: browser.targetVersion, observationId, consequential: false,
+      });
+      const opened = await browser.act(action("navigate", { url: page }), { approvalGranted: false });
       stop.throwIfAborted();
-      if (!capture.ok) {
-        if (capture.requiresReobservation) continue;
-        break;
+      if (opened.status !== "applied") return { ok: false, reason: opened.verification === "observed-absent" ? "restless" : "unavailable" };
+      let trouble: PageTrouble | undefined;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await delay(200 * (attempt + 1), undefined, { signal: stop });
+        if (!allowed()) return { ok: false, reason: "permission" };
+        const view = await browser.observe();
+        if ((publicScripts ? view.url.replace(/#.*$/su, "") : view.url) !== page || view.observation.containsSensitiveInput) break;
+        // An error page that answers with status 200 is not the page. Look again in case it was only on its way.
+        trouble = view.firstScreen?.trouble;
+        // Nothing more comes to a page whose code does not run.
+        if (trouble === "scripts") break;
+        if (trouble || (view.firstScreen?.loading && attempt < 2)) continue;
+        const order = attempt === 2 ? wanted.toSorted((a, b) => Number(a === "screen") - Number(b === "screen")) : wanted;
+        const frame = order.map((purpose) => contentFrame(view, purpose, host.withoutSidebar)).find((found) => found);
+        if (!frame) continue;
+        if (!allowed()) return { ok: false, reason: "permission" };
+        const capture = await browser.captureArtifact(action("screenshot", frame, view.observation.observationId),
+          { approvalGranted: false, captureAllowed: true });
+        stop.throwIfAborted();
+        if (!capture.ok) {
+          if (capture.requiresReobservation) continue;
+          break;
+        }
+        if (!allowed()) return { ok: false, reason: "permission" };
+        const scripted = browser.publicState;
+        await browser.close();
+        driver = undefined;
+        const [inspected] = await inspectCaptures([capture.artifact], stop);
+        stop.throwIfAborted();
+        if (!inspected?.ok || inspected.sourceDigest !== capture.artifact.digest) break;
+        if (!await current()) return { ok: false, reason: "project" };
+        if (!allowed()) return { ok: false, reason: "permission" };
+        return { ok: true, site, frame: capture.artifact, inspected, ...(scripted && { scripted }) };
       }
-      if (!allowed()) return { ok: false, reason: "permission" };
-      await browser.close();
-      driver = undefined;
-      const [inspected] = await inspectCaptures([capture.artifact], stop);
-      stop.throwIfAborted();
-      if (!inspected?.ok || inspected.sourceDigest !== capture.artifact.digest) break;
-      if (!await current()) return { ok: false, reason: "project" };
-      if (!allowed()) return { ok: false, reason: "permission" };
-      return { ok: true, site, frame: capture.artifact, inspected };
-    }
-    return { ok: false, reason: trouble ?? "layout" };
+      return { ok: false, reason: trouble ?? "layout" };
+    };
+    const plain = await look(false);
+    if (plain.ok || plain.reason !== "scripts") return plain;
+    // The page is empty until its own code runs. Only then does that code get to run, in a browser made for it.
+    await driver?.close();
+    driver = undefined;
+    if (!allowed()) return { ok: false, reason: "permission" };
+    return await look(true);
   } catch {
     return { ok: false, reason: signal.aborted ? "stopped" : "unavailable" };
   } finally {

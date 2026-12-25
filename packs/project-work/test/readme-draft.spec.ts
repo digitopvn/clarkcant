@@ -131,3 +131,29 @@ it("keeps the first rules for a request without places", () => {
   expect(plan.documents[0]!.shots[0]!.line).toBe(`![website homepage](website-homepage-${id}.png)`);
   expect(() => planReadmeDraft([{ file: "README.vi.md", before: "# A\n" }], [home])).toThrow();
 });
+
+it("puts a newer picture of a page Clark took where the earlier one was, under either naming, and leaves a person's lines", async () => {
+  const pricing = source("website-pricing.png", 390, 2000);
+  const own = "![The shop on a quiet day](docs/images/homepage.png)";
+  const before = `# Atlas\n\nA map for teams.\n\n## Screenshots\n\n![website homepage](assets/website-homepage-0123456789ab.png)\n\n${own}\n\n` +
+    `<img src="docs/images/pricing.png" alt="Pricing" width="240">\n<img src="docs/images/map.png" alt="Map" width="296">\n\n## Install\n`;
+  const pictures: PlacedPicture[] = [{ digest: home.digest, path: "docs/images/homepage-2.png" }, { digest: pricing.digest, path: "docs/images/pricing-2.png" }];
+  const [document] = planReadmeDraft([{ file: "README.md", before }], [home, pricing], pictures).documents;
+  expect(document!.after).toBe(before
+    .replace("![website homepage](assets/website-homepage-0123456789ab.png)", "![Homepage](docs/images/homepage-2.png)")
+    .replace('docs/images/pricing.png" alt="Pricing" width="240"', 'docs/images/pricing-2.png" alt="Pricing" width="390"'));
+  // The next newer one finds the line written just now, and a picture from the person's own file is only added.
+  const next = planReadmeDraft([{ file: "README.md", before: document!.after }], [home, settings], [
+    { digest: home.digest, path: "docs/images/homepage-3.png" }, { digest: settings.digest, path: "docs/images/settings.png" },
+  ]).documents[0]!.after;
+  expect(next).toContain("![Homepage](docs/images/homepage-3.png)");
+  expect(next).not.toContain("homepage-2.png");
+  expect(next).toContain(own);
+  expect(next).toContain('<img src="docs/images/settings.png" alt="Settings" width="312">');
+});
+
+it("replaces in a Vietnamese README too, without adding a section", () => {
+  const before = "# Atlas\n\nBản đồ cho cả đội của bạn.\n\n![Trang chủ](docs/images/homepage.png)\n\n## Cài đặt\n\nChạy `make`.\n";
+  const plan = planReadmeDraft([{ file: "README.md", before }], [home], [{ digest: home.digest, path: "docs/images/homepage-2.png" }]);
+  expect(plan.documents[0]!.after).toBe(before.replace("homepage.png", "homepage-2.png"));
+});

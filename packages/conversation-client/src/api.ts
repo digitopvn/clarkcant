@@ -3013,8 +3013,9 @@ export class GatewayClient {
   }
 
   /** Hand over a picture of the person's own screen for the one shot it was captured for. The node answers with its card. */
-  async takeDesktopShot(taskId: string, request: DesktopShotRequest): Promise<void> {
-    await this.#call("POST", `/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/desktop-shot`, desktopShotRequestSchema.parse(request));
+  async takeDesktopShot(taskId: string, request: DesktopShotRequest): Promise<WebsitePreviewBinding | undefined> {
+    const answer = await this.#call("POST", `/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/desktop-shot`, desktopShotRequestSchema.parse(request));
+    return websitePreviewSchema.safeParse((answer as { card?: { websitePreview?: unknown } } | undefined)?.card?.websitePreview).data;
   }
 
   /*

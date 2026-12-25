@@ -48,7 +48,7 @@ it("keeps the visible screenshot in view when only an edit can be undone", () =>
   const markup = renderToStaticMarkup(createElement(VoiceOverlay, {
     client: new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "" }),
     conversationId: "conv_site",
-    websiteEdit: { revision: "rev_1", current: () => true, apply: () => true },
+    websiteEdit: { revision: "rev_1", count: 1, current: () => true, apply: () => "applied" as const },
     onClose: () => undefined,
   }));
   expect(markup).toContain('data-voice-collapsed="true"');

@@ -107,7 +107,7 @@ function installBrowsers(folder: string, windows: string, sitePort: number, cert
   const key = new X509Certificate(certificate).publicKey.export({ type: "spki", format: "der" });
   const start = (real: string): string => [
     "for arg do", "  shift", '  case "$arg" in',
-    `    "--host-resolver-rules=MAP ${SITE} "*) arg="--host-resolver-rules=MAP ${SITE}:443 127.0.0.1:${String(sitePort)}" ;;`,
+    `    "--host-resolver-rules=MAP ${SITE} "*|"--host-resolver-rules=MAP ${SITE}:443 "*) arg="--host-resolver-rules=MAP ${SITE}:443 127.0.0.1:${String(sitePort)}" ;;`,
     `    --user-data-dir=*) profile="\${arg#*=}" ;;`,
     "    --headless*) headless=1 ;;",
     "  esac", '  set -- "$@" "$arg"', "done",

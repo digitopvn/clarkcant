@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { websiteReviewSchema } from "@clarkcant/contracts";
+import { type WebsiteEditOutcome, type WebsiteShotEdit, websiteReviewSchema } from "@clarkcant/contracts";
 import { GatewayClient, GatewayError, type MessageOptions, type ReplyStreamEvent, type Timeline } from "../src/api.ts";
 
 /**
@@ -202,12 +202,14 @@ describe("a message about pictures that were just taken", () => {
 });
 
 describe("sending a website review request", () => {
+  /** The open preview of three pictures. */
+  const shown = (apply: (edit: WebsiteShotEdit) => WebsiteEditOutcome) => ({ revision: "rev_1", count: 3, current: () => true, apply });
   const review = websiteReviewSchema.parse({
     version: 1, taskId: "task_site", cardId: "run_site", conversationId: "conv_1", revision: "rev_1",
     shots: [{ slot: "section", digest: `sha256:${"1".repeat(64)}` }, { slot: "overview", digest: `sha256:${"2".repeat(64)}` }],
   });
 
-  it.each(["Chụp lại ảnh số 2.", "Thử lại ảnh dashboard."])("reads the visible review before clearing the draft for %s", async (text) => {
+  it.each(["Chụp lại ảnh số 2.", "Retake picture 9.", "Thử lại ảnh dashboard."])("reads the visible review before clearing the draft for %s", async (text) => {
     const { render, streams, messages, draft } = harness([]);
     draft.value = text;
     const sending = render().send(draft.value, { readWebsiteReview: () => draft.value ? review : undefined });
@@ -219,37 +221,72 @@ describe("sending a website review request", () => {
 
   it("edits only the open review, preserving the draft's files and leaving the message stream alone", async () => {
     const { render, draft, dispatched, notices, messages, streams } = harness([READY]);
-    const edits: string[] = [];
+    const edits: WebsiteShotEdit[] = [];
     draft.value = "Bỏ ảnh chụp màn hình thứ hai.";
-    const sent = render().send(draft.value, { editWebsiteReview: (edit) => { edits.push(edit); return true; } });
+    const sent = render().send(draft.value, { editWebsiteReview: () => shown((edit) => { edits.push(edit); return "applied"; }) });
     streams[0]?.();
     await sent;
-    expect(edits).toEqual(["omit-second"]);
+    expect(edits).toEqual([{ omit: 2 }]);
     expect(messages).toEqual([]);
     expect(dispatched).toEqual([]);
     expect(notices).toEqual(["blocks.website.omitted"]);
     expect(draft.value).toBe("");
   });
 
-  it.each(["Swap the screenshots.", "Remove screenshot 3.", "Undo screenshot edit."])("keeps a refused edit in the draft for %s", async (text) => {
+  it.each<[string, WebsiteShotEdit, string]>([
+    ["đổi chỗ ảnh 1 và ảnh 3", { swap: [1, 3] }, "blocks.website.swapped"],
+    ["swap the first two", { swap: [1, 2] }, "blocks.website.swapped"],
+    ["bỏ ảnh số hai", { omit: 2 }, "blocks.website.omitted"],
+  ])("does what “%s” says to the open preview", async (text, edit, said) => {
     const { render, draft, messages, streams, notices } = harness([]);
     draft.value = text;
-    const edits: string[] = [];
-    const sent = render().send(text, { editWebsiteReview: (edit) => { edits.push(edit); return false; } });
+    const edits: WebsiteShotEdit[] = [];
+    const sent = render().send(text, { editWebsiteReview: () => shown((one) => { edits.push(one); return "applied"; }) });
     streams[0]?.();
     await sent;
-    expect(edits.length).toBe(text.includes("3") ? 0 : 1);
+    expect(edits).toEqual([edit]);
+    expect(messages).toEqual([]);
+    expect(notices).toEqual([said]);
+    expect(draft.value).toBe("");
+  });
+
+  it("leaves “bỏ ảnh số hai” to the message when the message has pictures of its own", async () => {
+    const { render, draft, messages, streams } = harness([READY]);
+    draft.value = "bỏ ảnh số hai";
+    const edits: WebsiteShotEdit[] = [];
+    const sent = render().send(draft.value, { editWebsiteReview: () => shown((one) => { edits.push(one); return "applied"; }) });
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+    streams[0]?.();
+    await sent;
+    expect(edits).toEqual([]);
+    expect(messages).toHaveLength(1);
+  });
+
+  it.each<[string, WebsiteEditOutcome, string, number]>([
+    ["Swap the first two.", "unavailable", "blocks.website.editUnavailable", 1],
+    ["Bỏ ảnh số 5.", "missing", "blocks.website.editMissing", 1],
+    ["Bỏ ảnh 1.", "last", "blocks.website.editLast", 1],
+    ["Undo screenshot edit.", "nothing", "blocks.website.editNothing", 1],
+    ["Đổi chỗ hai ảnh.", "applied", "blocks.website.editUnclear", 0],
+  ])("keeps %s in the draft and says why nothing changed (%s)", async (text, outcome, said, tries) => {
+    const { render, draft, messages, streams, notices } = harness([]);
+    draft.value = text;
+    const edits: WebsiteShotEdit[] = [];
+    const sent = render().send(text, { editWebsiteReview: () => shown((edit) => { edits.push(edit); return outcome; }) });
+    streams[0]?.();
+    await sent;
+    expect(edits).toHaveLength(tries);
     expect(messages).toEqual([]);
     expect(draft.value).toBe(text);
-    expect(notices).toEqual(["blocks.website.editUnavailable"]);
+    expect(notices).toEqual([said]);
   });
 
   it.each(["Remove screenshots from the README.", "Remove screenshot.png from the README."])(
     "sends %s normally even with a screenshot preview", async (text) => {
     const { render, streams, messages } = harness([]);
-    const edits: string[] = [];
+    const edits: WebsiteShotEdit[] = [];
     const sending = render().send(text, {
-      editWebsiteReview: (edit) => { edits.push(edit); return true; },
+      editWebsiteReview: () => shown((edit) => { edits.push(edit); return "applied"; }),
     });
     streams[0]?.();
     await sending;
@@ -259,9 +296,9 @@ describe("sending a website review request", () => {
 
   it("does not let a surface edit a screenshot selection", async () => {
     const { render, streams, messages } = harness([]);
-    const edits: string[] = [];
-    const sending = render().send("Swap the screenshots.", {
-      references: [], editWebsiteReview: (edit) => { edits.push(edit); return true; },
+    const edits: WebsiteShotEdit[] = [];
+    const sending = render().send("Swap the first two.", {
+      references: [], editWebsiteReview: () => shown((edit) => { edits.push(edit); return "applied"; }),
     });
     streams[0]?.();
     await sending;
@@ -282,7 +319,6 @@ describe("sending a website review request", () => {
 
   it.each([
     { text: "What time is it?", chips: [] },
-    { text: "Retake screenshot 3.", chips: [] },
     { text: "Retake screenshot 1.", chips: [READY] },
     { text: "Retry the dashboard screenshot and send it.", chips: [] },
     { text: "Retry the dashboard screenshot.", chips: [READY] },

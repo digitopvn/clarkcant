@@ -16,7 +16,7 @@ import { hasSeat, openReadmeBench, SIGN_IN_COLOUR, type ReadmeBench } from "./re
  * said in `readme-bench.ts`; nothing here says how a real account or a spoken sentence behaves.
  */
 const PICTURES = process.env["CC_README_PICTURES"] ?? join(tmpdir(), "clarkcant-readme-pictures");
-const REFUSED = "Chưa chia sẻ ảnh dashboard. Nếu cặp ảnh công khai còn hạn, hãy mở cả hai ảnh rồi nói “Thử lại ảnh dashboard”.";
+const REFUSED = "Chưa chia sẻ ảnh dashboard. Nếu bộ ảnh công khai còn hạn, hãy mở bộ ảnh đó rồi nói “Thử lại ảnh dashboard”.";
 
 test.skip(!hasSeat, "needs a terminal and a virtual screen of its own: `script` and `Xvfb` on Linux");
 test.describe.configure({ timeout: 240_000 });
@@ -67,12 +67,12 @@ test("four pictures of a site and of a dashboard whose session ends midway stand
     await card.locator("[data-website-attach]").click();
     await expect(chips).toHaveCount(files);
     await expect(card.locator('[data-website-preview="draft"]')).toBeVisible();
-    await expect(card.getByText(/Đã đính kèm (?:ảnh|cả 2 ảnh) vào bản nháp/u)).toBeVisible();
+    await expect(card.getByText(/Đã đính kèm (?:ảnh|cả 3 ảnh) vào bản nháp/u)).toBeVisible();
   };
 
   await say("Chụp một vài screenshot của demo-app website và demo-app dashboard để đưa vào README.");
   await expect(cards).toHaveCount(1, { timeout: 60_000 });
-  const pair = cards.first();
+  const set = cards.first();
 
   // Signed in, and signed out by the server before the picture. Nothing of either page comes back.
   await owner.signIn(dashboard.expire);
@@ -80,30 +80,32 @@ test("four pictures of a site and of a dashboard whose session ends midway stand
   await expect(cards).toHaveCount(1);
 
   // The two public pictures are still there to go on from, and the dashboard alone is asked for again.
-  await open(pair);
-  await expect(pair.locator("[data-website-shot] img")).toHaveCount(2);
+  await open(set);
+  await expect(set.locator("[data-website-shot] img")).toHaveCount(2);
   await say("Thử lại ảnh dashboard");
   await owner.signIn();
   await owner.coverAndShare();
   await expect(cards).toHaveCount(2, { timeout: 40_000 });
-  const protectedShot = cards.nth(1);
   expect(dashboard.signIns()).toEqual([true, true]);
+  // The picture the owner covered and shared stands with the public ones, where the request named it.
+  const shots = set.locator("[data-website-shot]");
+  await expect(shots).toHaveCount(3);
+  await expect(shots.nth(2)).toContainText("Dashboard");
 
   // One public picture once more, of its chart alone. The other one is not taken again.
   const visitedBefore = bench.visited().length;
-  await pair.scrollIntoViewIfNeeded();
+  await set.scrollIntoViewIfNeeded();
   await say("Chụp lại ảnh 2, chỉ lấy biểu đồ");
   await expect(cards).toHaveCount(3, { timeout: 60_000 });
   expect(bench.visited().slice(visitedBefore).filter((path) => !path.includes("favicon"))).toEqual(["/guides/first-steps"]);
   const retaken = cards.nth(2);
 
   // Kept: both public pictures, the dashboard, and the chart. Each is looked at before it is attached.
-  await open(pair);
-  await attach(pair, 2);
-  await open(protectedShot);
-  expect(await signInPixels(protectedShot.locator("img"))).toBe(0);
-  await attach(protectedShot, 3);
+  await open(set);
+  expect(await signInPixels(shots.nth(2).locator("img"))).toBe(0);
+  await attach(set, 3);
   await open(retaken);
+  await retaken.locator('[data-website-omit="dashboard"]').click();
   await retaken.locator('[data-website-omit="overview"]').click();
   await expect(retaken.locator('[data-website-preview="ready"]')).toBeVisible();
   await attach(retaken, 4);

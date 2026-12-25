@@ -27,6 +27,7 @@ const pages: Record<string, string> = {
   "/challenge": page("Just a moment...", `<main><h1>shop.example</h1><p>Verifying you are human.</p></main>`),
   "/closed": page("Acme", `<main><h1>We'll be back soon</h1><p>Down for maintenance.</p></main>`),
   "/drawn-by-script": `<!doctype html><title>App</title><div id="root"></div><script>document.title = "x"</script>`,
+  "/asks-for-script": page("App", `<noscript><main><h1>Please enable JavaScript</h1><p>This app does not work without it.</p></main></noscript><div id="root"></div><script>1</script>`),
   "/faded-in-by-script": page("Acme", `<main><h1 class="in">Ship faster</h1><p class="in">One place.</p></main><script>1</script>`, ".in{opacity:0}"),
   "/styles-elsewhere": `<!doctype html><title>Acme</title><link rel="stylesheet" href="http://127.0.0.1:9/site.css"><main><h1>Ship faster</h1><p>One place.</p></main>`,
   "/font-elsewhere": page("Acme", `<link rel="stylesheet" href="https://fonts.example/inter.css"><main><h1>Ship faster</h1><p>One place.</p></main>`),
@@ -102,7 +103,7 @@ it("ends above a picture that the page did not get", async () => {
 });
 
 for (const [path, trouble] of [["/not-found", "error"], ["/not-found-with-footer", "error"], ["/khong-thay", "error"], ["/failed", "error"], ["/challenge", "challenge"], ["/closed", "maintenance"],
-  ["/drawn-by-script", "scripts"], ["/faded-in-by-script", "scripts"], ["/styles-elsewhere", "unstyled"]] as const) {
+  ["/drawn-by-script", "scripts"], ["/asks-for-script", "scripts"], ["/faded-in-by-script", "scripts"], ["/styles-elsewhere", "unstyled"]] as const) {
   it(`knows that ${path}, answered with status 200, is not the page that was asked for`, async () => {
     expect((await look(path)).view.firstScreen?.trouble).toBe(trouble);
   });

@@ -1048,8 +1048,9 @@ export function useBlockActions({
             return client.websitePreview(taskId, binding, signal);
           },
           async takeShot(taskId, request) {
-            await client.takeDesktopShot(taskId, request);
+            const kept = await client.takeDesktopShot(taskId, request);
             refreshTimeline?.();
+            return kept;
           },
         },
       } : {}),

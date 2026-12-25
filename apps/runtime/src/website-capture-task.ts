@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 
-import type { BrowserCaptureArtifact } from "@clarkcant/browser-playwright";
+import type { BrowserCaptureArtifact, PublicPageState } from "@clarkcant/browser-playwright";
 import {
   conversationIdSchema, instantSchema, taskSummaryCardSchema, type TaskRecord, type WebsiteReview,
 } from "@clarkcant/contracts";
@@ -15,6 +15,7 @@ import { captureProjectGuide, captureProjectHomepage, isPricingPath, lookupPubli
 import { ownsReadmeProject } from "./readme-images-tool.ts";
 import { recordShotTaken } from "./shot-measurements.ts";
 import { WEBSITE_CAPTURE_CAPABILITY } from "./browser-capabilities.ts";
+import type { CaptureSlot } from "./website-capture-words.ts";
 import { captureRequest, type CaptureRequest, websiteCaptureGoal, websiteRetakeRequested } from "./website-capture-tool.ts";
 
 type Card = ReturnType<typeof taskSummaryCardSchema.parse>;
@@ -24,6 +25,8 @@ type Preview = { card: Card; request: CaptureRequest; frames: Frame[]; granted: 
 // Keep bounded, volatile pixels separate from both the attachment store and durable evidence.
 const previews = new WeakMap<Database, Map<string, Preview>>();
 const previewLifetime = 10 * 60_000;
+// One request with its retakes, and room for another. A dashboard picture lives as long as the request it was asked in.
+const MAX_FRAMES = 8;
 
 function retain(db: Database, preview: Preview) {
   const items = previews.get(db) ?? new Map<string, Preview>();
@@ -32,7 +35,7 @@ function retain(db: Database, preview: Preview) {
   let count = preview.frames.length;
   for (const item of items.values()) count += item.frames.length;
   for (const [key, item] of items) {
-    if (count <= 4) break;
+    if (count <= MAX_FRAMES) break;
     items.delete(key);
     count -= item.frames.length;
   }
@@ -56,7 +59,7 @@ function checkedWebsiteRequest(deps: TaskServiceDeps, task: TaskRecord, principa
     request.guidePath === request.alternateGuidePath))) return;
   const { messageId, name, retake, guidePath } = request;
   if (retake) {
-    return guidePath && websiteRetakeRequested(deps, task.conversationId, principalId, messageId, retake) === task.taskId
+    return (guidePath || retake.review.shots.every(({ slot }) => slot !== "section")) && websiteRetakeRequested(deps, task.conversationId, principalId, messageId, retake) === task.taskId
       ? retake : undefined;
   }
   const asked = captureRequest(deps, task.conversationId, principalId, messageId, name, request.projectId);
@@ -122,15 +125,20 @@ export function dashboardSource(
   return decision("read") === "execute" && ["ask", "execute"].includes(decision("media-capture")) ? source : undefined;
 }
 
-/** Only the host supplies pixels and site metadata. The client may permute the two visible slots. */
+/** Only the host supplies pixels and site metadata. The client may choose and order the pictures it was given. */
 export function websiteReviewSource(
   deps: TaskServiceDeps, projects: ProjectFinderDeps, principalId: string, review: WebsiteReview,
 ) {
   const source = previews.get(deps.db)?.get(review.taskId);
-  if (!source?.card.websiteShots || source.card.cardId !== review.cardId || !source.capturedGuidePath) return;
-  for (const { slot, digest } of review.shots) {
-    const pointer = source.card.websiteShots.find((shot) => shot.slot === slot)?.preview;
-    if (!pointer || pointer.conversationId !== review.conversationId || pointer.digest !== digest ||
+  if (source?.card.cardId !== review.cardId) return;
+  const { websiteShots, websitePreview } = source.card;
+  const kept = websiteShots ?? (websitePreview ? [{ slot: "overview" as const, preview: websitePreview }] : []);
+  for (const shot of review.shots) {
+    // The person's own picture is not the host's to vouch for, and never one it takes again.
+    if (shot.slot === "dashboard") continue;
+    const pointer = kept.find(({ slot }) => slot === shot.slot)?.preview;
+    if (!pointer || pointer.conversationId !== review.conversationId || pointer.digest !== shot.digest ||
+      (shot.slot === "section" && !source.capturedGuidePath) ||
       !websitePreviewBytes(deps, projects, principalId, review.taskId, pointer)) return;
   }
   return source;
@@ -141,64 +149,80 @@ export function websiteCaptureRefused(vi: boolean, reason: CaptureRefusal, page:
   const own = vi ? "Bạn có thể tự chụp trang đó trong trình duyệt của mình rồi đính kèm ảnh vào tin nhắn."
     : "You can take that picture in your own browser and attach it to a message.";
   const said: Partial<Record<CaptureRefusal, string>> = vi ? {
-    error: `${page} trả về một trang báo lỗi chứ không phải nội dung của trang, nên Clark không giữ ảnh. Hãy mở trang để kiểm tra rồi yêu cầu lại.`,
-    challenge: `${page} yêu cầu chứng minh người truy cập là người thật, nên Clark dừng ở đó. ${own}`,
-    maintenance: `${page} đang báo bảo trì, nên Clark không giữ ảnh. Hãy yêu cầu lại khi trang hoạt động trở lại.`,
-    scripts: `${page} chỉ hiện nội dung sau khi chạy mã của trang, mà Clark mở trang công khai không chạy mã, nên chưa có gì để chụp. ${own}`,
-    unstyled: `${page} lấy kiểu trình bày từ một địa chỉ khác mà Clark không tải, nên ảnh sẽ không giống trang thật. ${own}`,
-    layout: `Đã mở được ${page} nhưng phần đầu trang bị che, đang chuyển động hoặc thiếu nội dung, nên không có ảnh nào trọn vẹn. ${own}`,
-    unavailable: `Không mở được ${page}: trang không trả lời, chuyển sang địa chỉ khác hoặc không mở công khai. Hãy kiểm tra địa chỉ trang chủ của dự án rồi yêu cầu lại.`,
+    error: `${page} trả về một trang báo lỗi chứ không phải nội dung của trang, nên tôi không giữ ảnh. Hãy mở trang để kiểm tra rồi yêu cầu lại.`,
+    challenge: `${page} yêu cầu chứng minh người truy cập là người thật, nên tôi dừng ở đó. ${own}`,
+    maintenance: `${page} đang báo bảo trì, nên tôi không giữ ảnh. Hãy yêu cầu lại khi trang hoạt động trở lại.`,
+    scripts: `${page} vẫn trống dù tôi đã mở lại và cho chạy mã của trang, nên chưa có gì để chụp. ${own}`,
+    restless: `${page} vẫn đang tải hoặc còn thiếu nội dung khi hết giờ chờ, nên tôi không lấy ảnh dở dang. ${own}`,
+    unstyled: `${page} lấy kiểu trình bày từ một địa chỉ khác mà tôi không tải, nên ảnh sẽ không giống trang thật. ${own}`,
+    layout: `Tôi đã mở được ${page} nhưng phần đầu trang bị che, đang chuyển động hoặc thiếu nội dung, nên không có ảnh nào trọn vẹn. ${own}`,
+    unavailable: `Tôi không mở được ${page}: trang không trả lời, chuyển sang địa chỉ khác hoặc không mở công khai. Hãy kiểm tra địa chỉ trang chủ của dự án rồi yêu cầu lại.`,
   } : {
-    error: `${page} answered with an error page instead of its content, so Clark kept no picture. Open the page to check it, then ask again.`,
-    challenge: `${page} asks visitors to prove that they are human, so Clark stopped there. ${own}`,
-    maintenance: `${page} says that it is down for maintenance, so Clark kept no picture. Ask again when it is back.`,
-    scripts: `${page} shows its content only after running the page's code. Clark opens public pages without running it, so there was nothing to capture. ${own}`,
-    unstyled: `${page} takes its styles from another address, which Clark does not load, so a picture would not look like the page. ${own}`,
+    error: `${page} answered with an error page instead of its content, so I kept no picture. Open the page to check it, then ask again.`,
+    challenge: `${page} asks visitors to prove that they are human, so I stopped there. ${own}`,
+    maintenance: `${page} says that it is down for maintenance, so I kept no picture. Ask again when it is back.`,
+    scripts: `${page} stayed empty even after I opened it again and let its own code run, so there was nothing to capture. ${own}`,
+    restless: `${page} was still loading or missing content when the time was up, so I took no half-finished picture. ${own}`,
+    unstyled: `${page} takes its styles from another address, which I do not load, so a picture would not look like the page. ${own}`,
     layout: `${page} opened, but the top of it is covered, moving or incomplete, so no picture of it would be whole. ${own}`,
-    unavailable: `Could not open ${page}: it did not answer, sends visitors to another address or is not public. Check the project's homepage address, then ask again.`,
+    unavailable: `I could not open ${page}: it did not answer, sends visitors to another address or is not public. Check the project's homepage address, then ask again.`,
   };
   const text = said[reason];
   return text && (retake ? (vi ? "Chưa thay ảnh nào. " : "No image was replaced. ") : "") + text;
 }
 
-/** This card precedes any separate dashboard consent or README draft request. */
+/** One picture that was taken, and what it may lack because the page had to run its own code first. */
+export interface TakenPage { page: "home" | "guide" | "pricing"; scripted?: PublicPageState }
+
+const PAGE_NAMES = {
+  vi: { home: "trang chủ", guide: "trang hướng dẫn", pricing: "trang giá" },
+  en: { home: "the homepage", guide: "the guide", pricing: "the pricing page" },
+};
+
+function scriptedNote(vi: boolean, taken: readonly TakenPage[]): string {
+  const pages = taken.filter(({ scripted }) => scripted);
+  if (!pages.length) return "";
+  const names = pages.map(({ page }) => PAGE_NAMES[vi ? "vi" : "en"][page]).join(vi ? " và " : " and ");
+  const start = names[0]!.toUpperCase() + names.slice(1);
+  const several = pages.length > 1;
+  let said = vi
+    ? ` ${start} chỉ hiện nội dung khi chạy mã của trang, nên tôi đã mở lại trong một trình duyệt riêng, không dùng đăng nhập nào của bạn.`
+    : ` ${start} ${several ? "show" : "shows"} nothing until ${several ? "their" : "its"} own code runs, so I opened ${several ? "them" : "it"} again in a separate browser without any of your sign-ins.`;
+  if (pages.some(({ scripted }) => scripted?.partial)) said += vi
+    ? " Phần lấy từ địa chỉ khác hoặc cập nhật trực tiếp có thể còn thiếu."
+    : " Parts that come from other addresses or update live may be missing.";
+  if (pages.some(({ scripted }) => scripted?.moving)) said += vi
+    ? " Trang luôn chuyển động nên ảnh chỉ là một thời điểm."
+    : " The page never stops moving, so the picture shows one moment of it.";
+  return said;
+}
+
+/** What was taken, what is missing, and the one step that comes next. The preview itself says how long it lasts. */
 export function websiteCaptureSummary(
-  vi: boolean, asked: { index: 0 | 1; unchanged: boolean } | { multiple: boolean; dashboard: boolean; readme: boolean; pricing?: boolean },
-  { width, height }: Pick<BrowserCaptureArtifact, "width" | "height">, guide: "captured" | "unverified" | "none",
-) {
-  if ("index" in asked && asked.unchanged) return vi
-    ? `Đã chụp lại ảnh số ${asked.index + 1}. Ảnh mới giống hệt ảnh trước. Ảnh còn lại và hạn xem trước vẫn giữ nguyên.`
-    : `Retook screenshot ${asked.index + 1}. It is identical to the previous image. The other image and preview expiry are unchanged.`;
-  if ("index" in asked) return vi
-    ? `Đã chụp lại ảnh số ${asked.index + 1}. Ảnh còn lại và hạn xem trước vẫn giữ nguyên.`
-    : `Retook screenshot ${asked.index + 1}. The other image and preview expiry are unchanged.`;
-  let summary: string;
-  if (asked.pricing && guide !== "none") {
-    summary = guide === "captured"
-      ? vi ? "Đã chụp trang chủ và trang giá công khai. Cả hai ảnh chỉ có trong bộ nhớ tạm."
-        : "Captured the public homepage and pricing page in memory."
-      : vi ? "Chỉ có ảnh trang chủ trong bộ nhớ tạm. Không chụp được trang giá: trang đó không có, không mở công khai hoặc không hiện nội dung."
-        : "Only the homepage is available in memory. The pricing page could not be captured: it is missing, not public or shows no content.";
-  } else if (guide === "captured") {
-    summary = vi ? "Đã chụp trang chủ và trang hướng dẫn công khai. Cả hai ảnh chỉ có trong bộ nhớ tạm."
-      : "Captured the public homepage and guide in memory.";
-  } else if (guide === "unverified") {
-    summary = vi ? "Chỉ có ảnh trang chủ trong bộ nhớ tạm. Chưa xác minh được ảnh hướng dẫn riêng."
-      : "Only the homepage is available in memory. Could not verify a separate guide image.";
-  } else {
-    summary = vi ? `Đã chụp trang chủ công khai (${width} × ${height} px). Ảnh chỉ có trong bộ nhớ tạm.`
-      : `Captured the public homepage (${width} × ${height} px) in memory.`;
-    if (asked.multiple) summary += vi
-      ? " Không tìm thấy liên kết phù hợp đến trang hướng dẫn công khai."
-      : " No eligible public guide link was found.";
+  vi: boolean,
+  asked: { index: number; unchanged: boolean; others: boolean } | { multiple: boolean; readme: boolean; pricing?: boolean },
+  taken: readonly TakenPage[],
+  /** Whether a second page was looked for, found by its address and still gave no picture. */
+  second: "unverified" | "none" = "none",
+): string {
+  if ("index" in asked) {
+    const number = asked.index + 1;
+    const said = vi
+      ? asked.unchanged ? `Tôi đã chụp lại ảnh ${number}, nhưng ảnh mới giống hệt ảnh trước.` : `Tôi đã chụp lại ảnh ${number}.${asked.others ? " Các ảnh khác giữ nguyên." : ""}`
+      : asked.unchanged ? `I retook picture ${number}, but it is identical to the one before.` : `I retook picture ${number}.${asked.others ? " The other pictures are unchanged." : ""}`;
+    return said + scriptedNote(vi, taken);
   }
-  if (asked.dashboard) summary += vi
-    ? " Chưa chụp dashboard vì cần bạn xác nhận riêng."
-    : " The dashboard was not captured. It requires separate approval.";
-  if (asked.readme) summary += vi
-    ? " Chưa sửa README. Để tạo bản nháp, hãy gửi yêu cầu riêng kèm ảnh đã duyệt."
-    : " The README was not edited. For a draft, attach the reviewed images to a new request.";
-  return summary;
+  const names = taken.map(({ page }) => PAGE_NAMES[vi ? "vi" : "en"][page]).join(vi ? " và " : " and ");
+  let summary = vi ? `Tôi đã chụp ${names}.` : `I took ${names}.`;
+  if (taken.length < 2 && asked.multiple) {
+    if (asked.pricing) summary += vi ? " Chưa có ảnh trang giá." : " There is no picture of the pricing page.";
+    else if (second === "unverified") summary += vi ? " Chưa có ảnh trang hướng dẫn." : " There is no picture of the guide.";
+    else summary += vi ? " README không có liên kết nào đến một trang hướng dẫn công khai." : " The README links to no public guide.";
+  }
+  summary += scriptedNote(vi, taken);
+  return summary + (asked.readme
+    ? vi ? " README chưa thay đổi. Hãy xem ảnh rồi bấm “Đưa vào README”." : " The README is unchanged. Look at the pictures, then use the README button."
+    : vi ? " Ảnh chưa được lưu. Hãy xem rồi đính kèm nếu cần." : " Nothing is saved yet. Look, then attach what you need.");
 }
 
 export async function runWebsiteCapture(input: {
@@ -217,7 +241,7 @@ export async function runWebsiteCapture(input: {
     const original = source.request;
     return original.name === request.name && original.projectId === projectId && original.repository === repository &&
       original.branch === branch && original.head === head && original.readmeDigest === readmeDigest &&
-      original.origin === origin && source.capturedGuidePath === guidePath;
+      original.origin === origin && (!guidePath || source.capturedGuidePath === guidePath);
   };
   const activeRequest = () => {
     const live = getTask(deps.db, taskId);
@@ -235,8 +259,8 @@ export async function runWebsiteCapture(input: {
   const failed = {
     kind: "screenshot" as const, verified: false,
     summary: retake
-      ? vi ? "Chưa thay ảnh nào. Hãy kiểm tra quyền và yêu cầu một cặp ảnh mới nếu bản xem trước đã hết hạn hoặc dự án đã thay đổi."
-        : "No image was replaced. Check access and request a fresh pair if the preview expired or the project changed."
+      ? vi ? "Chưa thay ảnh nào. Hãy kiểm tra quyền và yêu cầu chụp mới nếu bản xem trước đã hết hạn hoặc dự án đã thay đổi."
+        : "No image was replaced. Check access and ask for new pictures if the preview expired or the project changed."
       : vi ? "Chưa xác minh được ảnh. Hãy kiểm tra quyền và trang chủ của dự án."
       : "Could not verify a screenshot. Check access and the project homepage.",
   };
@@ -249,7 +273,8 @@ export async function runWebsiteCapture(input: {
   });
   const asked = activeRequest();
   if (!asked) return failed;
-  const selected = retake?.review.shots[retake.index].slot ?? "overview";
+  const selected = retake ? retake.review.shots[retake.index]?.slot : "overview";
+  if (selected !== "overview" && selected !== "section") return failed;
   const target = selected === "section" ? { ...expected, guidePath: guidePath! } : expected;
   const began = performance.now();
   const result = selected === "section"
@@ -259,36 +284,41 @@ export async function runWebsiteCapture(input: {
   const limit = 8 * 1024 * 1024;
   if (!result.ok && result.reason === "layout" && retake?.chartOnly && active()) {
     return { ...failed, summary: vi
-      ? "Chưa thay ảnh nào. Không xác định được một biểu đồ duy nhất hiện đầy đủ trên trang. Hãy kiểm tra cặp ảnh ban đầu."
-      : "No image was replaced. I could not verify a single fully visible chart on that page. Check the original pair." };
+      ? "Chưa thay ảnh nào. Không xác định được một biểu đồ duy nhất hiện đầy đủ trên trang. Hãy xem lại các ảnh ban đầu."
+      : "No image was replaced. I could not verify a single fully visible chart on that page. Check the original pictures." };
   }
   if (!result.ok && result.reason === "layout" && retake?.withoutSidebar && active()) {
     return { ...failed, summary: vi
-      ? "Chưa thay ảnh nào. Không xác minh được vùng chụp không có thanh bên. Hãy kiểm tra cặp ảnh ban đầu."
-      : "No image was replaced. I could not verify a crop without the sidebar. Check the original pair." };
+      ? "Chưa thay ảnh nào. Không xác minh được vùng chụp không có thanh bên. Hãy xem lại các ảnh ban đầu."
+      : "No image was replaced. I could not verify a crop without the sidebar. Check the original pictures." };
   }
   if (!result.ok && active()) {
     const said = websiteCaptureRefused(vi, result.reason, origin + (target.guidePath ?? ""), !!retake);
     if (said) return { ...failed, summary: said };
   }
   if (!result.ok || !isDeepStrictEqual(result.site, target) || !active() || result.frame.bytes.length > limit) return failed;
+  const pageOf = (slot: "overview" | "section", path?: string): TakenPage["page"] =>
+    slot === "overview" ? "home" : path && isPricingPath(path) ? "pricing" : "guide";
   const fresh = { ref: origin + (target.guidePath ?? ""), frame: result.frame, slot: selected };
+  const taken: TakenPage[] = [{ page: pageOf(selected, guidePath), ...(result.scripted && { scripted: result.scripted }) }];
   const measured = [{ digest: result.frame.digest, ms }];
-  const shots = [fresh];
+  let shots: { ref: string; frame: BrowserCaptureArtifact; slot: "overview" | "section" }[] = [fresh];
   let capturedGuidePath = source?.capturedGuidePath;
   let guideRefused: string | undefined;
-  if (retake && source && guidePath) {
-    const other = retake.review.shots[retake.index === 0 ? 1 : 0];
-    const sibling = source.frames.find(({ pointer }) => pointer.digest === other.digest);
-    if (!sibling || sibling.artifact.bytes.length + result.frame.bytes.length > limit) return failed;
-    const { inspectCaptures } = await import("@clarkcant/browser-playwright");
-    const [one, two] = await inspectCaptures([result.frame, sibling.artifact], signal);
-    if (!one?.ok || !two?.ok || one.sourceDigest !== result.frame.digest || two.sourceDigest !== other.digest || !active()) return failed;
-    shots.splice(retake.index === 0 ? 1 : 0, 0, {
-      ref: origin + (other.slot === "section" ? guidePath : ""), frame: sibling.artifact, slot: other.slot,
-    });
-    const guide = { ...expected, guidePath };
-    if (!await stillCurrentWebsite(host(guide), request.name, taskId, signal, guide) || !active()) return failed;
+  // Where the dashboard picture goes among the others: where it is now, or where the person named it.
+  const order: readonly CaptureSlot[] = retake ? retake.review.shots.map(({ slot }) => slot) : "order" in asked ? asked.order : [];
+  if (retake && source) {
+    const other = retake.review.shots.find((shot) => shot.slot !== "dashboard" && shot.slot !== selected);
+    if (other && other.slot !== "dashboard") {
+      const sibling = source.frames.find(({ pointer }) => pointer.digest === other.digest);
+      if (!sibling || sibling.artifact.bytes.length + result.frame.bytes.length > limit) return failed;
+      const { inspectCaptures } = await import("@clarkcant/browser-playwright");
+      const [one, two] = await inspectCaptures([result.frame, sibling.artifact], signal);
+      if (!one?.ok || !two?.ok || one.sourceDigest !== result.frame.digest || two.sourceDigest !== other.digest || !active()) return failed;
+      shots.push({ ref: origin + (other.slot === "section" ? guidePath : ""), frame: sibling.artifact, slot: other.slot });
+    }
+    const kept = shots.some(({ slot }) => slot === "section") && guidePath ? { ...expected, guidePath } : expected;
+    if (!await stillCurrentWebsite(host(kept), request.name, taskId, signal, kept) || !active()) return failed;
   } else if (request.guidePath) {
     const { guideSignal } = input;
     for (const path of [request.guidePath, request.alternateGuidePath]) {
@@ -314,6 +344,7 @@ export async function runWebsiteCapture(input: {
       if (!active()) return failed;
       if (first?.ok && next?.ok && first.sourceDigest === result.frame.digest && next.sourceDigest === second.frame.digest) {
         shots.push({ ref: origin + path, frame: second.frame, slot: "section" });
+        taken.push({ page: pageOf("section", path), ...(second.scripted && { scripted: second.scripted }) });
         measured.push({ digest: second.frame.digest, ms: secondMs });
         capturedGuidePath = path;
         break;
@@ -324,6 +355,7 @@ export async function runWebsiteCapture(input: {
     // describe the approved checkout and public origin after all browser and pixel work.
     if (!await stillCurrentWebsite(host(guide), request.name, taskId, signal, guide) || !active()) return failed;
   }
+  shots = shots.toSorted((one, two) => order.indexOf(one.slot) - order.indexOf(two.slot));
   const endedAt = deps.now();
   const expiresAt = source?.frames[0]?.pointer.expiresAt ?? instantSchema.parse(new Date(Date.parse(endedAt) + previewLifetime).toISOString());
   if (Date.parse(endedAt) >= Date.parse(expiresAt)) return failed;
@@ -332,27 +364,37 @@ export async function runWebsiteCapture(input: {
       width: frame.width, height: frame.height, expiresAt }, artifact: frame,
   }));
   const [first, second] = frames;
+  const before = retake?.review.shots[retake.index];
   const outcome = "index" in asked
-    ? { index: asked.index, unchanged: asked.review.shots[asked.index].digest === result.frame.digest }
+    ? { index: asked.index, others: asked.review.shots.length > 1,
+      unchanged: before !== undefined && before.slot !== "dashboard" && before.digest === result.frame.digest }
     : asked;
-  let summary = websiteCaptureSummary(vi, outcome, result.frame, second ? "captured" : guidePath ? "unverified" : "none");
+  let summary = websiteCaptureSummary(vi, outcome, taken, guidePath ? "unverified" : "none");
   if (!second && guideRefused) summary += " " + guideRefused;
   if (capturedGuidePath && capturedGuidePath !== guidePath) summary += vi
-    ? " Không xác minh được ảnh hướng dẫn đầu tiên nên đã dùng hướng dẫn thứ hai."
-    : " The first guide could not be verified, so the preview uses the second guide.";
+    ? " Trang hướng dẫn đầu tiên không chụp được nên tôi dùng trang thứ hai."
+    : " The first guide could not be captured, so this is the second one.";
   const observed = retake ? [fresh] : shots;
-  // The private half is never opened here and never counted as done. It waits, with the ways on that the person has.
-  const protectedShot = !("index" in asked) && asked.dashboard ? protectedShotFor({ conversationId, expiresAt }) : undefined;
-  if (protectedShot) summary += " " + protectedShotText(deps.db, protectedShot, vi ? "vi" : "en");
+  // The private half is never opened here and never counted as done. It waits for the person, who adds it in the same
+  // preview. After a retake it is still the first request's, so nothing the person already did is asked for again.
+  const waiting = "index" in asked ? source?.card.protectedShot
+    : asked.dashboard ? protectedShotFor({ conversationId, expiresAt }) : undefined;
+  const place = order.filter((slot) => slot === "dashboard" || shots.some((shot) => shot.slot === slot)).indexOf("dashboard");
+  const position = place < 0 ? Math.min(waiting?.position ?? shots.length, shots.length) : place;
+  const protectedShot = waiting && { ...waiting, position };
+  if (protectedShot && !("index" in asked)) summary += " " + protectedShotText(deps.db, vi ? "vi" : "en");
+  // The person may have left the homepage out before asking for another picture of the second page.
+  const homeAlone = shots.length === 1 && shots[0]!.slot === "overview";
   const card = taskSummaryCardSchema.parse({
     type: "task-summary-card", owner: "host", taskId, cardId: runId, outcome: "succeeded", evidence: "verified",
-    goal: second ? `Website · ${request.name}` : vi ? `Trang chủ · ${request.name}` : `Homepage · ${request.name}`,
+    goal: !homeAlone ? `Website · ${request.name}` : vi ? `Trang chủ · ${request.name}` : `Homepage · ${request.name}`,
     changes: observed.map(({ ref }) => ({ target: ref, kind: "read" })), updatedAt: endedAt, summary,
     durationMs: Date.parse(endedAt) - Date.parse(startedAt),
-    ...(second ? { websiteShots: shots.map(({ slot }, index) => ({ slot, preview: frames[index]!.pointer })) }
-      : { websitePreview: first!.pointer }),
+    ...(homeAlone ? { websitePreview: first!.pointer }
+      : { websiteShots: shots.map(({ slot }, index) => ({ slot, preview: frames[index]!.pointer })) }),
     ...(protectedShot && { protectedShot }),
-    ...(second && capturedGuidePath && isPricingPath(capturedGuidePath) && { sectionPage: "pricing" as const }),
+    ...(source && { selectionOf: source.card.selectionOf ?? source.card.taskId }),
+    ...(!homeAlone && capturedGuidePath && isPricingPath(capturedGuidePath) && { sectionPage: "pricing" as const }),
     ...(("index" in asked ? source?.card.readmeProject !== undefined : asked.readme) && { readmeProject: request.name }),
   });
   recordRun(deps.db, {
