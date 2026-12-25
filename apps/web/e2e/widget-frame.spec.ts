@@ -218,9 +218,37 @@ test("a link the widget asks for opens only when the person presses the host's b
   await expect(question).toHaveCount(0);
   expect(context.pages()).toHaveLength(1);
 
+  // A press already on its way as the question appears, the second of a double press for one, is not an answer to it.
+  await page.evaluate(() => {
+    const early = new MutationObserver(() => {
+      const button = document.querySelector<HTMLButtonElement>("[data-widget-link-open]");
+      if (button === null) return;
+      early.disconnect();
+      button.click();
+    });
+    early.observe(document.body, { childList: true, subtree: true });
+  });
   await ask("https://docs.example.test/guide?x=1");
+  const openButton = question.locator("[data-widget-link-open]");
+  await expect(openButton).toBeVisible();
+  await expect(openButton).toBeEnabled();
+  expect(context.pages()).toHaveLength(1);
+  await expect(question).toHaveCount(1);
+
+  // Coming back to the window starts the wait over, so the press that brought the person back opens nothing either.
+  await page.evaluate(() => {
+    document.hasFocus = () => false;
+  });
+  await expect(openButton).toHaveAttribute("aria-disabled", "true");
+  await openButton.dispatchEvent("click");
+  await expect(question).toHaveCount(1);
+  await page.evaluate(() => {
+    delete (document as { hasFocus?: unknown }).hasFocus;
+  });
+
   const opened = context.waitForEvent("page");
-  await question.locator("[data-widget-link-open]").click();
+  await expect(openButton).toBeEnabled();
+  await openButton.click();
   const tab = await opened;
   await expect(tab).toHaveURL("https://docs.example.test/guide?x=1");
   expect(await tab.evaluate(() => window.opener)).toBeNull();

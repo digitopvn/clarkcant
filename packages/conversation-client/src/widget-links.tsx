@@ -13,7 +13,8 @@ import { keyboardIsBesideFrame } from "./widget-artifacts.tsx";
  *
  * A widget asks whenever it likes, with or without a press, so asking opens nothing. The host draws a question outside
  * the frame that shows where the address leads, and the page opens only when the person presses the host's button. The
- * widget cannot draw there, press it, or learn the answer.
+ * widget cannot draw there, press it, or learn the answer. The widget chooses when to ask, so the button answers only
+ * once the question has been in front of the person for a moment.
  */
 
 export interface WebAddress {
@@ -47,6 +48,28 @@ export function shellLinkOpener(url: string, scope: unknown = globalThis): (() =
 
 /** A window with no way out of the app: the detached one, whose bridge has no external link on purpose. */
 export const noLinkOpener = (): undefined => undefined;
+
+/** How long the question is in front of the person before Open answers: long enough that a press is about this question. */
+export const LINK_READING_MS = 1_000;
+
+/**
+ * Says `true` once `attended` has held for the whole reading time, and `false` again as soon as it does not, so a second
+ * press of a double press, or the press that brings the window back, is not taken for an answer. Returns what stops it.
+ */
+export function watchReadingPause(say: (ready: boolean) => void, attended: () => boolean): () => void {
+  let since: number | undefined;
+  const look = (): void => {
+    if (!attended()) since = undefined;
+    else since ??= Date.now();
+    say(since !== undefined && Date.now() - since >= LINK_READING_MS);
+  };
+  look();
+  // Asked again and again rather than by events: a window that had the keyboard inside a frame hears none of its own.
+  const timer = setInterval(look, 100);
+  return () => clearInterval(timer);
+}
+
+const windowIsAttended = (): boolean => document.visibilityState === "visible" && document.hasFocus();
 
 type Request = { kind: "ask"; address: WebAddress } | { kind: "refused" };
 
@@ -122,6 +145,10 @@ function LinkQuestion({
   const [copied, setCopied] = useState<"copied" | "failed" | undefined>(undefined);
   const address = request.kind === "ask" ? request.address : undefined;
   const openHere = address === undefined ? undefined : opener(address.url);
+  /** Which question has been in front of the person long enough: each one is waited for on its own. */
+  const [read, setRead] = useState<Request | undefined>(undefined);
+  const ready = read === request;
+  useEffect(() => watchReadingPause((value) => setRead(value ? request : undefined), windowIsAttended), [request]);
 
   // The question takes the keyboard only from beside the frame, and at its title: the widget chose when to ask, and a
   // key pressed for the widget a moment earlier must not land on Open.
@@ -177,7 +204,10 @@ function LinkQuestion({
             className="cc-artifact-button"
             data-primary="true"
             data-widget-link-open="true"
+            // Not `disabled`: it keeps its place in the tab order while the question is being read.
+            aria-disabled={ready ? undefined : true}
             onClick={() => {
+              if (!ready) return;
               openHere();
               done();
             }}

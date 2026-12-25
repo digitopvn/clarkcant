@@ -2145,7 +2145,9 @@ app's language, ready to edit. The frame's policy (§14) also sets what the file
   `permissions.networkOrigins`.
 - A frame cannot open a website itself. Ask the host with `api.host.openExternal(url)`. Asking opens nothing: the host
   shows the person the address beside the frame, and the page opens in their browser only when they press the host's
-  button. Only `http:` and `https:` addresses without a user name or password are offered, up to 600 characters. The
+  button. That button answers only once the question has been in front of them for a second, and the wait starts over
+  when they leave the window, so a double press or the press that brings the window back opens nothing. Only `http:` and
+  `https:` addresses without a user name or password are offered, up to 600 characters. The
   desktop app opens only `https:`, and a detached widget window opens nothing; in both cases the person can copy the
   address. While a question is open, further requests are ignored. The widget is not told what the person chose.
 

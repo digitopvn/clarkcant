@@ -2141,8 +2141,10 @@ ngôn ngữ của app, sẵn để sửa. Policy của frame (§14) cũng quyế
 - Script, style, ảnh và font chỉ đến từ package. Request chỉ tới được origin đã khai báo trong
   `permissions.networkOrigins`.
 - Frame không tự mở được website. Hãy nhờ host bằng `api.host.openExternal(url)`. Việc nhờ chưa mở gì cả: host hiện
-  địa chỉ cho người dùng ngay cạnh frame, và trang chỉ mở trong trình duyệt của họ khi họ bấm nút của host. Chỉ địa chỉ
-  `http:` và `https:` không kèm tên đăng nhập hay mật khẩu mới được đề nghị mở, tối đa 600 ký tự. Ứng dụng máy tính chỉ
+  địa chỉ cho người dùng ngay cạnh frame, và trang chỉ mở trong trình duyệt của họ khi họ bấm nút của host. Nút đó chỉ
+  nhận bấm sau khi câu hỏi đã hiện trước mặt họ một giây, và họ rời cửa sổ thì tính lại từ đầu, nên bấm đúp hay cú bấm
+  đưa cửa sổ trở lại đều không mở gì. Chỉ địa chỉ `http:` và `https:` không kèm tên đăng nhập hay mật khẩu mới được đề
+  nghị mở, tối đa 600 ký tự. Ứng dụng máy tính chỉ
   mở `https:`, còn cửa sổ widget tách rời không mở gì; trong cả hai trường hợp người dùng chép được địa chỉ. Khi một câu
   hỏi đang mở, các yêu cầu tiếp theo bị bỏ qua. Widget không được cho biết người dùng đã chọn gì.
 
