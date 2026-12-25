@@ -144,7 +144,7 @@ export const DIFF_LINE_NOTE = [
   "To change it, continue the run named there (use_coding_agent, action continue, run = diffLine.run) and name the file and line in the instructions; edit nowhere else.",
   "If there is no run, say what you would change and that you cannot carry it out from here.",
 ].join(" ");
-const CONFIRMED_NOTE = "The person has just confirmed which line and what they want: carry out request on exactly that line, and say which line you are changing.";
+const CONFIRMED_NOTE = "The person has just confirmed which line and what they want: carry out request on exactly that line, and say which line you are changing. If request only asks something, answer it and change nothing.";
 const ASKED_NOTE = "The person is asking about that line. Answer about it, and change nothing unless they ask for a change.";
 
 interface Words {

@@ -29,6 +29,18 @@ describe("the words about a pointed-at line", () => {
     for (const said of ["đổi mặc định thành 50", "cái này là gì", "this deadline moved", "dòng tiền tháng này"]) expect(mentionsDiffLine(said), said).toBe(false);
     for (const said of ["dòng này làm gì?", "what does this line do", "giải thích dòng này", "tại sao dòng này lại vậy"]) expect(asksAboutLine(said), said).toBe(true);
     for (const said of ["dòng này đổi mặc định thành 50", "change this line to 50"]) expect(asksAboutLine(said), said).toBe(false);
+    for (const said of [
+      "Dòng này làm gì vậy?", "dòng này là gì", "giải thích dòng này giúp mình", "cho mình hỏi, sao lại có dòng này?",
+      "dong nay lam gi", "Can you explain this line, please?", "what's that line for", "tell me what the selected line does",
+    ]) expect(asksAboutLine(said), said).toBe(true);
+    // Each of these reads like a question, or holds a question word, and can ask for a change.
+    for (const said of [
+      "đổi dòng này để làm cho gọn hơn", "đổi chuỗi ở dòng này thành 'Giải thích'", "do change this line to 50",
+      "how about changing this line to 50", "why not rename this line", "when this line runs it must return 50, make it so",
+      "change this line to 50?", "sao không đổi dòng này thành 50", "dòng này làm gì? đổi nó thành 50", "can this line return 50?",
+      "what does this line do, and simplify it", "is it possible to shorten this line?", "dòng này viết gọn lại được không?",
+      "tại sao dòng này không trả về 50", "giải thích rồi xoá dòng này", "why don't you drop this line", "this line?",
+    ]) expect(asksAboutLine(said), said).toBe(false);
     for (const said of ["đúng", "Đúng, sửa đi.", "đúng rồi nhé", "yes", "Yes, edit it", "ok"]) expect(readLineAnswer(said), said).toBe("yes");
     for (const said of ["không", "không phải dòng này", "no", "Not this line", "wrong line"]) expect(readLineAnswer(said), said).toBe("no");
     for (const said of ["đúng không?", "đổi thành 60", "yes but use 60 instead"]) expect(readLineAnswer(said), said).toBeUndefined();
@@ -141,6 +153,17 @@ describe("pointing at a line of an agent's diff", () => {
       diffLine: { file: "account.ts", side: "new", line: 1, text: "export function getUserId() { return 2; }", run: taskId, revision: { digest: revision.digest } },
     });
     expect((await state()).heard?.state).toBe("sent");
+  });
+
+  it("reads back a request that holds a question word, and sends nothing before a yes", async () => {
+    const { taskId, revision, lineId } = await worked();
+    await point(taskId, revision, lineId("return 2"));
+
+    for (const said of ["đổi dòng này để làm cho gọn hơn", "do change this line to 50", "why not rename this line", "change this line to 50?"]) {
+      await type(said);
+      expect(turns, said).toEqual([]);
+      expect((await state()).heard, said).toMatchObject({ sentence: said, state: "asking" });
+    }
   });
 
   it("changes nothing on a no, asks about a line without a yes, and asks for one when none is pointed at", async () => {

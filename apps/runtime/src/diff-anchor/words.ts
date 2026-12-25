@@ -17,16 +17,49 @@ export function mentionsDiffLine(text: string): boolean {
   return VI_LINE.test(said) || EN_LINE.test(said) || (/^[\p{ASCII}]*$/u.test(said) && PLAIN_LINE.test(said));
 }
 
-const QUESTION_START = /^(?:what|why|how|who|when|does|do|is|are|can you (?:explain|tell)|could you (?:explain|tell)|explain|tell me|giải thích|tại sao|vì sao|sao)(?![\p{L}\p{N}])/u;
-const QUESTION_WORDS = /(?<![\p{L}\p{N}])(?:là gì|làm gì|để làm|nghĩa là|tại sao|vì sao|giải thích|thế nào|ra sao)(?![\p{L}\p{N}])/u;
+const EN_THE_LINE = "(?:(?:this|that) (?:line|row of code)|the (?:selected|highlighted|chosen) line)";
+const VI_THE_LINE = "dòng (?:code |mã )?(?:này|đó|kia|ấy|đang chọn|đã chọn|vừa chọn|vừa bấm)";
+const VI_ME = "(?:mình|tôi|tui|em|anh|chị)";
+
+/*
+ * The whole sentences that only ask about a line. A sentence is matched from its first word to its last, so anything
+ * added to one of these ("… and rename it", "… , make it shorter") is no longer on the list and is read back first.
+ */
+const EN_QUESTIONS = [
+  `what does L (?:do|mean)(?: here)?`,
+  `what(?: is|['’]s) L(?: (?:for|doing|about))?(?: here)?`,
+  `what(?: is|['’]s) (?:happening|going on) (?:on|in|at) L`,
+  `what happens (?:on|in|at) L`,
+  `how does L work`,
+  `why is L (?:here|there|like this)`,
+  `(?:(?:can|could|would) you )?(?:please )?(?:explain|tell me about) L(?: to me)?`,
+  `(?:(?:can|could|would) you )?(?:please )?(?:explain|tell me) what L (?:does|means)`,
+].map((form) => `(?:(?:(?:hey |ok |okay )?clark|so|and|please) )?${form.replaceAll("L", EN_THE_LINE)}(?: please)?`);
+
+const VI_QUESTIONS = [
+  `L(?: đang)? (?:làm|để làm|dùng để làm|dùng làm|là để làm) (?:cái )?gì(?: ở đây)?`,
+  `L (?:là|nghĩa là|có nghĩa là|có nghĩa|có ý nghĩa là) (?:cái )?gì`,
+  `L(?: hoạt động| chạy)? (?:thế nào|như thế nào|ra sao)`,
+  `(?:hãy )?giải thích(?: (?:giúp|hộ|cho) ${VI_ME}(?: về)?)? L(?: (?:giúp|cho|hộ) ${VI_ME})?(?: (?:đi|với))?`,
+  `(?:tại sao|vì sao|sao) (?:lại )?có L(?: ở đây)?`,
+  `(?:tại sao|vì sao|sao) L (?:lại )?(?:vậy|thế|như vậy|như thế|ở đây|viết vậy|viết thế|viết như vậy)`,
+  `L sao lại (?:vậy|thế|như vậy|như thế)`,
+].map((form) => `(?:(?:cho ${VI_ME} hỏi|clark ơi|clark) )?${form.replaceAll("L", VI_THE_LINE)}(?: (?:vậy|thế|ạ|nhỉ|nhé|nha|hả|á))*`);
+
+const unmarked = (text: string): string => text.normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
+const whole = (forms: string[]): RegExp => new RegExp(`^(?:${forms.join("|")})$`, "u");
+const QUESTION = whole([...EN_QUESTIONS, ...VI_QUESTIONS]);
+/** For a sentence typed or heard with no marks at all: "dong nay lam gi". */
+const PLAIN_QUESTION = whole(VI_QUESTIONS.map(unmarked));
 
 /**
- * Whether the sentence asks about the line rather than for a change to it. Anything that does not read plainly as a
- * question is taken for a request, so the doubtful case is the one Clark states back before acting.
+ * Whether the sentence only asks about the line. An allow-list, not a search for a question word: "do change this line",
+ * "why not rename it" and "can this line return 50?" all read like questions and ask for a change. Whatever is not
+ * plainly one of the listed questions is taken for a request, which Clark states back before anything reaches the model.
  */
 export function asksAboutLine(text: string): boolean {
-  const said = flat(text);
-  return /[?？]["'”’)\s]*$/u.test(said) || QUESTION_START.test(said) || QUESTION_WORDS.test(said);
+  const said = flat(text).replace(/[,;:]/gu, " ").replace(/\s+/gu, " ").replace(/[\s?？!.…。]+$/u, "");
+  return QUESTION.test(said) || (/^[\p{ASCII}]*$/u.test(said) && PLAIN_QUESTION.test(said));
 }
 
 const NO = /^(?:không(?:,)? (?:phải|đúng)(?: (?:dòng|chỗ) (?:này|đó))?|khong (?:phai|dung)(?: dong (?:nay|do))?|sai(?: rồi| dòng| dòng rồi)?|not (?:this|that)(?: line| one)?|wrong(?: line| one)?|that'?s wrong)$/u;
