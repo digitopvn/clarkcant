@@ -59,6 +59,7 @@ import {
   type McpToolMetadata,
   type McpToolResult,
   readMcpAppResource,
+  MCP_APP_MAX_MESSAGE_CHARS,
   StdioMcpTransport,
   acceptOutputSchema,
   type StdioMcpTransportOptions,
@@ -173,7 +174,7 @@ export interface ServiceConnection {
     options?: { timeoutMs?: number; signal?: AbortSignal; onProgress?: (progress: { current: number; total?: number; message?: string }) => void },
   ): Promise<McpToolResult>;
   /** Absent in a stand-in connection that serves no resources; then no tool of the service has an app. */
-  readResource?(uri: string, options?: { timeoutMs?: number }): Promise<unknown>;
+  readResource?(uri: string, options?: { timeoutMs?: number; maxMessageChars?: number }): Promise<unknown>;
   ping(): Promise<void>;
   close(): Promise<void>;
   readonly stderrTail: string;
@@ -934,7 +935,8 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
       if (!read.has(uri)) {
         let resource: McpAppResource | undefined;
         try {
-          const result = readMcpAppResource(await connection.readResource(uri, { timeoutMs: APP_READ_TIMEOUT_MS }), uri);
+          const answer = await connection.readResource(uri, { timeoutMs: APP_READ_TIMEOUT_MS, maxMessageChars: MCP_APP_MAX_MESSAGE_CHARS });
+          const result = readMcpAppResource(answer, uri);
           if (result.ok) {
             resource = result.resource;
             if (resource.refused.length > 0) {

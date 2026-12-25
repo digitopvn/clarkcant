@@ -11,6 +11,11 @@ export const MCP_UI_EXTENSION_ID = "io.modelcontextprotocol/ui";
 export const MCP_APP_MIME_TYPE = "text/html;profile=mcp-app";
 /** The largest app document kept. One bigger than this is not shown, and the tool still works. */
 export const MCP_APP_MAX_HTML_BYTES = 2 * 1024 * 1024;
+/**
+ * The longest `resources/read` answer taken for an app document: the largest document with every character written as a
+ * `\uXXXX` escape, plus the envelope around it.
+ */
+export const MCP_APP_MAX_MESSAGE_CHARS = MCP_APP_MAX_HTML_BYTES * 6 + 64 * 1024;
 const MAX_URI_CHARS = 512;
 const MAX_DOMAINS_PER_LIST = 16;
 const MAX_DOMAIN_CHARS = 300;

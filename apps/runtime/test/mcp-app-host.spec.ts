@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync } from "node:fs";
+import { cpSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -68,9 +68,10 @@ function activate(): void {
     .run(GENERATION, PACKAGE, "1.0.0", generation.digest, generation.nodeId, "code_1", AT, JSON.stringify(generation));
 }
 
-async function startServices(): Promise<void> {
+async function startServices(options: { appHtml?: string } = {}): Promise<void> {
   const root = join(dir, "package");
   cpSync(FIXTURE, root, { recursive: true });
+  if (options.appHtml !== undefined) writeFileSync(join(root, "service", "app.html"), options.appHtml);
   services.serviceHost = createServiceHost({
     registry: { db: services.runtime.db, nodeId: services.runtime.identity.nodeId },
     dataDir: dir,
@@ -375,6 +376,19 @@ describe("a package service with an MCP app", () => {
     expect(decided.status).toBe(200);
     const rows = services.runtime.db.prepare("SELECT capability_ref FROM mcp_app_views").all() as { capability_ref: string }[];
     expect(rows).toEqual([{ capability_ref: SHOW }]);
+  });
+
+  it("loses only an app too large to take: the service keeps running and the tool answers in text", async () => {
+    await services.serviceHost?.stopAll();
+    logs.length = 0;
+    await startServices({ appHtml: `<!doctype html><p>${"ệ".repeat(5 * 1024 * 1024)}</p>` });
+
+    const answer = await askForTally();
+
+    expect(answer.text).toContain("The tally is");
+    expect(answer.hostBlocks).toBeUndefined();
+    expect(logs.join("\n")).toContain("app not shown");
+    expect(services.serviceHost?.status().map((entry) => entry.state)).toEqual(["running"]);
   });
 
   it("serves the app's document only under its own grant, with its sandbox policy", async () => {

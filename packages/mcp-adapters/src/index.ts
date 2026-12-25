@@ -284,6 +284,7 @@ export interface McpTransport {
 
 export {
   MCP_APP_MAX_HTML_BYTES,
+  MCP_APP_MAX_MESSAGE_CHARS,
   MCP_APP_MIME_TYPE,
   MCP_UI_EXTENSION_ID,
   mcpToolUi,
@@ -313,6 +314,7 @@ export {
   JSON_RPC_SERVER_BUSY,
   MAX_SERVER_REQUESTS,
   MAX_MESSAGE_CHARS,
+  McpMessageTooLarge,
   type StdioMcpTransportOptions,
   type ServerHandshake,
 } from "./stdio.ts";

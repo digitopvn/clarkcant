@@ -91,6 +91,19 @@ interface Pending {
   progressToken?: number;
   lastProgress?: number;
   onProgress?: (progress: { current: number; total?: number; message?: string }) => void;
+  /**
+   * Set for a request whose oversize answer fails only that request. It may be up to this long; a longer one is read
+   * past and dropped, and the server is kept.
+   */
+  maxMessageChars?: number;
+}
+
+/** An answer too long to take, to a request that can lose its answer without the server being stopped. */
+export class McpMessageTooLarge extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "McpMessageTooLarge";
+  }
 }
 
 /**
@@ -137,11 +150,27 @@ const STDERR_TAIL_BYTES = 4000;
  * would otherwise grow the node's memory without bound; one that goes past this is stopped as out of protocol.
  */
 export const MAX_MESSAGE_CHARS = 4 * 1024 * 1024;
+/**
+ * How much of an answer that is too long is read past, looking for where it ends, before the server is stopped after all.
+ */
+export const MAX_DROPPED_MESSAGE_CHARS = 64 * 1024 * 1024;
+/** Enough of each end of a dropped message to find the request it answers. */
+const DROPPED_EDGE_CHARS = 256;
+
+/** The id of the response a dropped line was, read from its ends: where JSON-RPC writers put it. */
+function answeredId(head: string, tail: string): number | undefined {
+  const found =
+    /^\s*\{\s*(?:"jsonrpc"\s*:\s*"2\.0"\s*,\s*)?"id"\s*:\s*(\d+)\s*[,}]/u.exec(head) ??
+    /"id"\s*:\s*(\d+)\s*(?:,\s*"jsonrpc"\s*:\s*"2\.0"\s*)?\}\s*$/u.exec(tail);
+  return found === null ? undefined : Number(found[1]);
+}
 
 export class StdioMcpTransport implements McpTransport {
   readonly #options: StdioMcpTransportOptions;
   #child: ChildProcessWithoutNullStreams | undefined;
   #buffer = "";
+  /** A line too long to keep, being read past: only its ends are held. */
+  #dropping: { head: string; tail: string; length: number } | undefined;
   #stderr = "";
   #nextId = 1;
   readonly #pending = new Map<number, Pending>();
@@ -247,9 +276,15 @@ export class StdioMcpTransport implements McpTransport {
     return tools;
   }
 
-  /** Read one resource. The result is returned as sent, for the caller to check. */
-  async readResource(uri: string, options: { timeoutMs?: number } = {}): Promise<unknown> {
-    return this.#request("resources/read", { uri }, options.timeoutMs);
+  /**
+   * Read one resource. The result is returned as sent, for the caller to check.
+   *
+   * `maxMessageChars` is the longest answer taken. A longer one rejects with `McpMessageTooLarge` and the server keeps
+   * running: one resource that is too big is that resource's problem, not every tool's.
+   */
+  async readResource(uri: string, options: { timeoutMs?: number; maxMessageChars?: number } = {}): Promise<unknown> {
+    const maxMessageChars = Math.max(options.maxMessageChars ?? MAX_MESSAGE_CHARS, MAX_MESSAGE_CHARS);
+    return this.#request("resources/read", { uri }, options.timeoutMs, undefined, undefined, maxMessageChars);
   }
 
   /** Whether the server still answers. The protocol's own liveness check, bounded by the request ceiling. */
@@ -351,24 +386,85 @@ export class StdioMcpTransport implements McpTransport {
 
   #onStdout(chunk: string): void {
     if (this.#exited || this.#closed) return;
-    this.#buffer += chunk;
+    let rest = chunk;
+    if (this.#dropping !== undefined) {
+      const newline = rest.indexOf("\n");
+      const part = newline < 0 ? rest : rest.slice(0, newline);
+      const dropping = this.#dropping;
+      dropping.length += part.length;
+      dropping.tail = (dropping.tail + part.slice(-DROPPED_EDGE_CHARS)).slice(-DROPPED_EDGE_CHARS);
+      if (dropping.length > MAX_DROPPED_MESSAGE_CHARS) return this.#stopForLength();
+      if (newline < 0) return;
+      this.#dropping = undefined;
+      if (!this.#refuseDropped(dropping.head, dropping.tail, dropping.length)) return this.#stopForLength();
+      rest = rest.slice(newline + 1);
+    }
+    this.#buffer += rest;
     let index = this.#buffer.indexOf("\n");
     while (index >= 0) {
-      const line = this.#buffer.slice(0, index).trim();
+      let line = this.#buffer.slice(0, index).trim();
       this.#buffer = this.#buffer.slice(index + 1);
+      // A longer line is taken only as the answer of a request that asked for one that long.
+      if (line.length > MAX_MESSAGE_CHARS) {
+        const head = line.slice(0, DROPPED_EDGE_CHARS);
+        const tail = line.slice(-DROPPED_EDGE_CHARS);
+        const id = answeredId(head, tail);
+        const limit = id === undefined ? undefined : this.#pending.get(id)?.maxMessageChars;
+        if (limit === undefined) return this.#stopForLength();
+        if (line.length > limit) {
+          this.#refuseDropped(head, tail, line.length);
+          line = "";
+        }
+      }
       if (line.length > 0) this.#onMessage(line);
+      if (this.#exited || this.#closed) return;
       index = this.#buffer.indexOf("\n");
     }
-    if (this.#buffer.length > MAX_MESSAGE_CHARS) {
-      this.#buffer = "";
-      const child = this.#child;
-      this.#gone(
-        new Error(
-          `mcp server ${this.#options.serverId} sent a message longer than ${String(MAX_MESSAGE_CHARS / (1024 * 1024))} MB and was stopped`,
-        ),
-      );
-      child?.kill("SIGKILL");
-    }
+    const ceiling = this.#lineCeiling();
+    if (this.#buffer.length <= ceiling) return;
+    // Past what any waiting request takes. With one waiting that can lose its answer, the line is read past to see
+    // whose it was; otherwise the server is out of protocol.
+    if (![...this.#pending.values()].some((pending) => pending.maxMessageChars !== undefined)) return this.#stopForLength();
+    this.#dropping = {
+      head: this.#buffer.slice(0, DROPPED_EDGE_CHARS),
+      tail: this.#buffer.slice(-DROPPED_EDGE_CHARS),
+      length: this.#buffer.length,
+    };
+    this.#buffer = "";
+  }
+
+  #lineCeiling(): number {
+    let ceiling = MAX_MESSAGE_CHARS;
+    for (const pending of this.#pending.values()) ceiling = Math.max(ceiling, pending.maxMessageChars ?? 0);
+    return ceiling;
+  }
+
+  /** Fail the request a dropped line answered. False when it answered none that can lose its answer. */
+  #refuseDropped(head: string, tail: string, length: number): boolean {
+    const id = answeredId(head, tail);
+    const pending = id === undefined ? undefined : this.#pending.get(id);
+    if (id === undefined || pending?.maxMessageChars === undefined) return false;
+    clearTimeout(pending.timer);
+    pending.release?.();
+    this.#pending.delete(id);
+    pending.reject(
+      new McpMessageTooLarge(
+        `mcp server ${this.#options.serverId} answered with ${String(length)} characters, more than the ${String(pending.maxMessageChars)} this request takes`,
+      ),
+    );
+    return true;
+  }
+
+  #stopForLength(): void {
+    this.#buffer = "";
+    this.#dropping = undefined;
+    const child = this.#child;
+    this.#gone(
+      new Error(
+        `mcp server ${this.#options.serverId} sent a message longer than ${String(MAX_MESSAGE_CHARS / (1024 * 1024))} MB and was stopped`,
+      ),
+    );
+    child?.kill("SIGKILL");
   }
 
   #onMessage(line: string): void {
@@ -497,6 +593,7 @@ export class StdioMcpTransport implements McpTransport {
     timeoutOverrideMs?: number,
     signal?: AbortSignal,
     onProgress?: (progress: { current: number; total?: number; message?: string }) => void,
+    maxMessageChars?: number,
   ): Promise<unknown> {
     const id = this.#nextId;
     this.#nextId += 1;
@@ -540,6 +637,7 @@ export class StdioMcpTransport implements McpTransport {
         timer,
         ...(release === undefined ? {} : { release }),
         ...(onProgress === undefined ? {} : { progressToken: id, onProgress }),
+        ...(maxMessageChars === undefined ? {} : { maxMessageChars }),
       });
       try {
         const requestParams = onProgress === undefined ? params : { ...params, _meta: { progressToken: id } };
