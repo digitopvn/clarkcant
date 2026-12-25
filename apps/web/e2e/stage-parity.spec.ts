@@ -192,10 +192,12 @@ test("a change in a card beside the Orb wraps rather than running out of sight",
   await say(page, "đặt bản diff");
   const card = cards(page).filter({ has: page.locator(".cc-diff-line") });
   await expect(card.locator(".cc-diff-line").first()).toBeVisible({ timeout: 20_000 });
-  const hidden = await card.evaluate((element) =>
-    [...element.querySelectorAll(".cc-diff-hunk, .cc-diff-file-head")].map((part) => part.scrollWidth - part.clientWidth));
-  expect(hidden.length).toBeGreaterThan(0);
-  expect(Math.max(...hidden)).toBeLessThanOrEqual(0);
+  // Every changed line ends inside the card: nothing of it is left to scroll to sideways.
+  const cutOff = await card.evaluate((element) => {
+    const edge = element.getBoundingClientRect().right;
+    return [...element.querySelectorAll(".cc-diff-line > :last-child")].filter((text) => text.getBoundingClientRect().right > edge).length;
+  });
+  expect(cutOff).toBe(0);
 });
 
 test("while talking, the words being heard and Clark's reply are read on the stage above the voice bar", async ({ page, request }) => {

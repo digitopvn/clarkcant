@@ -100,6 +100,8 @@ ${S} .cc-onstage-result .cc-assistant > .cc-avatar { display: none; }
 ${S} .cc-onstage-result .cc-diff-line { white-space: pre-wrap; }
 ${S} .cc-onstage-result :is(.cc-diff-line > code:last-child, .cc-diff-file-head > code) { min-width: 0; overflow-wrap: anywhere; }
 ${S} .cc-onstage-result .cc-diff-line > :not(:last-child) { flex: none; white-space: pre; }
+/* The file viewer makes a hunk as wide as its longest line, to scroll it; here the hunk is the card's width instead. */
+${S} .cc-onstage-result .cc-viewer-hunk { min-width: 0; }
 ${S} .cc-onstage-links { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; color: var(--cc-text-tertiary); opacity: 0.6; }
 ${S} .cc-onstage-links path { fill: none; stroke: currentColor; stroke-width: 1.2; stroke-dasharray: 2 6; stroke-linecap: round; }
 ${S} .cc-onstage-links circle { fill: currentColor; }
