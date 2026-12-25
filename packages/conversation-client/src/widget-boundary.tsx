@@ -24,6 +24,26 @@ export class WidgetBoundary extends Component<
   }
 }
 
+/**
+ * The last boundary, around the whole app: an error no widget or part caught still says what happened and what to do,
+ * instead of leaving a blank page. Reloading is the one way on, since React has already taken the app down.
+ */
+export function AppBoundary({ children }: { children: ReactNode }): ReactElement {
+  return <WidgetBoundary fallback={() => <AppFailed />}>{children}</WidgetBoundary>;
+}
+
+function AppFailed(): ReactElement {
+  const t = useT();
+  return (
+    <main className="cc-card" role="alert" data-app-failed="true" style={{ margin: "10vh auto", maxWidth: "32rem", padding: "var(--cc-space-md)" }}>
+      <p>{t("shell.appFailed.body")}</p>
+      <button type="button" className="cc-action" onClick={() => window.location.reload()}>
+        {t("shell.appFailed.reload")}
+      </button>
+    </main>
+  );
+}
+
 /** What stands where a widget could not be drawn: what happened, what is kept, and what the person can do. */
 export function WidgetFailed({ ref, instanceId, textAlternative, onRetry, onRemove, removeLabel }: {
   ref?: Ref<HTMLElement> | undefined;

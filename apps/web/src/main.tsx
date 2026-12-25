@@ -12,6 +12,8 @@ import "@fontsource-variable/geist";
 import "@fontsource-variable/jetbrains-mono";
 import "@fontsource-variable/geist-mono";
 
+import { AppBoundary } from "@clarkcant/conversation-client";
+
 import { App } from "./App.tsx";
 
 const container = document.getElementById("root");
@@ -19,6 +21,8 @@ if (!container) throw new Error("the page has no #root element to mount into");
 
 createRoot(container).render(
   <StrictMode>
-    <App />
+    <AppBoundary>
+      <App />
+    </AppBoundary>
   </StrictMode>,
 );

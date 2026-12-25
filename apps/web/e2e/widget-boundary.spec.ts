@@ -87,6 +87,11 @@ test("a widget in the conversation that throws leaves the app usable, and can be
   await expect(page.locator("[data-action-widget]").first()).toBeVisible();
 });
 
+/** The surface's own arrangement cannot be drawn: a fault no single part of it holds. */
+function breakLayout(body: Record<string, unknown>): void {
+  (body.spec as { layout?: unknown }).layout = { kind: "card", label: UNDRAWABLE, children: [] };
+}
+
 test("a pinned surface that throws can be tried again or unpinned", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -95,13 +100,7 @@ test("a pinned surface that throws can be tried again or unpinned", async ({ pag
   await say(page, "bố cục bảng điều khiển");
   await expect(page.locator("[data-layout-root]")).toHaveCount(before + 1, { timeout: 30_000 });
 
-  await page.route(LIVE, (route) =>
-    alter(route, (body) => {
-      for (const section of (body.sections ?? []) as { props: Record<string, unknown> }[]) {
-        section.props = { ...section.props, title: UNDRAWABLE, label: UNDRAWABLE };
-      }
-    }),
-  );
+  await page.route(LIVE, (route) => alter(route, breakLayout));
   const openCurrent: Locator = page.locator("[data-open-live]").last();
   await openCurrent.click();
 
@@ -114,13 +113,7 @@ test("a pinned surface that throws can be tried again or unpinned", async ({ pag
   await expect(pinned.locator("[data-layout-root]")).toBeVisible({ timeout: 20_000 });
 
   // And the other way out: a surface that keeps failing is taken off.
-  await page.route(LIVE, (route) =>
-    alter(route, (body) => {
-      for (const section of (body.sections ?? []) as { props: Record<string, unknown> }[]) {
-        section.props = { ...section.props, title: UNDRAWABLE, label: UNDRAWABLE };
-      }
-    }),
-  );
+  await page.route(LIVE, (route) => alter(route, breakLayout));
   await page.reload();
   await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });
   const again = page.locator("[data-pin-live]").last();
@@ -128,4 +121,53 @@ test("a pinned surface that throws can be tried again or unpinned", async ({ pag
   await again.locator("[data-widget-remove]").click();
   await expect(page.locator("[data-pin-live]")).toHaveCount(0, { timeout: 20_000 });
   await appIsUsable(page, "bố cục bảng điều khiển");
+});
+
+test("one part of a composed surface that throws leaves the other parts drawn", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openApp(page);
+  const before = await page.locator("[data-layout-root]").count();
+  await say(page, "bố cục bảng điều khiển");
+  await expect(page.locator("[data-layout-root]")).toHaveCount(before + 1, { timeout: 30_000 });
+
+  await page.route(LIVE, (route) =>
+    alter(route, (body) => {
+      const sections = (body.sections ?? []) as { definitionRef: { id: string }; props: Record<string, unknown> }[];
+      const first = sections.find((section) => section.definitionRef.id === "canvas.metrics@1");
+      if (first !== undefined) first.props = { ...first.props, title: UNDRAWABLE };
+    }),
+  );
+  await page.locator("[data-open-live]").last().click();
+
+  const pinned = page.locator("[data-pin-live]").last();
+  await expect(pinned.locator("[data-section-id] [data-widget-failed]")).toHaveCount(1, { timeout: 20_000 });
+  // The other figures and the table under them are still drawn.
+  await expect(pinned.locator("[data-slot='metrics']")).toHaveCount(2);
+  await expect(pinned.getByText("Nhịp làm việc").first()).toBeVisible();
+  await expect(pinned.locator("[data-slot='table']")).toHaveCount(1);
+  await expect(pinned.locator("[data-layout-root]")).toBeVisible();
+  await page.unroute(LIVE);
+});
+
+test("an error outside any widget says what happened and offers to reload, not a blank page", async ({ page }) => {
+  test.setTimeout(90_000);
+  await openApp(page);
+  await say(page, "câu này sẽ hỏng khi vẽ lại");
+  await expect(page.locator("[data-bubble='user']").filter({ hasText: "câu này sẽ hỏng" })).toBeVisible({ timeout: 20_000 });
+
+  await page.route(TIMELINE, (route) =>
+    alter(route, (body) => {
+      // A message whose parts are not parts: the transcript itself throws, outside every widget.
+      for (const message of (body.messages ?? []) as { blocks: unknown[] }[]) message.blocks = [null];
+    }),
+  );
+  await page.reload();
+
+  const failed = page.locator("[data-app-failed]");
+  await expect(failed).toBeVisible({ timeout: 20_000 });
+
+  await page.unroute(TIMELINE);
+  await failed.getByRole("button").click();
+  await appIsUsable(page, "câu này sẽ hỏng khi vẽ lại");
 });

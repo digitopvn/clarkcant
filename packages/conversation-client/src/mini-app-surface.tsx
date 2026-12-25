@@ -36,6 +36,7 @@ import { type PartHost, PartHostProvider } from "./composition/part-host.tsx";
 import { useComposition } from "./composition/use-composition.ts";
 import { useLocale, useT } from "./i18n/locale-context.tsx";
 import { SurfaceViewScope, useSurfaceViewState } from "./surface-view-state.tsx";
+import { WidgetBoundary, WidgetFailed } from "./widget-boundary.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
 
 /**
@@ -460,98 +461,101 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
         onBlurCapture={section.slot === "pictures" ? () => { focusedPictures.current = null; } : undefined}
         aria-busy={availability === "loading"}
       >
-        {message !== undefined ? (
-          <>
-            <p className="cc-freshness" data-region-state={availability} style={{ margin: 0 }}>
-              {message}
+        {/* One part that throws takes its own place; the rest of the surface is still drawn. */}
+        <WidgetBoundary resetKey={section} fallback={(again) => <WidgetFailed textAlternative={section.textAlternative} onRetry={again} />}>
+          {message !== undefined ? (
+            <>
+              <p className="cc-freshness" data-region-state={availability} style={{ margin: 0 }}>
+                {message}
+              </p>
+              <details className="cc-text-alt">
+                <summary>{t("widgets.surface.regionDescription")}</summary>
+                <p>{section.textAlternative}</p>
+              </details>
+              {availability === "missing" && section.slot === "calendar" && (
+                <p className="cc-freshness" style={{ margin: 0 }}>
+                  {t("widgets.surface.calendarMissingHint")}
+                </p>
+              )}
+              {availability === "missing" && (section.slot === "image" || section.slot === "pictures") && (
+                <p className="cc-freshness" style={{ margin: 0 }}>
+                  {t("widgets.surface.imageMissingHint")}
+                </p>
+              )}
+            </>
+          ) : Renderer === undefined ? (
+            // An unknown renderer is a normal outcome: the definition was pinned, but this
+            // client does not ship it. The text alternative is what history keeps.
+            <p className="cc-freshness" data-region-state="unrenderable" style={{ margin: 0 }}>
+              {section.textAlternative}
             </p>
-            <details className="cc-text-alt">
-              <summary>{t("widgets.surface.regionDescription")}</summary>
-              <p>{section.textAlternative}</p>
-            </details>
-            {availability === "missing" && section.slot === "calendar" && (
-              <p className="cc-freshness" style={{ margin: 0 }}>
-                {t("widgets.surface.calendarMissingHint")}
+          ) : (
+            <SurfaceViewScope id={section.sectionId}>
+            {overfull === section.sectionId && (
+              <p className="cc-freshness" role="status" data-pick-overfull="true" style={{ margin: 0 }}>
+                {t("widgets.surface.pickOverfull").replace("{max}", String(MAX_GRAPH_LIST))}
               </p>
             )}
-            {availability === "missing" && (section.slot === "image" || section.slot === "pictures") && (
-              <p className="cc-freshness" style={{ margin: 0 }}>
-                {t("widgets.surface.imageMissingHint")}
-              </p>
-            )}
-          </>
-        ) : Renderer === undefined ? (
-          // An unknown renderer is a normal outcome: the definition was pinned, but this
-          // client does not ship it. The text alternative is what history keeps.
-          <p className="cc-freshness" data-region-state="unrenderable" style={{ margin: 0 }}>
-            {section.textAlternative}
-          </p>
-        ) : (
-          <SurfaceViewScope id={section.sectionId}>
-          {overfull === section.sectionId && (
-            <p className="cc-freshness" role="status" data-pick-overfull="true" style={{ margin: 0 }}>
-              {t("widgets.surface.pickOverfull").replace("{max}", String(MAX_GRAPH_LIST))}
-            </p>
-          )}
-          <PartHostProvider value={host}>
-          <Renderer
-            definitionId={section.definitionRef.id}
-            props={section.props}
-            dataset={regionDataset(section, availability, projected?.example === true)}
-            composed
-            {...(projected?.noMatch === true ? { noMatch: true } : {})}
-            state={sectionState}
-            adjustment={adjustment}
-            calculatedFacts={calculations.filter((feed) => feed.sectionId === section.sectionId).map((feed) => ({
-              feed, value: Number(values[feed.key]),
-            }))}
-            statedAt={view.capturedAt}
-            {...(props.imageUrl === undefined ? {} : { imageUrl: props.imageUrl })}
-            {...(section.rowsFrom === undefined && view.availability?.[section.sectionId] === "live" ? { availablePictures: resolvedPictures(section) } : {})}
-            // Local view state stays interactive everywhere: which day is selected and which
-            // period is on screen are presentation, not a change to the node. Only the action
-            // channel is gated, because that is the one that would reach the server.
-            onStateChange={(patch: Record<string, unknown>) => {
-              if (!("selectedIndex" in fed)) {
-                setState((current) => ({ ...current, [section.sectionId]: { ...(current[section.sectionId] ?? {}), ...patch } }));
-              }
-              /*
-               * History cannot act, but it can still be read: a search box or a choice in a snapshot narrows what the
-               * snapshot shows, on the page only. Its value arrives here, as the control's own view state.
-               */
-              if (readOnly) {
-                for (const [event, spec] of Object.entries(GRAPH_EVENTS[section.definitionRef.id] ?? {})) {
-                  if (spec.echo !== undefined && spec.echo in patch && graphRuleFor(graph, section.sectionId, event) !== undefined) {
-                    // An emptied control has no value, which an event says as an empty one.
-                    applyLocally(section, event, { [spec.echo]: patch[spec.echo] ?? "" });
+            <PartHostProvider value={host}>
+            <Renderer
+              definitionId={section.definitionRef.id}
+              props={section.props}
+              dataset={regionDataset(section, availability, projected?.example === true)}
+              composed
+              {...(projected?.noMatch === true ? { noMatch: true } : {})}
+              state={sectionState}
+              adjustment={adjustment}
+              calculatedFacts={calculations.filter((feed) => feed.sectionId === section.sectionId).map((feed) => ({
+                feed, value: Number(values[feed.key]),
+              }))}
+              statedAt={view.capturedAt}
+              {...(props.imageUrl === undefined ? {} : { imageUrl: props.imageUrl })}
+              {...(section.rowsFrom === undefined && view.availability?.[section.sectionId] === "live" ? { availablePictures: resolvedPictures(section) } : {})}
+              // Local view state stays interactive everywhere: which day is selected and which
+              // period is on screen are presentation, not a change to the node. Only the action
+              // channel is gated, because that is the one that would reach the server.
+              onStateChange={(patch: Record<string, unknown>) => {
+                if (!("selectedIndex" in fed)) {
+                  setState((current) => ({ ...current, [section.sectionId]: { ...(current[section.sectionId] ?? {}), ...patch } }));
+                }
+                /*
+                 * History cannot act, but it can still be read: a search box or a choice in a snapshot narrows what the
+                 * snapshot shows, on the page only. Its value arrives here, as the control's own view state.
+                 */
+                if (readOnly) {
+                  for (const [event, spec] of Object.entries(GRAPH_EVENTS[section.definitionRef.id] ?? {})) {
+                    if (spec.echo !== undefined && spec.echo in patch && graphRuleFor(graph, section.sectionId, event) !== undefined) {
+                      // An emptied control has no value, which an event says as an empty one.
+                      applyLocally(section, event, { [spec.echo]: patch[spec.echo] ?? "" });
+                    }
                   }
                 }
-              }
-            }}
-            {...(readOnly
-              ? {}
-              : {
-                  onAction: (action: string, payload: Record<string, unknown>) => {
-                    // A wired event changes the surface's state here and on the node; what it also does on its own, it
-                    // still does below.
-                    if (graphRuleFor(graph, section.sectionId, action) !== undefined) {
-                      applyLocally(section, action, payload);
-                      // What the leaf also does on its own reaches the node only through a binding it has.
-                      if (!actionBySection.has(section.sectionId)) return;
-                    }
-                    emitSurfaceIntent(onIntent, { sectionId: section.sectionId, action, input: payload });
-                  },
-                })}
-          />
-          {host !== undefined && projected !== undefined && <PartFooter part={projected} host={host} definitionId={section.definitionRef.id} />}
-          </PartHostProvider>
-          </SurfaceViewScope>
-        )}
-        {action !== undefined && availability !== "denied" && (
-          <span className="cc-freshness" data-section-action={action.actionBindingId}>
-            {t("widgets.surface.availableAction").replace("{label}", action.label)}
-          </span>
-        )}
+              }}
+              {...(readOnly
+                ? {}
+                : {
+                    onAction: (action: string, payload: Record<string, unknown>) => {
+                      // A wired event changes the surface's state here and on the node; what it also does on its own, it
+                      // still does below.
+                      if (graphRuleFor(graph, section.sectionId, action) !== undefined) {
+                        applyLocally(section, action, payload);
+                        // What the leaf also does on its own reaches the node only through a binding it has.
+                        if (!actionBySection.has(section.sectionId)) return;
+                      }
+                      emitSurfaceIntent(onIntent, { sectionId: section.sectionId, action, input: payload });
+                    },
+                  })}
+            />
+            {host !== undefined && projected !== undefined && <PartFooter part={projected} host={host} definitionId={section.definitionRef.id} />}
+            </PartHostProvider>
+            </SurfaceViewScope>
+          )}
+          {action !== undefined && availability !== "denied" && (
+            <span className="cc-freshness" data-section-action={action.actionBindingId}>
+              {t("widgets.surface.availableAction").replace("{label}", action.label)}
+            </span>
+          )}
+        </WidgetBoundary>
       </section>
     );
   }
