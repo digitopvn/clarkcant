@@ -2617,6 +2617,24 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 63,
+    name: "mcp_app_views",
+    // Only a new table, which an older build never reads; its rows go with their instance through the foreign key.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- A tool result drawn by the UI its MCP server names (MCP Apps). Only the node writes these rows.
+        CREATE TABLE mcp_app_views (
+          instance_id    TEXT PRIMARY KEY REFERENCES widget_instances(instance_id) ON DELETE CASCADE,
+          package_id     TEXT NOT NULL,
+          generation_id  TEXT NOT NULL,
+          capability_ref TEXT NOT NULL,
+          document       TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

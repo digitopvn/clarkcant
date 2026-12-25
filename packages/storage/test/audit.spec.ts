@@ -69,7 +69,7 @@ describe("what is written down", () => {
     // and account connection belong to; 61 counts the changes to a widget's unsaved draft; 62 keeps when a pinned view
     // was last refreshed.
     // The schema version is the count of migrations that have run.
-    expect(currentSchemaVersion(db)).toBe(62);
+    expect(currentSchemaVersion(db)).toBe(63);
   });
 
   it("reads back newest first, with the fields it was given", () => {

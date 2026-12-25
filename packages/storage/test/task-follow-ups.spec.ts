@@ -48,14 +48,14 @@ describe("a database from before work could wait for other work", () => {
     copyFileSync(before, path);
 
     let db = openDatabase({ path });
-    expect(migrate(db).applied).toEqual([58, 59, 60, 61, 62]);
+    expect(migrate(db).applied).toEqual([58, 59, 60, 61, 62, 63]);
     expect(getConversation(db, conversationId)).toMatchObject({ conversationId });
     expect(add(db, "task_second", "task_first")).toBe("added");
     closeDatabase(db);
 
     // Going back to the version before: it opens, and what it deletes leaves nobody's words behind in a table it does not know.
     db = openDatabase({ path });
-    expect(migrate(db, known57)).toEqual({ from: 62, to: 62, applied: [] });
+    expect(migrate(db, known57)).toEqual({ from: 63, to: 63, applied: [] });
     expect(recordedOldestBuild(db)).toBe(57);
     transaction(db, () => { deleteConversationRows(db, conversationId); });
     closeDatabase(db);

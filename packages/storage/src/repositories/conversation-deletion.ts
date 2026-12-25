@@ -75,7 +75,7 @@ export function deleteConversationRows(db: Database, id: string, artifactInstanc
   for (const instanceId of new Set([...instances.map((row) => row.instance_id), ...artifactInstances])) {
     const kept = db.prepare("SELECT 1 FROM pins WHERE instance_id = ? UNION SELECT 1 FROM surface_compositions WHERE instance_id = ? UNION SELECT 1 FROM widget_snapshots WHERE instance_id = ? LIMIT 1").get(instanceId, instanceId, instanceId);
     if (kept !== undefined || db.prepare("SELECT 1 FROM messages WHERE instr(document, ?) > 0 LIMIT 1").get(instanceId) !== undefined) continue;
-    for (const table of ["action_invocations", "action_bindings", "widget_live_owners", "widget_state", "package_uninstall_lifecycles", "package_instance_sources", "widget_instances"]) {
+    for (const table of ["action_invocations", "action_bindings", "widget_live_owners", "widget_state", "package_uninstall_lifecycles", "package_instance_sources", "mcp_app_views", "widget_instances"]) {
       db.prepare(`DELETE FROM ${table} WHERE instance_id = ?`).run(instanceId);
     }
   }
