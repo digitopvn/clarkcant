@@ -192,6 +192,11 @@ describe("the script that reports a widget's own failure", () => {
     expect(document.indexOf('<script nonce="n">')).toBeLessThan(document.indexOf('<script src="./main.js">'));
   });
 
+  it.each(["<!-->", "<!--->", "<!-- a --!>"])("runs before a script that follows %s, where a browser ends the comment", (comment) => {
+    const document = widgetDocument({ html: `<body>${comment}<script src="./main.js"></script></body>`, nonce: "n" });
+    expect(document.indexOf('<script nonce="n">')).toBeLessThan(document.indexOf('<script src="./main.js">'));
+  });
+
   it.each([
     ["tags that are never closed", "<a".repeat(200_000)],
     ["quoted values that hide the next tag", ' x="<b "'.repeat(50_000)],

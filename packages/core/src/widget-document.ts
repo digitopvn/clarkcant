@@ -186,6 +186,15 @@ export function widgetFailureScript(nonce: string): string {
 /** Elements whose content is text, inert or foreign markup, where `<script` is not a script this document runs first. */
 const NO_SCRIPT_INSIDE = new Set(["iframe", "math", "noembed", "noframes", "noscript", "style", "svg", "template", "textarea", "title", "xmp"]);
 
+/** Where the comment opened at `from` ends, past its close; -1 when it never does. `<!-->` closes itself, as `--!>` does. */
+function endOfComment(html: string, from: number): number {
+  if (html[from + 4] === ">") return from + 5;
+  if (html.startsWith("->", from + 4)) return from + 6;
+  const close = /--!?>/g;
+  close.lastIndex = from + 4;
+  return close.exec(html) === null ? -1 : close.lastIndex;
+}
+
 /** Where the tag opened at `from` ends, past its `>`; -1 when it never does. A quote opens a value only after `=`. */
 function endOfTag(html: string, from: number): number {
   let at = from;
@@ -223,8 +232,7 @@ function beforeFirstScript(html: string, addition: string): string | undefined {
     const opened = tagStart.exec(html)?.[1]?.toLowerCase();
     let next = at + 1;
     if (opened === "!--") {
-      const closing = html.indexOf("-->", at + 4);
-      next = closing === -1 ? -1 : closing + 3;
+      next = endOfComment(html, at);
     } else if (opened === "!" || opened === "?") {
       const closing = html.indexOf(">", at + 2);
       next = closing === -1 ? -1 : closing + 1;
