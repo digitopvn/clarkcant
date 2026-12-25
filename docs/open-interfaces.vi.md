@@ -1582,6 +1582,10 @@ lệnh kết thúc và không báo mã thoát. Lượt Claude Code ở `restrict
 không báo cả hai, và một số model của nó không giữ danh sách ở mức quyền nào. Lượt không tồn tại trả
 `404 RUN_NOT_FOUND`, query sai trả `400 INVALID_SCHEMA`. Lượt chạy và những gì nó báo bị xóa cùng hội thoại của chúng.
 
+Ứng dụng vẽ hai route này cùng `GET /work` thành một thẻ cho mỗi agent trên sân khấu, và một màn xem riêng cho một lượt
+chạy. Màn đó mở bằng `/agents`, bằng một câu nói trọn vẹn như “xem các agent”, và bằng app intent `agents.open`, mà
+`control_app` của agent có thể yêu cầu. Nút Dừng ở đó là `POST /work/{taskId}/cancel`, mỗi lần một việc.
+
 `GET /coding-agents/copies` liệt kê các bản sao làm việc mà những agent đó để lại trên máy của node, bản đổi gần nhất
 trước: `{ copies, omitted }`, tối đa 200. Mỗi bản có `copyId`, `project`, `path`, `inUse`, `bytes` (ít nhất chừng đó khi
 `bytesExact` là false) và một `digest`, cùng `goal`, `agent`, `branch`, `changedAt` và `onlyHere`

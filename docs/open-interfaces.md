@@ -1558,6 +1558,10 @@ or keep a list of steps, so it reports neither, and some of its models keep no l
 run is `404 RUN_NOT_FOUND`, and a bad query `400 INVALID_SCHEMA`. Runs and what they reported are deleted with their
 conversation.
 
+The app draws these two routes and `GET /work` as one card per agent on the stage, and as a view of one run. The view
+opens for `/agents`, for a whole sentence such as “show my agents”, and for the `agents.open` app intent, which the
+agent's `control_app` can ask for. Stop there is `POST /work/{taskId}/cancel`, one piece of work at a time.
+
 `GET /coding-agents/copies` lists the working copies those agents left on the node's machine, last changed first:
 `{ copies, omitted }`, at most 200. Each has `copyId`, `project`, `path`, `inUse`, `bytes` (at least that many when
 `bytesExact` is false) and a `digest`, and, where known, `goal`, `agent`, `branch`, `changedAt` and `onlyHere`
