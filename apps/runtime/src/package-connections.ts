@@ -6,7 +6,15 @@ import {
   type Instant,
   type ServiceConnectionRequirement,
 } from "@clarkcant/contracts";
-import { connectionBelongsHere, currentPackageSource, type InstalledSourceIdentity, mayReceive, storingSource } from "@clarkcant/core";
+import {
+  connectionBelongsHere,
+  currentPackageSource,
+  type InstalledSourceIdentity,
+  keepReplacedPackageConnection,
+  mayReceive,
+  storingSource,
+  takeBackPackageConnection,
+} from "@clarkcant/core";
 import { createPkcePair, exchangeAuthorizationCode, randomState, refreshAccessToken, type TokenExchangeResult } from "@clarkcant/integration-sdk";
 import {
   type Database,
@@ -17,6 +25,7 @@ import {
   refreshPackageConnectionTokens,
   savePackageConnection,
   type StoredConnection,
+  transaction,
 } from "@clarkcant/storage";
 
 import { isPrivateNetworkHost } from "./service-egress.ts";
@@ -42,7 +51,8 @@ import type { ServiceConnectionBroker } from "./service-host.ts";
  *      connection reads `revoked` at once, so every capability that needs it is not ready, with that as the reason.
  *
  * A connection also belongs to the source the package was installed from when it was made: another source listed under
- * the same package id is not connected, and cannot use, revoke or remove it (`package-ownership.ts` in core).
+ * the same package id is not connected, and cannot use, revoke or remove it (`package-ownership.ts` in core). When it
+ * connects its own account, the earlier source's connection is set aside and comes back with that source.
  *
  * What leaves this module is `ConnectionStatus`: no access token, refresh token, code or verifier, ever.
  */
@@ -208,6 +218,7 @@ export function createPackageConnectionBroker(options: PackageConnectionBrokerOp
 
   /** The stored connection of the package as it is installed now: one made for another source is not its own. */
   function own(packageId: string): StoredConnection | undefined {
+    takeBackPackageConnection(ownership, { principalId, packageId });
     const stored = getPackageConnection(db, principalId, packageId);
     return stored !== undefined && connectionBelongsHere(ownership, stored) ? stored : undefined;
   }
@@ -467,20 +478,25 @@ export function createPackageConnectionBroker(options: PackageConnectionBrokerOp
         audit({ packageId, provider: connection.provider, outcome: "failed", summary: `the ${connection.provider} probe failed: ${why}` });
         return { ok: false, packageId, message: `${connection.displayName} granted access, but checking the account failed (${why}), so the connection was not kept.` };
       }
+      // A renewal in flight lands on the connection it renews before that one is set aside or replaced.
+      await settled(packageId);
       const at = clock();
-      savePackageConnection(db, {
-        connectionRef: options.newId("conn"),
-        principalId,
-        packageId,
-        provider: connection.provider,
-        declarationDigest: connectionDeclarationDigest(connection),
-        state: stateFor(connection, granted),
-        grantedScopes: granted,
-        ...(exchanged.grant.expiresInSeconds === undefined ? {} : { accessExpiresAt: iso(at + exchanged.grant.expiresInSeconds * 1000) }),
-        connectedAt: iso(at),
-        ...(waiting.source === undefined ? {} : { source: JSON.stringify(waiting.source) }),
-        accessToken: exchanged.grant.accessToken,
-        ...(exchanged.grant.refreshToken === undefined ? {} : { refreshToken: exchanged.grant.refreshToken }),
+      transaction(db, () => {
+        keepReplacedPackageConnection(ownership, { principalId, packageId, next: waiting.source });
+        savePackageConnection(db, {
+          connectionRef: options.newId("conn"),
+          principalId,
+          packageId,
+          provider: connection.provider,
+          declarationDigest: connectionDeclarationDigest(connection),
+          state: stateFor(connection, granted),
+          grantedScopes: granted,
+          ...(exchanged.grant.expiresInSeconds === undefined ? {} : { accessExpiresAt: iso(at + exchanged.grant.expiresInSeconds * 1000) }),
+          connectedAt: iso(at),
+          ...(waiting.source === undefined ? {} : { source: JSON.stringify(waiting.source) }),
+          accessToken: exchanged.grant.accessToken,
+          ...(exchanged.grant.refreshToken === undefined ? {} : { refreshToken: exchanged.grant.refreshToken }),
+        });
       });
       const now = status(packageId, connection);
       audit({

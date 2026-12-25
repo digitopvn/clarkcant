@@ -2560,6 +2560,27 @@ export const MIGRATIONS: readonly Migration[] = [
 
         ALTER TABLE package_connections ADD COLUMN source TEXT;
 
+        -- An account connection that another source's connection replaced, kept with its tokens for the source it was
+        -- made for. package_connections stays one per package, which is all an older build knows how to read. Read only
+        -- by the connection broker, like package_connection_tokens.
+        CREATE TABLE package_kept_connections (
+          principal_id        TEXT NOT NULL,
+          package_id          TEXT NOT NULL,
+          source              TEXT NOT NULL,
+          connection_ref      TEXT NOT NULL,
+          provider            TEXT NOT NULL,
+          declaration_digest  TEXT NOT NULL,
+          state               TEXT NOT NULL,
+          granted_scopes      TEXT NOT NULL,
+          access_expires_at   TEXT,
+          reason              TEXT,
+          connected_at        TEXT NOT NULL,
+          updated_at          TEXT NOT NULL,
+          access_token        TEXT,
+          refresh_token       TEXT,
+          PRIMARY KEY (principal_id, package_id, source)
+        );
+
         -- A git address with credentials, as a listing named it: the fingerprint its fetched copy's folder starts with,
         -- and the address without the credentials. It is how an install known only by that folder is read as the same
         -- repository as one that recorded its source. Neither column holds a credential.

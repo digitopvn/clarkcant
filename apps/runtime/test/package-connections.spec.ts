@@ -250,11 +250,12 @@ describe("a connection over time", () => {
     expect(nodeBroker.status(PACKAGE, requirement()).state).toBe("not-connected");
   });
 
-  /** Install the package id from an npm package of this name, retiring whatever ran under the id. */
+  /** Install the package id from an npm package of this name, or a folder, retiring whatever ran under the id. */
   function installFrom(name: string): void {
     const at = new Date(clock++).toISOString();
     const generationId = `${PACKAGE}@1.0.0:${name}_${String(++counter)}`;
-    const document = { generationId, packageId: PACKAGE, version: "1.0.0", digest: `sha256:${name}`, nodeId: NODE, activatedAt: at, fetchedFrom: { kind: "npm", name } };
+    const fetchedFrom = name === "folder" ? { kind: "local" } : { kind: "npm", name };
+    const document = { generationId, packageId: PACKAGE, version: "1.0.0", digest: `sha256:${name}`, nodeId: NODE, activatedAt: at, fetchedFrom };
     db.prepare("UPDATE package_generations SET superseded_at = ? WHERE package_id = ? AND superseded_at IS NULL").run(at, PACKAGE);
     db.prepare(
       `INSERT INTO package_generations (generation_id, package_id, version, digest, node_id, code_generation, activated_at, document)
@@ -279,6 +280,37 @@ describe("a connection over time", () => {
 
     installFrom("first-author");
     expect(await nodeBroker.credential(PACKAGE, requirement())).toEqual({ ok: true, token: made.accessToken });
+  });
+
+  it("keeps each source's account while another source connects its own, and gives it back", async () => {
+    installFrom("first-author");
+    const nodeBroker = broker();
+    await connect(nodeBroker);
+    const first = tokens();
+
+    installFrom("folder");
+    installFrom("second-author");
+    expect(nodeBroker.status(PACKAGE, requirement()).state).toBe("not-connected");
+    expect((await connect(nodeBroker)).result).toMatchObject({ ok: true });
+    const second = tokens();
+    expect(second.accessToken).not.toBe(first.accessToken);
+    expect(await nodeBroker.credential(PACKAGE, requirement())).toEqual({ ok: true, token: second.accessToken });
+
+    installFrom("folder");
+    installFrom("first-author");
+    expect(await nodeBroker.credential(PACKAGE, requirement())).toEqual({ ok: true, token: first.accessToken });
+    expect(tokens()).toEqual(first);
+
+    installFrom("folder");
+    installFrom("second-author");
+    expect(await nodeBroker.credential(PACKAGE, requirement())).toEqual({ ok: true, token: second.accessToken });
+
+    // Uninstalling forgets the account of the source being uninstalled, and only that one.
+    await nodeBroker.forget(PACKAGE, requirement());
+    expect(nodeBroker.status(PACKAGE, requirement()).state).toBe("not-connected");
+    installFrom("folder");
+    installFrom("first-author");
+    expect(await nodeBroker.credential(PACKAGE, requirement())).toEqual({ ok: true, token: first.accessToken });
   });
 
   it("keeps no authorization for a source the package no longer comes from", async () => {

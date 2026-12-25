@@ -2,20 +2,27 @@ import type { Instant, PackageGeneration } from "@clarkcant/contracts";
 import {
   allRows,
   type Database,
+  deleteKeptPackageConnection,
   deleteKeptPackageSecret,
+  getPackageConnection,
   getPackageInstanceSource,
   getPackageSecretSource,
   getSecretMetadata,
+  inTransaction,
+  keepPackageConnection,
   keepPackageSecret,
+  keptPackageConnectionSources,
   listKeptPackageSecrets,
   oneRow,
   packageConnectionsOf,
   parseJson,
   putPackageInstanceSource,
   putPackageSecretSource,
+  restoreKeptPackageConnection,
   secretsNamingConsumer,
   setPackageConnectionSource,
   type StoredConnection,
+  transaction,
 } from "@clarkcant/storage";
 
 import {
@@ -269,4 +276,49 @@ function connectionOwner(deps: OwnershipDeps, connection: StoredConnection): Ins
 /** Whether the installed package is handed this stored connection, and so may use, revoke or remove it. */
 export function connectionBelongsHere(deps: OwnershipDeps, connection: StoredConnection): boolean {
   return mayReceive(connectionOwner(deps, connection), currentPackageSource(deps, connection.packageId));
+}
+
+/**
+ * Before a connection is saved for a package: set aside the one it would replace that belongs to another source, so that
+ * source finds its account again. The new connection supersedes one the same source had set aside.
+ */
+export function keepReplacedPackageConnection(
+  deps: OwnershipDeps,
+  input: { principalId: string; packageId: string; next: InstalledSourceIdentity | undefined },
+): void {
+  const { principalId, packageId, next } = input;
+  if (next !== undefined) {
+    for (const source of keptPackageConnectionSources(deps.db, principalId, packageId)) {
+      if (sameOwner(readSource(deps, source), next)) deleteKeptPackageConnection(deps.db, { principalId, packageId, source });
+    }
+  }
+  const stored = getPackageConnection(deps.db, principalId, packageId);
+  if (stored === undefined) return;
+  const owner = connectionOwner(deps, stored);
+  // What only folder installs had is taken over by whoever connects next.
+  if (owner === undefined || (next !== undefined && (owner.kind === "local" || sameOwner(owner, next)))) return;
+  keepPackageConnection(deps.db, { principalId, packageId, source: JSON.stringify(owner) });
+}
+
+/**
+ * Make the connection set aside for the installed source the package's connection again, when another source's
+ * connection, or none, is in its place. The one it displaces is set aside for its own source.
+ */
+export function takeBackPackageConnection(deps: OwnershipDeps, input: { principalId: string; packageId: string }): void {
+  const { principalId, packageId } = input;
+  const kept = keptPackageConnectionSources(deps.db, principalId, packageId);
+  if (kept.length === 0) return;
+  const stored = getPackageConnection(deps.db, principalId, packageId);
+  if (stored !== undefined && connectionBelongsHere(deps, stored)) return;
+  const source = storingSource(deps, packageId);
+  if (source === undefined) return;
+  const own = kept.find((candidate) => sameOwner(readSource(deps, candidate), source));
+  if (own === undefined) return;
+  const swap = (): void => {
+    const owner = stored === undefined ? undefined : connectionOwner(deps, stored);
+    if (owner !== undefined) keepPackageConnection(deps.db, { principalId, packageId, source: JSON.stringify(owner) });
+    restoreKeptPackageConnection(deps.db, { principalId, packageId, source: own });
+  };
+  if (inTransaction(deps.db)) swap();
+  else transaction(deps.db, swap);
 }
