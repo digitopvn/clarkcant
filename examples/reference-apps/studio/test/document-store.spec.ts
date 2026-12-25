@@ -41,13 +41,15 @@ afterEach(() => {
 describe("saving versions of a document", () => {
   it("refuses a change that was built on one the node refused, and takes the next one", async () => {
     const node = nodeRefusingOnce();
-    const store = createDocumentStore({ api: node.api, parse: JSON.parse, serialize: JSON.stringify, nameOf: () => "deck" });
+    const store = createDocumentStore({ api: node.api, parse: JSON.parse, serialize: JSON.stringify, nameOf: () => "deck", onElsewhere: () => undefined });
     await store.load();
-    const [first, second] = await Promise.all([store.commit({ a: 1 }, "you"), store.commit({ a: 1, b: 2 }, "you")]);
+    // The store is plain script: its types say nothing of what a save resolves to.
+    const commit = (next: object) => store.commit(next, "you") as unknown as Promise<{ ok: boolean }>;
+    const [first, second] = await Promise.all([commit({ a: 1 }), commit({ a: 1, b: 2 })]);
     expect(first.ok).toBe(false);
     expect(second.ok).toBe(false);
     expect(node.writes()).toBe(1);
-    expect((await store.commit({ b: 2 }, "you")).ok).toBe(true);
+    expect((await commit({ b: 2 })).ok).toBe(true);
     expect(store.document()).toEqual({ b: 2 });
   });
 });
