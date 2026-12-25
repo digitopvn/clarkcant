@@ -606,7 +606,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
         // What the widgets the person changed show now, read from the same documents the turn's UI note is built from.
         ui: { deps: () => deps.services().conductor, conversationId: turn.conversationId },
         // "Make every scene 10% shorter": the same typed edit the view's own controls send, through the same binding.
-        editView: { services: deps.services, conversationId: turn.conversationId, widgetTarget: turn.widgetTarget, origin: turn.origin },
+        editView: { services: deps.services, conversationId: turn.conversationId, widgetTarget: turn.widgetTarget, viewInFront: turn.viewInFront, origin: turn.origin },
         // "From now on, when X happens, do Y": kept for the owner, reporting in the conversation it was set up in, and
         // given only folders this node owns — the same set the dispatcher checks again before a worker starts.
         automations: {

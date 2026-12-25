@@ -11,6 +11,7 @@ import type { CanvasIntent } from "./canvas-intent.ts";
 import { canvasShortcut } from "./canvas-keys.ts";
 import { resultIn, type CanvasResult } from "./canvas-results.ts";
 import { isBeside, storageOr } from "./canvas-state.ts";
+import { viewHistoryIn, watchWorkingView } from "./views-on-screen.ts";
 import { readScreenShape } from "../workspace/projection/screen-shape.ts";
 
 /** How often another screen's edits are looked for while the canvas is on screen. The node does not push yet. */
@@ -49,6 +50,8 @@ export interface Canvas {
   presented: string | undefined;
   /** The mini-app shown on its own or chosen there, whichever conversation it came from. */
   miniApp: string | undefined;
+  /** The composed view the person last pressed or typed in, while it is still on screen: what a typed request is about. */
+  workingView: () => string | undefined;
   /** Set on every render of the conversation, and read when something is asked for. */
   chat: RefObject<CanvasChat>;
   /** The canvas's part in `useAppIntentSurfaces`. */
@@ -99,6 +102,7 @@ export function useCanvas(client: GatewayClient, conversationId: string | undefi
           return result === undefined ? undefined : sized(result);
         },
         held: () => document.activeElement?.closest("[data-canvas-content]")?.closest<HTMLElement>("[data-canvas-item]")?.dataset.canvasItem,
+        views: viewHistoryIn(() => document),
       }),
     };
   });
@@ -123,6 +127,14 @@ export function useCanvas(client: GatewayClient, conversationId: string | undefi
   const presented = useSyncExternalStore(subscribe, () => controller.presents(chat.current.conversationId));
 
   const miniApp = useSyncExternalStore(subscribe, controller.miniApp);
+
+  /* Watched from the start: the view is often pressed before the canvas has anything to say about it. */
+  const working = useRef<ReturnType<typeof watchWorkingView>>(undefined);
+  useEffect(() => {
+    working.current = watchWorkingView(document);
+    return () => working.current?.stop();
+  }, []);
+  const workingView = useCallback(() => working.current?.current(), []);
 
   useEffect(() => {
     if (!open) return;
@@ -197,5 +209,5 @@ export function useCanvas(client: GatewayClient, conversationId: string | undefi
     }),
     [controller],
   );
-  return { controller, clientId, offered, refreshOffered, open, place, known, running, presented, miniApp, chat, intents: calls.intents, puts: offered ? calls.puts : undefined };
+  return { controller, clientId, offered, refreshOffered, open, place, known, running, presented, miniApp, workingView, chat, intents: calls.intents, puts: offered ? calls.puts : undefined };
 }

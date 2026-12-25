@@ -22,7 +22,10 @@ interface Member {
   groupId: GroupId | null;
 }
 
-export type CanvasStep =
+/** `at`: when it was done, or done again. It says whether this or a change inside a view was the newer. */
+export type CanvasStep = StepTaken & { at?: string };
+
+type StepTaken =
   /** `commandId`: the one command that arranged them all, which the node can take back exactly. */
   | { kind: "arranged"; placements: readonly { itemId: ItemId; from: Box; to: Box }[]; commandId?: string }
   /** `item`: as it was when it was last put there or taken off. */
@@ -46,6 +49,7 @@ export interface CanvasHistoryDeps {
   edit: (change: SceneEdit) => SceneDispatch;
   select: (itemIds: readonly ItemId[]) => void;
   changed: (can: { undoable: boolean; redoable: boolean }) => void;
+  now?: () => Date;
 }
 
 /** `kept`: the change could not be sent now, so the step is still there for later. */
@@ -91,6 +95,9 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
   let unsent = false;
   /** Where steps go while they are all part of one request. */
   let together: CanvasStep[] | undefined;
+  /** Counts every change to what can be taken back or done again. */
+  let version = 0;
+  const stamped = (step: CanvasStep): CanvasStep => ({ ...step, at: (deps.now ?? (() => new Date()))().toISOString() });
 
   const itemOf = (itemId: ItemId): SceneItem | undefined => scene()?.items.find((item) => item.itemId === itemId);
   const groupOf = (groupId: string) => scene()?.groups.find((group) => group.groupId === groupId);
@@ -111,6 +118,7 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
   function keep(next: { undos?: readonly CanvasStep[]; redos?: readonly CanvasStep[] }): void {
     undos = (next.undos ?? undos).slice(-STEPS_MAX);
     redos = (next.redos ?? redos).slice(-STEPS_MAX);
+    version += 1;
     save();
     deps.changed({ undoable: undos.length > 0, redoable: redos.length > 0 });
   }
@@ -370,7 +378,7 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
     record(step: CanvasStep): void {
       here();
       const item = step.kind === "added" ? itemOf(step.itemId) : undefined;
-      const whole = step.kind === "added" && item !== undefined ? { ...step, item } : step;
+      const whole = stamped(step.kind === "added" && item !== undefined ? { ...step, item } : step);
       if (together === undefined) keep({ undos: [...undos, whole], redos: [] });
       else together.push(whole);
     },
@@ -390,12 +398,14 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
       }
       const [first] = steps;
       if (first === undefined) return undefined;
-      const step: CanvasStep = steps.length === 1 ? first : { kind: "several", steps };
+      const step = steps.length === 1 ? first : stamped({ kind: "several", steps });
       keep({ undos: [...undos, step], redos: [] });
       return step;
     },
     /** The newest step that can be taken back. */
     latest: (): CanvasStep | undefined => undos.at(-1),
+    /** Changes whenever what can be taken back or done again does. */
+    version: (): number => version,
     /** The step the last sentence made: what "à nhầm, ảnh núi" takes back. Kept with the tab like the steps, so a reload in between loses nothing. */
     asked: (): CanvasStep | undefined => asked,
     setAsked(step: CanvasStep | undefined): void {
@@ -408,6 +418,6 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
     /** What was removed last, whatever was done after that. */
     undoRemoval: (): HistoryResult => back((step) => step.kind === "removed"),
     undoLayout: (): HistoryResult => back((step) => step.kind === "arranged"),
-    redo: (): HistoryResult => go(() => redos, () => true, doAgain, (rest, step) => keep({ redos: rest, ...(step === undefined ? {} : { undos: [...undos, step] }) })),
+    redo: (): HistoryResult => go(() => redos, () => true, doAgain, (rest, step) => keep({ redos: rest, ...(step === undefined ? {} : { undos: [...undos, stamped(step)] }) })),
   };
 }

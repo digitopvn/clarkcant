@@ -168,7 +168,9 @@ export function CompositionBar({ handle, host, history }: { handle: CompositionH
   const gaps = spec.gaps ?? [];
 
   return (
-    <div className="cc-composition" data-composition-bar="true" data-editable={editable ? "true" : "false"} data-stale-rows={stale.length} data-missing-rows={missing.length}>
+    <div className="cc-composition" data-composition-bar="true" data-editable={editable ? "true" : "false"} data-stale-rows={stale.length} data-missing-rows={missing.length}
+      // What Undo and Redo would do here, and when: an Undo asked for in words picks the newest (`views-on-screen.ts`).
+      data-changed-at={undo?.at} data-changed-what={undo && name(undo.summary)} data-redo-what={redo && name(redo.summary)}>
       {editable ? (
         <div className="cc-composition-tools">
           <button type="button" className="cc-action" data-composition-undo="true" aria-disabled={undo === undefined} onClick={() => { if (undo !== undefined) handle.step("data.undo"); }}

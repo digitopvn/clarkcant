@@ -178,6 +178,7 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
     /** See `UserMessageInput.pointedAt`, carried through unchanged: a fixture's real tool is given the same things. */
     pointedAt?: () => readonly PointedThing[];
     widgetTarget?: ModelTurnInput["widgetTarget"];
+    viewInFront?: string;
     /** The turn's interface language (`ConductorDeps.locale`), for the words a composed surface shows the person. */
     locale: AppIntentLocale;
   }) => Promise<{ block: MessageBlock; text: string } | undefined>;
@@ -270,6 +271,11 @@ export interface ModelTurnInput {
   projectTimer?: { name: string; current: () => boolean };
   /** Host-only constraint on a focused voice turn. An empty prompt does not release it. */
   widgetTarget?: { instanceId: string; current: () => boolean };
+  /**
+   * The composed view the person was working in when they sent the message. Only a default for an edit that names no
+   * view: unlike `widgetTarget` it limits nothing else the turn may do.
+   */
+  viewInFront?: string;
   /** See UserMessageInput.commandLimit. */
   commandLimit?: UserMessageInput["commandLimit"];
   /** See UserMessageInput.elsewhere. */
@@ -519,6 +525,8 @@ export interface UserMessageInput {
   /** What the sentence points at, for a tool of this turn that hands things over. Read when it is asked for. */
   pointedAt?: () => readonly PointedThing[];
   widgetTarget?: ModelTurnInput["widgetTarget"];
+  /** See `ModelTurnInput.viewInFront`, carried through unchanged. */
+  viewInFront?: string;
   /**
    * Which surface this message came in on: the composer, or a spoken sentence the deterministic
    * matcher and the widget resolver both passed on.
@@ -896,6 +904,7 @@ export async function handleUserMessage(
       ...(input.dataAtStart === undefined ? {} : { dataAtStart: input.dataAtStart }),
       ...(input.pointedAt && { pointedAt: input.pointedAt }),
       ...(input.widgetTarget && { widgetTarget: input.widgetTarget }),
+      ...(input.viewInFront === undefined ? {} : { viewInFront: input.viewInFront }),
       locale,
     });
     if (composed !== undefined) {
@@ -1126,6 +1135,7 @@ async function runModelTurn(
       ...(input.dataAtStart === undefined ? {} : { dataAtStart: input.dataAtStart }),
       ...(input.pointedAt && { pointedAt: input.pointedAt }),
       ...(input.widgetTarget && { widgetTarget: input.widgetTarget }),
+      ...(input.viewInFront === undefined ? {} : { viewInFront: input.viewInFront }),
       ...(input.channel === undefined ? {} : { channel: input.channel }),
       ...(input.origin === undefined ? {} : { origin: input.origin }),
       ...(personAsked(input) ? { personAsked: true as const } : {}),

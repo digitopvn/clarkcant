@@ -150,7 +150,7 @@ describe("a change not yet saved when the page is reloaded", () => {
     const kept = new Map<string, string>();
     return { kept, getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) };
   };
-  const words = { operation: "data.edit", edit: LONGER, gesture: "g1", answer: "unreachable", summary: { kind: "set", table: "scenes", row: "s2", name: "Chợ nổi", fields: ["title", "length"] } } as const;
+  const words: Omit<UnkeptEdit, "base"> = { operation: "data.edit", edit: LONGER, gesture: "g1", answer: "unreachable", summary: { kind: "set", table: "scenes", row: "s2", name: "Chợ nổi", fields: ["title", "length"] } };
 
   it("comes back with the surface, and is judged against the first rows read", () => {
     const storage = tab();

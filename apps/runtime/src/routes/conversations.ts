@@ -1193,6 +1193,15 @@ function personPlace(services: Pick<NodeServices, "exposure">, request: GatewayR
 }
 
 /**
+ * The composed view the person says they are working in, sent with their message, so an edit asked for in words changes
+ * that one. Only theirs is taken: what a program says is in front of it points nowhere.
+ */
+function viewInFront(request: GatewayRequest, openMiniApp: unknown): { viewInFront?: string } {
+  const instanceId = openMiniAppSchema.safeParse(openMiniApp).data;
+  return instanceId === undefined || composerSurface(request).origin !== "person" ? {} : { viewInFront: instanceId };
+}
+
+/**
  * Whether the caller said it can hand a `widget-perform` of this version to a mounted frame and report back
  * (`WIDGET_PERFORM_HEADER`). The node's own page says so; a relay, the CLI or an older page does not, and is never sent
  * one: the dispatch then learns at once that nobody can ask a frame, instead of waiting for a report that cannot come.
@@ -1740,6 +1749,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       referenceBlocks: references.blocks,
       ...hostTurn,
       ...(sent.pointed && { note: sent.pointed.note, dataAtStart: sent.pointed.dataAtStart, pointedAt: sent.pointed.pointedAt }),
+      ...viewInFront(request, parsed.value.openMiniApp),
       // Only the demo path asks for a scripted sample; a real message never gets one.
       ...(parsed.value.demo === true ? { demo: true } : {}),
       ...composerSurface(request),
@@ -1868,6 +1878,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
               }),
               ...(parsed.value.demo === true ? { demo: true } : {}),
               ...composerSurface(request),
+              ...viewInFront(request, parsed.value.openMiniApp),
               ...personPlace(services, request),
               performsWidgets: performsWidgets(request),
               pointed: sent.pointed,
@@ -3136,6 +3147,7 @@ async function streamUserMessage(
     origin?: TurnOrigin;
     elsewhere?: true;
     pointed?: Extract<MeantTurn, { kind: "data" }> | undefined;
+    viewInFront?: string;
   },
   send: (chunk: string) => void,
 ): Promise<void> {
@@ -3153,6 +3165,7 @@ async function streamUserMessage(
       ...(input.origin === undefined ? {} : { origin: input.origin }),
       ...(input.elsewhere ? { elsewhere: true as const } : {}),
       ...(input.pointed && { note: input.pointed.note, dataAtStart: input.pointed.dataAtStart, pointedAt: input.pointed.pointedAt }),
+      ...(input.viewInFront === undefined ? {} : { viewInFront: input.viewInFront }),
       emit: (event) => {
         // One frame per event the turn produced, named as the turn named it. Translating here would
         // mean two vocabularies for the same facts, and the transcript stores one of them.

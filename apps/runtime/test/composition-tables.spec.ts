@@ -510,6 +510,18 @@ describe("changing a composed surface", () => {
     expect([kept.tables.scenes?.length, kept.past.length]).toEqual([3, 1]);
   });
 
+  it("changes the view the person is working in when the edit names none, not the newest one", async () => {
+    const older = place(TABLE_EXAMPLE);
+    const newer = place(TABLE_EXAMPLE, "msg_tables_later");
+    const change = (rate: number, viewInFront: string) => createEditViewTool({ services: () => services, conversationId: CONVERSATION, viewInFront: () => viewInFront })
+      .execute({ action: "edit", edit: { kind: "set", table: "scenes", row: "s1", cells: { rate } } });
+    await change(42, older);
+    expect([(await documentOf(older)).past.length, (await documentOf(newer)).past.length]).toEqual([1, 0]);
+    // A view of another conversation points nowhere here: the newest is meant.
+    await change(43, "wi_of_another_conversation");
+    expect([(await documentOf(older)).past.length, (await documentOf(newer)).past.length]).toEqual([1, 1]);
+  });
+
   it("tells Clark whose change it took back", async () => {
     const instanceId = place(TABLE_EXAMPLE);
     await tool().execute({ action: "edit", edit: { kind: "set", table: "scenes", row: "s1", cells: { rate: 42 } } });

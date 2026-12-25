@@ -924,7 +924,8 @@ than a page can redo while a person drags.
 - **One kind of edit.** A drag, an arrow key, a typed value, a control and a sentence all become the same typed edit,
   sent through the surface's own view bindings (`data.edit`, `data.propose`, `data.apply`, `data.discard`, `data.undo`,
   `data.redo`). Clark changes a surface that is already shown with the `edit_view` tool, which presses the same
-  bindings, so nothing is drawn again and the rest of the person's changes stay.
+  bindings, so nothing is drawn again and the rest of the person's changes stay. When a sentence names no view, it means
+  the one the person is working in (last pressed or typed in, and still on screen), or else the newest one.
 - **Shown at once, kept by the node.** The page applies an edit with the functions the node uses, then sends it under
   the surface's revision. The node applies it again to the rows it stored. Moves of one gesture are one step; the last
   50 steps can be undone, also after a restart.

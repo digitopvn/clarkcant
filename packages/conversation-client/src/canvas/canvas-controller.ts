@@ -44,6 +44,7 @@ import { firstWords, groupTitle, itemTitle, recallCandidates } from "./item-name
 import { chooseLive } from "./live-budget.ts";
 import { inOrder, selectFromWords } from "./selection.ts";
 import { movedBy } from "./spoken-moves.ts";
+import { createTypedUndo, type ViewHistory } from "./views-on-screen.ts";
 
 const KEY = {
   open: "clarkcant.canvas.open",
@@ -90,6 +91,8 @@ export interface CanvasControllerDeps {
   latestResult: () => CanvasResult | undefined;
   /** The item whose widget the keyboard is in now. */
   held?: () => string | undefined;
+  /** What can be taken back inside the views on screen, for an Undo asked for in words. */
+  views?: ViewHistory;
   /** Whether chat and canvas share this screen until the person says otherwise, where there is room for both. */
   sideBySide?: boolean;
   now?: () => Date;
@@ -385,6 +388,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
   const history = createCanvasHistory({
     storage: tab,
     key: KEY.history,
+    now,
     scene,
     edit: (change) => edit(change),
     select: (selection) => store?.setView({ selection: [...selection] }),
@@ -393,6 +397,11 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     },
   });
   state = { ...state, ...history.can() };
+  const typed = createTypedUndo(deps.views ?? { newest: () => undefined, press: () => undefined }, {
+    latestAt: () => history.latest()?.at,
+    redoable: () => history.can().redoable,
+    version: history.version,
+  });
 
   /** What happened, in words. A change that could not be sent has said so already, and is still there to be taken back. */
   function told(result: HistoryResult, said: { done: MessageKey; nothing: MessageKey; changed: MessageKey }): boolean {
@@ -912,9 +921,13 @@ export function createCanvasController(deps: CanvasControllerDeps) {
         return state.said?.text;
       }
       case "canvas.undo":
-      case "canvas.redo":
+      case "canvas.redo": {
+        // The person's newest change may be one made inside a view: that view's own Undo takes it back.
+        const inView = intent.canvasRemoval === true ? undefined : intent.kind === "canvas.redo" ? typed.redo() : typed.undo();
+        if (inView !== undefined) return say(intent.kind === "canvas.redo" ? "composition.said.redone" : "composition.said.undone", { what: inView });
         if (!(intent.kind === "canvas.redo" ? redo() : intent.canvasRemoval === true ? restore() : undo())) throw new Error(state.said?.text ?? t("canvas.said.nothingToUndo"));
         return state.said?.text;
+      }
       case "canvas.view":
         return changeView(intent.canvasView ?? "in");
       case "canvas.change":

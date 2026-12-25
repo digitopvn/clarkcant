@@ -925,7 +925,8 @@ dùng đang kéo.
 - **Một loại chỉnh sửa duy nhất.** Kéo, phím mũi tên, giá trị gõ vào, nút điều khiển và một câu nói đều thành cùng một
   chỉnh sửa có kiểu, gửi qua các view binding của chính bề mặt (`data.edit`, `data.propose`, `data.apply`,
   `data.discard`, `data.undo`, `data.redo`). Clark sửa một bề mặt đang hiện bằng tool `edit_view`, tool này bấm đúng các
-  binding đó, nên không có gì phải vẽ lại và những thay đổi khác của người dùng vẫn còn.
+  binding đó, nên không có gì phải vẽ lại và những thay đổi khác của người dùng vẫn còn. Khi câu nói không nêu bản xem
+  nào, đó là bản người dùng đang làm việc (vừa bấm hoặc gõ vào, và còn trên màn hình), nếu không có thì là bản mới nhất.
 - **Thấy ngay, node giữ.** Trang áp dụng chỉnh sửa bằng đúng các hàm mà node dùng, rồi gửi đi theo revision của bề mặt.
   Node áp lại lên các dòng nó đã lưu. Các lần dời trong một cử chỉ là một bước; hoàn tác được 50 bước gần nhất, kể cả
   sau khi khởi động lại.

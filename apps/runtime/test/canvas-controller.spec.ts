@@ -12,6 +12,8 @@ import { storageOr } from "../../../packages/conversation-client/src/canvas/canv
 import { LIVE_LIMIT, LIVE_ZOOM } from "../../../packages/conversation-client/src/canvas/live-budget.ts";
 import { MESSAGES_CANVAS_CHANGE_VI } from "../../../packages/conversation-client/src/i18n/messages-canvas-change.ts";
 import { MESSAGES_CANVAS_VI } from "../../../packages/conversation-client/src/i18n/messages-canvas.ts";
+import { MESSAGES_COMPOSITION_VI } from "../../../packages/conversation-client/src/i18n/messages-composition.ts";
+import type { ViewHistory } from "../../../packages/conversation-client/src/canvas/views-on-screen.ts";
 import { createWorkspaceApi, type TextStorage, type WorkspaceApi } from "../../../packages/conversation-client/src/workspace/index.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
@@ -39,7 +41,7 @@ afterEach(async () => {
 });
 
 const moment = () => new Date(clock).toISOString() as never;
-const vi_: Readonly<Record<string, string>> = { ...MESSAGES_CANVAS_VI, ...MESSAGES_CANVAS_CHANGE_VI };
+const vi_: Readonly<Record<string, string>> = { ...MESSAGES_CANVAS_VI, ...MESSAGES_CANVAS_CHANGE_VI, ...MESSAGES_COMPOSITION_VI };
 
 interface Screen {
   canvas: CanvasController;
@@ -53,10 +55,10 @@ interface Screen {
   synced(): Promise<void>;
 }
 
-function screen(name: string, storage: { tab?: TextStorage; device?: TextStorage } = {}): Screen {
+function screen(name: string, storage: { tab?: TextStorage; device?: TextStorage; views?: ViewHistory } = {}): Screen {
   const wire = { online: true };
   const latest: Screen["latest"] = { result: undefined };
-  const { tab = storageOr(() => undefined), device = storageOr(() => undefined) } = storage;
+  const { tab = storageOr(() => undefined), device = storageOr(() => undefined), views } = storage;
   const api = createWorkspaceApi(async (method, path, body) => {
     if (!wire.online) throw new TypeError("fetch failed");
     const [pathname = "", search = ""] = path.split("?");
@@ -72,7 +74,7 @@ function screen(name: string, storage: { tab?: TextStorage; device?: TextStorage
     return answer;
   });
   const canvas = createCanvasController({
-    api, clientId: `client_${name}` as WorkspaceClientId, tab, device, text: () => (key) => vi_[key] ?? key, latestResult: () => latest.result, now: () => new Date((clock += 1000)),
+    api, clientId: `client_${name}` as WorkspaceClientId, tab, device, text: () => (key) => vi_[key] ?? key, latestResult: () => latest.result, now: () => new Date((clock += 1000)), ...(views === undefined ? {} : { views }),
   });
   open.push(canvas);
   const items = () => canvas.getState().store?.scene?.items ?? [];
@@ -382,6 +384,30 @@ describe("arranging and taking it back", () => {
     })(), "it stops while something is still in view").rejects.toThrow(vi_["canvas.problem.nothingThere"]);
     expect(canvas.camera().x).toBeLessThanOrEqual(x);
     expect(titled("Một").position, "only the view moves").toEqual(position);
+  });
+
+  it("takes back a change made inside a view when the words came after it, and its own once that is the newer", async () => {
+    let changed: string | undefined;
+    const pressed: string[] = [];
+    const on = await opened("desktop", {
+      views: {
+        newest: () => (changed === undefined ? undefined : { instanceId: "wi_tracker", at: changed }),
+        press: (instanceId, way) => {
+          pressed.push(`${way} ${instanceId}`);
+          if (way === "undo") changed = undefined;
+          return "sửa Số lượng của Chị Lan";
+        },
+      },
+    });
+    await withNotes(on, "Một");
+    changed = new Date((clock += 1000)).toISOString();
+    expect(await on.canvas.run({ kind: "canvas.undo" })).toBe("Đã hoàn tác: sửa Số lượng của Chị Lan.");
+    expect(on.items(), "the canvas is as it was").toHaveLength(1);
+    expect(await on.canvas.run({ kind: "canvas.redo" })).toBe("Đã làm lại: sửa Số lượng của Chị Lan.");
+    // A change in the view older than what the canvas did last: the canvas takes its own back.
+    changed = new Date(clock - 3_600_000).toISOString();
+    expect(await on.canvas.run({ kind: "canvas.undo" })).toBe(vi_["canvas.said.undone"]);
+    expect(pressed).toEqual(["undo wi_tracker", "redo wi_tracker"]);
   });
 
   it("takes nothing back on another canvas, or from words that are not its own", async () => {
