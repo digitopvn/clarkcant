@@ -81,6 +81,10 @@ export function readPackageFile(input: {
       message: "this node can only serve a package whose bytes it already has, and this entry names another source",
     };
   }
+  // A checkout's own `.git` is left out of the package's digest, so nothing under it is part of the package.
+  if (input.relativePath.split(/[\\/]/).some((segment) => segment.toLowerCase() === ".git")) {
+    return { ok: false, code: "FILE_NOT_FOUND", message: "the package has no such file" };
+  }
 
   const lexicalRoot = resolve(input.entry.source.path);
   const lexicalCandidate = resolve(join(lexicalRoot, normalize(input.relativePath)));

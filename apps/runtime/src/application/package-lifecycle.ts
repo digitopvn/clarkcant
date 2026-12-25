@@ -8,7 +8,7 @@ import {
   packageGenerations,
   readExecutionPolicy,
   recordEffectExecution,
-  resolveLocalSource,
+  installedSource,
   restorePackage,
   rollbackPackage,
   uninstallPackage,
@@ -97,10 +97,9 @@ function entriesOf(entries: readonly DirectoryEntry[], packageId: string): Direc
 function widgetIdsOf(entries: readonly DirectoryEntry[], cacheRoot: string, generations: readonly PackageGeneration[]): string[] {
   const ids = new Set<string>();
   for (const entry of entries) {
-    const installs = entry.source.kind === "local" ? generations.filter((generation) => generation.version === entry.version) : [undefined];
-    for (const generation of installs) {
-      const source = resolveLocalSource(entry, cacheRoot, generation);
-      if (source.kind === "local") for (const id of declaredWidgetIds(source.path)) ids.add(id);
+    for (const generation of generations.filter((candidate) => candidate.version === entry.version)) {
+      const source = installedSource(entry, cacheRoot, generation);
+      if (source?.kind === "local") for (const id of declaredWidgetIds(source.path)) ids.add(id);
     }
   }
   return [...ids];

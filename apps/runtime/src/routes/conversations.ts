@@ -45,6 +45,7 @@ import {
   activeGenerations,
   activePackageVersions,
   installedDirectoryEntries,
+  installedSource,
   skippedAtInstallFor,
   notInstalledAsListedMessage,
   brokeredCapabilities,
@@ -311,7 +312,21 @@ export function locateIsolatedFrame(runtime: { dataDir: string; db: Database; id
    * listing that no longer names what that generation installed is withheld, not read from the path.
    */
   const installed = installedDirectoryEntries(index.kind === "configured" ? index.entries : [], generations, cacheRoot);
-  const { entries } = installed;
+  // An installed package is described only from the bytes that were installed, as its frame serves them.
+  const entries = installed.entries.flatMap((entry) => {
+    const generation = generations.find((candidate) =>
+      entry.source.kind === "local"
+        ? candidate.snapshotDigest === undefined && idsOf(entry).includes(candidate.packageId)
+        : candidate.packageId === entry.packageId && candidate.version === entry.version,
+    );
+    if (generation === undefined) return [entry];
+    const source = installedSource(entry, cacheRoot, generation);
+    if (source === undefined) {
+      installed.withheld.push({ entry, generation });
+      return [];
+    }
+    return [{ ...entry, source }];
+  });
   const found = findIsolatedFrame({
     /*
      * While a version of a package is active, only that version's code runs: after a rollback a definition that exists

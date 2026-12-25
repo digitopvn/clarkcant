@@ -5,6 +5,7 @@ import type { DirectoryEntry } from "@clarkcant/contracts";
 import {
   activeGenerations,
   installedDirectoryEntries,
+  installedSource,
   notInstalledAsListedMessage,
   readPackage,
   readPackageFile,
@@ -52,11 +53,9 @@ export function handleWidgetServingRoutes(deps: WidgetServingRouteDeps): Gateway
    * listing that no longer names what that generation installed is withheld rather than read from the path, and is
    * refused the way the files route refuses it.
    */
-  const installed = installedDirectoryEntries(
-    index.entries,
-    activeGenerations({ db: deps.runtime.db, nodeId: deps.runtime.identity.nodeId }),
-    join(deps.runtime.dataDir, "package-cache"),
-  );
+  const generations = activeGenerations({ db: deps.runtime.db, nodeId: deps.runtime.identity.nodeId });
+  const cacheRoot = join(deps.runtime.dataDir, "package-cache");
+  const installed = installedDirectoryEntries(index.entries, generations, cacheRoot);
   const names = (candidate: DirectoryEntry) => candidate.packageId === grant.packageId && candidate.version === grant.version;
   const entry = installed.entries.find(names);
   if (entry === undefined) {
@@ -65,7 +64,22 @@ export function handleWidgetServingRoutes(deps: WidgetServingRouteDeps): Gateway
     }
     return fail(404, "NOT_IN_DIRECTORY", "the package this grant names is no longer in the directory");
   }
-  const file = readPackageFile({ entry, relativePath: segments.slice(2).join("/") });
+  /*
+   * A git or npm listing is served from the node's fetched copy, and only when that copy is what the active generation
+   * installed. A local listing with a snapshot was resolved above; one installed without a snapshot is checked too.
+   */
+  let served = entry;
+  const localPath = entry.source.kind === "local" ? entry.source.path : undefined;
+  const generation = generations.find((candidate) => candidate.packageId === entry.packageId || candidate.packageId === localPath);
+  if (entry.source.kind !== "local" && generation === undefined) {
+    return fail(409, "NOT_INSTALLED", `${grant.packageId}@${grant.version} is not installed on this node`);
+  }
+  if (generation !== undefined && generation.snapshotDigest === undefined) {
+    const source = installedSource(entry, cacheRoot, generation);
+    if (source === undefined) return fail(409, "NOT_INSTALLED", notInstalledAsListedMessage(grant.packageId, grant.version));
+    served = { ...entry, source };
+  }
+  const file = readPackageFile({ entry: served, relativePath: segments.slice(2).join("/") });
   if (!file.ok) {
     return fail(
       file.code === "FILE_NOT_FOUND" ? 404 : file.code === "FILE_OUTSIDE_PACKAGE" ? 403 : 409,
@@ -82,9 +96,9 @@ export function handleWidgetServingRoutes(deps: WidgetServingRouteDeps): Gateway
     const nonce = randomUUID().replaceAll("-", "");
     // Same rule as the bearer-authenticated package route: `connect-src` reflects what this package's own
     // manifest declared, not the frame grant's request. `readPackageFile` above only succeeds for a
-    // `kind: "local"` entry, so `entry.source` is a local source by the time this line runs.
+    // `kind: "local"` entry, so `served.source` is a local source by the time this line runs.
     const allowedOrigins =
-      entry.source.kind === "local" ? (readPackage(entry.source.path).manifest.permissions?.networkOrigins ?? []) : [];
+      served.source.kind === "local" ? (readPackage(served.source.path).manifest.permissions?.networkOrigins ?? []) : [];
     const document = widgetDocument({
       html: file.bytes.toString("utf8"),
       nonce,

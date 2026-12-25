@@ -41,7 +41,7 @@ import {
   readPackage,
   registerCapability,
   type RegistryDeps,
-  resolveLocalSource,
+  installedSource,
   updateReadiness,
 } from "@clarkcant/core";
 import {
@@ -1384,7 +1384,7 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
  */
 export function packageRootFrom(entries: readonly DirectoryEntry[], cacheRoot: string) {
   return (
-    generation: Pick<PackageGeneration, "packageId" | "version" | "digest"> & { snapshotDigest?: string | undefined },
+    generation: Pick<PackageGeneration, "packageId" | "version" | "digest" | "snapshotDigest" | "directorySource">,
   ): string | undefined => {
     const entry = entries.find(
       (candidate) =>
@@ -1394,8 +1394,8 @@ export function packageRootFrom(entries: readonly DirectoryEntry[], cacheRoot: s
           (candidate.source.kind === "local" && candidate.source.path === generation.packageId)),
     );
     if (entry === undefined) return undefined;
-    const source = resolveLocalSource(entry, cacheRoot, generation);
-    return source.kind === "local" ? source.path : undefined;
+    const source = installedSource(entry, cacheRoot, generation);
+    return source?.kind === "local" ? source.path : undefined;
   };
 }
 
