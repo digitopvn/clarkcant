@@ -4,6 +4,7 @@ import {
   feedbackPrepareRequestSchema,
   feedbackPublishRequestSchema,
   feedbackReportIdSchema,
+  machineSurfaceOf,
 } from "@clarkcant/contracts";
 import { getConversation, getFeedbackReport } from "@clarkcant/storage";
 
@@ -89,12 +90,13 @@ export async function handleFeedbackRoutes(deps: FeedbackRouteDeps): Promise<Gat
   if (segments.length === 4 && segments[3] === "publish") {
     if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED", "a report is published with POST");
     /*
-     * The relay and the MCP server already refuse this person-only path; refusing it again here keeps filing the
-     * person's own press even if a forwarder's path check were bypassed. The marker only ever refuses more: its
-     * absence proves nothing, since any caller can leave it out.
+     * The relay, the MCP server, `clarkcant api` and the gateway already refuse this person-only path; refusing it
+     * again here keeps filing the person's own press. The marker only ever refuses more: its absence proves nothing,
+     * since any caller can leave it out.
      */
-    const surface = request.headers[SURFACE_HEADER];
-    if (surface === "mcp" || surface === "relay") return fail(403, PERSON_ONLY_REFUSAL.code, PERSON_ONLY_REFUSAL.message);
+    if (machineSurfaceOf(request.headers[SURFACE_HEADER]) !== undefined) {
+      return fail(403, PERSON_ONLY_REFUSAL.code, PERSON_ONLY_REFUSAL.message);
+    }
     const body = readJson(request);
     if (!body.ok) return body.response;
     const parsed = feedbackPublishRequestSchema.safeParse(body.value);

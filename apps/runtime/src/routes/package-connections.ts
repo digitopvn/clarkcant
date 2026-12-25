@@ -1,4 +1,4 @@
-import { PERSON_ONLY_REFUSAL, type ServiceConnectionRequirement, nowInstant } from "@clarkcant/contracts";
+import { PERSON_ONLY_REFUSAL, type ServiceConnectionRequirement, machineSurfaceOf, nowInstant } from "@clarkcant/contracts";
 import { listInstalledPackages } from "@clarkcant/core";
 import type { Database } from "@clarkcant/storage";
 
@@ -35,8 +35,7 @@ export interface ConnectionRouteDeps {
 }
 
 function cameThroughMachineSurface(request: GatewayRequest): boolean {
-  const marker = request.headers[SURFACE_HEADER];
-  return marker === "mcp" || marker === "relay";
+  return machineSurfaceOf(request.headers[SURFACE_HEADER]) !== undefined;
 }
 
 /** The connection an installed package declares, or why there is none to work with. */

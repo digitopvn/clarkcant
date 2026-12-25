@@ -536,6 +536,9 @@ from what the gateway already knows and never from the request body:
 | `peer` | a task another node delegated to this one |
 | `channel` | a message on an external messaging channel bound to the conversation (set only by the node's channel service) |
 
+A widget action pressed with any of `mcp`, `relay` or `cli-api` records what it writes as Clark's: a value it enters in
+a composed widget is marked assumed, not given by the person, and the change is listed as Clark's.
+
 A body field such as `"origin": "person"` is ignored, so a machine surface cannot claim to be the person. The token
 is the trust boundary, as it is for `surface`: a holder that sends the composer's header itself is treated as the page.
 
@@ -2374,8 +2377,10 @@ directly with the node token and does not say what it is cannot be told from the
 A refusal says which surface refused and why. Its body is `{ "code": "PERSON_ONLY", "surface", "message" }`, where
 `surface` is `relay`, `mcp` or `cli-api` and `message` names that surface and the refused method and path (for
 example "the WebSocket relay refused DELETE /credentials/typesafe: storing or removing a stored credential is the
-person's decision ..."); `clarkcant api` prints the same message. A credential route refused on the HTTP gateway because
-the request was marked by a machine surface gets the same body. Clients that match on `code` keep working.
+person's decision ..."); `clarkcant api` prints the same message. The HTTP gateway refuses every one of these routes the
+same way when a request carries a machine surface's mark (`x-clarkcant-surface: mcp`, `relay` or `cli-api`), whichever
+client sent it. A notice's `update` action answers with its own `PERSON_ONLY` message and is written to the audit with
+the surface that asked. Clients that match on `code` keep working.
 
 **A package service's own MCP connection.** The node is the MCP client of each package service it runs over stdio.
 When the service's `tools` facet declares `egress`, the node's `initialize` request offers

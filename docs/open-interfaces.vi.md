@@ -545,6 +545,9 @@ Node cũng ghi lại ai đã bắt đầu mỗi lượt, thành `origin` của t
 | `peer` | tác vụ một node khác uỷ cho node này |
 | `channel` | một tin nhắn trên kênh nhắn tin bên ngoài được gắn với cuộc trò chuyện (chỉ dịch vụ kênh của node đặt giá trị này) |
 
+Một hành động widget được bấm với `mcp`, `relay` hoặc `cli-api` ghi những gì nó viết là của Clark: giá trị nó nhập vào
+một widget ghép được đánh dấu là giả định, không phải do người dùng đưa, và thay đổi được liệt kê là của Clark.
+
 Một trường trong thân như `"origin": "person"` bị bỏ qua, nên một bề mặt máy không thể tự nhận là người dùng. Token là
 ranh giới tin cậy, giống như với `surface`: người giữ token tự gửi header của ô soạn thảo được xem như chính trang.
 
@@ -2405,8 +2408,10 @@ người dùng.
 Một lời từ chối nói rõ bề mặt nào đã từ chối và vì sao. Thân của nó là `{ "code": "PERSON_ONLY", "surface", "message" }`,
 trong đó `surface` là `relay`, `mcp` hoặc `cli-api`, còn `message` nêu tên bề mặt đó cùng phương thức và đường dẫn bị từ
 chối (ví dụ "the WebSocket relay refused DELETE /credentials/typesafe: storing or removing a stored credential is the
-person's decision ..."); `clarkcant api` in ra đúng thông điệp đó. Một route credential bị gateway HTTP từ chối vì
-yêu cầu mang dấu của một bề mặt máy cũng nhận cùng thân đó. Client so khớp theo `code` vẫn chạy như cũ.
+person's decision ..."); `clarkcant api` in ra đúng thông điệp đó. Gateway HTTP từ chối mọi route thuộc nhóm này theo
+đúng cách đó khi yêu cầu mang dấu của một bề mặt máy (`x-clarkcant-surface: mcp`, `relay` hoặc `cli-api`), bất kể
+client nào gửi. Thao tác `update` của một thông báo trả lời bằng thông điệp `PERSON_ONLY` riêng của nó và được ghi vào
+nhật ký kèm bề mặt đã yêu cầu. Client so khớp theo `code` vẫn chạy như cũ.
 
 **Kết nối MCP riêng của service trong package.** Node là MCP client của mỗi service trong package mà nó chạy qua
 stdio. Khi facet `tools` của service khai báo `egress`, request `initialize` của node đề nghị

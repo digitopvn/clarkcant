@@ -4,6 +4,7 @@ import {
   inboxReadRequestSchema,
   inboxSnoozeRequestSchema,
   inboxUnreadRequestSchema,
+  machineSurfaceOf,
   noticeOperationRequestSchema,
 } from "@clarkcant/contracts";
 import {
@@ -268,13 +269,11 @@ export async function handleInboxRoutes(deps: InboxRouteDeps): Promise<GatewayRe
 const ACTION_SEGMENT = /^[a-z][a-z-]{0,39}$/;
 
 /**
- * Which surface a call came through, for the audit: the relay or MCP when the node's own surface said so, the page's
- * label when it gave one, `api` otherwise. A machine surface's own marker wins over any label in the body.
+ * Which surface a call came through, for the audit: MCP, the relay or `clarkcant api` when it marked the request, the
+ * page's label when it gave one, `api` otherwise. A machine surface's own marker wins over any label in the body.
  */
 function surfaceOf(request: GatewayRequest, source: NoticeOperationSource | undefined): NoticeOperationSurface {
-  const marker = request.headers[SURFACE_HEADER];
-  if (marker === "mcp" || marker === "relay") return marker;
-  return source ?? "api";
+  return machineSurfaceOf(request.headers[SURFACE_HEADER]) ?? source ?? "api";
 }
 
 /** A path segment as the client encoded it (a package id may hold `@` and `/`), or nothing when it is not valid. */

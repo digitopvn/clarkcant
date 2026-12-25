@@ -1,11 +1,13 @@
 import {
   type Instant,
+  type MachineSurface,
   type Notice,
   type NoticeActionUnavailable,
   type NoticeOperationId,
   type NoticeOperationResponse,
   type NoticeOperationSource,
   type Principal,
+  MACHINE_SURFACES,
   NOTICE_SNOOZE_MAX_MS,
   NOTICE_UPDATE_PERSON_ONLY_MESSAGE,
   isNoticeOperation,
@@ -65,14 +67,14 @@ export type NoticeOperationServices = Pick<NodeServices, "runtime" | "conductor"
 
 /**
  * Who asked. `click`, `chat` and `voice` are the person's own page, as it labels itself; `agent` and `voice-agent` are the
- * models' `act_on_notice`; `mcp` and `relay` are the machine surfaces that reach the route in process and say so; `api`
- * is any other HTTP caller that gave no label. Only the in-process surfaces are known for certain — a label a request
- * carries is recorded, never trusted — so the only thing decided from this is to refuse more, never to allow more.
+ * models' `act_on_notice`; `mcp`, `relay` and `cli-api` are the machine surfaces that mark their requests; `api` is any
+ * other HTTP caller that gave no label. A label a request carries is recorded, never trusted, so the only thing decided
+ * from this is to refuse more, never to allow more.
  */
-export type NoticeOperationSurface = NoticeOperationSource | "agent" | "voice-agent" | "mcp" | "relay" | "api";
+export type NoticeOperationSurface = NoticeOperationSource | MachineSurface | "agent" | "voice-agent" | "api";
 
 /** The surfaces that are never the person deciding: an agent, or a machine surface the node knows it is serving. */
-const NOT_THE_PERSON: ReadonlySet<NoticeOperationSurface> = new Set(["agent", "voice-agent", "mcp", "relay"]);
+const NOT_THE_PERSON: ReadonlySet<NoticeOperationSurface> = new Set(["agent", "voice-agent", ...MACHINE_SURFACES]);
 
 export interface NoticeOperationInput {
   noticeId: string;

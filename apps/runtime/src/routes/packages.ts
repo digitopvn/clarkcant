@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
-import { PERSON_ONLY_REFUSAL, nowInstant } from "@clarkcant/contracts";
+import { PERSON_ONLY_REFUSAL, machineSurfaceOf, nowInstant } from "@clarkcant/contracts";
 import {
   INSTALL_VERIFICATION,
   activeGeneration,
@@ -58,14 +58,13 @@ export interface PackageRouteDeps {
 }
 
 /**
- * Whether the node's own relay or MCP server forwarded this call. Both already refuse a person-only route by path
- * (`isPersonOnlyRoute`); this is the same refusal a second time, at the route, so installing a package or deciding an
- * install stays the person's even if a relay's path check were ever bypassed. The marker is only ever a reason to
- * refuse more: its absence proves nothing, since any caller can leave it out.
+ * Whether a machine surface (MCP, the relay, `clarkcant api`) marked this call. Each already refuses a person-only
+ * route by path (`isPersonOnlyRoute`), and so does the gateway; this is the same refusal at the route, so installing a
+ * package or deciding an install stays the person's. The marker is only ever a reason to refuse more: its absence
+ * proves nothing, since any caller can leave it out.
  */
 function cameThroughMachineSurface(request: GatewayRequest): boolean {
-  const marker = request.headers[SURFACE_HEADER];
-  return marker === "mcp" || marker === "relay";
+  return machineSurfaceOf(request.headers[SURFACE_HEADER]) !== undefined;
 }
 
 export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<GatewayResponse | undefined> {
