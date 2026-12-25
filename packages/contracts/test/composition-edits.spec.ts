@@ -24,6 +24,7 @@ import {
   questionsFor,
   readAmount,
   readableColumns,
+  rowLabel,
   startCompositionDocument,
   writeAmount,
 } from "../src/index.ts";
@@ -577,5 +578,40 @@ describe("a chart of rows put into groups", () => {
     expect(chart.rows).toEqual([{ label: "Food", Amount: 650, Tip: 50 }, { label: "Travel", Amount: 90, Tip: 0 }]);
     expect(chart.props).toMatchObject({ series: ["Amount", "Tip"], unit: "₫" });
     expect(draw({ fields: ["amount", "tip"] }).rows?.[0]).toEqual({ label: "Rice", Amount: 200, Tip: 5 });
+  });
+});
+
+describe("what a person reads about rows they added and rows a control hides", () => {
+  const books: CompositionDataSpec = {
+    tables: [{ key: "books", label: "Books", origin: "assumed", columns: [{ key: "name", label: "Name", type: "text" }, { key: "pages", label: "Pages", type: "number" }], roles: { label: "name" } }],
+  };
+  const searched = { state: { words: { type: "string" as const, initial: "" } }, on: [], feed: [{ sectionId: "list", op: "query" as const, key: "words" }] };
+  const part = { sectionId: "list", definitionId: "canvas.table@1", props: {}, rows: { tables: ["books"] } };
+  const opened = start(books, { books: [{ id: "b1", name: "Số đỏ", pages: 250 }] });
+  const derivedOf = (document: CompositionDocument) => deriveTables(currentDataSpec(books, document), document.tables);
+  const drawn = (words: string) => projectPart(part, derivedOf(opened), searched, { words }, "en");
+
+  it("says that no row matches, and goes on calling sample rows sample rows", () => {
+    expect(drawn("")).toMatchObject({ shown: 1, example: true });
+    expect(drawn("").noMatch).toBeUndefined();
+    expect(drawn("zzz")).toMatchObject({ rows: [], shown: 0, noMatch: true, example: true });
+    expect(partText(part, derivedOf(opened), searched, { words: "zzz" }, "en", 500)).toBe("no rows match");
+    expect(partText(part, derivedOf(opened), searched, { words: "zzz" }, "vi", 500)).toBe("không có dòng nào khớp");
+  });
+
+  it("does not say a filter hid anything when the table has no rows at all", () => {
+    const none = projectPart(part, derivedOf(start(books, { books: [] })), searched, { words: "zzz" }, "en");
+    expect(none.noMatch).toBeUndefined();
+    expect(none.example).toBeUndefined();
+  });
+
+  it("calls a row the person added by a plain name until they give it one, and keeps its own name for the node", () => {
+    const added = edit(opened, { kind: "add", table: "books", cells: { pages: 10 } }, editContext(books));
+    const [table] = derivedOf(added);
+    const row = table?.rows.find((entry) => entry.id === "n1");
+    if (table === undefined || row === undefined) throw new Error("the row was not added");
+    expect([rowLabel(table.spec, row, undefined, "en"), rowLabel(table.spec, row, undefined, "vi"), rowLabel(table.spec, row)]).toEqual(["New item 1", "Mục mới 1", "n1"]);
+    const named = edit(added, { kind: "set", table: "books", row: "n1", cells: { name: "Dune" } }, editContext(books));
+    expect(rowLabel(table.spec, derivedOf(named)[0]!.rows[1]!, undefined, "en")).toBe("Dune");
   });
 });

@@ -309,6 +309,13 @@ export interface RendererProps {
    */
   canExport?: boolean | undefined;
   /**
+   * The widget is one part of a combined view, which offers no export per part: a table leaves the button out rather
+   * than showing one that can never be pressed.
+   */
+  composed?: boolean | undefined;
+  /** The view's controls hide every row the part has: it says nothing matches, not that there is nothing. */
+  noMatch?: boolean | undefined;
+  /**
    * When the message that placed the widget was kept: the snapshot's capture time.
    *
    * A card that shows only what the model wrote says when it was written, so a number on it is not read as a live one.
@@ -519,14 +526,14 @@ function SeriesNote({ choice }: { choice: { requested?: string; series?: string;
   );
 }
 
-function LineChart({ props, dataset, state }: RendererProps): ReactElement {
+function LineChart({ props, dataset, state, noMatch }: RendererProps): ReactElement {
   const t = useT();
   const title = String(props.title ?? t("widgets.lineChart.title"));
   const [measure, width] = useMeasuredWidth(640);
   if (!dataset || dataset.rows.length === 0) {
     return (
       <Frame title={title} dataset={dataset} role="chart">
-        <Unavailable reason={t("widgets.lineChart.noData")} />
+        <Unavailable reason={t(noMatch === true ? "composition.noMatch" : "widgets.lineChart.noData")} />
       </Frame>
     );
   }
@@ -586,14 +593,14 @@ function LineChart({ props, dataset, state }: RendererProps): ReactElement {
   );
 }
 
-function BarChart({ props, dataset, state }: RendererProps): ReactElement {
+function BarChart({ props, dataset, state, noMatch }: RendererProps): ReactElement {
   const t = useT();
   const title = String(props.title ?? t("widgets.barChart.title"));
   const [measure, width] = useMeasuredWidth(640);
   if (!dataset || dataset.rows.length === 0) {
     return (
       <Frame title={title} dataset={dataset} role="chart">
-        <Unavailable reason={t("widgets.barChart.noData")} />
+        <Unavailable reason={t(noMatch === true ? "composition.noMatch" : "widgets.barChart.noData")} />
       </Frame>
     );
   }
@@ -778,7 +785,7 @@ const SORT_ICON = { ascending: "▲", descending: "▼", none: "↕" } as const;
  * carry ids and view parameters only: `row.select` sends row ids, never row contents, and
  * `export.requested` asks the host for a file rather than building one in the page.
  */
-function DataTable({ props, dataset, state, onAction, onStateChange, canExport }: RendererProps): ReactElement {
+function DataTable({ props, dataset, state, onAction, onStateChange, canExport, composed, noMatch }: RendererProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   const title = typeof props.title === "string" && props.title.trim() !== "" ? props.title : t("widgets.table.title");
@@ -823,7 +830,7 @@ function DataTable({ props, dataset, state, onAction, onStateChange, canExport }
   if (!dataset || dataset.rows.length === 0) {
     return (
       <Frame title={title} dataset={dataset} role="table">
-        <Unavailable reason={t("widgets.table.noData")} />
+        <Unavailable reason={t(noMatch === true ? "composition.noMatch" : "widgets.table.noData")} />
       </Frame>
     );
   }
@@ -910,18 +917,20 @@ function DataTable({ props, dataset, state, onAction, onStateChange, canExport }
               {t("widgets.table.clearSelection")}
             </button>
           )}
-          <button
-            type="button"
-            className="cc-action cc-table-export"
-            data-table-export="true"
-            disabled={exportReason !== undefined || exporting}
-            aria-describedby={exportReason === undefined ? undefined : exportReasonId}
-            onClick={() => onAction?.("export.requested", { ...tableExportRequest(computed) })}
-          >
-            {exporting ? t("widgets.table.exporting") : t("widgets.table.export")}
-          </button>
+          {composed !== true && (
+            <button
+              type="button"
+              className="cc-action cc-table-export"
+              data-table-export="true"
+              disabled={exportReason !== undefined || exporting}
+              aria-describedby={exportReason === undefined ? undefined : exportReasonId}
+              onClick={() => onAction?.("export.requested", { ...tableExportRequest(computed) })}
+            >
+              {exporting ? t("widgets.table.exporting") : t("widgets.table.export")}
+            </button>
+          )}
         </div>
-        {exportReason !== undefined && (
+        {composed !== true && exportReason !== undefined && (
           <p id={exportReasonId} className="cc-freshness cc-table-note" data-table-export-reason="true">
             {exportReason}
           </p>
@@ -1202,13 +1211,13 @@ function Note({ props, state, onStateChange, onAction }: RendererProps): ReactEl
 /** Distinct wedge tones before they repeat; the stylesheet defines one rule per tone. */
 const DONUT_TONES = 6;
 
-function Donut({ props, dataset, state }: RendererProps): ReactElement {
+function Donut({ props, dataset, state, noMatch }: RendererProps): ReactElement {
   const t = useT();
   const title = String(props.title ?? t("widgets.donut.title"));
   if (!dataset || dataset.rows.length === 0) {
     return (
       <Frame title={title} dataset={dataset} role="chart">
-        <Unavailable reason={t("widgets.donut.noData")} />
+        <Unavailable reason={t(noMatch === true ? "composition.noMatch" : "widgets.donut.noData")} />
       </Frame>
     );
   }
@@ -2384,7 +2393,7 @@ function pictureAlts(value: unknown, count: number): string[] {
 }
 
 /** Several pictures seen one at a time, with the controls a keyboard can reach. */
-function Carousel({ props, imageUrl, availablePictures, state, onAction, onStateChange }: RendererProps): ReactElement {
+function Carousel({ props, imageUrl, availablePictures, state, onAction, onStateChange, noMatch }: RendererProps): ReactElement {
   const t = useT();
   const refs = pictureRefs(props.imageRefs);
   const alts = pictureAlts(props.alts, refs.length);
@@ -2408,7 +2417,7 @@ function Carousel({ props, imageUrl, availablePictures, state, onAction, onState
     <Frame title={String(props.title ?? t("widgets.carousel.title"))} dataset={undefined} role="media">
       {previous === undefined || next === undefined ? (
         <Unavailable
-          reason={t("widgets.image.notLoaded").replace("{alt}", alts.filter((entry) => entry !== "").join(" · "))}
+          reason={noMatch === true ? t("composition.noMatch") : t("widgets.image.notLoaded").replace("{alt}", alts.filter((entry) => entry !== "").join(" · "))}
         />
       ) : (
         <div className="cc-carousel" data-carousel-index={current < 0 ? undefined : current}>
@@ -2479,7 +2488,7 @@ function ViewMessage({ state, name }: { state: Record<string, unknown> | undefin
 }
 
 /** The same pictures as a grid, for when seeing them together is the point. */
-function Gallery({ props, imageUrl, availablePictures, state, onAction, onStateChange }: RendererProps): ReactElement {
+function Gallery({ props, imageUrl, availablePictures, state, onAction, onStateChange, noMatch }: RendererProps): ReactElement {
   const t = useT();
   const refs = pictureRefs(props.imageRefs);
   const alts = pictureAlts(props.alts, refs.length);
@@ -2494,7 +2503,7 @@ function Gallery({ props, imageUrl, availablePictures, state, onAction, onStateC
     <Frame title={String(props.title ?? t("widgets.gallery.title"))} dataset={undefined} role="media">
       {shown.length === 0 ? (
         <Unavailable
-          reason={t("widgets.image.notLoaded").replace("{alt}", alts.filter((entry) => entry !== "").join(" · "))}
+          reason={noMatch === true ? t("composition.noMatch") : t("widgets.image.notLoaded").replace("{alt}", alts.filter((entry) => entry !== "").join(" · "))}
         />
       ) : (
         <ul className="cc-gallery" data-gallery-count={shown.filter((picture) => picture.url !== undefined).length}>
@@ -4464,7 +4473,7 @@ function FileArtifactControls({ artifactRef, name, host }: { artifactRef: Artifa
  * the button is live only when the host says the binding can run (`state.itemActionReady`), and otherwise the list says
  * it is view-only rather than drawing buttons that do nothing.
  */
-function ListView({ props, state, onAction, onStateChange }: RendererProps): ReactElement {
+function ListView({ props, state, onAction, onStateChange, noMatch }: RendererProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   const groupName = useId();
@@ -4551,13 +4560,13 @@ function ListView({ props, state, onAction, onStateChange }: RendererProps): Rea
           <p className="cc-freshness" data-list-state="loading" role="status" style={{ margin: 0 }}>
             {t("widgets.list.loading")}
           </p>
-        ) : items.length === 0 ? (
+        ) : items.length === 0 && noMatch !== true ? (
           <p className="cc-freshness" data-list-state="empty" style={{ margin: 0 }}>
             {typeof props.emptyText === "string" && props.emptyText !== "" ? props.emptyText : t("widgets.list.empty")}
           </p>
         ) : visible.length === 0 ? (
           <p className="cc-freshness" data-list-state="no-match" style={{ margin: 0 }}>
-            {t("widgets.list.noMatch")}
+            {t(noMatch === true ? "composition.noMatch" : "widgets.list.noMatch")}
           </p>
         ) : (
           <ul className="cc-list" aria-label={title} data-list-state="ready">
@@ -5002,7 +5011,7 @@ function useMapTiles(host: MapTileHost | undefined, camera: MapCamera): {
   const failed = placements.some((placement) => !pictures.has(tileAddress(placement)) && failures.has(tileAddress(placement)));
   return { provider, offline, tiles, failed };
 }
-function MapCanvas({ map, title, state, onAction, onStateChange, mapTiles }: RendererProps & { map: MapView; title: string }): ReactElement {
+function MapCanvas({ map, title, state, onAction, onStateChange, mapTiles, noMatch }: RendererProps & { map: MapView; title: string }): ReactElement {
   const t = useT();
   const helpId = useId();
   const stored = useMemo(() => readMapState(state, map), [map, state]);
@@ -5293,7 +5302,7 @@ function MapCanvas({ map, title, state, onAction, onStateChange, mapTiles }: Ren
           {provider !== null && failed && <span data-map-tiles-failed="true">{fillMessage(t("widgets.map.tilesFailed"), { origin: provider.origin })}</span>}
         </div>
         {map.features.length === 0 ? (
-          <p className="cc-freshness" data-map-state="empty" role="status" style={{ margin: 0 }}>{t("widgets.map.empty")}</p>
+          <p className="cc-freshness" data-map-state="empty" role="status" style={{ margin: 0 }}>{t(noMatch === true ? "composition.noMatch" : "widgets.map.empty")}</p>
         ) : (
           <table className="cc-map-table" data-map-table="true">
             <caption className="cc-sr-only">{t("widgets.map.features")}</caption>

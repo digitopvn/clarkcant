@@ -497,7 +497,9 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
           <Renderer
             definitionId={section.definitionRef.id}
             props={section.props}
-            dataset={regionDataset(section, availability, projected?.assumed?.all === true)}
+            dataset={regionDataset(section, availability, projected?.example === true)}
+            composed
+            {...(projected?.noMatch === true ? { noMatch: true } : {})}
             state={sectionState}
             adjustment={adjustment}
             calculatedFacts={calculations.filter((feed) => feed.sectionId === section.sectionId).map((feed) => ({

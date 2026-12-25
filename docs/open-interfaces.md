@@ -106,6 +106,9 @@ The stable surface is the one `/openapi.json` describes:
 | GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=` | – what the composer offers after `/` or `@` |
 | POST | `/stop` | – emergency stop |
 
+A message carries at most 20,000 characters (UTF-16 units). A longer one is refused with `413 MESSAGE_TOO_LONG` and
+nothing of it is stored: the node never cuts a message. The description in a typed `/report` may carry at most 4,000.
+
 ```bash
 TOKEN=$(jq -r .localToken ~/.clarkcant/identity.json)
 ID=$(curl -s -X POST localhost:8765/conversations -H "authorization: Bearer $TOKEN" | jq -r .conversationId)

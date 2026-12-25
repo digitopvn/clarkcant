@@ -219,6 +219,21 @@ describe("fitting data to a tool", () => {
     expect(bind(both, gaps, {}, { skipBlank: true }).filled?.rows).toEqual([{ name: "A", n: 1 }, { name: "C", n: 3 }]);
   });
 
+  it("counts only the values that do not read, in a column that reads mostly as words", () => {
+    const read = field("read", "Đã đọc", { type: "boolean", cell: "boolean" });
+    expect(bind([read], "Đã đọc\ncó\nchưa\nCó").preview.fields[0]?.issues).toEqual([
+      { code: "type", choice: false, detail: { count: 1, total: 3, expected: "boolean", example: "chưa" } },
+    ]);
+    const day = field("day", "Ngày", { type: "date" });
+    expect(bind([day], "Ngày\n2027-01-02\nmai\nmốt\n2027-02-03").preview.fields[0]?.issues).toEqual([
+      { code: "type", choice: false, detail: { count: 2, total: 4, expected: "date", example: "mai" } },
+    ]);
+    const amount = field("n", "Số", { type: "number", cell: "number" });
+    expect(bind([amount], "Số\n1,5\nchưa\nrồi").preview.fields[0]?.issues).toEqual([
+      { code: "type", choice: false, detail: { count: 2, total: 3, expected: "number", example: "chưa" } },
+    ]);
+  });
+
   it("reads an average as databases write it, with more decimals than anybody measures", () => {
     const averages = "avg\n2.6666666666666667\n12.3333333333333333\n0.33333333333333333333";
     const read = bind([field("n", "avg", { type: "number", cell: "number" })], averages);

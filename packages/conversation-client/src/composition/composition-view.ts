@@ -19,6 +19,7 @@ import {
   projectPart,
   readCompositionDocument,
   startCompositionDocument,
+  unnamedRowName,
   writeDay,
 } from "@clarkcant/contracts";
 
@@ -198,5 +199,7 @@ export function describeSummary(t: Say, summary: EditSummary, spec: CompositionD
   const table = spec.tables.find((entry) => entry.key === summary.table);
   const fields = (summary.fields ?? []).map((field) => table?.columns.find((column) => column.key === field)?.label ?? field).join(", ");
   const key = summary.kind === "rank" && summary.name === undefined ? "composition.step.unrank" : STEP_KEYS[summary.kind];
-  return fillMessage(t(key), { name: summary.name === undefined ? table?.label ?? "" : locale === undefined ? summary.name : writeDay(summary.name, locale), table: table?.label ?? "", fields, rows: summary.rows ?? 0 });
+  // A step keeps a row with no name of its own under its id.
+  const written = (name: string, language: PartLocale) => (name === summary.row ? unnamedRowName(name, language) : writeDay(name, language));
+  return fillMessage(t(key), { name: summary.name === undefined ? table?.label ?? "" : locale === undefined ? summary.name : written(summary.name, locale), table: table?.label ?? "", fields, rows: summary.rows ?? 0 });
 }
