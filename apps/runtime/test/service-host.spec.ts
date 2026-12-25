@@ -119,6 +119,8 @@ function start(
       options.packageRoot === undefined ? (generation.packageId === PACKAGE ? root : undefined) : options.packageRoot(generation.packageId),
     launcher: options.launcher ?? plainLauncher(),
     log: (line) => logs.push(line),
+    // The clock installs are recorded on, so what a service used can be placed between them.
+    now: tick,
     ...(options.capacity === undefined
       ? {}
       : { capacity: typeof options.capacity === "function" ? options.capacity : async () => (options.capacity as EngineCapacity | undefined) ?? {} }),
@@ -132,8 +134,13 @@ function start(
   return host;
 }
 
+/** One second later each time it is read, so two things recorded are never at the same instant. */
+function tick(): Instant {
+  return new Date(Date.UTC(2026, 8, 29, 6, 0, counter++)).toISOString() as Instant;
+}
+
 function activate(generationId = GENERATION, version = "1.0.0", extra: Record<string, unknown> = {}): void {
-  const at = new Date(Date.UTC(2026, 8, 29, 6, 0, counter++)).toISOString();
+  const at = tick();
   db.prepare("UPDATE package_generations SET superseded_at = ? WHERE package_id = ? AND superseded_at IS NULL").run(at, PACKAGE);
   const generation = {
     generationId,
@@ -156,7 +163,7 @@ function activate(generationId = GENERATION, version = "1.0.0", extra: Record<st
 
 function uninstall(): void {
   db.prepare("UPDATE package_generations SET superseded_at = ? WHERE package_id = ? AND superseded_at IS NULL").run(
-    new Date().toISOString(),
+    tick(),
     PACKAGE,
   );
 }
@@ -774,6 +781,28 @@ describe("a service's private data and the source it came from", () => {
     await installAndNote(serviceHost, "code_a", fromFolder, "đang phát triển");
     expect(await installAndNote(serviceHost, "code_b", fromNpm("@first/notes"), "đã phát hành")).toContain("đang phát triển");
     expect(await installAndNote(serviceHost, "code_c", fromNpm("@second/notes"), "gói khác")).not.toContain("đang phát triển");
+  });
+
+  it("written by a folder install is the first published source's once installed, even if its service never ran", async () => {
+    await installAndNote(start(), "code_a", fromFolder, "đang phát triển");
+    await host?.stopAll();
+    // Published and installed while no node was running its service, then removed again.
+    activate(`${PACKAGE}@1.0.0:code_b`, "1.0.0", fromNpm("@first/notes"));
+    uninstall();
+
+    const serviceHost = start();
+    expect(await installAndNote(serviceHost, "code_c", fromNpm("@second/notes"), "gói khác")).not.toContain("đang phát triển");
+    expect(await installAndNote(serviceHost, "code_d", fromNpm("@first/notes"), "trở lại")).toContain("đang phát triển");
+  });
+
+  it("written by a folder install carrying on a published package is that package's, though its own service never ran", async () => {
+    activate(`${PACKAGE}@1.0.0:code_a`, "1.0.0", fromNpm("@first/notes"));
+    uninstall();
+    const serviceHost = start();
+    await installAndNote(serviceHost, "code_b", fromFolder, "sửa trên máy");
+
+    expect(await installAndNote(serviceHost, "code_c", fromNpm("@second/notes"), "gói khác")).not.toContain("sửa trên máy");
+    expect(await installAndNote(serviceHost, "code_d", fromNpm("@first/notes"), "trở lại")).toContain("sửa trên máy");
   });
 
   it("written before the source was kept beside it stays with the source that wrote it", async () => {

@@ -330,7 +330,8 @@ where the service cannot write, the npm name, git repository or folder the data 
 the same source only. Another source's package under the same ids starts with a new, empty folder, and the earlier data
 stays for the source that wrote it. A folder on this machine, including a widget dev session, continues whatever was
 used last and does not change whose it is; data that only folder installs have used goes to the first npm package or
-repository installed over it. Uninstalling removes none of it, and a data-folder backup carries both the data and the
+repository installed over it, from that install on, even if its service never runs. What a folder install keeps while
+it carries on a published package is that package's. Uninstalling removes none of it, and a data-folder backup carries both the data and the
 record. For data written before the record was kept, the node works the source out from its install history when it
 starts; data it cannot place is given to folder installs only.
 

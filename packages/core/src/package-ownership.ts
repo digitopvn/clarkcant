@@ -112,7 +112,7 @@ export function storingSource(deps: OwnershipDeps, packageId: string): Installed
  * one installed after it when it was stored ahead of any install. What only folder installs had by then went to the first
  * published source installed after them.
  */
-function sourceAt(deps: OwnershipDeps, packageId: string, at: string): InstalledSourceIdentity | undefined {
+export function packageSourceAt(deps: OwnershipDeps, packageId: string, at: string): InstalledSourceIdentity | undefined {
   const history = packageGenerations(deps, packageId);
   const then = history.filter((generation) => generation.activatedAt <= at).at(-1) ?? history[0];
   if (then === undefined) return undefined;
@@ -208,7 +208,7 @@ function secretOwner(
 ): InstalledSourceIdentity | undefined {
   const row = getPackageSecretSource(deps.db, input.principalId, input.name, input.packageId);
   if (row !== undefined && row.valueUpdatedAt === input.updatedAt) return readSource(deps, row.source);
-  return sourceAt(deps, input.packageId, input.updatedAt);
+  return packageSourceAt(deps, input.packageId, input.updatedAt);
 }
 
 export type PackageSecretChoice =
@@ -309,7 +309,7 @@ export function recordPackageSecrets(deps: OwnershipDeps, input: { principalId: 
 
 function connectionOwner(deps: OwnershipDeps, connection: StoredConnection): InstalledSourceIdentity | undefined {
   return connection.source === undefined
-    ? sourceAt(deps, connection.packageId, connection.connectedAt)
+    ? packageSourceAt(deps, connection.packageId, connection.connectedAt)
     : readSource(deps, connection.source);
 }
 

@@ -10,6 +10,7 @@ import {
   knownSource,
   packageGenerations,
   packageProvidedCapabilities,
+  packageSourceAt,
   type RegistryDeps,
   sameLineage,
 } from "@clarkcant/core";
@@ -30,6 +31,8 @@ import { prepareServiceDataDir } from "./service-container.ts";
  *
  * A folder install continues whatever is there and does not change whose it is. A folder that only folder installs have
  * used goes to the first npm package or repository that takes it over, as the person publishing their own package does.
+ * It is that one's from its install, whether or not its service ever ran, and what a folder install keeps while it
+ * carries on a published package is that package's.
  */
 
 const recordSchema = z.strictObject({ source: installedSourceIdentitySchema, usedAt: z.string() });
@@ -110,6 +113,13 @@ function foldersOfFacet(packageDir: string, facet: string): { name: string; reco
   });
 }
 
+/** Whose a folder is now: the record names a folder install until a published source is read to have taken it over. */
+function ownerNow(deps: RegistryDeps, packageId: string, record: FolderRecord | undefined): FolderRecord | undefined {
+  if (record === undefined || record.source.kind !== "local") return record;
+  const source = packageSourceAt(deps, packageId, record.usedAt);
+  return source === undefined ? record : { ...record, source };
+}
+
 /**
  * The private folder a facet of this generation runs on, created and recorded as its source's.
  *
@@ -125,7 +135,10 @@ export function serviceDataDirFor(
   const packageDir = packageDataDir(dataDir, input.generation.packageId);
   const facet = dataFolderFor(input.facetId);
   const source = installedSourceIdentity(deps, input.generation);
-  const folders = foldersOfFacet(packageDir, facet);
+  const folders = foldersOfFacet(packageDir, facet).map((found) => ({
+    ...found,
+    record: ownerNow(deps, input.generation.packageId, found.record),
+  }));
   const rank = (record: FolderRecord | undefined): number =>
     record === undefined ? 0 : source.kind !== "local" && record.source.kind !== "local" ? 2 : 1;
   const taken = folders
