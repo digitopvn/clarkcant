@@ -1042,6 +1042,20 @@ export const directorySourceRefSchema = z.strictObject({
 });
 export type DirectorySourceRef = z.infer<typeof directorySourceRefSchema>;
 
+/**
+ * Where the files a generation runs were taken from, as its listing named it: a folder on this machine, an npm package
+ * by name, or a git repository by its address with any password removed.
+ *
+ * Installing over a generation, and offering it an update, require the same npm name or git repository: another one is
+ * another author's code under this package id. The version and ref may differ, since that is what an update is.
+ */
+export const packageFetchedFromSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("local") }),
+  z.strictObject({ kind: z.literal("npm"), name: z.string().min(1).max(300) }),
+  z.strictObject({ kind: z.literal("git"), url: z.string().min(1).max(1000) }),
+]);
+export type PackageFetchedFrom = z.infer<typeof packageFetchedFromSchema>;
+
 export const packageGenerationSchema = z.strictObject({
   generationId: z.string().min(1).max(200),
   packageId: z.string().min(1).max(160),
@@ -1100,6 +1114,11 @@ export const packageGenerationSchema = z.strictObject({
    * different publisher until the person chooses it. Absent on a generation installed before this was kept.
    */
   directorySource: directorySourceRefSchema.optional(),
+  /**
+   * The npm name, git repository or folder the installed files were taken from (`packageFetchedFromSchema`). Absent on
+   * a generation installed before this was kept; `installedSourceIdentity` then works it out from the install's plan.
+   */
+  fetchedFrom: packageFetchedFromSchema.optional(),
   /**
    * The facets the install left out because this host did not know their kind. They were not shown, counted in the
    * reach the person saw, or covered by the consent this generation runs under, so they stay inert for this

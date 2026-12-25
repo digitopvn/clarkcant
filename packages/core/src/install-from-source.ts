@@ -29,7 +29,9 @@ import {
   type InstallDeps,
 } from "./install-lifecycle.ts";
 import { redactCredentials } from "./package-fetch.ts";
+import { fetchedFromOf } from "./package-source-identity.ts";
 import { artifactMatchesPlan, resolvePackageSource, type SourceRefusal } from "./package-sources.ts";
+import type { WidgetClaimConflict } from "./widget-claims.ts";
 
 /**
  * Installing from a source.
@@ -121,10 +123,13 @@ export type InstallOutcome =
         | "CONSENT_MISSING"
         | "HEALTHCHECK_FAILED"
         | "LOCK_DRIFT"
-        | "ROLLBACK_REFUSED";
+        | "ROLLBACK_REFUSED"
+        | "WIDGET_ID_TAKEN";
       message: string;
       /** Set when a healthcheck failure was followed by a rollback attempt. */
       rolledBack?: boolean;
+      /** For `WIDGET_ID_TAKEN`: the id and the installed package that holds it. */
+      heldBy?: WidgetClaimConflict;
     };
 
 /** The digest consent is bound to. Canonical JSON over the plan body, so any change invalidates the approval. */
@@ -287,6 +292,7 @@ export function installFromSource(deps: InstallDeps, input: InstallFromSourceInp
     };
   }
 
+  const source = input.listedSource ?? input.source;
   const activated = activateGeneration(deps, {
     planId: plan.planId,
     currentPlan: plan,
@@ -299,11 +305,20 @@ export function installFromSource(deps: InstallDeps, input: InstallFromSourceInp
     ...(input.widgetIds === undefined ? {} : { widgetIds: input.widgetIds }),
     ...(input.snapshotDigest === undefined ? {} : { snapshotDigest: input.snapshotDigest }),
     ...(input.directorySource === undefined ? {} : { directorySource: input.directorySource }),
+    fetchedFrom: fetchedFromOf(source),
+    ...(source.kind === "local" ? { aliases: [source.path] } : {}),
     ...(input.skippedFacets === undefined || input.skippedFacets.length === 0 ? {} : { skippedFacets: input.skippedFacets }),
     nativeExtensionChanged: input.isolationPlan.some((facet) => facet.isolation === "trusted-native"),
     skillOrPromptChanged: input.isolationPlan.some((facet) => facet.facetKind === "skills" || facet.facetKind === "prompts"),
   });
-  if (!activated.ok) return { ok: false, code: activated.code, message: activated.message };
+  if (!activated.ok) {
+    return {
+      ok: false,
+      code: activated.code,
+      message: activated.message,
+      ...(activated.code === "WIDGET_ID_TAKEN" ? { heldBy: activated.heldBy } : {}),
+    };
+  }
 
   return {
     ok: true,

@@ -323,6 +323,7 @@ function installed(version: string): InstalledPackageView {
     consentedDigest: "sha256:installed",
     lock: undefined,
     previousVersion: undefined,
+    fetchedFrom: { kind: "npm", name: PACKAGE_ID },
   };
 }
 
@@ -331,6 +332,7 @@ function candidate(version: string): UpdateCandidate {
     packageId: PACKAGE_ID,
     version,
     sourceKind: "npm",
+    source: { kind: "npm", name: PACKAGE_ID, version },
     lane: "isolated-ui",
     digest: `sha256:directory-${version}`,
     hostApi: { min: 1, max: 1 },

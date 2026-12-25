@@ -8,6 +8,7 @@ import {
   DEFAULT_EXECUTION_POLICY_CONFIG,
   type AppIntentSource,
   type Instant,
+  type PackageFetchedFrom,
   inboxResponseSchema,
   isPersonOnlyRoute,
   noticeOperationResponseSchema,
@@ -167,7 +168,8 @@ function failedBackgroundNotice(workId: string, conversationId: string) {
 
 const PACKAGE_ID = "com.example.surfaces";
 
-function installGeneration(version: string): void {
+/** A generation as the node records an install; `fetchedFrom` is where its files came from, when a test installs over it. */
+function installGeneration(version: string, fetchedFrom?: PackageFetchedFrom): void {
   const generationId = `gen_${version}`;
   services.runtime.db
     .prepare(
@@ -193,6 +195,7 @@ function installGeneration(version: string): void {
         activatedAt: now,
         uiOnlyFacets: [],
         grantedCapabilities: [],
+        ...(fetchedFrom === undefined ? {} : { fetchedFrom }),
       }),
     );
 }
@@ -750,6 +753,8 @@ const noticeActionEvents = () =>
 
 describe("installing a notice's update is the person's own decision", () => {
   let previousAllowLocalGit: string | undefined;
+  /** The update is offered only from the repository the installed version came from. */
+  const installedFromTheRepository = (): PackageFetchedFrom => ({ kind: "git", url: join(dir, "git-source") });
   beforeEach(() => {
     previousAllowLocalGit = process.env["CC_ALLOW_LOCAL_GIT_SOURCES"];
   });
@@ -759,7 +764,7 @@ describe("installing a notice's update is the person's own decision", () => {
   });
 
   it("installs from the person's press, dismisses the notice, and says what the update runs without", async () => {
-    installGeneration("1.0.0");
+    installGeneration("1.0.0", installedFromTheRepository());
     const notice = updateNotice("1.1.0");
     listInstallableUpdate("1.1.0", "ask");
 
@@ -784,7 +789,7 @@ describe("installing a notice's update is the person's own decision", () => {
   });
 
   it("installs one update once: a second press while the first is installing is told so", async () => {
-    installGeneration("1.0.0");
+    installGeneration("1.0.0", installedFromTheRepository());
     const notice = updateNotice("1.1.0");
     listInstallableUpdate("1.1.0", "deny");
 
@@ -800,7 +805,7 @@ describe("installing a notice's update is the person's own decision", () => {
   });
 
   it("refuses the agent, MCP and the relay before reading the notice, and records that they asked", async () => {
-    installGeneration("1.0.0");
+    installGeneration("1.0.0", installedFromTheRepository());
     const notice = updateNotice("1.1.0");
     for (const surface of ["agent", "voice-agent", "mcp", "relay"] as const) {
       const outcome = await performNoticeOperation(services, { noticeId: notice.notificationId, action: "update", surface }, () => now as Instant);
@@ -821,7 +826,7 @@ describe("installing a notice's update is the person's own decision", () => {
   });
 
   it("refuses a request marked as MCP or the relay even when its body claims a press", async () => {
-    installGeneration("1.0.0");
+    installGeneration("1.0.0", installedFromTheRepository());
     const notice = updateNotice("1.1.0");
     for (const surface of ["mcp", "relay"]) {
       const refused = await handleRequest(deps, {
@@ -842,7 +847,7 @@ describe("installing a notice's update is the person's own decision", () => {
     expect(isPersonOnlyRoute("POST", "/inbox/notices/ntf_1/actions/dismiss")).toBe(false);
     // An encoded name is not matched by the person-only rule, so the route must not decode it into one that is.
     expect(isPersonOnlyRoute("POST", "/inbox/notices/ntf_1/actions/%75pdate")).toBe(false);
-    installGeneration("1.0.0");
+    installGeneration("1.0.0", installedFromTheRepository());
     const notice = updateNotice("1.1.0");
     for (const encoded of ["%75pdate", "UPDATE", "update%00", "%2e%2e"]) {
       const refused = await request("POST", `/inbox/notices/${notice.notificationId}/actions/${encoded}`, { source: "click" });
@@ -854,7 +859,7 @@ describe("installing a notice's update is the person's own decision", () => {
   });
 
   it("is refused to act_on_notice in every turn, which all share the one tool: the person's, an automation's and a peer's", async () => {
-    installGeneration("1.0.0");
+    installGeneration("1.0.0", installedFromTheRepository());
     const notice = updateNotice("1.1.0");
     for (const channel of ["chat", "voice"] as const) {
       const tool = createActOnNoticeTool({ services: () => services, now: () => now as Instant, channel: () => channel });

@@ -16,10 +16,10 @@ import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 /**
  * Whose widget a placed button belongs to, read through the node's own frame lookup and a real directory listing.
  *
- * Widget ids are not namespaced, so two packages can declare the same one. The package the node loads the widget from
- * is the directory entry the definition was read from, and its active generation is found by package identity — the
- * manifest id, or the path a local install was recorded under — and version. A button may only call what that
- * generation serves, and `list` shows the widget only under that package.
+ * Widget ids are not namespaced, so two packages can declare the same one. Installing the second is refused now, but a
+ * node may hold two from before that. The one installed first owns the id: the node loads the widget from its listing,
+ * and its active generation is found by package identity — the manifest id, or the path a local install was recorded
+ * under — and version. A button may only call what that generation serves, and `list` shows the widget only under it.
  */
 
 const SHARED = "com.example.shared.main@1";
@@ -195,15 +195,23 @@ describe("a widget id two active packages declare", () => {
     expect(rows[0]?.summary).not.toContain(OTHER);
   });
 
-  it("follows the listing: with the other package's entry first, the widget and its buttons are that package's", () => {
+  it("stays the first-installed package's when the listing puts the other package's entry first", () => {
     listing(mailEntry, sheetEntry);
-    expect(locateIsolatedFrame(services.runtime, SHARED)).toMatchObject({ ok: true, packageId: MAIL, active: true, generationId: MAIL_GENERATION });
-    expect(place(SHARED, OWN).text).toContain("can only call its own package's service");
+    expect(locateIsolatedFrame(services.runtime, SHARED)).toMatchObject({ ok: true, packageId: SHEET, active: true, generationId: SHEET_GENERATION });
+    expect(place(SHARED, OTHER).text).toContain("can only call its own package's service");
 
     const rows = listPlaceableWidgets(services);
     expect(rows.map((row) => row.widgetId)).toEqual([SHARED]);
-    expect(rows[0]?.summary).toContain(OTHER);
-    expect(rows[0]?.summary).not.toContain(OWN);
+    expect(rows[0]?.summary).toContain(OWN);
+    expect(rows[0]?.summary).not.toContain(OTHER);
+  });
+
+  it("passes to the remaining package once the first is no longer installed", () => {
+    listing(sheetEntry, mailEntry);
+    services.runtime.db
+      .prepare("UPDATE package_generations SET superseded_at = ? WHERE generation_id = ?")
+      .run(new Date().toISOString(), SHEET_GENERATION);
+    expect(locateIsolatedFrame(services.runtime, SHARED)).toMatchObject({ ok: true, packageId: MAIL, active: true, generationId: MAIL_GENERATION });
   });
 });
 

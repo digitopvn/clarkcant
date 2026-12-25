@@ -1858,6 +1858,17 @@ uninstalls, restores and rolls back), and the WebSocket relay, `clarkcant api` a
 workspace and the folders the person chose themselves ([which folders](#widget-dev-sessions)), and the policy decides
 its installs as Clark's own proposal.
 
+**One holder per widget id, one source per package.** A widget id belongs to one installed package on a node. Install,
+restore and roll back answer `409 WIDGET_ID_TAKEN`, naming both packages, when they would newly claim an id another
+installed package holds; uninstalling that one frees it. Packages installed before this rule may share an id: each can
+still be updated, the one installed first owns it, and uninstalling one leaves the other's widgets running. Instances
+the node itself made of a widget it also provides stay when a package declaring that id is uninstalled.
+Installing over an installed package is accepted only from the npm name or git repository its files came from
+(`409 PACKAGE_SOURCE_CHANGED` otherwise, on the direct and the approved path), and the update check offers only that
+source. A folder on this machine may replace, or be replaced by, any source. The generation records the source
+(`fetchedFrom`); for an older install it is read from the consented plan, and one that cannot be placed takes neither npm
+nor git until it is uninstalled.
+
 For a package listed by a path on this machine the node copies its files into its package cache
 (`<dataDir>/package-cache/local/<sha256>`) and digests the copy (`digestOfDirectory`, the digest a git or npm fetch
 computes), so the request needs no digest from the client. The copy is staged in a temporary folder, digested from the
@@ -1881,7 +1892,9 @@ their state. A path whose files cannot be copied is refused with `400 LOCAL_SOUR
 symbolic link, junction or hard link (which the copy refuses rather than follows; on every platform a file replaced by a
 link or another file after it was listed is refused too), or too large to verify (more than 5,000 files, 5,000 folders,
 folders 64 deep or 64 MiB, the bound that keeps a search's digests cheap; the card then carries no `contentDigest` for
-it). A `.git` folder at the root is left out in any letter case. A copy the node cannot write into its own cache (a full
+it, and the refusal names the bound passed). Left out of the copy, the digest and those bounds, in any letter case, is
+what no package of the folder ships: `node_modules` folders anywhere, a `.git` at the root, and the files
+`clark widget publish` writes under `dist/`. A copy the node cannot write into its own cache (a full
 disk, a cache folder it may not write, a rename Windows keeps refusing) is refused with `503 PACKAGE_CACHE_UNAVAILABLE`
 and a reason saying the files were not changed and to try again. These checks run before the execution policy decides,
 so a person whose mode would deny the install still gets the `409`, `400` or `503` rather than `403 POLICY_REFUSED`;
@@ -2048,7 +2061,8 @@ Each generation is named by the content digest of its files, copied into the pac
 alone (`<dataDir>/widget-dev/sessions.json`). No index, npm or Marketplace is involved, and nothing is published.
 
 **What is built.** A `node_modules` folder at the root is left out of the digest, the copy and the watch, in any letter
-case, as `.git` is. Built output such as `dist` is kept. A build whose files cannot be taken fails with a diagnostic
+case, as `.git` is. Deeper `node_modules` folders and the files `clark widget publish` writes under `dist/` are left out
+of the digest and the copy too. Other built output in `dist` is kept. A build whose files cannot be taken fails with a diagnostic
 code, and the running generation stays:
 
 - `FILES_TOO_LARGE`: the folder holds more than 5,000 files or 64 MiB. It stays refused until files are removed.

@@ -161,6 +161,10 @@ The reader also refuses a manifest when:
   capability is declared twice;
 - an `instructions` facet is declared with `"schemaVersion": 2`.
 
+A widget id belongs to one installed package on a node. Installing, restoring or rolling back a package answers
+`409 WIDGET_ID_TAKEN` while another installed package holds an id it would newly claim, so name widgets under your package
+id (`com.example.notes.main@1`), as `clark widget init` does.
+
 **Schema version 3.** `schemaVersion` is 2 for every package except one that carries an `instructions` facet, which
 needs 3; the tools write the lowest version a package needs, so a package without that facet stays installable on a
 host that reads only version 2. Such a host refuses a version 3 package as a whole, with a message that names the
@@ -3344,8 +3348,8 @@ the dev host uses: every change that reads as a package becomes an immutable gen
 files, is copied into the node's package cache and listed for this node alone, and is installed through the ordinary
 install path. Those listings name their own source, `widget-dev`, which the installed generation records, so pressing
 Install on a marketplace row that lists the same id and version is refused rather than installing the session's files.
-Nothing goes through npm, the Marketplace or a directory index, and nothing is published. A root
-`node_modules` folder is left out of each build; built output such as `dist` is kept.
+Nothing goes through npm, the Marketplace or a directory index, and nothing is published. `node_modules` folders and
+the files `clark widget publish` writes under `dist/` are left out of each build; other built output in `dist` is kept.
 
 Clark develops widgets in its own widget workspace (`<dataDir>/widget-workspace`), where it scaffolds a new widget. To
 have Clark work on a widget project you already have, choose its folder yourself: type `/develop` (or
@@ -3599,6 +3603,9 @@ ids to a later one:
   earlier copy) leaves the later sources listed, and the search card names it. A listing from a later source installs
   only when you press Install on its row, which names its source. `POST /packages/install` without that choice answers
   `409 DIRECTORY_SOURCE_UNREAD` and names both sources.
+- Replacing an installed package also takes the same npm name or git repository its files came from. Another one answers
+  `409 PACKAGE_SOURCE_CHANGED`, also on approval, and the update check offers nothing from it. A folder on this machine
+  may replace, or be replaced by, any source ([open interfaces](open-interfaces.md)).
 - A package records the source it was installed from. The update check offers only that source's newer versions, and
   the update notice names the source. Installing the same package id from a different source answers
   `409 DIRECTORY_SOURCE_CHANGED`, unless you press Install on that source's row. A package installed before sources
@@ -3970,8 +3977,10 @@ A package listed by a path on this machine is cached the same way, by content: `
 into `local/<sha256>` under the cache (`cachedLocalSnapshotPath`), and the install runs from that copy as it runs a
 git or npm package from its fetched folder. The copy is asynchronous, so the node keeps serving while it runs. The path
 is listed first, with the same bounds as the listing digest (5,000 files, 5,000 folders, 64 levels deep, 64 MiB) and
-the same refusals as `digestOfDirectory` (a symbolic link, a junction, a hard link, a root `.git` left out in any letter
-case). Each file is then opened (with `O_NOFOLLOW` where the platform has it; Windows has none), and the opened handle
+the same refusals as `digestOfDirectory` (a symbolic link, a junction, a hard link). What no package of the folder ships
+is left out of the copy, the digest and those bounds, in any letter case (`leftOutOfLocalPackage`): `node_modules`
+folders anywhere, a root `.git`, and the files `clark widget publish` writes under `dist/` (`*.tgz`, `artifact.json`,
+`directory-entry.json`, `published-definitions.json`). Each file is then opened (with `O_NOFOLLOW` where the platform has it; Windows has none), and the opened handle
 must be the same file, by device and file id, as the one listed, so a name replaced by a link or another file in between
 is refused on every platform; its own size is checked against the remaining byte bound before it is read, and it is read
 no further than that size. The bytes are written to a `.tmp-*` folder and hashed as they are written, in digest order,

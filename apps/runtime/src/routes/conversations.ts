@@ -76,6 +76,7 @@ import {
   sweepExpiredLiveOwners,
   unpinInstance,
   type UnavailableCapability,
+  widgetOwner,
 } from "@clarkcant/core";
 import {
   type Database,
@@ -187,6 +188,7 @@ import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from 
 import { STANDING_NOT_OFFERED, mayAnswerForGood, readStanding } from "./approval-standing.ts";
 import { exportTableCsv } from "./table-export.ts";
 import { devSessionRunning, readNodeDirectory } from "../application/widget-dev-store.ts";
+import { installedWidgetIdsReader } from "../application/package-widget-ids.ts";
 
 /**
  * The conversation family: the thread, its messages, its turns, its questions and its approvals, plus
@@ -327,6 +329,12 @@ export function locateIsolatedFrame(runtime: { dataDir: string; db: Database; id
     }
     return [{ ...entry, source }];
   });
+  /*
+   * One installed package owns a widget id (`widget-claims.ts`), so while one does, only its listing is read: another
+   * listed package declaring the id never supplies the code for it. With no installed owner, any listing describes it.
+   */
+  const ownerId = widgetOwner({ ...node, legacyWidgetIds: installedWidgetIdsReader(runtime.dataDir) }, widgetId)?.packageId;
+  const ofOwner = (entry: DirectoryEntry) => ownerId === undefined || idsOf(entry).includes(ownerId);
   const found = findIsolatedFrame({
     /*
      * While a version of a package is active, only that version's code runs: after a rollback a definition that exists
@@ -334,7 +342,7 @@ export function locateIsolatedFrame(runtime: { dataDir: string; db: Database; id
      * installed, or uninstalled) the listing is still what describes the widget, and an offline instance is shown from
      * it as text.
      */
-    directory: [...entries.filter(isActive), ...entries.filter((entry) => !isActive(entry) && !otherVersionActive(entry))],
+    directory: [...entries.filter(isActive), ...entries.filter((entry) => !isActive(entry) && !otherVersionActive(entry))].filter(ofOwner),
     widgetId,
     // A git/npm entry this node has fetched is served from its cache path exactly like a local package (H1); the
     // cache root here must match the one the install route fetched into.
@@ -344,7 +352,9 @@ export function locateIsolatedFrame(runtime: { dataDir: string; db: Database; id
   });
   if (!found.ok) {
     // A widget whose running package is withheld is refused as not installed, rather than reported as unknown.
-    const held = installed.withheld.find(({ generation }) => generation.widgetIds?.includes(widgetId) === true);
+    const held = installed.withheld.find(
+      ({ entry, generation }) => ofOwner(entry) && generation.widgetIds?.includes(widgetId) === true,
+    );
     if (found.code === "NO_SUCH_WIDGET" && held !== undefined) {
       return {
         ok: false as const,

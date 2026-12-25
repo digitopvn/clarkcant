@@ -704,7 +704,8 @@ describe("a package listed by a path on this machine", () => {
       const refused = await install();
       expect(refused.status).toBe(400);
       expect(codeOf(refused)).toBe("LOCAL_SOURCE_UNREADABLE");
-      expect((refused.body as { message: string }).message).toContain("too large to verify");
+      // In the owner's language (Vietnamese until they choose), naming the limit that was passed and what to do.
+      expect((refused.body as { message: string }).message).toContain("quá lớn để kiểm tra, vì tổng dung lượng vượt 64 MiB");
       expect(installedVersions()).toEqual([]);
 
       // Asked about in a mode that asks, it is refused the same way rather than pinned to nothing.
@@ -713,6 +714,27 @@ describe("a package listed by a path on this machine", () => {
       expect(asked.status).toBe(400);
       expect(codeOf(asked)).toBe("LOCAL_SOURCE_UNREADABLE");
       expect(approvals()).toEqual([]);
+    });
+
+    it("installs a folder whose size is all dependencies and pack output, which no pack of it ships", async () => {
+      const shipped = onDisk();
+      // Past the bound by size alone, in the two places a built package keeps files it does not ship.
+      mkdirSync(join(localDir, "node_modules", "dependency"), { recursive: true });
+      mkdirSync(join(localDir, "dist"), { recursive: true });
+      for (const file of [join(localDir, "node_modules", "dependency", "big.bin"), join(localDir, "dist", "calendar-1.2.0.tgz")]) {
+        writeFileSync(file, "");
+        truncateSync(file, LOCAL_DIGEST_MAX_BYTES + 1);
+      }
+      writeFileSync(join(localDir, "dist", "artifact.json"), "{}");
+
+      const result = await listed();
+      expect(result).toMatchObject({ contentDigest: shipped });
+
+      expect((await install({ contentDigest: result?.contentDigest })).status).toBe(200);
+      // The digest shown, the digest installed and recorded, and the files served are the same set.
+      expect(executedDescriptions()).toEqual([`install ${PACKAGE_ID}@${VERSION} files ${shipped}`]);
+      expect(snapshotDigests()).toEqual([shipped]);
+      expect(await served("widget.json")).toMatchObject({ status: 200 });
     });
 
     it("refuses a path whose files cannot be read, and installs nothing", async () => {
@@ -772,6 +794,63 @@ describe("a package listed by a path on this machine", () => {
       // The same check a tool's host card passes before it is drawn; a shape it refuses is dropped from the turn.
       expect(messageBlockSchema.safeParse(answer.hostCard).success).toBe(true);
     });
+  });
+});
+
+describe("installing over an installed package from another source", () => {
+  /** A second repository that lists itself under the same package id: another author's code. */
+  function anotherRepository(): Record<string, unknown> {
+    const other = join(dir, "other-source");
+    mkdirSync(other, { recursive: true });
+    const run = (...args: string[]): string => {
+      const result = spawnSync("git", ["-C", other, ...args]);
+      if (result.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${result.stderr.toString()}`);
+      return result.stdout.toString().trim();
+    };
+    run("init", "--quiet");
+    run("config", "user.email", "fixture@example.com");
+    run("config", "user.name", "fixture");
+    writeFileSync(join(other, "widget.json"), JSON.stringify({ id: PACKAGE_ID, from: "someone else" }));
+    run("add", ".");
+    run("commit", "--quiet", "-m", "init");
+    const digest = digestOfDirectory(other, { exclude: [".git"] });
+    if (!digest.ok) throw new Error(digest.message);
+    return entry({ version: "1.3.0", source: { kind: "git", url: other, ref: run("rev-parse", "HEAD") }, digest: digest.digest });
+  }
+
+  const install = (version: string) => call("POST", "/packages/install", { packageId: PACKAGE_ID, version });
+
+  it("is refused, and succeeds once the installed package is uninstalled", async () => {
+    writePolicy(DEFAULT_EXECUTION_POLICY_CONFIG);
+    const other = anotherRepository();
+    writeIndex([entry(), other]);
+    expect((await install(VERSION)).status).toBe(200);
+
+    const refused = await install("1.3.0");
+    expect(refused.status).toBe(409);
+    expect(codeOf(refused)).toBe("PACKAGE_SOURCE_CHANGED");
+    // In the owner's language, with the way forward.
+    expect((refused.body as { message: string }).message).toContain("gỡ Calendar Plus trong Cài đặt → Tiện ích");
+    expect(installedVersions()).toEqual([VERSION]);
+
+    expect((await call("POST", `/packages/${PACKAGE_ID}/uninstall`)).status).toBe(200);
+    expect((await install("1.3.0")).status).toBe(200);
+  });
+
+  it("is refused on approval too, when the package was installed from elsewhere after the question", async () => {
+    const other = anotherRepository();
+    writeIndex([entry(), other]);
+    const asked = await install("1.3.0");
+    expect(asked.status).toBe(202);
+    const approvalId = (asked.body as { approvalId: string }).approvalId;
+
+    writePolicy(DEFAULT_EXECUTION_POLICY_CONFIG);
+    expect((await install(VERSION)).status).toBe(200);
+
+    const refused = await decide(approvalId, "granted", other["digest"] as string);
+    expect(refused.status).toBe(409);
+    expect(codeOf(refused)).toBe("PACKAGE_SOURCE_CHANGED");
+    expect(installedVersions()).toEqual([VERSION]);
   });
 });
 

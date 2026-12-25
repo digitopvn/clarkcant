@@ -3,6 +3,7 @@ import {
   type InstallPlan,
   type InstallState,
   type Instant,
+  type PackageFetchedFrom,
   type PackageGeneration,
   type RecordedSkippedFacet,
   canTransitionInstall,
@@ -17,6 +18,7 @@ import { type Database, oneRow, parseJson, toJson, transaction } from "@clarkcan
 
 import { artifactIsSnapshot } from "./package-fetch.ts";
 import { bringBackUninstalledWidgets } from "./package-lifecycle.ts";
+import { conflictingWidgetClaim, widgetClaimMessage, type LegacyWidgetIds, type WidgetClaimConflict } from "./widget-claims.ts";
 
 /**
  * Install supervisor.
@@ -29,6 +31,8 @@ import { bringBackUninstalledWidgets } from "./package-lifecycle.ts";
  *    node change, the consent no longer applies and the user is asked again.
  * 3. Activation produces an immutable generation. A failure rolls back to the
  *    previous generation rather than leaving the node in a half-installed state.
+ *    Activation is also where a widget id another installed package holds is
+ *    refused (`widget-claims.ts`), in the same transaction that would claim it.
  */
 
 export interface InstallDeps {
@@ -36,6 +40,8 @@ export interface InstallDeps {
   nodeId: string;
   now: () => Instant;
   newId: (prefix: string) => string;
+  /** The widget ids of a generation installed before they were recorded, read from its files by whoever can. */
+  legacyWidgetIds?: LegacyWidgetIds;
 }
 
 export interface InstallRecord {
@@ -241,7 +247,8 @@ export function advanceInstall(
 
 export type ActivationResult =
   | { ok: true; generation: PackageGeneration; refreshScope: RefreshScope }
-  | { ok: false; code: "CONSENT_MISSING" | "CONSENT_STALE" | "ILLEGAL_TRANSITION"; message: string };
+  | { ok: false; code: "CONSENT_MISSING" | "CONSENT_STALE" | "ILLEGAL_TRANSITION"; message: string }
+  | { ok: false; code: "WIDGET_ID_TAKEN"; message: string; heldBy: WidgetClaimConflict };
 
 export function activateGeneration(
   deps: InstallDeps,
@@ -256,6 +263,10 @@ export function activateGeneration(
     snapshotDigest?: string;
     /** The directory source the installed listing came from; see `PackageGeneration.directorySource`. */
     directorySource?: DirectorySourceRef;
+    /** Where the listing took the files from; see `PackageGeneration.fetchedFrom`. */
+    fetchedFrom?: PackageFetchedFrom;
+    /** Other ids this same package is recorded under: the path of a local package once recorded by its path. */
+    aliases?: readonly string[];
     /** The facets the install skipped, kept inert for this generation; see `PackageGeneration.skippedFacets`. */
     skippedFacets?: readonly RecordedSkippedFacet[];
     nativeExtensionChanged: boolean;
@@ -279,6 +290,22 @@ export function activateGeneration(
       };
     }
 
+    const conflict = conflictingWidgetClaim(deps, {
+      packageIds: [input.currentPlan.candidate.id, ...(input.aliases ?? [])],
+      claimed: input.widgetIds ?? [],
+      nodeId: input.currentPlan.targetNodeId,
+    });
+    if (conflict !== undefined) {
+      // A dead plan, so installing again once the other package is gone plans afresh rather than joining this one.
+      deps.db.prepare("UPDATE install_plans SET state = 'failed' WHERE plan_id = ?").run(input.planId);
+      return {
+        ok: false as const,
+        code: "WIDGET_ID_TAKEN" as const,
+        message: widgetClaimMessage(`${input.currentPlan.candidate.id}@${input.currentPlan.candidate.version}`, conflict),
+        heldBy: conflict,
+      };
+    }
+
     const at = deps.now();
     const generation = packageGenerationSchema.parse({
       generationId: `${input.currentPlan.candidate.id}@${input.currentPlan.candidate.version}:${input.codeGeneration}`,
@@ -293,6 +320,7 @@ export function activateGeneration(
       ...(input.widgetIds === undefined ? {} : { widgetIds: [...input.widgetIds] }),
       ...(input.snapshotDigest === undefined ? {} : { snapshotDigest: input.snapshotDigest }),
       ...(input.directorySource === undefined ? {} : { directorySource: { ...input.directorySource } }),
+      ...(input.fetchedFrom === undefined ? {} : { fetchedFrom: { ...input.fetchedFrom } }),
       ...(input.skippedFacets === undefined ? {} : { skippedFacets: input.skippedFacets.map((facet) => ({ ...facet })) }),
       // Carried from the plan rather than re-derived: what is running and what was consented to are two rows.
       ...(input.currentPlan.lockRef === undefined

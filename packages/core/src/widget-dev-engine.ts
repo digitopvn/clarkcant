@@ -18,7 +18,7 @@ import {
 } from "@clarkcant/contracts";
 
 import { directoryEntryOf } from "./directory-entry-of.ts";
-import { digestOfDirectory, snapshotLocalPackage } from "./package-fetch.ts";
+import { digestOfDirectory, leftOutOfLocalPackage, snapshotLocalPackage } from "./package-fetch.ts";
 import { readPackage } from "./widget-package.ts";
 
 /**
@@ -85,7 +85,8 @@ export const DEV_ENGINE_ROOT_MISSING_GRACE_MS = 2_000;
  * Folders at the package root that are not the package: version control, and the author's installed dependencies, which
  * the package does not ship and which may hold thousands of files and links (a pnpm `node_modules` is junctions). Left
  * out of the digest, the snapshot and the watch alike, as `clark widget pack` leaves them out of the archive. `dist` is
- * not left out: a built widget's entry may live there.
+ * not left out: a built widget's entry may live there. The digest and the snapshot also leave out what
+ * `leftOutOfLocalPackage` does deeper in the tree, so an install of the snapshot digests the same files.
  */
 export const DEV_ENGINE_EXCLUDED_ROOT_NAMES = [".git", "node_modules"] as const;
 
@@ -284,6 +285,7 @@ function sizeOf(root: string): number {
     for (const name of readdirSync(directory)) {
       if (depth === 0 && isExcludedRootName(name)) continue;
       const path = join(directory, name);
+      if (leftOutOfLocalPackage(relative(root, path).split(sep).join("/"))) continue;
       const stat = lstatSync(path, { throwIfNoEntry: false });
       if (stat === undefined) continue;
       if (stat.isDirectory()) visit(path, depth + 1);
@@ -557,7 +559,12 @@ export function startDevEngine(options: DevEngineOptions): DevEngine {
     let hold: (() => void) | undefined;
     try {
       if (options.cacheRoot === undefined) {
-        const digested = digestOfDirectory(root, { exclude: DEV_ENGINE_EXCLUDED_ROOT_NAMES, excludeAnyCase: true, limits });
+        const digested = digestOfDirectory(root, {
+          exclude: DEV_ENGINE_EXCLUDED_ROOT_NAMES,
+          excludeAnyCase: true,
+          skip: leftOutOfLocalPackage,
+          limits,
+        });
         if (!digested.ok) {
           return fail(trigger, [{ severity: "error", code: devFilesCodeOf(digested.code), message: `the files could not be digested: ${digested.message}` }]);
         }

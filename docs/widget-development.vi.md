@@ -161,6 +161,10 @@ Reader cũng từ chối manifest khi:
   tool hay capability bị khai báo hai lần;
 - một facet `instructions` được khai báo với `"schemaVersion": 2`.
 
+Mỗi widget id chỉ thuộc về một package đã cài trên một node. Cài, khôi phục hay quay lại bản trước của một package sẽ trả
+`409 WIDGET_ID_TAKEN` khi một package đã cài khác đang giữ một id mà nó sắp nhận mới, nên hãy đặt id widget dưới package
+id của bạn (`com.example.notes.main@1`), như `clark widget init` làm.
+
 **Schema version 3.** `schemaVersion` là 2 cho mọi package, trừ package có facet `instructions`, vốn cần 3; công cụ
 luôn ghi version thấp nhất mà package cần, nên package không có facet đó vẫn cài được trên host chỉ đọc version 2. Host
 như vậy từ chối toàn bộ package version 3, kèm thông báo nêu rõ version, chứ không cài nó mà bỏ qua facet. Host đọc được
@@ -3337,8 +3341,8 @@ dùng: mỗi thay đổi đọc được thành một gói trở thành một ge
 chép vào bộ nhớ đệm gói của node, chỉ được liệt kê cho riêng node này, và được cài qua đường cài thông thường. Các listing
 đó mang nguồn riêng, `widget-dev`, được ghi lên generation đã cài, nên bấm Cài trên một dòng marketplace liệt kê cùng id
 và version sẽ bị từ chối thay vì cài các tệp của phiên. Không có gì
-đi qua npm, Marketplace hay một directory index, và không có gì được phát hành. Thư mục `node_modules` ở gốc bị loại khỏi
-mỗi lần dựng; đầu ra đã dựng như `dist` vẫn được giữ.
+đi qua npm, Marketplace hay một directory index, và không có gì được phát hành. Các thư mục `node_modules` và những tệp
+`clark widget publish` ghi trong `dist/` bị loại khỏi mỗi lần dựng; đầu ra đã dựng khác trong `dist` vẫn được giữ.
 
 Clark phát triển widget trong không gian widget riêng của mình (`<dataDir>/widget-workspace`), nơi Clark dựng khung một
 widget mới. Để Clark làm việc với một dự án widget bạn đã có, hãy tự chọn thư mục của nó: gõ `/develop` (hoặc
@@ -3593,6 +3597,9 @@ package id của nó cho nguồn sau:
   và không có bản sao trước đó) vẫn để các nguồn sau được liệt kê, và card tìm kiếm nêu tên nó. Một listing từ nguồn
   sau chỉ được cài khi bạn bấm Cài trên chính dòng của nó, dòng đó có nêu nguồn. `POST /packages/install` không kèm lựa
   chọn đó sẽ trả `409 DIRECTORY_SOURCE_UNREAD` và nêu tên cả hai nguồn.
+- Thay một gói đã cài còn đòi đúng tên npm hoặc kho git mà tệp của nó được lấy về. Tên hay kho khác sẽ trả
+  `409 PACKAGE_SOURCE_CHANGED`, kể cả khi chấp thuận, và lần kiểm tra cập nhật không đề xuất gì từ đó. Một thư mục trên
+  máy này có thể thay, hoặc được thay bằng, bất kỳ nguồn nào ([giao diện mở](open-interfaces.vi.md)).
 - Mỗi gói ghi lại nguồn mà nó được cài từ đó. Lần kiểm tra cập nhật chỉ đề xuất các version mới hơn từ chính nguồn đó,
   và thông báo cập nhật nêu tên nguồn. Cài cùng package id từ một nguồn khác sẽ trả `409 DIRECTORY_SOURCE_CHANGED`,
   trừ khi bạn bấm Cài trên dòng của nguồn đó. Gói được cài trước khi nguồn được ghi lại đến từ file index của bạn, vì
@@ -3962,8 +3969,10 @@ Một package được liệt kê bằng đường dẫn trên máy này cũng �
 chép đường dẫn vào `local/<sha256>` trong cache (`cachedLocalSnapshotPath`), và lần cài chạy từ bản sao đó như nó chạy
 một package git hay npm từ thư mục đã fetch. Việc sao chép là bất đồng bộ, nên node vẫn phục vụ trong lúc nó chạy. Đường
 dẫn được liệt kê trước, với cùng giới hạn như digest của listing (5.000 tệp, 5.000 thư mục, lồng sâu 64 cấp, 64 MiB) và
-cùng các lần từ chối như `digestOfDirectory` (symbolic link, junction, hard link, `.git` ở gốc bị bỏ ra dù viết hoa hay
-viết thường). Sau đó từng tệp được mở (với `O_NOFOLLOW` ở nền tảng có nó; Windows không có), và handle đã mở phải là
+cùng các lần từ chối như `digestOfDirectory` (symbolic link, junction, hard link). Những gì không bản đóng gói nào của
+thư mục đem theo thì bị bỏ khỏi bản sao, digest và các giới hạn đó, dù viết hoa hay viết thường
+(`leftOutOfLocalPackage`): thư mục `node_modules` ở bất kỳ đâu, `.git` ở gốc, và những tệp `clark widget publish` ghi
+trong `dist/` (`*.tgz`, `artifact.json`, `directory-entry.json`, `published-definitions.json`). Sau đó từng tệp được mở (với `O_NOFOLLOW` ở nền tảng có nó; Windows không có), và handle đã mở phải là
 đúng tệp đã liệt kê, theo thiết bị và mã định danh tệp, nên một tên bị thay bằng link hay một tệp khác ở giữa hai bước
 bị từ chối trên mọi nền tảng; kích thước của chính tệp đó được so với phần giới hạn byte còn lại trước khi đọc, và tệp
 không được đọc quá kích thước đó. Các byte được ghi vào một thư mục `.tmp-*` và được băm ngay khi ghi, theo thứ tự của
