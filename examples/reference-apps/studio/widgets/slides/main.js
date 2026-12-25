@@ -5,6 +5,7 @@
  * actions. The preview, presenting and every export draw with `paint.js`, and slide text is only ever drawn as text.
  */
 
+import { createHeldFields } from "../shared/held-fields.js";
 import { createDocumentStore, exportFile, fileName } from "../shared/store.js";
 import { button, element, keepingFocus, pressAwareDrawing, whenReady } from "../shared/ui.js";
 import { canvasBytes, slideCanvas } from "./paint.js";
@@ -44,6 +45,8 @@ whenReady(root, (api) => {
   let lastPublished = "";
   const filesAvailable = api.artifacts.available();
   const readOnly = () => loading || unreadable || !filesAvailable;
+
+  const held = createHeldFields();
 
   const store = createDocumentStore({
     api,
@@ -180,8 +183,15 @@ whenReady(root, (api) => {
 
   function field(label, name, value, options = {}) {
     const input = element(options.multiline ? "textarea" : "input", { "data-field": name, rows: options.rows, maxlength: options.max, disabled: readOnly() });
-    input.value = value;
-    input.addEventListener("change", () => void keep(writeSlide(deck, index, { [name]: input.value })));
+    const key = `${deck.slides[index]?.id}:${name}`;
+    input.value = held.value(key, value);
+    input.addEventListener("change", () => {
+      const typed = input.value;
+      const changed = writeSlide(deck, index, { [name]: typed });
+      if (changed === undefined) return held.release(key);
+      held.hold(key, typed);
+      void keep(changed).then((saved) => (saved ? held.release(key) : render()));
+    });
     return element("label", { class: "field" }, element("span", {}, label), input);
   }
 

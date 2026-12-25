@@ -6,6 +6,7 @@
  * and drawn as text and boxes, never as markup.
  */
 
+import { createHeldFields } from "../shared/held-fields.js";
 import { createDocumentStore, exportFile, fileName } from "../shared/store.js";
 import { button, element, keepingFocus, pressAwareDrawing, whenReady } from "../shared/ui.js";
 import {
@@ -70,6 +71,8 @@ whenReady(root, (api) => {
   let lastPublished = "";
   const filesAvailable = api.artifacts.available();
   const readOnly = () => loading || unreadable || !filesAvailable;
+
+  const held = createHeldFields();
 
   const store = createDocumentStore({
     api,
@@ -344,8 +347,13 @@ whenReady(root, (api) => {
       maxlength: attributes.max,
       disabled: readOnly(),
     });
-    input.value = String(value);
-    input.addEventListener("change", () => onChange(attributes.type === "number" ? Number(input.value) : input.value));
+    const key = `${selection}:${attributes.name}`;
+    input.value = held.value(key, String(value));
+    input.addEventListener("change", () => {
+      const typed = input.value;
+      held.hold(key, typed);
+      void onChange(attributes.type === "number" ? Number(typed) : typed).then((saved) => (saved ? held.release(key) : render()));
+    });
     return element("label", { class: "field" }, element("span", {}, label), input);
   }
 
@@ -362,7 +370,11 @@ whenReady(root, (api) => {
     );
   }
 
-  const change = (id, changes) => void keep(updateItem(doc, id, changes));
+  /** Resolves true when there is nothing left to save: it was kept, or it changed nothing. */
+  const change = (id, changes) => {
+    const changed = updateItem(doc, id, changes);
+    return changed === undefined ? Promise.resolve(true) : keep(changed);
+  };
 
   function properties() {
     const found = selection === undefined ? undefined : findItem(doc, selection);
@@ -461,10 +473,15 @@ whenReady(root, (api) => {
       parts.push(
         input,
         button(t().addComment, () => {
-          const changed = addComment(doc, draft.frame, { x: draft.x, y: draft.y, text: draft.text, by: "you" });
+          const typed = draft;
+          const changed = addComment(doc, typed.frame, { x: typed.x, y: typed.y, text: typed.text, by: "you" });
           if (changed === undefined) return;
           draft = undefined;
-          void keep(changed);
+          void keep(changed).then((saved) => {
+            if (saved || draft !== undefined) return;
+            draft = typed;
+            render();
+          });
         }, { "data-add-comment": true }),
         button(t().cancel, () => {
           draft = undefined;
