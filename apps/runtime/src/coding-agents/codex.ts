@@ -1,7 +1,8 @@
 import { runtimeIdSchema } from "@clarkcant/contracts";
 
+import { codexActivity } from "./codex-activity.ts";
 import {
-  count, record, text, versionIn,
+  NOBODY_ANSWERS, count, record, text, versionIn, whole,
   type AgentChannel, type AgentLaunch, type AgentObserver, type AgentOutcome, type AgentSession, type AgentSettings, type AgentUsage,
   type CodingAgentAdapter, type SteerResult,
 } from "./protocol.ts";
@@ -48,13 +49,6 @@ const SANDBOX_CHECK = "if echo x > clark-check; then echo open; else echo held; 
 
 /** A request past this without an answer means the server is not going to give one. */
 const ANSWER_MS = 60_000;
-
-/** The longest command or list of files put to the person. A longer one is refused: a yes covers what they could read. */
-const MAX_ASKED_CHARS = 4_000;
-
-/** The answer to a question in words. It says that the host gives it, so nothing passes for the person's own choice. */
-const NOBODY_ANSWERS =
-  "Nobody can answer while you work. Decide by what was asked and what the project already does, and say in your final message what you decided and why.";
 
 const CLIENT = { name: "clarkcant", title: "ClarkCant", version: "1" } as const;
 
@@ -167,6 +161,7 @@ class CodexSession implements AgentSession {
   readonly #channel: AgentChannel;
   readonly #observer: AgentObserver;
   readonly #requests: Requests;
+  readonly #activity: ReturnType<typeof codexActivity>;
   /** The system keeps it in its copy, and the owner chose not to be asked about what it does there. */
   readonly #free: boolean;
   #threadId: string | undefined;
@@ -186,6 +181,7 @@ class CodexSession implements AgentSession {
     this.#channel = channel;
     this.#observer = observer;
     this.#requests = new Requests(channel);
+    this.#activity = codexActivity(observer);
     this.#free = launch.posture === "own-copy" && launch.mode === "write";
   }
 
@@ -224,12 +220,22 @@ class CodexSession implements AgentSession {
         if (item.type === "fileChange" && typeof item.id === "string" && paths.length > 0 && paths.every((path) => typeof path === "string")) {
           this.#changes.set(item.id, paths.join(", "));
         }
+        if (this.#thisTurn(params)) this.#activity.item(item, "started");
         return;
       }
+      case "item/commandExecution/outputDelta":
+        if (this.#thisTurn(params)) this.#activity.outputDelta(params);
+        return;
+      case "turn/plan/updated":
+        if (this.#thisTurn(params)) this.#activity.plan(params);
+        return;
       case "item/completed": {
-        if (params.turnId !== undefined && this.#turnId !== undefined && params.turnId !== this.#turnId) return;
+        if (!this.#thisTurn(params)) return;
         const item = record(params.item);
-        if (item.type !== "agentMessage") return;
+        if (item.type !== "agentMessage") {
+          this.#activity.item(item, "completed");
+          return;
+        }
         const said = text(item.text);
         if (said === undefined) return;
         this.#lastMessage = said;
@@ -250,6 +256,11 @@ class CodexSession implements AgentSession {
       default:
         return;
     }
+  }
+
+  /** Whether a notification is about the turn this run is in, or says nothing about which. */
+  #thisTurn(params: Record<string, unknown>): boolean {
+    return params.turnId === undefined || this.#turnId === undefined || params.turnId === this.#turnId;
   }
 
   async steer(words: string): Promise<SteerResult> {
@@ -414,11 +425,6 @@ class CodexSession implements AgentSession {
     this.#interrupted?.();
     this.#channel.finish();
   }
-}
-
-/** What a yes would cover, only when all of it can be shown. */
-function whole(value: unknown): string | undefined {
-  return typeof value === "string" && value.length <= MAX_ASKED_CHARS ? text(value) : undefined;
 }
 
 function optional<K extends string>(key: K, value: string | undefined): Partial<Record<K, string>> {

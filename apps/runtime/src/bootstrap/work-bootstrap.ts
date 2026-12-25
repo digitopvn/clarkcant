@@ -152,6 +152,7 @@ export function attachNodeWork(input: {
           kind: "terminal",
           title: terminal.running?.command ?? terminal.title,
           state: "running",
+          ...(terminal.running === null ? { idle: true } : {}),
           ...(terminal.conversationId === undefined ? {} : { conversationId: terminal.conversationId }),
           startedAt: terminal.startedAt,
         })),

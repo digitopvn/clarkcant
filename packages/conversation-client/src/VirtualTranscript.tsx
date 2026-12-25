@@ -23,6 +23,7 @@ import {
   stillFollowsBottom,
   type ScrollReport,
 } from "./follow-bottom.ts";
+import { useRevealedMessage } from "./artifact-library/reveal-widget.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import { TimelineMessageRow } from "./TimelineMessageRow.tsx";
 import { computeTranscriptWindow, rowVisibility, sameTranscriptWindow, viewportTopFor, type TranscriptWindow } from "./transcript-window.ts";
@@ -57,6 +58,11 @@ export interface VirtualTranscriptProps {
   loadOlder: () => Promise<void>;
   /** Told which messages are mounted, whenever that changes, so only their presentation is read. */
   onPresentChange: (messageIds: readonly string[]) => void;
+  /**
+   * Messages known to have just arrived, for a caller that shows only part of the conversation: the list alone cannot tell
+   * then, because the message before them may not be in it.
+   */
+  arrivals?: ReadonlySet<string>;
 }
 
 /** The mounted row holding `node`, by its id. */
@@ -164,7 +170,9 @@ function VirtualTranscriptComponent(props: VirtualTranscriptProps): ReactElement
      */
   }
   rendered.current = { tail: ids.at(-1), any: true };
+  if (props.arrivals !== undefined) for (const id of ids) if (props.arrivals.has(id) && !arrived.current.has(id)) arrive(id);
 
+  const revealedId = useRevealedMessage();
   const keep = useMemo(() => {
     const indices = new Set<number>([ids.length - 1]);
     if (undoIndex >= 0) indices.add(undoIndex);
@@ -175,6 +183,7 @@ function VirtualTranscriptComponent(props: VirtualTranscriptProps): ReactElement
     };
     add(focusedId);
     add(embedId);
+    add(revealedId);
     add(viewport.anchor?.id);
     for (const id of playingIds) add(id);
     if (selectionIds !== undefined) {
@@ -183,7 +192,7 @@ function VirtualTranscriptComponent(props: VirtualTranscriptProps): ReactElement
       if (from >= 0 && to >= 0) for (let index = Math.min(from, to); index <= Math.max(from, to); index += 1) indices.add(index);
     }
     return indices;
-  }, [embedId, focusedId, ids, playingIds, selectionIds, undoIndex, viewport.anchor]);
+  }, [embedId, focusedId, ids, playingIds, revealedId, selectionIds, undoIndex, viewport.anchor]);
 
   const windowFor = useCallback(
     (at: { anchor: Anchor | undefined; height: number }): TranscriptWindow =>

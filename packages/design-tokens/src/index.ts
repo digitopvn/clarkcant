@@ -15,3 +15,4 @@ export * from "./identity.ts";
 export * from "./orb.ts";
 export * from "./protected.ts";
 export * from "./css.ts";
+export * from "./stage.ts";

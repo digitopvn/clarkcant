@@ -24,6 +24,8 @@ import { useTypewriterPlaceholder } from "./typewriter.ts";
 import { VoiceOverlay } from "./VoiceOverlay.tsx";
 import { SettingsPanel } from "./settings/SettingsPanel.tsx";
 import { WidgetLibrarySurface } from "./widget-library/WidgetLibrarySurface.tsx";
+import { ArtifactLibrary } from "./artifact-library/artifact-library.tsx";
+import { useLibraryHost } from "./artifact-library/use-library-host.ts";
 import { applyLibraryAction } from "./widget-library/widget-library-state.ts";
 import { COMPOSED, newestComposed } from "./saved-tools/newest-composed.ts";
 import { useOpenSavedTool } from "./saved-tools/use-open-saved-tool.ts";
@@ -43,7 +45,9 @@ import { ConversationPinSurfaces } from "./ConversationPinSurfaces.tsx";
 import { ConversationLiveReplyRow } from "./ConversationLiveReplyRow.tsx";
 import { followScrollBehavior, scrollAsTranscript } from "./follow-bottom.ts";
 import { visibleVoiceReply } from "./live-reply.ts";
-import { JumpToLatest, VirtualTranscript } from "./VirtualTranscript.tsx";
+import { JumpToLatest } from "./VirtualTranscript.tsx";
+import { StageShell } from "./stage/stage-shell.tsx";
+import { StageTranscript } from "./stage/stage-transcript.tsx";
 import { SurfaceViewStoreProvider, createSurfaceViewStore } from "./surface-view-state.tsx";
 import { NoticeUndoRow } from "./NoticeUndoRow.tsx";
 import { useAppearance } from "./use-appearance.ts";
@@ -729,6 +733,28 @@ export function Conversation({
     applyTimeline,
     onOpened: () => setWidgetLibrary((current) => applyLibraryAction(current, { kind: "close" })),
   });
+  // Read by the library while it reads back through the conversation, after each page is drawn.
+  const newestLibraryHistory = useRef({ messages: blocks, hasOlder, olderFailed });
+  newestLibraryHistory.current = { messages: blocks, hasOlder, olderFailed };
+  const library = useLibraryHost({
+    conversationId,
+    onOpenConversation,
+    maySwitch: canOpenOtherConversation(switchGuard),
+    openSavedTool: (toolId) => appIntents.setWidgetLibrary((current) => applyLibraryAction(current, { kind: "open", mode: "browse", tools: { view: "tool", toolId } })),
+    history:
+      timeline === undefined
+        ? undefined
+        : {
+            messages: () => newestLibraryHistory.current.messages,
+            hasOlder: () => newestLibraryHistory.current.hasOlder,
+            olderFailed: () => newestLibraryHistory.current.olderFailed,
+            loadOlder,
+          },
+    setDraft,
+    composerInput,
+    showComposer: () => setVoiceOpen(false),
+    t: localeState.t,
+  });
 
   /**
    * What the agent is doing, as one state rather than several flags a stylesheet would have to combine.
@@ -1004,6 +1030,24 @@ export function Conversation({
       {/* Focusable as a fallback target: when the control that opened the live view, or "Try now", is gone from
           the document, focus has to land somewhere meaningful rather than on the body. */}
       <div className="cc-body">
+        <StageShell
+          client={client}
+          compact={desktop.collapsed || compactSurface}
+          connection={connection.state}
+          listening={listening}
+          hero={heroPhase === "shown"}
+          working={busy || actionRunning || awaited}
+          workKey={backgroundTick}
+          orbProfile={orbProfile}
+          resolvedTheme={resolvedTheme}
+          onToggleScheme={applyThemeChoice}
+          model={modelAlias ?? activeModel?.id}
+          onOpenModel={() => void appIntents.openSettings("ai")}
+          onTalk={() => void talkFromHere(openVoice)}
+          onOpenLibrary={() => appIntents.clickIntent("artifacts.open")}
+          onStop={stopConversation}
+          composerInput={composerInput}
+        />
         <div className="cc-scroll" ref={scroller} tabIndex={-1}>
           <ConversationHeroEmptyState
             localAction={localPhotos && !voiceOpen && !localPhotos.drafts.items.length && !localPhotos.drafts.invalid
@@ -1019,8 +1063,9 @@ export function Conversation({
           {showTimeline && (
             <div className="cc-timeline" aria-live="polite" aria-relevant="additions">
               <SurfaceViewStoreProvider store={surfaceViews}>
-                <VirtualTranscript
+                <StageTranscript
                   key={conversationId ?? ""}
+                  pending={pendingUser !== undefined}
                   messages={blocks}
                   renderSurface={renderChatSurface}
                   blockActions={blockActions}
@@ -1278,6 +1323,9 @@ export function Conversation({
         savedTools={{ hasConversation: conversationId !== undefined, onOpen: openSavedTool }}
         onAction={(action) => appIntents.setWidgetLibrary((current) => applyLibraryAction(current, action))}
       />
+
+      {/* What the person and Clark made. */}
+      {appIntents.artifactsOpen && <ArtifactLibrary client={client} onClose={() => appIntents.setArtifactsOpen(false)} {...library} />}
 
       {/*
         What a highlighted passage can be turned into.

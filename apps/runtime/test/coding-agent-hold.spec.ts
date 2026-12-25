@@ -242,7 +242,8 @@ describe.skipIf(!holds)("an agent let work freely in its own copy", () => {
     expect(node.fake.notes("claude", "launches")).toEqual([]);
     expect(node.said()).toMatch(/settings folder is a link|là liên kết/u);
     const { agents } = codingAgentsResponseSchema.parse((await node.request("GET", "/coding-agents")).body);
-    expect(agents.map(({ held }) => held)).toEqual([{ restricted: true, ownCopy: false, linkedSettings: ["hooks"] }, { restricted: true, ownCopy: true }]);
+    // The third agent is not installed here, so nothing is said about what would hold it.
+    expect(agents.map(({ held }) => held)).toEqual([{ restricted: true, ownCopy: false, linkedSettings: ["hooks"] }, { restricted: true, ownCopy: true }, undefined]);
   });
 
   it("cannot be chosen by anything but the owner's own settings", async () => {

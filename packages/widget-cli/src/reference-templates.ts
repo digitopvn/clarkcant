@@ -31,6 +31,8 @@ export interface ReferenceCopy {
   source: string;
   /** The reference package's id; every occurrence in its text files becomes the new package's id. */
   referenceId: string;
+  /** More of the reference's files the copy leaves out, by the same path form as `skippedFromReference`. */
+  skip?: (path: string) => boolean;
   displayName: string;
   description: string;
   sourceUrl: string;
@@ -75,6 +77,13 @@ function withoutProvider(manifest: JsonDocument): JsonDocument {
   });
 }
 
+/** The text editor package's second widget, which `pure-ui` does not copy. */
+const DOCUMENT_WIDGET = "widgets/document/";
+
+function withoutDocumentWidget(manifest: JsonDocument): JsonDocument {
+  return { ...manifest, facets: (manifest.facets as JsonDocument[]).filter((facet) => !String(facet.definition).startsWith(DOCUMENT_WIDGET)) };
+}
+
 const IMAGE_README =
   "# My Image Generator\n\n" +
   "A copy of the reference image generator: a prompt form, a job the widget follows and can stop, and a gallery of " +
@@ -87,6 +96,9 @@ export function referenceCopy(template: ReferenceTemplate): ReferenceCopy {
     return {
       source: TEXT_EDITOR,
       referenceId: "com.clarkcant.reference.text-editor",
+      // A starting point is one widget: the reference package's document editor stays behind.
+      skip: (path) => path.startsWith(DOCUMENT_WIDGET),
+      manifest: withoutDocumentWidget,
       displayName: "My Widget",
       description: "A text editor that opens, edits and saves a file the person picks.",
       sourceUrl: "https://github.com/example/my-widget",

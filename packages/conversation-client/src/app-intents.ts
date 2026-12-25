@@ -31,6 +31,7 @@ import {
   type ColorScheme,
   type NoticeOperationId,
   type OrbProfileName,
+  type ShellName,
   type PhotoEdits,
   type SavedToolChoice,
   type SettingsTab,
@@ -132,6 +133,8 @@ export interface AppIntentHost {
    * screen without being saved would revert on the next reload — a success that was not one.
    */
   selectOrbProfile?(profile: OrbProfileName): HostEffect;
+  /** Changes the layout (classic or stage), through the same preference write the Settings control makes. */
+  selectShell?(shell: ShellName): HostEffect;
   /**
    * Chooses the theme the node resolved, through the same preference write the theme picker makes, and answers with
    * what is actually drawn - a theme the page refuses to draw is reported as refused, not as chosen.
@@ -175,6 +178,8 @@ export interface AppIntentHost {
    * selected, otherwise the newest. Saving is the person's press in it; throws the reason when there is none to save.
    */
   saveAsTool?(instanceId?: string): HostEffect;
+  /** Opens the library of what the person and Clark made. Optional: a host without it says so. */
+  openArtifacts?(): HostEffect;
   /** Changes the photo that is open, or opens the only one beside the composer first. Resolves to what was done, throws why not. */
   editPhoto?(edits: PhotoEdits): HostEffect;
   expandWindow?(): HostEffect;
@@ -232,6 +237,8 @@ function missingCapabilitySay(intent: AppIntent): string {
       return catalog["shell.intent.notTurn"];
     case "orb.select":
       return catalog["shell.intent.notOrb"];
+    case "shell.select":
+      return catalog["shell.intent.notLayout"];
     case "appearance.set-theme":
     case "appearance.set-color-scheme":
     case "appearance.reset":
@@ -268,6 +275,8 @@ function missingCapabilitySay(intent: AppIntent): string {
     case "tools.open":
     case "tools.save":
       return catalog["savedTools.intent.unavailable"];
+    case "artifacts.open":
+      return catalog["artifacts.intent.unavailable"];
     case "photo.edit":
       return catalog["photo.noneOpen"];
     default:
@@ -379,6 +388,10 @@ function carryOut(intent: AppIntent, host: AppIntentHost): HostEffect {
       // through it. Refused rather than defaulted: switching to some orb nobody named is not what was asked.
       if (intent.orbProfile === undefined) throw new Error(describeMissingOrbProfile());
       return host.selectOrbProfile?.(intent.orbProfile);
+    case "shell.select":
+      // As for an `orb.select`: one without a layout did not come through the contract, and is refused.
+      if (intent.shell === undefined) throw new Error(CATALOGS[readStoredLocale()]["shell.intent.notLayout"]);
+      return host.selectShell?.(intent.shell);
     case "appearance.set-theme":
       // The contract refuses one without a theme; defaulting to some theme nobody named is not what was asked.
       if (intent.themeRef === undefined) throw new Error(CATALOGS[readStoredLocale()]["shell.intent.themeMissing"]);
@@ -444,6 +457,8 @@ function carryOut(intent: AppIntent, host: AppIntentHost): HostEffect {
       );
     case "tools.save":
       return host.saveAsTool?.(intent.savedToolSource);
+    case "artifacts.open":
+      return host.openArtifacts?.();
     case "photo.edit":
       // The contract refuses one without edits, so this is a decision that did not come through it.
       if (intent.photoEdits === undefined) throw new Error(CATALOGS[readStoredLocale()]["photo.voiceClarify"]);
@@ -495,6 +510,8 @@ function hostHasCapability(host: AppIntentHost, intent: AppIntent): boolean {
       return host.selectModel !== undefined;
     case "orb.select":
       return host.selectOrbProfile !== undefined;
+    case "shell.select":
+      return host.selectShell !== undefined;
     case "appearance.set-theme":
       return host.setTheme !== undefined;
     case "appearance.set-color-scheme":
@@ -535,6 +552,8 @@ function hostHasCapability(host: AppIntentHost, intent: AppIntent): boolean {
       return host.openSavedTools !== undefined;
     case "tools.save":
       return host.saveAsTool !== undefined;
+    case "artifacts.open":
+      return host.openArtifacts !== undefined;
     case "photo.edit":
       return host.editPhoto !== undefined;
     default:

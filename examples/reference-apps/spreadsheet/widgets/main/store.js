@@ -8,6 +8,7 @@
 
 import { createDelimitedReader, writeDelimited } from "./csv.js";
 import { MAX_CELLS, MAX_CELL_CHARS, MAX_COLUMNS, MAX_ROWS, createSheet, parseCellName } from "./sheet.js";
+import { parseEditKey, parseWorkbook, serializeWorkbook } from "./workbook.js";
 
 /** One read: the bridge's own ceiling. */
 export const CHUNK = 262_144;
@@ -51,6 +52,21 @@ export async function readSheetFile(artifacts, ref, delimiter, options = {}) {
   return result;
 }
 
+/** A saved workbook read whole. A file cut at the byte limit would be half a workbook, so it is refused instead. */
+export async function readWorkbookFile(artifacts, ref, maxBytes = MAX_READ_BYTES) {
+  const decoder = new globalThis.TextDecoder();
+  let text = "";
+  let offset = 0;
+  for (;;) {
+    const { bytes, eof } = await artifacts.read(ref, { offset, length: Math.min(CHUNK, maxBytes - offset) });
+    offset += bytes.byteLength;
+    text += decoder.decode(bytes, { stream: !eof });
+    if (eof || bytes.byteLength === 0) break;
+    if (offset >= maxBytes) throw new Error("the saved workbook is larger than this sheet reads");
+  }
+  return parseWorkbook(text);
+}
+
 /** Text written to a new file in chunks and finalized; the finalized reference. */
 export async function writeTextFile(artifacts, text, mimeType, name) {
   const bytes = encoder.encode(text);
@@ -61,11 +77,13 @@ export async function writeTextFile(artifacts, text, mimeType, name) {
   return artifacts.finalize(ref);
 }
 
-/** Edits replayed over a sheet, cell by cell; an edit that no longer fits is skipped. */
-export function applyEdits(sheet, edits) {
-  for (const [name, value] of Object.entries(edits)) {
+/** Edits replayed over the sheets, cell by cell; an edit that no longer fits, or names no sheet, is skipped. */
+export function applyEdits(sheet, edits, others = []) {
+  for (const [key, value] of Object.entries(edits)) {
+    const { sheet: index, cell: name } = parseEditKey(key);
+    const target = index === 0 ? sheet : others[index - 1];
     const cell = parseCellName(name);
-    if (cell !== undefined && typeof value === "string") sheet.set(cell.row, cell.column, value);
+    if (target !== undefined && cell !== undefined && typeof value === "string") target.set(cell.row, cell.column, value);
   }
 }
 
@@ -85,7 +103,8 @@ export function readTruncated(value) {
  * The durable state.
  *
  * - `state` is `api.state`, `artifacts` is `api.artifacts` or `undefined` when the host offers no files.
- * - `snapshot()` gives the sheet's raw rows right now, for a checkpoint.
+ * - `snapshot()` gives the sheet's raw rows right now, for a checkpoint, or `{ workbook }` (`[{ name, sheet }]`) when
+ *   there is more than one sheet.
  * - `onRefused()` is told when the host refused a write; `onFailed(error)` when a checkpoint could not be written.
  *
  * Writes go to the host one at a time, in order. A checkpoint runs one at a time too, with at most one more queued
@@ -149,9 +168,17 @@ export function createStore(options) {
   const checkpointOnce = async () => {
     const started = generation;
     const taken = { ...edits };
-    const rows = snapshot();
+    const content = snapshot();
+    const workbook = Array.isArray(content) ? undefined : content.workbook;
     // An empty sheet needs no file: its source is none.
-    const ref = rows.length === 0 ? null : await writeTextFile(artifacts, writeDelimited(rows, ",", { neutralize: false }), "text/csv", "sheet-checkpoint.csv");
+    let ref = null;
+    if (workbook !== undefined) {
+      if (workbook.some(({ sheet }) => sheet.used().rows > 0)) {
+        ref = await writeTextFile(artifacts, serializeWorkbook(workbook), "application/json", "sheet-checkpoint.json");
+      }
+    } else if (content.length > 0) {
+      ref = await writeTextFile(artifacts, writeDelimited(content, ",", { neutralize: false }), "text/csv", "sheet-checkpoint.csv");
+    }
     const drop = () => (ref === null ? Promise.resolve() : artifacts.discard(ref).catch(() => undefined));
     if (started !== generation) {
       // The sheet was replaced while this was written: this file holds a sheet nobody has any more.
@@ -163,7 +190,8 @@ export function createStore(options) {
     for (const [name, value] of Object.entries(edits)) if (!(name in taken) || taken[name] !== value) rest[name] = value;
     // The file this one supersedes is read now, not when the checkpoint started: an earlier checkpoint may have landed.
     const previous = saved.sourceKind === "checkpoint" ? saved.source : undefined;
-    const committed = await persist({ source: ref, sourceKind: "checkpoint", delimiter: ",", edits: rest });
+    const format = workbook !== undefined ? { sourceFormat: "workbook" } : saved.sourceFormat === undefined ? {} : { sourceFormat: "csv" };
+    const committed = await persist({ source: ref, sourceKind: "checkpoint", delimiter: ",", ...format, edits: rest });
     if (!committed) {
       await drop();
       return "refused";
@@ -223,6 +251,16 @@ export function createStore(options) {
     edits: () => edits,
     persist,
     save,
+    /** Write the sheets to a new file now: a change to the sheets themselves that edits alone do not carry. */
+    checkpointNow() {
+      if (!ready) return;
+      if (artifacts !== undefined) mustCheckpoint = true;
+      save();
+    },
+    /** Forget edits by key, for a sheet that no longer exists. */
+    forget(keys) {
+      for (const key of keys) delete edits[key];
+    },
     /** Cell values written to the sheet, as `[name, raw]` pairs, recorded in one pass. */
     record(changes) {
       for (const [name, value] of changes) edits[name] = value;
@@ -239,7 +277,8 @@ export function createStore(options) {
       ready = true;
       mustCheckpoint = artifacts !== undefined;
       const previous = saved.sourceKind === "checkpoint" ? saved.source : undefined;
-      const committed = await persist({ ...patch, sourceKind: "picked", edits: {} });
+      const format = saved.sourceFormat === undefined ? {} : { sourceFormat: "csv" };
+      const committed = await persist({ ...patch, ...format, sourceKind: "picked", edits: {} });
       if (committed && previous !== undefined && previous !== null && artifacts !== undefined) {
         await artifacts.discard(previous).catch(() => undefined);
       }
@@ -256,26 +295,36 @@ export function createStore(options) {
       const started = generation;
       const source = saved.source;
       let sheet = createSheet();
+      let others = [];
       let truncated = readTruncated(saved.truncated);
       let gone = false;
       let error;
       if (source !== undefined && source !== null && artifacts !== undefined) {
         try {
-          const result = await readSheetFile(artifacts, source, saved.delimiter === "\t" ? "\t" : ",");
-          sheet = createSheet(result.rows);
-          truncated = mergeTruncated(truncated, result.truncated);
+          if (saved.sourceFormat === "workbook") {
+            const sheets = await readWorkbookFile(artifacts, source);
+            sheet = sheets[0].sheet;
+            others = sheets.slice(1).map((entry) => entry.sheet);
+          } else {
+            const result = await readSheetFile(artifacts, source, saved.delimiter === "\t" ? "\t" : ",");
+            sheet = createSheet(result.rows);
+            truncated = mergeTruncated(truncated, result.truncated);
+          }
         } catch (reason) {
           gone = true;
           error = reason;
         }
       }
-      if (started !== generation) return { sheet, truncated, gone, error, superseded: true };
-      applyEdits(sheet, edits);
+      // A sheet added since the file was written, or one that never had a file, starts empty.
+      const names = Array.isArray(saved.sheetNames) ? saved.sheetNames.length : 1;
+      while (others.length + 1 < names) others.push(createSheet());
+      if (started !== generation) return { sheet, others, truncated, gone, error, superseded: true };
+      applyEdits(sheet, edits, others);
       if (!gone) {
         ready = true;
         mustCheckpoint = artifacts !== undefined && saved.sourceKind === "picked" && source !== undefined && source !== null;
       }
-      return { sheet, truncated, gone, error, superseded: false };
+      return { sheet, others, truncated, gone, error, superseded: false };
     },
     /** Resolves once no checkpoint is running and every write has been answered. */
     async settled() {

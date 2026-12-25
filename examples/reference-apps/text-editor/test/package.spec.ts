@@ -27,7 +27,7 @@ describe("the text editor package", () => {
     expect(result.ok).toBe(true);
   });
 
-  it("is one isolated UI facet with no service and no permissions, on every platform and the web", () => {
+  it("is two isolated UI facets with no service and no permissions, on every platform and the web", () => {
     const manifest = json("clarkcant.json");
     expect(manifest.schemaVersion).toBe(2);
     expect(manifest.facets).toEqual([
@@ -36,6 +36,13 @@ describe("the text editor package", () => {
         id: "com.clarkcant.reference.text-editor.main@1",
         entry: "widgets/main/index.html",
         definition: "widgets/main/widget.json",
+        isolation: "isolated-ui",
+      },
+      {
+        kind: "ui",
+        id: "com.clarkcant.reference.text-editor.document@1",
+        entry: "widgets/document/index.html",
+        definition: "widgets/document/widget.json",
         isolation: "isolated-ui",
       },
     ]);

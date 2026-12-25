@@ -398,6 +398,31 @@ test("a group's name is read and used from far away, with something standing rig
   await expect(page.locator("[data-canvas-chrome='outline']")).toHaveCount(2);
 });
 
+test("the first message of a conversation does not move what is on the canvas", async ({ bench }) => {
+  const { page } = bench;
+  await seed(bench, [{ id: "a", title: "Một", x: 0, y: 0 }]);
+  await openApp(bench);
+  await page.keyboard.press("Control+Backslash");
+  await expect(item(page, "sitem_a")).toBeVisible();
+  const shell = page.locator(".cc-shell");
+  await expect(shell).toHaveAttribute("data-view", "hero");
+  // Opening the canvas moves things; what is compared is where they came to rest.
+  await page.waitForTimeout(450);
+  // The canvas ends where the composer begins, so the composer has to hold its place as the start screen goes.
+  const standing = async (): Promise<unknown> => [
+    await canvas(page).boundingBox(),
+    await item(page, "sitem_a").boundingBox(),
+    await page.locator(".cc-composer-wrap").boundingBox(),
+  ];
+  const before = await standing();
+  await send(page, "xin chào");
+  await expect(shell).toHaveAttribute("data-view", "conversation");
+  // Wait for the reply, which is what redraws the conversation under the canvas and has it measured again.
+  await expect(page.locator(".cc-timeline")).toContainText("xin chào");
+  await page.waitForTimeout(1000);
+  expect(await standing()).toEqual(before);
+});
+
 test("a reply that arrives while the canvas is in use moves neither the view nor the keyboard", async ({ bench }) => {
   const { page } = bench;
   await seed(bench, [{ id: "a", title: "Một", x: 0, y: 0 }, { id: "b", title: "Hai", x: 340, y: 0 }]);

@@ -326,15 +326,6 @@ body {
 .cc-orb {
   width: 27px; height: 27px; border-radius: var(--cc-radius-pill);
   display: block; flex: none;
-  /*
-   * The fallback is scoped to the fallback state. The canvas is transparent so it can composite
-   * over any surface, which means background painted on the element shows *through* a working orb
-   * rather than being covered by it — a band of gradient across the middle of a sphere that
-   * already has its own.
-   */
-}
-.cc-orb[data-orb="fallback"] {
-  background: radial-gradient(circle at 32% 28%, var(--cc-accent), color-mix(in oklab, var(--cc-accent) 40%, transparent));
 }
 .cc-status {
   display: flex; align-items: center; gap: var(--cc-space-xs);

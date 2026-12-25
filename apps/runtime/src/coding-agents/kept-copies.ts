@@ -33,7 +33,11 @@ const READ_MS = 15_000;
 const MAX_COUNTED = 40_000;
 const REMOVE_MS = 60_000;
 
-const TASK_FOLDER = new RegExp(`^${CODING_AGENT_TASK_PREFIX}[0-9a-f]{64}$`, "u");
+/**
+ * A folder named as this node names a coding agent's task. The prefix is read when asked and not as this module loads:
+ * the module that declares it and this one import each other by way of others, so it may not be there yet.
+ */
+const isTaskFolder = (name: string): boolean => name.startsWith(CODING_AGENT_TASK_PREFIX) && /^[0-9a-f]{64}$/u.test(name.slice(CODING_AGENT_TASK_PREFIX.length));
 /** Absolute even where the node was given its data folder relative to where it was started: it is shown, opened and handed to Git. */
 const worktreesOf = (dataDir: string): string => resolve(dataDir, "worktrees");
 
@@ -41,7 +45,7 @@ const worktreesOf = (dataDir: string): string => resolve(dataDir, "worktrees");
 function copyAt(dataDir: string, copyId: string): string | undefined {
   const folder = join(worktreesOf(dataDir), copyId);
   try {
-    if (!TASK_FOLDER.test(copyId) || !lstatSync(folder).isDirectory()) return undefined;
+    if (!isTaskFolder(copyId) || !lstatSync(folder).isDirectory()) return undefined;
     const inside = readdirSync(folder, { withFileTypes: true });
     const [only] = inside;
     if (only === undefined) return undefined;

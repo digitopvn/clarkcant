@@ -146,6 +146,7 @@ Mỗi loại facet chỉ chạy trong đúng một lane, và schema từ chối 
 | `ui` | `isolated-ui` | Widget vẽ trong frame riêng. `id` phải trùng với id nằm trong `definition`. |
 | `tools` | `service` | Một service mà node chạy trong container, nói MCP qua stdio và khai báo mọi capability nó cung cấp. |
 | `skills`, `prompts`, `themes`, `setup` | `declarative` | Dữ liệu mà host đọc, không bao giờ chạy. |
+| `artifact-kinds` | `declarative` | Một loại mục mà thư viện liệt kê, khai báo bằng dữ liệu ([loại trong thư viện](widgets-and-extensions.vi.md#library-kinds)). |
 | `instructions` | `declarative` | Hướng dẫn dự án có điều kiện, chỉ được nêu như dữ liệu trong những dự án mà người dùng đã bật. Cần `schemaVersion` 3. |
 | `driver`, `voice` | `service` hoặc `trusted-native` | Có trong bộ từ vựng để listing hiển thị được lane. Hiện chưa host nào chạy loại này từ package. |
 
@@ -4188,6 +4189,16 @@ chọn nhiều dòng, và từ chối một câu trả lời khi khoảng đã c
 giao diện sáng và tối khi bật giảm chuyển động, và kiểm tra, với tin nhắn được ghi ở cả hai chiều, rằng không có vị trí
 trên đĩa hay file handle nào đi qua bridge.
 
+**Facet tài liệu.** Cùng package này có một facet giao diện thứ hai, không được template `pure-ui` sao chép:
+`com.clarkcant.reference.text-editor.document@1`: một tài liệu Markdown có mục lục, bình luận gắn vào đoạn và các phiên
+bản. Mỗi phiên bản là một tệp được ghi qua `artifacts@1` và trạng thái giữ tên tám phiên bản gần nhất, nên nội dung do
+node giữ và mọi lần ghi đều được kiểm tra theo revision mà nó được dựng từ đó. Widget cho phép `rewrite`, `write` và
+`comment` qua `actions.perform@1` ([§10.3](#103-hành-động-clark-thực-hiện-actionsperform1)): thay đổi của Clark được
+đánh dấu kèm lời cũ cho tới khi người dùng giữ hoặc hoàn tác, một bình luận không đổi chữ nào và không cấp quyền gì, và
+bình luận mà đoạn của nó không còn nữa sẽ báo là đã cũ. [README](../examples/reference-apps/text-editor/README.md#documents)
+của nó liệt kê các giới hạn, [document.spec.ts](../examples/reference-apps/text-editor/test/document.spec.ts) kiểm thử
+các quy tắc, và [artifact-docs.spec.ts](../apps/web/e2e/artifact-docs.spec.ts) là hành trình trên trình duyệt.
+
 ### 24.2 Bảng tính
 
 `examples/reference-apps/spreadsheet` ([#318](https://github.com/digitopvn/clarkcant/issues/318), thuộc [#200](https://github.com/digitopvn/clarkcant/issues/200)) là một package manifest v2 có một facet
@@ -4230,8 +4241,9 @@ manifest khai báo Apache-2.0 trong khi tệp `LICENSE` chứa văn bản MIT). 
   Nhập, Xuất và "Nhờ Clark" phải chờ, và dòng trạng thái báo bảng đang được mở. Khi không đọc được nguồn, dòng trạng
   thái nói rõ, lưới chỉ hiện các sửa đổi làm sau đó và không nhận sửa đổi nào, và không có gì được lưu, nên bảng đã lưu
   vẫn còn nguyên ở lần gắn sau. Nhập một tệp sẽ bắt đầu lại từ tệp ấy.
-- **Công thức.** Một tập đóng: số học, tham chiếu ô và vùng, và `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`. Một bộ
-  phân tích dựng cây và widget duyệt cây đó; không văn bản nào được chạy như mã. Lỗi là giá trị (`#DIV/0!`,
+- **Công thức.** Một tập đóng: số học, tham chiếu ô và vùng, tham chiếu sang trang khác (`Giá!B2`,
+  `'Giá của tôi'!B2:B9`), và `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `ROUND`. Một bộ phân tích dựng cây và widget duyệt
+  cây đó; không văn bản nào được chạy như mã. Lỗi là giá trị (`#DIV/0!`,
   `#VALUE!`, `#REF!`, `#NAME?`, `#PARSE!`, `#NUM!`, `#LIMIT!`), và tham chiếu vòng là `#CIRC!`, với các ô
   trên vòng được nêu tên trong thông báo. Một lần tính lại đọc tối đa 5.000.000 ô qua các vùng và lần theo tối đa
   2.000.000 liên kết giữa các công thức. `#LIMIT!` chỉ đánh dấu công thức vượt một trong hai giới hạn đó, cùng các công
@@ -4242,15 +4254,25 @@ manifest khai báo Apache-2.0 trong khi tệp `LICENSE` chứa văn bản MIT). 
   lại thành thứ khác, như `007`, `1e3` hoặc văn bản tự nó bắt đầu bằng `'`, cũng được ghi kèm dấu `'`. Dấu `'` ở đầu
   được đọc lại là văn bản, nên một tệp đã xuất nhập lại vào bảng này vẫn ra cùng giá trị. Một ứng dụng bảng tính khác
   hiện dấu `'` đó như một phần của văn bản, giống như với quy tắc công thức.
+- **Nhiều trang.** Tối đa tám, hiện thành các thẻ. Đổi tên một trang thì các công thức gọi tên nó được viết lại theo.
+  Một trang được lưu thành CSV, nhiều trang thành một tệp workbook; khi có hơn một trang, nhập CSV sẽ thêm trang mới,
+  còn xuất ghi trang đang hiện.
+- **Điền qua Clark.** Hành động `fill` (`{range, formula? | values?, sheet?}`) kiểm tra toàn bộ yêu cầu trước khi đổi
+  bất cứ gì, ghi tối đa 200 ô, và đánh dấu chúng kèm Giữ và Hoàn tác (cả Ctrl+Z). Hoàn tác chỉ khôi phục những ô vẫn
+  còn đúng thứ Clark đã ghi, và mỗi lúc chỉ một lần điền chờ quyết định.
+- **Biểu đồ.** Nút "Biểu đồ" và hành động `chart` vẽ một thanh cho mỗi hàng từ số đã tính của một cột, đọc thẳng từ
+  bảng, nên biểu đồ đổi theo bảng.
 - **Tài liệu ngữ nghĩa.** Vùng chọn dạng A1, một đoạn trích tối đa 12 hàng × 8 cột, công thức và giá trị của ô hiện tại,
-  và kích thước bảng, vừa trong giới hạn ngữ nghĩa của host nên không gì bị cắt.
+  kích thước bảng, tên và tiêu đề cột của các trang, và việc có lần điền nào đang chờ, vừa trong giới hạn ngữ nghĩa của
+  host nên không gì bị cắt.
 - **Định dạng qua Clark.** Nút "định dạng phần trăm" của widget bấm một binding `agent` có id được truyền qua prop
   `formatBinding` và ngữ cảnh là `selection` và `widget`. Lần bấm không gửi gì: host đọc vùng chọn từ tài liệu ngữ
   nghĩa của widget và yêu cầu đúng một dòng, `format: percent <vùng>`. Widget coi câu trả lời là không đáng tin. Nó
   nhận một tập dòng đóng, `format: percent|number|plain <vùng>`, và chỉ áp dụng khi vùng đúng là vùng đã chọn lúc bấm;
   nếu không, nó nói rõ và không thay đổi gì. Vùng chọn bị khoá cho tới khi có câu trả lời. Bảng giữ tối đa 32 định dạng.
   Khi một định dạng mới đẩy định dạng cũ nhất ra, dòng trạng thái nêu tên vùng bị mất định dạng. "Hoàn tác định dạng",
-  hoặc Ctrl+Z trong lưới, khôi phục các định dạng trước thay đổi của Clark. Widget không có thao tác hoàn tác nào khác.
+  hoặc Ctrl+Z trong lưới, khôi phục các định dạng trước thay đổi của Clark. Ngoài thao tác này, chỉ một lần điền đang chờ
+  mới hoàn tác được.
 - **Định dạng từ ô soạn tin.** Bảng cho phép `format` (`{format: percent|number|plain, range?}`) qua
   `actions.perform@1` ([§10.3](#103-hành-động-clark-thực-hiện-actionsperform1)). Khi người dùng gõ "định dạng phần
   trăm cho vùng này", Clark có thể gọi `perform_widget_action`; bảng định dạng vùng được nêu, hoặc vùng đang chọn khi
@@ -4272,7 +4294,7 @@ manifest khai báo Apache-2.0 trong khi tệp `LICENSE` chứa văn bản MIT). 
 khác vẫn bị từ chối, và không có gì thay đổi.
 
 Kiểm thử: unit test cho bộ phân tích, công thức, giới hạn và tài liệu ngữ nghĩa trong
-[test/](../examples/reference-apps/spreadsheet/test/) (56 test), gồm cả checkpoint với một host giả: sửa đổi làm trong lúc
+[test/](../examples/reference-apps/spreadsheet/test/) (67 test), gồm cả checkpoint với một host giả: sửa đổi làm trong lúc
 một checkpoint đang được ghi vẫn còn sau khi tải lại, mỗi lúc một checkpoint, tệp bị thay thế được huỷ, checkpoint bị
 từ chối thì sửa đổi vẫn giữ trong bộ nhớ, bảng bị thay giữa lúc ghi hoặc lúc ghi nhận, tệp nhập được ghi thành tệp riêng
 của widget, và không lưu gì trước khi bảng tải xong hay sau khi không đọc được nguồn. `clark widget test` qua 22 kiểm tra, 12 kiểm
@@ -4286,6 +4308,9 @@ tra cần dev host. Hành trình trình duyệt [spreadsheet.spec.ts](../apps/we
 - cả hai giao diện sáng tối, nút cao 40 px, và 390 px với lưới cuộn bên trong thẻ của nó;
 - một bảng đang tải hoặc không đọc được nguồn thì không nhận sửa đổi và giữ nguyên bảng đã lưu, và một checkpoint thất
   bại thì nói rõ những gì được giữ và được lưu ở lần sửa tiếp theo.
+
+Một hành trình thứ hai, trong [artifact-docs.spec.ts](../apps/web/e2e/artifact-docs.spec.ts), để Clark điền một cột từ
+trang thứ hai, hoàn tác, giữ, tải lại rồi tìm thấy bảng trong thư viện.
 
 ### 24.3 Trình tạo ảnh
 
@@ -4405,3 +4430,31 @@ tiến độ và bản xem trước, giữ bản xem trước đó qua một l�
 dừng bị từ chối, theo dõi một lần dựng qua một lần tải lại, hiện lý do profile bị từ chối, và chạy chỉ bằng bàn phím ở
 390 px trong giao diện tối với giảm chuyển động, với nút cao 44 px và âm lượng âm. Hành trình cần một container engine
 chạy được container Linux.
+
+### 24.5 Studio
+
+[`examples/reference-apps/studio`](../examples/reference-apps/studio) là một package có hai facet giao diện cách ly, một
+canvas thiết kế và một bài trình bày slide. Nó không khai báo service, quyền hay capability nào. Đọc nó khi cần một
+trình soạn mà tài liệu lớn hơn mức widget state cho phép.
+
+- **Phiên bản là tệp.** [`widgets/shared/store.js`](../examples/reference-apps/studio/widgets/shared/store.js) ghi mỗi
+  lần lưu thành một tệp JSON đã chốt qua `artifacts@1` ([§10.1](#101-files-by-reference-artifacts1)) và chỉ giữ tham
+  chiếu trong state: tám bản mới nhất để hoàn tác và chừng ấy bản đã hoàn tác để làm lại. Mỗi lần ghi state đều nêu
+  revision nó được làm từ đó, nên hai khung nhìn của cùng một tài liệu không bao giờ ghi đè nhau: khung bị vượt đọc bản
+  mới hơn và nói ra.
+- **Nội dung không tin cậy.** `normalizeDoc` và `normalizeDeck` là lối vào duy nhất, dù từ tệp, từ props hay từ Clark.
+  Chúng giới hạn mọi danh sách và chuỗi, bỏ những gì không biết. Chữ chỉ được vẽ như chữ.
+- **Phần của Clark.** Clark làm việc qua các hành động được cung cấp
+  ([§10.3](#103-actions-clark-performs-actionsperform1)): khung, biến thể, lớp và bình luận trên canvas; trang và giao
+  diện trong bài trình bày. Một biến thể có thể báo trước số lớp, và tiến độ hiển thị là số lớp đã tới.
+- **Xuất.** Canvas vẽ một khung hoặc một trang ra PNG. Bài trình bày vẽ từng slide lên canvas rồi ghi một PDF mà mỗi
+  trang là hình đó ([`pdf.js`](../examples/reference-apps/studio/widgets/slides/pdf.js)), nên không cần thư viện; vì vậy
+  chữ trong PDF không chọn được. Nó còn xuất một slide ra PNG và cả bài ra Markdown. Mọi tệp đều đi qua hộp Lưu của
+  host.
+- **Chưa có.** Không xuất SVG, vì `artifacts@1` không nhận kiểu đó.
+
+Kiểm thử: [design-core.spec.ts](../examples/reference-apps/studio/test/design-core.spec.ts) và
+[slides-core.spec.ts](../examples/reference-apps/studio/test/slides-core.spec.ts) cho các quy tắc,
+[package.spec.ts](../examples/reference-apps/studio/test/package.spec.ts) cho conformance, và các hành trình trình duyệt
+trong [artifact-studio.spec.ts](../apps/web/e2e/artifact-studio.spec.ts): vẽ bằng model kịch bản, sửa bằng bàn phím,
+trình chiếu, xuất, tải lại và tìm lại trong thư viện.

@@ -20,11 +20,13 @@ import { promisify } from "node:util";
 import { readmeFileSchema } from "@clarkcant/contracts";
 
 import { draftLinks } from "./draft-links.ts";
-import { canonical, effectiveSymlinks, gitDirectories, inspectionGit, managedGitBytes, managedRepositoryId, pointer } from "./managed-git.ts";
+import {
+  canonical, effectiveSymlinks, gitDirectories, inspectionGit, managedGitBytes, managedRepositoryId, pointer, STAY_OUT_OF_SUBMODULES,
+} from "./managed-git.ts";
 import { verifyPinnedCommit, verifyProjectRevision, type PinnedProjectBranch } from "./project-revision.ts";
 import { readRepoIdentity, type RepoSafetyOptions } from "./worktree.ts";
 
-export { inspectionGit, managedGitBytes, managedRepositoryId } from "./managed-git.ts";
+export { inspectionGit, managedGitBytes, managedRepositoryId, STAY_OUT_OF_SUBMODULES } from "./managed-git.ts";
 
 const run = promisify(execFile);
 
@@ -290,7 +292,7 @@ export async function verifyEditCheckout(tree: ManagedWorktree, selectedFile: st
     await checkManagedCheckout(repoPath, path, signal);
     // A clean porcelain record has only the two branch headers. Count even ignored files as unexpected input.
     const status = await managedGitBytes(path, [
-      "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none",
+      "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignored=matching", STAY_OUT_OF_SUBMODULES,
     ], signal);
     const header = `# branch.oid ${baseSha}\0# branch.head ${branch}\0`;
     const text = status.toString();
@@ -475,7 +477,7 @@ export async function removeManagedWorktree(
     await checkConfig(input.repoPath);
     const submodules = await checkManagedCheckout(input.repoPath, input.path);
     // Git takes no checkout of a project with submodules away unless it is forced to, so what it looks at is looked at here.
-    if (submodules && await gitRun(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], input.path) !== "") {
+    if (submodules && await gitRun(["status", "--porcelain", "--untracked-files=all", STAY_OUT_OF_SUBMODULES], input.path) !== "") {
       return { removed: false, reason: "The checkout holds changes nobody committed." };
     }
     await gitRun(["worktree", "remove", ...(submodules ? ["--force"] : []), input.path], resolve(input.repoPath));
@@ -560,7 +562,7 @@ async function describeWorktree(
     } catch {
       return { taskId, path, repoPath, branch, dirty: true };
     }
-    const status = await gitRun(["status", "--porcelain", "--ignore-submodules=none"], path);
+    const status = await gitRun(["status", "--porcelain", STAY_OUT_OF_SUBMODULES], path);
     return { taskId, path, repoPath, branch, dirty: status !== "" };
   } catch {
     return undefined;

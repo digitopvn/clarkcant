@@ -12,8 +12,11 @@ export const plainWords = (words: string): string => words.normalize("NFKC").toL
 
 export const WORD_EDGE = { before: "(?<![\\p{L}\\p{N}])", after: "(?![\\p{L}\\p{N}])" } as const;
 
+/** Matches nowhere: for an agent no transcript spelling is known for. */
+const NOTHING = { sound: "(?!)", word: "(?!)" } as const;
+
 /** What a transcript writes for this agent. The group `word` is there when it is also a word that means something else. */
-export const heard = ({ heardAs }: Pick<CodingAgentAdapter, "heardAs">, before: string, after: string): RegExp =>
+export const heard = ({ heardAs = NOTHING }: Pick<CodingAgentAdapter, "heardAs">, before: string, after: string): RegExp =>
   new RegExp(`${before}(?:${heardAs.sound}|(?<word>${heardAs.word}))${after}`, "gu");
 
 const GIVES = "giao(?: (?:luôn|tiếp|lại))?(?: (?:việc|nó|vụ|cái|phần)(?: (?:này|đó|kia))?)?(?: (?:cho|qua))?|nhờ|bảo|kêu|ask|tell|(?<!(?:i|we|you|they|to|already|still) )have|let";

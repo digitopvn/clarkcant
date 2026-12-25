@@ -190,7 +190,7 @@ The app uses these two internal routes to inspect and stop work. Both are outsid
 
 | Method | Path | Result |
 |---|---|---|
-| GET | `/work` | List work on this node. Use its exact `workId` to stop one item. |
+| GET | `/work` | List work on this node. Use its exact `workId` to stop one item. A terminal with no command running in it carries `idle: true`. |
 | POST | `/work/{id}/cancel` | `200 { workId, outcome }` with `requested`, `stopped`, `dequeued` or `already-ended`. `requested` means the owner accepted the signal. Refresh the work list or task status to confirm the outcome. An unknown ID returns `404 WORK_NOT_FOUND`. Multiple owners return `409 WORK_AMBIGUOUS` without signalling any of them. An unconfirmed request returns `409 WORK_STOP_FAILED`. |
 
 ### Workspace, scenes and references
@@ -1137,6 +1137,14 @@ as `gia_an_phu` under "Đơn giá", because a client's name can sit there unseen
 listed. Changing one renames the column everywhere the tool reads it: tables, formulas, totals, orders, saved changes,
 charts and sample rows.
 
+### The library
+
+`GET /library?q=&kind=` answers `{ kinds, items, total, truncated, problems }`: what this node holds that the person and Clark made or brought. Items are saved tools, finished widget files, files a message carried, and held widgets of a kind some rule names. Each item has `kindId`, `title`, `updatedAt`, `sizeBytes` and `version` where known, and a `target` that says where it lives, never a path. Without `q`, each place the node keeps things gives only its newest 500, and `truncated` says when any were left out. `q` matches titles without minding case or tone marks and looks at every name first, so `total` and each kind's `count` cover every match of `q`; `kind` narrows only `items`, which holds at most 200. `problems` lists package kinds left out, each with `packageId`, `kindId`, a `code` and a detail `message`. A kind carries `create` only when one can be made on this node now. The list is read from the node's own records on each request and nothing leaves the machine; files are opened through the existing artifact and attachment routes. The route is reachable with the same token but is **not** in `/openapi.json` yet and may change. The shapes are `packages/contracts/src/artifact-library.ts`; packages add kinds with an [`artifact-kinds` facet](widgets-and-extensions.md#library-kinds).
+
+Opening a widget item brings its conversation on screen, reads back to the message that holds the widget and scrolls to it; nothing is pinned.
+
+The app opens it for `/library`, for a whole sentence such as “open my documents”, and for the `artifacts.open` app intent, which the agent's `control_app` can ask for.
+
 ### What Clark remembers
 
 A note is something the owner told Clark to remember, wrote in Settings, or said while background learning was on. A
@@ -1525,6 +1533,30 @@ agent, and `POST /work/{id}/cancel` takes it off before it starts. A question a 
 `GET /inbox` as a `task-approval` while the task stays `running`, and is decided on the ordinary
 `POST /tasks/{taskId}/approvals/{approvalId}/decide`; that route now refuses a request marked by a machine surface with
 `403 PERSON_ONLY` as well.
+
+`GET /coding-agents/runs` and `GET /coding-agents/runs/{runId}` (not in `/openapi.json`) show what a run does while it
+works and what it came to ([contract](../packages/contracts/src/coding-agent-activity.ts)). Both only read. The listing
+takes `conversationId` and `limit` (default 20, at most 50) and answers `{ runs }`, this node's runs still open first,
+then the latest that ended. A run has `runId`, `taskId`, `conversationId`, `agent { runtimeId, name, version? }`, `mode`
+(`write` or `review`), `posture`, `state`, `startedAt`, `seq` and, where known, `endedAt`, `goal`,
+`asked { messageId, at, spoken }`, `project`, `fromBranch`, `copy { copyId, branch, path }`, `lastMessage { text, at }`,
+`current` (the call still running), `plan { done, total, current? }` and
+`changes { fileCount, added, removed, observedAt, final }`. The second route answers
+`{ run, events, cursor, more, dropped, plan?, changes? }` and takes `after` (the `cursor` of the last read, 0 at first)
+and `limit` (default 200, at most 500); `more` says another read has more now. `events` are what changed after `after`,
+in the order it changed: `kind: "message"` entries are the agent's own words (`question: true` when it asked the person
+something nobody could answer), and `kind: "tool"` entries are its calls, with `tool`, `name`, `status` (`running`, `ok`,
+`failed`, `declined` or `unknown`) and, where the agent reported them, `title`, `target`, `files`, `output` (the end of a
+command's output, or why a call failed), `exitCode`, `durationMs` and `endedAt`. An entry that changes is served again
+under the same `id`; `position` is its place in the run. `plan` is the agent's own list of steps and `changes` the files
+of the run's copy with their line counts, both whole each time. The node reads `changes` from the copy against the commit
+it was made from, so a run that goes on in an earlier copy includes what was already there; a `review` run has none. A run
+keeps its last 400 entries and `dropped` counts the others. Text is redacted and bounded before it is stored, paths inside
+the copy are relative to it, and no file content or diff is kept. A part an agent does not report is absent: Claude Code
+reports a command's output only when it ends and no exit code. A `restricted` Claude Code run is given no tool to run commands
+or keep a list of steps, so it reports neither, and some of its models keep no list in any posture. An unknown
+run is `404 RUN_NOT_FOUND`, and a bad query `400 INVALID_SCHEMA`. Runs and what they reported are deleted with their
+conversation.
 
 `GET /coding-agents/copies` lists the working copies those agents left on the node's machine, last changed first:
 `{ copies, omitted }`, at most 200. Each has `copyId`, `project`, `path`, `inUse`, `bytes` (at least that many when

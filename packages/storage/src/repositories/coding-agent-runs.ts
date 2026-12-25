@@ -1,4 +1,4 @@
-import type { CodingAgentPosture, Instant } from "@clarkcant/contracts";
+import type { CodingAgentPosture, CodingAgentRunState, Instant } from "@clarkcant/contracts";
 
 import { type Database, allRows, oneRow } from "../db.ts";
 
@@ -9,8 +9,6 @@ import { type Database, allRows, oneRow } from "../db.ts";
  * and the agent's own session id, so a later run can hand that session back to the same agent and to no other. The
  * task and run records say what the work achieved; this says who was doing it.
  */
-export type CodingAgentRunState = "starting" | "running" | "stop-requested" | "succeeded" | "failed" | "stopped" | "unknown";
-
 export interface CodingAgentRunRecord {
   runId: string;
   taskId: string;

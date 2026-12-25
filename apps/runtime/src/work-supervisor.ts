@@ -50,6 +50,8 @@ export interface WorkView {
   endedAt?: string;
   /** For queued background work: its place in the queue, 1 being next. */
   position?: number;
+  /** A terminal that is open with no command running in it: it can be stopped, but nothing is being done. */
+  idle?: boolean;
 }
 
 /** A kind of work the supervisor lists and stops, owned by the module that starts it. */

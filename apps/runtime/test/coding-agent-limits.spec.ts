@@ -288,7 +288,7 @@ describe("which agents this machine has", () => {
     const { posture, agents } = await read(on);
     expect(posture).toBe("restricted");
     expect(agents.map(({ state, descriptor }) => [descriptor.displayName, state, descriptor.runtimeVersion])).toEqual([
-      ["Claude Code", "available", "2.1.357"], ["Codex", "available", "0.150.0"],
+      ["Claude Code", "available", "2.1.357"], ["Codex", "available", "0.150.0"], ["Antigravity", "not-installed", undefined],
     ]);
     const [claude, codex] = agents.map(({ descriptor }) => descriptor.features);
     expect(claude?.steer).toBe("supported");
@@ -307,7 +307,7 @@ describe("which agents this machine has", () => {
     on.fake.set("claude", "signed-out");
     expect(await on.ask("Ask Claude to fix Atlas", { ...params, agent: "claude" })).toMatch(/installed but not signed in.*Sign in once in a terminal/u);
     const { agents } = await read(on);
-    expect(agents.map(({ state }) => state)).toEqual(["not-signed-in", "not-installed"]);
+    expect(agents.map(({ state }) => state)).toEqual(["not-signed-in", "not-installed", "not-installed"]);
     // Nothing is claimed for one nobody found.
     expect(new Set(Object.values(agents[1]?.descriptor.features ?? {}))).toEqual(new Set(["unknown"]));
 
@@ -326,7 +326,7 @@ describe("which agents this machine has", () => {
       : { path: join(bin, "claude") });
     expect(findExecutable("claude", "bin:.")).toBeUndefined();
     expect(findExecutable("claude", undefined)).toBeUndefined();
-    expect(CODING_AGENTS.map(({ command }) => command)).toEqual(["claude", "codex"]);
+    expect(CODING_AGENTS.map(({ command }) => command)).toEqual(["claude", "codex", "agy"]);
   });
 });
 

@@ -1,0 +1,19 @@
+# Design canvas and slides
+
+English | [Tiếng Việt](README.vi.md)
+
+A ClarkCant package with two editors. Both keep their versions as files on your own node, work with no network access
+and ask for no permission.
+
+- **Design canvas.** Pages of frames (phone screens, logos, posters) made of rectangles, ellipses, text and buttons,
+  variants of a frame, pinned comments, a properties panel, presenting and PNG export.
+- **Slides.** A deck with title, bullet and quote layouts, speaker notes, a dark or light theme, presenting, and export
+  to PDF, PNG and Markdown.
+
+Ask Clark to design a canvas or to make slides about something, or edit by hand with the keyboard, pointer or touch.
+
+How it is built: [widget development §24.5](../../../docs/widget-development.md#245-studio).
+
+```sh
+clark widget test examples/reference-apps/studio
+```

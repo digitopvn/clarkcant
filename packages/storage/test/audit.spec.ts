@@ -64,9 +64,10 @@ describe("what is written down", () => {
     // coding agent runs; 52 keeps which history a scene's revision belongs to; 53 lets a coding agent run freely in
     // its own copy; 54 keeps saved tools and their versions; 55 keeps where routed work went and why; 56 keeps
     // memory revisions and corrected names; 57 keeps the number two machines compare while they are paired, when
-    // remembering was paused, and which notes each model session was given; 58 keeps work that waits for other work.
+    // remembering was paused, and which notes each model session was given; 58 keeps work that waits for other work;
+    // 59 keeps what coding agent runs report while they work.
     // The schema version is the count of migrations that have run.
-    expect(currentSchemaVersion(db)).toBe(58);
+    expect(currentSchemaVersion(db)).toBe(59);
   });
 
   it("reads back newest first, with the fields it was given", () => {

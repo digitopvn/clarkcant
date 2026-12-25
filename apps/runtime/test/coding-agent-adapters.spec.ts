@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { claudeCode } from "../src/coding-agents/claude-code.ts";
 import { codex } from "../src/coding-agents/codex.ts";
-import type { AgentLaunch, AgentQuestion } from "../src/coding-agents/protocol.ts";
+import type { AgentLaunch, AgentPlanStep, AgentQuestion, AgentToolUpdate } from "../src/coding-agents/protocol.ts";
 
 /** What each adapter makes of its agent's messages, without a process: the host's side of the conversation only. */
 const launch: AgentLaunch = { cwd: "/copy", prompt: "fix it", posture: "restricted", mode: "write", sessionId: "session-1" };
@@ -10,12 +10,14 @@ const launch: AgentLaunch = { cwd: "/copy", prompt: "fix it", posture: "restrict
 function heard() {
   const sent: Record<string, unknown>[] = [];
   const questions: AgentQuestion[] = [];
-  const seen = { finished: false, refused: 0, wondered: [] as string[] };
+  const seen = { finished: false, refused: 0, wondered: [] as string[], said: [] as string[], used: [] as AgentToolUpdate[], plans: [] as AgentPlanStep[][] };
   return {
     sent, questions, seen,
     channel: { send: (message: Record<string, unknown>) => { sent.push(message); }, finish: () => { seen.finished = true; } },
     observer: {
-      session: () => undefined, said: () => undefined, refused: () => { seen.refused += 1; },
+      session: () => undefined, said: (words: string) => { seen.said.push(words); }, refused: () => { seen.refused += 1; },
+      used: (update: AgentToolUpdate) => { seen.used.push(update); },
+      planned: (steps: readonly AgentPlanStep[]) => { seen.plans.push([...steps]); },
       wondered: (question: string) => { seen.wondered.push(question); },
       ask: (question: AgentQuestion) => { questions.push(question); return Promise.resolve(true); },
     },
@@ -215,5 +217,101 @@ describe("a Codex turn that is stopped", () => {
     const host = heard();
     await codex.open(launch, host.channel, host.observer).interrupt?.();
     expect(host.sent).toEqual([]);
+  });
+});
+
+describe("what a Claude Code stream says about its calls", () => {
+  const open = () => {
+    const host = heard();
+    const session = claudeCode.open(launch, host.channel, host.observer);
+    session.begin();
+    session.receive({ type: "system", subtype: "init", session_id: "session-1" });
+    const use = (id: string, name: string, input: Record<string, unknown>, parent: string | null = null) => {
+      session.receive({ type: "assistant", parent_tool_use_id: parent, message: { content: [{ type: "tool_use", id, name, input }] } });
+    };
+    const result = (id: string, fields: Record<string, unknown> = {}, structured?: Record<string, unknown>) => {
+      session.receive({
+        type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: "done", ...fields }] },
+        ...(structured === undefined ? {} : { tool_use_result: structured }),
+      });
+    };
+    return { ...host, session, use, result };
+  };
+
+  it("keeps the list from its task tools, only as far as each change succeeded, and shows them as no call", () => {
+    const { seen, use, result } = open();
+    use("t1", "TaskCreate", { subject: "Read the code", description: "…" });
+    result("t1", {}, { task: { id: "1", subject: "Read the code" } });
+    use("t2", "TaskCreate", { subject: "Change it", description: "…" });
+    result("t2", {}, { task: { id: "2", subject: "Change it" } });
+    use("t3", "TaskUpdate", { taskId: "1", status: "in_progress" });
+    result("t3");
+    use("t4", "TaskUpdate", { taskId: "2", status: "completed" });
+    result("t4", { is_error: true });
+    // A subagent's list is its own.
+    use("t5", "TaskCreate", { subject: "Something of the subagent's" }, "call_1");
+    result("t5", {}, { task: { id: "3" } });
+    use("t6", "TaskUpdate", { taskId: "2", status: "deleted" });
+    result("t6");
+    expect(seen.plans.at(-1)).toEqual([{ text: "Read the code", status: "in-progress" }]);
+    expect(seen.plans).toHaveLength(4);
+    expect(seen.used).toEqual([]);
+  });
+
+  it("calls a refused command declined, and takes a subagent's calls but not its words", () => {
+    const { seen, session, use, result } = open();
+    use("b1", "Bash", { command: "rm -rf build", description: "Remove the build" });
+    session.receive({ type: "system", subtype: "permission_denied", tool_name: "Bash", tool_use_id: "b1" });
+    result("b1", { is_error: true, content: [{ type: "text", text: "Permission denied" }] });
+    session.receive({ type: "assistant", parent_tool_use_id: "call_1", message: { content: [
+      { type: "text", text: "A subagent thinking aloud." }, { type: "tool_use", id: "g1", name: "Grep", input: { pattern: "getUserId" } },
+    ] } });
+    result("g1", { content: "account.ts:1" });
+    expect(seen.said).toEqual([]);
+    expect(seen.used.map(({ id, tool, status, target, output }) => ({ id, tool, status, target, output }))).toEqual([
+      { id: "b1", tool: "command", status: "running", target: "rm -rf build", output: undefined },
+      { id: "b1", tool: "command", status: "declined", target: "rm -rf build", output: "Permission denied" },
+      { id: "g1", tool: "search", status: "running", target: "getUserId", output: undefined },
+      // What a search found is not kept: only a command's output, and why something failed.
+      { id: "g1", tool: "search", status: "ok", target: "getUserId", output: undefined },
+    ]);
+  });
+});
+
+describe("what Codex reports about its items", () => {
+  const item = (session: { receive(message: Record<string, unknown>): void }, method: string, params: Record<string, unknown>) => {
+    session.receive({ method, params: { threadId: "thr_1", turnId: "turn_1", ...params } });
+  };
+
+  it("passes a command's output as it comes, and nothing for a call it was not told of or another thread", async () => {
+    const { seen, session } = await workingCodex();
+    item(session, "item/started", { item: { id: "c1", type: "commandExecution", command: "pnpm test", status: "inProgress" } });
+    item(session, "item/commandExecution/outputDelta", { itemId: "c1", delta: "1 passed\n" });
+    item(session, "item/commandExecution/outputDelta", { itemId: "unheard_of", delta: "x" });
+    item(session, "item/commandExecution/outputDelta", { itemId: "c1", delta: "x", threadId: "thr_other" });
+    item(session, "item/started", { item: { id: "r1", type: "reasoning", summary: [], content: ["thinking"] } });
+    item(session, "item/completed", { item: {
+      id: "c1", type: "commandExecution", command: "pnpm test", status: "completed", aggregatedOutput: "1 passed\n", exitCode: 1, durationMs: 40,
+    } });
+    expect(seen.used).toEqual([
+      { id: "c1", tool: "command", name: "commandExecution", target: "pnpm test", status: "running" },
+      { id: "c1", tool: "command", name: "commandExecution", outputDelta: "1 passed\n" },
+      // It ran and failed, though the item itself completed.
+      { id: "c1", tool: "command", name: "commandExecution", target: "pnpm test", status: "failed", output: "1 passed\n", exitCode: 1, durationMs: 40 },
+    ]);
+  });
+
+  it("passes its list of steps, and its other calls by what they are for", async () => {
+    const { seen, session } = await workingCodex();
+    item(session, "turn/plan/updated", { plan: [{ step: "Read", status: "completed" }, { step: "Fix", status: "inProgress" }] });
+    item(session, "item/completed", { item: { id: "m1", type: "mcpToolCall", server: "docs", tool: "search", status: "failed", error: { message: "no such page" } } });
+    item(session, "item/completed", { item: { id: "w1", type: "webSearch", query: "node sqlite" } });
+    item(session, "item/completed", { item: { id: "f1", type: "fileChange", status: "declined", changes: [{ path: "/copy/a.ts", kind: { type: "delete" }, diff: "" }] } });
+    expect(seen.plans).toEqual([[{ text: "Read", status: "completed" }, { text: "Fix", status: "in-progress" }]]);
+    expect(seen.used).toEqual([
+      { id: "m1", tool: "mcp", name: "docs/search", status: "failed", output: "no such page" },
+      { id: "w1", tool: "web", name: "webSearch", target: "node sqlite", status: "ok" },
+      { id: "f1", tool: "edit", name: "fileChange", files: ["/copy/a.ts"], status: "declined" },
+    ]);
   });
 });

@@ -6,7 +6,7 @@ import {
 } from "@clarkcant/core";
 import {
   CONTROLLED_CODE_TASK, inspectionGit, inspectReadmeSource, planReadmeDraft, prepareReadmeDraft, readmeImagesPresent,
-  type ManagedWorktree, type ReadmeDraftPlan,
+  STAY_OUT_OF_SUBMODULES, type ManagedWorktree, type ReadmeDraftPlan,
 } from "@clarkcant/project-work";
 import { effectsForTask, getTask, recordRun, transaction, upsertEffect } from "@clarkcant/storage";
 
@@ -108,7 +108,7 @@ export async function runReadmeImages(input: DraftAdmission & { host: ImageDraft
   const { changed } = README_DRAFT_FAILURES;
   if (tree.repositoryId !== request.repositoryId || tree.baseSha !== request.head || tree.reused ||
     await inspectionGit(["rev-parse", "--verify", "HEAD"], tree.path, signal) !== request.head ||
-    await inspectionGit(["status", "--porcelain"], tree.path, signal)) return failure(changed);
+    await inspectionGit(["status", "--porcelain", STAY_OUT_OF_SUBMODULES], tree.path, signal)) return failure(changed);
   if (!mayReadDraft(deps, principalId, task.taskId)) return failure(changed);
   const selection = await readSelectedImages({
     db: deps.db, nodeId: deps.nodeId, dataDir: host.dataDir, principalId, conversationId, messageId: request.messageId, signal,

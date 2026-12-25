@@ -23,7 +23,7 @@ một tài liệu lớn trong giới hạn, tự mô tả cho Clark và áp dụ
 - **Tải bảng.** Cho tới khi bảng được đọc lại từ nguồn lúc gắn vào, lưới không nhận sửa đổi và các nút phải chờ. Nếu
   không đọc được nguồn, dòng trạng thái nói rõ, lưới không nhận sửa đổi, và không có gì được lưu đè lên bảng đã lưu.
 - **Công thức.** Số học (`+ - * / ^`, dấu trừ một ngôi, ngoặc), tham chiếu (`B2`, `$B$2`), vùng và `SUM`, `AVERAGE`,
-  `MIN`, `MAX`, `COUNT`. Một bộ phân tích dựng cây và widget duyệt cây đó; không văn bản nào được chạy như mã. Lỗi là giá
+  `MIN`, `MAX`, `COUNT`, `ROUND`, tham chiếu sang trang khác (`Giá!B2`, `'Bảng giá'!B2:B9`). Một bộ phân tích dựng cây và widget duyệt cây đó; không văn bản nào được chạy như mã. Lỗi là giá
   trị: `#DIV/0!`, `#VALUE!`, `#REF!`, `#NAME?`, `#PARSE!`, `#NUM!`, `#CIRC!` (tham chiếu vòng, được nêu tên trong thông
   báo) và `#LIMIT!`, chỉ đánh dấu công thức với quá xa và các công thức đọc nó.
 - **Chèn công thức vào CSV.** Khi xuất, widget ghi giá trị đã tính, không bao giờ ghi công thức. Một giá trị văn bản bắt
@@ -40,6 +40,15 @@ một tài liệu lớn trong giới hạn, tự mô tả cho Clark và áp dụ
   bỏ. "Hoàn tác định dạng", hoặc Ctrl+Z trong lưới, lấy lại thay đổi của Clark. Trước khi chạy lần bấm,
   host gửi tài liệu ngữ nghĩa đang chờ của widget và chờ đến khi node đã giữ nó, nên một lần bấm ngay sau khi đổi vùng
   chọn vẫn tới Clark với đúng vùng đó.
+- **Nhiều trang.** Tối đa tám trang, đặt tên trên thanh tab; bấm đúp hoặc F2 để đổi tên, công thức nêu tên trang đổi theo.
+  Một trang được lưu thành CSV; nhiều trang thành một tệp workbook JSON. Khi đã có hơn một trang, nhập CSV sẽ thêm trang
+  mới thay vì thay thế, còn xuất ghi trang đang hiện.
+- **Điền qua Clark.** Widget cung cấp hành động `fill` (`{range, formula? | values?, sheet?}`), nên “điền cột này theo
+  trang Giá” đi qua `perform_widget_action` như định dạng. Widget kiểm tra cả yêu cầu trước khi đổi gì, điền tối đa 200
+  ô và để chúng được đánh dấu kèm **Giữ** và **Hoàn tác** (cả Ctrl+Z). Hoàn tác chỉ trả lại các ô còn đúng nội dung
+  Clark đã ghi. Mỗi lúc chỉ một lần điền chờ quyết định.
+- **Biểu đồ.** “Biểu đồ” (hoặc hành động `chart`) vẽ một cột thanh cho mỗi hàng dưới tiêu đề từ số đã tính của một cột,
+  nhãn lấy ở cột đầu; hàng tổng không vẽ, và biểu đồ tự đổi theo bảng.
 - **Định dạng từ ô soạn tin.** Widget cho Clark thực hiện hành động `format` (`{format: percent|number|plain,
   range?}`) qua `actions.perform@1`. Một yêu cầu gõ trong ô soạn tin, như "định dạng phần trăm cho vùng này", cho phép
   Clark gọi `perform_widget_action`; bảng định dạng vùng được nêu, hoặc vùng đang chọn, báo trên dòng trạng thái, và
@@ -49,7 +58,7 @@ một tài liệu lớn trong giới hạn, tự mô tả cho Clark và áp dụ
   cài thật; xem
   [phát triển widget §10.3](https://github.com/digitopvn/clarkcant/blob/main/docs/widget-development.vi.md#103-hành-động-clark-thực-hiện-actionsperform1).
 
-Bàn phím: lưới là một điểm dừng Tab, và Tab, Shift+Tab rời lưới. Phím mũi tên để di chuyển, Shift+mũi tên mở rộng vùng
+Bàn phím: lưới là một điểm dừng Tab, và Tab, Shift+Tab rời lưới (Tab đi tiếp tới các tab trang, di chuyển giữa các tab bằng phím mũi tên). Phím mũi tên để di chuyển, Shift+mũi tên mở rộng vùng
 chọn, Home/End và Ctrl+Home/End để nhảy, Page Up/Down để lật trang, Enter hoặc F2 để sửa, gõ phím để bắt đầu sửa,
 Escape huỷ lần sửa hoặc thu vùng chọn, Delete xoá vùng chọn, Ctrl+Z hoàn tác định dạng gần nhất. Khi đang sửa, Tab xác
 nhận và sang phải.

@@ -138,7 +138,7 @@ export async function dispatchCodingAgent(seam: AgentDispatchSeam, job: QueuedRu
     };
     // Refused rather than started with more, or less, than the owner chose.
     const { holds } = prepared.agent;
-    if (posture === "own-copy" && !holds.ownCopy) {
+    if ((posture === "own-copy" && !holds.ownCopy) || (posture === "restricted" && prepared.agent.adapter.needsHold === true && !holds.restricted)) {
       await seam.refuse(job, refusalOf(holds.linked === undefined ? "not-held" : "linked-settings", name));
       return;
     }

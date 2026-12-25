@@ -1,4 +1,7 @@
-import type { CodingAgentPosture, RuntimeFeatureName, RuntimeIntegration, RuntimeId } from "@clarkcant/contracts";
+import type {
+  CodingAgentPlanStepStatus, CodingAgentPosture, CodingAgentToolKind, CodingAgentToolStatus, RuntimeFeatureName, RuntimeIntegration,
+  RuntimeId,
+} from "@clarkcant/contracts";
 
 /**
  * What the host needs from a coding agent installed on this node, whatever protocol it speaks.
@@ -44,6 +47,34 @@ export type AgentOutcome =
   /** `as-root`: the agent does not work without questions for the user that owns the machine, and did not start. */
   | { kind: "failed"; reason: "error" | "signed-out" | "no-session" | "as-root"; detail?: string; usage?: AgentUsage };
 
+/**
+ * What an agent reported about one of its tool calls. Sent when the call starts and again as more is known; a field left
+ * out keeps what was said before. Text is the agent's, as it arrived: the host redacts and bounds it before it is kept.
+ */
+export interface AgentToolUpdate {
+  /** The agent's own id for the call. */
+  id: string;
+  tool: CodingAgentToolKind;
+  /** What the agent calls the tool. */
+  name: string;
+  status?: Exclude<CodingAgentToolStatus, "unknown">;
+  title?: string;
+  target?: string;
+  files?: readonly string[];
+  /** The whole output so far, or why the call failed. */
+  output?: string;
+  /** More output, to go after what arrived before. */
+  outputDelta?: string;
+  exitCode?: number;
+  durationMs?: number;
+}
+
+/** One step of the list an agent keeps of its own work. */
+export interface AgentPlanStep {
+  text: string;
+  status: CodingAgentPlanStepStatus;
+}
+
 /** What the host hears while a run is going. */
 export interface AgentObserver {
   /** The agent named its session, and its version when it says one. */
@@ -56,6 +87,10 @@ export interface AgentObserver {
   refused(): void;
   /** The agent asked the person something in words, and was told that nobody can answer while it works. */
   wondered(question: string): void;
+  /** The agent started a tool call, or said more about one. */
+  used(update: AgentToolUpdate): void;
+  /** The agent's list of its own steps, whole, as it now stands. */
+  planned(steps: readonly AgentPlanStep[]): void;
 }
 
 export interface AgentChannel {
@@ -105,9 +140,18 @@ export interface AgentProbeTools {
  * gone back to. What decides what it runs the next time, for the person and outside any hold, is kept as it is.
  */
 export interface AgentSettings {
-  /** The variable a person moves the folder with, and the folder's name in the home folder when they have not. */
-  variable: string;
+  /**
+   * The variable a person moves the folder with, when the agent documents one, and the folder's name in the home folder
+   * when they have not.
+   */
+  variable?: string;
   folder: string;
+  /**
+   * For an agent that writes only in some folders of that one: those folders. A held agent then reads the folder itself
+   * and changes only what is in these, so a setting at its top cannot be changed or made. `decides` names what inside
+   * them it may not change either.
+   */
+  within?: readonly string[];
   /** Files it keeps in the home folder, beside that one, and inside it once it has been moved. Read, never written. */
   beside: readonly string[];
   /** Names it writes as it works. Anything else already there is the person's, whether or not it is known here. */
@@ -119,6 +163,14 @@ export interface AgentSettings {
    * while it is open. Copies of other projects too. The agent gets empty ones of its own where the system can do that.
    */
   outOfSight: readonly string[];
+  /**
+   * Folders it fills by itself with what it then runs or follows. What a held run left in one would be used later
+   * outside any hold, so it gets an empty one of its own where the system can give it that. Elsewhere it reads the one
+   * that is there, and can change nothing in it.
+   */
+  refilled?: readonly string[];
+  /** Single files in it that would let it act as the person. A held agent does not see the ones that are there. */
+  hidden?: readonly string[];
 }
 
 export interface CodingAgentAdapter {
@@ -127,14 +179,24 @@ export interface CodingAgentAdapter {
   displayName: string;
   /** Other ways a person says it, for matching what they asked. Lower case. */
   spokenNames: readonly string[];
-  /** What a transcript writes instead of its name, as patterns: spellings of the sound, and words that also mean something else. */
-  heardAs: { sound: string; word: string };
+  /**
+   * What a transcript writes instead of its name, as patterns: spellings of the sound, and words that also mean something
+   * else. Left out while none are known, and then only its names are heard.
+   */
+  heardAs?: { sound: string; word: string };
   command: string;
   integration: RuntimeIntegration;
   /** The traits this adapter uses and the agent documents. Claimed only once a probe found a version that has them. */
   traits: Partial<Record<RuntimeFeatureName, "supported" | "unsupported">>;
   settings: AgentSettings;
   environment?: Readonly<Record<string, string>>;
+  /** Variables of the person's own environment it needs to find its sign-in. No key or token is named here. */
+  passes?: readonly string[];
+  /**
+   * It has no limits of its own to rely on. Short of full access it runs only where the system can hold it to its copy,
+   * and not at all where the system cannot.
+   */
+  needsHold?: true;
   /** The first version that says why it did not start, when an older one Clark also runs only exits. */
   explainsStartFrom?: string;
   probe(tools: AgentProbeTools): Promise<AgentProbe>;
@@ -157,6 +219,18 @@ export function record(value: unknown): Record<string, unknown> {
 export function text(value: unknown, max = MAX_AGENT_TEXT): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value.trim().slice(0, max) : undefined;
 }
+
+/** The longest command or list of files put to the person. A longer one is refused: a yes covers what they could read. */
+const MAX_ASKED_CHARS = 4_000;
+
+/** What a yes would cover, only when all of it can be shown. */
+export function whole(value: unknown): string | undefined {
+  return typeof value === "string" && value.length <= MAX_ASKED_CHARS ? text(value) : undefined;
+}
+
+/** The answer to a question in words. It says that the host gives it, so nothing passes for the person's own choice. */
+export const NOBODY_ANSWERS =
+  "Nobody can answer while you work. Decide by what was asked and what the project already does, and say in your final message what you decided and why.";
 
 export function count(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;

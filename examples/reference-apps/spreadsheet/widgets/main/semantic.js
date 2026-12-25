@@ -13,6 +13,9 @@ export const SEMANTIC_BOUNDS = Object.freeze({
   entryChars: 80,
   /** Columns of the selection quoted in one excerpt line. */
   excerptColumns: 8,
+  /** Column headers quoted, and the characters in each. */
+  headerColumns: 8,
+  headerChars: 24,
 });
 
 function clip(text, limit) {
@@ -20,12 +23,21 @@ function clip(text, limit) {
   return points.length <= limit ? points.join("") : `${points.slice(0, limit - 1).join("")}…`;
 }
 
+/** The first row's words, up to the bound, or none when the row is empty. */
+export function headerRow(columns, raw) {
+  const count = Math.min(columns, SEMANTIC_BOUNDS.headerColumns);
+  const headers = [];
+  for (let column = 0; column < count; column += 1) headers.push(clip(raw(column), SEMANTIC_BOUNDS.headerChars));
+  return headers.some((header) => header !== "") ? headers : [];
+}
+
 /**
  * The semantic document's three parts.
  *
  * `input` holds: `title`, `locale`, `size` ({ rows, columns } in use), `selection` (a range), `active` ({ row, column }),
  * `raw(row, column)`, `value(row, column)`, `formats`, `truncated` (whether the file was not loaded whole) and `cycles`
- * (cell names on a circular reference).
+ * (cell names on a circular reference). With more than one sheet, `sheetName` is the one shown and `sheets` lists each as
+ * `{ name, rows, columns, headers }`; `pendingFill` says which cells Clark filled that wait for Keep or Undo.
  */
 export function semanticDocument(input) {
   const vi = input.locale === "vi";
@@ -68,6 +80,16 @@ export function semanticDocument(input) {
     excerptComplete,
     truncated: input.truncated,
   };
+  // What each column is called, so a request such as “fill this column from the prices sheet” can be worked out.
+  const headers = headerRow(input.size.columns, (column) => input.raw(0, column));
+  if (headers.length > 0) values.headers = headers;
+  if (input.sheets !== undefined && input.sheets.length > 1) {
+    values.sheet = clip(input.sheetName, SEMANTIC_BOUNDS.entryChars);
+    values.sheets = input.sheets
+      .slice(0, SEMANTIC_BOUNDS.listEntries)
+      .map((entry) => clip(`${entry.name} (${String(entry.rows)}×${String(entry.columns)}): ${entry.headers.join(" | ")}`, SEMANTIC_BOUNDS.entryChars));
+  }
+  if (input.pendingFill !== undefined) values.pendingFill = clip(input.pendingFill, SEMANTIC_BOUNDS.stringChars);
   if (input.cycles.length > 0) {
     values.circular = input.cycles.slice(0, SEMANTIC_BOUNDS.listEntries).map((name) => clip(name, SEMANTIC_BOUNDS.entryChars));
   }

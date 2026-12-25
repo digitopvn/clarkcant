@@ -34,9 +34,11 @@ export function CodingAgentSettings({ prefs, client }: { prefs: PreferencesHandl
 }
 
 /** What this machine keeps one agent to, as one of the sentences the person reads. */
-function heldAs({ restricted, ownCopy, linkedSettings }: CodingAgentHeld): MessageKey {
+function heldAs({ restricted, ownCopy, linkedSettings, needsHold }: CodingAgentHeld): MessageKey {
   if (restricted && ownCopy) return "settings.control.agents.held.all";
   if (ownCopy) return "settings.control.agents.held.free";
+  // With no limits of its own, one that cannot be held is started by full access only.
+  if (needsHold === true) return linkedSettings === undefined ? "settings.control.agents.held.full-only" : "settings.control.agents.held.full-only-linked";
   return restricted && linkedSettings !== undefined ? "settings.control.agents.held.limited" : "settings.control.agents.held.none";
 }
 

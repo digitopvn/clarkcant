@@ -17,6 +17,8 @@ import { instantSchema } from "./primitives.ts";
  * the folders Clark may develop in because the person chose them, to take one back), and `/settings` opens the existing
  * Settings dialog over the conversation (`/settings ai`: on that tab), through the same `settings.open` and `settings.tab`
  * app intents the header's gear and "open settings" reach.
+ * `/layout stage` or `/layout classic` changes how the app is laid out, through the same `shell.select` app intent a
+ * sentence and the Settings control reach; `/layout` alone opens Settings where the choice is.
  * `/model` brings up the model picker: every provider and model this node can run, which one is in use, which providers
  * are signed in, and a choice that changes nothing until the person confirms it (`/model <words>`: the picker, searching
  * for those words).
@@ -25,6 +27,8 @@ import { instantSchema } from "./primitives.ts";
  * (`/canvas ảnh hồi nãy`): the same app intents a sentence, a click and Clark reach.
  * `/tools` opens the tools the person saved (`/tools <name>`: on that one), and `/tools save` opens the form that saves
  * the newest mini-app here as one, through the same `tools.open` and `tools.save` app intents a click reaches.
+ * `/library` opens what the person and Clark made, through the same `artifacts.open` app intent "open my documents"
+ * reaches.
  * `/tray` changes what the person has brought to the composer: `/tray attach`, `/tray remove 2`, `/tray pin 1`,
  * `/tray clear`. The same app intents a press and a sentence reach; the files themselves stay where they are.
  *
@@ -42,10 +46,12 @@ export const SLASH_COMMANDS = [
   "report",
   "develop",
   "settings",
+  "layout",
   "model",
   "canvas",
   "tools",
   "tray",
+  "library",
 ] as const;
 export const slashCommandSchema = z.enum(SLASH_COMMANDS);
 export type SlashCommand = z.infer<typeof slashCommandSchema>;

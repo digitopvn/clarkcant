@@ -60,12 +60,13 @@ export const MESSAGES_SETTINGS_VI = {
   "settings.experience.motion.full.note": "Chuyển động như thiết kế.",
   "settings.experience.motion.reduced.label": "Giảm",
   "settings.experience.motion.reduced.note": "Orb đứng yên, ánh sáng nền thôi theo con trỏ và chuyển động của chủ đề dừng lại, như thiết lập của máy. Màu sắc vẫn giữ.",
-  "settings.experience.orb.clark.note": "Orb gốc, đúng như bản phát hành.",
+  "settings.experience.orb.clark.note": "Orb của Clark: kính tối sâu với hai dải quang phổ.",
   "settings.experience.orb.calm.note": "Tông xanh mát, ít sáng, tắt dần nhanh hơn, phản hồi nhẹ.",
   "settings.experience.orb.jelly.note": "Tông ấm, lò xo mềm, rung rõ hơn nhưng vẫn trong giới hạn.",
   "settings.experience.orb.glass.note": "Tông băng, viền rõ hơn, chuyển động chậm.",
   "settings.experience.orb.pearl.note": "Những lớp xà cừ màu phấn, mỗi lớp một sắc, trôi chậm.",
   "settings.experience.orb.plasma.note": "Những tia sáng bò từ lõi ra vỏ kính và vươn theo con trỏ.",
+  "settings.experience.orb.classic.note": "Orb trước đây: một dải quang phổ nằm ngang giữa quả cầu.",
   "settings.experience.orb.custom.note": "Chỉnh tay trong khoảng an toàn.",
   "settings.experience.orb.fallback":
     "Máy này không vẽ được WebGL, nên Orb hiện ở dạng tĩnh bằng màu của kiểu đã chọn. Lựa chọn vẫn được lưu và sẽ chuyển động trên máy vẽ được.",
@@ -153,7 +154,7 @@ export const MESSAGES_SETTINGS_VI = {
   "settings.experience.orb.still": "Đang hiện ảnh tĩnh.",
   "settings.experience.orb.style.label": "Kiểu Orb",
   "settings.experience.orb.style.description":
-    "Sáu kiểu có sẵn, hoặc tự chỉnh trong khoảng cho phép. Chọn là áp dụng ngay, bạn cũng có thể nhờ Clark đổi.",
+    "Bảy kiểu có sẵn, hoặc tự chỉnh trong khoảng cho phép. Chọn là áp dụng ngay, bạn cũng có thể nhờ Clark đổi.",
   "settings.experience.orb.advanced.show": "Chỉnh tay",
   "settings.experience.orb.advanced.hide": "Ẩn chỉnh tay",
   "settings.experience.orb.reset": "Về mặc định",
@@ -363,7 +364,7 @@ export const MESSAGES_SETTINGS_VI = {
   "settings.control.agents.posture.label": "Agent được phép làm gì",
   "settings.control.agents.posture.restricted.label": "Có giới hạn",
   "settings.control.agents.posture.restricted.note":
-    "Agent chỉ sửa được tệp trong bản sao riêng. Khi nó cần hơn thế, Clark hỏi bạn từng lần nếu agent hỗ trợ, nếu không thì từ chối. Ở mức này Claude Code không chạy được lệnh hay bài kiểm thử. Codex chạy được, nhưng lệnh không có internet, và nó vẫn dùng được những công cụ bạn đã kết nối với nó.",
+    "Agent chỉ sửa được tệp trong bản sao riêng. Khi nó cần hơn thế, Clark hỏi bạn từng lần nếu agent hỗ trợ, nếu không thì từ chối. Ở mức này Claude Code không chạy được lệnh hay bài kiểm thử. Codex chạy được, nhưng lệnh không có internet, và nó vẫn dùng được những công cụ bạn đã kết nối với nó. Antigravity hỏi bạn trước khi chạy lệnh, trừ lệnh mà cài đặt của chính nó đã cho phép, và chỉ khởi động được khi máy này giữ được nó trong bản sao.",
   "settings.control.agents.posture.own-copy.label": "Tự do trong bản sao của nó",
   "settings.control.agents.posture.own-copy.note":
     "Agent chạy lệnh và bài kiểm thử mà không hỏi bạn từng lệnh, và máy này giữ nó trong bản sao của nó. Nó không mở được dự án khác, dữ liệu riêng của Clark, hay khóa và mật khẩu lưu thành tệp, và không commit hay sửa được lịch sử Git. Nó dùng được internet và các chương trình đang chạy trên máy này, cùng phần đăng nhập, ghi chú và các lần làm việc cũ của chính nó. Nó tải gói vào bộ nhớ đệm riêng của bản sao, nên lần cài đầu tiên chậm hơn; bộ nhớ đệm các công cụ của bạn dùng thì nó chỉ đọc được. Trên máy Mac, nó vẫn với tới được Keychain của bạn.",
@@ -390,6 +391,10 @@ export const MESSAGES_SETTINGS_VI = {
     "Ở mức “Có giới hạn”, máy này giữ nó trong bản sao. Mức “Tự do trong bản sao của nó” sẽ không khởi động nó, vì một phần cài đặt của nó là liên kết: {names}.",
   "settings.control.agents.held.none":
     "Máy này không giữ được nó trong bản sao. Nó chỉ tự giữ giới hạn của mình và vẫn đọc được các tệp khác của bạn. Mức “Tự do trong bản sao của nó” sẽ không khởi động nó.",
+  "settings.control.agents.held.full-only":
+    "Trên máy này nó không chạy được khi bị giữ trong bản sao, mà nó không có giới hạn riêng nào đủ tin cậy. Chỉ mức “Toàn quyền trên máy này” khởi động được nó.",
+  "settings.control.agents.held.full-only-linked":
+    "Nó không có giới hạn riêng nào đủ tin cậy, và máy này không giữ được nó trong bản sao vì một phần cài đặt của nó là liên kết: {names}. Chỉ mức “Toàn quyền trên máy này” khởi động được nó.",
   "settings.control.copies.heading": "Bản sao agent đã làm việc",
   "settings.control.copies.intro":
     "Mỗi agent làm trong một bản sao riêng của dự án. Những gì nó viết ở lại đó cho đến khi bạn đưa vào dự án, và bản sao ở lại cho đến khi bạn xoá.",
@@ -714,12 +719,13 @@ export const MESSAGES_SETTINGS_EN = {
   "settings.experience.motion.full.note": "Motion as designed.",
   "settings.experience.motion.reduced.label": "Reduced",
   "settings.experience.motion.reduced.note": "The orb stays still, the backdrop light stops following the pointer and the theme's motion stops, as with the machine's setting. Colors are kept.",
-  "settings.experience.orb.clark.note": "The original orb, exactly as shipped.",
+  "settings.experience.orb.clark.note": "Clark's orb: deep dark glass with two spectral ribbons.",
   "settings.experience.orb.calm.note": "Cool blues, dimmer, decays faster, lighter response.",
   "settings.experience.orb.jelly.note": "Warm tones, softer spring, more visible wobble, still within bounds.",
   "settings.experience.orb.glass.note": "Icy tones, sharper edge, slower motion.",
   "settings.experience.orb.pearl.note": "Pastel mother-of-pearl layers, each its own hue, drifting slowly.",
   "settings.experience.orb.plasma.note": "Filaments crawl from a lit core to the glass and reach for the pointer.",
+  "settings.experience.orb.classic.note": "The earlier orb: one spectral band across the middle.",
   "settings.experience.orb.custom.note": "Hand-tuned within a safe range.",
   "settings.experience.orb.fallback":
     "This machine cannot draw WebGL, so the orb is shown still, in the chosen style's colors. The choice is saved and moves on a machine that can draw it.",
@@ -807,7 +813,7 @@ export const MESSAGES_SETTINGS_EN = {
   "settings.experience.orb.still": "Shown as a still image.",
   "settings.experience.orb.style.label": "Orb style",
   "settings.experience.orb.style.description":
-    "Six built-in styles, or hand-tune within what is allowed. A choice applies at once, and you can also ask Clark to change it.",
+    "Seven built-in styles, or hand-tune within what is allowed. A choice applies at once, and you can also ask Clark to change it.",
   "settings.experience.orb.advanced.show": "Hand-tune",
   "settings.experience.orb.advanced.hide": "Hide hand-tuning",
   "settings.experience.orb.reset": "Back to default",
@@ -1014,7 +1020,7 @@ export const MESSAGES_SETTINGS_EN = {
   "settings.control.agents.posture.label": "What an agent may do",
   "settings.control.agents.posture.restricted.label": "Limited",
   "settings.control.agents.posture.restricted.note":
-    "An agent changes files only in its own copy. When it needs more, Clark asks you each time if the agent supports that, and refuses if it doesn’t. Claude Code can’t run commands or tests this way. Codex can, but its commands have no internet, and it can still use the tools you connected to it.",
+    "An agent changes files only in its own copy. When it needs more, Clark asks you each time if the agent supports that, and refuses if it doesn’t. Claude Code can’t run commands or tests this way. Codex can, but its commands have no internet, and it can still use the tools you connected to it. Antigravity asks you before it runs a command, unless its own settings already allow that one, and starts only where this machine can keep it in its copy.",
   "settings.control.agents.posture.own-copy.label": "Free in its own copy",
   "settings.control.agents.posture.own-copy.note":
     "An agent runs commands and tests without asking you about each one, and this machine keeps it in its copy. It can’t open your other projects, Clark’s own data, or keys and passwords kept as files, and it can’t commit or change Git history. It can use the internet and programs running on this machine, and its own sign-in, notes and earlier work. It downloads packages into caches that belong to its copy, so a first install is slower; the ones your own tools install from it can only read. On a Mac, your Keychain stays within its reach.",
@@ -1041,6 +1047,10 @@ export const MESSAGES_SETTINGS_EN = {
     "With “Limited” this machine keeps it in its copy. “Free in its own copy” won’t start it, because part of its settings is a link: {names}.",
   "settings.control.agents.held.none":
     "This machine can’t keep it in its copy. It only keeps to its own limits, and can still read your other files. “Free in its own copy” won’t start it.",
+  "settings.control.agents.held.full-only":
+    "It doesn’t run kept in its copy on this machine, and it has no limits of its own to rely on. Only “Full access to this machine” starts it.",
+  "settings.control.agents.held.full-only-linked":
+    "It has no limits of its own to rely on, and this machine can’t keep it in its copy because part of its settings is a link: {names}. Only “Full access to this machine” starts it.",
   "settings.control.copies.heading": "Copies agents worked in",
   "settings.control.copies.intro":
     "Each agent works in a separate copy of the project. What it writes stays there until you bring it into the project, and the copy stays until you remove it.",

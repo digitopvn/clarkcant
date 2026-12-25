@@ -11,7 +11,7 @@ import { createWorkTools } from "../work-tools.ts";
  * which agent and project they name, the copy it works in, the run, and what a review is bound to. So a journey can
  * have work handed over by voice or typed, and what it reads afterwards is what the node really did.
  */
-const AGENT = "(claude code|claude|codex)";
+const AGENT = "(claude code|claude|codex|antigravity|agy)";
 const REVIEW = new RegExp(`^(?:nhờ|để|have|ask) ${AGENT} (?:to )?(?:xem lại|review)(?!\\p{L})`, "iu");
 const START = new RegExp(`^(?:giao|nhờ|have|ask) ${AGENT} (.+) (?:trong|in) ([\\w-]+)[.!]?$`, "iu");
 const NAMED = new RegExp(`^${AGENT}$`, "iu");

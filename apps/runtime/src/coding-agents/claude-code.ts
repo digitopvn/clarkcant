@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { runtimeIdSchema } from "@clarkcant/contracts";
 
+import { claudeActivity } from "./claude-activity.ts";
 import {
   atLeast, count, record, text, versionIn,
   type AgentChannel, type AgentLaunch, type AgentObserver, type AgentOutcome, type AgentSession, type AgentSettings, type AgentUsage,
@@ -116,6 +117,7 @@ class ClaudeCodeSession implements AgentSession {
   readonly #launch: AgentLaunch;
   readonly #channel: AgentChannel;
   readonly #observer: AgentObserver;
+  readonly #activity: ReturnType<typeof claudeActivity>;
   /** Messages handed over and not yet seen back on the stream, which is how the agent confirms it has them. */
   readonly #unread = new Map<string, ((read: boolean) => void) | undefined>();
   #settled: AgentOutcome | undefined;
@@ -128,6 +130,7 @@ class ClaudeCodeSession implements AgentSession {
     this.#launch = launch;
     this.#channel = channel;
     this.#observer = observer;
+    this.#activity = claudeActivity(observer);
   }
 
   begin(): void {
@@ -142,20 +145,27 @@ class ClaudeCodeSession implements AgentSession {
           this.#observer.session(message.session_id, text(message.claude_code_version, 80));
         } else if (message.subtype === "permission_denied") {
           this.#observer.refused();
+          this.#activity.denied(message.tool_use_id);
         }
         return;
       case "user":
-        if (message.isReplay === true && typeof message.uuid === "string" && this.#unread.has(message.uuid)) {
+        if (message.isReplay !== true) {
+          this.#activity.results(message);
+        } else if (typeof message.uuid === "string" && this.#unread.has(message.uuid)) {
           this.#read(message.uuid);
           this.#anotherTurn();
         }
         return;
       case "assistant": {
         if (message.error === "authentication_failed") this.#signedOut = true;
-        // A subagent's messages carry the call that started it; only the session's own words are the agent's answer.
-        if (message.parent_tool_use_id !== null && message.parent_tool_use_id !== undefined) return;
-        const said = textBlocks(record(message.message).content);
+        // A subagent's messages carry the call that started it; only the session's own words are the agent's answer. Its
+        // tool calls are work all the same.
+        const main = message.parent_tool_use_id === null || message.parent_tool_use_id === undefined;
+        const { content } = record(message.message);
+        // The text of a failed request is the program's, not the agent's.
+        const said = main && message.error === undefined ? textBlocks(content) : undefined;
         if (said !== undefined) this.#observer.said(said);
+        this.#activity.assistant(content, main);
         return;
       }
       case "result":

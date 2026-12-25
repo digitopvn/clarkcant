@@ -55,10 +55,12 @@ const NOTES: Record<SlashCommand, Record<Locale, string>> = {
   report: { vi: "Báo lỗi hoặc đề xuất tính năng cho ClarkCant", en: "Report a bug or request a feature for ClarkCant" },
   develop: { vi: "Phát triển widget từ một thư mục bạn chọn", en: "Develop a widget from a folder you choose" },
   settings: { vi: "Mở Cài đặt, hoặc mở ở một mục: /settings ai", en: "Open Settings, or open it on a tab: /settings ai" },
+  layout: { vi: "Đổi bố cục: /layout stage hoặc /layout classic", en: "Change the layout: /layout stage or /layout classic" },
   model: { vi: "Chọn model trả lời từ tin nhắn sau", en: "Choose the model that answers from your next message" },
   canvas: { vi: "Mở canvas, hoặc đi tới một mục: /canvas ảnh hồi nãy", en: "Open the canvas, or go to something on it: /canvas budget table" },
   tools: { vi: "Mở công cụ đã lưu, hoặc lưu widget mới nhất: /tools save", en: "Open your saved tools, or save the newest widget: /tools save" },
   tray: { vi: "Đổi những gì sẽ đi cùng tin nhắn: /tray remove 2, /tray clear", en: "Change what goes with your message: /tray remove 2, /tray clear" },
+  library: { vi: "Mở thư viện những gì bạn và Clark đã tạo", en: "Open the library of what you and Clark made" },
 };
 
 /** What the composer's picker says beside a command, in the person's language. */
@@ -201,9 +203,11 @@ export async function answerSlashCommand(
     case "develop":
       return developAnswer(services, argument, locale, say);
     case "settings":
+    case "layout":
     case "canvas":
     case "tools":
     case "tray":
+    case "library":
       return appIntentAnswer(services, input, locale);
     case "model":
       return modelAnswer(services, argument, say, card);

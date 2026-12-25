@@ -16,11 +16,20 @@ export function isWorkStopRequest(text: string): boolean {
   return STOP_REQUEST.test(text.trim().normalize());
 }
 
+/** The other ways a person says an agent's name: “agy” is Antigravity. */
+const spokenFor = (agent: string): readonly string[] => CODING_AGENTS.find(({ displayName }) => displayName === agent)?.spokenNames ?? [];
+
 /** “Claude” is Claude Code, and so is its whole name. */
 function callsAgent(agent: string | undefined, said: string): boolean {
   const name = agent?.toLowerCase();
   const words = withOwnNames(CODING_AGENTS, said);
-  return name !== undefined && (name === words || name.startsWith(`${words} `));
+  return name !== undefined && (name === words || name.startsWith(`${words} `) || spokenFor(agent ?? "").includes(words));
+}
+
+/** Every name of an agent as one pattern, the longest first. */
+function namedBy(agent: string): string {
+  const name = agent.toLowerCase();
+  return [...new Set([name, name.split(" ")[0] ?? name, ...spokenFor(agent)])].sort((one, other) => other.length - one.length).join("|");
 }
 
 const STOPS = eitherWay(["stop", "cancel", "abort", "terminate", "kill", "halt", "dừng", "ngừng", "ngưng", "hủy", "huỷ", "tắt"]);
@@ -44,16 +53,13 @@ const GOES_ON = "\\s+(?:(?:to|can|could|will|would)\\s+(?:run|work)|(?:(?:hãy|h
 function agentMeant(jobs: readonly WorkView[], text: string, needsStop = false): string | undefined {
   // “Dừng Codex được không?” asks for it; every other “không” says not to.
   const said = withOwnNames(CODING_AGENTS, text).trim().replace(/ (?:được|duoc|đc|dc) (?:không|khong|ko|hông|hong)\s*[?.!]*$/u, "");
-  const agents = [...new Set(jobs.flatMap(({ agent }) => agent ?? []))].filter((agent) => {
-    const name = agent.toLowerCase();
-    return new RegExp(`(?<![\\p{L}\\p{N}])(?:${name}|${name.split(" ")[0] ?? name})(?![\\p{L}\\p{N}])`, "u").test(said);
-  });
+  const whole = (agent: string): string => `(?<![\\p{L}\\p{N}])(?:${namedBy(agent)})(?![\\p{L}\\p{N}])`;
+  const agents = [...new Set(jobs.flatMap(({ agent }) => agent ?? []))].filter((agent) => new RegExp(whole(agent), "u").test(said));
   const [agent, another] = agents;
   if (agent === undefined || another !== undefined) return undefined;
-  const name = agent.toLowerCase();
-  if (new RegExp(`(?:${name}|${name.split(" ")[0] ?? name})${GOES_ON}`, "u").test(said)) return undefined;
-  const its = new Set(name.split(" "));
-  const rest = (said.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []).filter((word) => !its.has(word));
+  if (new RegExp(`(?:${namedBy(agent)})${GOES_ON}`, "u").test(said)) return undefined;
+  const its = new Set(agent.toLowerCase().split(" "));
+  const rest = (said.replace(new RegExp(whole(agent), "gu"), " ").match(/[\p{L}\p{M}\p{N}]+/gu) ?? []).filter((word) => !its.has(word));
   // Without its marks “dung” is as often “dùng” or “đừng”, and only “lai” tells.
   const stops = rest.filter((word) => STOPS.has(word) && (word !== "dung" || rest.includes("lai")));
   if (rest.some((word) => !stops.includes(word) && !AROUND_A_STOP.has(word))) return undefined;

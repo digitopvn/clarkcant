@@ -45,6 +45,11 @@ function mint() {
  */
 const DOCUMENTED: readonly { kind: AppIntentKind; vietnamese: readonly string[]; english: string }[] = [
   {
+    kind: "shell.select",
+    vietnamese: ["chuyển sang bố cục sân khấu", "chuyển về bố cục cổ điển"],
+    english: "switch to the stage layout",
+  },
+  {
     kind: "conversation.delete",
     vietnamese: ["xoá hội thoại này", "xoá cuộc trò chuyện này"],
     english: "delete this conversation",
@@ -276,6 +281,12 @@ const DOCUMENTED: readonly { kind: AppIntentKind; vietnamese: readonly string[];
     kind: "tools.save",
     vietnamese: ["lưu cái này thành công cụ", "lưu widget này thành công cụ"],
     english: "save this as a tool",
+  },
+  {
+    // "Của tôi" is what is asked for here, not courtesy: `artifact-library.spec.ts` holds what stays a request.
+    kind: "artifacts.open",
+    vietnamese: ["mở tài liệu của tôi", "mở thư viện"],
+    english: "open my documents",
   },
   // These name the tray, so they are commands on any page. Shorter ones depend on what is in it (`tray-intents.spec.ts`).
   {

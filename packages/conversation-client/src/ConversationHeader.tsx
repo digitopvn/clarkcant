@@ -70,14 +70,25 @@ export function ConversationHeader({
         {/* The work behind the conversation. Absent while there is none: a header that always said "0" would be a
             permanent line of noise, and the count only matters when it is not zero. `backgroundTick` is what makes it
             appear at once for work that may already be over by the next poll. */}
+        <LayoutSlot name="start" />
         <BackgroundSessionsMark client={client} refreshKey={backgroundTick} {...(onWorkMoved === undefined ? {} : { onWorkMoved })} />
         {/* The way to the inbox, always there once the node answers; it carries a count while something waits or is new. */}
         <InboxMark client={client} refreshKey={inboxRefreshKey} onOpen={onOpenInbox} />
         {canvasMark}
+        <LayoutSlot name="theme" />
         <SettingsButton onClick={onOpenSettings} />
+        <LayoutSlot name="end" />
       </div>
     </header>
   );
+}
+
+/**
+ * An empty place in the header where a layout puts its own controls, so they sit in reading and tab order where they are
+ * drawn. It makes no box, so the classic header is laid out as if it were not there.
+ */
+function LayoutSlot({ name }: { name: "start" | "theme" | "end" }): ReactElement {
+  return <div data-stage-slot={name} style={{ display: "contents" }} />;
 }
 
 export function SettingsButton({ onClick, orb = false, ref }: {

@@ -2,8 +2,8 @@
   "schemaVersion": 2,
   "id": "com.clarkcant.reference.text-editor",
   "version": "1.0.0",
-  "displayName": "Text editor",
-  "description": "Opens a text file the person picks, edits it, and saves it back through the host without seeing a path.",
+  "displayName": "Text editor and documents",
+  "description": "Opens and saves a text file the person picks, and keeps documents with an outline, comments and versions that Clark can rewrite with Keep and Undo.",
   "hostApi": {
     "min": 1,
     "max": 1
@@ -14,6 +14,13 @@
       "id": "com.clarkcant.reference.text-editor.main@1",
       "entry": "widgets/main/index.html",
       "definition": "widgets/main/widget.json",
+      "isolation": "isolated-ui"
+    },
+    {
+      "kind": "ui",
+      "id": "com.clarkcant.reference.text-editor.document@1",
+      "entry": "widgets/document/index.html",
+      "definition": "widgets/document/widget.json",
       "isolation": "isolated-ui"
     }
   ],

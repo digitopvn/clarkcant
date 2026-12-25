@@ -40,6 +40,7 @@ const OPEN = [
   "experience.density",
   "experience.font",
   "experience.codeFont",
+  "experience.shell",
   "orb.profile",
   "orb.custom",
   "ai.modelFavorites",

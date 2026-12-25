@@ -68,6 +68,7 @@ import { handleInteractionRoutes } from "./routes/interactions.ts";
 import { handleReferenceRoutes, handleWorkspaceRoutes } from "./routes/workspace.ts";
 import { handleWorkspaceScreenRoutes } from "./routes/workspace-screens.ts";
 import { handleSavedToolRoutes } from "./routes/saved-tools.ts";
+import { handleLibraryRoutes } from "./routes/library.ts";
 import { handleMcpRoute } from "./routes/mcp.ts";
 import { handleConversationRoutes, handleRawCommand, letIsolationWaitersGo } from "./routes/conversations.ts";
 
@@ -468,6 +469,9 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   // The mini-apps the person kept to use again, without the data they were made with.
   const savedToolResponse = handleSavedToolRoutes({ services, request, segments });
   if (savedToolResponse !== undefined) return savedToolResponse;
+
+  const libraryResponse = handleLibraryRoutes({ services, request, segments });
+  if (libraryResponse !== undefined) return libraryResponse;
 
   if (segments[0] === "conversations") {
     return await handleConversationRoutes({

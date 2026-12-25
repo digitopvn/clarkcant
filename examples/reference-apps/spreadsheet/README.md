@@ -24,7 +24,7 @@ document bounded, describes itself to Clark, and applies a change Clark chose.
 - **Loading.** Until the sheet is read back from its source on mount, the grid takes no edits and the buttons wait. If
   the source cannot be read, the status says so, the grid takes no edits, and nothing is saved over the saved sheet.
 - **Formulas.** Arithmetic (`+ - * / ^`, unary minus, parentheses), references (`B2`, `$B$2`), ranges and `SUM`,
-  `AVERAGE`, `MIN`, `MAX`, `COUNT`. A parser builds a tree and the widget walks it; no text is ever run as code.
+  `AVERAGE`, `MIN`, `MAX`, `COUNT`, `ROUND`, and references to another sheet (`Prices!B2`, `'My prices'!B2:B9`). A parser builds a tree and the widget walks it; no text is ever run as code.
   Errors are values: `#DIV/0!`, `#VALUE!`, `#REF!`, `#NAME?`, `#PARSE!`, `#NUM!`, `#CIRC!` (a circular reference, named
   in the notice) and `#LIMIT!`, which marks only a formula that reaches too far and the formulas that read it.
 - **CSV injection.** Export writes computed values, never formulas. A text value starting with `=`, `+`, `-`, `@`, a tab
@@ -40,6 +40,15 @@ document bounded, describes itself to Clark, and applies a change Clark chose.
   32 formats are kept, and the status names one that had to go. "Undo format", or Ctrl+Z in the grid, takes back
   Clark's change. Before it runs the press, the host sends the widget's pending semantic document and waits until the
   node holds it, so a press made straight after changing the selection still reaches Clark with that range.
+- **Several sheets.** Up to eight, named in tabs; double-click or F2 renames one and the formulas that name it follow.
+  One sheet is saved as CSV; several as one JSON workbook file. With more than one sheet, importing a CSV adds a sheet
+  rather than replacing what is there, and export writes the shown sheet.
+- **Filling through Clark.** The widget offers a `fill` action (`{range, formula? | values?, sheet?}`), so "fill this
+  column from the prices sheet" runs through `perform_widget_action` like the format does. It checks the whole request
+  before changing anything, fills at most 200 cells, and leaves them marked with **Keep** and **Undo** (also Ctrl+Z).
+  Undo restores only the cells that still hold what Clark wrote. One fill waits at a time.
+- **Chart.** "Chart" (or the offered `chart` action) draws one bar per row under the header from one column's computed
+  numbers, labelled by the first column; a total row is left out, and the chart changes with the sheet.
 - **Formatting from the composer.** The widget offers Clark a `format` action (`{format: percent|number|plain,
   range?}`) through `actions.perform@1`. A request typed in the composer, such as "format this as a percentage", lets
   Clark call `perform_widget_action`; the sheet formats the given range, or the selection, says so in its status line
@@ -48,7 +57,7 @@ document bounded, describes itself to Clark, and applies a change Clark chose.
   `place_widget` tool binds this action, and the `formatBinding` button when asked, in a real installation; see
   [widget development §10.3](https://github.com/digitopvn/clarkcant/blob/main/docs/widget-development.md#103-actions-clark-performs-actionsperform1).
 
-Keyboard: the grid is one tab stop, and Tab and Shift+Tab leave it. Arrows move, Shift+arrows extend the selection,
+Keyboard: the grid is one tab stop, and Tab and Shift+Tab leave it (Tab goes on to the sheet tabs, which the arrow keys move between). Arrows move, Shift+arrows extend the selection,
 Home/End and Ctrl+Home/End jump, Page Up/Down page, Enter or F2 edits, typing starts an edit, Escape cancels an edit or
 collapses a range, Delete clears the selection, Ctrl+Z undoes the last format. While editing, Tab commits and moves
 right.

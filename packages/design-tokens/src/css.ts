@@ -28,7 +28,7 @@ import { identityDeclarations, identityStylesheet } from "./identity.ts";
  * backdrop, has a selector the host wrote and a pattern built from a closed list.
  */
 
-const COLOR_VARIABLES: Record<ColorTokenName, string> = {
+export const COLOR_VARIABLES: Record<ColorTokenName, string> = {
   canvas: "--cc-canvas",
   window: "--cc-window",
   card: "--cc-card",

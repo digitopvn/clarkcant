@@ -8,6 +8,8 @@ const run = promisify(execFile);
 
 const isolatedOptions = [
   "--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+  // Either setting makes Git start itself inside a submodule's folder, where that repository's own settings apply.
+  "-c", "diff.submodule=short", "-c", "status.submoduleSummary=false",
   ...(process.platform === "win32" ? ["-c", "core.longpaths=true"] : []),
 ];
 
@@ -34,6 +36,16 @@ export async function effectiveSymlinks(cwd: string, signal?: AbortSignal) {
   if (value !== "true" && value !== "false") throw new Error("Unknown Git link setting.");
   return value === "true";
 }
+
+/**
+ * For every `status` or working-tree `diff` of a checkout that somebody else writes in.
+ *
+ * To say whether a repository inside it has changes, Git starts `status` there, by that repository's own settings, which
+ * can name programs to run. `checkManagedCheckout` refuses a checkout that holds one, but a process still at work can put
+ * it there between that check and the look. With this Git does not go in, and a submodule moved to another commit is
+ * still reported. It has to be on the command line: a `.gitmodules` in the checkout overrides the setting of this name.
+ */
+export const STAY_OUT_OF_SUBMODULES = "--ignore-submodules=dirty";
 
 /** Start Git outside the checkout and give it neither host credentials nor inherited Git overrides. */
 export async function managedGitBytes(cwd: string, args: readonly string[], signal?: AbortSignal): Promise<Buffer> {

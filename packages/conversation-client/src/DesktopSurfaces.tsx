@@ -18,6 +18,7 @@ import {
   type Timeline,
 } from "./api.ts";
 import { useT } from "./i18n/locale-context.tsx";
+import { DashboardTools } from "./dashboard/dashboard-tools.tsx";
 import { liveActionRefusal, nodeDecidedRefusal } from "./node-view-refusal.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS, type MessageKey } from "./i18n/messages.ts";
@@ -969,6 +970,7 @@ export function PinnedLiveSurface({
           {notice}
         </p>
       )}
+      <DashboardTools view={view} title={title} />
       <MiniAppSurface
         view={view}
         graphReadThrough={graphReadThrough}

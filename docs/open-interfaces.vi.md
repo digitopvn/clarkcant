@@ -195,7 +195,7 @@ Khi đã bật giọng nói, hãy hỏi riêng “Đang làm tới đâu rồi?�
 
 | Phương thức | Đường dẫn | Kết quả |
 |---|---|---|
-| GET | `/work` | Liệt kê công việc trên máy này. Dùng đúng `workId` trong danh sách để dừng một việc. |
+| GET | `/work` | Liệt kê công việc trên máy này. Dùng đúng `workId` trong danh sách để dừng một việc. Terminal không có lệnh nào đang chạy mang `idle: true`. |
 | POST | `/work/{id}/cancel` | Trả về `200 { workId, outcome }` với `requested`, `stopped`, `dequeued` hoặc `already-ended`. `requested` cho biết bên thực thi đã nhận yêu cầu. Đọc lại danh sách công việc hoặc trạng thái tác vụ để xác nhận kết quả. Mã không tồn tại trả về `404 WORK_NOT_FOUND`. Nếu mã trùng, máy trả về `409 WORK_AMBIGUOUS` và không gửi lệnh dừng. Nếu không xác nhận được yêu cầu, máy trả về `409 WORK_STOP_FAILED`. |
 
 ### Không gian làm việc, cảnh và tham chiếu
@@ -1162,6 +1162,14 @@ mini-app của chính người dùng. Khi nó không còn, câu trả lời nói
 Sửa một tên như vậy sẽ đổi tên cột ở mọi nơi công cụ đọc nó: bảng, công thức, tổng, thứ tự, thay đổi đã lưu, biểu đồ và
 các dòng mẫu.
 
+### Thư viện
+
+`GET /library?q=&kind=` trả `{ kinds, items, total, truncated, problems }`: những gì máy này đang giữ mà người dùng và Clark đã tạo hoặc đưa vào. Mục gồm công cụ đã lưu, tệp widget đã hoàn tất, tệp mà một tin nhắn mang theo, và widget đang được giữ thuộc một loại có quy tắc nêu tên nó. Mỗi mục có `kindId`, `title`, `updatedAt`, `sizeBytes` và `version` khi biết được, cùng `target` cho biết nó nằm ở đâu, không bao giờ là đường dẫn. Không có `q`, mỗi nơi máy lưu chỉ đưa ra 500 mục mới nhất, và `truncated` cho biết khi có mục bị bỏ lại. `q` khớp tên không phân biệt hoa thường và dấu và xét mọi tên trước, nên `total` và `count` của từng loại tính trên mọi kết quả khớp `q`; `kind` chỉ thu hẹp `items`, vốn chứa tối đa 200 mục. `problems` liệt kê các loại của package bị bỏ ra, mỗi mục có `packageId`, `kindId`, `code` và `message` chi tiết. Một loại chỉ có `create` khi lúc này máy tạo được. Danh sách được đọc từ bản ghi của chính máy ở mỗi yêu cầu và không có gì rời khỏi máy; tệp được mở qua các route artifact và attachment sẵn có. Route này gọi được với cùng token nhưng **chưa** có trong `/openapi.json` và có thể thay đổi. Hình dạng nằm ở `packages/contracts/src/artifact-library.ts`; package thêm loại bằng [facet `artifact-kinds`](widgets-and-extensions.vi.md#library-kinds).
+
+Mở một mục widget sẽ đưa cuộc trò chuyện của nó lên màn hình, đọc ngược tới tin nhắn chứa widget và cuộn tới đó; không ghim gì cả.
+
+Ứng dụng mở thư viện khi gõ `/library`, khi nói trọn một câu như “mở tài liệu của tôi”, và với app intent `artifacts.open`, mà `control_app` của agent có thể yêu cầu.
+
 ### Clark nhớ những gì
 
 Một ghi nhớ là điều chủ máy bảo Clark nhớ, tự viết trong Cài đặt, hoặc nói ra khi đang bật tự học ở chế độ nền. Một tên
@@ -1550,6 +1558,29 @@ agent đó, và `POST /work/{id}/cancel` bỏ nó trước khi bắt đầu. Câ
 của agent đang chạy chờ trong `GET /inbox` dưới dạng `task-approval` trong khi task vẫn `running`, và được quyết định qua
 `POST /tasks/{taskId}/approvals/{approvalId}/decide` như thường lệ; route đó nay cũng từ chối yêu cầu được một bề mặt máy
 đánh dấu bằng `403 PERSON_ONLY`.
+
+`GET /coding-agents/runs` và `GET /coding-agents/runs/{runId}` (không có trong `/openapi.json`) cho biết một lượt chạy
+đang làm gì và kết quả ra sao ([contract](../packages/contracts/src/coding-agent-activity.ts)). Cả hai chỉ đọc. Route liệt
+kê nhận `conversationId` và `limit` (mặc định 20, tối đa 50) và trả `{ runs }`: các lượt của node này còn đang mở trước,
+rồi tới các lượt mới kết thúc nhất. Mỗi lượt có `runId`, `taskId`, `conversationId`, `agent { runtimeId, name, version? }`,
+`mode` (`write` hoặc `review`), `posture`, `state`, `startedAt`, `seq` và, khi biết được, `endedAt`, `goal`,
+`asked { messageId, at, spoken }`, `project`, `fromBranch`, `copy { copyId, branch, path }`, `lastMessage { text, at }`,
+`current` (lệnh gọi còn đang chạy), `plan { done, total, current? }` và
+`changes { fileCount, added, removed, observedAt, final }`. Route thứ hai trả
+`{ run, events, cursor, more, dropped, plan?, changes? }` và nhận `after` (`cursor` của lần đọc trước, lần đầu là 0) cùng
+`limit` (mặc định 200, tối đa 500); `more` cho biết đọc tiếp ngay sẽ còn nữa. `events` là những gì thay đổi sau `after`,
+theo thứ tự thay đổi: mục `kind: "message"` là lời của chính agent (`question: true` khi nó hỏi người dùng một điều không
+ai trả lời được), mục `kind: "tool"` là các lệnh gọi của nó, với `tool`, `name`, `status` (`running`, `ok`, `failed`,
+`declined` hoặc `unknown`) và, khi agent báo, `title`, `target`, `files`, `output` (phần cuối output của lệnh, hoặc lý do
+lệnh gọi thất bại), `exitCode`, `durationMs` và `endedAt`. Một mục thay đổi sẽ được trả lại với cùng `id`; `position` là
+vị trí của nó trong lượt. `plan` là danh sách bước của chính agent, `changes` là các tệp trong bản sao của lượt kèm số
+dòng, cả hai đều trả đầy đủ mỗi lần. Node đọc `changes` từ bản sao, so với commit mà bản sao được tạo ra, nên một lượt làm
+tiếp trên bản sao cũ sẽ gồm cả những gì đã có sẵn; lượt `review` không có. Mỗi lượt giữ 400 mục cuối và `dropped` đếm số
+còn lại. Văn bản được che bí mật và giới hạn độ dài trước khi lưu, đường dẫn trong bản sao được ghi tương đối so với bản
+sao, và không lưu nội dung tệp hay diff. Phần nào agent không báo thì không có: Claude Code chỉ báo output của lệnh khi
+lệnh kết thúc và không báo mã thoát. Lượt Claude Code ở `restricted` không có công cụ chạy lệnh hay giữ danh sách bước nên
+không báo cả hai, và một số model của nó không giữ danh sách ở mức quyền nào. Lượt không tồn tại trả
+`404 RUN_NOT_FOUND`, query sai trả `400 INVALID_SCHEMA`. Lượt chạy và những gì nó báo bị xóa cùng hội thoại của chúng.
 
 `GET /coding-agents/copies` liệt kê các bản sao làm việc mà những agent đó để lại trên máy của node, bản đổi gần nhất
 trước: `{ copies, omitted }`, tối đa 200. Mỗi bản có `copyId`, `project`, `path`, `inUse`, `bytes` (ít nhất chừng đó khi

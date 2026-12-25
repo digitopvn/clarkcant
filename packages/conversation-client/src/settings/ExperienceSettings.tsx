@@ -6,19 +6,21 @@ import {
   ORB_PHYSICS_BOUNDS,
   ORB_PROFILE_LABELS,
   ORB_PROFILE_NAMES,
+  SHELL_NAMES,
   type OrbProfileName,
 } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "../api.ts";
 import { Orb } from "../Orb.tsx";
 import { readThemeOrb, subscribeToThemeOrb } from "../appearance.ts";
-import { orbPaletteGradient, orbProfileName, resolveOrbProfile } from "../orb-profile.ts";
+import { orbFallbackBackground, orbProfileName, resolveOrbProfile } from "../orb-profile.ts";
 import { usePlatformReducedMotion } from "../typewriter.ts";
 import { THEME_CHOICES, type ThemeChoice } from "../theme.ts";
 import type { AppearanceState } from "../use-appearance.ts";
 import type { ResolvedColorScheme } from "@clarkcant/contracts";
 import { InlineStatus, RangeField, SegmentedControl, SettingsRow, ToggleSwitch } from "./controls/primitives.tsx";
 import type { PreferencesHandle } from "./controls/use-preferences.ts";
+import { shellLabelKey, showShell, useShownShell } from "../stage/shell-store.ts";
 import { ThemeSettings } from "./ThemeSettings.tsx";
 import { ThemeCustomization } from "./theme-customization.tsx";
 import { useT, useLocaleState } from "../i18n/locale-context.tsx";
@@ -58,6 +60,7 @@ const ORB_PRESET_NOTES: Readonly<Record<OrbProfileName, MessageKey>> = {
   glass: "settings.experience.orb.glass.note",
   pearl: "settings.experience.orb.pearl.note",
   plasma: "settings.experience.orb.plasma.note",
+  classic: "settings.experience.orb.classic.note",
   custom: "settings.experience.orb.custom.note",
 };
 
@@ -108,6 +111,7 @@ export function ExperienceSettings({
   themeGalleryRequest,
 }: ExperienceSettingsProps): ReactElement {
   const t = useT();
+  const shell = useShownShell();
   const { locale, setLocale } = useLocaleState();
   const LANGUAGE_OPTIONS = [
     { value: "vi", label: t("settings.language.vi") },
@@ -140,6 +144,11 @@ export function ExperienceSettings({
   const themeOrb = useSyncExternalStore(subscribeToThemeOrb, readThemeOrb, () => undefined);
   const profileName: string = orbProfileName(chosenProfile, themeOrb?.profile);
   const custom = prefs.record("orb.custom") ?? {};
+  /** A preset's swatch is its still picture, so it cannot promise a style or a colour the orb would not draw. */
+  const swatch = (profile: OrbProfileName): string => {
+    const drawn = resolveOrbProfile({ profile, custom });
+    return orbFallbackBackground(drawn.palette, drawn.style);
+  };
   const customPhysics = numbers(custom.physics);
   const customOptical = numbers(custom.optical);
   const customMotion = numbers(custom.motion);
@@ -234,6 +243,20 @@ export function ExperienceSettings({
         <ThemeCustomization prefs={prefs} appearance={appearance} onOrbChange={onOrbChange} />
       </section>
 
+      <section className="cc-panel-section" data-layout-settings="true">
+        <SettingsRow label={t("stage.layout.label")} description={t("stage.layout.description")}>
+          <SegmentedControl
+            name="shell"
+            label={t("stage.layout.label")}
+            options={SHELL_NAMES.map((value) => ({ value, label: t(shellLabelKey(value)) }))}
+            value={shell}
+            pending={prefs.pending === "experience.shell"}
+            onChange={(value) => prefs.write("experience.shell", value, () => showShell(value))}
+          />
+        </SettingsRow>
+        <InlineStatus status={prefs.status} forKey="experience.shell" />
+      </section>
+
       <section className="cc-panel-section">
         <h3>{t("settings.experience.motion.heading")}</h3>
         <SettingsRow
@@ -275,7 +298,7 @@ export function ExperienceSettings({
 
           A grid of preset previews would mean a WebGL context per preset, which is a GPU program each for a
           difference a still swatch already shows. The selected preset feeds this one renderer instead, and each
-          swatch is the preset's own palette as a gradient, so it cannot promise colours the orb would not draw.
+          swatch is the preset's still picture, so it cannot promise colours the orb would not draw.
         */}
         <div className="cc-orb-preview" data-orb-preview="true" data-orb-preview-mode={previewMode}>
           <div className="cc-orb-preview-stage">
@@ -345,13 +368,7 @@ export function ExperienceSettings({
                   prefs.write("orb.profile", preset.value, onOrbChange);
                 }}
               >
-                <span
-                  className="cc-orb-preset-swatch"
-                  aria-hidden="true"
-                  style={{
-                    background: orbPaletteGradient(resolveOrbProfile({ profile: preset.value, custom }).palette),
-                  }}
-                />
+                <span className="cc-orb-preset-swatch" aria-hidden="true" style={{ background: swatch(preset.value) }} />
                 <span className="cc-orb-preset-label">{preset.label}</span>
               </button>
             ))}

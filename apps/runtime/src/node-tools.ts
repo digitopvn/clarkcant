@@ -24,6 +24,8 @@ import {
   memoryKindSchema,
   memoryScopeSchema,
   orbProfileSchema,
+  SHELL_NAMES,
+  shellNameSchema,
   sceneItemIdSchema,
   settingsTabSchema,
   type AppIntent,
@@ -469,6 +471,7 @@ const CONTROL_APP_KINDS = [
   "model.select",
   "inbox.open",
   "orb.select",
+  "shell.select",
   "appearance.set-theme",
   "appearance.set-color-scheme",
   "appearance.reset",
@@ -489,6 +492,7 @@ const CONTROL_APP_KINDS = [
   "canvas.look",
   "canvas.change",
   "tools.open",
+  "artifacts.open",
   "tools.save",
   "photo.edit",
 ] as const;
@@ -559,6 +563,7 @@ const CONTROL_APP_MISSING_PARAMETER: Partial<Record<string, string>> = {
   "settings.tab": "settings.tab cần tên tab hợp lệ.",
   "model.select": "model.select cần modelAlias của một profile đã cấu hình.",
   "orb.select": `orb.select cần orbProfile là một trong: ${ORB_PROFILE_NAMES.join(", ")}.`,
+  "shell.select": `shell.select cần shell là một trong: ${SHELL_NAMES.join(", ")}.`,
   "appearance.set-theme": "appearance.set-theme cần theme: tên, id hoặc themeRef của một chủ đề đã cài.",
   "canvas.select": "canvas.select cần canvasQuery: các mục cần chọn, như \"tất cả ảnh\" hoặc \"2 đến 5 trừ 3\".",
   "canvas.view": `canvas.view cần canvasView là một trong: ${CANVAS_VIEWS.join(", ")}.`,
@@ -619,6 +624,7 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
       "(optionally at a tab), open the inbox (what is waiting for the person and the notices from background " +
       "work), return to the current conversation, go to the home screen, start or end voice mode, switch the configured model (cycle to the next one, or select a specific alias), " +
       "or change the Orb's style to one of its named profiles (saved the same way the Settings buttons save it), " +
+      "or change how the app is laid out: the classic conversation column or the stage around the Orb, " +
       "or change the appearance: switch to an installed theme by its name, set light/dark/system, reset to Clark " +
       "Default, or open the list of themes (each saved the same way the Settings controls save it), " +
       "or show the person's canvas: open it, put the result they are looking at on it, go to one thing on it named in " +
@@ -634,6 +640,7 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
       "things on the canvas is never a request, " +
       "or open the tools the person saved (tools.open), or open the form that saves the newest mini-app in this " +
       "conversation as a tool (tools.save: the person reviews it and saves; you cannot save, change or export one), " +
+      "or open the library of documents, spreadsheets, files and saved tools the person and you made (artifacts.open), " +
       "or edit the photo they have open, have attached or just sent (photo.edit, up to four changes as one step to undo: brightness, contrast, " +
       "saturation, a square crop, undo or redo; select-removal only opens marking, the person marks what to remove and starts it; " +
       "tell them the values the answer reports, not the ones you asked for). " +
@@ -670,7 +677,14 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
           enum: [...ORB_PROFILE_NAMES],
           description:
             "Required only for kind \"orb.select\": the Orb profile to switch to. \"clark\" is the signature default; " +
-            "\"custom\" is the person's own adjustments from Settings.",
+            "\"classic\" is the earlier look with one band across it; \"custom\" is the person's own adjustments from Settings.",
+        },
+        shell: {
+          type: "string",
+          enum: [...SHELL_NAMES],
+          description:
+            "Required only for kind \"shell.select\": \"stage\" puts the Orb in the middle with results around it and the " +
+            "chat in a drawer; \"classic\" is the single conversation column.",
         },
         theme: {
           type: "string",
@@ -853,6 +867,7 @@ export function decideControlApp(deps: ControlAppDeps, params: Record<string, un
     ...(kind === "orb.select" && orbProfileSchema.safeParse(params.orbProfile).success
       ? { orbProfile: params.orbProfile }
       : {}),
+    ...(kind === "shell.select" && shellNameSchema.safeParse(params.shell).success ? { shell: params.shell } : {}),
     ...(kind === "appearance.set-color-scheme" && colorSchemeSchema.safeParse(params.colorScheme).success
       ? { colorScheme: params.colorScheme }
       : {}),

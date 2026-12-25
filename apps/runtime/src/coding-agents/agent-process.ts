@@ -62,8 +62,10 @@ export function runVerdict(end: AgentRunEnd): "finished" | "failed" | "unknown" 
 export function agentEnvironment(adapter: CodingAgentAdapter, source: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env = workerEnvironment("real", undefined, source);
   const { variable } = adapter.settings;
-  const moved = source[variable];
-  if (moved !== undefined && moved !== "") env[variable] = moved;
+  for (const name of [...(variable === undefined ? [] : [variable]), ...(adapter.passes ?? [])]) {
+    const value = source[name];
+    if (value !== undefined && value !== "") env[name] = value;
+  }
   return { ...env, ...adapter.environment };
 }
 

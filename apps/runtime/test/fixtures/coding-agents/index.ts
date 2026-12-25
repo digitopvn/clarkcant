@@ -21,13 +21,14 @@ function windowsShell(): { sh: string; path: string } {
 }
 
 /** The stand-in agents, installed in a folder of their own, each with its own settings folder as a person's would be. */
-export function installFakeAgents(dir: string, which: readonly ("claude" | "codex")[] = ["claude", "codex"]) {
+export function installFakeAgents(dir: string, which: readonly ("claude" | "codex" | "agy")[] = ["claude", "codex"]) {
   const bin = join(dir, "bin");
-  const homes = { claude: join(dir, "claude-home"), codex: join(dir, "codex-home") };
+  // `agy` has no variable that moves `~/.gemini`, and writes its own work in one folder of it.
+  const homes = { claude: join(dir, "claude-home"), codex: join(dir, "codex-home"), agy: join(dir, ".gemini", "antigravity-cli") };
   type Agent = keyof typeof homes;
   // Its notes are kept where a real one keeps what it writes for itself: the rest of the folder is held away from it.
   const kept = (agent: Agent, name: string): string => join(homes[agent], "cache", name);
-  for (const folder of [bin, join(homes.claude, "cache"), join(homes.codex, "cache")]) mkdirSync(folder, { recursive: true });
+  for (const folder of [bin, ...Object.values(homes).map((home) => join(home, "cache"))]) mkdirSync(folder, { recursive: true });
   // Installed whole, because an agent that is held sees its own program and none of this repository.
   copyFileSync(join(here, "script.mjs"), join(bin, "script.mjs"));
   if (process.platform === "win32") writeFileSync(join(bin, "shell.json"), JSON.stringify(windowsShell()));
@@ -61,6 +62,6 @@ export function installFakeAgents(dir: string, which: readonly ("claude" | "code
     /** What it does with words that carry no script of their own, as a sentence a person speaks does not. */
     script(agent: Agent, steps: string) { writeFileSync(kept(agent, "script"), steps); },
     /** What it answers to `--version` from now on. */
-    version(agent: "claude", version: string) { writeFileSync(kept(agent, "version"), version); },
+    version(agent: "claude" | "agy", version: string) { writeFileSync(kept(agent, "version"), version); },
   };
 }

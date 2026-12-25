@@ -279,6 +279,7 @@ export function requestedIntent(request: AppIntentRequest): RequestedIntent {
     ...(request.definitionId === undefined ? {} : { definitionId: request.definitionId }),
     ...(request.family === undefined ? {} : { family: request.family }),
     ...(request.orbProfile === undefined ? {} : { orbProfile: request.orbProfile }),
+    ...(request.shell === undefined ? {} : { shell: request.shell }),
     ...(request.noticeId === undefined ? {} : { noticeId: request.noticeId }),
     ...(request.noticeAction === undefined ? {} : { noticeAction: request.noticeAction }),
     ...(request.inboxTarget === undefined ? {} : { inboxTarget: request.inboxTarget }),

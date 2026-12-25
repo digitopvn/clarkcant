@@ -91,6 +91,8 @@ import { readStatedData } from "../stated-data.ts";
 import { createTaskBrowserBroker, taskProfileDir } from "../task-browser.ts";
 import { buildViewCatalog } from "../view-catalog.ts";
 import { conversationUiContext } from "../widget-semantic.ts";
+import { scriptArtifactDocs } from "./fixture-artifact-docs.ts";
+import { scriptStudio } from "./fixture-studio.ts";
 import { OFFERED_BINDING_KEY, conversationOfferedActions, createPerformWidgetActionTool, createPlaceWidgetTool } from "../widget-perform-tool.ts";
 
 /** The job capability the reference image generator's button calls. */
@@ -358,6 +360,7 @@ export function controlAppFixtureCalls(text: string): Record<string, unknown>[] 
     if (arg === undefined) calls.push({ kind });
     else if (kind === "model.select") calls.push({ kind, modelAlias: arg });
     else if (kind === "orb.select") calls.push({ kind, orbProfile: arg });
+    else if (kind === "shell.select") calls.push({ kind, shell: arg });
     else if (kind === "appearance.set-theme") calls.push({ kind, theme: arg });
     else if (kind === "appearance.set-color-scheme") calls.push({ kind, colorScheme: arg });
     else calls.push({ kind, tab: arg });
@@ -2193,6 +2196,10 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
      * the node resolves a definition to a package by reading that package's own `widget.json`, so a fixture that
      * disagreed with the file would describe a widget nothing can serve.
      */
+    // The document and spreadsheet editors' scripted turns live beside this file.
+    const scripted = (await scriptArtifactDocs(deps, input)) ?? (await scriptStudio(deps, input));
+    if (scripted !== undefined) return scripted;
+
     /*
      * An installed package's widget, placed through the `place_widget` tool the model has: its offered actions bound for
      * Clark, and each button bound into the prop the widget reads: the spreadsheet's and the text editor's ask Clark, the

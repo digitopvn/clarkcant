@@ -145,6 +145,7 @@ Each facet kind runs in exactly one lane, and the schema refuses any other pairi
 | `ui` | `isolated-ui` | A widget drawn in its own frame. `id` must equal the id inside `definition`. |
 | `tools` | `service` | A service the node runs in a container, speaking MCP over stdio, that declares every capability it provides. |
 | `skills`, `prompts`, `themes`, `setup` | `declarative` | Data a host reads and never runs. |
+| `artifact-kinds` | `declarative` | A kind of thing the library lists, as data ([library kinds](widgets-and-extensions.md#library-kinds)). |
 | `instructions` | `declarative` | Conditional project instructions, stated as data only in projects the person enabled them for. Needs `schemaVersion` 3. |
 | `driver`, `voice` | `service` or `trusted-native` | Part of the vocabulary, so a listing can show the lane. No host runs one from a package yet. |
 
@@ -4189,6 +4190,16 @@ replace, applies the reply and undoes it, refuses a multi-line selection, and re
 runs by keyboard alone, at 390 px in both themes under reduced motion, and checks, with messages recorded in both
 directions, that no place on disk or file handle crosses the bridge.
 
+**Document facet.** The same package has a second UI facet, which the `pure-ui` template does not copy:
+`com.clarkcant.reference.text-editor.document@1`, a Markdown document with an outline, anchored comments and versions.
+Each version is a file written through `artifacts@1` and the state names the last eight, so content is kept by the node
+and every write is checked against the revision it was built from. It offers `rewrite`, `write` and `comment` through
+`actions.perform@1` ([§10.3](#103-actions-clark-performs-actionsperform1)): a change Clark makes stays marked with the
+old words until the person keeps or undoes it, a comment changes no text and grants nothing, and a comment whose
+passage is gone says it is stale. Its [README](../examples/reference-apps/text-editor/README.md#documents) lists the
+limits, [document.spec.ts](../examples/reference-apps/text-editor/test/document.spec.ts) tests the rules, and
+[artifact-docs.spec.ts](../apps/web/e2e/artifact-docs.spec.ts) is the browser journey.
+
 ### 24.2 Spreadsheet
 
 `examples/reference-apps/spreadsheet` ([#318](https://github.com/digitopvn/clarkcant/issues/318), part of [#200](https://github.com/digitopvn/clarkcant/issues/200)) is a manifest v2 package with one
@@ -4231,8 +4242,9 @@ decision (the manifests declare Apache-2.0 while the `LICENSE` file holds MIT te
   Import, Export and "Ask Clark" wait, and the status line says the sheet is opening. When the source cannot be read,
   the status line says so, the grid shows only the edits made since and takes none, and nothing is saved, so the
   saved sheet is still there on the next mount. Importing a file starts over from that file.
-- **Formulas.** A closed set: arithmetic, cell and range references, and `SUM`, `AVERAGE`, `MIN`, `MAX` and
-  `COUNT`. A parser builds a tree that the widget walks; no text is ever run as code. Errors are values (`#DIV/0!`,
+- **Formulas.** A closed set: arithmetic, cell and range references, references to another sheet (`Prices!B2`,
+  `'My prices'!B2:B9`), and `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT` and `ROUND`. A parser builds a tree that the widget
+  walks; no text is ever run as code. Errors are values (`#DIV/0!`,
   `#VALUE!`, `#REF!`, `#NAME?`, `#PARSE!`, `#NUM!`, `#LIMIT!`), and a circular reference is `#CIRC!` with
   the cells on it named in the notice. One recalculation reads at most 5,000,000 cells through ranges and follows at
   most 2,000,000 links between formulas. `#LIMIT!` marks only a formula past either bound, and the formulas that read
@@ -4243,8 +4255,16 @@ decision (the manifests declare Apache-2.0 while the `LICENSE` file holds MIT te
   back as something else, such as `007`, `1e3` or text that itself starts with `'`, is written behind a `'` too.
   A leading `'` reads back as text, so an exported file imports into this sheet to the same values. Another
   spreadsheet application shows that `'` as part of the text, as it does for the formula rule.
+- **Sheets.** Up to eight, in tabs. Renaming one rewrites the formulas that name it. One sheet is saved as CSV and
+  several as one workbook file; with more than one, importing a CSV adds a sheet, and export writes the shown sheet.
+- **Filling through Clark.** The offered `fill` action (`{range, formula? | values?, sheet?}`) checks the whole request
+  before changing anything, writes at most 200 cells, and leaves them marked with Keep and Undo (also Ctrl+Z). Undo
+  restores only the cells that still hold what Clark wrote, and one fill waits at a time.
+- **Chart.** The "Chart" button and the offered `chart` action draw one bar per row from one column's computed numbers,
+  read from the sheet, so the chart changes with it.
 - **Semantic document.** The selected A1 range, an excerpt of at most 12 rows by 8 columns, the active cell's formula
-  and value, and the sheet's size, sized to fit the host's semantic limits so nothing is cut.
+  and value, the sheet's size, the sheets' names and headers and whether a fill waits, sized to fit the host's semantic
+  limits so nothing is cut.
 - **Formatting through Clark.** The widget's "format as percent" button presses an `agent` binding whose id arrives
   as the `formatBinding` prop and whose context is `selection` and `widget`. The press sends nothing: the host reads
   the range from the widget's semantic document and asks for exactly one line, `format: percent <range>`. The widget
@@ -4252,7 +4272,7 @@ decision (the manifests declare Apache-2.0 while the `LICENSE` file holds MIT te
   applies one only when the range is the one selected at the press; otherwise it says so and changes nothing. The
   selection is locked until the reply arrives. The sheet keeps at most 32 formats. When a new one pushes out the
   oldest, the status line names the range that lost its format. "Undo format", or Ctrl+Z in the grid, restores the
-  formats from before Clark's change. The widget offers no other undo.
+  formats from before Clark's change. Besides this, only a waiting fill can be undone.
 - **Keyboard.** The grid is a single tab stop. Arrow keys move, Shift extends the selection, Home/End and
   Ctrl+Home/End jump, and Page Up/Down page. Enter or F2 edits, typing starts an edit, and Enter commits and moves
   down. Escape cancels an edit or collapses a range to its active cell. Delete clears the selection, and Ctrl+Z
@@ -4274,7 +4294,7 @@ the node holds it ([§24.1](#241-text-editor)), so Clark reads the range selecte
 another range is still refused, and nothing changes.
 
 Tests: unit tests for the parser, formulas, bounds and semantic document in
-[test/](../examples/reference-apps/spreadsheet/test/) (56 tests), including checkpoints against a fake host: edits made
+[test/](../examples/reference-apps/spreadsheet/test/) (67 tests), including checkpoints against a fake host: edits made
 while one is written surviving a reload, one at a time, superseded files discarded, a refused one kept in memory, a
 sheet replaced mid-write or mid-commit, an import written to the widget's own file, and nothing saved before the sheet
 has loaded or after its source could not be read. `clark widget test` passes 22 checks, with 12 needing the dev host. The browser journey
@@ -4288,6 +4308,9 @@ has loaded or after its source could not be read. `clark widget test` passes 22 
 - both themes, 40 px buttons, and 390 px with the grid scrolling inside its card;
 - a sheet still loading or whose source cannot be read taking no edits and keeping the saved sheet, and a failed
   checkpoint saying what was kept and saving with the next edit.
+
+A second journey, in [artifact-docs.spec.ts](../apps/web/e2e/artifact-docs.spec.ts), has Clark fill a column from a
+second sheet, undoes it, keeps it, reloads and finds the sheet in the library.
 
 ### 24.3 Image generator
 
@@ -4408,3 +4431,31 @@ browser journey [media-render.spec.ts](../apps/web/e2e/media-render.spec.ts). Th
 chunks with progress and a preview, keeps that preview through a refused press, stops one mid-way after a refused stop,
 follows one across a reload, shows the refused profile's reason, and runs keyboard-only at 390 px in dark with reduced
 motion, with 44 px controls and a negative gain. It needs a container engine that runs Linux containers.
+
+### 24.5 Studio
+
+[`examples/reference-apps/studio`](../examples/reference-apps/studio) is one package with two isolated UI facets, a
+design canvas and a slide deck. It declares no service, no permissions and no capability. Read it for an editor whose
+document is larger than widget state allows.
+
+- **Versions as files.** [`widgets/shared/store.js`](../examples/reference-apps/studio/widgets/shared/store.js) writes
+  each save as a finalized JSON file through `artifacts@1` ([§10.1](#101-files-by-reference-artifacts1)) and keeps only
+  the references in state, the newest eight for undo and as many undone ones for redo. Every state write names the
+  revision it was made from, so two views of one document never overwrite each other: the view that lost reads the
+  newer version and says so.
+- **Untrusted content.** `normalizeDoc` and `normalizeDeck` are the only way anything comes in, from a file, from props
+  or from Clark. They bound every list and string and drop what they do not know. Text is only ever drawn as text.
+- **Clark's part.** Clark acts through offered actions ([§10.3](#103-actions-clark-performs-actionsperform1)):
+  frames, variants, layers and comments on the canvas; slides and the theme in the deck. A variant may announce how many
+  layers it will have, and the progress shown is the count that has arrived.
+- **Export.** The canvas draws a frame or a page to PNG. The deck draws each slide on a canvas and writes a PDF whose
+  pages are those pictures ([`pdf.js`](../examples/reference-apps/studio/widgets/slides/pdf.js)), so it needs no
+  library; its text is therefore not selectable. It also exports one slide as PNG and the deck as Markdown. Every file
+  goes through the host's Save As.
+- **Not offered.** SVG export is not offered, because `artifacts@1` does not accept that type.
+
+Tests: [design-core.spec.ts](../examples/reference-apps/studio/test/design-core.spec.ts) and
+[slides-core.spec.ts](../examples/reference-apps/studio/test/slides-core.spec.ts) for the rules,
+[package.spec.ts](../examples/reference-apps/studio/test/package.spec.ts) for conformance, and the browser journeys in
+[artifact-studio.spec.ts](../apps/web/e2e/artifact-studio.spec.ts): draw with the scripted model, edit from the keyboard,
+present, export, reload and find it again in the library.

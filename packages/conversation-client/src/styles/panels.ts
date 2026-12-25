@@ -617,8 +617,8 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
  * The orb preview: one live renderer, not a grid of them.
  *
  * A WebGL context per preset would be a GPU program each for a difference a swatch already shows. The
- * selected preset feeds this one canvas. Without WebGL the canvas shows a still picture instead: the chosen
- * preset's own palette, set inline by the Orb, or the signature orb's gradient below for the shipped profile.
+ * selected preset feeds this one canvas. Without WebGL the canvas shows a still picture of the chosen preset,
+ * set inline by the Orb.
  */
 .cc-orb-preview { display: flex; align-items: center; gap: var(--cc-space-md); padding: var(--cc-space-sm) 0; }
 .cc-orb-preview-stage {
@@ -627,18 +627,13 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
   background: var(--cc-card); border: var(--cc-line, 1px solid) var(--cc-border);
 }
 .cc-orb-preview-canvas { display: block; border-radius: var(--cc-radius-pill); }
-.cc-orb-preview-canvas[data-orb="fallback"] {
-  background:
-    radial-gradient(ellipse 78% 11% at 50% 50%, #ffffff 0%, #ffd86b 22%, #82f4ff 40%, #ff7bd5 62%, #8e6cff 82%, transparent 100%),
-    radial-gradient(circle at 50% 46%, #2a2350 0%, #161231 45%, #0b0a1c 100%);
-}
 
 /*
  * The preset list: a swatch and a name per preset, in equal columns under the row's label.
  *
  * A grid rather than a wrapping flex row, so that when the width does not hold every preset the rows line up
  * column for column from the left edge instead of the last row drifting to one side. auto-fit collapses the
- * columns nobody fills, so a width that holds all seven shares it between them in one row.
+ * columns nobody fills, so a width that holds every preset shares it between them in one row.
  *
  * Buttons rather than a radio group because each one is a single action that saves at once, the same as the
  * theme and motion controls. The selected one is marked by its border, its weight and aria-pressed together,
@@ -763,6 +758,11 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
   /* A running tool would otherwise be a ring spinning with a zero-duration animation: not a still
      frame, but a value recomputed for every frame of the session. */
   .cc-tool-mark[data-status="running"] { animation: none !important; }
+  /* What moves around the Orb: each state keeps its figure and holds it still. */
+  .cc-orb-aura-glow { animation: none !important; }
+  .cc-orb-aura-ripple { animation: none !important; }
+  .cc-orb-aura-orbit { animation: none !important; }
+  .cc-orb-aura-bar { animation: none !important; }
   /* The backdrop's lit layer follows the pointer: movement on screen that nobody started on purpose. The pattern
      itself, whichever one a theme draws, stays; only the light that tracks the cursor goes. */
   .cc-dot-grid::after { display: none; }
@@ -778,6 +778,10 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
 [data-cc-reduced-motion="true"] .cc-thinking-dot { animation: none !important; opacity: 0.7; }
 [data-cc-reduced-motion="true"] .cc-caret { animation: none !important; }
 [data-cc-reduced-motion="true"] .cc-tool-mark[data-status="running"] { animation: none !important; }
+[data-cc-reduced-motion="true"] .cc-orb-aura-glow { animation: none !important; }
+[data-cc-reduced-motion="true"] .cc-orb-aura-ripple { animation: none !important; }
+[data-cc-reduced-motion="true"] .cc-orb-aura-orbit { animation: none !important; }
+[data-cc-reduced-motion="true"] .cc-orb-aura-bar { animation: none !important; }
 [data-cc-reduced-motion="true"] .cc-dot-grid::after { display: none; }
 
   /*
