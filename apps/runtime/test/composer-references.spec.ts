@@ -298,6 +298,27 @@ describe("things named with an at sign", () => {
     );
   });
 
+  it("does not tell a model the folder a notice keeps for the person", async () => {
+    const command = "clarkcant backup restore b1 --data-dir /home/lan/data";
+    recordNotification(services.runtime.db, {
+      notificationId: "ntc_backup",
+      principalId: services.runtime.identity.ownerPrincipalId,
+      sourceKind: "system",
+      category: "update",
+      severity: "info",
+      title: "Đã sao lưu",
+      body: command,
+      asWritten: [command],
+      dedupKey: "data-folder-backed-up:b1",
+      at: AT as never,
+    });
+
+    const ok = await send("cái này là gì", [{ kind: "notice", noticeId: "ntc_backup", label: "Đã sao lưu" }]);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(adapter.allPrompts()[0] ?? "").toContain('"Đã sao lưu — clarkcant backup restore b1 --data-dir [redacted]"');
+    expect(adapter.allPrompts()[0] ?? "").not.toContain("/home/lan");
+  });
+
   it("refuses a dismissed notice and a conversation that does not exist, and accepts live ones", async () => {
     const principalId = services.runtime.identity.ownerPrincipalId;
     for (const id of ["ntc_live", "ntc_gone"]) {

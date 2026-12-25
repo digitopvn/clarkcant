@@ -40,17 +40,20 @@ export function tellAboutDataFolder(
         sourceKind: "system", category: "alert", severity: "warning",
         title: say.restoreFinished.title,
         body: whole.length <= NOTICE_BODY_MAX ? whole : say.restoreFinished.body(undefined),
+        ...(restored.before === undefined ? {} : { asWritten: [restored.before] }),
         dedupKey: `data-folder-restore-finished:${restored.backup}:${at}`, at,
       });
     }
     const backup = untoldUpdateBackup(dataDir, currentSchemaVersion(db));
     if (backup !== undefined) {
-      const whole = say.backedUp.body(restoreCommand(backup.name, dataDir, inDocker));
+      const command = restoreCommand(backup.name, dataDir, inDocker);
+      const whole = say.backedUp.body(command);
       recordNodeNotice(services, {
         sourceKind: "system", category: "update", severity: "info",
         title: say.backedUp.title,
         // A command cut off in the middle is not the command.
         body: whole.length <= NOTICE_BODY_MAX ? whole : say.backedUp.body(undefined),
+        asWritten: [command],
         dedupKey: `data-folder-backed-up:${backup.name}`, at,
       });
       settleUpdateBackup(backup);
@@ -60,11 +63,13 @@ export function tellAboutDataFolder(
       dismissNotificationByKey(db, { principalId: identity.ownerPrincipalId, dedupKey: OPEN_TO_OTHERS, at });
       return;
     }
-    const whole = say.openToOthers.body(dataCommand(KEEP_PRIVATE, dataDir, inDocker));
+    const command = dataCommand(KEEP_PRIVATE, dataDir, inDocker);
+    const whole = say.openToOthers.body(command);
     const { created } = recordNodeNotice(services, {
       sourceKind: "system", category: "alert", severity: "warning",
       title: say.openToOthers.title,
       body: whole.length <= NOTICE_BODY_MAX ? whole : say.openToOthers.body(`clarkcant ${KEEP_PRIVATE}`),
+      asWritten: [command],
       dedupKey: OPEN_TO_OTHERS, at,
     });
     if (created) log(`${say.openToOthers.title}. ${whole}`);

@@ -84,6 +84,12 @@ export interface RecordNotificationInput {
   severity: NoticeSeverity;
   title: string;
   body?: string;
+  /**
+   * Parts of the body that are this node's own facts about the computer it runs on, such as a command to type there or a
+   * folder. They are stored as written, so that the command still runs; everything else in the body is redacted. Never
+   * words from a model, a tool or another node. What quotes a notice outward redacts it again.
+   */
+  asWritten?: readonly string[];
   conversationId?: string;
   originNodeId?: string;
   /** What the notice is about. Stored as the pointer only; what can be done with it is worked out when it is read. */
@@ -138,9 +144,15 @@ function currentInstant(): Instant {
 }
 
 /** Redacted and bounded here rather than at every producer: this is the one door text comes through. */
-function clean(text: string, max: number): string {
-  const redacted = redactSecrets(text).replace(/\s+/g, " ").trim();
+function clean(text: string, max: number, asWritten: readonly string[] = []): string {
+  const redacted = redactAround(text, asWritten.filter((part) => part !== "")).trim();
   return redacted.length <= max ? redacted : `${redacted.slice(0, max - 1)}…`;
+}
+
+function redactAround(text: string, asWritten: readonly string[]): string {
+  const [part, ...rest] = asWritten;
+  if (part === undefined) return redactSecrets(text).replace(/\s+/g, " ");
+  return text.split(part).map((between) => redactAround(between, rest)).join(part);
 }
 
 /**
@@ -201,7 +213,7 @@ export function recordNotification(
       noticeKindQuietable(kind) && findNoticeSuppression(db, input.principalId, noticeSuppressionKey(kind)) !== undefined;
     const title = clean(input.title, NOTICE_TITLE_MAX);
     const untitled = clean(input.untitled ?? "", NOTICE_TITLE_MAX);
-    const body = input.body === undefined ? "" : clean(input.body, NOTICE_BODY_MAX);
+    const body = input.body === undefined ? "" : clean(input.body, NOTICE_BODY_MAX, input.asWritten);
     db.prepare(
       `INSERT INTO notifications
          (notification_id, principal_id, source_kind, category, severity, title, body,
