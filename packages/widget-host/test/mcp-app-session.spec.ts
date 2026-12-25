@@ -104,6 +104,19 @@ describe("an MCP app's host session", () => {
     expect(presses).toEqual([false, false, true, false]);
   });
 
+  it("refuses binary data and anything else JSON would write as nothing", async () => {
+    const host = session();
+    host.start();
+    const holding = (id: number, value: unknown) => host.request(id, "tools/call", { name: "add_to_tally", arguments: { value } });
+    holding(2, new ArrayBuffer(200 * 1024 * 1024));
+    holding(3, new Uint8Array(8));
+    holding(4, new Map([["a", "x".repeat(1024)]]));
+    holding(5, Array(1_000_000_000));
+    await settle();
+    for (const id of [2, 3, 4, 5]) expect(host.answerTo(id)?.["error"], String(id)).toMatchObject({ code: -32600 });
+    expect(host.calls).toEqual([]);
+  });
+
   it("answers a failed call as a tool error, and caps the calls running at once", async () => {
     let release: ((result: McpAppCallResult) => void) | undefined;
     const host = session({

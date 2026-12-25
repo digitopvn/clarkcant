@@ -75,6 +75,8 @@
     document.body.appendChild(nested);
     await new Promise((done) => setTimeout(done, 0));
     check("nested frame", nested.isConnected ? "kept" : "removed");
+    // Binary data would not show in a message's length as text, so a message carrying it is refused.
+    check("binary message", outcome(await request("ping", { data: new ArrayBuffer(8 * 1024 * 1024) })));
     check("cookie", blockedBy(() => document.cookie));
     check("storage", blockedBy(() => window.localStorage.getItem("x")));
     check("host page", blockedBy(() => window.parent.document.title));

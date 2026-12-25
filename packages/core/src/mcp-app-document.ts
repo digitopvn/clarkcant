@@ -72,6 +72,23 @@ export function mcpAppProxyDocument(html: string): string {
 (() => {
   "use strict";
   const limit = ${String(MCP_APP_MESSAGE_MAX_CHARS)};
+  // What is left of the limit after counting a JSON value, or below zero: a clone can hold binary data that JSON writes
+  // as an empty object, so only JSON values pass.
+  const left = (value, budget, depth) => {
+    if (typeof value === "string") return budget - value.length - 2;
+    if (value === null || value === undefined || typeof value === "number" || typeof value === "boolean") return budget - 1;
+    if (typeof value !== "object" || depth > 64) return -1;
+    if (Array.isArray(value)) {
+      if (value.length > budget) return -1;
+      for (const item of value) if ((budget = left(item, budget - 1, depth + 1)) < 0) return -1;
+      return budget;
+    }
+    const tag = Object.prototype.toString.call(value);
+    if (tag === "[object Date]") return budget - 26;
+    if (tag !== "[object Object]") return -1;
+    for (const [key, item] of Object.entries(value)) if ((budget = left(item, budget - key.length - 3, depth + 1)) < 0) return -1;
+    return budget;
+  };
   const host = window.parent;
   const source = document.getElementById("app-document");
   const html = JSON.parse(source.textContent);
@@ -98,15 +115,9 @@ export function mcpAppProxyDocument(html: string): string {
     }
     if (event.source !== app.contentWindow || data === null || typeof data !== "object") return;
     if (typeof data.method === "string" && data.method.startsWith("ui/notifications/sandbox-")) return;
-    let size;
-    try {
-      size = JSON.stringify(data).length;
-    } catch {
-      return;
-    }
-    if (size > limit) {
+    if (left(data, limit, 0) < 0 || JSON.stringify(data).length > limit) {
       if (data.id !== undefined && typeof data.method === "string") {
-        app.contentWindow.postMessage({ jsonrpc: "2.0", id: data.id, error: { code: -32600, message: "the message is too large" } }, "*");
+        app.contentWindow.postMessage({ jsonrpc: "2.0", id: data.id, error: { code: -32600, message: "the message is too large or not JSON" } }, "*");
       }
       return;
     }

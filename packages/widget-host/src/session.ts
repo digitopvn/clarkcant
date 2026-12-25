@@ -25,6 +25,8 @@ import {
   type WidgetToHostMessage,
 } from "@clarkcant/widget-sdk";
 
+import { frameMessageSize } from "./frame-message-size.ts";
+
 /**
  * The host end of one widget frame.
  *
@@ -1074,16 +1076,15 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
         answerTurnedAway(event.data, code, reason);
         return refuse(code, reason);
       };
-      let bytes: number;
+      const ceiling = claimsArtifact ? maxArtifactMessageBytes : maxMessageBytes;
+      let size: ReturnType<typeof frameMessageSize>;
       try {
-        bytes = JSON.stringify(event.data)?.length ?? 0;
+        size = frameMessageSize(event.data, ceiling);
       } catch {
         return unreadable("SCHEMA_INVALID", "the message could not be serialised");
       }
-      const ceiling = claimsArtifact ? maxArtifactMessageBytes : maxMessageBytes;
-      if (bytes > ceiling) {
-        return unreadable("TOO_LARGE", `message of ${String(bytes)} bytes exceeds ${String(ceiling)}`);
-      }
+      if (size === "not-json") return unreadable("SCHEMA_INVALID", "the message is not JSON");
+      if (size === "too-large") return unreadable("TOO_LARGE", `message exceeds ${String(ceiling)} bytes`);
 
       const accepted = acceptBridgeMessage({
         raw: event.data,

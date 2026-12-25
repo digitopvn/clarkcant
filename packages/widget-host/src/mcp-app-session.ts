@@ -1,5 +1,7 @@
 import { MCP_APP_LEFT_METHOD, MCP_APP_MESSAGE_MAX_CHARS, MCP_APP_PROTOCOL_VERSION } from "@clarkcant/contracts";
 
+import { frameMessageSize } from "./frame-message-size.ts";
+
 /**
  * The host end of one MCP app (MCP Apps, specification 2026-01-26), spoken as JSON-RPC over `postMessage`.
  *
@@ -87,13 +89,6 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 
-function jsonLength(value: unknown): number | undefined {
-  try {
-    return JSON.stringify(value)?.length;
-  } catch {
-    return undefined;
-  }
-}
 
 export function createMcpAppSession(options: McpAppSessionOptions): McpAppSession {
   const now = options.now ?? (() => Date.now());
@@ -147,8 +142,8 @@ export function createMcpAppSession(options: McpAppSessionOptions): McpAppSessio
     if (typeof name !== "string" || !callable.has(name)) return refuse(id, INVALID_PARAMS, "this app cannot call that tool");
     const args = record(params["arguments"] ?? {});
     if (args === undefined) return refuse(id, INVALID_PARAMS, "arguments must be an object");
-    if ((jsonLength(args) ?? Number.POSITIVE_INFINITY) > MCP_APP_MAX_ARGS_CHARS) {
-      return refuse(id, INVALID_PARAMS, "the arguments are too large");
+    if (typeof frameMessageSize(args, MCP_APP_MAX_ARGS_CHARS) !== "number") {
+      return refuse(id, INVALID_PARAMS, "the arguments are too large or not JSON");
     }
     if (running >= MCP_APP_MAX_CALLS) return refuse(id, HOST_REFUSED, "too many tool calls at once");
     running += 1;
@@ -232,10 +227,9 @@ export function createMcpAppSession(options: McpAppSessionOptions): McpAppSessio
         if (id !== undefined) refuse(id, HOST_REFUSED, "too many messages");
         return;
       }
-      const size = jsonLength(message);
-      if (size === undefined) return;
-      if (size > MCP_APP_MESSAGE_MAX_CHARS) {
-        if (id !== undefined) refuse(id, INVALID_REQUEST, "the message is too large");
+      const size = frameMessageSize(message, MCP_APP_MESSAGE_MAX_CHARS);
+      if (typeof size !== "number") {
+        if (id !== undefined) refuse(id, INVALID_REQUEST, size === "not-json" ? "the message is not JSON" : "the message is too large");
         return;
       }
       const params = record(message["params"]) ?? {};

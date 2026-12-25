@@ -97,6 +97,7 @@ test("an MCP app shows its tool's result, calls its own tool, and is kept inside
   for (const name of ["cookie", "storage", "host page"]) await expect(outcome(name)).toHaveText(`${name}: blocked`);
   await expect(outcome("network")).toHaveText("network: blocked by policy");
   await expect(outcome("frame address")).toHaveText("frame address: hidden");
+  await expect(outcome("binary message")).toHaveText("binary message: refused -32600");
   await expect(outcome("webrtc")).toHaveText("webrtc: unavailable");
   await expect(outcome("nested frame")).toHaveText("nested frame: removed");
 
