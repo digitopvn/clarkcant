@@ -20,6 +20,8 @@ export type ProvenanceKind = "installed" | "local";
 
 export interface ProvenanceRow {
 	packageId: string;
+	/** What people call it: the manifest's or the listing's name, else the id. */
+	name: string;
 	version: string;
 	/** Shortened for display. A digest is not a secret, but a 64-character string is unreadable. */
 	digest: string;
@@ -61,6 +63,7 @@ export function provenanceRows(
 ): ProvenanceRow[] {
 	return packages.map((entry) => ({
 		packageId: entry.packageId,
+		name: entry.listing?.displayName ?? entry.packageId,
 		version: entry.version,
 		digest: shortDigest(entry.digest),
 		fullDigest: entry.digest,

@@ -1876,6 +1876,22 @@ bao giờ xuất hiện trong kết quả tìm kiếm: một lần cài có `sou
 và `POST /packages/approvals/{id}/decision` với `granted` trả `409 DIRECTORY_SOURCE_CHANGED` khi lúc đó một nguồn khác
 đã sở hữu listing. Một listing từ marketplace được cài qua đúng những bước kiểm tra như listing từ file.
 
+**Kết quả theo gói, và những gì đã cài.** Một lần tìm không có `packageId` khớp theo gói chứ không theo phiên bản: tối
+đa 10 gói, mỗi gói kèm các phiên bản được liệt kê, mới nhất trước, trong phạm vi 50 dòng. Card hiển thị một dòng cho mỗi
+gói và nguồn, gập các phiên bản khác bên dưới, và đọc `GET /packages` để nói node đã có gì. Route đó cho mỗi gói đã cài
+`listing: { displayName?, listingId, sourceId, update? }` — tên của gói, id mà một thư mục liệt kê nó, nguồn của nó và
+một phiên bản mới hơn từ chính nguồn đó mà chạy được trên máy này — và cho mỗi gói có thể khôi phục một `displayName`
+khi còn thư mục liệt kê nó.
+
+**Thêm một widget đã cài.** `GET /packages/widgets` nêu tên mỗi gói (`installedAs`, `displayName`, `sourceKind`) và
+đánh dấu widget chạy trong khung mà node đang chạy từ gói đó bằng `placement`: `direct`, hoặc `ask-clark` khi widget cần
+một giá trị hay một nút gọi service mà chỉ Clark điền được. `POST /packages/widgets/place`
+`{ "conversationId", "widgetId", "packageId", "requestId" }` là nút **Thêm vào cuộc trò chuyện** của thư viện: cùng cách
+đặt như `place_widget` của Clark, được ghi thành một tin nhắn của chính node. Route trả `201 { conversationId,
+messageId, instanceId }`, và `200` với cùng câu trả lời khi request được lặp lại; `404 CONVERSATION_NOT_FOUND`;
+`409 WIDGET_CHANGED` khi gói đó không đang chạy widget, `409 WIDGET_NEEDS_INPUT` hoặc `409 WIDGET_NOT_PLACED`. Route này
+chỉ dành cho người dùng.
+
 **Cài một gói chỉ dành cho người dùng.** `POST /packages/install` `{ "packageId", "version" }` là route mà nút Cài
 của chính ứng dụng và thao tác `update` của một thông báo gọi; không tool nào của agent cài gói từ thư mục (tool quản lý
 gói chỉ liệt kê, gỡ, khôi phục và quay lại bản trước), và relay WebSocket, `clarkcant api` cùng MCP từ chối route này với
@@ -2344,7 +2360,8 @@ chạy raise ra), chọn giữa hai chỉnh sửa đụng nhau trên một cản
 viết để giữ chữ của chính nó), chỉ vào mã trong trình soạn mã của họ (một `code-symbol` trên `POST /workspace/references`;
 nếu không, một client AI có thể chọn thay họ thứ mà "sửa hàm này" sẽ sửa), quyết định capability của package, cài một gói (`POST /packages/install`, hoặc `POST /widget-dev/sessions`,
 `/rebuild` và `/place` của một phiên phát triển widget) hoặc quyết định một lần
-cài mà chế độ thực thi của người dùng đã hỏi, ghi hoặc hoàn tác một cài đặt mở rộng những gì Clark được làm (liệt kê bên
+cài mà chế độ thực thi của người dùng đã hỏi, thêm widget của một gói đã cài từ thư viện
+(`POST /packages/widgets/place`; một bề mặt máy thì nhờ Clark, vốn có `place_widget`), ghi hoặc hoàn tác một cài đặt mở rộng những gì Clark được làm (liệt kê bên
 dưới), mở hoặc xóa một bản sao agent đã làm việc (mọi thao tác ghi dưới `/coding-agents`), xác nhận app intent, báo cáo trang đã làm gì với một hành động agent yêu cầu, báo cáo frame của widget đã làm gì với một hành động Clark nhờ nó thực hiện (`POST /app-intents/widget-perform/{performId}`), tin cậy một peer đã ghép cặp, cấp
 grant, xin token trình duyệt cho một frame (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; chỉ chrome
 của host đã mount frame mới xin, và một client máy xin tức là xin một credential để giữ), gửi một báo cáo sản phẩm

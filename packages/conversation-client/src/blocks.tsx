@@ -39,7 +39,7 @@ import { attachmentDownloadState, pressAttachmentDownload, settleAttachmentDownl
 import { downloadObjectUrl } from "./download.ts";
 import { useAttachmentUrls } from "./use-attachment-urls.ts";
 import { type ObjectUrls, useObjectUrls } from "./use-object-urls.ts";
-import type { GatewayClient } from "./api.ts";
+import type { GatewayClient, InstalledPackageView } from "./api.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useLocale, useT } from "./i18n/locale-context.tsx";
 import { useSurfaceViewState } from "./surface-view-state.tsx";
@@ -55,6 +55,7 @@ import { PackageReach, readReach } from "./package-reach.tsx";
 import { askedByKey } from "./turn-origin-words.ts";
 import { effectCategoryLabels } from "./inbox/inbox-model.ts";
 import { UnreadListingFieldsNote, readUnreadFields } from "./unread-listing-fields.tsx";
+import { groupListings, listingState, splitListing, type ListingState } from "./marketplace-groups.ts";
 import { WebsitePreview, type WebsitePreviewActions } from "./website-preview.tsx";
 import { useScreenShape } from "./workspace/projection/screen-shape.ts";
 import { NotShownHere, heldBack } from "./workspace/projection/shown-in-full.tsx";
@@ -576,6 +577,8 @@ export function SystemCardBlock({
  */
 export interface PackageInstallState {
   status: "installing" | "installed" | "approval-required" | "refused" | "stale";
+  /** The version that was pressed, so the answer is shown beside that press. */
+  version?: string;
   /** The node's own words where it gave them. */
   message?: string;
   generationId?: string;
@@ -2487,7 +2490,9 @@ export function renderBlock(
     case "marketplace-results":
       // Forwarded, for the reason the task card's control taught: a component tested by calling it directly passes
       // whether or not the dispatcher hands it anything, and the install action is exactly what would go missing.
-      return <MarketplaceResultsBlock key={index} block={block} {...(actions === undefined ? {} : { actions })} />;
+      return (
+        <MarketplaceResultsBlock key={index} block={block} client={client} {...(actions === undefined ? {} : { actions })} />
+      );
     case "reconnect-card":
       return <ReconnectCardBlock key={index} block={block} t={t} />;
     case "surface": {
@@ -2768,16 +2773,21 @@ function readOrigin(raw: unknown): { kind: string; label: string } | undefined {
 export function MarketplaceResultsBlock({
   block,
   actions,
+  client,
 }: {
   block: Record<string, unknown>;
   actions?: BlockActions | undefined;
+  /** Asked what is already installed; without one, as in a snapshot, no row claims either way. */
+  client?: GatewayClient | undefined;
 }): ReactElement {
   const t = useT();
+  const installed = useInstalledPackages(client);
   const directory = typeof block.directory === "string" ? block.directory : "";
   const query = typeof block.query === "string" ? block.query : "";
   const reason = typeof block.unavailableReason === "string" ? block.unavailableReason : undefined;
   const results = Array.isArray(block.results) ? block.results : [];
   const sourceNotes = readSourceNotes(block.sources);
+  const groups = groupListings(results.map(readListingRow));
 
   return (
     <div className="cc-card cc-marketplace" role="group" aria-label={t("blocks.marketplace.searchResultsAria")} data-marketplace="true">
@@ -2808,117 +2818,292 @@ export function MarketplaceResultsBlock({
           <p className="cc-card-note">{t("blocks.marketplace.noMatch").replace("{query}", query)}</p>
         ) : (
           <ul className="cc-marketplace-list">
-            {results.map((raw, position) => {
-              const result = (raw ?? {}) as Record<string, unknown>;
-              const packageId = typeof result.packageId === "string" ? result.packageId : "";
-              const version = typeof result.version === "string" ? result.version : "";
-              const displayName = typeof result.displayName === "string" ? result.displayName : packageId;
-              const description = typeof result.description === "string" ? result.description : "";
-              const digest = typeof result.digest === "string" ? result.digest : "";
-              // What a listing by a path on this machine showed of its files, sent back so the install is of these files.
-              const contentDigest = typeof result.contentDigest === "string" && result.contentDigest !== "" ? result.contentDigest : undefined;
-              const sourceId = typeof result.sourceId === "string" && result.sourceId !== "" ? result.sourceId : undefined;
-              const lane = typeof result.riskTier === "string" ? result.riskTier : "";
-              const origin = readOrigin(result.origin);
-              const attempt = actions?.packageInstall?.[packageId];
-              /*
-               * Out of date only on a row that shows the digest the refused press sent: pressing it again would send the
-               * same digest and be refused the same way, so it offers a new search instead. A row from a newer search
-               * shows the files as they are now and is not affected.
-               */
-              const stale =
-                attempt?.status === "stale" && contentDigest !== undefined && attempt.staleContentDigest === contentDigest;
-              const installState = attempt?.status === "stale" && !stale ? undefined : attempt;
-              const stateId = `cc-marketplace-state-${packageId}-${String(position)}`;
+            {groups.map((group, position) => {
+              const first = group[0] as ListingRow;
               return (
-                <li className="cc-marketplace-item" key={`${packageId}-${version}-${position}`} data-marketplace-package={packageId}>
-                  <div className="cc-marketplace-name">
-                    {displayName} <span className="cc-marketplace-version">{version}</span>
-                  </div>
-                  {description !== "" && <div className="cc-marketplace-desc">{description}</div>}
-                  {Array.isArray(result.widgetAppearance) && result.widgetAppearance.some((entry) =>
-                    entry !== null && typeof entry === "object" && entry.mode === "fixed") && (
-                    <div className="cc-marketplace-desc" data-widget-appearance="fixed">{t("widgets.appearance.fixed")}</div>
-                  )}
-                  {/* What installing lets it reach, before the Install press: the install refuses an artifact that differs. */}
-                  <PackageReach reach={readReach(result.declaredReach)} />
-                  {/* What the listing says that this node does not read, so the row does not pass for all of it. */}
-                  <UnreadListingFieldsNote fields={readUnreadFields(result.unreadFields)} />
-                  <div className="cc-marketplace-meta">
-                    <span data-marketplace-source="true">{describePackageSource(result.source, t)}</span>
-                    {/* Which directory listed the row: results from several sources share one card. */}
-                    {origin !== undefined && (
-                      <span data-marketplace-origin={origin.kind}>{t("blocks.marketplace.listedBy").replace("{label}", origin.label)}</span>
-                    )}
-                    <span data-marketplace-risk={lane}>{riskLaneLabel(t, lane)}</span>
-                    {/* Truncated for the line, complete in the title: the digest is checkable, not decorative. */}
-                    <span className="cc-marketplace-digest" title={digest} data-marketplace-digest="true">
-                      {digest.length > 18 ? `${digest.slice(0, 18)}…` : digest}
-                    </span>
-                  </div>
-                  {/*
-                    Installing goes through the single install route, which applies the execution policy and the install
-                    supervisor that already existed. The card was deliberately without this control while that route did
-                    not exist, because a button whose action is missing is worse than no button; it exists now, so the
-                    control does too — and only where a caller supplied the action, which a read-only snapshot does not.
-                  */}
-                  {actions?.onInstallPackage !== undefined && (
-                    <div className="cc-card-actions cc-marketplace-actions">
-                      <button
-                        type="button"
-                        className="cc-action"
-                        data-emphasis="primary"
-                        data-install-package={packageId}
-                        disabled={installState?.status === "installing" || stale}
-                        {...(stale ? { title: t("blocks.marketplace.staleReason"), "aria-describedby": stateId } : {})}
-                        onClick={() =>
-                          actions.onInstallPackage?.({
-                            packageId,
-                            version,
-                            ...(contentDigest === undefined ? {} : { contentDigest }),
-                            ...(sourceId === undefined ? {} : { sourceId }),
-                          })
-                        }
-                      >
-                        {installState?.status === "installing" ? t("blocks.marketplace.installing") : t("blocks.marketplace.install")}
-                      </button>
-                      {installState !== undefined && installState.status !== "installing" && (
-                        <span id={stateId} className="cc-marketplace-install-state" data-install-state={installState.status}>
-                          {installState.message ?? ""}
-                        </span>
-                      )}
-                      {/* The way forward from an out-of-date list: the same search again, as the person's own message. */}
-                      {stale && actions.onSearchAgain !== undefined && (
-                        <button
-                          type="button"
-                          className="cc-action"
-                          data-marketplace-search-again={packageId}
-                          onClick={() => actions.onSearchAgain?.({ query })}
-                        >
-                          {t("blocks.marketplace.searchAgain")}
-                        </button>
-                      )}
-                      {/* The install waits in the inbox, where the person decides it: one step there, never a decision here. */}
-                      {installState?.status === "approval-required" &&
-                        installState.approvalId !== undefined &&
-                        actions.onOpenInbox !== undefined && (
-                          <button
-                            type="button"
-                            className="cc-action"
-                            data-install-open-inbox={installState.approvalId}
-                            onClick={() => actions.onOpenInbox?.(`install-approval:${installState.approvalId ?? ""}`)}
-                          >
-                            {t("blocks.marketplace.openInbox")}
-                          </button>
-                        )}
-                    </div>
-                  )}
-                </li>
+                <MarketplacePackage
+                  key={`${first.sourceId ?? ""}-${first.packageId}-${position}`}
+                  group={group}
+                  position={position}
+                  state={listingState(first, installed)}
+                  query={query}
+                  actions={actions}
+                />
               );
             })}
           </ul>
         )}
       </div>
+    </div>
+  );
+}
+
+/** What is installed now, read again whenever this client changes it. */
+function useInstalledPackages(client: GatewayClient | undefined): readonly InstalledPackageView[] {
+  const [installed, setInstalled] = useState<readonly InstalledPackageView[]>([]);
+  useEffect(() => {
+    if (client === undefined) return;
+    let cancelled = false;
+    const read = (): void => {
+      // A node that cannot say leaves the rows as a search result: offering Install is still true of them.
+      void client.packages().then(
+        (answer) => {
+          if (!cancelled) setInstalled(answer.packages);
+        },
+        () => undefined,
+      );
+    };
+    read();
+    const unsubscribe = client.onPackagesChanged(read);
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [client]);
+  return installed;
+}
+
+/** One listed version, read from the stored block. */
+interface ListingRow {
+  raw: Record<string, unknown>;
+  packageId: string;
+  version: string;
+  sourceId: string | undefined;
+  /** What a listing by a path on this machine showed of its files, sent back so the install is of these files. */
+  contentDigest: string | undefined;
+}
+
+function readListingRow(entry: unknown): ListingRow {
+  const raw = (entry ?? {}) as Record<string, unknown>;
+  return {
+    raw,
+    packageId: typeof raw.packageId === "string" ? raw.packageId : "",
+    version: typeof raw.version === "string" ? raw.version : "",
+    sourceId: typeof raw.sourceId === "string" && raw.sourceId !== "" ? raw.sourceId : undefined,
+    contentDigest: typeof raw.contentDigest === "string" && raw.contentDigest !== "" ? raw.contentDigest : undefined,
+  };
+}
+
+/**
+ * One package: the version the row is about, what this node already has of it, and the other listed versions folded
+ * away.
+ */
+function MarketplacePackage({
+  group,
+  position,
+  state,
+  query,
+  actions,
+}: {
+  group: readonly ListingRow[];
+  position: number;
+  state: ListingState;
+  query: string;
+  actions: BlockActions | undefined;
+}): ReactElement {
+  const t = useT();
+  const { primary, others } = splitListing(group, state);
+  const { raw, packageId, version } = primary;
+  const displayName = typeof raw.displayName === "string" ? raw.displayName : packageId;
+  const description = typeof raw.description === "string" ? raw.description : "";
+  const digest = typeof raw.digest === "string" ? raw.digest : "";
+  const lane = typeof raw.riskTier === "string" ? raw.riskTier : "";
+  const origin = readOrigin(raw.origin);
+  const attempt = actions?.packageInstall?.[packageId];
+  // Versions the node did not send cannot be pressed, so the way to the update is the same search again.
+  const updateListed = state.kind !== "updatable" || version === state.update;
+  const named = (value: string): string => (value === "0.0.0-local" ? t("blocks.marketplace.localCopy") : value);
+  const badge =
+    state.kind === "installed"
+      ? t("blocks.marketplace.installedBadge").replace("{version}", named(state.installedVersion))
+      : state.kind === "updatable"
+        ? t("blocks.marketplace.updateBadge")
+            .replace("{installed}", named(state.installedVersion))
+            .replace("{latest}", state.update)
+        : state.kind === "other-source"
+          ? t("blocks.marketplace.otherSourceBadge").replace("{version}", named(state.installedVersion))
+          : undefined;
+  const press =
+    state.kind === "installed" || !updateListed
+      ? undefined
+      : state.kind === "updatable"
+        ? t("blocks.marketplace.update").replace("{version}", state.update)
+        : t("blocks.marketplace.install");
+
+  return (
+    <li className="cc-marketplace-item" data-marketplace-package={packageId} data-marketplace-state={state.kind}>
+      <div className="cc-marketplace-name">
+        {displayName} <span className="cc-marketplace-version">{version}</span>
+      </div>
+      {badge !== undefined && (
+        <div>
+          <span className="cc-badge" data-marketplace-installed={state.kind}>
+            {badge}
+          </span>
+        </div>
+      )}
+      {description !== "" && <div className="cc-marketplace-desc">{description}</div>}
+      <ListingClaims raw={raw} />
+      <div className="cc-marketplace-meta">
+        <span data-marketplace-source="true">{describePackageSource(raw.source, t)}</span>
+        {/* Which directory listed the row: results from several sources share one card. */}
+        {origin !== undefined && (
+          <span data-marketplace-origin={origin.kind}>{t("blocks.marketplace.listedBy").replace("{label}", origin.label)}</span>
+        )}
+        <span data-marketplace-risk={lane}>{riskLaneLabel(t, lane)}</span>
+        {/* Truncated for the line, complete in the title: the digest is checkable, not decorative. */}
+        <span className="cc-marketplace-digest" title={digest} data-marketplace-digest="true">
+          {digest.length > 18 ? `${digest.slice(0, 18)}…` : digest}
+        </span>
+      </div>
+      <InstallControl
+        row={primary}
+        label={press}
+        searchAgain={!updateListed}
+        // An answer to a press on a version with no row of its own is still this package's.
+        attempt={attempt !== undefined && others.some((row) => row.version === attempt.version) ? undefined : attempt}
+        stateId={`cc-marketplace-state-${packageId}-${String(position)}`}
+        query={query}
+        actions={actions}
+      />
+      {others.length > 0 && (
+        <details className="cc-marketplace-versions" data-marketplace-versions={packageId}>
+          <summary>{t("blocks.marketplace.otherVersions").replace("{count}", String(others.length))}</summary>
+          <ul className="cc-marketplace-list">
+            {others.map((row, index) => (
+              <li key={`${row.version}-${index}`} data-marketplace-version={row.version}>
+                <div className="cc-marketplace-version">{row.version}</div>
+                {/* Each version declares its own reach, so it is shown beside the press that would grant it. */}
+                <ListingClaims raw={row.raw} />
+                {state.kind !== "not-installed" && state.installedVersion === row.version && state.kind !== "other-source" ? (
+                  <div className="cc-marketplace-desc">{t("blocks.marketplace.inUse")}</div>
+                ) : (
+                  <InstallControl
+                    row={row}
+                    label={t("blocks.marketplace.installVersion").replace("{version}", row.version)}
+                    searchAgain={false}
+                    attempt={attempt?.version === row.version ? attempt : undefined}
+                    stateId={`cc-marketplace-state-${packageId}-${String(position)}-${String(index)}`}
+                    query={query}
+                    actions={actions}
+                    quiet
+                  />
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </li>
+  );
+}
+
+/** What one version's listing says of itself: fixed appearance, what it may reach, and what this node cannot read. */
+function ListingClaims({ raw }: { raw: Record<string, unknown> }): ReactElement {
+  const t = useT();
+  return (
+    <>
+      {Array.isArray(raw.widgetAppearance) && raw.widgetAppearance.some((entry) =>
+        entry !== null && typeof entry === "object" && entry.mode === "fixed") && (
+        <div className="cc-marketplace-desc" data-widget-appearance="fixed">{t("widgets.appearance.fixed")}</div>
+      )}
+      {/* What installing lets it reach, before the Install press: the install refuses an artifact that differs. */}
+      <PackageReach reach={readReach(raw.declaredReach)} />
+      {/* What the listing says that this node does not read, so the row does not pass for all of it. */}
+      <UnreadListingFieldsNote fields={readUnreadFields(raw.unreadFields)} />
+    </>
+  );
+}
+
+/**
+ * The press that installs one version, and what came of it.
+ *
+ * Installing goes through the single install route, which applies the execution policy and the install supervisor that
+ * already existed. The control is drawn only where a caller supplied the action, which a read-only snapshot does not.
+ */
+function InstallControl({
+  row,
+  label,
+  searchAgain,
+  attempt: given,
+  stateId,
+  query,
+  actions,
+  quiet = false,
+}: {
+  row: ListingRow;
+  /** Absent when there is nothing to press, as on the version already in use. */
+  label: string | undefined;
+  searchAgain: boolean;
+  attempt: PackageInstallState | undefined;
+  stateId: string;
+  query: string;
+  actions: BlockActions | undefined;
+  quiet?: boolean;
+}): ReactElement | null {
+  const t = useT();
+  const { packageId, version, contentDigest, sourceId } = row;
+  if (actions?.onInstallPackage === undefined) return null;
+  /*
+   * Out of date only on a row that shows the digest the refused press sent: pressing it again would send the same
+   * digest and be refused the same way, so it offers a new search instead. A row from a newer search shows the files as
+   * they are now and is not affected.
+   */
+  const stale = given?.status === "stale" && contentDigest !== undefined && given.staleContentDigest === contentDigest;
+  const attempt = given?.status === "stale" && !stale ? undefined : given;
+  const offerSearch = (stale || searchAgain) && actions.onSearchAgain !== undefined;
+  if (label === undefined && attempt === undefined && !offerSearch) return null;
+
+  return (
+    <div className="cc-card-actions cc-marketplace-actions">
+      {label !== undefined && (
+        <button
+          type="button"
+          className="cc-action"
+          {...(quiet ? {} : { "data-emphasis": "primary" })}
+          data-install-package={packageId}
+          data-install-version={version}
+          disabled={attempt?.status === "installing" || stale}
+          {...(stale ? { title: t("blocks.marketplace.staleReason"), "aria-describedby": stateId } : {})}
+          onClick={() =>
+            actions.onInstallPackage?.({
+              packageId,
+              version,
+              ...(contentDigest === undefined ? {} : { contentDigest }),
+              ...(sourceId === undefined ? {} : { sourceId }),
+            })
+          }
+        >
+          {attempt?.status === "installing" ? t("blocks.marketplace.installing") : label}
+        </button>
+      )}
+      {attempt !== undefined && attempt.status !== "installing" && (
+        <span id={stateId} className="cc-marketplace-install-state" data-install-state={attempt.status}>
+          {attempt.message ?? ""}
+        </span>
+      )}
+      {/* The way forward from an out-of-date list: the same search again, as the person's own message. */}
+      {offerSearch && (
+        <button
+          type="button"
+          className="cc-action"
+          data-marketplace-search-again={packageId}
+          onClick={() => actions.onSearchAgain?.({ query })}
+        >
+          {t("blocks.marketplace.searchAgain")}
+        </button>
+      )}
+      {/* The install waits in the inbox, where the person decides it: one step there, never a decision here. */}
+      {attempt?.status === "approval-required" && attempt.approvalId !== undefined && actions.onOpenInbox !== undefined && (
+        <button
+          type="button"
+          className="cc-action"
+          data-install-open-inbox={attempt.approvalId}
+          onClick={() => actions.onOpenInbox?.(`install-approval:${attempt.approvalId ?? ""}`)}
+        >
+          {t("blocks.marketplace.openInbox")}
+        </button>
+      )}
     </div>
   );
 }

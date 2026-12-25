@@ -163,7 +163,7 @@ describe("installed packages as catalog entries", () => {
     });
 
     expect(read.entries).toEqual([]);
-    expect(read.notes[0]).toEqual({ packageId: "com.remote", message: "this node has no bytes" });
+    expect(read.notes[0]).toEqual({ packageId: "com.remote", code: "NOT_LOCAL", message: "this node has no bytes" });
   });
 
   it("carries a facet that did not parse through to the notes", () => {
@@ -175,5 +175,54 @@ describe("installed packages as catalog entries", () => {
 
     expect(read.entries).toHaveLength(1);
     expect(read.notes.some((note) => note.message.includes("broken.json"))).toBe(true);
+  });
+});
+
+/** What the node reports for a package whose widget runs in its own frame, which every CLI template does. */
+function framed(packageId: string, ids: readonly string[]): InstalledPackageRead {
+  const read = readable(packageId, ids);
+  if (!read.ok) return read;
+  return {
+    ...read,
+    installedAs: packageId,
+    displayName: "Bảng điều khiển",
+    sourceKind: "npm",
+    widgets: read.widgets.map((widget) => ({
+      ...widget,
+      definition: { ...widget.definition, renderer: "isolated-app" },
+      placement: "direct" as const,
+    })),
+  };
+}
+
+describe("installed widgets that run in their own frame", () => {
+  it("are cards, although no renderer in this build draws them", () => {
+    const read = installedCatalogEntries({
+      packages: [framed("com.example.panel", ["com.example.panel.main@1"])],
+      known: [],
+      canRender: () => false,
+    });
+
+    expect(read.notes).toEqual([]);
+    expect(read.entries.map((entry) => entry.cardId)).toEqual(["com.example.panel/com.example.panel.main@1"]);
+    // Named by the package's own name, which is what a person can read, and said to come from an installed package.
+    expect(read.entries[0]?.displayName).toBe("Bảng điều khiển");
+    expect(read.entries[0]?.source).toBe("installed");
+    expect(read.placements.get("com.example.panel/com.example.panel.main@1")).toEqual({
+      widgetId: "com.example.panel.main@1",
+      packageId: "com.example.panel",
+      mode: "direct",
+      name: "Bảng điều khiển",
+    });
+  });
+
+  it("are told apart when one package declares two", () => {
+    const read = installedCatalogEntries({
+      packages: [framed("com.example.panel", ["com.example.panel.main@1", "com.example.panel.side@1"])],
+      known: [],
+      canRender: () => false,
+    });
+
+    expect(read.entries.map((entry) => entry.displayName)).toEqual(["Bảng điều khiển · main", "Bảng điều khiển · side"]);
   });
 });

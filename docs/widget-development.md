@@ -3977,7 +3977,7 @@ Because that entry is browser code emitted by a Node CLI, it is in the entry lis
 
 ### 23.6 Provenance of installed packages
 
-The library lists installed packages as **provenance**, in a separate list: `packageId@version`, source tier,
+The library lists installed packages as **provenance**, in a separate list: name and version, package id, source tier,
 digest (shortened, the full one in `title`) and trust lane; the lane wording lives in one place in
 `packages/conversation-client/src/package-provenance.ts` so that a native Pi extension and an isolated widget never
 read the same. Three states are kept apart: reading, unreadable (with a retry button), and nothing installed yet. Widgets that a
@@ -3998,8 +3998,28 @@ A package can declare widgets, and such a widget becomes a real card in the libr
    asks the node nothing;
 2. the node looks up the package in the directory index (`CC_DIRECTORY_INDEX`) and reads the definitions from disk
    (`installedWidgets` in `packages/core/src/installed-widgets.ts`);
-3. a card is only created if the **client** has a renderer for that definition id (`resolveRenderer`). The gate is on the client because
-   the renderer is on the client; a second opinion on the node would drift from this one.
+3. a card is created when the **client** can show the widget. A widget that runs in its own frame
+   (`renderer: "isolated-app"`, as every CLI template declares) is always a card: its preview is the definition's
+   `textFallback`, and the library never runs a package's code to draw a thumbnail. Any other definition needs a
+   renderer in this build (`resolveRenderer`); without one it is named in the notes instead.
+
+Cards from installed packages come first, under **From installed packages**, named by the package's `displayName` (with
+the widget's short id when a package declares several).
+
+**Placing a frame widget.** Its detail offers one action, taken from the `placement` the node reports while it is running
+that widget from that package:
+
+- `direct`: **Add to conversation** calls `POST /packages/widgets/place`, which goes through the same `placeWidget` as
+  Clark's `place_widget`: offered actions are bound for Clark and the widget is captured into a new message of the node's
+  own, once per request. A `title` prop takes the package's name; another required prop takes its `default`, the interface
+  language for `locale`, or the first `enum` value.
+- `ask-clark`: **Ask Clark to add it** sends a chat message. This is used when a required prop has no such value, or when
+  the package runs a service and the widget has a `…Binding` prop for a button, because nothing declares which capability
+  belongs in which prop.
+
+Placing grants the package nothing that Clark's placement would not, and the route is person-only
+([open interfaces](open-interfaces.md)). **Settings → Extensions** lists each installed package's widgets with **Open**,
+which opens the same detail.
 
 **Card ids are namespaced.** Every definition id the current renderers can draw is already a catalog entry, so a
 package that used the definition id itself as the card identity would never be shown: the catalog entry wins that id

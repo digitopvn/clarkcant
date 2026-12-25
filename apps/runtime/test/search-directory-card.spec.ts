@@ -106,6 +106,27 @@ describe("the marketplace card search_directory builds", () => {
     for (const key of hostile) expect(card).not.toContain(JSON.stringify(key).slice(1, -1));
   });
 
+  it("answers by package: each one's versions together, newest first, and old versions never crowd a package out", async () => {
+    const versioned = (packageId: string, displayName: string, version: string): Record<string, unknown> => ({
+      ...lookupListing(),
+      packageId,
+      displayName,
+      version,
+      digest: `sha256:${packageId}-${version}`,
+    });
+    const many = Array.from({ length: 12 }, (_, index) => versioned("com.example.alpha", "Alpha", `1.${String(index)}.0`));
+    const answer = await search([versioned("com.example.beta", "Beta", "1.0.0"), ...many, versioned("com.example.beta", "Beta", "2.0.0")]);
+
+    const rows = (answer.hostCard?.["results"] ?? []) as { packageId: string; version: string }[];
+    expect(rows.map((row) => `${row.packageId}@${row.version}`)).toEqual([
+      ...Array.from({ length: 12 }, (_, index) => `com.example.alpha@1.${String(11 - index)}.0`),
+      "com.example.beta@2.0.0",
+      "com.example.beta@1.0.0",
+    ]);
+    expect(answer.text).toContain("Tìm thấy 2 gói");
+    expect(messageBlockSchema.safeParse(answer.hostCard).success).toBe(true);
+  });
+
   it("parses when a listing repeats facets and platforms beyond the card's bounds", async () => {
     const listing = {
       ...lookupListing(),

@@ -12,6 +12,7 @@ import {
 
 import type { GatewayClient } from "../api.ts";
 import { useLocale, useT } from "../i18n/locale-context.tsx";
+import type { MessageKey } from "../i18n/messages.ts";
 import { builtInLabel } from "../package-provenance.ts";
 import { familyLabel } from "./family-labels.ts";
 import { resolveRenderer } from "../renderers.tsx";
@@ -20,7 +21,14 @@ import type { OpenSavedTool } from "../saved-tools/use-open-saved-tool.ts";
 import { HOST_CARD_ENTRIES, visibleHostCards } from "./host-card-entries.ts";
 import { HostCardShowcase } from "./HostCardShowcase.tsx";
 import { InstalledProvenance } from "./InstalledProvenance.tsx";
-import { installedCatalogEntries, type InstalledEntriesRead } from "./installed-entries.ts";
+import {
+  EMPTY_INSTALLED,
+  installedCatalogEntries,
+  type InstalledEntriesRead,
+  type InstalledNote,
+} from "./installed-entries.ts";
+import { FrameWidgetPanel } from "./FrameWidgetPanel.tsx";
+import type { PlaceWidget } from "./use-place-widget.ts";
 import { WidgetFixtureControls } from "./WidgetFixtureControls.tsx";
 import { WidgetGallery } from "./WidgetGallery.tsx";
 import { WidgetInspector } from "./WidgetInspector.tsx";
@@ -70,6 +78,8 @@ export interface WidgetLibrarySurfaceProps {
   client?: GatewayClient;
   /** The person's saved tools, for a host that can put one back into a conversation. */
   savedTools?: { hasConversation: boolean; onOpen: OpenSavedTool };
+  /** Putting an installed frame widget into the conversation: the node's own placement, or a request to Clark. */
+  placing?: { onPlace: PlaceWidget; onAskClark: (text: string) => void };
   onAction: (action: WidgetLibraryAction) => void;
 }
 
@@ -78,6 +88,7 @@ export function WidgetLibrarySurface({
   entries = libraryEntries(),
   client,
   savedTools,
+  placing,
   onAction,
 }: WidgetLibrarySurfaceProps): ReactElement | null {
   const t = useT();
@@ -96,7 +107,7 @@ export function WidgetLibrarySurface({
    * What this node has installed, read when the surface opens rather than when it mounts: a library nobody has
    * opened should not be asking the node questions, and the answer only matters while the surface is up.
    */
-  const [installed, setInstalled] = useState<InstalledEntriesRead>({ entries: [], notes: [] });
+  const [installed, setInstalled] = useState<InstalledEntriesRead>(EMPTY_INSTALLED);
 
   useEffect(() => {
     if (!open || client === undefined) return;
@@ -116,20 +127,12 @@ export function WidgetLibrarySurface({
       .catch(() => {
         if (cancelled) return;
         // Named as unread rather than shown as an empty list, which would say "no package declares a widget here".
-        setInstalled({
-          entries: [],
-          notes: [
-            {
-              packageId: "node",
-              message: t("widgets.library.installedUnreadable"),
-            },
-          ],
-        });
+        setInstalled({ ...EMPTY_INSTALLED, notes: [{ packageId: "", code: "NODE_UNREADABLE", message: "" }] });
       });
     return () => {
       cancelled = true;
     };
-  }, [open, client, entries, t]);
+  }, [open, client, entries]);
 
   // The catalog's own entries come first, then what packages declare under their own namespaced card ids.
   const allEntries = [...entries, ...installed.entries];
@@ -185,6 +188,11 @@ export function WidgetLibrarySurface({
   if (!open) return null;
 
   const visible = visibleEntries(allEntries, state);
+  // What installed packages declare leads, in its own group: it is what the person added, and it is not built in.
+  const installedIds = new Set(installed.entries.map((entry) => entry.cardId));
+  const visibleInstalled = visible.filter((entry) => installedIds.has(entry.cardId));
+  const visibleBuiltIn = visible.filter((entry) => !installedIds.has(entry.cardId));
+  const framed = selected?.definition.renderer === "isolated-app";
   const facets = familyFacets(allEntries);
   const sample = selected === undefined ? undefined : fixtureById(selected, preview.fixture) ?? selected.fixtures[0];
   const fixture = sample === undefined ? undefined : fixtureIn(sample, locale);
@@ -323,19 +331,32 @@ export function WidgetLibrarySurface({
             />
           ) : selected === undefined ? (
             <>
+              {visibleInstalled.length > 0 && (
+                <section className="cc-library-installed" data-widget-provenance="packages">
+                  <h3>{t("widgets.library.installedTitle")}</h3>
+                  <WidgetGallery
+                    grid="installed"
+                    entries={visibleInstalled}
+                    showDescription={develop}
+                    onSelect={(cardId) => onAction({ kind: "select", cardId })}
+                  />
+                </section>
+              )}
               {/*
                 The gallery is the built-in catalog and says so. A widget a package declares is a card too, but under
                 its own namespaced identity, so the two are never the same card and the source line on each says
                 which is which.
               */}
-              <section className="cc-library-builtin" data-widget-provenance="built-in">
-                <h3>{builtInLabel(t)}</h3>
-                <WidgetGallery
-                  entries={visible}
-                  showDescription={develop}
-                  onSelect={(cardId) => onAction({ kind: "select", cardId })}
-                />
-              </section>
+              {(visibleBuiltIn.length > 0 || visibleInstalled.length === 0) && (
+                <section className="cc-library-builtin" data-widget-provenance="built-in">
+                  <h3>{builtInLabel(t)}</h3>
+                  <WidgetGallery
+                    entries={visibleBuiltIn}
+                    showDescription={develop}
+                    onSelect={(cardId) => onAction({ kind: "select", cardId })}
+                  />
+                </section>
+              )}
               {/*
                 Host-owned cards are described here, never previewed: they are bound to live host state, and they
                 are created from the conversation rather than from this surface.
@@ -350,9 +371,7 @@ export function WidgetLibrarySurface({
                   <h3>{t("widgets.library.installedUnseenTitle")}</h3>
                   <ul>
                     {installed.notes.map((note) => (
-                      <li key={`${note.packageId}:${note.message}`} data-widget-installed-note={note.packageId}>
-                        <strong>{note.packageId}</strong>: {note.message}
-                      </li>
+                      <InstalledNoteRow key={`${note.packageId}:${note.code}:${note.message}`} note={note} />
                     ))}
                   </ul>
                 </section>
@@ -365,7 +384,7 @@ export function WidgetLibrarySurface({
               data-widget-detail={selected.cardId}
               data-widget-lab-pane={showInspector ? "inspector" : "preview"}
             >
-              {develop && (
+              {develop && !framed && (
                 <WidgetFixtureControls
                   preview={preview}
                   fixtures={fixtureIds(selected)}
@@ -377,7 +396,15 @@ export function WidgetLibrarySurface({
 
               <div className="cc-widget-detail-preview" data-widget-lab-pane-preview="true">
                 {selected.definition.appearanceMode === "fixed" && <p className="cc-card-note" data-widget-appearance="fixed">{t("widgets.appearance.fixed")}</p>}
-                {effectiveFixture === undefined ? (
+                {framed ? (
+                  <FrameWidgetPanel
+                    key={selected.cardId}
+                    entry={selected}
+                    placement={installed.placements.get(selected.cardId)}
+                    placing={placing}
+                    onClose={() => onAction({ kind: "close" })}
+                  />
+                ) : effectiveFixture === undefined ? (
                   <p className="cc-widget-preview-missing" data-widget-preview-missing={selected.cardId}>
                     {t("widgets.library.noFixture")}
                   </p>
@@ -417,7 +444,7 @@ export function WidgetLibrarySurface({
 
               {develop && (
                 <div className="cc-widget-detail-inspector" data-widget-lab-pane-inspector="true">
-                  {effectiveFixture !== undefined && (
+                  {effectiveFixture !== undefined && !framed && (
                     <WidgetPropsForm
                       definition={selected.definition}
                       props={effectiveFixture.props}
@@ -432,5 +459,35 @@ export function WidgetLibrarySurface({
         </div>
       </div>
     </>
+  );
+}
+
+const NOTE_TEXT: Readonly<Record<string, MessageKey>> = {
+  NO_DIRECTORY: "widgets.note.noDirectory",
+  NOT_IN_DIRECTORY: "widgets.note.notInDirectory",
+  NOT_INSTALLED: "widgets.note.notInstalled",
+  NO_RENDERER: "widgets.note.noRenderer",
+  NODE_UNREADABLE: "widgets.library.installedUnreadable",
+};
+
+/** One thing a package's read left out, in the reader's words, with the node's own detail folded under it. */
+function InstalledNoteRow({ note }: { note: InstalledNote }): ReactElement {
+  const t = useT();
+  const who = note.name ?? note.packageId;
+  return (
+    <li data-widget-installed-note={note.packageId === "" ? "node" : note.packageId} data-widget-note-code={note.code}>
+      {who !== "" && (
+        <>
+          <strong>{who}</strong>:{" "}
+        </>
+      )}
+      {t(NOTE_TEXT[note.code] ?? "widgets.note.unreadable")}
+      {note.message !== "" && (
+        <details>
+          <summary>{t("widgets.note.detail")}</summary>
+          {note.message}
+        </details>
+      )}
+    </li>
   );
 }

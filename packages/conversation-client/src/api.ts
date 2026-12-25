@@ -751,6 +751,10 @@ export interface InstalledPackageView {
   lock?: { ref: string; digest: string; coverage: string };
   /** The version a rollback would make active again; absent when no other version was ever active here. */
   previousVersion?: string;
+  /** The directory source it was installed from, when the node recorded one. */
+  directorySource?: { id: string; kind: string; label: string };
+  /** What the node can say beyond its record: its name, the id a directory lists it under, and a newer version. */
+  listing?: { displayName?: string; listingId: string; sourceId: string; update?: { version: string } };
   /**
    * The resource profile the package asked for and what this node decided. Absent when the node could not read the
    * package's manifest, which is not the same as the light profile.
@@ -795,6 +799,8 @@ export type ResourceProfileName = "interactive-light" | "interactive-heavy" | "m
 /** A package that was uninstalled here and can be restored without fetching anything. */
 export interface RestorablePackageView {
   packageId: string;
+  /** The name a directory lists it under, when one still does. */
+  displayName?: string;
   version: string;
   digest: string;
   uninstalledAt: string;
@@ -838,6 +844,11 @@ export interface InstalledWidgetRead {
   facetId: string;
   definition: WidgetDefinition;
   fixtures: WidgetFixture[];
+  /**
+   * How this node can put it into a conversation: at once, or through Clark because it needs a button bound to its
+   * package's service. Absent when it cannot be placed (it is not a frame widget, or its package is not running).
+   */
+  placement?: "direct" | "ask-clark";
 }
 
 /**
@@ -852,6 +863,11 @@ export type InstalledPackageRead =
       packageId: string;
       version: string;
       ok: true;
+      /** The identity the package is installed under, when it differs from the listed one (a path on this machine). */
+      installedAs?: string;
+      /** The package's own name. */
+      displayName?: string;
+      sourceKind?: "local" | "git" | "npm";
       widgets: InstalledWidgetRead[];
       /** Facets that did not parse, named rather than silently dropped. */
       problems: string[];
@@ -2773,6 +2789,19 @@ export class GatewayClient {
    */
   packageWidgets(): Promise<{ packages: InstalledPackageRead[] }> {
     return this.#call("GET", "/packages/widgets");
+  }
+
+  /**
+   * Put an installed package's widget into a conversation, as a new message holding it: the same placement Clark makes.
+   * `requestId` names this press, so a retry after a lost answer places nothing twice.
+   */
+  placeWidget(input: {
+    conversationId: string;
+    widgetId: string;
+    packageId: string;
+    requestId: string;
+  }): Promise<{ conversationId: string; messageId: string; instanceId: string }> {
+    return this.#call("POST", "/packages/widgets/place", input);
   }
 
   /**
