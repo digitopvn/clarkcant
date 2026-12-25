@@ -133,6 +133,49 @@ function packageSecret(deps: SecretBrokerDeps, request: SecretUseRequest, consum
   return used(deps, request, { ...metadata, allowedConsumers: [consumer], injectionPolicy: choice.injectionPolicy as SecretMetadata["injectionPolicy"] }, value);
 }
 
+/** What the recorded consumers and injection policy refuse, or undefined when they allow this use. */
+function ruleDenial(name: string, metadata: SecretMetadata, consumer: string, exposure: SecretExposure): SecretDenial | undefined {
+  // An empty list means nobody recorded a consumer, which is how every secret stored before this existed looks. It
+  // is treated as unrestricted rather than as "nobody may use it": a rule that quietly disables existing secrets
+  // would be discovered as an outage rather than as a policy.
+  if (metadata.allowedConsumers.length > 0 && !metadata.allowedConsumers.includes(consumer)) {
+    return {
+      ok: false,
+      code: "CONSUMER_NOT_ALLOWED",
+      message: `“${name}” không cho phép ${consumer === "" ? "consumer không tên" : consumer} dùng nó.`,
+    };
+  }
+  if (!exposureAllowed(metadata.injectionPolicy, exposure)) {
+    return {
+      ok: false,
+      code: "EXPOSURE_NOT_ALLOWED",
+      message: `“${name}” chỉ cho phép ${metadata.injectionPolicy}, không cho phép ${exposure}.`,
+    };
+  }
+  return undefined;
+}
+
+/**
+ * Whether a stored secret would be refused to this consumer, decided from the records alone: no value is read. How the
+ * consumer receives it follows from what it is: a command in its environment, a package's service as a request header.
+ */
+export function refusesConsumer(
+  deps: Pick<SecretBrokerDeps, "db" | "principalId" | "nodeId">,
+  name: string,
+  consumer: string,
+): boolean {
+  const ofPackage = consumer.startsWith(PACKAGE_CONSUMER_PREFIX);
+  const exposure: SecretExposure = consumer.startsWith("command:") ? "process-env" : ofPackage ? "http-header" : "tool-only";
+  if (ofPackage && deps.nodeId !== undefined) {
+    const packageId = consumer.slice(PACKAGE_CONSUMER_PREFIX.length);
+    const choice = choosePackageSecret({ db: deps.db, nodeId: deps.nodeId }, { principalId: deps.principalId, packageId, name });
+    if (choice.use === "kept") return !exposureAllowed(choice.injectionPolicy, exposure);
+    if (choice.use === "none" && choice.otherSource) return true;
+  }
+  const metadata = getSecretMetadata(deps.db, deps.principalId, name);
+  return metadata === undefined || ruleDenial(name, metadata, consumer, exposure) !== undefined;
+}
+
 function resolve(deps: SecretBrokerDeps, request: SecretUseRequest): Resolved {
   const ofPackage = packageSecret(deps, request, request.consumer.trim());
   if (ofPackage !== undefined) return ofPackage;
@@ -141,25 +184,8 @@ function resolve(deps: SecretBrokerDeps, request: SecretUseRequest): Resolved {
     return { ok: false, code: "SECRET_NOT_FOUND", message: `Clark chưa có khóa “${request.name}”.` };
   }
 
-  // An empty list means nobody recorded a consumer, which is how every secret stored before this existed looks. It
-  // is treated as unrestricted rather than as "nobody may use it": a rule that quietly disables existing secrets
-  // would be discovered as an outage rather than as a policy.
-  const consumer = request.consumer.trim();
-  if (metadata.allowedConsumers.length > 0 && !metadata.allowedConsumers.includes(consumer)) {
-    return {
-      ok: false,
-      code: "CONSUMER_NOT_ALLOWED",
-      message: `“${request.name}” không cho phép ${consumer === "" ? "consumer không tên" : consumer} dùng nó.`,
-    };
-  }
-
-  if (!exposureAllowed(metadata.injectionPolicy, request.exposure)) {
-    return {
-      ok: false,
-      code: "EXPOSURE_NOT_ALLOWED",
-      message: `“${request.name}” chỉ cho phép ${metadata.injectionPolicy}, không cho phép ${request.exposure}.`,
-    };
-  }
+  const denied = ruleDenial(request.name, metadata, request.consumer.trim(), request.exposure);
+  if (denied !== undefined) return denied;
 
   // No silent downgrade: a row that names a backend this build does not have is reported, not read from the node
   // store instead.

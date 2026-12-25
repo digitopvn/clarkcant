@@ -13,7 +13,9 @@ import {
   putSecretMetadata,
 } from "@clarkcant/storage";
 
+import { storeCredentialFields } from "../src/application/credential-vault.ts";
 import { createRequestSecretTool } from "../src/request-secret.ts";
+import { createSecretBroker } from "../src/secret-broker.ts";
 
 /**
  * Asking for a secret.
@@ -130,5 +132,99 @@ describe("when the node already has it", () => {
     nodeStoreSecretBackend(db, "owner_1").write("github_token", SECRET_VALUE, AT);
     const answer = await tool().execute({ name: "github_token", label: "GitHub token", description: "x" });
     expect(answer.text).toContain('secretRef "github_token"');
+  });
+});
+
+describe("when the node has it but not for who is asking", () => {
+  const ask = (consumer: string, name = "github_token") =>
+    tool().execute({ name, label: "GitHub token", description: "x", secretKind: "token", consumer });
+
+  function store(consumers: string): void {
+    const stored = storeCredentialFields(
+      { db, ownerPrincipalId: "owner_1", nodeId: "node_local", newId: (prefix) => `${prefix}_stored` },
+      [{ name: "github_token", value: SECRET_VALUE, consumer: consumers }],
+    );
+    expect(stored.ok).toBe(true);
+  }
+
+  const broker = () => createSecretBroker({ db, principalId: "owner_1", nodeId: "node_local", now: () => AT });
+
+  it("opens the form for those who could already use it and the one asking, so both can afterwards", async () => {
+    store("command:gh");
+
+    const answer = await ask("command:git");
+
+    expect(answer.text).not.toContain("available");
+    expect(answer.text).toContain("command:git");
+    expect(answer.hostCard).toMatchObject({ type: "credential-card", consumer: "command:gh,command:git" });
+    expect(JSON.stringify(answer)).not.toContain(SECRET_VALUE);
+
+    store(answer.hostCard?.consumer as string);
+    for (const consumer of ["command:gh", "command:git"]) {
+      expect(broker().environmentFor({ name: "github_token", consumer }, "GH_TOKEN")).toMatchObject({ ok: true });
+    }
+    expect((await ask("command:git")).text).toContain("github_token: available.");
+  });
+
+  it("says available to a consumer that is already allowed", async () => {
+    store("command:gh,command:git");
+    const answer = await ask("command:git,command:gh");
+    expect(answer.text).toContain("github_token: available.");
+    expect(answer.hostCard).toBeUndefined();
+  });
+
+  it("opens the form when a command is asking for a key that cannot reach a command's environment", async () => {
+    // Entered with no consumer named: anyone may use it, but only inside a call, never as an environment variable.
+    store("");
+    expect(broker().environmentFor({ name: "github_token", consumer: "command:gh" }, "GH_TOKEN")).toMatchObject({
+      ok: false,
+      code: "EXPOSURE_NOT_ALLOWED",
+    });
+
+    const answer = await ask("command:gh");
+
+    expect(answer.hostCard).toMatchObject({ consumer: "command:gh" });
+  });
+
+  it("opens a package's form without the commands, and says they lose the key", async () => {
+    // One stored value is either an environment variable or a request header, and a package's service takes only the latter.
+    store("command:gh");
+
+    const answer = await ask("package:notes");
+
+    expect(answer.hostCard).toMatchObject({ consumer: "package:notes" });
+    expect(answer.text).toContain("command:gh");
+  });
+
+  it("does not open a form again and again for a command and a package asking together", async () => {
+    store("command:gh,package:notes");
+
+    const answer = await ask("command:gh,package:notes");
+
+    expect(answer.hostCard).toBeUndefined();
+    expect(answer.text).not.toContain("available");
+    expect(answer.text).toContain("package:notes");
+  });
+
+  it("sends the person to Settings for a key only Settings may store", async () => {
+    nodeStoreSecretBackend(db, "owner_1").write("maps:tiles", SECRET_VALUE, AT);
+    putSecretMetadata(db, {
+      secretId: "secret_tiles",
+      principalId: "owner_1",
+      name: "maps:tiles",
+      description: "",
+      kind: "api-key",
+      backend: "node-store",
+      backendRef: "maps:tiles",
+      allowedConsumers: ["maps:tiles@https://tiles.example.com"],
+      injectionPolicy: "http-header",
+      at: AT,
+    });
+
+    const answer = await ask("command:curl", "maps:tiles");
+
+    expect(answer.hostCard).toBeUndefined();
+    expect(answer.text).not.toContain("available");
+    expect(answer.text).toContain("Settings");
   });
 });

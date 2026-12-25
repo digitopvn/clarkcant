@@ -87,6 +87,29 @@ export function injectionPolicyFor(consumers: readonly string[]): "tool-only" | 
 }
 
 /**
+ * Why a generic store (a form, `request_secret`, a machine surface) may not write this name or name these consumers:
+ * the host's own keys are entered on their own cards, which record the one consumer allowed to use them.
+ */
+export function hostOwnedRefusal(name: string, consumers: readonly string[]): { code: string; message: string } | undefined {
+  // The map tile key is bound to the origin a person entered it for, and only Settings binds it (`storeMapTileKey`). A
+  // generic store could otherwise replace it, or bind a value to an origin nobody chose.
+  if (name === MAP_TILE_SECRET_NAME || consumers.some(isMapTileConsumer)) {
+    return { code: "MAP_TILE_KEY_IN_SETTINGS", message: MAP_TILE_KEY_IN_SETTINGS };
+  }
+  // A decision provider's key under a host-owned name is entered on the decision provider's own card
+  // (`storeDecisionCredential`). A generic store could otherwise replace it, or plant a value there for the node to send
+  // as a bearer.
+  if (HOST_OWNED_DECISION_CREDENTIALS.includes(name)) {
+    return { code: "DECISION_KEY_IN_SETTINGS", message: DECISION_KEY_IN_SETTINGS };
+  }
+  // An image service's key decides whose account pays for a photo edit, so only its own card stores it (`storeImageEditKey`).
+  if (isImageEditSecret(name) || consumers.some(isImageEditSecret)) {
+    return { code: "IMAGE_EDIT_KEY_IN_SETTINGS", message: IMAGE_EDIT_KEY_IN_SETTINGS };
+  }
+  return undefined;
+}
+
+/**
  * Validate the fields, store each value and its description together, and answer with the names now set.
  *
  * The value and the metadata are written together because the two halves are useless apart: a value nobody can
@@ -107,26 +130,8 @@ export function storeCredentialFields(
     if (name === "" || value.trim() === "") {
       return { ok: false, code: "INVALID_SCHEMA", message: "every credential field needs a name and a value" };
     }
-    /*
-     * The map tile key is bound to the origin a person entered it for, and only Settings binds it (`storeMapTileKey`).
-     * A generic store — a form, `request_secret`, a machine surface — could otherwise replace it, or bind a value to an
-     * origin nobody chose, so it is refused here whatever it is called or whichever consumer it names.
-     */
-    if (name === MAP_TILE_SECRET_NAME || consumersOf(field.consumer).some(isMapTileConsumer)) {
-      return { ok: false, code: "MAP_TILE_KEY_IN_SETTINGS", message: MAP_TILE_KEY_IN_SETTINGS };
-    }
-    /*
-     * A decision provider's key under a host-owned name is entered on the decision provider's own card
-     * (`storeDecisionCredential`), which records the one consumer allowed to use it. A generic store could otherwise
-     * replace it, or plant a value there for the node to send as a bearer.
-     */
-    if (HOST_OWNED_DECISION_CREDENTIALS.includes(name)) {
-      return { ok: false, code: "DECISION_KEY_IN_SETTINGS", message: DECISION_KEY_IN_SETTINGS };
-    }
-    // An image service's key decides whose account pays for a photo edit, so only its own card stores it (`storeImageEditKey`).
-    if (isImageEditSecret(name) || consumersOf(field.consumer).some(isImageEditSecret)) {
-      return { ok: false, code: "IMAGE_EDIT_KEY_IN_SETTINGS", message: IMAGE_EDIT_KEY_IN_SETTINGS };
-    }
+    const refusal = hostOwnedRefusal(name, consumersOf(field.consumer));
+    if (refusal !== undefined) return { ok: false, ...refusal };
   }
   const at = nowInstant();
   const packages = { db: deps.db, nodeId: deps.nodeId };
