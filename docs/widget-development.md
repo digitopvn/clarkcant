@@ -333,6 +333,11 @@ belongs to another account, the node changes nothing in it and its log says the 
 Running that node as an ordinary account again needs the data folder given back to that account, the service folders
 with it.
 
+**Who can read `/pkg`.** On the same root node, the node's own copy of an installed package, under `package-cache`, can be
+closed to uid 65534: a restore brings files back readable by root alone, and so does an install under a strict umask. At
+start, the node gives the service's group, 65534, read access to those files and folders, and no write access. Nothing
+outside the node's copy changes, and a package run from your own folder stays as you made it.
+
 **What a service keeps, and who gets it back.** The folder mounted at `/data` is
 `<dataDir>/services/<package>/<facet>` on the node (`apps/runtime/src/service-data.ts`). The node records beside it,
 where the service cannot write, the npm name, git repository or folder the data came from. A service gets a folder of

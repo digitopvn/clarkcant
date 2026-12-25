@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import {
   ARTIFACT_LIMITS,
@@ -80,7 +80,7 @@ import {
 } from "./service-container.ts";
 import type { SecretBroker } from "./secret-broker.ts";
 import { recordEarlierServiceData, serviceDataDirFor } from "./service-data.ts";
-import { giveServiceDataDir } from "./service-data-owner.ts";
+import { giveServiceDataDir, letServiceReadPackage } from "./service-data-owner.ts";
 import { EGRESS_EXPERIMENTAL, type EgressAuditEvent, egressRequestHandler } from "./service-egress.ts";
 
 export { engineEnvironment } from "./service-container.ts";
@@ -1174,8 +1174,10 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
       }
       const user = serviceContainerUser({ engine: found.engine, rootless: found.rootless === true });
       const unwritable = await giveServiceDataDir(dataDir, user);
+      const unreadable = await letServiceReadPackage(entry.packageRoot, join(options.dataDir, "package-cache"), user);
       if (!current(entry, epoch)) return;
       if (unwritable !== undefined) log(`services: ${entry.key} may be unable to write its private folder: ${unwritable}`);
+      if (unreadable !== undefined) log(`services: ${entry.key} may be unable to read its package: ${unreadable}`);
       launch = launcher({
         engine: found.engine,
         ...(found.rootless === true ? { rootless: true } : {}),

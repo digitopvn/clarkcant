@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, chownSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { type CapabilityRef, type Instant, RESOURCE_PROFILES, type ResourceProfile } from "@clarkcant/contracts";
 import { StdioMcpTransport } from "@clarkcant/mcp-adapters";
-import { createConversation, createPin, migrate, openDatabase } from "@clarkcant/storage";
+import { backUpDataFolder, closeDatabase, createConversation, createPin, migrate, openDatabase, restoreDataFolder } from "@clarkcant/storage";
 
 import { invokeCapability } from "../src/application/capability-invoke.ts";
 import { storeCredentialFields } from "../src/application/credential-vault.ts";
@@ -506,11 +506,17 @@ describe.skipIf(!engine.available)("a package service's private folder on a real
   const LIST = "com.example.notes.list@1" as CapabilityRef;
   const NODE_ID = `node_folder_${String(Date.now())}`;
 
-  it("is written by the service and by nobody else, and keeps what it held when root owns the files again", async () => {
+  it("is written by the service and by nobody else, and works on after a backup is restored", async () => {
     if (!engine.available) throw new Error("unreachable");
     const work = mkdtempSync(join(tmpdir(), "cc-service-folder-"));
-    const packageRoot = join(work, "notes");
+    const copies = mkdtempSync(join(tmpdir(), "cc-service-copies-"));
+    // Where the node keeps its own copy of an installed package, which a backup carries too.
+    const packageRoot = join(work, "package-cache", "local", "notes");
     cpSync(NOTES_PACKAGE, packageRoot, { recursive: true });
+    writeFileSync(join(work, "identity.json"), JSON.stringify({ nodeId: NODE_ID, label: "test" }));
+    const kept = openDatabase({ path: join(work, "node.sqlite") });
+    migrate(kept);
+    closeDatabase(kept);
     const db = openDatabase({ path: ":memory:" });
     migrate(db);
     const generationId = `${NOTES}@1.0.0:code_1`;
@@ -566,13 +572,10 @@ describe.skipIf(!engine.available)("a package service's private folder on a real
       if (nodeUid !== undefined) expect(statSync(`${dataDir}.source.json`).uid).toBe(nodeUid);
 
       await host.stopAll({ restart: false });
-      // As a restore leaves them: the node's own, and closed to everybody else.
-      if (nodeUid === 0) {
-        chownSync(dataDir, 0, 0);
-        chownSync(join(dataDir, "notes.json"), 0, 0);
-      }
-      chmodSync(dataDir, 0o700);
-      chmodSync(join(dataDir, "notes.json"), 0o600);
+      // Everything comes back as the node's own, closed to everybody else.
+      const backup = backUpDataFolder({ dataDir: work, into: copies, now: () => new Date().toISOString() });
+      restoreDataFolder({ backup: backup.folder, dataDir: work, now: () => new Date().toISOString() });
+      if (process.platform !== "win32") expect(statSync(join(packageRoot, "clarkcant.json")).mode & 0o077).toBe(0);
       const again = createServiceHost({
         registry: { db, nodeId: NODE_ID },
         dataDir: work,
@@ -600,6 +603,7 @@ describe.skipIf(!engine.available)("a package service's private folder on a real
       } finally {
         db.close();
         await removeTestDirectory(work);
+        await removeTestDirectory(copies);
       }
     }
   }, 600_000);

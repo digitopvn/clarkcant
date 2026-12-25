@@ -2,6 +2,7 @@ import {
   chmodSync,
   chownSync,
   lchownSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -14,10 +15,10 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { giveServiceDataDir } from "../src/service-data-owner.ts";
+import { giveServiceDataDir, letServiceReadPackage } from "../src/service-data-owner.ts";
 
 /**
- * Giving a service its private folder on a node run as root.
+ * Giving a service its private folder, and the package it runs, on a node run as root.
  *
  * Only root can make files another account's, so what changes owner is checked where the suite runs as root on Linux
  * (CI runs this file that way in a step of its own); as anyone else, what is checked is that nothing changes.
@@ -31,6 +32,7 @@ let dir: string;
 let folder: string;
 
 const owner = (path: string): number => lstatSync(path).uid;
+const permissions = (path: string): number => lstatSync(path).mode & 0o7777;
 const modeAndGroup = (path: string): [number, number] => [lstatSync(path).mode, lstatSync(path).gid];
 
 function file(path: string, mode = 0o600): string {
@@ -112,12 +114,83 @@ describe.runIf(asRoot)("on a node run as root", () => {
   });
 });
 
+describe.runIf(asRoot)("the node's own copy of a package, on a node run as root", () => {
+  let cache: string;
+  let pkg: string;
+
+  /** As a restore leaves a package: root's own, and closed to everybody else. */
+  beforeEach(() => {
+    cache = join(dir, "package-cache");
+    pkg = join(cache, "local", "notes");
+    mkdirSync(join(pkg, "service"), { recursive: true, mode: 0o700 });
+    file(join(pkg, "clarkcant.json"));
+    file(join(pkg, "service", "run.sh"), 0o700);
+  });
+
+  it("is opened to the service's group for reading alone, and to nobody else", async () => {
+    const paths = [pkg, join(pkg, "clarkcant.json"), join(pkg, "service"), join(pkg, "service", "run.sh")];
+    for (const path of paths) chmodSync(path, lstatSync(path).isDirectory() || path.endsWith(".sh") ? 0o700 : 0o600);
+    const around = [cache, join(cache, "local")].map(modeAndGroup);
+
+    expect(await letServiceReadPackage(pkg, cache, SERVICE)).toBeUndefined();
+
+    expect(paths.map(permissions)).toEqual([0o750, 0o640, 0o750, 0o750]);
+    expect(paths.map((path) => lstatSync(path).gid)).toEqual(paths.map(() => SERVICE.gid));
+    expect(paths.map(owner)).toEqual(paths.map(() => 0));
+    expect([cache, join(cache, "local")].map(modeAndGroup)).toEqual(around);
+  });
+
+  it("is left as it is where the service can read it already", async () => {
+    chmodSync(pkg, 0o755);
+    chmodSync(join(pkg, "clarkcant.json"), 0o644);
+    const before = [pkg, join(pkg, "clarkcant.json")].map(modeAndGroup);
+
+    expect(await letServiceReadPackage(pkg, cache, SERVICE)).toBeUndefined();
+
+    expect([pkg, join(pkg, "clarkcant.json")].map(modeAndGroup)).toEqual(before);
+  });
+
+  it("opens nothing that is reached through a link, or has a second name elsewhere", async () => {
+    const secret = file(join(dir, "secret"));
+    const named = file(join(dir, "named-twice"));
+    mkdirSync(join(dir, "elsewhere"), { mode: 0o700 });
+    symlinkSync(secret, join(pkg, "to-file"));
+    symlinkSync(join(dir, "elsewhere"), join(pkg, "to-folder"));
+    linkSync(named, join(pkg, "also-named"));
+    const before = [secret, named, join(dir, "elsewhere")].map(modeAndGroup);
+
+    expect(await letServiceReadPackage(pkg, cache, SERVICE)).toContain("second name");
+
+    expect([secret, named, join(dir, "elsewhere")].map(modeAndGroup)).toEqual(before);
+  });
+
+  it("is the only package opened: a person's own folder stays as they made it, also behind a link in the cache", async () => {
+    const own = join(dir, "own");
+    mkdirSync(own, { mode: 0o700 });
+    const manifest = file(join(own, "clarkcant.json"));
+    symlinkSync(own, join(cache, "local", "linked"));
+    const before = [own, manifest].map(modeAndGroup);
+
+    expect(await letServiceReadPackage(own, cache, SERVICE)).toBeUndefined();
+    expect(await letServiceReadPackage(join(cache, "local", "linked"), cache, SERVICE)).toBeUndefined();
+
+    expect([own, manifest].map(modeAndGroup)).toEqual(before);
+  });
+});
+
 describe.skipIf(asRoot)("on a node run as anyone else", () => {
   it("changes nothing, since the service runs as the account that owns the folder", async () => {
     const kept = file(join(folder, "kept.json"));
     const before = [owner(folder), owner(kept)];
     expect(await giveServiceDataDir(folder, SERVICE)).toBeUndefined();
     expect([owner(folder), owner(kept)]).toEqual(before);
+  });
+
+  it("changes nothing in a package either", async () => {
+    const kept = file(join(folder, "clarkcant.json"));
+    const before = modeAndGroup(kept);
+    expect(await letServiceReadPackage(folder, dir, SERVICE)).toBeUndefined();
+    expect(modeAndGroup(kept)).toEqual(before);
   });
 });
 

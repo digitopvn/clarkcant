@@ -1,60 +1,66 @@
-import { constants } from "node:fs";
-import { lchown, lstat, open, readdir } from "node:fs/promises";
+import { constants, type Stats } from "node:fs";
+import { lchown, lstat, open, readdir, realpath, type FileHandle } from "node:fs/promises";
+import { isAbsolute, relative } from "node:path";
 
 /**
- * Giving a service the private folder it writes.
+ * Giving a service what it is run with: the private folder it writes, and the package it reads.
  *
- * A node run as root hands its services another user (`serviceUser`), while the folder the node creates for one, and
- * whatever a restore puts back in it, belong to root: the service could not write its own data. Only the owner changes,
- * and only from root: no mode or group is touched, and what another account owns is left alone, so a folder a person
+ * A node run as root hands its services another user (`serviceUser`). The folder the node creates for one, and whatever a
+ * restore puts back in it, belong to root, so the service could not write its own data. The node's own copy of a package
+ * comes back from a restore closed to everybody else, so the service could not read its own code.
+ *
+ * Only root changes anything here, and only what root owns: what another account owns is left alone, so a folder a person
  * linked to their own files, or a data folder another account's node wrote, is not taken from them.
  *
- * The service wrote what is in here, so nothing in it is trusted. Each folder is held open and its entries are reached
- * through that handle (`/proc/self/fd`), and no link inside is followed: a link, also one swapped in while this runs,
- * changes owner itself and never what it points to.
+ * A service wrote what is in its folder, so nothing in it is trusted. Each folder is held open and its entries are reached
+ * through that handle (`/proc/self/fd`), and no link inside is followed: a link, also one swapped in while this runs, is
+ * changed itself or left, never what it points to.
  */
 
-/** Far deeper than a service's data goes; each level holds one handle open while what is below it is read. */
+/** Far deeper than a service's data or a package goes; each level holds one handle open while what is below it is read. */
 const DEPTH_LIMIT = 128;
 
 const isGone = (cause: unknown): boolean => (cause as NodeJS.ErrnoException).code === "ENOENT";
 
-/**
- * Hand what root owns in `folder`, the folder itself included, to the service's user. Does nothing unless this node runs
- * as root on Linux and the service does not: anywhere else the service already runs as the account that owns the folder.
- *
- * Returns why the service may be unable to write there, or undefined. It never throws: a disk that keeps no owners, say,
- * must not stop a service whose folder it lets write anyway.
- */
-export async function giveServiceDataDir(folder: string, user: { uid: number }): Promise<string | undefined> {
-  if (process.platform !== "linux" || process.getuid?.() !== 0 || user.uid === 0) return undefined;
-  let problem: string | undefined;
-  const note = (cause: unknown): void => {
-    if (!isGone(cause)) problem ??= cause instanceof Error ? cause.message : String(cause);
-  };
+/** Whether this node has to hand things over: only as root on Linux, to a service that does not run as root. */
+const handsOver = (user: { uid: number }): boolean => process.platform === "linux" && process.getuid?.() === 0 && user.uid !== 0;
 
+/** The first thing that went wrong, kept while the rest is still done: none of it must stop a service from starting. */
+function problems(): { note: (cause: unknown) => void; say: (words: string) => void; first: () => string | undefined } {
+  let first: string | undefined;
+  return {
+    note: (cause) => {
+      if (!isGone(cause)) first ??= cause instanceof Error ? cause.message : String(cause);
+    },
+    say: (words) => {
+      first ??= words;
+    },
+    first: () => first,
+  };
+}
+
+interface Visit {
+  /** A folder, held open. `false` leaves it and what is in it. */
+  folder: (held: FileHandle, stats: Stats, depth: number) => Promise<boolean>;
+  /** Anything that is not a folder, by a path that reaches it without a link on the way. */
+  entry: (path: string) => Promise<void>;
+}
+
+/** Visit a folder and everything below it, reaching each entry through the folder that holds it. */
+async function visitBelow(folder: string, visit: Visit, found: ReturnType<typeof problems>): Promise<void> {
   async function walk(path: string, flags: number, depth: number): Promise<void> {
     const held = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | flags);
     try {
-      const { uid } = await held.stat();
-      if (depth === 0 && uid !== 0 && uid !== user.uid) {
-        problem = `${folder} belongs to user ${String(uid)}, and a node run as root hands over only what root owns`;
-        return;
-      }
-      if (uid === 0) await held.chown(user.uid, -1).catch(note);
+      if (!(await visit.folder(held, await held.stat(), depth))) return;
       const inside = `/proc/self/fd/${String(held.fd)}`;
       for (const entry of await readdir(inside, { withFileTypes: true })) {
         const child = `${inside}/${entry.name}`;
         try {
-          if (!entry.isDirectory()) {
-            if ((await lstat(child)).uid === 0) await lchown(child, user.uid, -1);
-          } else if (depth < DEPTH_LIMIT) {
-            await walk(child, constants.O_NOFOLLOW, depth + 1);
-          } else {
-            problem ??= `${folder} holds folders more than ${String(DEPTH_LIMIT)} deep, which were left as they are`;
-          }
+          if (!entry.isDirectory()) await visit.entry(child);
+          else if (depth < DEPTH_LIMIT) await walk(child, constants.O_NOFOLLOW, depth + 1);
+          else found.say(`${folder} holds folders more than ${String(DEPTH_LIMIT)} deep, which were left as they are`);
         } catch (cause) {
-          note(cause);
+          found.note(cause);
         }
       }
     } finally {
@@ -63,6 +69,89 @@ export async function giveServiceDataDir(folder: string, user: { uid: number }):
   }
 
   // The folder itself may be a link: a person may keep a service's data on another disk, and only the node can make one.
-  await walk(folder, 0, 0).catch(note);
-  return problem;
+  await walk(folder, 0, 0).catch(found.note);
+}
+
+/**
+ * Hand what root owns in `folder`, the folder itself included, to the service's user. Only the owner changes: no mode or
+ * group is touched. Does nothing unless this node runs as root on Linux and the service does not: anywhere else the
+ * service already runs as the account that owns the folder.
+ *
+ * Returns why the service may be unable to write there, or undefined. It never throws: a disk that keeps no owners, say,
+ * must not stop a service whose folder it lets write anyway.
+ */
+export async function giveServiceDataDir(folder: string, user: { uid: number }): Promise<string | undefined> {
+  if (!handsOver(user)) return undefined;
+  const found = problems();
+  await visitBelow(folder, {
+    folder: async (held, { uid }, depth) => {
+      if (depth === 0 && uid !== 0 && uid !== user.uid) {
+        found.say(`${folder} belongs to user ${String(uid)}, and a node run as root hands over only what root owns`);
+        return false;
+      }
+      if (uid === 0) await held.chown(user.uid, -1).catch(found.note);
+      return true;
+    },
+    entry: async (path) => {
+      if ((await lstat(path)).uid === 0) await lchown(path, user.uid, -1);
+    },
+  }, found);
+  return found.first();
+}
+
+/** Whether a user of this group alone may read a file, or go into a folder, and run what its owner may run. */
+function mayUse(stats: Stats, user: { uid: number; gid: number }): boolean {
+  const wanted = stats.isDirectory() || (stats.mode & 0o100) !== 0 ? 0o5 : 0o4;
+  const shift = stats.uid === user.uid ? 6 : stats.gid === user.gid ? 3 : 0;
+  return ((stats.mode >> shift) & wanted) === wanted;
+}
+
+/** Open one file or folder to the service's group, to read it and never to write it. */
+async function openToGroup(held: FileHandle, stats: Stats, user: { gid: number }): Promise<void> {
+  const added = stats.isDirectory() || (stats.mode & 0o100) !== 0 ? 0o050 : 0o040;
+  await held.chown(-1, user.gid);
+  await held.chmod((stats.mode & 0o7777) | added);
+}
+
+/**
+ * Let a service read the package it runs, when that is the node's own copy under `cacheRoot` and root's files in it are
+ * closed to the service's user: a restore brings them back that way, and so does installing under a strict umask. Its
+ * group is given read access to those alone. A package run from a person's own folder is left as they made it.
+ *
+ * Returns why the service may be unable to read its package, or undefined. It never throws.
+ */
+export async function letServiceReadPackage(
+  packageRoot: string,
+  cacheRoot: string,
+  user: { uid: number; gid: number },
+): Promise<string | undefined> {
+  if (!handsOver(user)) return undefined;
+  const found = problems();
+  try {
+    const root = await realpath(packageRoot);
+    const below = relative(await realpath(cacheRoot), root);
+    if (below === "" || below.startsWith("..") || isAbsolute(below)) return undefined;
+    await visitBelow(root, {
+      folder: async (held, stats) => {
+        if (stats.uid === 0 && !mayUse(stats, user)) await openToGroup(held, stats, user).catch(found.note);
+        return true;
+      },
+      entry: async (path) => {
+        const listed = await lstat(path);
+        if (!listed.isFile() || listed.uid !== 0 || mayUse(listed, user)) return;
+        const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        try {
+          const stats = await file.stat();
+          // A second name may be anywhere on the disk, and what is opened here would be opened there too.
+          if (stats.nlink > 1) found.say(`a file in ${root} has a second name elsewhere, so it was left closed`);
+          else if (stats.isFile() && stats.uid === 0) await openToGroup(file, stats, user);
+        } finally {
+          await file.close();
+        }
+      },
+    }, found);
+  } catch (cause) {
+    found.note(cause);
+  }
+  return found.first();
 }

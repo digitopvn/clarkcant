@@ -336,6 +336,11 @@ thuộc tài khoản khác được để nguyên. Khi chính thư mục thuộc
 log rằng service có thể không ghi được ở đấy. Muốn chạy lại node đó bằng tài khoản thường thì phải trả thư mục dữ liệu
 về cho tài khoản ấy, gồm cả các thư mục của service.
 
+**Ai đọc được `/pkg`.** Cũng trên node chạy bằng root đó, bản sao gói đã cài mà node tự giữ, trong `package-cache`, có
+thể đóng với uid 65534: khôi phục từ bản sao lưu trả các tệp về ở dạng chỉ root đọc được, và cài đặt dưới umask chặt cũng
+vậy. Khi khởi động, node cho nhóm của service, 65534, quyền đọc các tệp và thư mục đó, không cho quyền ghi. Không có gì
+ngoài bản sao của node bị đổi, còn gói chạy từ thư mục của chính bạn thì giữ nguyên như bạn để.
+
 **Dữ liệu service giữ lại, và ai được nhận lại.** Thư mục mount tại `/data` là `<dataDir>/services/<package>/<facet>`
 trên node (`apps/runtime/src/service-data.ts`). Node ghi bên cạnh nó, ở chỗ service không ghi được, tên npm, kho git hoặc
 thư mục mà dữ liệu đến từ đó. Service chỉ nhận thư mục của đúng nguồn đó. Gói từ nguồn khác dùng cùng id sẽ bắt đầu với
