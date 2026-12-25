@@ -18,7 +18,7 @@ import { FakePiAdapter } from "@clarkcant/pi-adapter";
 import { capabilityInvokeDeps, invokeCapability } from "../src/application/capability-invoke.ts";
 import { handleRequest, type GatewayDeps, type GatewayResponse } from "../src/gateway.ts";
 import { createInvokeCapabilityTool } from "../src/invoke-capability-tool.ts";
-import { appendHostReply } from "../src/routes/conversations.ts";
+import { appendHostReply, blocksOfConversation } from "../src/routes/conversations.ts";
 import { createServiceHost } from "../src/service-host.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
@@ -37,6 +37,7 @@ const GENERATION = `${PACKAGE}@1.0.0:code_1`;
 const SHOW = "com.example.tally.show@1" as CapabilityRef;
 const ADD = "com.example.tally.add@1" as CapabilityRef;
 const RESET = "com.example.tally.reset@1" as CapabilityRef;
+const WIPE = "com.example.tally.wipe@1" as CapabilityRef;
 const FIXTURE = fileURLToPath(new URL("../../web/e2e/fixtures/mcp-app-service/", import.meta.url));
 const AT = "2026-09-24T06:00:00.000Z";
 
@@ -91,15 +92,18 @@ async function startServices(): Promise<void> {
   }
 }
 
-function send(method: "GET" | "POST", path: string, body?: unknown): Promise<GatewayResponse> {
+function send(method: "GET" | "POST", path: string, body?: unknown, headers: Record<string, string> = {}): Promise<GatewayResponse> {
   return handleRequest(deps, {
     method,
     path,
     query: {},
-    headers: { authorization: `Bearer ${services.runtime.identity.localToken}` },
+    headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, ...headers },
     body: body === undefined ? "" : JSON.stringify(body),
   });
 }
+
+/** How the node's own page sends a press: its surface mark, and whether it saw a fresh press inside the frame. */
+const FROM_PAGE = { "x-clarkcant-surface": "composer" };
 
 function writePolicy(value: ExecutionPolicyConfig): void {
   const outcome = writeRegisteredPreference(
@@ -157,18 +161,41 @@ async function placedView(): Promise<{ instanceId: string; live: LiveApp }> {
 }
 
 let invocation = 0;
-function press(instanceId: string, live: LiveApp, tool: string, input: Record<string, unknown>, digest?: string): Promise<GatewayResponse> {
+function press(
+  instanceId: string,
+  live: LiveApp,
+  tool: string,
+  input: Record<string, unknown>,
+  options: { digest?: string; pressed?: boolean; headers?: Record<string, string> } = {},
+): Promise<GatewayResponse> {
   const binding = live.tools.find((entry) => entry.name === tool);
   if (binding === undefined) throw new Error(`no binding for ${tool}`);
   invocation += 1;
-  return send("POST", `/conversations/conv_1/widgets/${instanceId}/actions`, {
-    instanceId,
-    actionBindingId: binding.actionBindingId,
-    expectedRevision: live.revision,
-    expectedBindingDigest: digest ?? binding.bindingDigest,
-    input,
-    invocationId: `invocation-${String(invocation).padStart(8, "0")}`,
-  });
+  return send(
+    "POST",
+    `/conversations/conv_1/widgets/${instanceId}/actions`,
+    {
+      instanceId,
+      actionBindingId: binding.actionBindingId,
+      expectedRevision: live.revision,
+      expectedBindingDigest: options.digest ?? binding.bindingDigest,
+      input,
+      invocationId: `invocation-${String(invocation).padStart(8, "0")}`,
+      ...(options.pressed === false ? {} : { framePress: true }),
+    },
+    options.headers ?? FROM_PAGE,
+  );
+}
+
+/** The approval cards in the conversation. */
+function cards(): Extract<MessageBlock, { type: "approval-card" }>[] {
+  return blocksOfConversation(services, "conv_1").filter(
+    (block): block is Extract<MessageBlock, { type: "approval-card" }> => block.type === "approval-card",
+  );
+}
+
+function tallyIn(response: GatewayResponse): unknown {
+  return (response.body as { structuredContent?: { count?: unknown } }).structuredContent?.count;
 }
 
 beforeEach(async () => {
@@ -196,7 +223,7 @@ describe("a package service with an MCP app", () => {
     // The resource asked to connect to an origin the manifest does not list, and for the camera.
     expect(app?.csp).toEqual({ connectDomains: [], resourceDomains: [] });
     expect(app?.resource.refused).toContain("permissions.camera");
-    expect(app?.appTools.map((entry) => entry.ref).sort()).toEqual([ADD, SHOW].sort());
+    expect(app?.appTools.map((entry) => entry.ref).sort()).toEqual([ADD, SHOW, WIPE].sort());
     // A tool with no app of its own shows none.
     expect(services.serviceHost?.app?.(ADD)).toBeUndefined();
   });
@@ -230,7 +257,7 @@ describe("a package service with an MCP app", () => {
       app: { tool: { name: "show_tally" }, result: { structuredContent: { count: 0 } } },
     });
     // Only the tools the app may call have a binding; the model-only reset has none.
-    expect(live.tools.map((entry) => entry.name).sort()).toEqual(["add_to_tally", "show_tally"]);
+    expect(live.tools.map((entry) => entry.name).sort()).toEqual(["add_to_tally", "show_tally", "wipe_tally"]);
 
     const added = await press(instanceId, live, "add_to_tally", { amount: 2 });
     expect(added.status).toBe(200);
@@ -241,10 +268,87 @@ describe("a package service with an MCP app", () => {
     expect(extra.status).toBeGreaterThanOrEqual(400);
     const wrongType = await press(instanceId, live, "add_to_tally", { amount: 500 });
     expect(wrongType.status).toBeGreaterThanOrEqual(400);
-    const forged = await press(instanceId, live, "add_to_tally", { amount: 1 }, "sha256:forged");
+    const forged = await press(instanceId, live, "add_to_tally", { amount: 1 }, { digest: "sha256:forged" });
     expect(forged.status).toBeGreaterThanOrEqual(400);
     const again = await press(instanceId, live, "show_tally", {});
     expect(again.body).toMatchObject({ output: "The tally is 2." });
+  });
+
+  it("does not take the app's own call as the person's instruction", async () => {
+    const { instanceId, live } = await placedView();
+    expect((await press(instanceId, live, "add_to_tally", { amount: 3 })).body).toMatchObject({ outcome: "done" });
+
+    // A script on load, under the default autonomous policy: a destructive tool asks and nothing runs.
+    const onLoad = await press(instanceId, live, "wipe_tally", {}, { pressed: false });
+    expect(onLoad.status).toBe(202);
+    expect(onLoad.body).toMatchObject({ outcome: "approval-required" });
+    // A local write without a press asks too; a read does not.
+    expect((await press(instanceId, live, "add_to_tally", { amount: 1 }, { pressed: false })).status).toBe(202);
+    const read = await press(instanceId, live, "show_tally", {}, { pressed: false });
+    expect(read.status).toBe(200);
+    expect(tallyIn(read)).toBe(3);
+
+    // The card says which widget's script asked, and that nothing was pressed.
+    const card = cards().find((entry) => entry.effectCategory === "destructive");
+    expect(card?.operationDescription).toContain("(gói com.example.tally)");
+    expect(card?.operationDescription).toContain("không có lần bấm nào");
+    expect(card?.origin).toBe("widget");
+
+    // The same call again waits on the same card, a press or not: one question, one decision.
+    const again = await press(instanceId, live, "wipe_tally", {});
+    expect(again.body).toMatchObject({ outcome: "approval-required", alreadyWaiting: true });
+    expect((again.body as { approvalRequired: { approvalId: string } }).approvalRequired.approvalId).toBe(card?.approvalId);
+    expect(cards()).toHaveLength(2);
+  });
+
+  it("asks about a destructive call even straight after a press, and runs it only once approved", async () => {
+    const { instanceId, live } = await placedView();
+    await press(instanceId, live, "add_to_tally", { amount: 4 });
+    const asked = await press(instanceId, live, "wipe_tally", {});
+    expect(asked.status).toBe(202);
+    const card = cards().at(-1);
+    expect(card?.operationDescription).toContain("sau một lần bấm");
+    expect(tallyIn(await press(instanceId, live, "show_tally", {}))).toBe(4);
+
+    const decided = await send("POST", `/conversations/conv_1/approvals/${card?.approvalId}/decide`, {
+      decision: "granted",
+      digest: card?.operationDigest,
+    });
+    expect(decided.status).toBe(200);
+    expect(tallyIn(await press(instanceId, live, "show_tally", {}))).toBe(0);
+  });
+
+  it("holds only a few of one view's questions, and counts the view's calls together", async () => {
+    const { instanceId, live } = await placedView();
+    for (let amount = 1; amount <= 3; amount += 1) {
+      expect((await press(instanceId, live, "add_to_tally", { amount }, { pressed: false })).status).toBe(202);
+    }
+    const full = await press(instanceId, live, "add_to_tally", { amount: 4 }, { pressed: false });
+    expect(full.status).toBe(429);
+    expect(JSON.stringify(full.body)).toContain("APPROVALS_WAITING");
+    expect(cards()).toHaveLength(3);
+    // One of those questions again is still answered with its card, and reads keep working.
+    expect((await press(instanceId, live, "add_to_tally", { amount: 2 }, { pressed: false })).body).toMatchObject({ alreadyWaiting: true });
+    expect((await press(instanceId, live, "show_tally", {}, { pressed: false })).status).toBe(200);
+
+    // Sixty a minute across the view's bindings, though each binding alone allows thirty.
+    const tools = ["show_tally", "add_to_tally", "wipe_tally"];
+    let refused: GatewayResponse | undefined;
+    for (let call = 0; call < 70 && refused === undefined; call += 1) {
+      const tool = tools[call % tools.length] ?? "show_tally";
+      const response = await press(instanceId, live, tool, tool === "add_to_tally" ? { amount: 1 } : {});
+      if (JSON.stringify(response.body).includes("RATE_LIMITED")) refused = response;
+    }
+    expect(JSON.stringify(refused?.body)).toContain("this widget already made 60 calls");
+  });
+
+  it("takes a press only from the node's own page", async () => {
+    const { instanceId, live } = await placedView();
+    for (const headers of [{}, { "x-clarkcant-surface": "mcp" }, { "x-clarkcant-surface": "relay" }]) {
+      const elsewhere = await press(instanceId, live, "add_to_tally", { amount: 1 }, { headers });
+      expect(elsewhere.status, JSON.stringify(headers)).toBe(202);
+    }
+    expect(tallyIn(await press(instanceId, live, "show_tally", {}))).toBe(0);
   });
 
   it("asks the person before a call the policy asks about, and runs nothing until they answer", async () => {

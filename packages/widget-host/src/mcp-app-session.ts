@@ -61,7 +61,8 @@ export interface McpAppSessionOptions {
   csp: { connectDomains: readonly string[]; resourceDomains: readonly string[] };
   hostContext(): McpAppHostContext;
   hostVersion?: string;
-  callTool(name: string, args: Record<string, unknown>): Promise<McpAppCallResult>;
+  /** `framePress` is what the host page saw as this request arrived; the app cannot set it. */
+  callTool(name: string, args: Record<string, unknown>, framePress: boolean): Promise<McpAppCallResult>;
   /** Asks the person to open a web address; answers false when it is not a web address at all. */
   openLink(url: string): boolean;
   resize(height: number): void;
@@ -74,7 +75,11 @@ export interface McpAppSessionOptions {
 }
 
 export interface McpAppSession {
-  accept(data: unknown): void;
+  /**
+   * `framePress`: whether the host page saw a fresh press inside the app's frame as this message arrived. It may take a
+   * few seconds to answer; a tool call waits for it.
+   */
+  accept(data: unknown, framePress?: boolean | Promise<boolean>): void;
   dispose(): void;
 }
 
@@ -137,7 +142,7 @@ export function createMcpAppSession(options: McpAppSessionOptions): McpAppSessio
     };
   };
 
-  const callTool = (id: string | number, params: Record<string, unknown>): void => {
+  const callTool = (id: string | number, params: Record<string, unknown>, framePress: boolean | Promise<boolean>): void => {
     const name = params["name"];
     if (typeof name !== "string" || !callable.has(name)) return refuse(id, INVALID_PARAMS, "this app cannot call that tool");
     const args = record(params["arguments"] ?? {});
@@ -147,8 +152,8 @@ export function createMcpAppSession(options: McpAppSessionOptions): McpAppSessio
     }
     if (running >= MCP_APP_MAX_CALLS) return refuse(id, HOST_REFUSED, "too many tool calls at once");
     running += 1;
-    void options
-      .callTool(name, args)
+    void Promise.resolve(framePress)
+      .then((pressed) => options.callTool(name, args, pressed))
       .then(
         (result) => reply(id, result),
         (cause: unknown) =>
@@ -180,7 +185,7 @@ export function createMcpAppSession(options: McpAppSessionOptions): McpAppSessio
     // Every other notification, log messages among them, is dropped.
   };
 
-  const request = (id: string | number, method: string, params: Record<string, unknown>): void => {
+  const request = (id: string | number, method: string, params: Record<string, unknown>, framePress: boolean | Promise<boolean>): void => {
     if (method === "ping") return reply(id, {});
     if (method === "ui/initialize") {
       if (initializing) return refuse(id, INVALID_REQUEST, "already initialized");
@@ -190,7 +195,7 @@ export function createMcpAppSession(options: McpAppSessionOptions): McpAppSessio
     if (!ready) return refuse(id, NOT_INITIALIZED, "ui/initialize has not completed");
     switch (method) {
       case "tools/call":
-        return callTool(id, params);
+        return callTool(id, params, framePress);
       case "ui/open-link": {
         const url = params["url"];
         if (typeof url !== "string" || url.length > 4096 || !options.openLink(url)) {
@@ -207,7 +212,7 @@ export function createMcpAppSession(options: McpAppSessionOptions): McpAppSessio
   };
 
   return {
-    accept(data) {
+    accept(data, framePress = false) {
       if (disposed) return;
       const message = record(data);
       if (message === undefined || message["jsonrpc"] !== "2.0") return;
@@ -235,7 +240,7 @@ export function createMcpAppSession(options: McpAppSessionOptions): McpAppSessio
       }
       const params = record(message["params"]) ?? {};
       if (id === undefined) return notification(method, params);
-      return request(id, method, params);
+      return request(id, method, params, framePress);
     },
     dispose() {
       disposed = true;

@@ -87,6 +87,23 @@ describe("an MCP app's host session", () => {
     for (const id of [7, 8, 9]) expect(host.answerTo(id)?.["error"], String(id)).toMatchObject({ code: -32602 });
   });
 
+  it("passes on the page's press for that message only, never one the app claims", async () => {
+    const presses: boolean[] = [];
+    const host = session({
+      callTool: async (_name, _args, framePress) => {
+        presses.push(framePress);
+        return { content: [] };
+      },
+    });
+    host.start();
+    host.live.accept({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "add_to_tally" }, framePress: true });
+    host.live.accept({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "add_to_tally", framePress: true } }, false);
+    host.live.accept({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "add_to_tally" } }, true);
+    host.request(5, "tools/call", { name: "add_to_tally" });
+    await settle();
+    expect(presses).toEqual([false, false, true, false]);
+  });
+
   it("answers a failed call as a tool error, and caps the calls running at once", async () => {
     let release: ((result: McpAppCallResult) => void) | undefined;
     const host = session({

@@ -32,6 +32,7 @@ import { type HostText, hostText } from "../host-text.ts";
 import { ServiceCallError, type ServiceArtifactInput, type ServiceHost } from "../service-host.ts";
 import type { NodeServices } from "../services.ts";
 import { capabilityName, type PackageJobHost, type JobRunOutcome } from "../job-host.ts";
+import type { ApprovalAsked, FrameCall } from "./widget-frame-calls.ts";
 
 /**
  * Calling a package's service capability, whoever asked.
@@ -66,6 +67,7 @@ export type CapabilityInvokeRefusal =
   | "INVALID_INPUT"
   | "POLICY_REFUSED"
   | "APPROVAL_UNAVAILABLE"
+  | "APPROVALS_WAITING"
   | "APPROVAL_STALE"
   | "SERVICE_NOT_RUNNING"
   | "SERVICE_TOOL_FAILED"
@@ -94,9 +96,11 @@ export type CapabilityInvokeOutcome =
   | { kind: "job"; ref: CapabilityRef; effectCategory: EffectCategory; job: JobRecord; description: string }
   | {
       kind: "approval-required";
-      approval: ApprovalRecord;
+      approval: Pick<ApprovalRecord, "approvalId">;
       /** The card to show; it carries the payload an approval runs. */
       card: Extract<MessageBlock, { type: "approval-card" }>;
+      /** The card is already in the conversation, waiting on this same operation, so it is not placed again. */
+      alreadyWaiting?: true;
     }
   | {
       kind: "refused";
@@ -164,6 +168,11 @@ export interface CapabilityInvokeRequest {
    * Set only by `runApprovedCapability`, after `decideApproval` checked the decider and the digest.
    */
   approvedBy?: { approvalId: string; generation: string; effectCategory: EffectCategory };
+  /**
+   * Set for a call a widget's own frame made. The policy then decides it as that frame's request rather than the
+   * person's, the card says which widget asked, and the view's waiting cards are bounded.
+   */
+  frame?: FrameCall;
   /** How long the service may take to answer, within the host's own ceiling. */
   timeoutMs?: number;
   /** Withdraws the call once it was sent: a person's Stop, or a workflow's deadline. */
@@ -445,8 +454,14 @@ export async function invokeCapability(
     policy,
     action: { kind: "effect", category: descriptor.effectCategory, operationDigest },
     // A click, a sentence or a spoken command is the person asking; the policy still decides whether that is
-    // enough, and a prohibition or a hard boundary is read before the intent matters.
-    intent: request.origin === undefined ? { kind: "interactive" } : { kind: "interactive", origin: request.origin },
+    // enough, and a prohibition or a hard boundary is read before the intent matters. A frame's own call is not the
+    // person asking unless they pressed inside it.
+    intent:
+      request.frame !== undefined
+        ? { kind: "frame", pressed: request.frame.pressed }
+        : request.origin === undefined
+          ? { kind: "interactive" }
+          : { kind: "interactive", origin: request.origin },
   });
   // An approval answers the policy's question; it does not outrank a refusal the person set after the card was shown.
   const decided =
@@ -470,6 +485,7 @@ export async function invokeCapability(
       generation: context.generation,
       effectCategory: context.effectCategory,
       ...(context.jobOrigin === undefined ? {} : { jobOrigin: canonicalOrigin(context.jobOrigin) }),
+      ...(request.frame === undefined ? {} : { widgetInstanceId: request.frame.instanceId }),
     });
     if (payload.length > PAYLOAD_LIMIT) {
       return refused(
@@ -478,32 +494,47 @@ export async function invokeCapability(
         `${decided.reason}; the input is too large to show on an approval card, so nothing was run`,
       );
     }
-    const approval = requestApproval(
-      { db: deps.db, nodeId: deps.nodeId, now, newId: deps.newId },
-      {
-        operationDigest,
-        operationDescription: approvalWords(deps, now).capabilityCall(descriptor.summary, request.ref),
-        effectCategory: descriptor.effectCategory,
-        ttlMs: APPROVAL_TTL_MS,
-      },
-    );
-    return {
-      kind: "approval-required",
-      approval,
-      card: {
-        type: "approval-card",
-        owner: "host",
-        approvalId: approval.approvalId,
-        operationDescription: approval.operationDescription,
-        operationDigest: approval.operationDigest,
-        payload,
-        effectCategory: descriptor.effectCategory,
-        expiresAt: approval.expiresAt,
-        decider: approval.decider,
-        decision: approval.decision,
-        ...(request.origin === undefined ? {} : { origin: request.origin }),
-      } as Extract<MessageBlock, { type: "approval-card" }>,
+    const words = approvalWords(deps, now);
+    const mint = (): ApprovalAsked => {
+      const approval = requestApproval(
+        { db: deps.db, nodeId: deps.nodeId, now, newId: deps.newId },
+        {
+          operationDigest,
+          operationDescription:
+            request.frame === undefined
+              ? words.capabilityCall(descriptor.summary, request.ref)
+              : words.widgetCapabilityCall(descriptor.summary, request.ref, request.frame.widget, request.frame.pressed),
+          effectCategory: descriptor.effectCategory,
+          ttlMs: APPROVAL_TTL_MS,
+        },
+      );
+      return {
+        approval,
+        card: {
+          type: "approval-card",
+          owner: "host",
+          approvalId: approval.approvalId,
+          operationDescription: approval.operationDescription,
+          operationDigest: approval.operationDigest,
+          payload,
+          effectCategory: descriptor.effectCategory,
+          expiresAt: approval.expiresAt,
+          decider: approval.decider,
+          decision: approval.decision,
+          ...(request.origin === undefined ? {} : { origin: request.origin }),
+        } as Extract<MessageBlock, { type: "approval-card" }>,
+      };
     };
+    if (request.frame === undefined) return { kind: "approval-required", ...mint() };
+    const question = request.frame.ask(operationDigest, mint);
+    if (question === undefined) {
+      return refused(
+        429,
+        "APPROVALS_WAITING",
+        "this widget already has questions waiting for your answer; answer them before it asks again. Nothing was run",
+      );
+    }
+    return { kind: "approval-required", ...question };
   }
 
   if (request.beforeSend !== undefined) {

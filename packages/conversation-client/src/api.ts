@@ -2458,6 +2458,8 @@ export class GatewayClient {
       expectedBindingDigest: string;
       input: Record<string, unknown>;
       invocationId: string;
+      /** Set for a frame's press the page saw the person make inside it. */
+      framePress?: boolean;
     },
     options: { keepalive?: boolean } = {},
   ): Promise<ActionInvocationResult> {

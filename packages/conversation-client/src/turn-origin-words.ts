@@ -21,6 +21,8 @@ export function askedByKey(origin: unknown): MessageKey | undefined {
       return "turnOrigin.askedBy.automation";
     case "peer":
       return "turnOrigin.askedBy.peer";
+    case "widget":
+      return "turnOrigin.askedBy.widget";
     default:
       return undefined;
   }

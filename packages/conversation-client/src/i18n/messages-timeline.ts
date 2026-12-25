@@ -100,6 +100,7 @@ export const MESSAGES_TIMELINE_VI = {
   "turnOrigin.askedBy.cliApi": "Do một chương trình yêu cầu qua CLI hoặc API",
   "turnOrigin.askedBy.automation": "Do một tác vụ tự động yêu cầu",
   "turnOrigin.askedBy.peer": "Do một máy khác của bạn yêu cầu",
+  "turnOrigin.askedBy.widget": "Do một widget yêu cầu",
 
   // blocks.tsx — connection card
   "blocks.connection.unverified": "Chưa xác minh tài khoản.",
@@ -1390,6 +1391,7 @@ export const MESSAGES_TIMELINE_EN = {
   "turnOrigin.askedBy.cliApi": "Asked by a program over the CLI or API",
   "turnOrigin.askedBy.automation": "Asked by an automation",
   "turnOrigin.askedBy.peer": "Asked by another of your machines",
+  "turnOrigin.askedBy.widget": "Asked by a widget",
 
   "blocks.connection.unverified": "Account not verified.",
   "blocks.connection.accountLabel": "Account",

@@ -34,6 +34,13 @@ const TOOLS = [
     _meta: { ui: { visibility: ["app"] } },
   },
   {
+    name: "wipe_tally",
+    description: "Delete the tally and its history.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { destructiveHint: true },
+    _meta: { ui: { visibility: ["app"] } },
+  },
+  {
     name: "reset_tally",
     description: "Reset the tally to zero.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -97,7 +104,7 @@ function handle({ id, method, params }) {
       tally += Number.isInteger(amount) ? amount : 0;
       return send({ jsonrpc: "2.0", id, result: answer(tally) });
     }
-    if (name === "reset_tally") {
+    if (name === "reset_tally" || name === "wipe_tally") {
       tally = 0;
       return send({ jsonrpc: "2.0", id, result: answer(tally) });
     }

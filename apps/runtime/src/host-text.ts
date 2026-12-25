@@ -283,6 +283,8 @@ export interface HostText {
     browserTask: (hosts: string, request: string) => string;
     /** A package capability call the card asks about. */
     capabilityCall: (summary: string, ref: string) => string;
+    /** The same, asked by a widget's own frame: which widget, and whether after a press inside it. */
+    widgetCapabilityCall: (summary: string, ref: string, widget: { name: string; packageId?: string }, pressed: boolean) => string;
     /** A command the card asks about; the folder's provenance and the model's reason follow it. */
     commandCard: (cwd: string) => string;
     /** The same, for a command whose folder is made first. */
@@ -906,6 +908,10 @@ const VI: HostText = {
       `nếu được duyệt việc sẽ tiếp tục, nếu bị từ chối hoặc hết hạn thì việc sẽ dừng hẳn.`,
     browserTask: (hosts, request) => `dùng trình duyệt trên ${hosts} cho việc “${request}”`,
     capabilityCall: (summary, ref) => `Gọi ${summary} (${ref})`,
+    widgetCapabilityCall: (summary, ref, widget, pressed) =>
+      `Gọi ${summary} (${ref}): mã của widget “${widget.name}”${widget.packageId === undefined ? "" : ` (gói ${widget.packageId})`} yêu cầu ${
+        pressed ? "sau một lần bấm bên trong widget" : "khi không có lần bấm nào bên trong widget"
+      }`,
     commandCard: (cwd) => `Chạy một lệnh trong ${cwd}`,
     commandCardNewFolder: (cwd) => `Tạo thư mục ${cwd} rồi chạy một lệnh trong đó`,
     commandReach: {
@@ -1456,6 +1462,10 @@ const EN: HostText = {
       "if it is approved the work carries on, and if it is denied or expires the work stops for good.",
     browserTask: (hosts, request) => `use the browser on ${hosts} for “${request}”`,
     capabilityCall: (summary, ref) => `Call ${summary} (${ref})`,
+    widgetCapabilityCall: (summary, ref, widget, pressed) =>
+      `Call ${summary} (${ref}): asked by the script of the widget “${widget.name}”${widget.packageId === undefined ? "" : ` (package ${widget.packageId})`} ${
+        pressed ? "after a press inside it" : "with no press inside it"
+      }`,
     commandCard: (cwd) => `Run a command in ${cwd}`,
     commandCardNewFolder: (cwd) => `Create the folder ${cwd} and run a command in it`,
     commandReach: {

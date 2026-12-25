@@ -895,13 +895,14 @@ export function PinnedLiveSurface({
             tools={tools}
             callTool={mcpAppToolCaller({
               tools,
-              invoke: (binding, args) =>
+              invoke: (binding, args, framePress) =>
                 client.invokeAction(conversationId, instanceId, {
                   actionBindingId: binding.actionBindingId,
                   expectedRevision: live.revision,
                   expectedBindingDigest: binding.bindingDigest,
                   input: args,
                   invocationId: randomUuid(),
+                  framePress,
                 }),
               t,
               onTimeline,
@@ -1106,6 +1107,7 @@ export function PinnedLiveSurface({
                     expectedBindingDigest: binding.bindingDigest,
                     input: press.input,
                     invocationId: press.invocationId,
+                    framePress: press.framePress,
                   }),
               },
               bindings: live.bindings,

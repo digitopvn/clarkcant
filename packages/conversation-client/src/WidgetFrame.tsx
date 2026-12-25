@@ -23,6 +23,7 @@ import {
   type FrameStateOutcome,
 } from "@clarkcant/widget-host/session";
 
+import { freshFramePress } from "./frame-press.ts";
 import { registerMountedFrame } from "./frame-performs.ts";
 import { keepFootprint, noteFootprint } from "./host-question-place.ts";
 import { useLocale, useT } from "./i18n/locale-context.tsx";
@@ -107,6 +108,8 @@ export interface WidgetFrameProps {
     input: Record<string, unknown>;
     expectedRevision: number;
     invocationId: string;
+    /** Whether the page saw a fresh press inside this frame as the frame asked (`freshFramePress`). */
+    framePress: boolean;
   }) => Promise<FrameActionOutcome>;
   chrome: {
     focus: () => void;
@@ -347,13 +350,16 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
        * The wait is bounded; when it runs out, or the node refuses the description twice, the press is refused with a
        * sentence that says what happens next.
        */
-      invokeAction: (intent) =>
-        gatePress(
+      invokeAction: (intent) => {
+        // Read as the frame asks, before the wait below: what the person pressed just now, not after it.
+        const press = freshFramePress(frame);
+        return gatePress(
           semantic,
           latest.current.contextBindings?.includes(intent.actionBindingId) === true,
-          () => latest.current.invokeAction(intent),
+          async () => latest.current.invokeAction({ ...intent, framePress: await press }),
           (): FrameActionOutcome => ({ status: "refused", message: translate.current("widgets.frame.semanticNotSent") }),
-        ),
+        );
+      },
       chrome: {
         focus: () => latest.current.chrome.focus(),
         // The frame is sized here, within bounds, because the widget cannot see its own box from inside an opaque

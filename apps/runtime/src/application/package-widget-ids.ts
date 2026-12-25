@@ -26,6 +26,11 @@ const HOST_DEFINITION_DIGESTS: ReadonlyMap<string, string> = new Map(
   CATALOG_DEFINITIONS.map((definition) => [definition.id, definitionDigest(definition)]),
 );
 
+/** Whether the host itself has a widget of this id, which it draws unless a package's own definition replaces it. */
+export function hostProvides(definitionId: string): boolean {
+  return HOST_DEFINITION_DIGESTS.has(definitionId);
+}
+
 /** This node's records, which name the files each installed generation was made from. */
 export interface InstallRecords {
   db: Database;

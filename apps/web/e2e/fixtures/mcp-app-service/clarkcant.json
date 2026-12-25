@@ -29,6 +29,12 @@
           "effectCategory": "local-write"
         },
         {
+          "tool": "wipe_tally",
+          "ref": "com.example.tally.wipe@1",
+          "summary": "Delete the tally history",
+          "effectCategory": "destructive"
+        },
+        {
           "tool": "reset_tally",
           "ref": "com.example.tally.reset@1",
           "summary": "Reset the tally to zero",

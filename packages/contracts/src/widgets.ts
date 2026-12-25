@@ -501,6 +501,12 @@ export const actionInvocationSchema = z
      */
     variant: z.literal(VIEW_STATE_WRITE_VARIANT).optional(),
     /**
+     * The page saw a fresh press inside the widget's frame before this press (`document.activeElement` is the frame and
+     * the browser still counts the activation). Honoured only from the node's own page and only for a frame's binding;
+     * absent or false, the frame's call is decided as its script's, not the person's.
+     */
+    framePress: z.boolean().optional(),
+    /**
      * The order of a player's state-only writes, required with `variant: "view-state"` and refused without it.
      *
      * A positive integer that grows with every write one player makes and keeps growing across page loads: the host

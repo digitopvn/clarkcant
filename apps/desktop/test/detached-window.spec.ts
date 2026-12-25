@@ -581,6 +581,13 @@ describe("the relayed intent", () => {
     expect(reviewed.ok).toBe(true);
   });
 
+  it("carries what the window's page saw of a press inside the frame, only as true or false", () => {
+    const intent = { instanceRef: "widget_1", actionBindingId: "bind_1", expectedRevision: 4, input: {} };
+    expect(reviewDetachedIntent({ ...intent, framePress: true }).ok).toBe(true);
+    expect(reviewDetachedIntent({ ...intent, framePress: "true" }).ok).toBe(false);
+    expect(reviewDetachedIntent({ ...intent, framePress: 1 }).ok).toBe(false);
+  });
+
   it("refuses an intent that tries to act as the host", () => {
     /*
      * The window holds no token, so it cannot invoke anything itself. An intent carrying one is an attempt to act

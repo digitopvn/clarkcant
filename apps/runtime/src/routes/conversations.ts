@@ -2212,14 +2212,21 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
         issues: body.error.issues.slice(0, 8).map((issue) => `${issue.path.join(".")}: ${issue.message}`),
       });
     }
-    const { variant, sequence, ...fields } = body.data;
+    const { variant, sequence, framePress, ...fields } = body.data;
     const invocation = {
       ...fields,
       conversationId,
       principalId: runtime.identity.ownerPrincipalId,
       ...(sequence === undefined ? {} : { sequence }),
     };
-    const result = variant === VIEW_STATE_WRITE_VARIANT ? writeWidgetViewState(services, invocation) : await invokeWidgetAction(services, invocation, "click", composerSurface(request).origin);
+    const asked = composerSurface(request);
+    const result =
+      variant === VIEW_STATE_WRITE_VARIANT
+        ? writeWidgetViewState(services, invocation)
+        : await invokeWidgetAction(services, invocation, "click", asked.origin, {
+            // Only the node's own page can say a press stood behind a frame's call (`WidgetActionOptions.framePress`).
+            framePress: asked.surface === "composer" && framePress === true,
+          });
 
     if (result.ok) {
       touchWidget(runtime.db, conversationId, instanceId);

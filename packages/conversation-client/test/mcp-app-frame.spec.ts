@@ -17,18 +17,18 @@ describe("an MCP app's tool call", () => {
     const call = mcpAppToolCaller({
       tools,
       t,
-      invoke: async (binding, args) => {
-        pressed.push([binding.actionBindingId, args]);
+      invoke: async (binding, args, framePress) => {
+        pressed.push([binding.actionBindingId, args, framePress]);
         return answered({ output: "The tally is 1.", structuredContent: { count: 1 } });
       },
     });
-    expect(await call("add_to_tally", { amount: 1 })).toEqual({
+    expect(await call("add_to_tally", { amount: 1 }, true)).toEqual({
       content: [{ type: "text", text: "The tally is 1." }],
       structuredContent: { count: 1 },
       isError: false,
     });
-    expect(pressed).toEqual([["bind_1", { amount: 1 }]]);
-    expect(await call("reset_tally", {})).toMatchObject({ isError: true });
+    expect(pressed).toEqual([["bind_1", { amount: 1 }, true]]);
+    expect(await call("reset_tally", {}, true)).toMatchObject({ isError: true });
     expect(pressed).toHaveLength(1);
   });
 
@@ -45,8 +45,8 @@ describe("an MCP app's tool call", () => {
         throw new GatewayError(403, "POLICY_DENIED", "your policy does not allow this");
       },
     });
-    expect(await call("add_to_tally", { amount: 1 })).toEqual({ content: [{ type: "text", text: "mcpApp.awaitingApproval" }], isError: true });
-    expect(await call("add_to_tally", { amount: 2 })).toEqual({
+    expect(await call("add_to_tally", { amount: 1 }, false)).toEqual({ content: [{ type: "text", text: "mcpApp.awaitingApproval" }], isError: true });
+    expect(await call("add_to_tally", { amount: 2 }, false)).toEqual({
       content: [{ type: "text", text: "POLICY_DENIED: your policy does not allow this" }],
       isError: true,
     });

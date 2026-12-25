@@ -57,6 +57,7 @@ export interface DetachedBridge {
     expectedRevision: number;
     input: Record<string, unknown>;
     invocationId?: string;
+    framePress?: boolean;
   }): Promise<{ ok: boolean; result?: unknown; refused?: string; code?: string; details?: Record<string, unknown> }>;
   release(): Promise<{ ok: boolean }>;
   onAppearance?(listener: (snapshot: unknown) => void): () => void;

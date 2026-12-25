@@ -7,6 +7,7 @@ import {
 } from "@clarkcant/widget-host/mcp-app-session";
 
 import { type ActionInvocationResult, codedMessage, type McpAppLiveResponse } from "./api.ts";
+import { freshFramePress } from "./frame-press.ts";
 import { useLocale, useT } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
 import { useWidgetAppearance } from "./use-widget-appearance.ts";
@@ -32,18 +33,18 @@ export type McpAppToolBinding = NonNullable<McpAppLiveResponse["tools"]>[number]
  */
 export function mcpAppToolCaller(input: {
   tools: readonly McpAppToolBinding[];
-  invoke: (binding: McpAppToolBinding, args: Record<string, unknown>) => Promise<ActionInvocationResult>;
+  invoke: (binding: McpAppToolBinding, args: Record<string, unknown>, framePress: boolean) => Promise<ActionInvocationResult>;
   t: (key: MessageKey) => string;
   onTimeline?: (timeline: ActionInvocationResult["timeline"]) => void;
   onRefused?: () => void;
-}): (name: string, args: Record<string, unknown>) => Promise<McpAppCallResult> {
+}): (name: string, args: Record<string, unknown>, framePress: boolean) => Promise<McpAppCallResult> {
   const failed = (text: string): McpAppCallResult => ({ content: [{ type: "text", text }], isError: true });
-  return async (name, args) => {
+  return async (name, args, framePress) => {
     const binding = input.tools.find((entry) => entry.name === name);
     if (binding === undefined) return failed(input.t("shell.live.actionUnbound"));
     let result: ActionInvocationResult;
     try {
-      result = await input.invoke(binding, args);
+      result = await input.invoke(binding, args, framePress);
     } catch (cause) {
       input.onRefused?.();
       return failed(codedMessage(cause));
@@ -67,7 +68,7 @@ export interface McpAppFrameProps {
   title: string;
   app: NonNullable<McpAppLiveResponse["app"]>;
   tools: readonly McpAppToolBinding[];
-  callTool: (name: string, args: Record<string, unknown>) => Promise<McpAppCallResult>;
+  callTool: (name: string, args: Record<string, unknown>, framePress: boolean) => Promise<McpAppCallResult>;
   /** Puts the host's question about opening this address beside the frame. */
   openExternal: (url: string) => void;
 }
@@ -137,7 +138,7 @@ export function McpAppFrame(input: McpAppFrameProps): ReactElement {
         platform: "web",
         containerDimensions: { width: frame.clientWidth, maxHeight: 1200 },
       }),
-      callTool: (name, args) => latest.current.callTool(name, args),
+      callTool: (name, args, framePress) => latest.current.callTool(name, args, framePress),
       openLink: (url) => {
         if (webAddress(url) === undefined) return false;
         latest.current.openExternal(url);
@@ -151,7 +152,7 @@ export function McpAppFrame(input: McpAppFrameProps): ReactElement {
     });
     session.current = live;
     const onMessage = (event: MessageEvent): void => {
-      if (frame.contentWindow !== null && event.source === frame.contentWindow) live.accept(event.data);
+      if (frame.contentWindow !== null && event.source === frame.contentWindow) live.accept(event.data, freshFramePress(frame));
     };
     window.addEventListener("message", onMessage);
     return () => {

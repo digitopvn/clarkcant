@@ -89,22 +89,49 @@ export interface EffectAction {
  *   runs it only when it stays on this machine. `origin` is the turn's, as for `interactive`.
  * - `system`: the node's own work, which nobody asked for.
  *
+ * - `frame`: a call made by the script of a widget's own frame. The script can call whenever it likes, so the call is
+ *   not the person's instruction by itself: `pressed` says whether the node's own page saw a fresh press inside that
+ *   frame. A read runs as before. Without a press anything else is asked. With one, a local or external write is the
+ *   person's act, and a destructive, financial, communication or media-capture effect is still asked, because the person
+ *   pressed something the frame drew.
+ *
  * An interactive intent carries who asked for the turn (`TurnOrigin`), as the node recorded it when it accepted the
  * message. By default it changes nothing: a program on a machine surface is decided exactly like the person. It matters
- * only when the person opted into `machineTurns: "ask"`. Absent is the person.
+ * when the person opted into `machineTurns: "ask"`, and for `widget`: a turn a press inside a widget's frame started is
+ * held to what such a press covers. Absent is the person.
  */
 export type ExecutionIntent =
+  | { kind: "frame"; pressed: boolean }
   | { kind: "interactive"; origin?: TurnOrigin }
   | { kind: "delegated"; allowedCategories: readonly EffectCategory[] }
   | { kind: "persistent"; allowedCategories: readonly EffectCategory[] }
   | { kind: "proposed"; origin?: TurnOrigin }
   | { kind: "system" };
 
+/**
+ * What a press inside a widget's frame can stand for. The frame drew what was pressed, so it stands for a write and not
+ * for an effect that cannot be taken back, spends money, speaks for the person or records them.
+ */
+const COVERED_BY_A_FRAME_PRESS: ReadonlySet<EffectCategory> = new Set<EffectCategory>(["read", "local-write", "external-write"]);
+
+/** Whether a widget's frame is behind this effect: its own call, or a turn a press inside it started. */
+function fromAWidgetFrame(intent: ExecutionIntent): boolean {
+  return intent.kind === "frame" || ((intent.kind === "interactive" || intent.kind === "proposed") && intent.origin === "widget");
+}
+
+/** Whether what came from a widget's frame may go on without asking: a read, or a write straight after a press. */
+function coveredForAFrame(intent: ExecutionIntent, category: EffectCategory): boolean {
+  if (category === "read") return true;
+  return (intent.kind !== "frame" || intent.pressed) && COVERED_BY_A_FRAME_PRESS.has(category);
+}
+
 /** Whether a person's instruction stands behind an effect of this category. */
 export function intentCovers(intent: ExecutionIntent, category: EffectCategory): boolean {
   switch (intent.kind) {
+    case "frame":
+      return coveredForAFrame(intent, category);
     case "interactive":
-      return true;
+      return intent.origin !== "widget" || coveredForAFrame(intent, category);
     case "delegated":
     case "persistent":
       return intent.allowedCategories.includes(category);
@@ -337,6 +364,24 @@ export function decideExecution(question: ExecutionQuestion): PolicyDecision {
       action,
       `another node handed this over and this node's owner did not allow it ${action.category} effects`,
       "work a peer handed over runs only within what this node's owner allowed that peer",
+    );
+  }
+
+  /*
+   * A widget frame's script, and what it reaches through a turn it started.
+   *
+   * Above an "execute" rule and every mode, like the delegated check: a rule saying a category may run unasked was
+   * written about what the person and Clark do, not about a script that can call whenever it likes. A deny rule and a
+   * prohibition are read before this, so it never loosens one.
+   */
+  if (fromAWidgetFrame(question.intent) && !coveredForAFrame(question.intent, action.category)) {
+    const pressed = question.intent.kind !== "frame" || question.intent.pressed;
+    return askFor(
+      action,
+      pressed
+        ? `a widget asked for a ${action.category} effect`
+        : `a widget asked for a ${action.category} effect with no press inside it`,
+      "what a widget's own script asks for is approved by the person unless it is a read, or a write straight after a press",
     );
   }
 
