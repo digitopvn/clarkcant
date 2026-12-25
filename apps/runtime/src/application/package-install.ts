@@ -1099,6 +1099,7 @@ async function installHolding(
   const outcome = installFromEntry(coordination, {
     entry: resolvedEntry,
     directory: directoryForInstall,
+    listedSource: entry.source,
     platform,
     ownerPrincipalId: principalId,
     codeGeneration: conductor.newId("codegen"),

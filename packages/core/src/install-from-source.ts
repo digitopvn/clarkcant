@@ -95,6 +95,11 @@ export interface InstallFromSourceInput {
    * (`PackageGeneration.skippedFacets`).
    */
   skippedFacets?: readonly RecordedSkippedFacet[];
+  /**
+   * The source the directory listed, when `source` is this node's fetched copy of it. It names where the package came
+   * from (`sourceTier`, `rationale`) and nothing else: the bytes installed and checked are still `source`'s.
+   */
+  listedSource?: PackageSource;
 }
 
 export type InstallOutcome =
@@ -136,6 +141,14 @@ export function installFromSource(deps: InstallDeps, input: InstallFromSourceInp
   });
   if (!resolved.ok) return { ok: false, code: resolved.code, message: resolved.message };
 
+  const listed = input.listedSource;
+  const provenance =
+    listed?.kind === "npm"
+      ? { sourceTier: "curated-registry" as const, rationale: `npm ${listed.name}@${listed.version}` }
+      : listed?.kind === "git"
+        ? { sourceTier: "curated-registry" as const, rationale: `git ${listed.url}@${listed.ref}` }
+        : { sourceTier: resolved.resolved.sourceTier, rationale: resolved.resolved.rationale };
+
   const at = deps.now();
   const requested = input.requestedCapabilityRefs.map((ref) => capabilityRefSchema.parse(ref) as CapabilityRef);
   const granted = input.grantedCapabilities.map((ref) => capabilityRefSchema.parse(ref) as CapabilityRef);
@@ -169,8 +182,8 @@ export function installFromSource(deps: InstallDeps, input: InstallFromSourceInp
       version: resolved.resolved.version,
       artifactUrl: resolved.resolved.artifactUrl,
       digest: resolved.resolved.digest,
-      rationale: resolved.resolved.rationale,
-      sourceTier: resolved.resolved.sourceTier,
+      rationale: provenance.rationale,
+      sourceTier: provenance.sourceTier,
     },
     requestedCapabilityRefs: requested,
     grantedCapabilities: granted,

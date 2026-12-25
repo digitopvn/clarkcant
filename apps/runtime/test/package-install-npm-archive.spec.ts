@@ -111,6 +111,13 @@ describe("installing an archive the CLI packed, from an npm registry", () => {
       const body = response.body as Record<string, unknown>;
       expect((body["installed"] as Record<string, unknown>)["packageId"]).toBe(entry.packageId);
       expect(body["state"]).toBe("active");
+
+      // Recorded as what the listing named, not as the folder this node unpacked it into.
+      const listed = (await get("/packages")).body as { packages: { source: Record<string, string> }[] };
+      expect(listed.packages[0]?.source).toMatchObject({
+        sourceTier: "curated-registry",
+        rationale: `npm quick-notes@${entry.version}`,
+      });
     } finally {
       await registry.close();
     }
