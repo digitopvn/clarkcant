@@ -931,6 +931,10 @@ than a page can redo while a person drags.
 - **An edit on older rows is refused, and its words are kept.** When something else changed the surface first, the node
   answers `REVISION_MISMATCH`. The page then shows the newest rows, says beside them what the person had changed, and
   makes the change again only when they ask.
+- **An edit the node never got is said at once.** When the request cannot reach the node, the page checks the connection,
+  keeps the change on screen, says it is not confirmed as saved, and keeps the words in the tab, so a reload does not lose
+  them. Once the node answers again the change is compared with what the node holds: already there, nothing more is said;
+  otherwise it is offered as above.
 - **A change to many rows can wait.** A proposed one lists each row and total before and after, moves nothing, and is
   applied or dropped.
 - **Where a value came from is said.** Each value is from the person, from a file, said by Clark to be from a file (`stated`),

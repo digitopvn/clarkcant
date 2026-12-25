@@ -1,4 +1,5 @@
 import {
+  compositionEditSchema,
   type CellValue,
   type CompositionColumn,
   type CompositionDataSpec,
@@ -26,11 +27,19 @@ export interface UnkeptEdit {
   edit: CompositionEdit;
   gesture: string;
   summary?: EditSummary;
-  /** `outdated`: the surface had changed meanwhile. `refused`: the node decided against it. `unknown`: no answer came. */
-  answer: "outdated" | "refused" | "unknown";
-  /** The document on screen when it was sent. Nothing is said until the node has been read again. */
-  base: CompositionDocument;
+  /**
+   * `outdated`: the surface had changed meanwhile. `refused`: the node decided against it. `unknown`: no answer came.
+   * `unreachable`: the node could not be asked, so this is said at once rather than after the next read.
+   */
+  answer: (typeof ANSWERS)[number];
+  /**
+   * The document on screen when it was sent. Nothing is said until the node has been read again. Absent for one kept
+   * through a reload: whatever is read after it is newer.
+   */
+  base?: CompositionDocument | undefined;
 }
+
+const ANSWERS = ["outdated", "refused", "unknown", "unreachable"] as const;
 
 export const MAX_UNKEPT = 20;
 
@@ -66,7 +75,7 @@ function afterGesture(document: CompositionDocument, gesture: string): Compositi
 export function stillUnkept(entries: readonly UnkeptEdit[], document: CompositionDocument, context: CompositionEditContext): UnkeptEdit[] {
   return entries.filter((entry) => {
     if (entry.base === document) return false;
-    const kept = entry.answer === "unknown" ? afterGesture(document, entry.gesture) : undefined;
+    const kept = entry.answer === "unknown" || entry.answer === "unreachable" ? afterGesture(document, entry.gesture) : undefined;
     if (kept !== undefined) {
       if (entry.edit.kind !== "move" && entry.edit.kind !== "place") return false;
       const last = applyCompositionEdit(kept, entry.edit, context);
@@ -76,6 +85,51 @@ export function stillUnkept(entries: readonly UnkeptEdit[], document: Compositio
     const outcome = applyCompositionEdit(document, entry.edit, context);
     return !outcome.ok || outcome.changed;
   });
+}
+
+type UnkeptStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+/** One entry for each surface. The prefix is what signing this browser out removes (`forgetEverythingKept`). */
+const storageKey = (instanceId: string): string => `cc_unkept:${instanceId}`;
+
+/** The tab's storage, as for a message half written (`saved-draft.ts`): kept through a reload and nowhere else. */
+function tabStorage(): UnkeptStorage | undefined {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What this tab had not managed to save on a surface when it was last here. */
+export function readUnkept(instanceId: string, storage = tabStorage()): UnkeptEdit[] {
+  try {
+    const kept: unknown = JSON.parse(storage?.getItem(storageKey(instanceId)) ?? "[]");
+    if (!Array.isArray(kept)) return [];
+    return kept.slice(-MAX_UNKEPT).flatMap((value: unknown): UnkeptEdit[] => {
+      const { operation, edit, gesture, answer, summary } = (value ?? {}) as Record<string, unknown>;
+      const read = compositionEditSchema.safeParse(edit);
+      if (!read.success || typeof gesture !== "string" || (operation !== "data.edit" && operation !== "data.propose")) return [];
+      const said = ANSWERS.find((known) => known === answer);
+      if (said === undefined) return [];
+      const described = typeof summary === "object" && summary !== null && (summary as { kind?: unknown }).kind === read.data.kind;
+      return [{ operation, edit: read.data, gesture, answer: said, ...(described ? { summary: summary as EditSummary } : {}) }];
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** Keep one change through a reload, or forget it when there is no entry: the node has it, or the person let it go. */
+export function rememberUnkept(instanceId: string, gesture: string, entry?: UnkeptEdit, storage = tabStorage()): void {
+  try {
+    const others = readUnkept(instanceId, storage).filter((held) => held.gesture !== gesture);
+    const entries = entry === undefined ? others : withUnkept(others, entry);
+    if (entries.length === 0) storage?.removeItem(storageKey(instanceId));
+    else storage?.setItem(storageKey(instanceId), JSON.stringify(entries.map(({ base: _base, ...entry }) => entry)));
+  } catch {
+    // Storage that is full or denied costs the copy, never the change on screen.
+  }
 }
 
 export interface UnkeptValue {

@@ -134,7 +134,8 @@ interface PicturePick {
 }
 
 /** `outdated` is a refusal too: the surface had changed since the one the person was looking at. */
-type PickOutcome = "accepted" | "refused" | "outdated" | "unknown";
+/** `unreachable`: the request did not get to the node, or no answer came in time; no newer read will follow at once. */
+type PickOutcome = "accepted" | "refused" | "outdated" | "unknown" | "unreachable";
 
 /**
  * Both live hosts send graph events in order. Keep the newest click first, then earlier pending clicks and

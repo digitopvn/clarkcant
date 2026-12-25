@@ -290,6 +290,10 @@ describe("a pinned live widget's refusal", () => {
     expect(liveActionRefusal(error, en)).toBe(en("shell.live.revisionMismatch"));
   });
 
+  it("says the node could not be reached, not the browser's words for a request that never arrived", () => {
+    expect(liveActionRefusal(new TypeError("Failed to fetch"), en)).toBe(en("shell.connection.unreachable"));
+  });
+
   it("shows the node's reason for any other refusal, never its code", () => {
     expect(liveActionRefusal(new GatewayError(403, "PERSON_ONLY", "only the person may do this"), en)).toBe("only the person may do this");
   });

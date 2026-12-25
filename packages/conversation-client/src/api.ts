@@ -1207,6 +1207,8 @@ export class GatewayClient {
   readonly #packageListeners = new Set<() => void>();
   readonly #modelListeners = new Set<() => void>();
   readonly #credentialListeners = new Set<() => void>();
+  readonly #lostListeners = new Set<() => void>();
+  readonly #reconnectListeners = new Set<() => void>();
 
   /**
    * The workspace, its scenes and references to things on the node. Every write carries an id the node answers once, so
@@ -1237,7 +1239,18 @@ export class GatewayClient {
   constructor(options: GatewayClientOptions) {
     this.#baseUrl = options.baseUrl.replace(/\/$/, "");
     this.#token = options.token;
-    const send = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    const transport = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    const send: typeof fetch = async (input, init) => {
+      try {
+        return await transport(input, init);
+      } catch (cause) {
+        // A request the caller gave up on says nothing about the node; one that could not arrive may.
+        if (cause instanceof TypeError || (cause instanceof Error && cause.name === "TimeoutError")) {
+          for (const listener of this.#lostListeners) listener();
+        }
+        throw cause;
+      }
+    };
     const session = options.session;
     this.#session = session;
     this.#fetch =
@@ -1249,6 +1262,27 @@ export class GatewayClient {
             return response;
           };
     this.#appVersion = options.appVersion;
+  }
+
+  /** Told of every request that did not reach the node, whatever sent it, so the connection can be checked at once. */
+  onRequestLost(listener: () => void): () => void {
+    this.#lostListeners.add(listener);
+    return () => {
+      this.#lostListeners.delete(listener);
+    };
+  }
+
+  /** Told when the node answers again after it did not, so what could not be read then is read now. */
+  onReconnect(listener: () => void): () => void {
+    this.#reconnectListeners.add(listener);
+    return () => {
+      this.#reconnectListeners.delete(listener);
+    };
+  }
+
+  /** Called by whatever watches the connection (`useConnectionStatus`). */
+  noteReconnected(): void {
+    for (const listener of this.#reconnectListeners) listener();
   }
 
   /** The desktop bridge may still be handing over this window’s session. Only the node can authenticate it. */

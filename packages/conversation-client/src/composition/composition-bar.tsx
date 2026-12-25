@@ -118,13 +118,15 @@ function Gap({ gap, state, editable, onEdit }: { gap: CompositionGap; state: Gap
 /** What the person changed and the node did not keep: their words, what is there now, and one press to change it again. */
 function Unkept({ handle, locale }: { handle: CompositionHandle; locale: PartLocale }): ReactElement | null {
   const t = useT();
-  const { unkept, spec, derived, editable } = handle;
+  const { unkept, spec, editable, unreached } = handle;
+  // While the node has not been reached the rows here still show the change, so there is nothing to compare it with.
+  const derived = unreached ? [] : handle.derived;
   if (unkept.length === 0) return null;
   const words = { none: t("composition.value.none"), note: t("composition.sketch.note"), example: t("composition.sketch.examples"), step: t("composition.gap.step") };
   return (
     <section className="cc-proposal" role="alert" data-composition-unkept={unkept.length} aria-label={t("composition.unkept.title")}>
       <h4>{t("composition.unkept.title")}</h4>
-      <p>{t(unkept.some((entry) => entry.answer === "outdated") ? "composition.unkept.outdated" : "composition.unkept.refused")}</p>
+      <p>{t(unreached ? "composition.unkept.unreachable" : unkept.some((entry) => entry.answer === "outdated") ? "composition.unkept.outdated" : "composition.unkept.refused")}</p>
       <ul>
         {unkept.map((entry) => (
           <li key={entry.gesture} data-unkept-edit={entry.edit.kind}>
@@ -135,7 +137,7 @@ function Unkept({ handle, locale }: { handle: CompositionHandle; locale: PartLoc
           </li>
         ))}
       </ul>
-      {editable && (
+      {editable && !unreached && (
         <div className="cc-row-actions">
           <button type="button" className="cc-action" data-emphasis="primary" data-unkept-again="true" onClick={(event) => { focusUndo(event.currentTarget); handle.settleUnkept(true); }}>{t("composition.unkept.again")}</button>
           <button type="button" className="cc-action" data-unkept-drop="true" onClick={(event) => { focusUndo(event.currentTarget); handle.settleUnkept(false); }}>{t("composition.unkept.drop")}</button>

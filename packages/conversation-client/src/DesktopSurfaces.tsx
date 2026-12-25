@@ -19,7 +19,7 @@ import {
 } from "./api.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import { DashboardTools } from "./dashboard/dashboard-tools.tsx";
-import { liveActionRefusal, nodeDecidedRefusal } from "./node-view-refusal.ts";
+import { liveActionRefusal, nodeDecidedRefusal, retryableFailure } from "./node-view-refusal.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS, type MessageKey } from "./i18n/messages.ts";
 import { compositionPictures, liveCompositionData } from "./composition/composition-view.ts";
@@ -419,11 +419,11 @@ export function PinnedLiveSurface({
       return true;
     } catch (cause) {
       if (submitted !== queue.submitted) return false;
-      setNotice(cause instanceof Error ? cause.message : String(cause));
+      setNotice(liveActionRefusal(cause, t));
       setOwnership("error");
       return false;
     }
-  }, [client, conversationId, instanceId]);
+  }, [client, conversationId, instanceId, t]);
 
   /*
    * A fresh URL for the mounted frame, when it has to load its document after the old URL's grant lapsed.
@@ -491,9 +491,7 @@ export function PinnedLiveSurface({
         setNotice(
           cause instanceof GatewayError && cause.code === "ALREADY_OWNED"
             ? t("shell.live.ownedElsewhere")
-            : cause instanceof Error
-              ? cause.message
-              : String(cause),
+            : liveActionRefusal(cause, t),
         );
       }
       await load();
@@ -552,6 +550,12 @@ export function PinnedLiveSurface({
       void client.releaseLiveOwner(conversationId, instanceId, ownerToken.current).catch(() => undefined);
     };
   }, [client, conversationId, instanceId, active, load, forgetFrameRead]);
+
+  // A surface that could not be read while the node was away is read as soon as it answers, not at the next re-claim.
+  useEffect(
+    () => client.onReconnect(() => { if (ownershipNow.current === "error") leaseRefresh.current?.now(); }),
+    [client],
+  );
 
   const watchesServices =
     active && live?.kind === "isolated-frame" && live.bindings.some((entry) => entry.available !== undefined);
@@ -1057,9 +1061,10 @@ export function PinnedLiveSurface({
                     } catch (cause: unknown) {
                       queue.lost ||= isCompositionOperation(intent.action);
                       const outdated = cause instanceof GatewayError && cause.code === "REVISION_MISMATCH";
-                      onSettled?.(outdated ? "outdated" : nodeDecidedRefusal(cause) ? "refused" : "unknown");
+                      const lost = retryableFailure(cause);
+                      onSettled?.(outdated ? "outdated" : nodeDecidedRefusal(cause) ? "refused" : lost ? "unreachable" : "unknown");
                       // An edit of the tables says so itself, with what the person had written (`unkept-edits.ts`).
-                      if (!outdated || !("edit" in intent.input)) setNotice(liveActionRefusal(cause, t));
+                      if (!(outdated || lost) || !("edit" in intent.input)) setNotice(liveActionRefusal(cause, t));
                     } finally {
                       queue.pending -= 1;
                       if (queue.pending === 0) await load();

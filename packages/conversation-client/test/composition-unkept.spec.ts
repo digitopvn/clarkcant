@@ -21,7 +21,7 @@ import { PartFooter } from "../src/composition/part-footer.tsx";
 import { type PartHost, PartHostProvider } from "../src/composition/part-host.tsx";
 import { PicksView, placeBefore } from "../src/composition/picks-view.tsx";
 import { RowFields } from "../src/composition/row-fields.tsx";
-import { MAX_UNKEPT, type UnkeptEdit, stillUnkept, unkeptValues, withUnkept, withoutGesture } from "../src/composition/unkept-edits.ts";
+import { MAX_UNKEPT, type UnkeptEdit, readUnkept, rememberUnkept, stillUnkept, unkeptValues, withUnkept, withoutGesture } from "../src/composition/unkept-edits.ts";
 import type { CompositionHandle } from "../src/composition/use-composition.ts";
 import { LocaleProvider } from "../src/i18n/locale-context.tsx";
 import { CATALOGS, type MessageKey } from "../src/i18n/messages.ts";
@@ -126,6 +126,54 @@ describe("a change the node did not keep", () => {
     expect(reading).toContain("bạn sửa thành “7 s”");
     expect(reading).not.toContain("data-unkept-again");
     expect(entry.summary === undefined ? "" : describeSummary(t, entry.summary, spec)).not.toBe("");
+  });
+
+  it("is said at once when the node cannot be reached, with nothing to compare it with and nothing to press yet", () => {
+    const document = changed(start(), LONGER);
+    const nothing = () => undefined;
+    const handle = {
+      spec: FILM, derived: deriveTables(FILM, document.tables), sections: [], availability: {}, projected: new Map(), document, kept: document,
+      editable: true, waiting: false, unkept: [unkept(start(), { answer: "unreachable" })], unreached: true, settleUnkept: nothing, edit: () => true, draft: nothing, propose: () => ({ ok: true }), step: nothing,
+    } as unknown as CompositionHandle;
+    const host = { sectionId: "", locale: "vi", editable: true, spec: FILM, tables: handle.derived, shown: [], edit: () => true, draft: nothing } as PartHost;
+    const markup = draw(createElement(CompositionBar, { handle, host, history: false }));
+    expect(markup).toContain(CATALOGS.vi["composition.unkept.unreachable"]);
+    expect(markup).toContain("Dài: “7 s”");
+    expect(markup).not.toContain("đang là");
+    expect(markup).not.toContain("data-unkept-again");
+    expect(markup).not.toContain("data-unkept-drop");
+  });
+});
+
+describe("a change not yet saved when the page is reloaded", () => {
+  const tab = () => {
+    const kept = new Map<string, string>();
+    return { kept, getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) };
+  };
+  const words = { operation: "data.edit", edit: LONGER, gesture: "g1", answer: "unreachable", summary: { kind: "set", table: "scenes", row: "s2", name: "Chợ nổi", fields: ["title", "length"] } } as const;
+
+  it("comes back with the surface, and is judged against the first rows read", () => {
+    const storage = tab();
+    rememberUnkept("instance-1", "g1", { ...words, base: start() }, storage);
+    // Signing this browser out removes everything under this prefix.
+    expect([...storage.kept.keys()]).toEqual(["cc_unkept:instance-1"]);
+    const back = readUnkept("instance-1", storage);
+    expect(back).toEqual([words]);
+    expect(stillUnkept(back, start(), editContext(FILM))).toEqual(back);
+    // The node had it after all: the answer was what got lost.
+    expect(stillUnkept(back, changed(start(), LONGER, "g1"), editContext(FILM))).toEqual([]);
+    expect(readUnkept("instance-2", storage)).toEqual([]);
+  });
+
+  it("keeps nothing once the node has it, and reads nothing it cannot trust", () => {
+    const storage = tab();
+    rememberUnkept("instance-1", "g1", words, storage);
+    rememberUnkept("instance-1", "g1", undefined, storage);
+    expect(storage.kept.size).toBe(0);
+    for (const bad of ["not json", "{}", JSON.stringify([{ ...words, edit: { kind: "drop-everything" } }]), JSON.stringify([{ ...words, answer: "fine" }]), JSON.stringify([null])]) {
+      storage.kept.set("cc_unkept:instance-1", bad);
+      expect(readUnkept("instance-1", storage)).toEqual([]);
+    }
   });
 });
 

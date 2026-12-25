@@ -165,6 +165,27 @@ describe("the conversation's periodic re-claim", () => {
     refresh.stop();
   });
 
+  it("re-claims at once when asked, under the same rules as a tick", async () => {
+    vi.useFakeTimers();
+    const answer = controlled();
+    let paused = true;
+    const claim = vi.fn(() => answer.promise);
+    const onOwner = vi.fn();
+    const refresh = refreshLiveLease({ claim, paused: () => paused, onOwner, refreshMs: 30_000 });
+    refresh.now();
+    expect(claim).not.toHaveBeenCalled();
+    paused = false;
+    refresh.now();
+    refresh.now();
+    expect(claim).toHaveBeenCalledTimes(1);
+    answer.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onOwner).toHaveBeenCalledTimes(1);
+    refresh.stop();
+    refresh.now();
+    expect(claim).toHaveBeenCalledTimes(1);
+  });
+
   it("stops re-claiming once stopped", async () => {
     vi.useFakeTimers();
     const claim = vi.fn(async () => ({}));
