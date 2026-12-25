@@ -2,8 +2,8 @@
  * The transcript, as much of it as the layout shows: all of it in the classic layout and in the stage's chat drawer, and
  * the current turn on the stage with the drawer closed.
  *
- * With the drawer closed it also keeps what the person is watching or working in, and a question or an approval still
- * waiting for them. It is the same transcript either way, so results are the same blocks, widgets and actions in both. On a window wide
+ * With the drawer closed it also keeps what the person is watching or working in, a question or an approval still
+ * waiting for them, and the newest thing made until a later turn makes something else. It is the same transcript either way, so results are the same blocks, widgets and actions in both. On a window wide
  * enough the stage draws a turn's cards itself, and its steps as chips; the transcript leaves those places empty.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
@@ -16,7 +16,7 @@ import { dayStarts } from "./day-labels.ts";
 import { useStageView } from "./shell-store.ts";
 import { useStageSlots, wasSpoken } from "./stage-presence.ts";
 import { StageCards, StageHeadline, StageReferences, StageSteps } from "./stage-results.tsx";
-import { newestResultRange, replyHeadline, resultsIn, turnElapsedMs, turnSteps, withoutLifted, type StageResult } from "./turn-view.ts";
+import { onlyResults, replyHeadline, resultsIn, stageResults, turnElapsedMs, turnSteps, withoutLifted, type StageResult } from "./turn-view.ts";
 
 type Message = VirtualTranscriptProps["messages"][number];
 
@@ -149,31 +149,35 @@ export function StageTranscript({ pending, ...props }: VirtualTranscriptProps & 
   if (!view.active) return <VirtualTranscript {...props} />;
 
   const start = currentTurnStart(messages, props.undoIndex, pending);
-  const [from, to] = view.chatOpen ? newestResultRange(messages) : [start, messages.length];
   const waiting = waitingOnPerson(messages, props.blockActions, Date.now());
   // What is being watched, heard or worked in stays where it is: a card stays a card, and a row stays a row.
   const inCard = (id: string): boolean => playingOnStage.has(id) || (embed?.onCard === true && embed.messageId === id);
   const inRow = (id: string): boolean => playing.has(id) || (embed?.onCard === false && embed.messageId === id);
-  const results: StageResult<Message>[] =
-    view.lift && slots !== undefined
-      ? messages.flatMap((message, index) =>
-          inCard(message.messageId) || (((index >= from && index < to) || waiting.has(message.messageId)) && !inRow(message.messageId))
-            ? resultsIn(messages, index, index + 1)
-            : [],
-        )
-      : [];
+  // The turn's results and what still stands from before it, with the cards waiting for the person and the ones in use.
+  const held = stageResults(messages, start, props.blockActions.answeredQuestions);
+  const heldKeys = new Set(held.map((result) => result.key));
+  const others = messages.flatMap((message, index) =>
+    inCard(message.messageId) || waiting.has(message.messageId) ? resultsIn(messages, index, index + 1).filter((result) => !heldKeys.has(result.key)) : [],
+  );
+  const onStage: StageResult<Message>[] = [...others, ...held].filter((result) => inCard(result.message.messageId) || !inRow(result.message.messageId));
+  const results = view.lift && slots !== undefined ? onStage : [];
   results.forEach((result, index) => {
     if (!inCard(result.message.messageId) || !sides.current.has(result.key)) sides.current.set(result.key, index % 2);
   });
   const lifting = { results: new Set(results.map((result) => result.key)), stepsFrom: view.chatOpen ? undefined : start };
+  // With no room for cards, a result from before the current turn stays in the transcript: the card alone, not the talk.
+  const earlier = view.chatOpen || view.lift ? [] : held.filter((result) => messages.indexOf(result.message) < start);
+  const earlierKeys = new Set(earlier.map((result) => result.key));
+  const earlierMessages = new Set(earlier.map((result) => result.message.messageId));
   const trim = (message: Message, index: number): Message => {
-    const key = `${String(lifting.stepsFrom !== undefined && index >= lifting.stepsFrom)}|${results
+    const cutToResults = index < start && !inRow(message.messageId) && !waiting.has(message.messageId) && earlierMessages.has(message.messageId);
+    const key = `${String(cutToResults)}|${String(lifting.stepsFrom !== undefined && index >= lifting.stepsFrom)}|${results
       .filter((result) => result.message === message)
       .map((result) => result.key)
       .join()}`;
     const kept = trimmed.current.get(message);
     if (kept?.key === key) return kept.message;
-    const next = withoutLifted(message, index, lifting);
+    const next = cutToResults ? onlyResults(message, earlierKeys) : withoutLifted(message, index, lifting);
     trimmed.current.set(message, { key, message: next });
     return next;
   };
@@ -182,7 +186,10 @@ export function StageTranscript({ pending, ...props }: VirtualTranscriptProps & 
   const lifted = new Set(results.map((result) => result.message.messageId));
   const rows = messages
     .map(trim)
-    .filter((message, index) => view.chatOpen || index >= start || inRow(message.messageId) || (waiting.has(message.messageId) && !lifted.has(message.messageId)));
+    .filter(
+      (message, index) =>
+        view.chatOpen || index >= start || inRow(message.messageId) || earlierMessages.has(message.messageId) || (waiting.has(message.messageId) && !lifted.has(message.messageId)),
+    );
   const undone = messages[props.undoIndex];
   const undoneAt = undone === undefined ? props.undoIndex : rows.findIndex((message) => message.messageId === undone.messageId);
   return (
