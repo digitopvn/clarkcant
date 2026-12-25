@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -116,6 +116,25 @@ describe("changes put into the project", () => {
     rmSync(join(project, "old/gone.txt"));
     write(project, "new.txt", "person\n");
     expect(states(await plan())).toEqual({ "long.txt": "modified conflict", "old/gone.txt": "modified conflict", "new.txt": "added conflict" });
+  });
+
+  it("are none in a copy just made on a machine whose Git turns line ends into CRLF", async () => {
+    // As Git for Windows is set up. The node reads a copy without the host's settings, so it has to be made without this one.
+    const settings = join(dir, "gitconfig");
+    writeFileSync(settings, "[core]\n\tautocrlf = true\n");
+    const before = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = settings;
+    try {
+      const made = await ensureManagedWorktree({ repoPath: project, worktreesDir: join(dir, "worktrees"), taskId: "task_two" });
+      if (!made.ok) throw new Error(made.message);
+      // Git trusts what it noted about a file until the file is touched, and reads its content again after.
+      const later = new Date(Date.now() + 5_000);
+      for (const file of ["long.txt", "old/gone.txt", "run.sh"]) utimesSync(join(made.worktree.path, file), later, later);
+      expect(await planBringing({ repoPath: project, copy: made.worktree.path, baseSha: base, earlier: [], signal: signal() })).toEqual([]);
+    } finally {
+      if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = before;
+    }
   });
 
   it("fit a file whose lines end otherwise here than Git keeps them, and keep its line ends", async () => {
