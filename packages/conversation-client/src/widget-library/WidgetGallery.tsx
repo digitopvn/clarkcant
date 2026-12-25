@@ -16,6 +16,9 @@ import { WidgetPreview } from "./WidgetPreview.tsx";
  * a third party and load media merely because somebody opened a catalogue. Those cards show the
  * widget's own text alternative and say the live view is one step away.
  *
+ * A widget that runs in its own frame is the same: its code belongs to the package, so a card shows the widget's own
+ * text alternative and runs none of it.
+ *
  * **The card is a button.** Pointer, keyboard and voice all reach the same `select` action, and hover
  * reveals nothing that is not also reachable by focus. Its preview is inert, so a click anywhere on the
  * card, including on a control the preview draws, selects the card.
@@ -44,9 +47,11 @@ export interface WidgetGalleryProps {
    * the description stays in the card's accessible name, the detail view and the Lab.
    */
   showDescription?: boolean;
+  /** Which part of the library this grid is: the built-in catalog, or what installed packages declare. */
+  grid?: "builtin" | "installed";
 }
 
-export function WidgetGallery({ entries, onSelect, showDescription = false }: WidgetGalleryProps): ReactElement {
+export function WidgetGallery({ entries, onSelect, showDescription = false, grid = "builtin" }: WidgetGalleryProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   if (entries.length === 0) {
@@ -58,9 +63,10 @@ export function WidgetGallery({ entries, onSelect, showDescription = false }: Wi
   }
 
   return (
-    <ul className="cc-widget-grid" data-widget-grid="true">
+    <ul className="cc-widget-grid" {...(grid === "builtin" ? { "data-widget-grid": "true" } : { "data-widget-grid-installed": "true" })}>
       {entries.map((entry) => {
         const fixture = entry.fixtures[0];
+        const framed = entry.definition.renderer === "isolated-app";
         return (
           <li key={entry.cardId} className="cc-widget-card">
             <button
@@ -78,7 +84,11 @@ export function WidgetGallery({ entries, onSelect, showDescription = false }: Wi
                 reaching the card, and its enabled controls become Tab stops nested inside a button.
               */}
               <span className="cc-widget-card-preview" inert>
-                {fixture === undefined ? (
+                {framed ? (
+                  <span className="cc-widget-card-text" data-widget-preview-deferred={entry.cardId}>
+                    {entry.definition.textFallback}
+                  </span>
+                ) : fixture === undefined ? (
                   <span className="cc-widget-preview-missing" data-widget-preview-missing={entry.cardId}>
                     {t("widgets.gallery.noFixture")}
                   </span>

@@ -144,7 +144,10 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
         (first === "packages" && third === "connection") ||
         // POST /packages/instructions/turn-off: the person's Turn off in Settings, one pair at a time. A machine surface
         // that wants a package's instructions off asks Clark, whose `manage_package` the execution policy decides.
-        (first === "packages" && second === "instructions" && third === "turn-off")
+        (first === "packages" && second === "instructions" && third === "turn-off") ||
+        // POST /packages/widgets/place: the person's Add to conversation in the widget library. A machine surface that
+        // wants a widget placed asks Clark, whose `place_widget` puts it in Clark's own reply.
+        (first === "packages" && second === "widgets" && third === "place")
       );
     case 4:
       // POST /feedback/reports/:id/publish: filing a report on GitHub with the person's token, only on the person's own

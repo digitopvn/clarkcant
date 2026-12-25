@@ -54,6 +54,7 @@ import { handleAttachmentRoutes } from "./routes/attachments.ts";
 import { handlePreviewRoutes } from "./routes/previews.ts";
 import { handlePreferenceRoutes } from "./routes/preferences.ts";
 import { handlePackageRoutes } from "./routes/packages.ts";
+import { handleWidgetPlacementRoute } from "./routes/widget-placement.ts";
 import { handleConnectionCallback, handleConnectionRoutes } from "./routes/package-connections.ts";
 import { handleThemeRoutes } from "./routes/themes.ts";
 import { handleWidgetDevRoutes } from "./routes/widget-dev-sessions.ts";
@@ -501,6 +502,8 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
 
   const connectionResponse = await handleConnectionRoutes({ services, request, segments });
   if (connectionResponse !== undefined) return connectionResponse;
+  const placementResponse = handleWidgetPlacementRoute({ services, request, segments });
+  if (placementResponse !== undefined) return placementResponse;
   const packageResponse = await handlePackageRoutes({ services, request, segments });
   if (packageResponse !== undefined) return packageResponse;
   const widgetDevResponse = await handleWidgetDevRoutes({ services, request, segments });

@@ -27,6 +27,7 @@ import {
 import { decideInstallApproval, isInstallApproval } from "../application/install-approval.ts";
 import { changePackageAndConnection } from "../application/package-change.ts";
 import { turnOffPackageInstructions } from "../application/package-instructions.ts";
+import { widgetPlacements } from "../application/widget-placement.ts";
 import { installedConnection, installedManifest, installedReach, packageResourceGrant, packageResourcesView } from "../package-resources.ts";
 import type { PackageConnectionBroker } from "../package-connections.ts";
 import { resourceProfilePolicy, type ServiceHost } from "../service-host.ts";
@@ -239,21 +240,35 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
           source,
           skippedAtInstall: entry.skippedFacets,
         });
-        return read.ok
-          ? {
-              packageId: listed.packageId,
-              version: listed.version,
-              ok: true,
-              widgets: read.widgets,
-              problems: read.problems,
-            }
-          : {
-              packageId: listed.packageId,
-              version: listed.version,
-              ok: false,
-              code: read.code,
-              message: read.message,
-            };
+        if (!read.ok) {
+          return {
+            packageId: listed.packageId,
+            version: listed.version,
+            ok: false,
+            code: read.code,
+            message: read.message,
+          };
+        }
+        const manifest = installedManifest(entry, runtime.dataDir, index);
+        const displayName = manifest === "unreadable" ? listed.displayName : manifest.displayName;
+        const placements = widgetPlacements(services, {
+          packageId: entry.packageId,
+          name: displayName,
+          definitions: read.widgets.map((widget) => widget.definition),
+        });
+        return {
+          packageId: listed.packageId,
+          version: listed.version,
+          ok: true,
+          installedAs: entry.packageId,
+          displayName,
+          sourceKind: listed.source.kind,
+          widgets: read.widgets.map((widget) => {
+            const placement = placements.get(widget.definition.id);
+            return placement === undefined ? widget : { ...widget, placement };
+          }),
+          problems: read.problems,
+        };
       }),
     });
   }

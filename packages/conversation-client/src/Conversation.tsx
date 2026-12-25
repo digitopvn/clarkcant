@@ -29,6 +29,7 @@ import { useLibraryHost } from "./artifact-library/use-library-host.ts";
 import { applyLibraryAction } from "./widget-library/widget-library-state.ts";
 import { COMPOSED, newestComposed } from "./saved-tools/newest-composed.ts";
 import { useOpenSavedTool } from "./saved-tools/use-open-saved-tool.ts";
+import { usePlaceWidget } from "./widget-library/use-place-widget.ts";
 import { attachedPrompt, explainPrompt } from "./selection.ts";
 import { SelectionToolbar } from "./selection-toolbar.tsx";
 import { DesktopControls, useDesktopWindow } from "./desktop-chrome.tsx";
@@ -733,6 +734,27 @@ export function Conversation({
     applyTimeline,
     onOpened: () => setWidgetLibrary((current) => applyLibraryAction(current, { kind: "close" })),
   });
+  const placeWidget = usePlaceWidget({
+    client,
+    conversationId,
+    onConversationCreated: (id) => {
+      setConversationId(id);
+      onConversationReady?.(id);
+    },
+    applyTimeline,
+    onPlaced: (instanceId) => {
+      setWidgetLibrary((current) => applyLibraryAction(current, { kind: "close" }));
+      // The library closed over a screen that is gone, so focus goes to what was added: its button that opens it.
+      // Two frames, so that the closing library has handed focus back before it is taken here.
+      requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-open-live="${instanceId}"]`)?.focus()));
+    },
+  });
+  // Asking Clark for a widget is a message of its own: it takes neither the draft nor the files with it. While a reply
+  // is being written it waits in the composer instead, so it is never dropped.
+  const askForWidget = (text: string): void => {
+    if (busy) setDraft((current) => (current.trim() === "" ? text : `${current}\n${text}`));
+    else void send(text, { references: [] });
+  };
   // Read by the library while it reads back through the conversation, after each page is drawn.
   const newestLibraryHistory = useRef({ messages: blocks, hasOlder, olderFailed });
   newestLibraryHistory.current = { messages: blocks, hasOlder, olderFailed };
@@ -1321,6 +1343,7 @@ export function Conversation({
         state={appIntents.widgetLibrary}
         client={client}
         savedTools={{ hasConversation: conversationId !== undefined, onOpen: openSavedTool }}
+        placing={{ onPlace: placeWidget, onAskClark: askForWidget }}
         onAction={(action) => appIntents.setWidgetLibrary((current) => applyLibraryAction(current, action))}
       />
 

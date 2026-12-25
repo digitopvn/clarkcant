@@ -838,6 +838,11 @@ export interface InstalledWidgetRead {
   facetId: string;
   definition: WidgetDefinition;
   fixtures: WidgetFixture[];
+  /**
+   * How this node can put it into a conversation: at once, or through Clark because it needs a button bound to its
+   * package's service. Absent when it cannot be placed (it is not a frame widget, or its package is not running).
+   */
+  placement?: "direct" | "ask-clark";
 }
 
 /**
@@ -852,6 +857,11 @@ export type InstalledPackageRead =
       packageId: string;
       version: string;
       ok: true;
+      /** The identity the package is installed under, when it differs from the listed one (a path on this machine). */
+      installedAs?: string;
+      /** The package's own name. */
+      displayName?: string;
+      sourceKind?: "local" | "git" | "npm";
       widgets: InstalledWidgetRead[];
       /** Facets that did not parse, named rather than silently dropped. */
       problems: string[];
@@ -2773,6 +2783,19 @@ export class GatewayClient {
    */
   packageWidgets(): Promise<{ packages: InstalledPackageRead[] }> {
     return this.#call("GET", "/packages/widgets");
+  }
+
+  /**
+   * Put an installed package's widget into a conversation, as a new message holding it: the same placement Clark makes.
+   * `requestId` names this press, so a retry after a lost answer places nothing twice.
+   */
+  placeWidget(input: {
+    conversationId: string;
+    widgetId: string;
+    packageId: string;
+    requestId: string;
+  }): Promise<{ conversationId: string; messageId: string; instanceId: string }> {
+    return this.#call("POST", "/packages/widgets/place", input);
   }
 
   /**
