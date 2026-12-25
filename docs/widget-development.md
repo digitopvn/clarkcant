@@ -2904,9 +2904,9 @@ is stored while a folder continues an npm package or repository stays that one's
 goes to the first npm package or repository that takes it over, and is that one's alone from then on. Uninstalling
 removes no key; deleting a key removes every source's value. Storing another value under the same name for someone else
 (a command, another package) leaves the package the one typed for it. A value stored without saying who it is for, such
-as a key entered again in Settings, is the new key of each package using that name, and is the one sent, when the
-installed source is the one the earlier value was for; another source is asked for its own. If the name has since been
-stored for a command, a package whose own value was set aside goes on using its own. The package's widgets and their
+as a key entered again in Settings, goes only to the package the name is stored for now, when the installed source has
+had a key under it; another source is asked for its own. A package whose value was displaced, by another package or a
+command, goes on using its own: what is typed for one package never reaches a second one. The package's widgets and their
 state, and its account connection (§14.6), follow the same rule.
 
 **What install consent shows.** A directory entry states the package's reach in `declaredReach`

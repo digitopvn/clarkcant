@@ -2901,10 +2901,10 @@ cài lại. Một lần cài từ thư mục được nhận mọi thứ đang l
 hoặc kho git thì vẫn thuộc nguồn đó, còn những gì chỉ các lần cài từ thư mục từng có sẽ thuộc về npm package hoặc kho git
 đầu tiên tiếp nhận, và từ đó chỉ thuộc về nguồn ấy. Gỡ cài đặt không xoá key nào; xoá một key thì xoá giá trị của mọi
 nguồn. Lưu một giá trị khác dưới cùng tên cho bên khác (một lệnh, một package khác) thì package vẫn giữ giá trị đã nhập
-cho nó. Một giá trị được lưu mà không nói dành cho ai, chẳng hạn key nhập lại trong Settings, là key mới của mọi package
-đang dùng tên đó và là giá trị được gửi đi, khi nguồn đang cài đúng là nguồn mà giá trị trước dành cho; nguồn khác được
-yêu cầu nhập key của mình. Nếu tên đó sau đó đã được lưu cho một lệnh, package có giá trị riêng đang được giữ lại vẫn
-dùng giá trị của nó. Widget của package cùng state của chúng, và kết nối tài khoản của nó (§14.6), theo cùng quy tắc này.
+cho nó. Một giá trị được lưu mà không nói dành cho ai, chẳng hạn key nhập lại trong Settings, chỉ đến package mà tên đó
+đang được lưu cho, khi nguồn đang cài từng có key dưới tên đó; nguồn khác được yêu cầu nhập key của mình. Package có giá
+trị đã bị package khác hoặc một lệnh thay chỗ thì tiếp tục dùng giá trị của nó: thứ nhập cho một package không bao giờ
+đến package thứ hai. Widget của package cùng state của chúng, và kết nối tài khoản của nó (§14.6), theo cùng quy tắc này.
 
 **Sự đồng ý khi cài hiện những gì.** Một mục trong thư mục nêu phạm vi tiếp cận của package trong `declaredReach`
 (`{ origins, secrets, browserTokens, connections }`, [declared-reach.ts](../packages/contracts/src/declared-reach.ts)); mục không có
