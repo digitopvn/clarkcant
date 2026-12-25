@@ -254,6 +254,11 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
   }
   const currentMount = useRef(mount);
   currentMount.current = mount;
+  /*
+   * The document that has finished loading. From then on nothing is opening: a running widget says `ready` at once, and
+   * a document that runs no widget, such as the node's page for a missing file, never does and speaks for itself.
+   */
+  const [loadedSource, setLoadedSource] = useState<FrameSource | undefined>(undefined);
 
   /*
    * The re-read, when the mount has no URL to load. The session is kept across it: the new document is the same
@@ -470,6 +475,7 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
       setStatus("loading");
       return;
     }
+    setLoadedSource(loaded.source);
     // `init()` sends the message itself (via the session's `post`, wired to this frame's `contentWindow` above) and
     // returns what it sent only so a caller can inspect it. Posting the return value again here produced two init
     // messages for one load, and the widget runtime's `DUPLICATE_INIT` rejection was that second message arriving.
@@ -502,7 +508,9 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
         title={input.title}
         data-frame-url={mount.source?.url}
       />
-      {status === "loading" && !failed && <p className="cc-freshness">{t("widgets.frame.opening")}</p>}
+      {status === "loading" && !failed && (mount.source === undefined || loadedSource !== mount.source) && (
+        <p className="cc-freshness">{t("widgets.frame.opening")}</p>
+      )}
       {/*
         What failed, what is kept, and what can be done next — in place of a document that would only show the node's
         refusal. Reached only after the one re-read, so it is not shown for a lapse the frame could recover from.

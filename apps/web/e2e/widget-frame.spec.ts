@@ -231,3 +231,15 @@ test("a link the widget asks for opens only when the person presses the host's b
   await expect(question).toHaveAttribute("data-widget-link", "refused");
   await expect(question.locator("[data-widget-link-open]")).toHaveCount(0);
 });
+
+test("a frame whose page cannot be served does not go on saying it is opening", async ({ page }) => {
+  // The node answers a missing page with a page of its own; it runs no widget, so nothing ever says `ready`.
+  await page.route(/\/frame\/[^/]+\/.*\.html$/, (route) =>
+    route.fulfill({ status: 404, contentType: "text/html; charset=utf-8", body: "<p>the package is missing this file</p>" }),
+  );
+  await openFrame(page);
+
+  const frame = page.locator("[data-pin-live] [data-widget-frame]");
+  await expect(page.frameLocator("[data-pin-live] [data-widget-frame] iframe").getByText("the package is missing this file")).toBeVisible();
+  await expect(frame.locator(".cc-freshness")).toHaveCount(0);
+});
