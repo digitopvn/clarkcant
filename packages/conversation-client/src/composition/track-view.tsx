@@ -66,7 +66,7 @@ export function trackKeyEdit(lane: TrackLane, item: TrackItem, key: string, resi
 /** Presses that do the same to the same stretch close together are one change to take back, not one for every press. */
 const GESTURE_MS = 1200;
 
-export function TrackView({ props, state, onAction, onStateChange }: RendererProps): ReactElement {
+export function TrackView({ props, state, onAction, onStateChange, noMatch }: RendererProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   const host = usePartHost();
@@ -185,7 +185,7 @@ export function TrackView({ props, state, onAction, onStateChange }: RendererPro
     <figure className="cc-card" data-widget-role="track" style={{ margin: 0 }}>
       <figcaption className="cc-card-head"><span className="cc-card-title">{title}</span></figcaption>
       <div className="cc-card-body cc-track">
-        {count === 0 && <p className="cc-freshness" data-track-state="empty" style={{ margin: 0 }}>{t("composition.track.empty")}</p>}
+        {count === 0 && <p className="cc-freshness" data-track-state="empty" style={{ margin: 0 }}>{t(noMatch === true ? "composition.noMatch" : "composition.track.empty")}</p>}
         <div className="cc-track-scroll" ref={strip}>
           <div className="cc-track-lanes">
             <div className="cc-track-axis" aria-hidden="true">

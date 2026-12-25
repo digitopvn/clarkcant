@@ -1,6 +1,7 @@
 import { join } from "node:path";
 
 import {
+  isPlainPackageId,
   capabilityRefSchema,
   declaredReachMismatch,
   declaredReachOf,
@@ -20,6 +21,7 @@ import {
   type PackageGeneration,
   type PackageManifest,
   type Principal,
+  type AppIntentLocale,
 } from "@clarkcant/contracts";
 import {
   artifactRequest,
@@ -60,7 +62,16 @@ import {
   recordEffectExecution,
   requestApproval,
   installedSource,
+  installedSourceIdentity,
+  packageGenerations,
+  type InstalledSourceIdentity,
+  fetchedFromOf,
+  takesFrom,
+  conflictingWidgetClaim,
+  localPackageSkip,
   snapshotLocalPackage,
+  type PackageLimit,
+  type WidgetClaimConflict,
   type CoordinationDeps,
   type ExecutionIntent,
   type DirectoryIndexState,
@@ -71,6 +82,8 @@ import { type Database, allRows, appendEvent, oneRow, parseJson, toJson, transac
 
 import { hostText, ownerLocale } from "../host-text.ts";
 import { forgetPackageInstructionsQuietly } from "./package-instructions.ts";
+import { packageName, packageRefusalText } from "./package-refusal-text.ts";
+import { installedWidgetIdsReader } from "./package-widget-ids.ts";
 import { readNodeDirectory } from "./widget-dev-store.ts";
 
 /**
@@ -390,23 +403,26 @@ export const LOCAL_DIGEST_MAX_BYTES = 64 * 1024 * 1024;
  *
  * Bounded, because it runs on every local row a search lists (ten by default) and every install question the inbox
  * shows: a path past `LOCAL_DIGEST_MAX_FILES` files or `LOCAL_DIGEST_MAX_BYTES` bytes is not digested at
- * all (`tooLarge`). Nothing is skipped to fit: the digest covers every file the listing's own digest covers, so it can
- * be compared with what a publisher packed.
+ * all (`tooLarge`). Nothing is skipped to fit: only what no package of the folder ships is left out
+ * (`localPackageSkip`), as the snapshot an install copies leaves it out.
  */
 export function localContentDigest(
   entry: DirectoryEntry,
-): { ok: true; digest: string } | { ok: false; tooLarge: boolean; message: string } | undefined {
+): { ok: true; digest: string } | { ok: false; tooLarge: boolean; message: string; limit?: PackageLimit } | undefined {
   if (entry.source.kind !== "local") return undefined;
   try {
     const digest = digestOfDirectory(entry.source.path, {
-      exclude: [".git"],
-      // As the snapshot leaves it out: `.GIT` is the same folder as `.git` on Windows and macOS.
-      excludeAnyCase: true,
+      skip: localPackageSkip(entry.source.path),
       limits: { maxFiles: LOCAL_DIGEST_MAX_FILES, maxBytes: LOCAL_DIGEST_MAX_BYTES },
     });
     return digest.ok
       ? { ok: true, digest: digest.digest }
-      : { ok: false, tooLarge: digest.code === "ARTIFACT_TOO_LARGE", message: digest.message };
+      : {
+          ok: false,
+          tooLarge: digest.code === "ARTIFACT_TOO_LARGE",
+          message: digest.message,
+          ...(digest.limit === undefined ? {} : { limit: digest.limit }),
+        };
   } catch (cause) {
     // A path that is gone or unreadable has no digest, and so cannot be the files anybody approved.
     return { ok: false, tooLarge: false, message: cause instanceof Error ? cause.message : String(cause) };
@@ -434,17 +450,43 @@ export function localFilesChangedSinceListingMessage(packageId: string, version:
 
 /** Why a local install was refused before anything was decided: its files could not be digested. */
 function localSourceUnreadable(
-  packageId: string,
-  version: string,
-  failure: { tooLarge: boolean; message: string },
+  entry: DirectoryEntry,
+  locale: AppIntentLocale,
+  failure: { message: string; limit?: PackageLimit },
 ): PackageInstallOutcome {
   return {
     kind: "refused",
     status: 400,
     code: "LOCAL_SOURCE_UNREADABLE",
-    message: failure.tooLarge
-      ? `${packageId}@${version}'s files on this machine are too large to verify: ${failure.message}`
-      : `${packageId}@${version}'s files on this machine could not be read: ${failure.message}`,
+    message:
+      failure.limit === undefined
+        ? `${entry.packageId}@${entry.version}'s files on this machine could not be read: ${failure.message}`
+        : packageRefusalText(locale).folderTooLarge(entry.displayName, failure.limit),
+  };
+}
+
+/** The refusal for a listing that would install another source's files over the installed package. */
+function sourceChanged(locale: AppIntentLocale, entry: DirectoryEntry, installedFrom: InstalledSourceIdentity): PackageInstallOutcome {
+  return {
+    kind: "refused",
+    status: 409,
+    code: "PACKAGE_SOURCE_CHANGED",
+    message: packageRefusalText(locale).sourceChanged(entry.displayName, installedFrom, fetchedFromOf(entry.source)),
+  };
+}
+
+/** The refusal for an install that would claim a widget id another installed package holds. */
+function widgetIdTaken(
+  locale: AppIntentLocale,
+  entry: DirectoryEntry,
+  listed: readonly DirectoryEntry[],
+  conflict: WidgetClaimConflict,
+): PackageInstallOutcome {
+  return {
+    kind: "refused",
+    status: 409,
+    code: "WIDGET_ID_TAKEN",
+    message: packageRefusalText(locale).widgetIdTaken("install", entry.displayName, packageName(listed, conflict.packageId), conflict),
   };
 }
 
@@ -583,6 +625,14 @@ async function installHolding(
 ): Promise<PackageInstallOutcome> {
   const { runtime, conductor } = deps;
   const { packageId, version } = request;
+  const coordination = {
+    db: runtime.db,
+    nodeId: runtime.identity.nodeId,
+    now: () => nowInstant(),
+    newId: conductor.newId,
+    // A package installed before widget ids were recorded is read from its files for the ids it holds.
+    legacyWidgetIds: installedWidgetIdsReader(runtime.dataDir, { db: runtime.db, nodeId: runtime.identity.nodeId }),
+  };
 
   /*
    * This host's own platform, from Node's pair. A host the vocabulary cannot name has no answer to "can this
@@ -634,6 +684,32 @@ async function installHolding(
     };
   }
   const origin = originOf(index, entry);
+  /*
+   * Installing over an installed package is only the same package when its files come from the same npm name or git
+   * repository as before: another one is another author's code taking over this id, its widgets and their state. Before
+   * the directory source below, so switching is said once, and for an approved install too, since a listing can change
+   * after the question was asked.
+   */
+  const installedNow = activeGeneration(coordination, entry.packageId, runtime.identity.nodeId);
+  if (installedNow !== undefined) {
+    const installedFrom = installedSourceIdentity(coordination, installedNow);
+    if (!takesFrom(installedFrom, entry.source)) return sourceChanged(ownerLocale(runtime), entry, installedFrom);
+  }
+  /*
+   * A package id is put into sentences the person and their agent read, so a new package needs a plain one. A package
+   * installed here before that rule keeps its id and goes on updating.
+   */
+  const idRefusal = (id: string): PackageInstallOutcome | undefined =>
+    isPlainPackageId(id) || packageGenerations(coordination, entry.packageId).length > 0
+      ? undefined
+      : {
+          kind: "refused",
+          status: 400,
+          code: "PACKAGE_ID_INVALID",
+          message: packageRefusalText(ownerLocale(runtime)).packageIdNotPlain(entry.displayName),
+        };
+  const listedIdRefused = idRefusal(entry.packageId);
+  if (listedIdRefused !== undefined) return listedIdRefused;
   /*
    * Which source a listing comes from is part of what is installed: the same package id in another source is another
    * publisher's claim. An approved install already pins the artifact the person was asked about by its digest, which
@@ -722,6 +798,17 @@ async function installHolding(
 
   const cacheRoot = join(runtime.dataDir, "package-cache");
   /*
+   * One installed package holds each widget id. Refused as soon as the package's files are on this node, before anyone
+   * is asked or an effect is recorded; activation checks again in the transaction that claims the ids.
+   */
+  const claimRefusal = (root: string): PackageInstallOutcome | undefined => {
+    const conflict = conflictingWidgetClaim(coordination, {
+      packageIds: [entry.packageId, ...(entry.source.kind === "local" ? [entry.source.path] : [])],
+      claimed: declaredWidgetIds(root),
+    });
+    return conflict === undefined ? undefined : widgetIdTaken(ownerLocale(runtime), entry, index.entries, conflict);
+  };
+  /*
    * A listing by a path on this machine is installed from a snapshot, not from the path: the node copies the files into
    * its content-addressed package cache, digests the copy, and everything the install reads (the manifest, its reach,
    * its widgets) and everything that later serves the package reads that copy. Edits to the path after this change
@@ -773,11 +860,11 @@ async function installHolding(
         message: `${packageId}@${version} was not installed: this node could not write its copy of the files into its package cache (${taken.message}). The files on this machine were not changed, and whatever was installed before keeps running. Try again; if it keeps failing, check the free space and permissions of ${cacheRoot}.`,
       };
     }
-    if (!taken.ok) {
-      return localSourceUnreadable(packageId, version, { tooLarge: taken.code === "ARTIFACT_TOO_LARGE", message: taken.message });
-    }
+    if (!taken.ok) return localSourceUnreadable(entry, ownerLocale(runtime), taken);
     holds.push(taken.release);
     snapshot = taken.artifact;
+    const claimed = claimRefusal(snapshot.path);
+    if (claimed !== undefined) return claimed;
   }
 
   const principalId = runtime.identity.ownerPrincipalId;
@@ -806,13 +893,6 @@ async function installHolding(
   if (decision.kind === "deny") {
     return { kind: "refused", status: 403, code: "POLICY_REFUSED", message: decision.reason };
   }
-
-  const coordination = {
-    db: runtime.db,
-    nodeId: runtime.identity.nodeId,
-    now: () => nowInstant(),
-    newId: conductor.newId,
-  };
 
   if (decision.kind === "ask") {
     /*
@@ -893,6 +973,10 @@ async function installHolding(
       : { ok: true, entry: { ...entry, source: { kind: "local", path: snapshot.path } } };
   if (!fetched.ok) return { kind: "refused", status: fetched.status, code: fetched.code, message: fetched.message };
   const { entry: resolvedEntry, localDigest: fetchedLocalDigest } = fetched;
+  if (snapshot === undefined && resolvedEntry.source.kind === "local") {
+    const claimed = claimRefusal(resolvedEntry.source.path);
+    if (claimed !== undefined) return claimed;
+  }
   const directoryForInstall = index.entries.map((candidate) => (candidate === entry ? resolvedEntry : candidate));
 
   /*
@@ -903,6 +987,10 @@ async function installHolding(
   const fetchedPackage = resolvedEntry.source.kind === "local" ? readPackage(resolvedEntry.source.path) : undefined;
   const fetchedManifest = fetchedPackage?.manifest;
   const skippedFacets = fetchedPackage?.skippedFacets ?? [];
+  // The id the package gives itself, which its listing need not repeat. An unreadable package gives none.
+  const manifestId = (fetchedManifest as Partial<PackageManifest> | undefined)?.id;
+  const manifestIdRefused = manifestId === undefined ? undefined : idRefusal(manifestId);
+  if (manifestIdRefused !== undefined) return manifestIdRefused;
 
   /*
    * The listing's host API range was checked above; the package's own manifest says it too, and a listing written by
@@ -1136,7 +1224,12 @@ async function installHolding(
       : { directorySource: { id: origin.id, kind: origin.kind, label: origin.label.slice(-DIRECTORY_SOURCE_LABEL_MAX) } }),
   });
 
-  if (!outcome.ok) return { kind: "refused", status: 400, code: outcome.code, message: outcome.message };
+  if (!outcome.ok) {
+    if (outcome.installedFrom !== undefined) return sourceChanged(ownerLocale(runtime), entry, outcome.installedFrom);
+    return outcome.heldBy === undefined
+      ? { kind: "refused", status: 400, code: outcome.code, message: outcome.message }
+      : widgetIdTaken(ownerLocale(runtime), entry, index.entries, outcome.heldBy);
+  }
   deps.packagesChanged?.();
   // New code is running: tokens its frames were given under the code it replaced, and the declaration that allowed
   // them, end with it. A first install has none, and joining an install already made changes no code.

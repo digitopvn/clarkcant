@@ -709,6 +709,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
           packageId: view.packageId,
           version: nextPatch(view.version),
           sourceKind: "npm" as const,
+          source: { kind: "npm" as const, name: view.packageId, version: nextPatch(view.version) },
           lane: view.lane,
           digest: `sha256:fixture-next-${view.packageId}`,
           hostApi: { min: HOST_API_VERSION, max: HOST_API_VERSION },
@@ -2047,6 +2048,17 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
         newId: (prefix) => `${prefix}_local_${Date.now().toString(36)}`,
       });
       const answer = await tool.execute({ query: "harbor" });
+      if (answer.hostCard === undefined) return undefined;
+      return { text: answer.text, block: answer.hostCard as unknown as MessageBlock };
+    }
+
+    /* A package listed in more than one version, as the real directory search lists it: one row, the others under it. */
+    if (/tìm gói dự báo|find the forecast package/i.test(input.text)) {
+      const tool = createSearchDirectoryTool({
+        directory: { env: process.env, dataDir: deps.services().runtime.dataDir },
+        newId: (prefix) => `${prefix}_forecast`,
+      });
+      const answer = await tool.execute({ query: "forecast" });
       if (answer.hostCard === undefined) return undefined;
       return { text: answer.text, block: answer.hostCard as unknown as MessageBlock };
     }

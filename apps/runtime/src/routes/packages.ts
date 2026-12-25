@@ -27,6 +27,8 @@ import {
 import { decideInstallApproval, isInstallApproval } from "../application/install-approval.ts";
 import { changePackageAndConnection } from "../application/package-change.ts";
 import { turnOffPackageInstructions } from "../application/package-instructions.ts";
+import { installedListing, listedName } from "../application/installed-listing.ts";
+import { widgetPlacements } from "../application/widget-placement.ts";
 import { installedConnection, installedManifest, installedReach, packageResourceGrant, packageResourcesView } from "../package-resources.ts";
 import type { PackageConnectionBroker } from "../package-connections.ts";
 import { resourceProfilePolicy, type ServiceHost } from "../service-host.ts";
@@ -88,7 +90,9 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
        */
       packages: listInstalledPackages(deps).map((installed) => {
         const manifest = installedManifest(installed, runtime.dataDir, index);
-        if (manifest === "unreadable") return installed;
+        // Its name, the id a directory lists it under and a newer version, so a search result can be matched to it.
+        const listing = installedListing({ installed, manifestName: manifest === "unreadable" ? undefined : manifest.displayName, index });
+        if (manifest === "unreadable") return { ...installed, listing };
         const grant = packageResourceGrant({
           packageId: installed.packageId,
           request: manifest.resources,
@@ -102,13 +106,17 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
         const connectionStatus = connection === undefined ? undefined : services.connections?.status(installed.packageId, connection);
         return {
           ...installed,
+          listing,
           resources: packageResourcesView(grant),
           ...(reach === undefined ? {} : { reach }),
           ...(connectionStatus === undefined ? {} : { connection: connectionStatus }),
         };
       }),
       // Uninstalled here and restorable without fetching anything: the generation rows outlive an uninstall.
-      restorable: listRestorablePackages(deps),
+      restorable: listRestorablePackages(deps).map((entry) => {
+        const displayName = listedName(entry.packageId, index);
+        return displayName === undefined ? entry : { ...entry, displayName };
+      }),
     });
   }
 
@@ -239,21 +247,35 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
           source,
           skippedAtInstall: entry.skippedFacets,
         });
-        return read.ok
-          ? {
-              packageId: listed.packageId,
-              version: listed.version,
-              ok: true,
-              widgets: read.widgets,
-              problems: read.problems,
-            }
-          : {
-              packageId: listed.packageId,
-              version: listed.version,
-              ok: false,
-              code: read.code,
-              message: read.message,
-            };
+        if (!read.ok) {
+          return {
+            packageId: listed.packageId,
+            version: listed.version,
+            ok: false,
+            code: read.code,
+            message: read.message,
+          };
+        }
+        const manifest = installedManifest(entry, runtime.dataDir, index);
+        const displayName = manifest === "unreadable" ? listed.displayName : manifest.displayName;
+        const placements = widgetPlacements(services, {
+          packageId: entry.packageId,
+          name: displayName,
+          definitions: read.widgets.map((widget) => widget.definition),
+        });
+        return {
+          packageId: listed.packageId,
+          version: listed.version,
+          ok: true,
+          installedAs: entry.packageId,
+          displayName,
+          sourceKind: listed.source.kind,
+          widgets: read.widgets.map((widget) => {
+            const placement = placements.get(widget.definition.id);
+            return placement === undefined ? widget : { ...widget, placement };
+          }),
+          problems: read.problems,
+        };
       }),
     });
   }

@@ -1,4 +1,5 @@
 import type {
+  DateOrder,
   SavedToolBinding,
   SavedToolCell,
   SavedToolField,
@@ -10,6 +11,7 @@ import type {
   SavedToolRow,
   SavedToolUnit,
 } from "@clarkcant/contracts";
+import { formatCell } from "@clarkcant/contracts";
 
 import { type Match, proposeColumns, typeFits } from "./matching.ts";
 import type { SourceTable } from "./sources.ts";
@@ -181,6 +183,38 @@ function readField(
   };
 }
 
+/**
+ * A column that is mostly of another kind than the field. Only the values that do not read as the field's kind are
+ * counted and one of those is quoted: a "để sau" among "có" is what is wrong, not every value.
+ */
+function readOtherKind(
+  field: SavedToolField,
+  profile: ColumnProfile,
+  cells: readonly (SavedToolCell | undefined)[],
+  choice: SavedToolFieldChoice,
+  locale: string,
+  limit: number | undefined,
+): FieldReading {
+  // A time of day where only a day is wanted: every value says more than the field holds.
+  if (field.type === "date" && profile.type === "datetime") {
+    const example = String(cells.find((cell) => !isBlank(cell)) ?? "").slice(0, 60);
+    return { read: () => undefined, issues: [{ code: "type", choice: false, detail: { count: profile.filled, total: profile.filled, expected: field.type, example } }] };
+  }
+  // With no answer from the person, a mark or an order is the one that reads more of the column.
+  const more = <T,>(first: T, second: T, reads: (cell: SavedToolCell | undefined, how: T) => boolean): T => {
+    const count = (how: T) => cells.filter((cell) => !isBlank(cell) && reads(cell, how)).length;
+    return count(second) > count(first) ? second : first;
+  };
+  if (field.type === "number") {
+    const decimal = choice.decimal ?? more<DecimalMark>(profile.decimal, "comma", (cell, mark) => readNumber(cell, mark) !== undefined);
+    const issues = notNumbers(cells, profile.filled, decimal);
+    if (issues.length === 0) return readField(field, { ...profile, decimal }, cells, { ...choice, decimal }, locale, limit);
+    return { issues, read: (cell) => (isBlank(cell) ? null : readNumber(cell, decimal)) };
+  }
+  const dateOrder = choice.dateOrder ?? more<DateOrder>(profile.dateOrder, "month-first", (cell, order) => readDate(cell, order) !== undefined);
+  return readField(field, { ...profile, dateOrder }, cells, choice, locale, limit);
+}
+
 /** The column the person chose, or the proposed one. A choice of a column the source does not have is no choice. */
 function chosen(field: SavedToolField, match: Match, choice: SavedToolFieldChoice | undefined, columns: readonly string[]): Match {
   if (choice === undefined) return match;
@@ -254,13 +288,7 @@ export function bindInput(request: BindInput): BoundInput {
     const limit = PLACE_RANGE[request.positions.get(field.key) ?? ""];
     const reading = typeFits(field, profile) || profile.type === "mixed" || profile.type === "empty"
       ? readField(field, profile, cells, choice, request.locale, limit)
-      : {
-          read: () => undefined,
-          issues: field.type === "number" ? notNumbers(cells, profile.filled, profile.decimal) : [{
-            code: "type" as const, choice: false,
-            detail: { count: profile.filled, total: profile.filled, expected: field.type, example: String(cells.find((cell) => !isBlank(cell)) ?? "").slice(0, 60) },
-          }],
-        } satisfies FieldReading;
+      : readOtherKind(field, profile, cells, choice, request.locale, limit);
     if (limit !== undefined && reading.issues.length === 0) {
       const outside = cells.filter((cell) => {
         const value = reading.read(cell);
@@ -270,10 +298,14 @@ export function bindInput(request: BindInput): BoundInput {
     }
     readers.set(field.key, { column: match.column, read: reading.read });
     if (reading.shownUnit !== undefined) units.set(field.key, reading.shownUnit);
+    // A yes or no is shown as the tool will show it, in the reader's words, never as "true".
+    const yesNo = (value: boolean): string => formatCell(value, { type: "boolean" }, request.locale === "vi" ? "vi" : "en");
     const examples = cells.filter((cell) => !isBlank(cell)).slice(0, EXAMPLES).map((cell) => {
       const to = reading.read(cell);
-      return { from: String(cell).slice(0, 80), to: to === undefined || to === null ? "" : field.cell === "number" && typeof to === "number"
-        ? writeQuantity(to, reading.shownUnit, request.locale) : String(to).slice(0, 80) };
+      const shown = to === undefined || to === null ? ""
+        : typeof to === "boolean" ? yesNo(to)
+        : field.cell === "number" && typeof to === "number" ? writeQuantity(to, reading.shownUnit, request.locale) : String(to).slice(0, 80);
+      return { from: typeof cell === "boolean" ? yesNo(cell) : String(cell).slice(0, 80), to: shown };
     });
     return {
       ...fieldPreview(field, match, choice, reading.issues, examples),

@@ -56,15 +56,27 @@ function installedPackage(overrides: Partial<InstalledPackageView>): InstalledPa
     consentedDigest: "sha256:fixture",
     lock: undefined,
     previousVersion: undefined,
+    fetchedFrom: { kind: "npm", name: overrides.packageId ?? "com.example.widget" },
     ...overrides,
   };
 }
 
+/** A listing of `packageId` under the same npm name or git address an installed copy of it would have come from. */
+function sourceOf(sourceKind: UpdateCandidate["sourceKind"], packageId: string, version: string): UpdateCandidate["source"] {
+  if (sourceKind === "git") return { kind: "git", url: `https://example.com/${packageId}.git`, ref: `v${version}` };
+  if (sourceKind === "local") return { kind: "local", path: `/srv/${packageId}` };
+  return { kind: "npm", name: packageId, version };
+}
+
 function directoryCandidate(overrides: Partial<UpdateCandidate>): UpdateCandidate {
+  const packageId = overrides.packageId ?? "com.example.widget";
+  const version = overrides.version ?? "1.1.0";
+  const sourceKind = overrides.sourceKind ?? "npm";
   return {
-    packageId: "com.example.widget",
-    version: "1.1.0",
-    sourceKind: "npm",
+    packageId,
+    version,
+    sourceKind,
+    source: sourceOf(sourceKind, packageId, version),
     lane: "isolated-ui",
     digest: "sha256:directory-fixture",
     hostApi: { min: 1, max: 1 },
@@ -128,7 +140,14 @@ describe("checkForUpdates — packages and widgets", () => {
   it("labels a trusted-native package differently from an isolated widget", async () => {
     checkForUpdates({
       services,
-      installedPackages: [installedPackage({ packageId: "com.example.native", version: "1.0.0", lane: "trusted-native" })],
+      installedPackages: [
+        installedPackage({
+          packageId: "com.example.native",
+          version: "1.0.0",
+          lane: "trusted-native",
+          fetchedFrom: { kind: "git", url: "https://example.com/com.example.native.git" },
+        }),
+      ],
       directory: [directoryCandidate({ packageId: "com.example.native", version: "2.0.0", sourceKind: "git", lane: "trusted-native" })],
       now: () => AT,
       platform: HOST,
@@ -234,10 +253,11 @@ describe("checkForUpdates — packages and widgets", () => {
   });
 
   it("writes a new notice once a version newer still is published, and retires the older one for the same package", async () => {
+    // Installed from a folder, which may take its next version from npm or git.
     const check = (version: string, sourceKind: UpdateCandidate["sourceKind"] = "npm") =>
       checkForUpdates({
         services,
-        installedPackages: [installedPackage({ packageId: "com.example.widget", version: "1.0.0" })],
+        installedPackages: [installedPackage({ packageId: "com.example.widget", version: "1.0.0", fetchedFrom: { kind: "local" } })],
         directory: [directoryCandidate({ packageId: "com.example.widget", version, sourceKind })],
         now: () => AT,
         platform: HOST,
@@ -357,6 +377,38 @@ describe("checkForUpdates — the source an update comes from", () => {
     const [notice] = packageNotices();
     expect(notice?.body).toContain("1.1.0");
     expect(notice?.body).not.toContain("9.0.0");
+  });
+
+  it("offers a newer version only from the npm name or git repository the installed files came from", () => {
+    const report = checkForUpdates({
+      services,
+      installedPackages: [installedPackage({ version: "1.0.0" })],
+      directory: [
+        directoryCandidate({ version: "9.0.0", source: { kind: "npm", name: "com.example.widget-fork", version: "9.0.0" } }),
+        directoryCandidate({
+          version: "8.0.0",
+          sourceKind: "git",
+          source: { kind: "git", url: "https://example.com/com.example.widget.git", ref: "v8.0.0" },
+        }),
+        directoryCandidate({ version: "1.1.0" }),
+      ],
+      now: () => AT,
+      platform: HOST,
+    });
+    expect(report.packageUpdates).toBe(1);
+    const [notice] = packageNotices();
+    expect(notice?.body).toContain("1.1.0");
+  });
+
+  it("offers nothing from npm or git when nothing says where the installed files came from", () => {
+    const report = checkForUpdates({
+      services,
+      installedPackages: [installedPackage({ version: "1.0.0", fetchedFrom: { kind: "unknown" } })],
+      directory: [directoryCandidate({ version: "1.1.0" })],
+      now: () => AT,
+      platform: HOST,
+    });
+    expect(report.packageUpdates).toBe(0);
   });
 
   it("offers a package installed before sources were recorded no update when the index file does not list it", () => {
@@ -495,6 +547,7 @@ describe("runUpdateCheckOnce", () => {
           activatedAt: AT,
           uiOnlyFacets: [],
           grantedCapabilities: [],
+          fetchedFrom: { kind: "npm", name: packageId },
         }),
       );
     return indexPath;

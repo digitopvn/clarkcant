@@ -1,6 +1,6 @@
 import { type ReactElement, useEffect, useId, useRef, useState } from "react";
 
-import { type CompositionColumn, type DerivedRow, type DerivedTable, type ValueOrigin, columnValue, formatAmount, formatCell, isEditable, rowLabel, writeDay } from "@clarkcant/contracts";
+import { type CompositionColumn, type DerivedRow, type DerivedTable, type ValueOrigin, columnValue, formatAmount, formatCell, isEditable, rowLabel, unnamedRowName, writeDay } from "@clarkcant/contracts";
 
 import { fillMessage } from "../i18n/fill-message.ts";
 import { useT } from "../i18n/locale-context.tsx";
@@ -212,8 +212,8 @@ export function StaleNotes({ host, table, row }: { host: PartHost; table: Derive
           <p key={mark.relation}>
             <strong>{mark.label}</strong>{" "}
             {mark.gone
-              ? fillMessage(t("composition.stale.gone"), { name: mark.row })
-              : fillMessage(t("composition.stale.changed"), { name: followed === undefined ? mark.row : rowLabel(followed.table.spec, followed.row, undefined, host.locale), changes: changes.join("; ") })}
+              ? fillMessage(t("composition.stale.gone"), { name: unnamedRowName(mark.row, host.locale) })
+              : fillMessage(t("composition.stale.changed"), { name: followed === undefined ? unnamedRowName(mark.row, host.locale) : rowLabel(followed.table.spec, followed.row, undefined, host.locale), changes: changes.join("; ") })}
           </p>
         );
       })}
@@ -256,7 +256,9 @@ export function TableCell({ rowId, field, text, first }: { rowId: string; field:
   const target = followed === undefined || row.cells[field] === null ? undefined : findRow(host, followed, String(row.cells[field]));
   const shown = target === undefined ? text : rowLabel(target.table.spec, target.row, undefined, host.locale);
   const said = fillMessage(t("composition.cell.change"), {
-    column: column.label, row: name, value: shown === "" ? t("composition.value.none") : shown, origin: origin === undefined ? "" : t(ORIGIN_KEYS[origin]),
+    column: column.label, row: name, value: shown === "" ? t("composition.value.none") : shown,
+    // An empty cell holds nothing anybody could have given or assumed.
+    origin: origin === undefined || (row.cells[field] ?? null) === null ? "" : t(ORIGIN_KEYS[origin]),
   });
   return (
     <span className="cc-cell" data-cell={`${rowId}.${field}`} data-origin={origin} onKeyDown={(event) => { if (event.key !== "Escape") event.stopPropagation(); }} onClick={editable ? (event) => event.stopPropagation() : undefined}>

@@ -107,6 +107,9 @@ Bề mặt ổn định là phần `/openapi.json` mô tả:
 | GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=` | – những gì ô soạn tin gợi ý sau `/` hoặc `@` |
 | POST | `/stop` | – dừng khẩn cấp |
 
+Một tin nhắn mang tối đa 20.000 ký tự (đơn vị UTF-16). Tin dài hơn bị từ chối với `413 MESSAGE_TOO_LONG` và không phần
+nào được lưu: node không bao giờ cắt tin nhắn. Phần mô tả trong lệnh `/report` gõ tay mang tối đa 4.000 ký tự.
+
 ```bash
 TOKEN=$(jq -r .localToken ~/.clarkcant/identity.json)
 ID=$(curl -s -X POST localhost:8765/conversations -H "authorization: Bearer $TOKEN" | jq -r .conversationId)
@@ -1873,6 +1876,23 @@ bao giờ xuất hiện trong kết quả tìm kiếm: một lần cài có `sou
 và `POST /packages/approvals/{id}/decision` với `granted` trả `409 DIRECTORY_SOURCE_CHANGED` khi lúc đó một nguồn khác
 đã sở hữu listing. Một listing từ marketplace được cài qua đúng những bước kiểm tra như listing từ file.
 
+**Kết quả theo gói, và những gì đã cài.** Một lần tìm không có `packageId` khớp theo gói chứ không theo phiên bản: tối
+đa 10 gói, mỗi gói kèm các phiên bản được liệt kê, mới nhất trước, trong phạm vi 50 dòng. Card hiển thị một dòng cho mỗi
+gói và nguồn, gập các phiên bản khác bên dưới, và đọc `GET /packages` để nói node đã có gì: khi card được vẽ, sau khi
+client này đổi một gói, và khi người dùng quay lại cửa sổ, vì node không đẩy thay đổi về gói. Route đó cho mỗi gói đã cài
+`listing: { displayName?, listingId, sourceId, update? }` — tên của gói, id mà một thư mục liệt kê nó, nguồn của nó và
+một phiên bản mới hơn từ chính nguồn đó mà chạy được trên máy này — và cho mỗi gói có thể khôi phục một `displayName`
+khi còn thư mục liệt kê nó.
+
+**Thêm một widget đã cài.** `GET /packages/widgets` nêu tên mỗi gói (`installedAs`, `displayName`, `sourceKind`) và
+đánh dấu widget chạy trong khung mà node đang chạy từ gói đó bằng `placement`: `direct`, hoặc `ask-clark` khi widget cần
+một giá trị hay một nút gọi service mà chỉ Clark điền được. `POST /packages/widgets/place`
+`{ "conversationId", "widgetId", "packageId", "requestId" }` là nút **Thêm vào cuộc trò chuyện** của thư viện: cùng cách
+đặt như `place_widget` của Clark, được ghi thành một tin nhắn của chính node. Route trả `201 { conversationId,
+messageId, instanceId }`, và `200` với cùng câu trả lời khi request được lặp lại; `404 CONVERSATION_NOT_FOUND`;
+`409 WIDGET_CHANGED` khi gói đó không đang chạy widget, `409 WIDGET_NEEDS_INPUT` hoặc `409 WIDGET_NOT_PLACED`. Route này
+chỉ dành cho người dùng.
+
 **Cài một gói chỉ dành cho người dùng.** `POST /packages/install` `{ "packageId", "version" }` là route mà nút Cài
 của chính ứng dụng và thao tác `update` của một thông báo gọi; không tool nào của agent cài gói từ thư mục (tool quản lý
 gói chỉ liệt kê, gỡ, khôi phục và quay lại bản trước), và relay WebSocket, `clarkcant api` cùng MCP từ chối route này với
@@ -1880,6 +1900,19 @@ gói chỉ liệt kê, gỡ, khôi phục và quay lại bản trước), và re
 ([phiên phát triển widget](#phiên-phát-triển-widget)). Tool này chỉ chạy trong một lượt do chính người dùng gửi. Nó
 theo dõi không gian widget riêng của Clark và những thư mục chính người dùng đã chọn
 ([thư mục nào](#phiên-phát-triển-widget)), và chính sách quyết định các lần cài của nó như đề xuất của chính Clark.
+
+**Mỗi widget id một chủ, mỗi gói một nguồn.** Một widget id chỉ thuộc về một package đã cài trên một node. Cài, khôi phục
+và quay lại bản trước trả `409 WIDGET_ID_TAKEN`, nêu cả hai package, khi chúng sắp nhận mới một id mà package đã cài khác
+đang giữ; gỡ package đó thì id được trả lại. Các package cài trước khi có luật này có thể trùng id: mỗi package vẫn cập
+nhật được, và package cài trước sở hữu id, nên gỡ package đó thì các widget đó chuyển offline, còn gỡ package kia thì
+chúng vẫn chạy. Widget mà node cũng có sẵn thì vẫn là của node: instance do node tạo được node tự vẽ, không vẽ trong
+frame của package, và vẫn còn khi gỡ một package khai báo id đó. Cài đè lên một package đã cài chỉ được chấp nhận từ đúng
+tên npm hoặc kho git mà tệp của nó được lấy về (nếu không, trả `409 PACKAGE_SOURCE_CHANGED`, trên cả đường cài trực tiếp
+lẫn đường chấp thuận, và kiểm tra lại lúc kích hoạt generation), và cả lần kiểm tra cập nhật lẫn danh sách đã cài chỉ đề
+xuất từ nguồn đó. Một thư mục trên máy này có thể thay, hoặc được thay bằng, bất kỳ nguồn nào. Những gì package để lại
+cũng thuộc về nguồn của nó: widget bị lần gỡ chuyển offline và state của chúng chỉ trở lại với lần cài sau, và **Roll
+back** chỉ tới được bản trước, theo đúng luật này. Generation ghi lại nguồn (`fetchedFrom`); với lần cài cũ hơn, nguồn
+được đọc từ plan đã chấp thuận, và lần cài không xác định được nguồn thì không nhận npm hay git nào cho tới khi gỡ.
 
 Với một gói được liệt kê bằng đường dẫn trên máy này, node sao chép các tệp của nó vào bộ nhớ đệm gói
 (`<dataDir>/package-cache/local/<sha256>`) và tính digest của bản sao (`digestOfDirectory`, cùng digest mà một lần
@@ -1904,8 +1937,11 @@ tới khi gói được cài lại, và các widget của nó vẫn giữ trạn
 với `400 LOCAL_SOURCE_UNREADABLE`: không đọc được, chứa symbolic link, junction hay hard link (thứ mà bản sao từ chối
 thay vì đi theo; trên mọi nền tảng, một tệp bị thay bằng link hay một tệp khác sau khi đã được liệt kê cũng bị từ chối),
 hoặc quá lớn để xác minh (hơn 5.000 tệp, 5.000 thư mục, thư mục lồng sâu 64 cấp hay 64 MiB, giới hạn giữ cho các digest
-của một lần tìm kiếm rẻ; khi đó card không mang `contentDigest` cho nó). Thư mục `.git` ở gốc được bỏ qua dù viết hoa
-hay viết thường. Một bản sao mà node không ghi được vào bộ nhớ đệm của chính nó (đĩa đầy, thư mục bộ nhớ đệm không có
+của một lần tìm kiếm rẻ; khi đó card không mang `contentDigest` cho nó, và lời từ chối nêu giới hạn đã vượt). Những gì
+không bản đóng gói nào của thư mục đem theo thì bị bỏ khỏi bản sao, digest và các giới hạn đó, dù viết hoa hay viết
+thường: thư mục `node_modules` ở bất kỳ đâu, `.git` ở gốc, và những tệp `clark widget publish` ghi trong `dist/`. Gói có
+manifest khai báo một facet chạy mã trên node này (isolation `service` hoặc `trusted-native`) thì giữ `node_modules`, vì mã
+đó nạp những gì tác giả đóng kèm; `node_modules/.bin`, nơi npm đặt các link, vẫn bị bỏ. Một bản sao mà node không ghi được vào bộ nhớ đệm của chính nó (đĩa đầy, thư mục bộ nhớ đệm không có
 quyền ghi, một lần đổi tên mà Windows liên tục từ chối) bị từ chối với `503 PACKAGE_CACHE_UNAVAILABLE` kèm lý do nói rằng
 các tệp không bị thay đổi và hãy thử lại. Các kiểm tra này chạy trước khi chính sách thực thi quyết định, nên một người
 có chế độ sẽ từ chối lần cài vẫn nhận `409`, `400` hay `503` thay vì `403 POLICY_REFUSED`; bản sao mà một lần cài bị từ
@@ -2076,7 +2112,8 @@ cho riêng node này (`<dataDir>/widget-dev/sessions.json`). Không có index, n
 gì được phát hành.
 
 **Những gì được dựng.** Thư mục `node_modules` ở gốc bị loại khỏi digest, bản sao và việc theo dõi, với mọi kiểu chữ hoa
-thường, giống như `.git`. Đầu ra đã dựng như `dist` vẫn được giữ. Một lần dựng không lấy được các tệp sẽ lỗi với một
+thường, giống như `.git`. Những tệp `clark widget publish` ghi trong `dist/` cũng bị loại khỏi digest và bản sao, và các
+thư mục `node_modules` sâu hơn cũng vậy, trừ khi gói khai báo facet dịch vụ hoặc native. Đầu ra đã dựng khác trong `dist` vẫn được giữ. Một lần dựng không lấy được các tệp sẽ lỗi với một
 mã chẩn đoán, và generation đang chạy vẫn giữ nguyên:
 
 - `FILES_TOO_LARGE`: thư mục chứa hơn 5.000 tệp hoặc 64 MiB. Lần dựng vẫn bị từ chối cho tới khi bớt tệp.
@@ -2329,7 +2366,8 @@ chạy raise ra), chọn giữa hai chỉnh sửa đụng nhau trên một cản
 viết để giữ chữ của chính nó), chỉ vào mã trong trình soạn mã của họ (một `code-symbol` trên `POST /workspace/references`;
 nếu không, một client AI có thể chọn thay họ thứ mà "sửa hàm này" sẽ sửa), quyết định capability của package, cài một gói (`POST /packages/install`, hoặc `POST /widget-dev/sessions`,
 `/rebuild` và `/place` của một phiên phát triển widget) hoặc quyết định một lần
-cài mà chế độ thực thi của người dùng đã hỏi, ghi hoặc hoàn tác một cài đặt mở rộng những gì Clark được làm (liệt kê bên
+cài mà chế độ thực thi của người dùng đã hỏi, thêm widget của một gói đã cài từ thư viện
+(`POST /packages/widgets/place`; một bề mặt máy thì nhờ Clark, vốn có `place_widget`), ghi hoặc hoàn tác một cài đặt mở rộng những gì Clark được làm (liệt kê bên
 dưới), mở hoặc xóa một bản sao agent đã làm việc (mọi thao tác ghi dưới `/coding-agents`), xác nhận app intent, báo cáo trang đã làm gì với một hành động agent yêu cầu, báo cáo frame của widget đã làm gì với một hành động Clark nhờ nó thực hiện (`POST /app-intents/widget-perform/{performId}`), tin cậy một peer đã ghép cặp, cấp
 grant, xin token trình duyệt cho một frame (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; chỉ chrome
 của host đã mount frame mới xin, và một client máy xin tức là xin một credential để giữ), gửi một báo cáo sản phẩm

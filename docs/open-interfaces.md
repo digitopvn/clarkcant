@@ -106,6 +106,9 @@ The stable surface is the one `/openapi.json` describes:
 | GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=` | – what the composer offers after `/` or `@` |
 | POST | `/stop` | – emergency stop |
 
+A message carries at most 20,000 characters (UTF-16 units). A longer one is refused with `413 MESSAGE_TOO_LONG` and
+nothing of it is stored: the node never cuts a message. The description in a typed `/report` may carry at most 4,000.
+
 ```bash
 TOKEN=$(jq -r .localToken ~/.clarkcant/identity.json)
 ID=$(curl -s -X POST localhost:8765/conversations -H "authorization: Bearer $TOKEN" | jq -r .conversationId)
@@ -1850,6 +1853,24 @@ the listing when the person was asked, and `POST /packages/approvals/{id}/decisi
 `409 DIRECTORY_SOURCE_CHANGED` when another source owns it by then. A listing from a marketplace installs through
 exactly the same checks as one from a file.
 
+**Results by package, and what is installed.** A search without `packageId` matches packages rather than versions: at
+most 10 packages, each with its listed versions newest first, within 50 rows. The card shows one row per package and
+source, folds the other versions under it, and reads `GET /packages` to say what this node already has: when the card is
+drawn, after this client changes a package, and when the person comes back to the window, because the node does not push
+package changes. That route gives
+each installed package `listing: { displayName?, listingId, sourceId, update? }` — its name, the id a directory lists it
+under, its source and a newer version from that source that runs here — and each restorable one `displayName` when a
+directory still lists it.
+
+**Adding an installed widget.** `GET /packages/widgets` names each package (`installedAs`, `displayName`, `sourceKind`)
+and marks a frame widget this node is running from it with `placement`: `direct`, or `ask-clark` when it needs a value or
+a service button that only Clark can fill. `POST /packages/widgets/place`
+`{ "conversationId", "widgetId", "packageId", "requestId" }` is the library's **Add to conversation**: the same placement
+as Clark's `place_widget`, written as a message of the node's own. It answers `201 { conversationId, messageId,
+instanceId }`, and `200` with the same answer when the request is repeated; `404 CONVERSATION_NOT_FOUND`;
+`409 WIDGET_CHANGED` when that package is not running the widget, `409 WIDGET_NEEDS_INPUT` or `409 WIDGET_NOT_PLACED`.
+It is person-only.
+
 **Installing a package is person-only.** `POST /packages/install` `{ "packageId", "version" }` is what the app's own
 Install button and a notice's `update` call; no agent tool installs a package from a directory (the package tool lists,
 uninstalls, restores and rolls back), and the WebSocket relay, `clarkcant api` and MCP refuse the route with
@@ -1857,6 +1878,20 @@ uninstalls, restores and rolls back), and the WebSocket relay, `clarkcant api` a
 ([widget dev sessions](#widget-dev-sessions)). It runs only in a turn the person sent. It watches Clark's own widget
 workspace and the folders the person chose themselves ([which folders](#widget-dev-sessions)), and the policy decides
 its installs as Clark's own proposal.
+
+**One holder per widget id, one source per package.** A widget id belongs to one installed package on a node. Install,
+restore and roll back answer `409 WIDGET_ID_TAKEN`, naming both packages, when they would newly claim an id another
+installed package holds; uninstalling that one frees it. Packages installed before this rule may share an id: each can
+still be updated, and the one installed first owns it, so uninstalling that one takes those widgets offline and
+uninstalling the other leaves them running. A widget the node also provides stays the node's: instances the node made
+are drawn by the node, not in a package's frame, and stay when a package declaring that id is uninstalled.
+Installing over an installed package is accepted only from the npm name or git repository its files came from
+(`409 PACKAGE_SOURCE_CHANGED` otherwise, on the direct and the approved path, and again as the generation is activated),
+and both the update check and the installed list offer only that source. A folder on this machine may replace, or be
+replaced by, any source. What a package leaves behind stays with its source too: the widgets an uninstall took offline
+and their state come back to a later install, and **Roll back** reaches an earlier version, only under the same rule.
+The generation records the source (`fetchedFrom`); for an older install it is read from the consented plan, and one that
+cannot be placed takes neither npm nor git until it is uninstalled.
 
 For a package listed by a path on this machine the node copies its files into its package cache
 (`<dataDir>/package-cache/local/<sha256>`) and digests the copy (`digestOfDirectory`, the digest a git or npm fetch
@@ -1881,7 +1916,11 @@ their state. A path whose files cannot be copied is refused with `400 LOCAL_SOUR
 symbolic link, junction or hard link (which the copy refuses rather than follows; on every platform a file replaced by a
 link or another file after it was listed is refused too), or too large to verify (more than 5,000 files, 5,000 folders,
 folders 64 deep or 64 MiB, the bound that keeps a search's digests cheap; the card then carries no `contentDigest` for
-it). A `.git` folder at the root is left out in any letter case. A copy the node cannot write into its own cache (a full
+it, and the refusal names the bound passed). Left out of the copy, the digest and those bounds, in any letter case, is
+what no package of the folder ships: `node_modules` folders anywhere, a `.git` at the root, and the files
+`clark widget publish` writes under `dist/`. A package whose manifest declares a facet that runs code on this node
+(isolation `service` or `trusted-native`) keeps its `node_modules`, since that code loads what the author vendored;
+`node_modules/.bin`, where npm puts links, is left out. A copy the node cannot write into its own cache (a full
 disk, a cache folder it may not write, a rename Windows keeps refusing) is refused with `503 PACKAGE_CACHE_UNAVAILABLE`
 and a reason saying the files were not changed and to try again. These checks run before the execution policy decides,
 so a person whose mode would deny the install still gets the `409`, `400` or `503` rather than `403 POLICY_REFUSED`;
@@ -2048,7 +2087,8 @@ Each generation is named by the content digest of its files, copied into the pac
 alone (`<dataDir>/widget-dev/sessions.json`). No index, npm or Marketplace is involved, and nothing is published.
 
 **What is built.** A `node_modules` folder at the root is left out of the digest, the copy and the watch, in any letter
-case, as `.git` is. Built output such as `dist` is kept. A build whose files cannot be taken fails with a diagnostic
+case, as `.git` is. The files `clark widget publish` writes under `dist/` are left out of the digest and the copy too, as
+are deeper `node_modules` folders unless the package declares a service or native facet. Other built output in `dist` is kept. A build whose files cannot be taken fails with a diagnostic
 code, and the running generation stays:
 
 - `FILES_TOO_LARGE`: the folder holds more than 5,000 files or 64 MiB. It stays refused until files are removed.
@@ -2297,7 +2337,8 @@ raised), choosing which of two clashing edits a scene keeps
 wrote in favour of its own), pointing at code in their editor (a `code-symbol` on `POST /workspace/references`; an AI client
 could otherwise choose what "fix this function" changes), deciding a package capability, installing a package (`POST /packages/install`, or a widget dev session's
 `POST /widget-dev/sessions`, `/rebuild` and `/place`) or deciding an install the
-person's execution mode asked about, writing or undoing a setting that widens what Clark may do (listed below), opening or removing a copy one worked in (every write under `/coding-agents`), confirming an app intent, reporting what the page did with an action the agent asked for, reporting what a widget's frame did with an action Clark asked it to perform (`POST /app-intents/widget-perform/{performId}`), trusting a paired peer,
+person's execution mode asked about, adding an installed package's widget from the library
+(`POST /packages/widgets/place`; a machine surface asks Clark, which has `place_widget`), writing or undoing a setting that widens what Clark may do (listed below), opening or removing a copy one worked in (every write under `/coding-agents`), confirming an app intent, reporting what the page did with an action the agent asked for, reporting what a widget's frame did with an action Clark asked it to perform (`POST /app-intents/widget-perform/{performId}`), trusting a paired peer,
 issuing a grant, asking for a browser token for a frame
 (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; only the host chrome that mounted the frame asks, and a
 machine client would be asking for a credential to keep), publishing a product report (`POST /feedback/reports/{reportId}/publish`; filing to GitHub on the person's behalf is

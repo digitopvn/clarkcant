@@ -925,7 +925,9 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
 /* Close stays in the corner whether the search field or a widget's name fills the row beside it. */
 .cc-widget-library-head > [data-widget-library-close] { margin-left: auto; }
 .cc-widget-library-empty { margin: 0; color: var(--cc-text-muted); }
-.cc-library-builtin h3, .cc-library-provenance h3 { margin: 0 0 var(--cc-space-sm); font-weight: 600; }
+.cc-library-installed h3, .cc-library-builtin h3, .cc-library-provenance h3 { margin: 0 0 var(--cc-space-sm); font-weight: 600; }
+/* What installed packages added comes first, with the same rule under it that separates the other groups. */
+.cc-library-installed { margin-bottom: var(--cc-space-lg); padding-bottom: var(--cc-space-lg); border-bottom: var(--cc-line, 1px solid) var(--cc-border); }
 /* Installed packages are separated from the built-in catalog by a rule, so the two lists read as two
    different claims rather than one mixed list. */
 .cc-library-provenance { margin-top: var(--cc-space-lg); padding-top: var(--cc-space-lg); border-top: var(--cc-line, 1px solid) var(--cc-border); }
@@ -943,6 +945,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
 .cc-library-notes { margin-top: var(--cc-space-lg); padding-top: var(--cc-space-lg); border-top: var(--cc-line, 1px solid) var(--cc-border); }
 .cc-library-notes h3 { margin: 0 0 var(--cc-space-sm); font-weight: 600; }
 .cc-library-notes ul { margin: 0; padding-left: var(--cc-space-lg); color: var(--cc-text-muted); }
+.cc-library-notes summary { cursor: pointer; }
 /* Host-owned cards: described, not previewed. Separated by a rule like the installed list, and the item is an
    article rather than a button because there is nothing to open from here. */
 .cc-library-host { margin-top: var(--cc-space-lg); padding-top: var(--cc-space-lg); border-top: var(--cc-line, 1px solid) var(--cc-border); }
@@ -973,6 +976,8 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
 .cc-widget-card-source { margin-top: auto; padding-top: var(--cc-space-xs); color: var(--cc-text-muted); font-size: var(--cc-text-label); }
 .cc-widget-preview { display: block; }
 .cc-widget-preview-missing { margin: 0; color: var(--cc-text-muted); }
+.cc-widget-frame-panel { display: flex; flex-direction: column; align-items: flex-start; gap: var(--cc-space-sm); }
+.cc-widget-frame-panel > p { margin: 0; }
 .cc-widget-detail { display: flex; flex-direction: column; gap: var(--cc-space-lg); }
 .cc-widget-detail-meta { display: grid; grid-template-columns: max-content 1fr; gap: var(--cc-space-xxs) var(--cc-space-md); margin: 0; }
 .cc-widget-detail-meta dt { color: var(--cc-text-muted); }
@@ -1101,6 +1106,11 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
 .cc-guard-classes input { accent-color: var(--cc-accent); margin: 0; }
 .cc-setting-row[data-layout="stacked"] .cc-guard-classes { justify-content: flex-start; }
 
+.cc-installed-widgets { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--cc-space-xs); }
+.cc-installed-widgets li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cc-space-sm); }
+.cc-installed-widgets button { cursor: pointer; font: inherit; padding: var(--cc-space-xxs) var(--cc-space-sm); border-radius: var(--cc-radius-button); border: var(--cc-line, 1px solid) var(--cc-border); background: transparent; color: inherit; }
+.cc-installed-widgets button:hover { border-color: var(--cc-accent); }
+.cc-installed-widgets button:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 2px; }
 /* A definition list's value may be a path or an id; it wraps rather than pushing the column off the page. */
 .cc-fields { grid-template-columns: max-content minmax(0, 1fr); }
 .cc-fields dd { min-width: 0; overflow-wrap: anywhere; }

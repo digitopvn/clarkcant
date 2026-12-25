@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { definitionDigest } from "@clarkcant/widget-host";
@@ -15,13 +15,15 @@ import {
 
 import { runConformance, type ConformanceReport } from "./conformance.ts";
 import type { FrameFacts } from "./dev-shell.ts";
-import { startDevHost } from "./dev-host.ts";
+import { startDevHost, type DevHost } from "./dev-host.ts";
 import { publishedDefinitions, versionRuleViolations, type PublishedDefinitions } from "./version-rules.ts";
 import { directoryEntryOf, inspectNpmTarball, installedThemes, readPackage } from "@clarkcant/core";
 import { credentialShaped, pnpmPack, readNpmPackageJson, scaffoldPackageJson } from "./npm-package.ts";
 import { packageFiles } from "./package-files.ts";
 import { packageVersion, skippedFromReference } from "./package-assets.ts";
 import { REFERENCE_TEMPLATES, referenceCopy, type ReferenceTemplate } from "./reference-templates.ts";
+import { packageDisplayName, packageSlug, writeNewPackage, type ScaffoldFile } from "./scaffold.ts";
+import { STARTER_TEMPLATES, starterStateSchema, starterWidgetFiles, type StarterTemplate } from "./starter-widgets.ts";
 import { runThemeCli, THEME_COMMANDS } from "./theme-cli.ts";
 
 /**
@@ -38,7 +40,7 @@ import { runThemeCli, THEME_COMMANDS } from "./theme-cli.ts";
  * opposite.
  */
 
-const TEMPLATES = ["blank", "form", "dashboard", ...REFERENCE_TEMPLATES] as const;
+const TEMPLATES = [...STARTER_TEMPLATES, ...REFERENCE_TEMPLATES] as const;
 type Template = (typeof TEMPLATES)[number];
 
 /**
@@ -50,15 +52,17 @@ type Template = (typeof TEMPLATES)[number];
  * ran). A list both sides read has nothing to disagree with.
  */
 export const WIDGET_COMMANDS = [
-  { name: "init", usage: `clark widget init <dir> [--template ${TEMPLATES.join("|")}]   scaffold a package` },
-  { name: "test", usage: "clark widget test [dir]                                     run the conformance suite" },
-  { name: "pack", usage: "clark widget pack [dir]                                     build the npm archive and its digests" },
+  { name: "init", options: ["--template"], usage: `clark widget init <dir> [--template ${TEMPLATES.join("|")}]   scaffold a package` },
+  { name: "test", options: ["--frames"], usage: "clark widget test [dir]                                     run the conformance suite" },
+  { name: "pack", options: [], usage: "clark widget pack [dir]                                     build the npm archive and its digests" },
   {
     name: "dev",
+    options: ["--port", "--builtin"],
     usage: "clark widget dev [dir] [--port N] [--builtin <id>]          run the dev host and its browser shell",
   },
   {
     name: "publish",
+    options: ["--source"],
     usage: "clark widget publish [dir] [--source npm|local]              prepare the directory entry (does not upload)",
   },
 ] as const;
@@ -106,9 +110,29 @@ export function positional(args: readonly string[]): string | undefined {
   return undefined;
 }
 
+/**
+ * Why a command's arguments cannot be read, or undefined when they can. Every option here takes a value. Refused rather
+ * than skipped, so a mistyped option never leaves its value to be read as the directory.
+ */
+function argumentProblem(args: readonly string[], options: readonly string[]): string | undefined {
+  const directories: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? "";
+    if (!arg.startsWith("-")) {
+      directories.push(arg);
+      continue;
+    }
+    if (!options.includes(arg)) return `unknown option ${arg}`;
+    const value = args[index + 1];
+    if (value === undefined || value.startsWith("--")) return `${arg} needs a value`;
+    index += 1;
+  }
+  return directories.length > 1 ? `expected one directory, got ${directories.map((name) => JSON.stringify(name)).join(" and ")}` : undefined;
+}
+
 /* ------------------------------------------------------------------ init */
 
-function definitionFor(id: string, template: Template): Record<string, unknown> {
+function definitionFor(id: string, template: StarterTemplate): Record<string, unknown> {
   const props =
     template === "form"
       ? { title: { type: "string", maxLength: 200 }, fields: { type: "number" } }
@@ -127,7 +151,7 @@ function definitionFor(id: string, template: Template): Record<string, unknown> 
       additionalProperties: false,
     },
     eventSchemas: {},
-    stateSchema: { type: "object", properties: {}, additionalProperties: true },
+    stateSchema: starterStateSchema(template),
     stateVersion: 0,
     semanticDescription: `A ${template} widget.`,
     requestedCapabilities: [],
@@ -152,47 +176,52 @@ const asJson = (document: Record<string, unknown>): string => `${JSON.stringify(
  * The reference's id becomes the new package's everywhere its text names it — the manifest, the facets, a capability
  * ref, the frame code — so the copy is a package of its own and its capabilities are named under its own id.
  */
-export function initFromReference(root: string, id: string, template: ReferenceTemplate): void {
-  const copy = referenceCopy(template);
+export function initFromReference(root: string, id: string, template: ReferenceTemplate, name?: string): void {
+  const copy = referenceCopy(template, name);
   if (!existsSync(join(copy.source, "clarkcant.json"))) {
     throw new Error(`the ${template} template is copied from ${copy.source}, which is missing from this checkout`);
   }
+  const files: ScaffoldFile[] = [];
+  let manifest: PackageManifest | undefined;
   for (const { path, bytes } of packageFiles(copy.source)) {
     if (skippedFromReference(path) || copy.skip?.(path) === true) continue;
-    const target = join(root, ...path.split("/"));
-    mkdirSync(dirname(target), { recursive: true });
     if (!REFERENCE_TEXT.test(path)) {
-      writeFileSync(target, bytes);
+      files.push({ path, contents: bytes });
       continue;
     }
     const text = bytes.toString("utf8").split(copy.referenceId).join(id);
     if (path === "clarkcant.json") {
-      const manifest = {
+      const renamed = {
         ...(JSON.parse(text) as Record<string, unknown>),
         version: "0.1.0",
         displayName: copy.displayName,
         description: copy.description,
         publisher: { id: "example", sourceUrl: copy.sourceUrl, license: "MIT" },
       };
-      writeFileSync(target, asJson(copy.manifest?.(manifest) ?? manifest));
+      const written = copy.manifest?.(renamed) ?? renamed;
+      manifest = written as unknown as PackageManifest;
+      files.push({ path, contents: asJson(written) });
     } else if (path === "widgets/main/widget.json") {
       const definition = { ...(JSON.parse(text) as Record<string, unknown>), version: "0.1.0" };
-      writeFileSync(target, asJson(copy.definition?.(definition) ?? definition));
+      files.push({ path, contents: asJson(copy.definition?.(definition) ?? definition) });
     } else {
-      writeFileSync(target, text);
+      files.push({ path, contents: text });
     }
   }
-  mkdirSync(join(root, "test"), { recursive: true });
-  writeFileSync(join(root, "README.md"), copy.readme);
-  writeFileSync(join(root, "LICENSE"), "MIT\n");
+  if (manifest === undefined) throw new Error(`the ${template} template has no clarkcant.json`);
+  files.push({ path: "README.md", contents: copy.readme }, { path: "LICENSE", contents: "MIT\n" });
   // What the archive ships: every top-level entry the copy holds except its tests and the reference's own dev
-  // fixtures, which describe this repository's checks rather than the package a person installs.
-  const shipped = readdirSync(root, { withFileTypes: true })
-    .filter((entry) => !["test", "dev", "dist", "README.md", "LICENSE", "package.json"].includes(entry.name))
-    .map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name))
-    .sort();
-  const manifest = JSON.parse(readFileSync(join(root, "clarkcant.json"), "utf8")) as PackageManifest;
-  writeFileSync(join(root, "package.json"), asJson(scaffoldPackageJson({ name: npmNameFor(id), manifest, files: shipped, repository: copy.sourceUrl })));
+  // fixtures, which describe this repository's checks rather than the package a person installs. Read from what is
+  // being written, so nothing already in the folder is ever added to it.
+  const shipped = [
+    ...new Set(
+      files
+        .map(({ path }) => (path.includes("/") ? `${path.slice(0, path.indexOf("/"))}/` : path))
+        .filter((name) => !["test/", "dev/", "dist/", "README.md", "LICENSE", "package.json"].includes(name)),
+    ),
+  ].sort();
+  files.push({ path: "package.json", contents: asJson(scaffoldPackageJson({ name: npmNameFor(id), manifest, files: shipped, repository: copy.sourceUrl })) });
+  writeNewPackage(root, files, ["test"]);
 }
 
 /**
@@ -206,25 +235,19 @@ export function npmNameFor(id: string): string {
 const isReferenceTemplate = (template: Template): template is ReferenceTemplate => (REFERENCE_TEMPLATES as readonly string[]).includes(template);
 
 function init(root: string, template: Template): void {
-  // Lower-case letters, digits and hyphens, starting with a letter: the shape a capability name's segments take, so a
-  // service facet added later can name its capabilities under this id.
-  const slug = (root.split(/[\\/]/).pop() ?? "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^[^a-z]+/, "");
-  const id = `com.example.${slug === "" ? "widget" : slug}`;
+  const id = `com.example.${packageSlug(root, "widget")}`;
+  const displayName = packageDisplayName(root, "My Widget");
   if (isReferenceTemplate(template)) {
-    initFromReference(root, id, template);
+    initFromReference(root, id, template, displayName);
     return;
   }
-  mkdirSync(join(root, "widgets", "main"), { recursive: true });
-  mkdirSync(join(root, "fixtures"), { recursive: true });
-  mkdirSync(join(root, "previews"), { recursive: true });
-  mkdirSync(join(root, "test"), { recursive: true });
 
   const manifest = {
     // The oldest version that carries a widget, so the package installs on every host that reads widgets.
     schemaVersion: packageManifestSchemaVersionFor([{ kind: "ui" }]),
     id,
     version: "0.1.0",
-    displayName: "My Widget",
+    displayName,
     description: `A ${template} widget.`,
     hostApi: { min: 1, max: 1 },
     facets: [
@@ -246,34 +269,38 @@ function init(root: string, template: Template): void {
     dependencies: [],
   };
   const definition = { ...definitionFor(`${id}.main@1`, template), id: `${id}.main@1` };
-
-  writeFileSync(join(root, "clarkcant.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-  writeFileSync(join(root, "widgets", "main", "widget.json"), `${JSON.stringify(definition, null, 2)}\n`);
-  writeFileSync(
-    join(root, "widgets", "main", "index.html"),
-    `<!doctype html>\n<html lang="vi">\n  <head><meta charset="utf-8" /><title>My Widget</title></head>\n  <body>\n    <main id="root"></main>\n    <!-- The runtime is imported from the SDK; nothing here reaches the host directly. -->\n    <script type="module" src="./main.js"></script>\n  </body>\n</html>\n`,
-  );
   // The four states the standard requires, because a widget that has only ever been seen with data is a widget
   // whose empty and error paths have never been looked at.
-  writeFileSync(join(root, "fixtures", "default.json"), `${JSON.stringify({ title: "Xin chào" }, null, 2)}\n`);
-  writeFileSync(join(root, "fixtures", "empty.json"), `${JSON.stringify({ title: "" }, null, 2)}\n`);
-  writeFileSync(join(root, "fixtures", "error.json"), `${JSON.stringify({ title: "Không tải được" }, null, 2)}\n`);
-  writeFileSync(join(root, "fixtures", "compact.json"), `${JSON.stringify({ title: "Gọn" }, null, 2)}\n`);
-  writeFileSync(
-    join(root, "README.md"),
-    "# My Widget\n\nRun `clark widget test`, then `clark widget pack` to build the npm archive in `dist/`, then\n" +
-      "`clark widget publish` to prepare its directory entry. Publishing to npm is `npm publish dist/<archive>.tgz`.\n",
-  );
-  writeFileSync(join(root, "LICENSE"), "MIT\n");
-  writeFileSync(
-    join(root, "package.json"),
-    asJson(
-      scaffoldPackageJson({
-        name: npmNameFor(id),
-        manifest: manifest as unknown as PackageManifest,
-        files: ["clarkcant.json", "widgets/", "fixtures/", "previews/"],
-      }),
-    ),
+  const fixtures = { default: "Xin chào", empty: "", error: "Không tải được", compact: "Gọn" };
+
+  writeNewPackage(
+    root,
+    [
+      { path: "clarkcant.json", contents: asJson(manifest) },
+      { path: "widgets/main/widget.json", contents: asJson(definition) },
+      ...starterWidgetFiles(template, displayName),
+      ...Object.entries(fixtures).map(([name, title]) => ({ path: `fixtures/${name}.json`, contents: asJson({ title }) })),
+      {
+        path: "README.md",
+        contents:
+          `# ${displayName}\n\n` +
+          "Edit `widgets/main/main.js`, and see it with `clark widget dev`. Run `clark widget test`, then\n" +
+          "`clark widget pack` to build the npm archive in `dist/`, then `clark widget publish` to prepare its directory\n" +
+          "entry. Publishing to npm is `npm publish dist/<archive>.tgz`.\n",
+      },
+      { path: "LICENSE", contents: "MIT\n" },
+      {
+        path: "package.json",
+        contents: asJson(
+          scaffoldPackageJson({
+            name: npmNameFor(id),
+            manifest: manifest as unknown as PackageManifest,
+            files: ["clarkcant.json", "widgets/", "fixtures/", "previews/"],
+          }),
+        ),
+      },
+    ],
+    ["previews", "test"],
   );
 }
 
@@ -288,6 +315,7 @@ function report(result: ConformanceReport): string {
     for (const check of checks) {
       const mark = check.status === "pass" ? "ok  " : check.status === "fail" ? "FAIL" : "n/a ";
       lines.push(`  ${mark} ${check.name} — ${check.detail}`);
+      if (check.warning !== undefined) lines.push(`  warn ${check.name} — ${check.warning}`);
     }
   }
   lines.push(
@@ -319,25 +347,51 @@ function readFrames(path: string): FrameFacts | undefined {
   }
 }
 
-function pack(root: string, result = runConformance(root), conform: (root: string) => ConformanceReport = runConformance): number {
-  if (!result.ok) {
-    process.stderr.write(`${report(result)}\n\nRefusing to pack a package that fails conformance.\n`);
-    return 1;
-  }
+/** A pack decided but not yet written: the refusals are all behind it. */
+interface PreparedPack {
+  ok: true;
+  artifact: { authorDigest: string; files: { path: string; bytes: number; sha256: string }[]; npm?: NpmArtifact };
+  /** This version had been packed with other bytes and never prepared, so it is being packed again. */
+  repacked: boolean;
+  /** Writes `dist/` and says what was packed. */
+  write: () => void;
+}
+
+/**
+ * Whether `publish` has prepared this version. From then on a directory may name its digest, so its bytes are fixed. A
+ * record that cannot be read counts as one that names it.
+ */
+function preparedVersion(dist: string, version: string): boolean {
+  return ["directory-entry.json", "published-definitions.json"].some((name) => {
+    const path = join(dist, name);
+    if (!existsSync(path)) return false;
+    try {
+      return (JSON.parse(readFileSync(path, "utf8")) as { version?: unknown }).version === version;
+    } catch {
+      return true;
+    }
+  });
+}
+
+/** `replaceUnprepared` lets a version that was only packed be packed again with other bytes, which `publish` does. */
+function preparePack(
+  root: string,
+  result: ConformanceReport,
+  conform: (root: string) => ConformanceReport,
+  { replaceUnprepared = false }: { replaceUnprepared?: boolean } = {},
+): PreparedPack | { ok: false; message: string } {
+  const refuse = (message: string): { ok: false; message: string } => ({ ok: false, message });
+  if (!result.ok) return refuse(`${report(result)}\n\nRefusing to pack a package that fails conformance.`);
   const pkg = readPackage(root);
   const facet = pkg.facets[0];
   const themes = installedThemes({ source: { kind: "local", path: root } });
-  if (facet === undefined && (!themes.ok || themes.themes.length === 0)) {
-    process.stderr.write("no widget or theme facet is declared\n");
-    return 1;
-  }
+  if (facet === undefined && (!themes.ok || themes.themes.length === 0)) return refuse("no widget or theme facet is declared");
 
   let files: { path: string; bytes: number; sha256: string }[];
   try {
     files = packageFiles(root).map(({ path, bytes }) => ({ path, bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") }));
   } catch (error) {
-    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-    return 1;
+    return refuse(error instanceof Error ? error.message : String(error));
   }
   const definition = facet === undefined ? undefined : definitionDigest(facet.definition);
   const themeDigests = themes.ok && themes.themes.length > 0 ? Object.fromEntries(themes.themes.map((theme) => [
@@ -362,21 +416,18 @@ function pack(root: string, result = runConformance(root), conform: (root: strin
   // the artifact describes the author bytes alone, as it always has.
   const npmJson = readNpmPackageJson(root, pkg.manifest);
   if (npmJson.kind === "invalid") {
-    process.stderr.write(`package.json is not ready for npm:\n${npmJson.problems.map((problem) => `  - ${problem}`).join("\n")}\n`);
-    return 1;
+    return refuse(`package.json is not ready for npm:\n${npmJson.problems.map((problem) => `  - ${problem}`).join("\n")}`);
   }
   let npm: { artifact: NpmArtifact; bytes: Buffer } | undefined;
   if (npmJson.kind === "ok") {
     const archived = packNpmArchive(root, pkg.manifest.version, npmJson.packageJson.name, conform);
-    if (!archived.ok) {
-      process.stderr.write(`${archived.message}\n`);
-      return 1;
-    }
+    if (!archived.ok) return refuse(archived.message);
     npm = archived;
   }
 
   const dist = join(root, "dist");
   const artifactPath = join(dist, "artifact.json");
+  let repacked = false;
   if (existsSync(artifactPath)) {
     let previous: { version?: string; digest?: string; authorDigest?: string; npm?: { contentDigest?: string } } | undefined;
     try {
@@ -384,25 +435,23 @@ function pack(root: string, result = runConformance(root), conform: (root: strin
     } catch {
       // A previous artifact that cannot be read is not a reason to overwrite it: refusing is the safe half of an
       // immutability check, since the alternative is silently replacing bytes nobody can compare against.
-      process.stderr.write(`${artifactPath} exists but is not readable JSON; refusing to overwrite it.
-`);
-      return 1;
+      return refuse(`${artifactPath} exists but is not readable JSON; refusing to overwrite it.`);
     }
     // `digest` is what a schemaVersion 1 artifact called the author digest.
     const previousAuthor = previous?.authorDigest ?? previous?.digest;
     const previousContent = previous?.npm?.contentDigest;
     const contentChanged = previousContent !== undefined && npm !== undefined && previousContent !== npm.artifact.contentDigest;
     if (previous?.version === pkg.manifest.version && (previousAuthor !== authorDigest || contentChanged)) {
-      process.stderr.write(
-        `version ${pkg.manifest.version} was already packed with a different digest.\n` +
-          `A version whose bytes changed is a different package wearing the same number; bump the version.\n`,
-      );
-      return 1;
+      if (!replaceUnprepared || preparedVersion(dist, pkg.manifest.version)) {
+        return refuse(
+          `version ${pkg.manifest.version} was already packed with a different digest.\n` +
+            `A version whose bytes changed is a different package wearing the same number; bump the version.`,
+        );
+      }
+      repacked = true;
     }
   }
 
-  mkdirSync(dist, { recursive: true });
-  if (npm !== undefined) writeFileSync(join(dist, npm.artifact.tarball), npm.bytes);
   const artifact = {
     schemaVersion: 2,
     id: pkg.manifest.id,
@@ -418,14 +467,32 @@ function pack(root: string, result = runConformance(root), conform: (root: strin
     platforms: pkg.manifest.platforms,
     publisher: pkg.manifest.publisher,
   };
-  writeFileSync(artifactPath, `${JSON.stringify(artifact, null, 2)}\n`);
-  process.stdout.write(
-    `${report(result)}\n\npacked ${pkg.manifest.id}@${pkg.manifest.version}\n  author digest:  ${authorDigest}\n` +
-      (npm === undefined
-        ? "  no package.json, so no npm archive (a local or git package needs none)\n"
-        : `  npm archive:    ${join(dist, npm.artifact.tarball)}\n  integrity:      ${npm.artifact.integrity}\n  content digest: ${npm.artifact.contentDigest}\n`) +
-      `  ${artifactPath}\n`,
-  );
+  return {
+    ok: true,
+    artifact,
+    repacked,
+    write: () => {
+      mkdirSync(dist, { recursive: true });
+      if (npm !== undefined) writeFileSync(join(dist, npm.artifact.tarball), npm.bytes);
+      writeFileSync(artifactPath, `${JSON.stringify(artifact, null, 2)}\n`);
+      process.stdout.write(
+        `${report(result)}\n\npacked ${pkg.manifest.id}@${pkg.manifest.version}\n  author digest:  ${authorDigest}\n` +
+          (npm === undefined
+            ? "  no package.json, so no npm archive (a local or git package needs none)\n"
+            : `  npm archive:    ${join(dist, npm.artifact.tarball)}\n  integrity:      ${npm.artifact.integrity}\n  content digest: ${npm.artifact.contentDigest}\n`) +
+          `  ${artifactPath}\n`,
+      );
+    },
+  };
+}
+
+function pack(root: string, result = runConformance(root), conform: (root: string) => ConformanceReport = runConformance): number {
+  const prepared = preparePack(root, result, conform);
+  if (!prepared.ok) {
+    process.stderr.write(`${prepared.message}\n`);
+    return 1;
+  }
+  prepared.write();
   return 0;
 }
 
@@ -518,38 +585,34 @@ function packNpmArchive(
  * Marketplace, and it says so in its output, because a command that looked as though it had already published would
  * be a control whose action does not exist. npm publication is the author's `npm publish` of the packed archive.
  *
- * It reads `dist/artifact.json` rather than recomputing anything, so the digest in the entry is by construction
- * the digest of the artifact that was packed. Two computations of the same thing is how a listing comes to name
- * an artifact nobody can produce. An npm entry names the archive's runtime content digest — what a node computes
- * after fetching that exact version — and a local entry keeps the author digest it always named.
+ * The entry is built from the same pack it then writes, so its digest is by construction the digest of the artifact
+ * in `dist/`. Every refusal comes before the first write: a version refused here is not recorded as packed, so the
+ * fixed build of it can still be published. An npm entry names the archive's runtime content digest — what a node
+ * computes after fetching that exact version — and a local entry keeps the author digest it always named, under the
+ * package's absolute path, which a node on this machine can open from any working folder.
  */
 function publish(root: string, requested: "npm" | "local" | undefined): number {
   const result = runConformance(root);
   if (!result.ok) {
-    process.stderr.write(report(result));
-    process.stderr.write("Refusing to publish a package that fails conformance.");
+    process.stderr.write(`${report(result)}\n\nRefusing to publish a package that fails conformance.\n`);
     return 1;
   }
-  if (pack(root) !== 0) return 1;
-
-  const artifactPath = join(root, "dist", "artifact.json");
-  let artifact: { authorDigest?: string; files?: { bytes: number }[]; npm?: NpmArtifact } | undefined;
-  try {
-    artifact = JSON.parse(readFileSync(artifactPath, "utf8")) as typeof artifact;
-  } catch {
-    process.stderr.write(artifactPath + " is missing or unreadable, so there is nothing to describe.");
+  const packed = preparePack(root, result, runConformance, { replaceUnprepared: true });
+  if (!packed.ok) {
+    process.stderr.write(`${packed.message}\n`);
     return 1;
   }
-  const npm = artifact?.npm;
+  const { artifact } = packed;
+  const npm = artifact.npm;
   if (requested === "npm" && npm === undefined) {
     process.stderr.write("--source npm needs a package.json, so that pack builds an npm archive to name.\n");
     return 1;
   }
   const source = requested ?? (npm === undefined ? "local" : "npm");
-  const digest = (source === "npm" ? npm?.contentDigest : artifact?.authorDigest) ?? "";
+  const digest = (source === "npm" ? npm?.contentDigest : artifact.authorDigest) ?? "";
   if (digest === "") {
     // An entry with no digest names bytes nobody can check, and "no digest" must never behave like a match.
-    process.stderr.write("the packed artifact carries no digest, so an entry would name bytes nobody can check.");
+    process.stderr.write("the packed artifact carries no digest, so an entry would name bytes nobody can check.\n");
     return 1;
   }
 
@@ -557,14 +620,15 @@ function publish(root: string, requested: "npm" | "local" | undefined): number {
   const publisher = pkg.manifest.publisher;
   if (publisher === undefined) {
     // Optional for a private package, required for a listing: a directory names who a package comes from.
-    process.stderr.write("clarkcant.json declares no publisher, and a directory entry has to say who a package comes from.");
+    process.stderr.write("clarkcant.json declares no publisher, and a directory entry has to say who a package comes from.\n");
     return 1;
   }
   const entry: DirectoryEntry = directoryEntryOf(pkg.manifest, {
     // The exact npm version the archive will be published as, or the package's own directory for a local entry.
-    source: source === "npm" && npm !== undefined ? { kind: "npm", name: npm.name, version: npm.version } : { kind: "local", path: root },
+    source:
+      source === "npm" && npm !== undefined ? { kind: "npm", name: npm.name, version: npm.version } : { kind: "local", path: resolve(root) },
     publisher: { id: publisher.id, sourceUrl: publisher.sourceUrl, license: publisher.license },
-    sizeBytes: source === "npm" && npm !== undefined ? npm.unpackedBytes : (artifact?.files ?? []).reduce((sum, file) => sum + file.bytes, 0),
+    sizeBytes: source === "npm" && npm !== undefined ? npm.unpackedBytes : artifact.files.reduce((sum, file) => sum + file.bytes, 0),
     digest,
   });
 
@@ -575,7 +639,8 @@ function publish(root: string, requested: "npm" | "local" | undefined): number {
       "the entry this package would produce is not valid: " +
         (first?.path.join(".") ?? "") +
         " " +
-        (first?.message ?? "does not match the schema"),
+        (first?.message ?? "does not match the schema") +
+        "\n",
     );
     return 1;
   }
@@ -586,13 +651,13 @@ function publish(root: string, requested: "npm" | "local" | undefined): number {
     try {
       previous = JSON.parse(readFileSync(entryPath, "utf8")) as typeof previous;
     } catch {
-      process.stderr.write(entryPath + " exists but is not readable JSON; refusing to overwrite it.");
+      process.stderr.write(entryPath + " exists but is not readable JSON; refusing to overwrite it.\n");
       return 1;
     }
     // The same rule as packing: a version whose bytes changed is a different package wearing the same number. An
     // npm entry and a local entry name different digests of the same version, so only like is held against like.
     if (previous?.version === entry.version && previous.source?.kind === entry.source.kind && previous.digest !== digest) {
-      process.stderr.write("version " + entry.version + " was already prepared with a different digest; bump the version.");
+      process.stderr.write("version " + entry.version + " was already prepared with a different digest; bump the version.\n");
       return 1;
     }
   }
@@ -605,7 +670,7 @@ function publish(root: string, requested: "npm" | "local" | undefined): number {
     try {
       previousDefinitions = JSON.parse(readFileSync(definitionsPath, "utf8")) as PublishedDefinitions;
     } catch {
-      process.stderr.write(definitionsPath + " exists but is not readable JSON; refusing to overwrite it.");
+      process.stderr.write(definitionsPath + " exists but is not readable JSON; refusing to overwrite it.\n");
       return 1;
     }
     const violations = versionRuleViolations(previousDefinitions, nextDefinitions);
@@ -621,10 +686,13 @@ function publish(root: string, requested: "npm" | "local" | undefined): number {
       "warning: " + definitionsPath + " is missing, so this version was not checked against the last one; keep that file under version control.\n",
     );
   }
-  mkdirSync(join(root, "dist"), { recursive: true });
+  packed.write();
   writeFileSync(entryPath, JSON.stringify(parsed.data, null, 2));
   writeFileSync(definitionsPath, JSON.stringify(nextDefinitions, null, 2));
   const lines = [
+    ...(packed.repacked
+      ? [`${entry.version} had been packed with other bytes and never prepared, so it was packed again. If you already ran npm publish on that archive, bump the version.`]
+      : []),
     `prepared the directory entry for ${entry.packageId}@${entry.version}`,
     `  source:    ${source === "npm" && npm !== undefined ? `npm ${npm.name}@${npm.version}` : "local"}`,
     `  risk lane: ${entry.riskTier}`,
@@ -665,17 +733,32 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     process.stdout.write(`${usage()}\n`);
     return 2;
   }
-  const dir = positional(rest) ?? process.cwd();
+  if (command === "--help" || command === "-h" || command === "help") {
+    process.stdout.write(`${usage()}\n`);
+    return 0;
+  }
 
   /*
    * The list is the gate, not just the help text. An unknown command is refused here rather than falling through
    * the chain of `if`s to the same help output, so "is this a command?" has exactly one answer and adding one means
    * editing one place.
    */
-  if (!WIDGET_COMMANDS.some((entry) => entry.name === command)) {
+  const known = WIDGET_COMMANDS.find((entry) => entry.name === command);
+  if (known === undefined) {
     process.stdout.write(`${usage()}\n`);
     return 2;
   }
+  // Before anything reads a directory: help asked for on a command changes nothing on disk.
+  if (rest.includes("--help") || rest.includes("-h")) {
+    process.stdout.write(`${usage()}\n`);
+    return 0;
+  }
+  const problem = argumentProblem(rest, known.options);
+  if (problem !== undefined) {
+    process.stderr.write(`${problem}; usage:\n  ${known.usage}\n`);
+    return 2;
+  }
+  const dir = positional(rest) ?? process.cwd();
 
   if (command === "init") {
     const template = (flag(rest, "--template") ?? "blank") as Template;
@@ -707,12 +790,21 @@ export async function runCli(argv: readonly string[]): Promise<number> {
   }
   if (command === "pack") return pack(dir);
   if (command === "dev") {
-    const requested = Number(flag(rest, "--port") ?? "0");
+    const requested = flag(rest, "--port");
+    const port = requested === undefined ? 0 : Number(requested);
+    if (requested?.trim() === "" || !Number.isInteger(port) || port < 0 || port > 65535) {
+      process.stderr.write(`--port must be a whole number from 0 to 65535, not ${JSON.stringify(requested)}\n`);
+      return 2;
+    }
     const builtin = flag(rest, "--builtin");
-    const host = await startDevHost({
-      ...(builtin === undefined ? { root: dir } : { builtin }),
-      port: Number.isInteger(requested) ? requested : 0,
-    });
+    let host: DevHost;
+    try {
+      host = await startDevHost({ ...(builtin === undefined ? { root: dir } : { builtin }), port });
+    } catch (error) {
+      // A missing folder or a port in use is something the author fixes, so it is said in a sentence, not as a stack.
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      return 1;
+    }
     process.stdout.write(`dev host: ${host.url}
   ${builtin === undefined ? `package: ${dir}` : `catalog widget: ${builtin}`}
   ctrl-c để dừng

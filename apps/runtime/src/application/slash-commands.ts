@@ -403,7 +403,7 @@ async function reportAnswer(
     };
   }
   const composed = await composeFeedback(services, {
-    request: { kind, description: text.slice(0, 4000), source: "slash", includeDiagnostics: true },
+    request: { kind, description: text, source: "slash", includeDiagnostics: true },
     conversationId,
     at,
   });

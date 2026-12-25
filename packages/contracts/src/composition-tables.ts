@@ -561,11 +561,29 @@ export interface DerivedRow {
   stale: StaleMark[];
 }
 
-/** What a row is called: its label column, or its own name when that is empty. A date is said in the reader's language when it is given. */
+/**
+ * What a person is told a row is called while it has no name of its own. An id the node made, `n1` for a row added here
+ * and `r3` for the third row of data that brought none, is how it tells rows apart and means nothing to them.
+ */
+export function unnamedRowName(id: string, locale: WrittenDateLocale): string {
+  const [, made, number] = /^([nr])(\d+)$/u.exec(id) ?? [];
+  if (number === undefined) return id;
+  if (made === "n") return locale === "vi" ? `Mục mới ${number}` : `New item ${number}`;
+  return locale === "vi" ? `Dòng ${number}` : `Row ${number}`;
+}
+
+/**
+ * What a row is called: its label column, or its own name when that is empty. With a locale the answer is for a person
+ * to read: a date is said in their language, and a row they added is not called by its id.
+ */
 export function rowLabel(table: CompositionTable, row: Pick<DerivedRow, "id" | "cells">, field?: string, locale?: WrittenDateLocale): string {
   const key = field ?? table.roles?.label;
   const value = key === undefined ? null : row.cells[key] ?? null;
-  if (value === null || value === "") return row.id;
+  if (value === null || value === "") {
+    // A row that brought its own id is called by it, whatever it looks like; only the others were given one.
+    const own = table.rowId !== undefined && (row.cells[table.rowId] ?? null) !== null;
+    return locale === undefined || own ? row.id : unnamedRowName(row.id, locale);
+  }
   const dated = locale !== undefined && typeof value === "string" && table.columns.find((column) => column.key === key)?.type === "date";
   return dated ? writeDay(value, locale) : String(value);
 }

@@ -89,6 +89,7 @@ export * from "./reach-change.ts";
 export * from "./widget-dev-session.ts";
 export * from "./composer-references.ts";
 export * from "./slash-commands.ts";
+export * from "./message-limits.ts";
 export * from "./release-notes.ts";
 export * from "./data-backups.ts";
 export * from "./feedback.ts";

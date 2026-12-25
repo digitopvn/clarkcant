@@ -4,7 +4,7 @@ import { useId, useRef, useState, type ReactElement } from "react";
 
 import { GatewayError } from "../api.ts";
 import { fillMessage } from "../i18n/fill-message.ts";
-import { useT } from "../i18n/locale-context.tsx";
+import { useLocale, useT } from "../i18n/locale-context.tsx";
 import type { SavedToolsApi } from "./saved-tools-api.ts";
 import {
   NO_CHOICES,
@@ -54,6 +54,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
   onVariant: (variant: SavedToolSummary) => void;
 }): ReactElement {
   const t = useT();
+  const locale = useLocale();
   const id = useId();
   const reading = useSavedToolWork(t);
   const acting = useSavedToolWork(t);
@@ -74,6 +75,9 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
   const given = tables.filter((table) => table.text.trim() !== "").map((table): SavedToolSource => ({
     sourceId: table.sourceId, name: tableName(table).slice(0, 120), text: table.text,
   }));
+  /** A box over the limit is kept whole and nothing is read from it: cut data would give a view that looks complete. */
+  const tooLong = tables.some((table) => table.text.length > MAX_SAVED_TOOL_SOURCE_CHARS);
+  const count = (value: number): string => new Intl.NumberFormat(locale).format(value);
   const changedSince = preview !== undefined && JSON.stringify(given) !== JSON.stringify(matched);
   const busy = reading.busy || acting.busy;
   const ready = preview?.ready === true && !changedSince;
@@ -96,7 +100,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
     return true;
   };
   const match = async (): Promise<void> => {
-    if (busy || (needsData && given.length === 0) || !(await read(given, choices))) return;
+    if (busy || tooLong || (needsData && given.length === 0) || !(await read(given, choices))) return;
     // The page grew below the button that was pressed, so focus goes to the start of what is new.
     requestAnimationFrame(() => heading.current?.focus());
   };
@@ -154,13 +158,18 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
               <textarea
                 id={`${id}-${table.sourceId}`}
                 className="cc-field-input"
-                aria-describedby={`${id}-help`}
+                aria-describedby={table.text.length > MAX_SAVED_TOOL_SOURCE_CHARS ? `${id}-help ${id}-${table.sourceId}-too-long` : `${id}-help`}
+                aria-invalid={table.text.length > MAX_SAVED_TOOL_SOURCE_CHARS || undefined}
                 rows={6}
                 spellCheck={false}
-                maxLength={MAX_SAVED_TOOL_SOURCE_CHARS}
                 value={table.text}
                 onChange={(event) => setTable(table.sourceId, event.target.value, table.fileName)}
               />
+              {table.text.length > MAX_SAVED_TOOL_SOURCE_CHARS && (
+                <p className="cc-field-error" id={`${id}-${table.sourceId}-too-long`} role="status" data-saved-tool-too-long="true">
+                  {fillMessage(t("savedTools.data.textTooLong"), { limit: count(MAX_SAVED_TOOL_SOURCE_CHARS), length: count(table.text.length) })}
+                </p>
+              )}
               <div className="cc-saved-tool-inline">
                 <FileButton name="data" accept=".csv,.tsv,.txt,.md,.json,text/*,application/json" onPick={(file) => void pick(table.sourceId, file)}>{t("savedTools.data.file")}</FileButton>
                 {tables.length > 1 && (
@@ -173,7 +182,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
           ))}
           {fileProblem !== undefined && <p className="cc-field-error" role="alert">{fileProblem}</p>}
           <div className="cc-saved-tool-actions">
-            <ToolButton submit primary={preview === undefined || changedSince} name="match" blocked={busy || given.length === 0}>
+            <ToolButton submit primary={preview === undefined || changedSince} name="match" blocked={busy || tooLong || given.length === 0}>
               {t(reading.busy ? "savedTools.working" : "savedTools.data.match")}
             </ToolButton>
             {tables.length < MAX_SAVED_TOOL_SOURCES && (

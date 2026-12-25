@@ -91,7 +91,8 @@ const IMAGE_README =
 
 const RUN = "Run `clark widget test`, `clark widget dev` and `clark widget pack`.\n";
 
-export function referenceCopy(template: ReferenceTemplate): ReferenceCopy {
+/** `name` is the new package's display name, for the template that has none of its own. */
+export function referenceCopy(template: ReferenceTemplate, name = "My Widget"): ReferenceCopy {
   if (template === "pure-ui") {
     return {
       source: TEXT_EDITOR,
@@ -99,11 +100,11 @@ export function referenceCopy(template: ReferenceTemplate): ReferenceCopy {
       // A starting point is one widget: the reference package's document editor stays behind.
       skip: (path) => path.startsWith(DOCUMENT_WIDGET),
       manifest: withoutDocumentWidget,
-      displayName: "My Widget",
+      displayName: name,
       description: "A text editor that opens, edits and saves a file the person picks.",
       sourceUrl: "https://github.com/example/my-widget",
       readme:
-        "# My Widget\n\nA copy of the reference text editor: it opens a file through the host, keeps the draft in widget " +
+        `# ${name}\n\nA copy of the reference text editor: it opens a file through the host, keeps the draft in widget ` +
         "state and saves through the host's export. Its rules are in `widgets/main/editor-core.js`.\n\n" +
         "Run `clark widget test` then `clark widget pack`.\n",
     };

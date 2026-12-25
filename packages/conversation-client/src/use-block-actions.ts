@@ -868,7 +868,7 @@ export function useBlockActions({
       contentDigest?: string;
       sourceId?: string;
     }) => {
-      setPackageInstall((current) => ({ ...current, [packageId]: { status: "installing" } }));
+      setPackageInstall((current) => ({ ...current, [packageId]: { status: "installing", version } }));
       void client.installPackage(packageId, version, contentDigest, sourceId).then(
         (answer) => {
           setPackageInstall((current) => ({
@@ -876,12 +876,14 @@ export function useBlockActions({
             [packageId]:
               answer.code === "APPROVAL_REQUIRED"
                 ? {
+                    version,
                     status: "approval-required",
                     // Where to decide it, in the person's language, rather than the policy's own reason in the node's.
                     message: t("shell.package.approvalRequired"),
                     ...(answer.approvalId === undefined ? {} : { approvalId: answer.approvalId }),
                   }
                 : {
+                    version,
                     status: "installed",
                     message: t("shell.package.installed"),
                     ...(answer.generationId === undefined ? {} : { generationId: answer.generationId }),
@@ -890,7 +892,7 @@ export function useBlockActions({
           }));
         },
         (error: unknown) => {
-          setPackageInstall((current) => ({ ...current, [packageId]: installRefusalState(error, contentDigest, t) }));
+          setPackageInstall((current) => ({ ...current, [packageId]: { ...installRefusalState(error, contentDigest, t), version } }));
         },
       );
     },

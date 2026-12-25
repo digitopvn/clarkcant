@@ -76,6 +76,7 @@ export const COMPOSER_CSS = `
 }
 .cc-chip-index { color: var(--cc-text-muted); font-variant-numeric: tabular-nums; }
 .cc-chip-preview { width: 72px; height: 44px; object-fit: contain; border-radius: var(--cc-radius-badge); }
+span.cc-chip-preview { display: inline-block; flex: none; }
 .cc-chip-info { display: flex; flex-direction: column; min-width: 0; flex: 1 1 3rem; overflow-wrap: anywhere; }
 .cc-chip-reason { flex-basis: 100%; overflow-wrap: anywhere; }
 .cc-attachment-list button {

@@ -161,6 +161,15 @@ The reader also refuses a manifest when:
   capability is declared twice;
 - an `instructions` facet is declared with `"schemaVersion": 2`.
 
+The package `id` is a plain reverse-DNS name such as `com.example.notes`: at least two segments joined by dots, each of
+letters, digits, `-` and `_`, starting and ending with a letter or digit, 160 characters at most. `clark widget test`,
+`pack` and `publish` fail on any other id, and a node answers `400 PACKAGE_ID_INVALID` rather than install it. A package
+installed before this rule keeps its id and goes on loading and updating.
+
+A widget id belongs to one installed package on a node. Installing, restoring or rolling back a package answers
+`409 WIDGET_ID_TAKEN` while another installed package holds an id it would newly claim, so name widgets under your package
+id (`com.example.notes.main@1`), as `clark widget init` does.
+
 **Schema version 3.** `schemaVersion` is 2 for every package except one that carries an `instructions` facet, which
 needs 3; the tools write the lowest version a package needs, so a package without that facet stays installable on a
 host that reads only version 2. Such a host refuses a version 3 package as a whole, with a message that names the
@@ -2071,6 +2080,54 @@ Do not expose:
 - registerSidebar;
 - arbitrary host window access.
 
+### The code a frame needs
+
+A node and the dev host load the package's HTML entry and add the bridge to that page as `window.clarkcantWidget`.
+The widget's own script can run before the bridge is there, so it waits for the bridge and for the host's first message:
+
+    <main id="root"></main>
+    <script type="module" src="./main.js"></script>
+
+    // main.js
+    const root = document.getElementById("root");
+
+    function start() {
+      const runtime = window.clarkcantWidget;
+      if (runtime === undefined || runtime.status() !== "ready") {
+        if (window.__clarkcantBridgeError) root.textContent = String(window.__clarkcantBridgeError);
+        else setTimeout(start, 20);
+        return;
+      }
+      const api = runtime.api();
+      const render = (props) => {
+        root.textContent = String(props.title ?? "");
+        api.semantic.publish(root.textContent, []);
+      };
+      api.props.subscribe(render);
+      render(api.props.read());
+      // The frame opens at 200 px and cannot grow on its own.
+      new ResizeObserver(() => {
+        if (runtime.status() === "ready") api.host.resize({ height: document.documentElement.scrollHeight });
+      }).observe(document.body);
+    }
+
+    start();
+
+The `blank`, `form` and `dashboard` templates of `clark widget init` are this code with styles and the host's theme,
+ready to edit. The frame's policy (§14) also sets what the files may do:
+
+- Code goes in script files. Inline `<script>` elements and `on…` attributes do not run; inline styles do.
+- Name the package's own files with relative paths (`./main.js`, `./logo.png`). A path that starts with `/` points at
+  the node, not at the package.
+- A bare `import "some-library"` does not resolve. Bundle libraries into the files the package ships.
+- Scripts, styles, images and fonts come from the package only. A request reaches only an origin declared in
+  `permissions.networkOrigins`.
+- A frame cannot open a website itself. Ask the host with `api.host.openExternal(url)`. Asking opens nothing: the host
+  shows the person the address beside the frame, and the page opens in their browser only when they press the host's
+  button. Only `http:` and `https:` addresses without a user name or password are offered, up to 600 characters. The
+  desktop app opens only `https:`, and a detached widget window opens nothing; in both cases the person can copy the
+  address. While a question is open, further requests are ignored. The widget is not told what the person chose.
+
 ### Appearance (`appearance@1`)
 
 `appearance.current()` returns the checked, deeply frozen `AppearanceSnapshot` used to draw this widget, or `undefined`
@@ -3105,13 +3162,18 @@ If a migration fails:
 - disable mutation;
 - offer a recovery choice.
 
+**Restore** and **Roll back** need the node's directory to still list that version with the digest this node installed.
+Otherwise the node refuses with `VERSION_UNAVAILABLE` and keeps what is active, so keep the older version's entry in
+the directory index when you list a new one.
+
 Uninstalling a presentation facet does not automatically delete the user's domain data. Removing a package only deactivates the running
 generation: instances go offline with a text fallback, and state and snapshots are kept. That reaches every widget the manifest
 declares, including one whose definition this node could not load, and one whose package files are no longer on this node: the ids
 come from the manifest's `ui` facets and from the list the node recorded when the package was installed. **Restore** reactivates exactly the
-generation that was just removed; **Roll back** activates the most recently replaced generation. All three go through the same action from
-Settings, chat and voice. Installing the package again after removing it, in the same version or another, also brings its offline instances back
-with their state, as Restore would, and there is then nothing left to restore.
+generation that was just removed; **Roll back** activates the most recently replaced generation from the same source. All three go through
+the same action from Settings, chat and voice. Installing the package again after removing it, in the same version or another, also brings its
+offline instances back with their state, as Restore would, and there is then nothing left to restore. Another npm package or git repository
+listed under the same id gets neither the instances nor their state; a folder on this machine does, as it may replace any source.
 
 ---
 
@@ -3141,10 +3203,11 @@ On a clean machine with Node 22.19 or later and pnpm (`corepack enable pnpm`), o
     pnpm exec clark widget pack quick-notes
     npm publish quick-notes/dist/quick-notes-0.1.0.tgz
 
-- **Template.** `blank`, `form` and `dashboard` are a minimal isolated widget. `pure-ui` (a text editor), `media-tool`,
-  `ai-generator`, `ui-with-service` and `connected-app` copy a reference app that this repository's own tests keep
-  working ([init](#init)). The directory name becomes the last segment of the package id (`com.example.quick-notes`)
-  and the npm name (`quick-notes`); rename it, or use a scope you own, before publishing.
+- **Template.** `blank`, `form` and `dashboard` are small starter widgets that draw something as soon as they load
+  ([the code a frame needs](#the-code-a-frame-needs)). `pure-ui` (a text editor), `media-tool`, `ai-generator`,
+  `ui-with-service` and `connected-app` copy a reference app that this repository's own tests keep working
+  ([init](#init)). The folder name becomes the last segment of the package id (`com.example.quick-notes`) and the npm
+  name (`quick-notes`); rename it, or use a scope you own, before publishing.
 - **SDK.** `pnpm add -D @clarkcant/widget-sdk` gives browser-safe ES modules with type declarations: `.` holds the
   contracts and the bridge runtime (`createWidgetRuntime`, `MessageEndpoint`, …) and `./dom` binds the host's
   appearance to an element (`bindAppearance`):
@@ -3207,11 +3270,22 @@ set on a package that already exists, so they carry no provenance; every release
 
 ### init
 
+`clark widget init <dir> [--template <name>]` creates the folder and writes a package into it. It never replaces a
+file: when the folder already holds any file it would write, it writes nothing and names those files. The package id
+and the npm name come from the folder's name (resolved first, so `.` names the current folder) in lower case, without
+accents, with other characters as hyphens: `Ứng dụng ghi chú` becomes `ung-dung-ghi-chu`. A name that does not start
+with a letter gets `widget-` in front, and one with no usable characters becomes `widget`. `--help` on any command
+prints the help and changes nothing.
+
+The blank, dashboard, form and pure-ui templates also take their display name from the folder, keeping its letters:
+`weather-board` is called `Weather board`. The first three show Vietnamese or English by the browser's language, because
+the bridge does not give a frame the app's language.
+
 Templates:
 
-- blank;
-- dashboard;
-- form;
+- blank: a title and a line of text;
+- dashboard: a small bar list, with numbers labelled as sample data;
+- form: text fields that are saved with `state.update` and come back on reload;
 - pure-ui: a copy of the reference text editor ([§24.1](#241-text-editor)), under the new
   package's own id, facet id and name, without the editor's tests;
 - media-tool: a copy of the reference media render tool ([§24.4](#244-media-render)), a widget and a service
@@ -3261,6 +3335,11 @@ too. With `--port 80` a browser leaves the port out, so the bare names `127.0.0.
 accepted on that port. Open the URL the dev host prints. A custom hostname, a tunnel or a proxy that forwards its own
 `Host` is refused.
 
+The frame gets the same bridge in the shell and in the detached window, and a widget may import
+`/widget-runtime.js` there as it does on a node. The accessibility check runs inside the sandboxed frame: it focuses
+each control in turn and reports one that looks the same with and without focus, a button or link under 24 px, and an
+image without alternative text.
+
 The frame's modules are served only under a path that carries the dev host's per-process nonce
 (`/dev/modules/<nonce>/`), and the frame's opaque `null` origin is answered only there and under the frame's own
 `/dev/frame/<nonce>/` path. Vite's bare `/@fs/`, `/@id/`, `/@vite/` and `/src/` paths answer `404`, and no module
@@ -3272,14 +3351,17 @@ not the rest of the repository; an installed CLI reads only its own folder. A co
 with `400`, and the shell keeps its state.
 
 For a package, the dev host performs the bridge's real `init` handshake. It sends the selected fixture's props and
-offers `artifacts@1` (§10.1). Its **File picker** control simulates the person's choice. It lists the files in the
-package's `fixtures/files/` and adds Cancel, and the next `pick` returns whichever is selected. It lists only files
-a node would take: an allowlisted type, a plain file name, at most 25 MiB, and at most 32 files. It lists anything it
-skipped, with the reason. It answers `read`, `create`, `write`, `finalize`, `export` and `attach` with the same
-refusal codes and 256 KiB bounds as the node. The widget gets a file's bare name, type, size and digest, never where
-it is. The simulation holds everything in memory and forgets it when the dev host stops. It does not sniff bytes,
-and it writes nothing to disk. An export or an attach is only recorded in the shell's log, so a real host's Save As
-and composer are still what a release is tested against.
+answers `state.update` with the node's checks (read-only, revision, `stateSchema` and size). The state is held in
+memory: a reload shows what was saved, and stopping the dev host forgets it. A folder that is missing or is not a
+widget package, and a port already in use, are each reported in one message. It offers `artifacts@1` (§10.1). Its
+**File picker** control simulates the person's choice. It lists the files in the package's `fixtures/files/` and adds
+Cancel, and the next `pick` returns whichever is selected. It lists only files a node would take: an allowlisted type,
+a plain file name, at most 25 MiB, and at most 32 files. It lists anything it skipped, with the reason. It answers
+`read`, `create`, `write`, `finalize`, `export` and `attach` with the same refusal codes and 256 KiB bounds as the
+node. The widget gets a file's bare name, type, size and digest, never where it is. The simulation holds everything in
+memory and forgets it when the dev host stops. It does not sniff bytes, and it writes nothing to disk. An export or an
+attach is only recorded in the shell's log, so a real host's Save As and composer are still what a release is tested
+against.
 
 For each `tools` capability, the shell can set service readiness to `loading`, `ready`, `blocked` or `unhealthy`, with
 a reason for blocked and unhealthy states. Offline takes precedence over readiness; a ready capability remains usable
@@ -3344,8 +3426,9 @@ the dev host uses: every change that reads as a package becomes an immutable gen
 files, is copied into the node's package cache and listed for this node alone, and is installed through the ordinary
 install path. Those listings name their own source, `widget-dev`, which the installed generation records, so pressing
 Install on a marketplace row that lists the same id and version is refused rather than installing the session's files.
-Nothing goes through npm, the Marketplace or a directory index, and nothing is published. A root
-`node_modules` folder is left out of each build; built output such as `dist` is kept.
+Nothing goes through npm, the Marketplace or a directory index, and nothing is published. The root `node_modules` folder
+and the files `clark widget publish` writes under `dist/` are left out of each build, as are deeper `node_modules` folders
+unless the package declares a service or native facet; other built output in `dist` is kept.
 
 Clark develops widgets in its own widget workspace (`<dataDir>/widget-workspace`), where it scaffolds a new widget. To
 have Clark work on a widget project you already have, choose its folder yourself: type `/develop` (or
@@ -3447,9 +3530,9 @@ its author digest, because the file becomes part of the package; bump the versio
 
 Prepares the directory entry; it never uploads anything. `dist/directory-entry.json` names the exact npm version
 (`source: { kind: "npm", name, version }`) and the archive's `contentDigest` when pack built an archive, or the
-package's own directory and its `authorDigest` otherwise. `--source npm|local` picks one explicitly. The output states
-three outcomes separately — prepared: yes; published to npm: no; Marketplace submission: no — and prints the
-command that publishes the exact archive that was checked:
+absolute path of the package's folder on this machine and its `authorDigest` otherwise. `--source npm|local` picks one
+explicitly. The output states three outcomes separately — prepared: yes; published to npm: no; Marketplace submission:
+no — and prints the command that publishes the exact archive that was checked:
 
     npm publish dist/<name>-<version>.tgz
 
@@ -3462,6 +3545,11 @@ packages carrying the `clarkcant` keyword, or takes a submission. A local/git so
 Before writing the entry, publish compares the definitions with the previous preparation (`dist/published-definitions.json`) and
 refuses a version that violates the rules in §20. This file is the comparison baseline, so it should be committed with the source; if
 `dist/directory-entry.json` exists but this file is missing (fresh clone, cleaned `dist`), publish warns that the version has not been checked.
+
+A refused publish writes nothing, so `dist/` still holds what the last successful command left and publishing alone
+never uses up a version number. `pack` does record the version it packs ([pack](#pack)), and packing other bytes under
+that number is refused. `publish` packs such a version again while it has never prepared it, and says so: if you already
+ran `npm publish` on the earlier archive, bump the version instead, because npm keeps the first upload.
 
 ---
 
@@ -3485,7 +3573,7 @@ A widget is not publish-ready if any of the following tests are missing:
 - forged nonce/source reject;
 - secret unavailable;
 - generic host API unavailable;
-- undeclared network blocked;
+- no undeclared network address in any widget file;
 - untrusted host-owned card impossible.
 
 ### Lifecycle
@@ -3521,6 +3609,26 @@ A widget is not publish-ready if any of the following tests are missing:
 - offline;
 - reduced motion;
 - text fallback.
+
+### What the suite reads in the widget files
+
+- `rendering.entry` fails when a `ui` facet's entry file is not in the package.
+- `rendering.references` fails when the entry page, or a file it loads, names a file the package does not hold, a path
+  that starts with `/`, or a bare module name.
+- `rendering.inlineCode` fails when a page the entry loads carries code the frame does not run: a `<script>` element
+  with a body, or an `on…` attribute such as `onclick`. Put the code in a script file and attach handlers with
+  `addEventListener`.
+- `security.undeclaredNetwork` fails only on an address the frame certainly reaches for, in the entry page or a file it
+  loads: one passed straight to `fetch`, `WebSocket`, `EventSource`, `XMLHttpRequest.open`, `navigator.sendBeacon` or
+  `import`, or named by an attribute or style that loads it (`src`, a stylesheet `<link>`, CSS `url()` and `@import`,
+  including markup and styles your code puts into the page). A request fails when its origin is not in
+  `permissions.networkOrigins`; loading a script, style, image or font from any origin fails, declared or not.
+- Any other such address it finds in the widget files (kept as data, built at run time, a link, or in a file the entry
+  does not load) is listed as a warning and does not fail. An address passed to `api.host.openExternal`, an XML
+  namespace, and one that is only displayed, logged or thrown are not listed.
+
+The suite reads the files as they are written. It cannot read an address built from a value known only at run time;
+the frame's policy still blocks that request.
 
 ---
 
@@ -3599,6 +3707,9 @@ ids to a later one:
   earlier copy) leaves the later sources listed, and the search card names it. A listing from a later source installs
   only when you press Install on its row, which names its source. `POST /packages/install` without that choice answers
   `409 DIRECTORY_SOURCE_UNREAD` and names both sources.
+- Replacing an installed package also takes the same npm name or git repository its files came from. Another one answers
+  `409 PACKAGE_SOURCE_CHANGED`, also on approval, and the update check offers nothing from it. A folder on this machine
+  may replace, or be replaced by, any source ([open interfaces](open-interfaces.md)).
 - A package records the source it was installed from. The update check offers only that source's newer versions, and
   the update notice names the source. Installing the same package id from a different source answers
   `409 DIRECTORY_SOURCE_CHANGED`, unless you press Install on that source's row. A package installed before sources
@@ -3894,7 +4005,7 @@ Because that entry is browser code emitted by a Node CLI, it is in the entry lis
 
 ### 23.6 Provenance of installed packages
 
-The library lists installed packages as **provenance**, in a separate list: `packageId@version`, source tier,
+The library lists installed packages as **provenance**, in a separate list: name and version, package id, source tier,
 digest (shortened, the full one in `title`) and trust lane; the lane wording lives in one place in
 `packages/conversation-client/src/package-provenance.ts` so that a native Pi extension and an isolated widget never
 read the same. Three states are kept apart: reading, unreadable (with a retry button), and nothing installed yet. Widgets that a
@@ -3915,8 +4026,28 @@ A package can declare widgets, and such a widget becomes a real card in the libr
    asks the node nothing;
 2. the node looks up the package in the directory index (`CC_DIRECTORY_INDEX`) and reads the definitions from disk
    (`installedWidgets` in `packages/core/src/installed-widgets.ts`);
-3. a card is only created if the **client** has a renderer for that definition id (`resolveRenderer`). The gate is on the client because
-   the renderer is on the client; a second opinion on the node would drift from this one.
+3. a card is created when the **client** can show the widget. A widget that runs in its own frame
+   (`renderer: "isolated-app"`, as every CLI template declares) is always a card: its preview is the definition's
+   `textFallback`, and the library never runs a package's code to draw a thumbnail. Any other definition needs a
+   renderer in this build (`resolveRenderer`); without one it is named in the notes instead.
+
+Cards from installed packages come first, under **From installed packages**, named by the package's `displayName` (with
+the widget's short id when a package declares several).
+
+**Placing a frame widget.** Its detail offers one action, taken from the `placement` the node reports while it is running
+that widget from that package:
+
+- `direct`: **Add to conversation** calls `POST /packages/widgets/place`, which goes through the same `placeWidget` as
+  Clark's `place_widget`: offered actions are bound for Clark and the widget is captured into a new message of the node's
+  own, once per request. A `title` prop takes the package's name; another required prop takes its `default`, the interface
+  language for `locale`, or the first `enum` value.
+- `ask-clark`: **Ask Clark to add it** sends a chat message. This is used when a required prop has no such value, or when
+  the package runs a service and the widget has a `…Binding` prop for a button, because nothing declares which capability
+  belongs in which prop.
+
+Placing grants the package nothing that Clark's placement would not, and the route is person-only
+([open interfaces](open-interfaces.md)). **Settings → Extensions** lists each installed package's widgets with **Open**,
+which opens the same detail.
 
 **Card ids are namespaced.** Every definition id the current renderers can draw is already a catalog entry, so a
 package that used the definition id itself as the card identity would never be shown: the catalog entry wins that id
@@ -3970,8 +4101,12 @@ A package listed by a path on this machine is cached the same way, by content: `
 into `local/<sha256>` under the cache (`cachedLocalSnapshotPath`), and the install runs from that copy as it runs a
 git or npm package from its fetched folder. The copy is asynchronous, so the node keeps serving while it runs. The path
 is listed first, with the same bounds as the listing digest (5,000 files, 5,000 folders, 64 levels deep, 64 MiB) and
-the same refusals as `digestOfDirectory` (a symbolic link, a junction, a hard link, a root `.git` left out in any letter
-case). Each file is then opened (with `O_NOFOLLOW` where the platform has it; Windows has none), and the opened handle
+the same refusals as `digestOfDirectory` (a symbolic link, a junction, a hard link). What no package of the folder ships
+is left out of the copy, the digest and those bounds, in any letter case (`localPackageSkip`): `node_modules`
+folders anywhere, a root `.git`, and the files `clark widget publish` writes under `dist/` (`*.tgz`, `artifact.json`,
+`directory-entry.json`, `published-definitions.json`). A package whose manifest declares a facet with isolation
+`service` or `trusted-native` keeps its `node_modules`, apart from `node_modules/.bin`, because that code loads what the
+author vendored. Each file is then opened (with `O_NOFOLLOW` where the platform has it; Windows has none), and the opened handle
 must be the same file, by device and file id, as the one listed, so a name replaced by a link or another file in between
 is refused on every platform; its own size is checked against the remaining byte bound before it is read, and it is read
 no further than that size. The bytes are written to a `.tmp-*` folder and hashed as they are written, in digest order,

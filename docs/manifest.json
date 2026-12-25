@@ -140,23 +140,23 @@
     },
     {
       "path": "widget-development.md",
-      "bytes": 348477,
-      "sha256": "beb0bd37c92adeaeb03188095c20fa16aec990a01e74a6ce92d8ce11c008c194"
+      "bytes": 358532,
+      "sha256": "dd13860b3343181cd0b5b2f8572c8e3bf4f4c22a8dcdd2b0734a0a53de17eded"
     },
     {
       "path": "widget-development.vi.md",
-      "bytes": 423709,
-      "sha256": "ad8d798be9dbf089a3e8391351191cc90ef7ec1f0099ac4400e07544e50d20e4"
+      "bytes": 435568,
+      "sha256": "9c0b150176cdcfbaabe0dc0d7ae5b8a47c63a54b933431eebfa2f3acc8b41d84"
     },
     {
       "path": "widgets-and-extensions.md",
-      "bytes": 88027,
-      "sha256": "4ca2011cd1359bc1bd97fdd7cd96eb097eb7f0cdbf98bf34b332114735e454f6"
+      "bytes": 88117,
+      "sha256": "d660e595041835e944d1136e604414a1847cc230c09e7adb7680c9ddb4b901d8"
     },
     {
       "path": "widgets-and-extensions.vi.md",
-      "bytes": 100318,
-      "sha256": "1866439ef412ceedb7d9584519133fc25f29d1238bc5633cd700f18b7373f8a9"
+      "bytes": 100384,
+      "sha256": "c26a9ab8d7751a9371b7534f713a61d5e50ba4b6504d1c14868330e3b036ac20"
     },
     {
       "path": "mini-app/jev-configuration.md",

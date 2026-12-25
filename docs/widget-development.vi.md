@@ -161,6 +161,15 @@ Reader cũng từ chối manifest khi:
   tool hay capability bị khai báo hai lần;
 - một facet `instructions` được khai báo với `"schemaVersion": 2`.
 
+`id` của package là tên reverse-DNS đơn giản như `com.example.notes`: ít nhất hai đoạn nối bằng dấu chấm, mỗi đoạn gồm
+chữ cái, chữ số, `-` và `_`, bắt đầu và kết thúc bằng chữ cái hoặc chữ số, tối đa 160 ký tự. `clark widget test`, `pack`
+và `publish` báo lỗi với mọi id khác, và node trả `400 PACKAGE_ID_INVALID` chứ không cài. Package đã cài trước quy tắc này
+giữ nguyên id, vẫn nạp và cập nhật được.
+
+Mỗi widget id chỉ thuộc về một package đã cài trên một node. Cài, khôi phục hay quay lại bản trước của một package sẽ trả
+`409 WIDGET_ID_TAKEN` khi một package đã cài khác đang giữ một id mà nó sắp nhận mới, nên hãy đặt id widget dưới package
+id của bạn (`com.example.notes.main@1`), như `clark widget init` làm.
+
 **Schema version 3.** `schemaVersion` là 2 cho mọi package, trừ package có facet `instructions`, vốn cần 3; công cụ
 luôn ghi version thấp nhất mà package cần, nên package không có facet đó vẫn cài được trên host chỉ đọc version 2. Host
 như vậy từ chối toàn bộ package version 3, kèm thông báo nêu rõ version, chứ không cài nó mà bỏ qua facet. Host đọc được
@@ -2069,6 +2078,55 @@ Không expose:
 - registerSidebar;
 - arbitrary host window access.
 
+### Đoạn code mà một frame cần
+
+Node và dev host nạp entry HTML của package rồi thêm cầu nối vào trang đó dưới tên `window.clarkcantWidget`. Script
+của widget có thể chạy trước khi cầu nối xuất hiện, nên nó đợi cầu nối và thông điệp đầu tiên của host:
+
+    <main id="root"></main>
+    <script type="module" src="./main.js"></script>
+
+    // main.js
+    const root = document.getElementById("root");
+
+    function start() {
+      const runtime = window.clarkcantWidget;
+      if (runtime === undefined || runtime.status() !== "ready") {
+        if (window.__clarkcantBridgeError) root.textContent = String(window.__clarkcantBridgeError);
+        else setTimeout(start, 20);
+        return;
+      }
+      const api = runtime.api();
+      const render = (props) => {
+        root.textContent = String(props.title ?? "");
+        api.semantic.publish(root.textContent, []);
+      };
+      api.props.subscribe(render);
+      render(api.props.read());
+      // Frame mở ở chiều cao 200 px và không tự cao thêm được.
+      new ResizeObserver(() => {
+        if (runtime.status() === "ready") api.host.resize({ height: document.documentElement.scrollHeight });
+      }).observe(document.body);
+    }
+
+    start();
+
+Các template `blank`, `form` và `dashboard` của `clark widget init` chính là đoạn code này kèm style và theme của host,
+sẵn để sửa. Policy của frame (§14) cũng quyết định các file được làm gì:
+
+- Code nằm trong file script. Phần tử `<script>` viết thẳng trong trang và thuộc tính `on…` không chạy; style viết
+  thẳng thì có.
+- Gọi file của chính package bằng đường dẫn tương đối (`./main.js`, `./logo.png`). Đường dẫn bắt đầu bằng `/` trỏ tới
+  node, không trỏ vào package.
+- `import "some-library"` theo tên trần không phân giải được. Hãy gộp thư viện vào các file package mang theo.
+- Script, style, ảnh và font chỉ đến từ package. Request chỉ tới được origin đã khai báo trong
+  `permissions.networkOrigins`.
+- Frame không tự mở được website. Hãy nhờ host bằng `api.host.openExternal(url)`. Việc nhờ chưa mở gì cả: host hiện
+  địa chỉ cho người dùng ngay cạnh frame, và trang chỉ mở trong trình duyệt của họ khi họ bấm nút của host. Chỉ địa chỉ
+  `http:` và `https:` không kèm tên đăng nhập hay mật khẩu mới được đề nghị mở, tối đa 600 ký tự. Ứng dụng máy tính chỉ
+  mở `https:`, còn cửa sổ widget tách rời không mở gì; trong cả hai trường hợp người dùng chép được địa chỉ. Khi một câu
+  hỏi đang mở, các yêu cầu tiếp theo bị bỏ qua. Widget không được cho biết người dùng đã chọn gì.
+
 ### Diện mạo (`appearance@1`)
 
 `appearance.current()` trả về `AppearanceSnapshot` đã kiểm tra và đóng băng sâu dùng để vẽ widget này, hoặc `undefined`
@@ -3102,13 +3160,18 @@ Nếu migration fail:
 - disable mutation;
 - đưa recovery choice.
 
+**Restore** và **Roll back** cần thư mục (directory) của node vẫn còn liệt kê version đó với đúng digest node này đã
+cài. Nếu không, node từ chối bằng `VERSION_UNAVAILABLE` và giữ nguyên bản đang chạy, nên hãy giữ entry của version cũ
+trong index của directory khi bạn đăng version mới.
+
 Uninstall presentation facet không tự xóa domain data của user. Gỡ package chỉ thôi kích hoạt generation đang
 chạy: instance chuyển offline với text fallback, state và snapshot được giữ. Việc này áp dụng cho mọi widget mà manifest
 khai báo, kể cả widget có definition node này không nạp được và widget của package không còn file trên node: id lấy từ
 các facet `ui` của manifest và từ danh sách node ghi lại lúc cài package. **Khôi phục** kích hoạt lại đúng
-generation vừa gỡ; **Quay về** kích hoạt generation bị thay gần nhất. Cả ba đi qua cùng một action từ
+generation vừa gỡ; **Quay về** kích hoạt generation cùng nguồn bị thay gần nhất. Cả ba đi qua cùng một action từ
 Settings, chat và voice. Cài lại package sau khi gỡ, cùng phiên bản hay phiên bản khác, cũng đưa các instance đang offline trở lại
-cùng state như **Khôi phục**, và khi đó không còn gì để khôi phục.
+cùng state như **Khôi phục**, và khi đó không còn gì để khôi phục. Một gói npm hay kho git khác được liệt kê cùng id thì
+không nhận được instance hay state nào; thư mục trên máy này thì có, vì nó được thay mọi nguồn.
 
 ---
 
@@ -3138,9 +3201,10 @@ Trên một máy sạch có Node 22.19 trở lên và pnpm (`corepack enable pnp
     pnpm exec clark widget pack quick-notes
     npm publish quick-notes/dist/quick-notes-0.1.0.tgz
 
-- **Template.** `blank`, `form` và `dashboard` là một widget isolated tối giản. `pure-ui` (trình soạn thảo văn bản),
-  `media-tool`, `ai-generator`, `ui-with-service` và `connected-app` sao chép một ứng dụng tham chiếu mà chính các kiểm
-  thử của repository này giữ cho chạy được ([init](#init)). Tên thư mục trở thành đoạn cuối của package id
+- **Template.** `blank`, `form` và `dashboard` là các widget khởi đầu nhỏ, vẽ được nội dung ngay khi nạp
+  ([đoạn code mà một frame cần](#đoạn-code-mà-một-frame-cần)). `pure-ui` (trình soạn thảo văn bản), `media-tool`,
+  `ai-generator`, `ui-with-service` và `connected-app` sao chép một ứng dụng tham chiếu mà chính các kiểm thử của
+  repository này giữ cho chạy được ([init](#init)). Tên thư mục trở thành đoạn cuối của package id
   (`com.example.quick-notes`) và tên npm (`quick-notes`); hãy đổi tên, hoặc dùng scope của bạn, trước khi publish.
 - **SDK.** `pnpm add -D @clarkcant/widget-sdk` cung cấp các mô-đun ES an toàn cho trình duyệt kèm khai báo kiểu: `.`
   chứa các hợp đồng và runtime cầu nối (`createWidgetRuntime`, `MessageEndpoint`, …), còn `./dom` gắn appearance của
@@ -3202,11 +3266,21 @@ publish nó, và `@clarkcant/widget-sdk` 0.2.0) được publish thủ công, v�
 
 ### init
 
+`clark widget init <dir> [--template <name>]` tạo thư mục rồi ghi package vào đó. Lệnh không bao giờ thay thế file:
+khi thư mục đã có bất kỳ file nào nó định ghi, nó không ghi gì và nêu tên các file đó. Package id và tên npm lấy từ
+tên thư mục (được phân giải trước, nên `.` chỉ thư mục hiện tại), viết thường, bỏ dấu, ký tự khác đổi thành dấu gạch
+nối: `Ứng dụng ghi chú` thành `ung-dung-ghi-chu`. Tên không bắt đầu bằng chữ cái được thêm `widget-` ở đầu, và tên
+không còn ký tự nào dùng được trở thành `widget`. `--help` trên lệnh nào cũng in trợ giúp và không thay đổi gì.
+
+Template blank, dashboard, form và pure-ui cũng lấy tên hiển thị từ thư mục, giữ nguyên chữ của nó: `weather-board`
+được gọi là `Weather board`. Ba template đầu hiện tiếng Việt hay tiếng Anh theo ngôn ngữ của trình duyệt, vì bridge không
+cho frame biết ngôn ngữ của ứng dụng.
+
 Templates:
 
-- blank;
-- dashboard;
-- form;
+- blank: một tiêu đề và một dòng chữ;
+- dashboard: một danh sách cột nhỏ, với các con số được ghi rõ là dữ liệu mẫu;
+- form: các ô nhập được lưu bằng `state.update` và hiện lại sau khi nạp lại;
 - pure-ui: bản sao của trình soạn thảo văn bản mẫu ([§24.1](#241-trình-soạn-thảo-văn-bản)), mang id,
   facet id và tên riêng của package mới, không kèm các kiểm thử của trình soạn thảo;
 - media-tool: bản sao của trình dựng âm thanh mẫu ([§24.4](#244-trình-dựng-âm-thanh)), gồm một widget và một
@@ -3255,6 +3329,10 @@ cầu không phải `GET`, `HEAD` hay `OPTIONS` mà có ghi `Origin` cũng phả
 chấp nhận. Hãy mở URL mà dev host in ra. Một tên máy tự đặt, một tunnel hay một proxy chuyển tiếp `Host` của riêng nó
 sẽ bị từ chối.
 
+Frame nhận cùng một bridge trong shell và trong cửa sổ tách rời, và widget có thể import `/widget-runtime.js` ở đó như
+trên một nút. Kiểm tra trợ năng chạy bên trong frame đã sandbox: nó lần lượt đặt focus vào từng control và báo control
+trông y hệt khi có và không có focus, nút hay liên kết nhỏ hơn 24 px, và ảnh không có văn bản thay thế.
+
 Các module của frame chỉ được phục vụ dưới một đường dẫn mang nonce riêng của tiến trình dev host
 (`/dev/modules/<nonce>/`), và origin mờ `null` của frame chỉ được trả lời ở đó và dưới đường dẫn
 `/dev/frame/<nonce>/` của chính frame. Các đường dẫn trần `/@fs/`, `/@id/`, `/@vite/` và `/src/` của Vite trả về `404`,
@@ -3265,15 +3343,18 @@ chính nó, không thể đọc workspace của bạn qua dev host. Trong một 
 `packages/` và `node_modules/` của workspace, không đọc phần còn lại của repository; CLI đã cài chỉ đọc thư mục của chính nó. Một thay đổi điều khiển gửi tới `/dev/api/action` mà không phải `{ kind, value }` với
 một `kind` đã biết sẽ bị từ chối bằng `400`, và shell giữ nguyên trạng thái.
 
-Với một package, dev host thực hiện bắt tay `init` thật của bridge. Nó gửi props của fixture đang chọn và đưa ra
-`artifacts@1` (§10.1). Control **File picker** của nó giả lập lựa chọn của người dùng. Control này liệt kê các tệp
-trong `fixtures/files/` của package, thêm một mục Huỷ, và lần `pick` kế tiếp trả về mục đang được chọn. Nó chỉ liệt kê
-những tệp mà node sẽ nhận: kiểu nằm trong danh sách cho phép, tên tệp đơn thuần, tối đa 25 MiB, và tối đa 32 tệp. Tệp
-nào bị bỏ qua thì được liệt kê kèm lý do. Nó trả lời `read`, `create`, `write`, `finalize`, `export` và `attach` với
-cùng các mã từ chối và cùng giới hạn 256 KiB như node. Widget nhận được tên trần, kiểu, kích thước và digest của tệp,
-không bao giờ biết tệp nằm ở đâu. Bản giả lập giữ mọi thứ trong bộ nhớ và quên hết khi dev host dừng. Nó không dò
-kiểu từ byte, và không ghi gì xuống đĩa. Một lần `export` hay `attach` chỉ được ghi vào nhật ký của shell, nên một
-bản phát hành vẫn phải được kiểm thử với Lưu thành… và ô soạn tin của một host thật.
+Với một package, dev host thực hiện bắt tay `init` thật của bridge. Nó gửi props của fixture đang chọn và trả lời
+`state.update` bằng đúng các kiểm tra của node (read-only, revision, `stateSchema` và kích thước). State được giữ
+trong bộ nhớ: nạp lại thì thấy giá trị đã lưu, còn dừng dev host thì quên hết. Thư mục không tồn tại hoặc không phải
+package widget, và cổng đang bị chiếm, đều được báo bằng một thông điệp. Nó đưa ra `artifacts@1` (§10.1). Control
+**File picker** của nó giả lập lựa chọn của người dùng. Control này liệt kê các tệp trong `fixtures/files/` của
+package, thêm một mục Huỷ, và lần `pick` kế tiếp trả về mục đang được chọn. Nó chỉ liệt kê những tệp mà node sẽ nhận:
+kiểu nằm trong danh sách cho phép, tên tệp đơn thuần, tối đa 25 MiB, và tối đa 32 tệp. Tệp nào bị bỏ qua thì được liệt
+kê kèm lý do. Nó trả lời `read`, `create`, `write`, `finalize`, `export` và `attach` với cùng các mã từ chối và cùng
+giới hạn 256 KiB như node. Widget nhận được tên trần, kiểu, kích thước và digest của tệp, không bao giờ biết tệp nằm ở
+đâu. Bản giả lập giữ mọi thứ trong bộ nhớ và quên hết khi dev host dừng. Nó không dò kiểu từ byte, và không ghi gì
+xuống đĩa. Một lần `export` hay `attach` chỉ được ghi vào nhật ký của shell, nên một bản phát hành vẫn phải được kiểm
+thử với Lưu thành… và ô soạn tin của một host thật.
 
 Với mỗi capability `tools`, shell có thể đặt readiness dịch vụ thành `loading`, `ready`, `blocked` hoặc `unhealthy`,
 kèm lý do cho trạng thái blocked và unhealthy. Offline được ưu tiên hơn readiness; capability đang ready vẫn dùng
@@ -3337,8 +3418,9 @@ dùng: mỗi thay đổi đọc được thành một gói trở thành một ge
 chép vào bộ nhớ đệm gói của node, chỉ được liệt kê cho riêng node này, và được cài qua đường cài thông thường. Các listing
 đó mang nguồn riêng, `widget-dev`, được ghi lên generation đã cài, nên bấm Cài trên một dòng marketplace liệt kê cùng id
 và version sẽ bị từ chối thay vì cài các tệp của phiên. Không có gì
-đi qua npm, Marketplace hay một directory index, và không có gì được phát hành. Thư mục `node_modules` ở gốc bị loại khỏi
-mỗi lần dựng; đầu ra đã dựng như `dist` vẫn được giữ.
+đi qua npm, Marketplace hay một directory index, và không có gì được phát hành. Thư mục `node_modules` ở gốc và những tệp
+`clark widget publish` ghi trong `dist/` bị loại khỏi mỗi lần dựng, các thư mục `node_modules` sâu hơn cũng vậy trừ khi
+gói khai báo facet dịch vụ hoặc native; đầu ra đã dựng khác trong `dist` vẫn được giữ.
 
 Clark phát triển widget trong không gian widget riêng của mình (`<dataDir>/widget-workspace`), nơi Clark dựng khung một
 widget mới. Để Clark làm việc với một dự án widget bạn đã có, hãy tự chọn thư mục của nó: gõ `/develop` (hoặc
@@ -3441,8 +3523,8 @@ author digest của nó, vì file này trở thành một phần của package; 
 ### publish
 
 Chuẩn bị directory entry; lệnh này không bao giờ upload gì. `dist/directory-entry.json` trỏ tới đúng version npm
-(`source: { kind: "npm", name, version }`) và `contentDigest` của archive khi pack đã build archive, hoặc tới thư mục
-của chính package cùng `authorDigest` trong trường hợp còn lại. `--source npm|local` chọn tường minh. Output nêu
+(`source: { kind: "npm", name, version }`) và `contentDigest` của archive khi pack đã build archive, hoặc tới đường
+dẫn tuyệt đối của thư mục package trên máy này cùng `authorDigest` trong trường hợp còn lại. `--source npm|local` chọn tường minh. Output nêu
 riêng ba kết quả — prepared: yes; published to npm: no; Marketplace submission: no — và in lệnh publish đúng archive
 đã được kiểm tra:
 
@@ -3457,6 +3539,11 @@ chiếu (§24); `npm publish <tarball>` đọc giá trị này từ archive. Sau
 Trước khi ghi entry, publish so các definition với lần chuẩn bị trước (`dist/published-definitions.json`) và
 từ chối version vi phạm quy tắc ở §20. File này là mốc so sánh nên cần được commit cùng source; nếu đã có
 `dist/directory-entry.json` mà thiếu file này (clone mới, dọn `dist`), publish cảnh báo rằng version chưa được kiểm tra.
+
+Lần publish bị từ chối không ghi gì, nên `dist/` vẫn giữ những gì lệnh thành công gần nhất để lại và riêng việc publish
+không bao giờ làm mất một số version. `pack` thì có ghi lại version nó đã đóng gói ([pack](#pack)), và việc đóng gói
+byte khác dưới số đó bị từ chối. `publish` đóng gói lại version như vậy khi nó chưa từng chuẩn bị version đó, và nói rõ:
+nếu bạn đã chạy `npm publish` với archive trước, hãy tăng version, vì npm giữ bản tải lên đầu tiên.
 
 ---
 
@@ -3480,7 +3567,7 @@ Widget không publish-ready nếu thiếu các test sau:
 - forged nonce/source reject;
 - secret unavailable;
 - generic host API unavailable;
-- undeclared network blocked;
+- không file widget nào chứa địa chỉ mạng chưa khai báo;
 - untrusted host-owned card impossible.
 
 ### Lifecycle
@@ -3516,6 +3603,25 @@ Widget không publish-ready nếu thiếu các test sau:
 - offline;
 - reduced motion;
 - text fallback.
+
+### Bộ kiểm thử đọc gì trong các file widget
+
+- `rendering.entry` fail khi file entry của một facet `ui` không có trong package.
+- `rendering.references` fail khi trang entry, hoặc file nó nạp, gọi tới file package không có, đường dẫn bắt đầu bằng
+  `/`, hoặc tên mô-đun trần.
+- `rendering.inlineCode` fail khi một trang mà entry nạp có mã frame không chạy: phần tử `<script>` có nội dung, hoặc
+  thuộc tính `on…` như `onclick`. Hãy đưa mã vào file script và gắn handler bằng `addEventListener`.
+- `security.undeclaredNetwork` chỉ fail với địa chỉ mà frame chắc chắn dùng tới, trong trang entry hoặc file nó nạp:
+  địa chỉ truyền thẳng cho `fetch`, `WebSocket`, `EventSource`, `XMLHttpRequest.open`, `navigator.sendBeacon` hay
+  `import`, hoặc được thuộc tính hay style nạp nó gọi tới (`src`, `<link>` stylesheet, CSS `url()` và `@import`, kể cả
+  markup và style do mã của bạn đưa vào trang). Request fail khi origin không nằm trong `permissions.networkOrigins`;
+  nạp script, style, ảnh hay font từ bất kỳ origin nào, đã khai báo hay chưa, đều fail.
+- Các địa chỉ loại này còn lại tìm thấy trong file widget (giữ làm dữ liệu, ghép lúc chạy, là liên kết, hoặc nằm trong
+  file entry không nạp) được liệt kê thành cảnh báo và không fail. Địa chỉ truyền cho `api.host.openExternal`, XML
+  namespace, và địa chỉ chỉ để hiển thị, ghi log hay throw thì không được liệt kê.
+
+Bộ kiểm thử đọc file đúng như đã viết. Nó không đọc được địa chỉ ghép từ giá trị chỉ biết lúc chạy; policy của frame
+vẫn chặn request đó.
 
 ---
 
@@ -3593,6 +3699,9 @@ package id của nó cho nguồn sau:
   và không có bản sao trước đó) vẫn để các nguồn sau được liệt kê, và card tìm kiếm nêu tên nó. Một listing từ nguồn
   sau chỉ được cài khi bạn bấm Cài trên chính dòng của nó, dòng đó có nêu nguồn. `POST /packages/install` không kèm lựa
   chọn đó sẽ trả `409 DIRECTORY_SOURCE_UNREAD` và nêu tên cả hai nguồn.
+- Thay một gói đã cài còn đòi đúng tên npm hoặc kho git mà tệp của nó được lấy về. Tên hay kho khác sẽ trả
+  `409 PACKAGE_SOURCE_CHANGED`, kể cả khi chấp thuận, và lần kiểm tra cập nhật không đề xuất gì từ đó. Một thư mục trên
+  máy này có thể thay, hoặc được thay bằng, bất kỳ nguồn nào ([giao diện mở](open-interfaces.vi.md)).
 - Mỗi gói ghi lại nguồn mà nó được cài từ đó. Lần kiểm tra cập nhật chỉ đề xuất các version mới hơn từ chính nguồn đó,
   và thông báo cập nhật nêu tên nguồn. Cài cùng package id từ một nguồn khác sẽ trả `409 DIRECTORY_SOURCE_CHANGED`,
   trừ khi bạn bấm Cài trên dòng của nguồn đó. Gói được cài trước khi nguồn được ghi lại đến từ file index của bạn, vì
@@ -3886,7 +3995,7 @@ Vì entry đó là code browser do một CLI Node phát đi, nó nằm trong dan
 
 ### 23.6 Provenance của package đã cài
 
-Thư viện liệt kê package đã cài như **provenance**, trên danh sách riêng: `packageId@version`, source tier,
+Thư viện liệt kê package đã cài như **provenance**, trên danh sách riêng: tên và phiên bản, mã gói, source tier,
 digest (rút gọn, bản đầy đủ ở `title`) và trust lane; wording của lane nằm một chỗ trong
 `packages/conversation-client/src/package-provenance.ts` để extension Pi gốc và widget cách ly không bao giờ
 đọc giống nhau. Ba trạng thái được tách: đang đọc, không đọc được (có nút thử lại), và chưa cài gì. Widget mà
@@ -3907,8 +4016,27 @@ Một package có thể khai báo widget, và widget đó trở thành card th�
    không hỏi node câu nào;
 2. node tìm package trong directory index (`CC_DIRECTORY_INDEX`) rồi đọc định nghĩa từ đĩa
    (`installedWidgets` trong `packages/core/src/installed-widgets.ts`);
-3. card chỉ được tạo nếu **client** có renderer cho definition id đó (`resolveRenderer`). Cổng nằm ở client vì
-   renderer nằm ở client; một ý kiến thứ hai ở node sẽ lệch khỏi ý kiến này.
+3. card được tạo khi **client** hiển thị được widget. Widget chạy trong khung riêng (`renderer: "isolated-app"`, như
+   mọi template của CLI khai báo) luôn là một card: phần xem trước là `textFallback` của definition, và thư viện không
+   bao giờ chạy mã của package để vẽ ảnh thu nhỏ. Definition khác cần có renderer trong bản build này
+   (`resolveRenderer`); nếu không có thì nó được nêu trong phần ghi chú.
+
+Card từ package đã cài đứng trước, dưới **Từ gói đã cài**, mang tên `displayName` của package (kèm id ngắn của
+widget khi package khai báo nhiều widget).
+
+**Đặt một widget chạy trong khung.** Phần chi tiết có đúng một thao tác, lấy từ `placement` mà node báo khi nó đang chạy
+widget đó từ package đó:
+
+- `direct`: **Thêm vào cuộc trò chuyện** gọi `POST /packages/widgets/place`, đi qua cùng `placeWidget` như `place_widget`
+  của Clark: các hành động được cung cấp được gắn cho Clark và widget được ghi vào một tin nhắn mới của chính node, một
+  lần cho mỗi request. Prop `title` lấy tên package; prop bắt buộc khác lấy `default`, ngôn ngữ giao diện cho `locale`,
+  hoặc giá trị `enum` đầu tiên.
+- `ask-clark`: **Nhờ Clark thêm** gửi một tin nhắn vào chat. Dùng khi một prop bắt buộc không có giá trị như vậy, hoặc khi
+  package chạy service và widget có prop `…Binding` cho một nút, vì không gì khai báo capability nào thuộc prop nào.
+
+Việc đặt không cấp cho package điều gì mà cách đặt của Clark không cấp, và route này chỉ dành cho người dùng
+([giao diện mở](open-interfaces.vi.md)). **Cài đặt → Tiện ích** liệt kê widget của từng package đã cài kèm nút
+**Mở**, mở đúng phần chi tiết đó.
 
 **Card id được namespace.** Mọi definition id mà renderer hiện có vẽ được đều đã là entry của catalog, nên một
 package dùng chính definition id làm danh tính card sẽ không bao giờ hiện được: entry của catalog thắng id đó
@@ -3962,8 +4090,12 @@ Một package được liệt kê bằng đường dẫn trên máy này cũng �
 chép đường dẫn vào `local/<sha256>` trong cache (`cachedLocalSnapshotPath`), và lần cài chạy từ bản sao đó như nó chạy
 một package git hay npm từ thư mục đã fetch. Việc sao chép là bất đồng bộ, nên node vẫn phục vụ trong lúc nó chạy. Đường
 dẫn được liệt kê trước, với cùng giới hạn như digest của listing (5.000 tệp, 5.000 thư mục, lồng sâu 64 cấp, 64 MiB) và
-cùng các lần từ chối như `digestOfDirectory` (symbolic link, junction, hard link, `.git` ở gốc bị bỏ ra dù viết hoa hay
-viết thường). Sau đó từng tệp được mở (với `O_NOFOLLOW` ở nền tảng có nó; Windows không có), và handle đã mở phải là
+cùng các lần từ chối như `digestOfDirectory` (symbolic link, junction, hard link). Những gì không bản đóng gói nào của
+thư mục đem theo thì bị bỏ khỏi bản sao, digest và các giới hạn đó, dù viết hoa hay viết thường
+(`localPackageSkip`): thư mục `node_modules` ở bất kỳ đâu, `.git` ở gốc, và những tệp `clark widget publish` ghi
+trong `dist/` (`*.tgz`, `artifact.json`, `directory-entry.json`, `published-definitions.json`). Gói có manifest khai báo
+một facet có isolation `service` hoặc `trusted-native` thì giữ `node_modules`, trừ `node_modules/.bin`, vì mã đó nạp
+những gì tác giả đóng kèm. Sau đó từng tệp được mở (với `O_NOFOLLOW` ở nền tảng có nó; Windows không có), và handle đã mở phải là
 đúng tệp đã liệt kê, theo thiết bị và mã định danh tệp, nên một tên bị thay bằng link hay một tệp khác ở giữa hai bước
 bị từ chối trên mọi nền tảng; kích thước của chính tệp đó được so với phần giới hạn byte còn lại trước khi đọc, và tệp
 không được đọc quá kích thước đó. Các byte được ghi vào một thư mục `.tmp-*` và được băm ngay khi ghi, theo thứ tự của

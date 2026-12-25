@@ -163,9 +163,11 @@ function writePackage(
   at: string = root,
   extra: { requestedCapabilities?: string[]; id?: string; facets?: unknown[] } = {},
 ): void {
+  // A package of its own names its widget under its own id: one installed package holds each widget id.
+  const widgetId = extra.id === undefined ? WIDGET_ID : `${extra.id}.main@1`;
   mkdirSync(join(at, "widgets", "main"), { recursive: true });
   writeFileSync(join(at, "widgets", "main", "index.html"), html);
-  writeFileSync(join(at, "widgets", "main", "widget.json"), JSON.stringify(DEFINITION));
+  writeFileSync(join(at, "widgets", "main", "widget.json"), JSON.stringify({ ...DEFINITION, id: widgetId }));
   writeFileSync(
     join(at, "clarkcant.json"),
     JSON.stringify({
@@ -177,7 +179,7 @@ function writePackage(
       description: "A timer.",
       hostApi: { min: 1, max: 1 },
       facets: extra.facets ?? [
-        { kind: "widget", id: WIDGET_ID, entry: "widgets/main/index.html", definition: "widgets/main/widget.json", isolation: "isolated-ui" },
+        { kind: "widget", id: widgetId, entry: "widgets/main/index.html", definition: "widgets/main/widget.json", isolation: "isolated-ui" },
       ],
       requestedCapabilities: extra.requestedCapabilities ?? [],
       permissions: { networkOrigins, filesystem: [], microphone: false, camera: false, lifecycleScripts: [] },

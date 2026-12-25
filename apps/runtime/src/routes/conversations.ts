@@ -19,6 +19,8 @@ import {
   ATTACHMENT_LIMITS,
   COMPOSER_SURFACE_HEADER,
   HOST_WRITTEN_MESSAGE_VERSION,
+  MESSAGE_TEXT_MAX_CHARS,
+  REPORT_DESCRIPTION_MAX_CHARS,
   type TurnOrigin,
   VIEW_STATE_WRITE_VARIANT,
   WIDGET_PERFORM_HEADER,
@@ -76,6 +78,7 @@ import {
   sweepExpiredLiveOwners,
   unpinInstance,
   type UnavailableCapability,
+  widgetOwner,
 } from "@clarkcant/core";
 import {
   type Database,
@@ -181,12 +184,13 @@ import {
   runApprovedWidgetArtifactWrite,
 } from "../application/machine-artifact-writes.ts";
 import { type NodeServices, buildTimeline } from "../services.ts";
-import { answerSlashCommand, slashCommandBlocks, type SlashCommandAnswer } from "../application/slash-commands.ts";
+import { answerSlashCommand, reportArgument, slashCommandBlocks, type SlashCommandAnswer } from "../application/slash-commands.ts";
 import { indexMessages, textOfMessage } from "../session-search.ts";
 import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from "./http.ts";
 import { STANDING_NOT_OFFERED, mayAnswerForGood, readStanding } from "./approval-standing.ts";
 import { exportTableCsv } from "./table-export.ts";
 import { devSessionRunning, readNodeDirectory } from "../application/widget-dev-store.ts";
+import { drawnByHost, installedWidgetIdsReader } from "../application/package-widget-ids.ts";
 
 /**
  * The conversation family: the thread, its messages, its turns, its questions and its approvals, plus
@@ -327,6 +331,12 @@ export function locateIsolatedFrame(runtime: { dataDir: string; db: Database; id
     }
     return [{ ...entry, source }];
   });
+  /*
+   * One installed package owns a widget id (`widget-claims.ts`), so while one does, only its listing is read: another
+   * listed package declaring the id never supplies the code for it. With no installed owner, any listing describes it.
+   */
+  const ownerId = widgetOwner({ ...node, legacyWidgetIds: installedWidgetIdsReader(runtime.dataDir, node) }, widgetId)?.packageId;
+  const ofOwner = (entry: DirectoryEntry) => ownerId === undefined || idsOf(entry).includes(ownerId);
   const found = findIsolatedFrame({
     /*
      * While a version of a package is active, only that version's code runs: after a rollback a definition that exists
@@ -334,7 +344,7 @@ export function locateIsolatedFrame(runtime: { dataDir: string; db: Database; id
      * installed, or uninstalled) the listing is still what describes the widget, and an offline instance is shown from
      * it as text.
      */
-    directory: [...entries.filter(isActive), ...entries.filter((entry) => !isActive(entry) && !otherVersionActive(entry))],
+    directory: [...entries.filter(isActive), ...entries.filter((entry) => !isActive(entry) && !otherVersionActive(entry))].filter(ofOwner),
     widgetId,
     // A git/npm entry this node has fetched is served from its cache path exactly like a local package (H1); the
     // cache root here must match the one the install route fetched into.
@@ -344,7 +354,9 @@ export function locateIsolatedFrame(runtime: { dataDir: string; db: Database; id
   });
   if (!found.ok) {
     // A widget whose running package is withheld is refused as not installed, rather than reported as unknown.
-    const held = installed.withheld.find(({ generation }) => generation.widgetIds?.includes(widgetId) === true);
+    const held = installed.withheld.find(
+      ({ entry, generation }) => ofOwner(entry) && generation.widgetIds?.includes(widgetId) === true,
+    );
     if (found.code === "NO_SUCH_WIDGET" && held !== undefined) {
       return {
         ok: false as const,
@@ -368,6 +380,22 @@ export function locateIsolatedFrame(runtime: { dataDir: string; db: Database; id
     ? generations.find((generation) => idsOf(owner).includes(generation.packageId) && generation.version === owner.version)?.generationId
     : undefined;
   return { ...located, active: running, generationId };
+}
+
+/**
+ * The package frame that draws this instance, or why none does. An id the host also provides (a built-in canvas widget)
+ * is drawn in a package's frame only for an instance made from that package's own definition.
+ */
+export function locateInstanceFrame(
+  runtime: { dataDir: string; db: Database; identity: { nodeId: string } },
+  instance: { definitionRef: { id: string; packageDigest: string } },
+) {
+  const { id, packageDigest } = instance.definitionRef;
+  const located = locateIsolatedFrame(runtime, id);
+  const node = { db: runtime.db, nodeId: runtime.identity.nodeId };
+  return drawnByHost(runtime.dataDir, node, located.ok ? located.packageId : undefined, { definitionId: id, packageDigest })
+    ? { ok: false as const, code: "NOT_AN_ISOLATED_APP" as const, message: `${id} is drawn by the host` }
+    : located;
 }
 
 /**
@@ -427,7 +455,7 @@ function resolveLiveWidget(
    * and that is what this returns instead. The check comes first because it is what decides which of the two shapes
    * this route answers with, and a client that had to guess would be a client that guessed wrong once.
    */
-  const isolated = locateIsolatedFrame(runtime, instance.definitionRef.id);
+  const isolated = locateInstanceFrame(runtime, instance);
   // The running package's listing changed under it: neither its installed copy nor the path is served (409, as the
   // frame and files routes answer), and the instance and its state are kept for the reinstall.
   if (!isolated.ok && isolated.code === "NOT_INSTALLED") return fail(409, isolated.code, isolated.message);
@@ -1289,6 +1317,27 @@ function namesNoCommand(services: Pick<NodeServices, "runtime" | "conductor">, t
 }
 
 /**
+ * The refusal for a message longer than the node takes, or nothing when it fits.
+ *
+ * Nothing is cut: the composer keeps the whole draft for the person to shorten or attach as a file. A `/report`
+ * description has its own, shorter limit, because a report's draft holds no more.
+ */
+function tooLong(services: ConversationServices, principal: Principal, text: string): GatewayResponse | undefined {
+  const slash = parseSlashCommand(text);
+  const report = slash?.command === "report" ? reportArgument(slash.argument).text : undefined;
+  const [length, most] = report !== undefined && report.length > REPORT_DESCRIPTION_MAX_CHARS
+    ? [report.length, REPORT_DESCRIPTION_MAX_CHARS]
+    : [text.length, MESSAGE_TEXT_MAX_CHARS];
+  if (length <= most) return undefined;
+  const english = services.conductor.locale?.(principal.principalId) === "en";
+  const [has, allows] = [length, most].map((count) => count.toLocaleString(english ? "en-US" : "vi-VN"));
+  const forReport = most === REPORT_DESCRIPTION_MAX_CHARS;
+  return fail(413, "MESSAGE_TOO_LONG", english
+    ? `${forReport ? "The /report description" : "This message"} is ${has} characters long, and at most ${allows} can be sent. Nothing was sent; shorten it${forReport ? "" : " or attach it as a file"}.`
+    : `${forReport ? "Mô tả trong /report" : "Tin nhắn này"} dài ${has} ký tự, còn tối đa chỉ gửi được ${allows}. Chưa có gì được gửi; hãy rút ngắn${forReport ? "" : " hoặc đính kèm thành tệp"}.`);
+}
+
+/**
  * What a sent message is, before any turn machinery sees it: refused for a file it cannot carry, a command the host
  * answers, or a message for a turn with the files it carries.
  *
@@ -1408,7 +1457,7 @@ async function readSentMessage(
     ...message,
     correcting: original !== undefined,
     checkCorrection(blocks) {
-      const current = marker(text.slice(0, 20_000), blocks);
+      const current = marker(text, blocks);
       if (!original && !current) return;
       if (original && services.conductor.resolveProjectCorrection && current?.messageId === original.messageId &&
           current.projectId === original.projectId && current.name === original.name) return;
@@ -1521,6 +1570,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     if (typeof text !== "string" || text.trim().length === 0) {
       return fail(400, "INVALID_SCHEMA", "a message must carry a non-empty text field");
     }
+    const over = tooLong(services, principal, text);
+    if (over !== undefined) return over;
 
     /*
      * A typed command to the application, and the files the message carries (`readSentMessage`).
@@ -1683,7 +1734,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     const outcome = await handleUserMessage(services.conductor, {
       conversationId: conversationId as never,
       principal,
-      text: text.slice(0, 20_000),
+      text,
       at: at_,
       attachmentRefs,
       referenceBlocks: references.blocks,
@@ -1734,6 +1785,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     if (typeof text !== "string" || text.trim().length === 0) {
       return fail(400, "INVALID_SCHEMA", "a message must carry a non-empty text field");
     }
+    const over = tooLong(services, principal, text);
+    if (over !== undefined) return over;
 
     /*
      * A typed command to the application, on the route the composer actually uses, and the files the message carries.
@@ -1800,7 +1853,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
             {
               conversationId,
               principal,
-              text: text.slice(0, 20_000),
+              text,
               at: at_,
               attachmentRefs: sent.attachmentRefs,
               referenceBlocks: references.blocks,
@@ -2163,7 +2216,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
      * action, validated operation by operation; letting it write a raw patch here would be a second, weaker path
      * around those operations.
      */
-    const isolated = locateIsolatedFrame(runtime, instance.definitionRef.id);
+    const isolated = locateInstanceFrame(runtime, instance);
     if (!isolated.ok) {
       return fail(
         isolated.code === "NOT_AN_ISOLATED_APP" || isolated.code === "NOT_INSTALLED" ? 409 : 404,
@@ -2208,7 +2261,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     }
     // A built-in or composed surface is described by the host from the state it stores; only a frame, whose state the
     // host cannot read the meaning of, says what it shows.
-    const isolated = locateIsolatedFrame(runtime, instance.definitionRef.id);
+    const isolated = locateInstanceFrame(runtime, instance);
     if (!isolated.ok && isolated.code === "NOT_INSTALLED") return fail(409, isolated.code, isolated.message);
     if (!isolated.ok) {
       return fail(409, "NOT_AN_ISOLATED_APP", "this widget is described by the host from its own state");
