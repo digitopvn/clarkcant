@@ -34,6 +34,7 @@ import { MESSAGES_PROVIDERS_EN, MESSAGES_PROVIDERS_VI } from "./messages-provide
 import { MESSAGES_MODEL_PICKER_EN, MESSAGES_MODEL_PICKER_VI } from "./messages-model-picker.ts";
 import { MESSAGES_SAVED_TOOLS_EN, MESSAGES_SAVED_TOOLS_VI } from "./messages-saved-tools.ts";
 import { MESSAGES_DASHBOARD_EN, MESSAGES_DASHBOARD_VI } from "./messages-dashboard.ts";
+import { MESSAGES_AGENT_VIEW_EN, MESSAGES_AGENT_VIEW_VI } from "./messages-agent-view.ts";
 import { MESSAGES_ARTIFACT_LIBRARY_EN, MESSAGES_ARTIFACT_LIBRARY_VI } from "./messages-artifact-library.ts";
 import { MESSAGES_SETTINGS_VI, MESSAGES_SETTINGS_EN } from "./messages-settings.ts";
 import { MESSAGES_SHELL_EN, MESSAGES_SHELL_VI } from "./messages-shell.ts";
@@ -65,6 +66,7 @@ export const MESSAGES_VI = {
   ...MESSAGES_MODEL_PICKER_VI,
   ...MESSAGES_SAVED_TOOLS_VI,
   ...MESSAGES_ARTIFACT_LIBRARY_VI,
+  ...MESSAGES_AGENT_VIEW_VI,
   ...MESSAGES_SCREENS_VI,
   ...MESSAGES_SETTINGS_VI,
   ...MESSAGES_SHELL_VI,
@@ -134,6 +136,7 @@ export const MESSAGES_EN = {
   ...MESSAGES_MODEL_PICKER_EN,
   ...MESSAGES_SAVED_TOOLS_EN,
   ...MESSAGES_ARTIFACT_LIBRARY_EN,
+  ...MESSAGES_AGENT_VIEW_EN,
   ...MESSAGES_SCREENS_EN,
   ...MESSAGES_SETTINGS_EN,
   ...MESSAGES_SHELL_EN,
