@@ -324,3 +324,48 @@ for (const [width, height] of [[1280, 800], [390, 844], [640, 400]] as const) {
     expect(await page.locator(".cc-voice-body").evaluate((body) => body.scrollTop)).toBe(0);
   });
 }
+
+/** The tray's pictures are decoded on the page, which a busy machine does late. Here they wait until the test lets them. */
+async function holdPictures(page: Page): Promise<() => Promise<void>> {
+  await page.addInitScript(() => {
+    const decode = window.createImageBitmap.bind(window) as (source: ImageBitmapSource) => Promise<ImageBitmap>;
+    const held = new Promise<void>((resolve) => { Object.assign(window, { releasePictures: resolve }); });
+    window.createImageBitmap = async (source: ImageBitmapSource) => {
+      await held;
+      return decode(source);
+    };
+  });
+  return () => page.evaluate(() => (window as unknown as { releasePictures: () => void }).releasePictures());
+}
+
+async function answerUnderFourPictures(page: Page) {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const voice = await gateVoice(page);
+  await openApp(page);
+  await openOrb(page);
+  await page.locator("[data-attachment-input]").setInputFiles(
+    await Promise.all([1, 2, 3, 4].map(async (number) => ({ name: `anh-${String(number)}.png`, mimeType: "image/png", buffer: png(20, 20, number * 50) }))),
+  );
+  await expect(rows(page, "attached")).toHaveCount(4, { timeout: 20_000 });
+  const line = (role: "user" | "assistant", text: string, final: boolean) => voice.fromNode(JSON.stringify({ type: "transcript", role, text, final }));
+  const onScreen = () => page.locator("[data-voice-transcript-agent]").evaluate((element) => {
+    const body = element.closest(".cc-voice-body")!.getBoundingClientRect();
+    return element.getBoundingClientRect().bottom <= body.bottom + 1;
+  });
+  return { line, onScreen };
+}
+
+test("a picture drawn late takes the room kept for it, and the answer stays on the screen", async ({ page }) => {
+  const releasePictures = await holdPictures(page);
+  const { line, onScreen } = await answerUnderFourPictures(page);
+  line("user", "Bốn ảnh này chụp ở đâu?", true);
+  line("assistant", "Cả bốn ảnh đều chụp ở bến Bạch Đằng, ".repeat(4), true);
+  await expect.poll(onScreen).toBe(true);
+  const trayHeight = () => tray(page).evaluate((element) => element.getBoundingClientRect().height);
+  const before = await trayHeight();
+
+  await releasePictures();
+  await expect(tray(page).locator("img.cc-chip-preview")).toHaveCount(4);
+  expect(await trayHeight()).toBe(before);
+  expect(await onScreen()).toBe(true);
+});
