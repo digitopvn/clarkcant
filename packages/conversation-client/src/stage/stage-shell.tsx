@@ -19,6 +19,7 @@ import { Orb } from "../Orb.tsx";
 import type { ResolvedOrbProfile } from "../orb-profile.ts";
 import type { ConnectionState } from "../use-connection-status.ts";
 import { ORB_RADIUS } from "../use-hero-orb-layout.ts";
+import { holdTranscriptEnd } from "./hold-transcript-end.ts";
 import { auraState, runningSatellites } from "./orb-state.ts";
 import { ProjectPill } from "./project-pill.tsx";
 import { loadShell, showStageView, useShownShell } from "./shell-store.ts";
@@ -250,11 +251,7 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
   useEffect(() => {
     if (chatOpen) {
       wasOpen.current = true;
-      const frame = requestAnimationFrame(() => {
-        const scroller = shell.querySelector(".cc-scroll");
-        if (scroller !== null) scroller.scrollTop = scroller.scrollHeight;
-        composerInput.current?.focus({ preventScroll: true });
-      });
+      const frame = requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true }));
       return () => cancelAnimationFrame(frame);
     }
     if (!wasOpen.current) return undefined;
@@ -264,6 +261,13 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
     target?.focus({ preventScroll: true });
     return undefined;
   }, [chatOpen, composerInput, shell]);
+
+  // The drawer opens on the newest message, also when the history arrives after it opened.
+  const written = props.messages.length > 0;
+  useEffect(() => {
+    const scroller = chatOpen && written ? shell.querySelector<HTMLElement>(".cc-scroll") : null;
+    return scroller === null ? undefined : holdTranscriptEnd(scroller);
+  }, [chatOpen, written, shell]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {

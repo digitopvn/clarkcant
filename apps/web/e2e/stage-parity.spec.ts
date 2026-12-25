@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
@@ -224,4 +225,42 @@ test("while talking, the words being heard and Clark's reply are read on the sta
   await expect(heard).toBeInViewport({ ratio: 1 });
   await expect(reply).toBeInViewport();
   await page.locator("[data-voice-end]").click();
+});
+
+/** A long conversation written straight into the node's store, rows of uneven height the way a chat's are. */
+async function seedLongHistory(request: APIRequestContext, count: number): Promise<string> {
+  const response = await request.post(`${GATEWAY}/conversations`, { headers: { authorization: `Bearer ${token()}` }, data: { title: "long" } });
+  const { conversationId } = (await response.json()) as { conversationId: string };
+  const db = new DatabaseSync(join(DATA_DIR, "node.sqlite"));
+  try {
+    const insert = db.prepare(
+      `INSERT INTO messages (message_id, conversation_id, role, author_node_id, task_id, delivery, document, sequence, created_at)
+       VALUES (?, ?, ?, 'node_e2e_fixture', NULL, 'accepted', ?, ?, ?)`,
+    );
+    db.exec("BEGIN");
+    for (let sequence = 1; sequence <= count; sequence += 1) {
+      const messageId = `msg_stage_long_${conversationId}_${String(sequence)}`;
+      const role = sequence % 2 === 1 ? "user" : "assistant";
+      const createdAt = new Date(Date.UTC(2026, 9, 1, 0, 0, sequence)).toISOString();
+      const content = `Tin nhắn số ${String(sequence)}. ${"Một đoạn dài để hàng này cao hơn những hàng khác. ".repeat(sequence % 7 === 0 ? 12 : sequence % 3)}`.trim();
+      insert.run(messageId, conversationId, role,
+        JSON.stringify({ messageId, conversationId, role, authorNodeId: "node_e2e_fixture", delivery: "accepted", createdAt, blocks: [{ type: "text", format: "markdown", content }] }),
+        sequence, createdAt);
+    }
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
+  return conversationId;
+}
+
+test("the chat drawer opens on the newest message of a long history", async ({ page, request }) => {
+  const conversationId = await seedLongHistory(request, 300);
+  await openStage(page, request);
+  await page.evaluate((id) => window.sessionStorage.setItem("cc_conversation", id), conversationId);
+  await page.reload();
+  const newest = page.locator(`[data-row-id="msg_stage_long_${conversationId}_300"]`);
+  await expect(newest).toContainText("Tin nhắn số 300.", { timeout: 20_000 });
+  await page.locator("[data-stage-chat-toggle]").click();
+  await expect(newest).toBeInViewport({ ratio: 1 });
 });
