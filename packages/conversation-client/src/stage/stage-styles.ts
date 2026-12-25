@@ -47,7 +47,8 @@ ${S} .cc-onstage-chat kbd, ${S} .cc-onstage-kbd {
 
 /* The Orb. Its canvas is wider than the ball, so the light around it is never cut off; only the ball takes the pointer. */
 ${S} .cc-onstage-top { position: relative; z-index: 0; flex: none; box-sizing: border-box; }
-${S}[data-canvas-open] .cc-onstage-top { display: none; }
+/* The canvas covers the stage. Naming the drawer's state as well outweighs both of its layouts below. */
+${S}[data-stage-chat][data-canvas-open] .cc-onstage-top { display: none; }
 ${S} .cc-onstage-core { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; }
 ${S} .cc-onstage-orb { position: relative; flex: none; }
 ${S} .cc-onstage-orb > .cc-orb-aura { position: absolute; inset: 0; }
