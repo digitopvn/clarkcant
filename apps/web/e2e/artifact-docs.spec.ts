@@ -83,6 +83,20 @@ function described(page: Page, part: string): Promise<unknown> {
   );
 }
 
+/** The lines of a PDF's text layer, read through the map it gives from codes to characters. */
+function textLayer(pdf: Buffer): string {
+  const source = pdf.toString("latin1");
+  const characters = new Map<string, string>();
+  for (const block of source.matchAll(/beginbfchar\n([\s\S]*?)\nendbfchar/g)) {
+    for (const [, code, units] of (block[1] ?? "").matchAll(/<([0-9A-F]{4})> <([0-9A-F]+)>/g)) {
+      characters.set(code!, String.fromCharCode(...(units!.match(/.{4}/g) ?? []).map((unit) => Number.parseInt(unit, 16))));
+    }
+  }
+  return [...source.matchAll(/<([0-9A-F]+)> Tj/g)]
+    .map((line) => (line[1]?.match(/.{4}/g) ?? []).map((code) => characters.get(code) ?? "?").join(""))
+    .join("\n");
+}
+
 test("a document: Clark comments and rewrites a passage, Undo restores it, and it is saved as one library card", async ({ page }) => {
   await install("com.clarkcant.reference.text-editor");
   await open(page);
@@ -120,15 +134,55 @@ test("a document: Clark comments and rewrites a passage, Undo restores it, and i
   await expect(doc.locator("[data-block]").filter({ hasText: "Ghi chú thêm bằng tay." })).toBeVisible({ timeout: 20_000 });
   await expect(doc.locator("[data-comment]")).toHaveCount(1);
 
+  // A sheet the person picks goes in as a table that says where it came from, and can be drawn as a chart.
+  await doc.locator("[data-doc-insert-sheet]").click();
+  const pick = page.locator("[data-artifact-prompt='pick']");
+  await expect(pick).toBeVisible();
+  await pick.locator("input[type='file']").setInputFiles({
+    name: "chi-phí.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from('Nhà cung cấp,Chi phí\nGemini,"412,60"\nDeepSeek,"96,30"\n'),
+  });
+  await expect(doc.locator("table").filter({ hasText: "DeepSeek" })).toBeVisible({ timeout: 20_000 });
+  await expect(doc.locator("[data-block]").filter({ hasText: "Chép từ “chi-phí.csv”" })).toBeVisible();
+  await doc.locator("[data-block]").filter({ hasText: "DeepSeek" }).focus();
+  await doc.locator("[data-doc-chart-toggle]").press("Enter");
+  await expect(doc.locator("[data-doc-chart]")).toContainText("412,60");
+
   // Exporting goes through the host's Save As, which a browser answers with its own download.
-  await doc.locator("[data-doc-export-md]").click();
-  const prompt = page.locator("[data-artifact-prompt='export']");
-  await expect(prompt).toBeVisible();
-  const download = page.waitForEvent("download");
-  await prompt.locator("[data-artifact-save]").click();
-  const exported = readFileSync(await (await download).path(), "utf8");
-  expect(exported).toContain("# Kế hoạch ra mắt beta 0.9");
-  expect(exported).toContain("Ghi chú **thêm** bằng tay.");
+  const exportedAs = async (kind: "md" | "pdf" | "docx"): Promise<{ name: string; bytes: Buffer }> => {
+    await doc.locator("[data-doc-export]").click();
+    await doc.locator(`[data-doc-export-${kind}]`).click();
+    const prompt = page.locator("[data-artifact-prompt='export']");
+    await expect(prompt).toBeVisible({ timeout: 20_000 });
+    const download = page.waitForEvent("download");
+    const answered = page.waitForResponse((response) => response.url().endsWith("/export") && response.request().method() === "POST");
+    await prompt.locator("[data-artifact-save]").click();
+    const saved = await download;
+    // The name is read from what the node sent: a machine without a UTF-8 locale has Chromium call an accented one "download".
+    const disposition = (await answered).headers()["content-disposition"] ?? "";
+    await expect(prompt).toHaveCount(0);
+    return { name: decodeURIComponent(/filename\*=UTF-8''([^;]+)/u.exec(disposition)?.[1] ?? ""), bytes: readFileSync(await saved.path()) };
+  };
+  const markdown = (await exportedAs("md")).bytes.toString("utf8");
+  expect(markdown).toContain("# Kế hoạch ra mắt beta 0.9");
+  expect(markdown).toContain("Ghi chú **thêm** bằng tay.");
+  expect(markdown).toContain("```chart");
+
+  const pdf = await exportedAs("pdf");
+  expect(pdf.name).toMatch(/\.pdf$/);
+  expect(pdf.bytes.subarray(0, 5).toString()).toBe("%PDF-");
+  const words = textLayer(pdf.bytes);
+  expect(words).toContain("Kế hoạch ra mắt beta 0.9");
+  expect(words).toContain("Ghi chú thêm bằng tay.");
+  expect(words).toContain("412,60");
+
+  const word = await exportedAs("docx");
+  expect(word.name).toMatch(/\.docx$/);
+  // Its parts are stored as they are, so the text is in the file as written, beside the chart's picture.
+  expect(word.bytes.includes(Buffer.from("Ghi chú "))).toBe(true);
+  expect(word.bytes.includes(Buffer.from("Nhà cung cấp"))).toBe(true);
+  expect(word.bytes.includes(Buffer.from("word/media/chart1.png"))).toBe(true);
 
   // Each version is a file of its own on the node; the library shows the document, not its versions.
   await page.locator("[data-pin-live] [data-close-live]").click();

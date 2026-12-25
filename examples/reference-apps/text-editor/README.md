@@ -53,11 +53,18 @@ outline, comments and versions. The library of what the person and Clark made op
   the version Clark read) and `comment` through `actions.perform@1`. Clark's change to the text is shown with the old
   words struck through until the person presses **Keep** or **Undo**; one change waits at a time, and nothing is
   applied to a passage that changed after Clark read it.
-- **Export and attach.** Markdown or plain text through the host's export prompt, or a copy put in the composer. There
-  is no PDF or Word export: the frame cannot print, and neither type is one the host's artifact broker accepts.
+- **Sheets and charts.** "Insert sheet" copies a CSV or TSV file the person picks into the document as a table, with a
+  line saying which file it came from and when. It is a copy, not a link: a later change to the file does not change
+  the document. A table with figures can be shown as a chart and back; the block stays a Markdown table inside a
+  `chart` fence. At most 40 rows and 8 columns are copied, and the status says when something was left out.
+- **Export and attach.** PDF, Word, Markdown or plain text through the host's export prompt, or a Markdown copy put in
+  the composer. The PDF is A4: each page is a picture painted by the browser, so any script reads as on screen, with
+  the same words over it as invisible text a reader can select and search. It stops at 100 pages. The Word file holds
+  headings, paragraphs, lists, tables and each chart as a picture followed by its figures. There is no share link.
 - **Props:** `title`, `locale` (`vi` or `en`) and `markdown` (up to 8,000 characters), which becomes the first version.
 
-The browser journey is `apps/web/e2e/artifact-docs.spec.ts`, and unit tests are in `test/document.spec.ts`.
+The browser journey is `apps/web/e2e/artifact-docs.spec.ts`, and unit tests are in `test/document.spec.ts` and
+`test/export.spec.ts`.
 
 ## Files
 
