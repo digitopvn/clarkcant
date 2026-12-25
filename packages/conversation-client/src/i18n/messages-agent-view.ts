@@ -5,7 +5,7 @@
 
 export const MESSAGES_AGENT_VIEW_VI = {
   "agents.title": "Agent lập trình",
-  "agents.close": "Về sân khấu",
+  "agents.close": "Quay lại",
   "agents.closeHint": "Rời màn này không dừng agent",
   "agents.switch": "Chọn agent",
   "agents.details": "Chi tiết",
@@ -102,7 +102,7 @@ export const MESSAGES_AGENT_VIEW_VI = {
 
 export const MESSAGES_AGENT_VIEW_EN = {
   "agents.title": "Coding agents",
-  "agents.close": "Back to stage",
+  "agents.close": "Back",
   "agents.closeHint": "Leaving this view does not stop the agent",
   "agents.switch": "Choose an agent",
   "agents.details": "Details",

@@ -288,6 +288,11 @@ const DOCUMENTED: readonly { kind: AppIntentKind; vietnamese: readonly string[];
     vietnamese: ["mở tài liệu của tôi", "mở thư viện"],
     english: "open my documents",
   },
+  {
+    kind: "agents.open",
+    vietnamese: ["xem các agent", "các agent đang làm gì"],
+    english: "show my agents",
+  },
   // These name the tray, so they are commands on any page. Shorter ones depend on what is in it (`tray-intents.spec.ts`).
   {
     kind: "tray.attach",

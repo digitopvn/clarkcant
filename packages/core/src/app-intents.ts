@@ -55,6 +55,7 @@ import {
 } from "@clarkcant/contracts";
 import { type Database, appendEvent } from "@clarkcant/storage";
 
+import { asksForAgents } from "./agent-view-intents.ts";
 import { asksForLibrary } from "./artifact-intents.ts";
 import { canvasCommandIntent, matchCanvasIntent } from "./canvas-intents.ts";
 import { matchTrayIntent, trayCommandIntent } from "./tray-intents.ts";
@@ -1086,6 +1087,7 @@ export function matchAppIntent(
   const place = matchPlaceIntent(text, normaliseIntentText(text), settingsTabNamed);
   if (place !== undefined) return { kind: "intent", intent: place };
   if (asksForLibrary(normaliseIntentText(text))) return { kind: "intent", intent: { kind: "artifacts.open" } };
+  if (asksForAgents(normaliseIntentText(text))) return { kind: "intent", intent: { kind: "agents.open" } };
   if (!isAppCommandShaped(text)) return undefined;
   const normalised = normaliseIntentText(text);
   const locale = options?.locale ?? "vi";

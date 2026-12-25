@@ -1,9 +1,11 @@
-import type { CodingAgentActivityEntry, CodingAgentRunDetail, CodingAgentRunSummary, WorkEntry } from "@clarkcant/contracts";
+import type { CodingAgentActivityEntry, CodingAgentRunDetail, CodingAgentRunSummary, Instant, WorkEntry } from "@clarkcant/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
   agentCards, agentKind, agentMark, anyAgentWork, cardColumns, commonProject, elapsed, mergeDetail, runState, waitingOn,
 } from "../src/agents/agent-model.ts";
+
+const NOON = "2026-01-01T10:00:00.000Z" as Instant;
 
 const run = (taskId: string, overrides: Partial<CodingAgentRunSummary> = {}): CodingAgentRunSummary => ({
   runId: `run_${taskId}`,
@@ -13,7 +15,7 @@ const run = (taskId: string, overrides: Partial<CodingAgentRunSummary> = {}): Co
   mode: "write",
   posture: "full-access",
   state: "running",
-  startedAt: "2026-01-01T10:00:00.000Z",
+  startedAt: NOON,
   seq: 1,
   ...overrides,
 } as CodingAgentRunSummary);
@@ -44,8 +46,8 @@ describe("agent cards", () => {
   it("keeps work the node is starting, and puts writers first, then reviews, then what waits, oldest first", () => {
     const cards = agentCards(
       [
-        run("review", { mode: "review", startedAt: "2026-01-01T09:00:00.000Z" }),
-        run("later", { startedAt: "2026-01-01T11:00:00.000Z" }),
+        run("review", { mode: "review", startedAt: "2026-01-01T09:00:00.000Z" as Instant }),
+        run("later", { startedAt: "2026-01-01T11:00:00.000Z" as Instant }),
         run("first"),
       ],
       [work("waits", { state: "queued" }), work("new", { agent: "Codex", startedAt: "2026-01-01T12:00:00.000Z" })],
@@ -58,7 +60,7 @@ describe("agent cards", () => {
 
   it("names what an agent is doing from the call it has running", () => {
     const current = (tool: "edit" | "read" | "command" | "web"): CodingAgentRunSummary["current"] => ({
-      id: "t", tool, name: "n", startedAt: "2026-01-01T10:00:00.000Z",
+      id: "t", tool, name: "n", startedAt: NOON,
     });
     expect([
       runState(run("a", { current: current("edit") })),
@@ -96,7 +98,7 @@ describe("agent cards", () => {
 
 describe("following a run", () => {
   const entry = (id: string, position: number, textValue: string): CodingAgentActivityEntry => ({
-    id, position, seq: position, at: "2026-01-01T10:00:00.000Z", updatedAt: "2026-01-01T10:00:00.000Z", kind: "message", text: textValue,
+    id, position, seq: position, at: NOON, updatedAt: NOON, kind: "message", text: textValue,
   });
   const read = (runValue: CodingAgentRunSummary, events: CodingAgentActivityEntry[]): CodingAgentRunDetail =>
     ({ run: runValue, events, cursor: 9, more: false, dropped: 0 });

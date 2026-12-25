@@ -49,8 +49,8 @@ const LIBRARY_SENTENCES: ReadonlySet<string> = new Set([
 /** Courtesy that does not change what was asked. */
 const POLITE_ENDINGS: readonly string[] = [" giup toi", " cho toi", " di", " nhe", " nha", " please", " for me"];
 
-/** Whether a normalised sentence asks, as a whole, for the library. */
-export function asksForLibrary(normalised: string): boolean {
+/** A normalised sentence without its punctuation and courtesy, for a command that only counts as a whole sentence. */
+export function bareSentence(normalised: string): string {
   const unpunctuated = (text: string): string => text.replace(/[.!?,;:]+$/g, "").trim();
   let sentence = unpunctuated(normalised);
   for (let changed = true; changed; ) {
@@ -62,5 +62,10 @@ export function asksForLibrary(normalised: string): boolean {
       }
     }
   }
-  return LIBRARY_SENTENCES.has(sentence);
+  return sentence;
+}
+
+/** Whether a normalised sentence asks, as a whole, for the library. */
+export function asksForLibrary(normalised: string): boolean {
+  return LIBRARY_SENTENCES.has(bareSentence(normalised));
 }

@@ -24,7 +24,9 @@ import { useTypewriterPlaceholder } from "./typewriter.ts";
 import { VoiceOverlay } from "./VoiceOverlay.tsx";
 import { SettingsPanel } from "./settings/SettingsPanel.tsx";
 import { WidgetLibrarySurface } from "./widget-library/WidgetLibrarySurface.tsx";
+import { AgentView } from "./agents/agent-view.tsx";
 import { ArtifactLibrary } from "./artifact-library/artifact-library.tsx";
+import { requestDraft } from "./dashboard/draft-request.ts";
 import { useLibraryHost } from "./artifact-library/use-library-host.ts";
 import { applyLibraryAction } from "./widget-library/widget-library-state.ts";
 import { COMPOSED, newestComposed } from "./saved-tools/newest-composed.ts";
@@ -1326,6 +1328,19 @@ export function Conversation({
 
       {/* What the person and Clark made. */}
       {appIntents.artifactsOpen && <ArtifactLibrary client={client} onClose={() => appIntents.setArtifactsOpen(false)} {...library} />}
+      {appIntents.agentView && (
+        <AgentView
+          client={client}
+          conversationId={conversationId}
+          runId={appIntents.agentView.runId}
+          onClose={appIntents.closeAgentView}
+          onManage={() => {
+            appIntents.closeAgentView();
+            void appIntents.openSettings("control");
+          }}
+          onMessage={requestDraft}
+        />
+      )}
 
       {/*
         What a highlighted passage can be turned into.
