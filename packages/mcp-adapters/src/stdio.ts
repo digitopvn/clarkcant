@@ -40,6 +40,11 @@ export interface StdioMcpTransportOptions {
    */
   onExit?: (reason: Error) => void;
   /**
+   * Protocol extensions this host implements, advertised as `capabilities.extensions` in `initialize`. A server uses
+   * them to decide what to offer, such as UI resources for MCP Apps.
+   */
+  extensions?: Record<string, unknown>;
+  /**
    * Requests the server may send to the host, and how they are answered.
    *
    * Absent, every server request is answered "method not found". Present, `experimental` is advertised in
@@ -195,8 +200,10 @@ export class StdioMcpTransport implements McpTransport {
 
     const result = (await this.#request("initialize", {
       protocolVersion: "2025-06-18",
-      capabilities:
-        this.#options.serverRequests === undefined ? {} : { experimental: this.#options.serverRequests.experimental },
+      capabilities: {
+        ...(this.#options.serverRequests === undefined ? {} : { experimental: this.#options.serverRequests.experimental }),
+        ...(this.#options.extensions === undefined ? {} : { extensions: this.#options.extensions }),
+      },
       clientInfo: { name: "clarkcant", version: this.#options.clientVersion },
     })) as Partial<ServerHandshake>;
 
@@ -238,6 +245,11 @@ export class StdioMcpTransport implements McpTransport {
       tools.push(parsed.data);
     }
     return tools;
+  }
+
+  /** Read one resource. The result is returned as sent, for the caller to check. */
+  async readResource(uri: string, options: { timeoutMs?: number } = {}): Promise<unknown> {
+    return this.#request("resources/read", { uri }, options.timeoutMs);
   }
 
   /** Whether the server still answers. The protocol's own liveness check, bounded by the request ceiling. */
