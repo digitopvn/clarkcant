@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { instantSchema, type DirectoryEntry, type Instant, type PackageSource } from "@clarkcant/contracts";
 import { cachedGitPath, installFromSource, type InstallDeps, packageConsumer, uninstallPackage } from "@clarkcant/core";
-import { type Database, deleteCredential, migrate, openDatabase } from "@clarkcant/storage";
+import { type Database, deleteCredential, getSecretMetadata, migrate, openDatabase } from "@clarkcant/storage";
 
 import { storeCredentialFields } from "../src/application/credential-vault.ts";
 import { createRequestSecretTool } from "../src/request-secret.ts";
@@ -282,6 +282,18 @@ describe("a key typed for a package", () => {
     uninstall();
     install("2.1.0", SECOND);
     expect(sent()).toEqual(header(SECOND_VALUE));
+  });
+
+  it("sends a key typed again to the package that holds the name, not also to one whose key it displaced", () => {
+    install("1.0.0", FIRST);
+    type(FIRST_VALUE);
+    // Another package, under its own id, asks for the same secret name.
+    storeFor("package:com.example.another", SECOND_VALUE);
+
+    storeFor(undefined, "fixture-value-typed-again");
+
+    expect(sent()).toEqual(header(FIRST_VALUE));
+    expect(getSecretMetadata(db, OWNER, NAME)?.allowedConsumers).not.toContain(packageConsumer(PACKAGE));
   });
 
   it("takes the values kept for other sources with it when a build that does not know them deletes the key", () => {

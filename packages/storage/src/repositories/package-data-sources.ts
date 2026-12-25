@@ -151,16 +151,6 @@ export function storedSecretNames(db: Database): { principalId: string; name: st
   }));
 }
 
-/** The packages that have a value kept under this name. */
-export function packagesWithKeptSecret(db: Database, principalId: string, name: string): string[] {
-  return allRows<{ package_id: string }>(
-    db,
-    "SELECT DISTINCT package_id FROM package_kept_secrets WHERE principal_id = ? AND name = ?",
-    principalId,
-    name,
-  ).map((row) => row.package_id);
-}
-
 /**
  * Give a kept value another source to belong to. When that source already has a value kept under the name, its own
  * stands and this one, which it supersedes, is dropped, so a value is never kept for two.
