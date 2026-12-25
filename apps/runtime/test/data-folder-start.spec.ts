@@ -133,9 +133,9 @@ describe("what a start tells the person about the data folder", () => {
     return running;
   }
   let made = 0;
-  const tell = (runtime: Runtime, inDocker = false): string[] => {
+  const tell = (runtime: Runtime, inDocker = false, installedIn?: string): string[] => {
     const log: string[] = [];
-    tellAboutDataFolder({ runtime, conductor: { newId: (prefix) => `${prefix}_${String((made += 1))}` } }, (line) => log.push(line), { inDocker });
+    tellAboutDataFolder({ runtime, conductor: { newId: (prefix) => `${prefix}_${String((made += 1))}` } }, (line) => log.push(line), { inDocker, installedIn });
     return log;
   };
   const notices = (runtime: Runtime) => listNotifications(runtime.db, runtime.identity.ownerPrincipalId);
@@ -152,10 +152,10 @@ describe("what a start tells the person about the data folder", () => {
   });
 
   it("leaves a long command to Settings instead of cutting it off", () => {
-    data = join(dir, "a".repeat(200), "b".repeat(200));
     boot();
     const runtime = boot([...MIGRATIONS, later]);
-    tell(runtime);
+    // The command names where the node is installed. Only the name is long: Windows opens no database past 260 characters.
+    tell(runtime, false, join(dir, "a".repeat(200), "b".repeat(200)));
     const [notice] = notices(runtime);
     expect(notice!.body).toContain("Cài đặt → Trải nghiệm → Sao lưu");
     expect(notice!.body).not.toContain("clarkcant backup");

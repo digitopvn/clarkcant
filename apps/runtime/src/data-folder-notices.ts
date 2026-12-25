@@ -28,7 +28,11 @@ export interface DataFolderNoticeServices extends NoticeServices {
 export function tellAboutDataFolder(
   services: DataFolderNoticeServices,
   log: (line: string) => void,
-  { inDocker = existsSync("/.dockerenv"), restored }: { inDocker?: boolean; restored?: FinishedRestore | undefined } = {},
+  { inDocker = existsSync("/.dockerenv"), restored, installedIn }: {
+    inDocker?: boolean; restored?: FinishedRestore | undefined;
+    /** Where this node is installed, which the commands name; the running code's own folder when not given. */
+    installedIn?: string | undefined;
+  } = {},
 ): void {
   const { db, dataDir, identity } = services.runtime;
   const say = noticeText(ownerLocale(services.runtime)).dataFolder;
@@ -46,7 +50,7 @@ export function tellAboutDataFolder(
     }
     const backup = untoldUpdateBackup(dataDir, currentSchemaVersion(db));
     if (backup !== undefined) {
-      const command = restoreCommand(backup.name, dataDir, inDocker);
+      const command = restoreCommand(backup.name, dataDir, inDocker, installedIn);
       const whole = say.backedUp.body(command);
       recordNodeNotice(services, {
         sourceKind: "system", category: "update", severity: "info",
@@ -63,7 +67,7 @@ export function tellAboutDataFolder(
       dismissNotificationByKey(db, { principalId: identity.ownerPrincipalId, dedupKey: OPEN_TO_OTHERS, at });
       return;
     }
-    const command = dataCommand(KEEP_PRIVATE, dataDir, inDocker);
+    const command = dataCommand(KEEP_PRIVATE, dataDir, inDocker, installedIn);
     const whole = say.openToOthers.body(command);
     const { created } = recordNodeNotice(services, {
       sourceKind: "system", category: "alert", severity: "warning",
