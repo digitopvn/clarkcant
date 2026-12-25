@@ -1,4 +1,11 @@
-import type { ArtifactKindProblemCode, ArtifactLibraryItem, ArtifactLibraryKind, ArtifactLibraryResponse } from "@clarkcant/contracts";
+import {
+  ARTIFACT_LIBRARY_SORTS,
+  type ArtifactKindProblemCode,
+  type ArtifactLibraryItem,
+  type ArtifactLibraryKind,
+  type ArtifactLibraryResponse,
+  type ArtifactLibrarySort,
+} from "@clarkcant/contracts";
 import type { ReactElement } from "react";
 
 import { useLocale, useT } from "../i18n/locale-context.tsx";
@@ -23,6 +30,12 @@ const PROBLEM_MESSAGE: Record<ArtifactKindProblemCode, MessageKey> = {
   "create-without-widget": "artifacts.problem.createWithoutWidget",
   "create-foreign-widget": "artifacts.problem.createForeignWidget",
   duplicate: "artifacts.problem.duplicate",
+};
+
+const SORT_MESSAGE: Record<ArtifactLibrarySort, MessageKey> = {
+  recent: "artifacts.sort.recent",
+  oldest: "artifacts.sort.oldest",
+  name: "artifacts.sort.name",
 };
 
 /**
@@ -70,6 +83,8 @@ export interface LibraryBrowseProps {
   now: Date;
   canShowConversation: (conversationId: string) => boolean;
   onKind: (kindId: string | undefined) => void;
+  sort?: ArtifactLibrarySort;
+  onSort?: (sort: ArtifactLibrarySort) => void;
   onRetry: () => void;
   onCreate: (request: ArtifactCreateRequest) => void;
   onOpenItem: (item: ArtifactLibraryItem) => void;
@@ -88,6 +103,8 @@ export function LibraryBrowse({
   now,
   canShowConversation,
   onKind,
+  sort = "recent",
+  onSort,
   onRetry,
   onCreate,
   onOpenItem,
@@ -158,7 +175,20 @@ export function LibraryBrowse({
               </button>
             ))}
           </div>
-          <span className="cc-library-sorted">{t("artifacts.sorted")}</span>
+          <label className="cc-library-sorted">
+            {t("artifacts.sort")}
+            <select
+              value={sort}
+              data-library-sort="true"
+              onChange={(event) => onSort?.(ARTIFACT_LIBRARY_SORTS.find((value) => value === event.target.value) ?? "recent")}
+            >
+              {ARTIFACT_LIBRARY_SORTS.map((value) => (
+                <option key={value} value={value}>
+                  {t(SORT_MESSAGE[value])}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
       )}
 
@@ -200,6 +230,7 @@ export function LibraryBrowse({
                     </span>
                     <span className="cc-library-card-title">{item.title}</span>
                     <span className="cc-library-card-meta">{itemMeta(item, kinds, now, locale, t)}</span>
+                    {item.matched === "content" && <span className="cc-library-card-meta">{t("artifacts.foundInside")}</span>}
                     {held && <span className="cc-library-card-meta">{t("artifacts.blocked")}</span>}
                     {opening === item.itemId && (
                       <span className="cc-library-card-meta" role="status">
@@ -215,6 +246,7 @@ export function LibraryBrowse({
       )}
 
       {status === "ready" && data?.truncated === true && <p className="cc-library-note">{t("artifacts.truncated")}</p>}
+      {status === "ready" && data?.contentPartial === true && <p className="cc-library-note">{t("artifacts.contentPartial")}</p>}
       {data !== undefined && data.problems.length > 0 && (
         <div className="cc-library-note">
           <p>{t("artifacts.problems")}</p>

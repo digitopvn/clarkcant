@@ -295,3 +295,24 @@ describe("what is being made", () => {
     expect(page({ creating: other, asked: "plan" })).not.toContain("data-library-creating");
   });
 });
+
+describe("ordering and searching inside", () => {
+  it("offers the three orders, the newest first chosen", () => {
+    const html = page();
+    expect(html).toContain('data-library-sort="true"');
+    expect(html.match(/<option value="[a-z]+"( selected="")?>[^<]+/g)).toEqual([
+      '<option value="recent" selected="">Recently edited',
+      '<option value="oldest">Oldest first',
+      '<option value="name">Name A–Z',
+    ]);
+    expect(page({ sort: "name" })).toContain('<option value="name" selected="">');
+  });
+
+  it("says when a match is inside, and when not everything could be read", () => {
+    const found = { ...data, items: [{ ...data.items[0]!, matched: "content" as const }], contentPartial: true };
+    const html = page({ data: found, asked: "costs" });
+    expect(html).toContain("Found in the content");
+    expect(html).toContain("Some files were too large or too many to read through");
+    expect(page()).not.toContain("Found in the content");
+  });
+});

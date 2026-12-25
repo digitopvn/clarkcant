@@ -256,8 +256,70 @@ describe("GET /library", () => {
     expect(found).toMatchObject({ total: 1, truncated: false });
   });
 
+  it("orders by name as a person reads it, or oldest first, only when asked", async () => {
+    const conversationId = await conversation();
+    const ten = placeWidget(conversationId, "com.example.spreadsheet.main@1", "Báo cáo 10");
+    const two = placeWidget(conversationId, "com.example.spreadsheet.main@1", "Báo cáo 2");
+    const an = placeWidget(conversationId, "com.example.spreadsheet.main@1", "An toàn");
+    const at = (instanceId: string, when: string): void =>
+      void services.runtime.db.prepare("UPDATE widget_instances SET updated_at = ? WHERE instance_id = ?").run(when, instanceId);
+    at(ten, "2026-12-03T00:00:00.000Z");
+    at(two, "2026-12-01T00:00:00.000Z");
+    at(an, "2026-12-02T00:00:00.000Z");
+
+    const titles = async (query = ""): Promise<string[]> => (await library(query)).items.map((item) => item.title);
+    expect(await titles()).toEqual(["Báo cáo 10", "An toàn", "Báo cáo 2"]);
+    expect(await titles("?sort=name")).toEqual(["An toàn", "Báo cáo 2", "Báo cáo 10"]);
+    expect(await titles("?sort=oldest")).toEqual(["Báo cáo 2", "An toàn", "Báo cáo 10"]);
+    expect((await call("GET", "/library?sort=size")).status).toBe(400);
+  });
+
+  it("finds words inside a text file, a JSON file's values and a widget's current version, and says where", async () => {
+    const conversationId = await conversation();
+    const notes = await upload(conversationId, "ghi chú.md", "text/markdown", "# Họp\n\nLịch kiểm thử trên Windows.\n");
+    const figures = await upload(conversationId, "số liệu.json", "application/json", JSON.stringify({ monthly: "chi phí giọng nói" }));
+    await send(conversationId, [notes, figures]);
+    const document = placeWidget(conversationId, "com.clarkcant.reference.text-editor.document@1", "Kế hoạch");
+    const widget = `/conversations/${conversationId}/widgets/${document}/artifacts`;
+    const version = async (text: string): Promise<string> => {
+      const created = await call("POST", widget, { mimeType: "text/markdown", name: "Kế hoạch.md" });
+      const { artifactId } = (created.body as { artifactRef: { artifactId: string } }).artifactRef;
+      await call("POST", `${widget}/${artifactId}/chunks`, { offset: 0, contentBase64: Buffer.from(text).toString("base64") });
+      expect((await call("POST", `${widget}/${artifactId}/finalize`)).status).toBe(200);
+      return artifactId;
+    };
+    const old = await version("Bản cũ nói về máy chủ dự phòng.");
+    const current = await version("Bản mới nói về ngân sách quý.");
+    services.runtime.db
+      .prepare("INSERT INTO widget_state (instance_id, state_version, state_revision, document, updated_at) VALUES (?, 0, 1, ?, ?)")
+      .run(
+        document,
+        JSON.stringify({
+          revisions: [
+            { n: 1, ref: { v: 1, artifactId: old } },
+            { n: 2, ref: { v: 1, artifactId: current } },
+          ],
+          comments: [{ id: "cmt_1", text: "hỏi lại bên pháp lý" }],
+        }),
+        new Date().toISOString(),
+      );
+
+    const found = async (q: string): Promise<[string, string | undefined][]> =>
+      (await library(`?q=${encodeURIComponent(q)}`)).items.map((item) => [item.title, item.matched]);
+    expect(await found("kiem thu")).toEqual([["ghi chú.md", "content"]]);
+    expect(await found("giọng nói")).toEqual([["số liệu.json", "content"]]);
+    expect(await found("monthly")).toEqual([]);
+    expect(await found("ngan sach")).toEqual([["Kế hoạch", "content"]]);
+    expect(await found("pháp lý")).toEqual([["Kế hoạch", "content"]]);
+    // What a later version replaced is no longer what the document says.
+    expect(await found("dự phòng")).toEqual([]);
+    // A title match is not marked as found inside.
+    expect(await found("kế hoạch")).toEqual([["Kế hoạch", undefined]]);
+    expect((await library("?q=cmt_1")).items).toEqual([]);
+  });
+
   it("refuses a query it does not understand", async () => {
-    expect((await call("GET", "/library?sort=name")).status).toBe(400);
+    expect((await call("GET", "/library?page=2")).status).toBe(400);
     expect((await call("GET", `/library?q=${"a".repeat(121)}`)).status).toBe(400);
   });
 });

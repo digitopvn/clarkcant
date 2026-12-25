@@ -165,6 +165,8 @@ export const artifactLibraryItemSchema = z.strictObject({
   sizeBytes: z.int().nonnegative().optional(),
   version: z.int().positive().optional(),
   target: artifactTargetSchema,
+  /** Set when the search words are inside it rather than in its title. */
+  matched: z.literal("content").optional(),
 });
 export type ArtifactLibraryItem = z.infer<typeof artifactLibraryItemSchema>;
 
@@ -217,11 +219,19 @@ export const artifactLibraryResponseSchema = z.strictObject({
   truncated: z.boolean(),
   /** Kinds a package declares that were left out, and why. */
   problems: z.array(artifactKindProblemSchema),
+  /** Set when a search could not read inside everything, so what it missed may still hold the words. */
+  contentPartial: z.boolean().optional(),
 });
 export type ArtifactLibraryResponse = z.infer<typeof artifactLibraryResponseSchema>;
+
+/** The orders a list can be asked in; the first is the one used when none is asked. */
+export const ARTIFACT_LIBRARY_SORTS = ["recent", "oldest", "name"] as const;
+export const artifactLibrarySortSchema = z.enum(ARTIFACT_LIBRARY_SORTS);
+export type ArtifactLibrarySort = z.infer<typeof artifactLibrarySortSchema>;
 
 export const artifactLibraryQuerySchema = z.strictObject({
   q: z.string().max(ARTIFACT_LIBRARY_LIMITS.queryMaxChars).optional(),
   kind: artifactKindIdSchema.optional(),
+  sort: artifactLibrarySortSchema.optional(),
 });
 export type ArtifactLibraryQuery = z.infer<typeof artifactLibraryQuerySchema>;

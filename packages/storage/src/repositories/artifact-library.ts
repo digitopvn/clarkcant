@@ -1,4 +1,4 @@
-import { type Database, allRows } from "../db.ts";
+import { type Database, allRows, oneRow } from "../db.ts";
 
 /* ------------------------------------------------------------------ *
  * What the library lists
@@ -136,4 +136,15 @@ export function listHeldWidgetInstances(
     conversationId: row.conversation_id,
     document: row.document,
   }));
+}
+
+/** What a widget of this person saved, as stored, or nothing when it saved none. */
+export function readLibraryWidgetState(db: Database, instanceId: string, ownerPrincipalId: string): string | undefined {
+  return oneRow<{ document: string }>(
+    db,
+    `SELECT s.document FROM widget_state s JOIN widget_instances w ON w.instance_id = s.instance_id
+      WHERE s.instance_id = ? AND w.owner_principal_id = ?`,
+    instanceId,
+    ownerPrincipalId,
+  )?.document;
 }
