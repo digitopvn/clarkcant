@@ -29,6 +29,7 @@ import { type FrameSource, WidgetFrame } from "./WidgetFrame.tsx";
 import { useWidgetArtifactHost } from "./widget-artifacts.tsx";
 import { noLinkOpener, useWidgetLinkHost } from "./widget-links.tsx";
 import { WidgetDevStatus } from "./widget-dev-status.tsx";
+import { WidgetBoundary, WidgetFailed } from "./widget-boundary.tsx";
 
 /**
  * The detached widget window's document.
@@ -441,9 +442,27 @@ export function DetachedWidgetSurface({ bridge }: { bridge: DetachedBridge }): R
     );
   }
 
+  // A widget that throws here would leave an empty window with no way back to the conversation.
+  const guarded = (surface: ReactElement): ReactElement => (
+    <WidgetBoundary
+      resetKey={loaded}
+      fallback={(again) => (
+        <main className="cc-detached" data-detached-surface="true">
+          <WidgetFailed
+            instanceId={loaded.instanceRef}
+            onRetry={again}
+            onRemove={() => void bridge.release()}
+            removeLabel={t("widgets.detached.reattach")}
+          />
+        </main>
+      )}
+    >
+      {surface}
+    </WidgetBoundary>
+  );
   const live = loaded.live;
   if (live.kind === "isolated-frame") {
-    return <DetachedFrame bridge={bridge} instanceRef={loaded.instanceRef} title={loaded.title} />;
+    return guarded(<DetachedFrame bridge={bridge} instanceRef={loaded.instanceRef} title={loaded.title} />);
   }
   if (live.spec?.instanceId !== loaded.instanceRef) {
     return (
@@ -455,7 +474,7 @@ export function DetachedWidgetSurface({ bridge }: { bridge: DetachedBridge }): R
       </main>
     );
   }
-  return <DetachedComposition key={loaded.instanceRef} bridge={bridge} initial={live} title={loaded.title} />;
+  return guarded(<DetachedComposition key={loaded.instanceRef} bridge={bridge} initial={live} title={loaded.title} />);
 }
 
 const PICTURE_AVAILABILITY_MS = 15_000;

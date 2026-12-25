@@ -8,7 +8,8 @@ import { saveForPerson } from "../download.ts";
 import { useT } from "../i18n/locale-context.tsx";
 import type { CanvasController } from "./canvas-controller.ts";
 import type { NoteDraft } from "./canvas-state.ts";
-import { CanvasWidget, WidgetBoundary, useCanvasHome } from "./canvas-widget.tsx";
+import { WidgetBoundary } from "../widget-boundary.tsx";
+import { CanvasWidget, useCanvasHome } from "./canvas-widget.tsx";
 import { activityOf, stateSentence } from "./item-names.ts";
 
 export interface CanvasBodyProps {

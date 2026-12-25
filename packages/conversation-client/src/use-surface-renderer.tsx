@@ -1,5 +1,16 @@
 import type { MessageKey } from "./i18n/messages.ts";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
+import {
+  cloneElement,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+  type ReactElement,
+  type RefAttributes,
+  type RefObject,
+} from "react";
 
 import {
   CALENDAR_ID,
@@ -46,6 +57,7 @@ import { downloadBlob, saveForPerson } from "./download.ts";
 import { capturedCompositionData } from "./composition/composition-view.ts";
 import { MiniAppSurface, type CompositeSurfaceView } from "./mini-app-surface.tsx";
 import type { ObjectUrls } from "./use-object-urls.ts";
+import { WidgetBoundary, WidgetFailed } from "./widget-boundary.tsx";
 
 /**
  * Turn a captured bundle into what the surface renders.
@@ -187,6 +199,41 @@ export function planViewWrite(
 }
 
 
+
+interface GuardedSurfaceProps {
+  draw: (input: SurfaceBlockRef) => ReactElement;
+  input: SurfaceBlockRef;
+  /** The chat measures the element drawn, whichever one it is. */
+  ref?: Ref<HTMLElement> | undefined;
+}
+
+/** Draws inside its own render, so a throw anywhere in `draw` or below it reaches the boundary around it. */
+function DrawnSurface({ draw, input, ref }: GuardedSurfaceProps): ReactElement {
+  const drawn = draw(input);
+  return ref === undefined ? drawn : cloneElement(drawn as ReactElement<RefAttributes<HTMLElement>>, { ref });
+}
+
+function GuardedSurface({ draw, input, ref, instance, readAgain }: GuardedSurfaceProps & {
+  instance: Timeline["instances"][number] | undefined;
+  readAgain: () => Promise<void>;
+}): ReactElement {
+  return (
+    <WidgetBoundary
+      resetKey={instance}
+      fallback={(again) => (
+        <WidgetFailed
+          ref={ref}
+          instanceId={input.instanceId}
+          textAlternative={input.textAlternative}
+          // Read first: drawing the same data again would only fail the same way.
+          onRetry={() => void readAgain().finally(again)}
+        />
+      )}
+    >
+      <DrawnSurface draw={draw} input={input} ref={ref} />
+    </WidgetBoundary>
+  );
+}
 
 export interface SurfaceRendererDeps {
   /** Passed, not read via `useT()`: this hook runs in `Conversation`'s body, before its provider mounts. */
@@ -348,6 +395,17 @@ export function useSurfaceRenderer({
   /** The held timeline, read when a refusal asks for one widget's view again; a ref so that read keeps one identity. */
   const timelineNow = useRef(timeline);
   timelineNow.current = timeline;
+  /** Reads the widget's own message again, which may be far above the newest page. */
+  const readInstanceAgain = useCallback(
+    (conversation: string, instanceId: string): Promise<void> => {
+      const { page, limit } = pageForInstance(timelineNow.current, instanceId);
+      return client
+        .timelinePage(conversation, page, limit)
+        .then(applyTimeline)
+        .catch(() => undefined);
+    },
+    [applyTimeline, client],
+  );
   const refuseView = useCallback(
     (conversation: string, instanceId: string, datasetRef: string | undefined, cause: unknown, refused: MessageKey): void => {
       const code = cause instanceof GatewayError ? cause.code : undefined;
@@ -357,14 +415,9 @@ export function useSurfaceRenderer({
           : (bindingUnavailableMessage(t, code) ?? t(refused));
       setViewRefusals((current) => ({ ...current, [instanceId]: { message, count: (current[instanceId]?.count ?? 0) + 1 } }));
       if (datasetRef !== undefined) refreshDataset(datasetRef);
-      // The widget's own message is read again, which may be far above the newest page.
-      const { page, limit } = pageForInstance(timelineNow.current, instanceId);
-      void client
-        .timelinePage(conversation, page, limit)
-        .then(applyTimeline)
-        .catch(() => undefined);
+      void readInstanceAgain(conversation, instanceId);
     },
-    [applyTimeline, client, refreshDataset, t],
+    [readInstanceAgain, refreshDataset, t],
   );
   const sendView = useCallback(
     (conversation: string, instanceId: string, datasetRef: string | undefined, action: TimelineAction, revision: number, view: Record<string, unknown>, refused: MessageKey, onSettled?: (timeline: Timeline) => void, leaving = false): void => {
@@ -552,7 +605,7 @@ export function useSurfaceRenderer({
     }
   }, [actionRuns, conversationId, instanceById, sendView, timeline]);
 
-  return useCallback(
+  const draw = useCallback(
     (input: SurfaceBlockRef): ReactElement => {
       const instance = input.instanceId === undefined ? undefined : instanceById.get(input.instanceId);
       const definitionId = instance?.definitionId ?? input.definitionId;
@@ -896,5 +949,19 @@ export function useSurfaceRenderer({
       timeline,
       viewRefusals,
     ],
+  );
+
+  return useCallback(
+    (input: SurfaceBlockRef): ReactElement => {
+      const instance = input.instanceId === undefined ? undefined : instanceById.get(input.instanceId);
+      const readAgain = async (): Promise<void> => {
+        if (conversationId === undefined || instance === undefined) return;
+        const datasetRef = instance.props.datasetRef;
+        if (typeof datasetRef === "string") refreshDataset(datasetRef);
+        await readInstanceAgain(conversationId, instance.instanceId);
+      };
+      return <GuardedSurface draw={draw} input={input} instance={instance} readAgain={readAgain} />;
+    },
+    [conversationId, draw, instanceById, readInstanceAgain, refreshDataset],
   );
 }
