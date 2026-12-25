@@ -2,6 +2,13 @@ import type { PackageGeneration } from "@clarkcant/contracts";
 import { allRows, oneRow, parseJson, toJson, transaction } from "@clarkcant/storage";
 
 import type { InstallDeps } from "./install-lifecycle.ts";
+import {
+  conflictingWidgetClaim,
+  widgetClaimMessage,
+  widgetIdsHeldElsewhere,
+  widgetIdsOfGeneration,
+  type WidgetClaimConflict,
+} from "./widget-claims.ts";
 
 /**
  * Uninstalling, restoring and rolling back a package, as the person asks for them.
@@ -16,6 +23,9 @@ import type { InstallDeps } from "./install-lifecycle.ts";
  * come from two places, and both are used: the caller reads the ids the package declares from its files on disk,
  * which is the runtime's to read, and each generation records the ids the package declared when it was installed,
  * which still answer once those files are gone.
+ *
+ * One installed package holds each widget id (`widget-claims.ts`): an uninstall leaves the instances of ids another
+ * installed package holds alone, and a restore or rollback that would newly claim such an id is refused.
  */
 
 export type PackageLifecycleRefusal =
@@ -23,7 +33,8 @@ export type PackageLifecycleRefusal =
   | "ALREADY_INSTALLED"
   | "NOTHING_TO_RESTORE"
   | "NO_PREVIOUS_VERSION"
-  | "VERSION_UNAVAILABLE";
+  | "VERSION_UNAVAILABLE"
+  | "WIDGET_ID_TAKEN";
 
 export type PackageLifecycleOutcome =
   | {
@@ -38,7 +49,7 @@ export type PackageLifecycleOutcome =
       /** Widget instances whose stored state was kept, which after these actions is every one that had state. */
       statesKept: number;
     }
-  | { ok: false; code: PackageLifecycleRefusal; message: string };
+  | { ok: false; code: PackageLifecycleRefusal; message: string; /** For `WIDGET_ID_TAKEN`. */ heldBy?: WidgetClaimConflict };
 
 interface GenerationRow {
   generation_id: string;
@@ -47,6 +58,12 @@ interface GenerationRow {
   superseded_at: string | null;
   document: string;
 }
+
+/**
+ * Whether an instance of one of the package's widget ids is this package's. An id the host also provides (a built-in
+ * canvas widget) has instances the host made, which are not the package's to take offline.
+ */
+export type InstanceOwnership = (instance: { definitionId: string; packageDigest: string }) => boolean;
 
 /** Whether a generation's bytes can still be served: the runtime checks the directory still lists them unchanged. */
 export type GenerationAvailable = (generation: Pick<PackageGeneration, "packageId" | "version" | "digest">) => boolean;
@@ -83,15 +100,22 @@ function placeholders(count: number): string {
  * Matched on the definition id rather than `package_digest`: an instance records the digest of the definition it was
  * created from, which is not the digest of any package generation, so the id is what ties it to the package.
  */
-function instancesOf(deps: InstallDeps, widgetIds: readonly string[]): { instance_id: string; lifecycle: string; document: string }[] {
+function instancesOf(
+  deps: InstallDeps,
+  widgetIds: readonly string[],
+  ownsInstance?: InstanceOwnership,
+): { instance_id: string; lifecycle: string; document: string }[] {
   if (widgetIds.length === 0) return [];
-  return allRows<{ instance_id: string; lifecycle: string; document: string }>(
+  const rows = allRows<{ instance_id: string; definition_id: string; package_digest: string; lifecycle: string; document: string }>(
     deps.db,
-    `SELECT instance_id, lifecycle, document FROM widget_instances
+    `SELECT instance_id, definition_id, package_digest, lifecycle, document FROM widget_instances
       WHERE owner_node_id = ? AND definition_id IN (${placeholders(widgetIds.length)})`,
     deps.nodeId,
     ...widgetIds,
   );
+  return ownsInstance === undefined
+    ? rows
+    : rows.filter((row) => ownsInstance({ definitionId: row.definition_id, packageDigest: row.package_digest }));
 }
 
 /**
@@ -123,9 +147,13 @@ function writeLifecycle(deps: InstallDeps, row: { instance_id: string; document:
 }
 
 /** Take the package's widgets offline, remembering the lifecycle each one had, and count those that moved. */
-function takeOffline(deps: InstallDeps, packageId: string, widgetIds: readonly string[]): number {
+function takeOffline(
+  deps: InstallDeps,
+  packageId: string,
+  instances: readonly { instance_id: string; lifecycle: string; document: string }[],
+): number {
   let moved = 0;
-  for (const row of instancesOf(deps, widgetIds)) {
+  for (const row of instances) {
     if (row.lifecycle === "offline") continue;
     deps.db
       .prepare(
@@ -175,17 +203,36 @@ export function bringBackUninstalledWidgets(deps: InstallDeps, packageId: string
   return bringBack(deps, packageId, widgetIdsFor(deps, packageId, fromFiles));
 }
 
-function statesKept(deps: InstallDeps, widgetIds: readonly string[]): number {
-  if (widgetIds.length === 0) return 0;
+function statesKept(deps: InstallDeps, instances: readonly { instance_id: string }[]): number {
+  if (instances.length === 0) return 0;
   return (
     oneRow<{ n: number }>(
       deps.db,
-      `SELECT COUNT(*) AS n FROM widget_state s JOIN widget_instances i ON i.instance_id = s.instance_id
-        WHERE i.owner_node_id = ? AND i.definition_id IN (${placeholders(widgetIds.length)})`,
-      deps.nodeId,
-      ...widgetIds,
+      `SELECT COUNT(*) AS n FROM widget_state WHERE instance_id IN (${placeholders(instances.length)})`,
+      ...instances.map((row) => row.instance_id),
     )?.n ?? 0
   );
+}
+
+/** The refusal for making `target` active when it would claim a widget id another installed package holds. */
+function claimOf(
+  deps: InstallDeps,
+  input: { packageId: string; aliases?: readonly string[] },
+  target: GenerationRow,
+): Extract<PackageLifecycleOutcome, { ok: false }> | undefined {
+  const generation = parseJson<PackageGeneration>(target.document, "package_generations.document");
+  const conflict = conflictingWidgetClaim(deps, {
+    packageIds: [input.packageId, ...(input.aliases ?? [])],
+    claimed: widgetIdsOfGeneration(deps, generation),
+  });
+  return conflict === undefined
+    ? undefined
+    : {
+        ok: false,
+        code: "WIDGET_ID_TAKEN",
+        message: widgetClaimMessage(`${input.packageId}@${target.version}`, conflict),
+        heldBy: conflict,
+      };
 }
 
 /**
@@ -195,7 +242,13 @@ function statesKept(deps: InstallDeps, widgetIds: readonly string[]): number {
  */
 export function uninstallPackage(
   deps: InstallDeps,
-  input: { packageId: string; widgetIds: readonly string[] },
+  input: {
+    packageId: string;
+    widgetIds: readonly string[];
+    /** Other ids this package is recorded under; see `activateGeneration`. */
+    aliases?: readonly string[];
+    ownsInstance?: InstanceOwnership;
+  },
 ): PackageLifecycleOutcome {
   return transaction(deps.db, () => {
     const current = active(deps, input.packageId);
@@ -205,8 +258,10 @@ export function uninstallPackage(
     deps.db
       .prepare("UPDATE package_generations SET superseded_at = ? WHERE generation_id = ?")
       .run(deps.now(), current.generation_id);
-    const widgetIds = widgetIdsFor(deps, input.packageId, input.widgetIds);
-    const offline = takeOffline(deps, input.packageId, widgetIds);
+    const elsewhere = widgetIdsHeldElsewhere(deps, [input.packageId, ...(input.aliases ?? [])]);
+    const widgetIds = widgetIdsFor(deps, input.packageId, input.widgetIds).filter((id) => !elsewhere.has(id));
+    const instances = instancesOf(deps, widgetIds, input.ownsInstance);
+    const offline = takeOffline(deps, input.packageId, instances);
     return {
       ok: true as const,
       packageId: input.packageId,
@@ -214,7 +269,7 @@ export function uninstallPackage(
       previousVersion: current.version,
       instancesOffline: offline,
       instancesRestored: 0,
-      statesKept: statesKept(deps, widgetIds),
+      statesKept: statesKept(deps, instances),
     };
   });
 }
@@ -228,7 +283,7 @@ export function uninstallPackage(
  */
 export function restorePackage(
   deps: InstallDeps,
-  input: { packageId: string; widgetIds: readonly string[]; available: GenerationAvailable },
+  input: { packageId: string; widgetIds: readonly string[]; aliases?: readonly string[]; available: GenerationAvailable },
 ): PackageLifecycleOutcome {
   return transaction(deps.db, () => {
     const current = active(deps, input.packageId);
@@ -254,6 +309,8 @@ export function restorePackage(
         message: `${input.packageId}@${target.version} is no longer listed with the digest this node installed, so it cannot be restored from here; install it again from the marketplace`,
       };
     }
+    const taken = claimOf(deps, input, target);
+    if (taken !== undefined) return taken;
     deps.db.prepare("UPDATE package_generations SET superseded_at = NULL WHERE generation_id = ?").run(target.generation_id);
     const widgetIds = widgetIdsFor(deps, input.packageId, input.widgetIds);
     const restored = bringBack(deps, input.packageId, widgetIds);
@@ -264,7 +321,7 @@ export function restorePackage(
       previousVersion: undefined,
       instancesOffline: 0,
       instancesRestored: restored,
-      statesKept: statesKept(deps, widgetIds),
+      statesKept: statesKept(deps, instancesOf(deps, widgetIds)),
     };
   });
 }
@@ -277,7 +334,7 @@ export function restorePackage(
  */
 export function rollbackPackage(
   deps: InstallDeps,
-  input: { packageId: string; available: GenerationAvailable },
+  input: { packageId: string; aliases?: readonly string[]; available: GenerationAvailable },
 ): PackageLifecycleOutcome {
   return transaction(deps.db, () => {
     const current = active(deps, input.packageId);
@@ -299,6 +356,8 @@ export function rollbackPackage(
         message: `${input.packageId}@${target.version} is no longer listed with the digest this node installed, so it cannot be rolled back to`,
       };
     }
+    const taken = claimOf(deps, input, target);
+    if (taken !== undefined) return taken;
     // The partial unique index allows one active generation per package and node: retire first, then revive.
     deps.db
       .prepare("UPDATE package_generations SET superseded_at = ? WHERE generation_id = ?")

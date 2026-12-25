@@ -161,6 +161,10 @@ Reader cũng từ chối manifest khi:
   tool hay capability bị khai báo hai lần;
 - một facet `instructions` được khai báo với `"schemaVersion": 2`.
 
+Mỗi widget id chỉ thuộc về một package đã cài trên một node. Cài, khôi phục hay quay lại bản trước của một package sẽ trả
+`409 WIDGET_ID_TAKEN` khi một package đã cài khác đang giữ một id mà nó sắp nhận mới, nên hãy đặt id widget dưới package
+id của bạn (`com.example.notes.main@1`), như `clark widget init` làm.
+
 **Schema version 3.** `schemaVersion` là 2 cho mọi package, trừ package có facet `instructions`, vốn cần 3; công cụ
 luôn ghi version thấp nhất mà package cần, nên package không có facet đó vẫn cài được trên host chỉ đọc version 2. Host
 như vậy từ chối toàn bộ package version 3, kèm thông báo nêu rõ version, chứ không cài nó mà bỏ qua facet. Host đọc được
@@ -3593,6 +3597,9 @@ package id của nó cho nguồn sau:
   và không có bản sao trước đó) vẫn để các nguồn sau được liệt kê, và card tìm kiếm nêu tên nó. Một listing từ nguồn
   sau chỉ được cài khi bạn bấm Cài trên chính dòng của nó, dòng đó có nêu nguồn. `POST /packages/install` không kèm lựa
   chọn đó sẽ trả `409 DIRECTORY_SOURCE_UNREAD` và nêu tên cả hai nguồn.
+- Thay một gói đã cài còn đòi đúng tên npm hoặc kho git mà tệp của nó được lấy về. Tên hay kho khác sẽ trả
+  `409 PACKAGE_SOURCE_CHANGED`, kể cả khi chấp thuận, và lần kiểm tra cập nhật không đề xuất gì từ đó. Một thư mục trên
+  máy này có thể thay, hoặc được thay bằng, bất kỳ nguồn nào ([giao diện mở](open-interfaces.vi.md)).
 - Mỗi gói ghi lại nguồn mà nó được cài từ đó. Lần kiểm tra cập nhật chỉ đề xuất các version mới hơn từ chính nguồn đó,
   và thông báo cập nhật nêu tên nguồn. Cài cùng package id từ một nguồn khác sẽ trả `409 DIRECTORY_SOURCE_CHANGED`,
   trừ khi bạn bấm Cài trên dòng của nguồn đó. Gói được cài trước khi nguồn được ghi lại đến từ file index của bạn, vì

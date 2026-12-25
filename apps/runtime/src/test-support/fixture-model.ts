@@ -709,6 +709,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
           packageId: view.packageId,
           version: nextPatch(view.version),
           sourceKind: "npm" as const,
+          source: { kind: "npm" as const, name: view.packageId, version: nextPatch(view.version) },
           lane: view.lane,
           digest: `sha256:fixture-next-${view.packageId}`,
           hostApi: { min: HOST_API_VERSION, max: HOST_API_VERSION },

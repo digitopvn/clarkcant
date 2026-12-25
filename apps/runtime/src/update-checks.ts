@@ -1,4 +1,4 @@
-import { entryFitsHost, platformForHost, type Instant, type Platform } from "@clarkcant/contracts";
+import { entryFitsHost, platformForHost, type Instant, type PackageSource, type Platform } from "@clarkcant/contracts";
 import {
   HOST_API_VERSION,
   LOCAL_DIRECTORY_SOURCE_ID,
@@ -7,6 +7,7 @@ import {
   readDirectory,
   refreshDirectory,
   listInstalledPackages,
+  takesFrom,
   type DirectoryOrigin,
   type InstallDeps,
   type InstalledPackageView,
@@ -52,7 +53,8 @@ import {
  * the same package id listed by another source is another publisher's claim, not a newer version of what is installed.
  * A package installed before the source was recorded came from the person's index file, the only source there was, so
  * it takes its updates from the index file alone; when the index file does not list it, no update is offered. The
- * notice names the source.
+ * notice names the source. It is also only offered from the same npm name or git repository as the installed files
+ * (`takesFrom`), which the install refuses to change.
  */
 
 export const DEFAULT_UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60_000;
@@ -65,6 +67,8 @@ export interface UpdateCandidate {
   packageId: string;
   version: string;
   sourceKind: "npm" | "git" | "local";
+  /** Where the entry takes the package from: the npm name, git repository or folder an install would fetch. */
+  source: PackageSource;
   lane: "isolated-ui" | "service" | "declarative" | "trusted-native";
   /** The digest the directory entry publishes. An update is never reported for an entry with none — see `installPackage`. */
   digest: string;
@@ -219,6 +223,7 @@ export function checkForUpdates(input: CheckForUpdatesInput): UpdateCheckReport 
           (entry) =>
             entry.packageId === installed.packageId &&
             fromInstalledSource(entry, installed) &&
+            takesFrom(installed.fetchedFrom ?? { kind: "unknown" }, entry.source) &&
             isInstallableCandidate(entry, platform) &&
             isNewerVersion(entry.version, installed.version) &&
             !skipped(entry.version),
@@ -290,6 +295,7 @@ export function runUpdateCheckOnce(deps: UpdateCheckJobDeps): UpdateCheckReport 
             packageId: entry.packageId,
             version: entry.version,
             sourceKind: sourceKindOf(entry.source),
+            source: entry.source,
             lane: entry.riskTier,
             digest: entry.digest,
             hostApi: entry.hostApi,

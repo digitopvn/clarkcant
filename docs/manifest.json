@@ -140,13 +140,13 @@
     },
     {
       "path": "widget-development.md",
-      "bytes": 348812,
-      "sha256": "1807e78ecae1b526863c96e3f9a3585a89b61f3e6c667e61ac117403927c2a2d"
+      "bytes": 349437,
+      "sha256": "b26dd5177462543b5d3cacdebd97ea1cbcee25ba9e0e98222261b79304b685ae"
     },
     {
       "path": "widget-development.vi.md",
-      "bytes": 424110,
-      "sha256": "c9deb645709007c7b0fe8ecc8f2020a01f82b58e8663d02d4ae39c8295e93727"
+      "bytes": 424913,
+      "sha256": "9e1f3f6b02b7e817a54cf869826e90319224cdef63105dbca1c756d2065f156f"
     },
     {
       "path": "widgets-and-extensions.md",

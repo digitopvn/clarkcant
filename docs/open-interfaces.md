@@ -1858,6 +1858,17 @@ uninstalls, restores and rolls back), and the WebSocket relay, `clarkcant api` a
 workspace and the folders the person chose themselves ([which folders](#widget-dev-sessions)), and the policy decides
 its installs as Clark's own proposal.
 
+**One holder per widget id, one source per package.** A widget id belongs to one installed package on a node. Install,
+restore and roll back answer `409 WIDGET_ID_TAKEN`, naming both packages, when they would newly claim an id another
+installed package holds; uninstalling that one frees it. Packages installed before this rule may share an id: each can
+still be updated, the one installed first owns it, and uninstalling one leaves the other's widgets running. Instances
+the node itself made of a widget it also provides stay when a package declaring that id is uninstalled.
+Installing over an installed package is accepted only from the npm name or git repository its files came from
+(`409 PACKAGE_SOURCE_CHANGED` otherwise, on the direct and the approved path), and the update check offers only that
+source. A folder on this machine may replace, or be replaced by, any source. The generation records the source
+(`fetchedFrom`); for an older install it is read from the consented plan, and one that cannot be placed takes neither npm
+nor git until it is uninstalled.
+
 For a package listed by a path on this machine the node copies its files into its package cache
 (`<dataDir>/package-cache/local/<sha256>`) and digests the copy (`digestOfDirectory`, the digest a git or npm fetch
 computes), so the request needs no digest from the client. The copy is staged in a temporary folder, digested from the

@@ -14,6 +14,9 @@ import {
 } from "@clarkcant/core";
 import { allRows } from "@clarkcant/storage";
 
+import { CATALOG_DEFINITIONS } from "@clarkcant/widget-catalog";
+import { definitionDigest } from "@clarkcant/widget-host";
+
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { handleRequest, type GatewayDeps, type GatewayResponse } from "../src/gateway.ts";
 import { createManagePackageTool } from "../src/manage-package-tool.ts";
@@ -54,21 +57,26 @@ let services: NodeServices;
 let deps: GatewayDeps;
 let previousIndex: string | undefined;
 
-function writePackage(root: string, version: string, requestedCapabilities: readonly string[] = []): void {
+function writePackage(
+  root: string,
+  version: string,
+  requestedCapabilities: readonly string[] = [],
+  ids: { packageId: string; widgetId: string } = { packageId: PACKAGE, widgetId: WIDGET_ID },
+): void {
   mkdirSync(join(root, "widgets", "main"), { recursive: true });
   writeFileSync(join(root, "widgets", "main", "index.html"), "<!doctype html><div id=root></div>\n");
-  writeFileSync(join(root, "widgets", "main", "widget.json"), JSON.stringify(definition(version)));
+  writeFileSync(join(root, "widgets", "main", "widget.json"), JSON.stringify({ ...definition(version), id: ids.widgetId }));
   writeFileSync(
     join(root, "clarkcant.json"),
     JSON.stringify({
       schemaVersion: 1,
-      id: PACKAGE,
+      id: ids.packageId,
       version,
       displayName: "Board",
       description: "A task board.",
       hostApi: { min: 1, max: 1 },
       facets: [
-        { kind: "widget", id: WIDGET_ID, entry: "widgets/main/index.html", definition: "widgets/main/widget.json", isolation: "isolated-ui" },
+        { kind: "widget", id: ids.widgetId, entry: "widgets/main/index.html", definition: "widgets/main/widget.json", isolation: "isolated-ui" },
       ],
       requestedCapabilities,
       permissions: { networkOrigins: [], filesystem: [], microphone: false, camera: false, lifecycleScripts: [] },
@@ -78,9 +86,9 @@ function writePackage(root: string, version: string, requestedCapabilities: read
   );
 }
 
-function entry(version: string, root: string) {
+function entry(version: string, root: string, packageId = PACKAGE) {
   return {
-    packageId: PACKAGE,
+    packageId,
     version,
     displayName: "Board",
     description: "A task board.",
@@ -616,5 +624,73 @@ describe("the resource profile a package runs in, as package details and its fra
     const listed = (await send("GET", "/packages")).body as { packages: Record<string, unknown>[] };
     expect(listed.packages[0]?.packageId).toBe(PACKAGE);
     expect(listed.packages[0]).not.toHaveProperty("resources");
+  });
+});
+
+describe("which package holds a widget id", () => {
+  const OTHER = "com.example.other-board";
+
+  /** Another package whose widget carries the board's id, listed beside the board. */
+  function listOtherBoard(): void {
+    const root = join(dir, "other-board");
+    writePackage(root, "1.0.0", [], { packageId: OTHER, widgetId: WIDGET_ID });
+    writeFileSync(join(dir, "directory.json"), JSON.stringify([entry("2.0.0", join(dir, "board-2")), entry("1.0.0", root, OTHER)]));
+  }
+
+  const installOther = () => send("POST", "/packages/install", { packageId: OTHER, version: "1.0.0" });
+
+  it("reads the ids of a package installed before they were recorded, and refuses another that claims one", async () => {
+    // No widget ids and no snapshot on the generation, as an earlier node recorded it.
+    recordInstall("2.0.0");
+    listOtherBoard();
+
+    const refused = await installOther();
+
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ code: "WIDGET_ID_TAKEN" });
+    expect((refused.body as { message: string }).message).toContain("gỡ Board");
+    expect((await send("GET", "/packages")).body).toMatchObject({ packages: [{ packageId: PACKAGE }] });
+  });
+
+  it("refuses to restore an uninstalled package whose id another package has taken since", async () => {
+    recordInstall("2.0.0");
+    await change("uninstall");
+    listOtherBoard();
+    expect((await installOther()).status).toBe(200);
+
+    const refused = await change("restore");
+
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ code: "WIDGET_ID_TAKEN" });
+    expect((refused.body as { message: string }).message).toContain("gỡ Board");
+    expect((await change("uninstall", OTHER)).status).toBe(200);
+    expect((await change("restore")).status).toBe(200);
+  });
+
+  it("leaves the host's own instances running when a package declaring a host widget id is uninstalled", async () => {
+    const hostWidget = CATALOG_DEFINITIONS.find((candidate) => candidate.id === "canvas.action@1")!;
+    const chart = "com.example.chart";
+    const root = join(dir, "chart");
+    writePackage(root, "1.0.0", [], { packageId: chart, widgetId: hostWidget.id });
+    writeFileSync(join(dir, "directory.json"), JSON.stringify([entry("1.0.0", root, chart)]));
+    expect((await send("POST", "/packages/install", { packageId: chart, version: "1.0.0" })).status).toBe(200);
+
+    const create = (made: WidgetDefinition): string =>
+      createInstance(
+        { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: () => AT as never, newId: services.conductor.newId },
+        { definition: made, packageDigest: definitionDigest(made), ownerPrincipalId: services.runtime.identity.ownerPrincipalId as never, props: {} },
+      ).instanceId;
+    const hostMade = create(hostWidget);
+    const packageMade = create({ ...definition("1.0.0"), id: hostWidget.id });
+    const lifecycleOf = (instanceId: string): string =>
+      allRows<{ lifecycle: string }>(services.runtime.db, "SELECT lifecycle FROM widget_instances WHERE instance_id = ?", instanceId)[0]!
+        .lifecycle;
+    const before = lifecycleOf(hostMade);
+
+    const uninstalled = await change("uninstall", chart);
+
+    expect(uninstalled.body).toMatchObject({ instancesOffline: 1 });
+    expect(lifecycleOf(hostMade)).toBe(before);
+    expect(lifecycleOf(packageMade)).toBe("offline");
   });
 });
