@@ -335,7 +335,7 @@ export function locateIsolatedFrame(runtime: { dataDir: string; db: Database; id
    * One installed package owns a widget id (`widget-claims.ts`), so while one does, only its listing is read: another
    * listed package declaring the id never supplies the code for it. With no installed owner, any listing describes it.
    */
-  const ownerId = widgetOwner({ ...node, legacyWidgetIds: installedWidgetIdsReader(runtime.dataDir) }, widgetId)?.packageId;
+  const ownerId = widgetOwner({ ...node, legacyWidgetIds: installedWidgetIdsReader(runtime.dataDir, node) }, widgetId)?.packageId;
   const ofOwner = (entry: DirectoryEntry) => ownerId === undefined || idsOf(entry).includes(ownerId);
   const found = findIsolatedFrame({
     /*

@@ -629,7 +629,7 @@ async function installHolding(
     now: () => nowInstant(),
     newId: conductor.newId,
     // A package installed before widget ids were recorded is read from its files for the ids it holds.
-    legacyWidgetIds: installedWidgetIdsReader(runtime.dataDir),
+    legacyWidgetIds: installedWidgetIdsReader(runtime.dataDir, { db: runtime.db, nodeId: runtime.identity.nodeId }),
   };
 
   /*

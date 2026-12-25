@@ -147,7 +147,8 @@ function instancesOf(
  * The caller's widget ids, plus every id any generation of this package on this node recorded at install.
  *
  * Every generation rather than the active one, for the same reason the caller reads every listed version: an instance
- * created under 1.0 names what 1.0 declared. A generation installed before the ids were recorded adds nothing.
+ * created under 1.0 names what 1.0 declared. A generation installed before the ids were recorded is read from its files
+ * (`widgetIdsOfGeneration`).
  */
 function widgetIdsFor(deps: InstallDeps, packageId: string, fromFiles: readonly string[]): string[] {
   const ids = new Set(fromFiles);
@@ -158,8 +159,8 @@ function widgetIdsFor(deps: InstallDeps, packageId: string, fromFiles: readonly 
     deps.nodeId,
   );
   for (const row of rows) {
-    const generation = parseJson<Partial<PackageGeneration>>(row.document, "package_generations.document");
-    for (const id of generation.widgetIds ?? []) ids.add(id);
+    const generation = parseJson<PackageGeneration>(row.document, "package_generations.document");
+    for (const id of widgetIdsOfGeneration(deps, generation)) ids.add(id);
   }
   return [...ids];
 }

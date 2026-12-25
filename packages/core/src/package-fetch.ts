@@ -423,7 +423,7 @@ const verifiedCopies = new Map<string, { signature: string; digest: string }>();
 const VERIFIED_COPIES = 256;
 
 /** The digest of a fetched copy as it is on disk now, or undefined when it cannot be read as a package. */
-function fetchedCopyDigest(path: string, exclude: readonly string[]): string | undefined {
+export function fetchedCopyDigest(path: string, exclude: readonly string[]): string | undefined {
   try {
     const names = readdirSync(path, { recursive: true, encoding: "utf8" })
       .filter((name) => !exclude.includes(name.split(/[\\/]/)[0] ?? ""))
