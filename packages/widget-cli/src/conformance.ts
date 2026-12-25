@@ -160,7 +160,7 @@ const MARKETPLACE_PACKAGE_ID = /^[a-z][a-z0-9]*(?:\.[a-z0-9][a-z0-9-]*)+$/;
  */
 export function packageIdChecks(pkg: WidgetPackage): ConformanceCheck[] {
   const { id } = pkg.manifest as Partial<PackageManifest>;
-  if (id === undefined || MARKETPLACE_PACKAGE_ID.test(id)) return [];
+  if (id === undefined || (MARKETPLACE_PACKAGE_ID.test(id) && isPlainPackageId(id))) return [];
   const check = { id: "schema.package.id", group: "schema", name: "the package id is a plain reverse-DNS name" } as const;
   if (!isPlainPackageId(id)) {
     const problem = plainPackageIdSchema.safeParse(id).error?.issues[0]?.message ?? "is not a valid package id";

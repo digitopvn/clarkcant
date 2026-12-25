@@ -636,6 +636,15 @@ describe("a package id the marketplace would not list", () => {
     },
   );
 
+  it.each(["com.example.notes-", `com.example.${"n".repeat(160)}`])("fails %s, which looks listable and would not install", async (id) => {
+    const root = await tempPackage();
+    const path = join(root, "clarkcant.json");
+    const manifest = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    writeFileSync(path, JSON.stringify({ ...manifest, id }));
+
+    expect(runConformance(root).ok).toBe(false);
+  });
+
   it("says so when it is published, and prepares the entry all the same", async () => {
     const root = await tempPackage();
     const path = join(root, "clarkcant.json");
