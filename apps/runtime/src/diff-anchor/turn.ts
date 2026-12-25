@@ -12,7 +12,7 @@ import { preferredAppIntentLocale } from "../app-intents.ts";
 import { codingAgentOf } from "../coding-agents/task-scope.ts";
 import type { MeantTurn } from "../scene-grounding/index.ts";
 import { anchoredLine, heldPointer, readRevision, type HeldPointer, type PointerHost } from "./pointer.ts";
-import { asksAboutLine, mentionsDiffLine, readLineAnswer } from "./words.ts";
+import { asksAboutLine, isBareStop, mentionsDiffLine, readLineAnswer } from "./words.ts";
 
 interface Around {
   side: "old" | "new";
@@ -21,10 +21,15 @@ interface Around {
   text: string;
 }
 
-export type LineCheck = { held: HeldPointer; at: string | undefined } & (
+export type LineCheck = {
+  held: HeldPointer;
+  at: string | undefined;
+  /** The request this sentence answers the question about: a yes or a no to it. */
+  request?: string;
+} & (
   | { state: "fresh"; line: AnchoredDiffLine; around: Around[] }
-  /** `no-line`: the diff is open and nothing in it is pointed at. */
-  | { state: "no-line" | "changed" | "unavailable" }
+  /** `no-line`: the diff is open and nothing in it is pointed at. `expired`: a yes or a no that came too late. */
+  | { state: "no-line" | "changed" | "unavailable" | "expired" }
 );
 
 const ANSWER_MS = 120_000;
@@ -34,18 +39,33 @@ const AROUND = 3;
  * Whether this sentence is about the pointed-at line, and if so the reading of it from the diff as it is now.
  *
  * Answers `undefined` at once, without reading anything, for every other sentence. A question Clark asked about the line
- * is closed by whatever is said next.
+ * is closed here by whatever is said next, so nothing said after it can answer it.
  */
 export function checkPointedLine(services: PointerHost, conversationId: string, text: string): Promise<LineCheck> | undefined {
   const held = heldPointer(services, conversationId);
   if (held === undefined) return undefined;
-  const waiting = held.pending !== undefined && held.pending.until > Date.now();
-  const answers = waiting && readLineAnswer(text) !== undefined;
-  if (!answers && held.pending !== undefined) {
-    delete held.pending;
-    delete held.heard;
+  const { pending } = held;
+  delete held.pending;
+  if (pending !== undefined) {
+    if (readLineAnswer(text) !== undefined) {
+      if (pending.until > Date.now()) return check(services, held).then((read) => ({ ...read, request: pending.sentence }));
+      delete held.heard;
+      return Promise.resolve({ held, at: held.line?.lineId, state: "expired" });
+    }
+    if (isBareStop(text) && held.heard) held.heard = { ...held.heard, state: "declined" };
+    else delete held.heard;
   }
-  return answers || mentionsDiffLine(text) ? check(services, held) : undefined;
+  return mentionsDiffLine(text) ? check(services, held) : undefined;
+}
+
+/**
+ * A message that cannot answer the line question (a slash command, or one carrying files) still closes it.
+ */
+export function closeLineQuestion(services: PointerHost, conversationId: string): void {
+  const held = heldPointer(services, conversationId);
+  if (held?.pending === undefined) return;
+  delete held.pending;
+  delete held.heard;
 }
 
 async function check(services: PointerHost, held: HeldPointer): Promise<LineCheck> {
@@ -75,19 +95,18 @@ export function lineTurn(services: PointerHost, input: { conversationId: string;
   const { conversationId, text, check: read } = input;
   const locale = preferredAppIntentLocale(services.conductor, services.runtime.identity.ownerPrincipalId);
   const words = WORDS[locale];
+  if (read.state === "expired") return say(words.expired);
   const held = heldPointer(services, conversationId);
   if (held !== read.held || held.line?.lineId !== read.at) return say(words.moved);
-  const answer = readLineAnswer(text);
-  const pending = held.pending !== undefined && held.pending.until > Date.now() ? held.pending : undefined;
-  if (pending !== undefined && answer !== undefined) {
-    delete held.pending;
-    if (answer === "no") {
+  const { request } = read;
+  if (request !== undefined) {
+    if (readLineAnswer(text) === "no") {
       if (held.heard) held.heard = { ...held.heard, state: "declined" };
       return say(words.leftAlone);
     }
-    if (read.state !== "fresh") return refused(held, pending.sentence, read.state, words);
-    held.heard = { sentence: pending.sentence.slice(0, 2_000), lineId: read.line.lineId, state: "sent" };
-    return toClark(services, held, read, pending.sentence);
+    if (read.state !== "fresh") return refused(held, request, read.state, words);
+    held.heard = { sentence: request.slice(0, 2_000), lineId: read.line.lineId, state: "sent" };
+    return toClark(services, held, read, request);
   }
   if (!mentionsDiffLine(text)) return undefined;
   if (read.state !== "fresh") return refused(held, text, read.state, words);
@@ -154,6 +173,7 @@ interface Words {
   unavailable: string;
   leftAlone: string;
   moved: string;
+  expired: string;
 }
 
 const WORDS: Record<"vi" | "en", Words> = {
@@ -166,6 +186,7 @@ const WORDS: Record<"vi" | "en", Words> = {
     unavailable: "Lúc này mình không đọc được diff đó nên chưa làm gì. Bạn mở lại diff rồi thử lại nhé.",
     leftAlone: "Được, mình không sửa gì. Bạn chỉ dòng khác nếu muốn.",
     moved: "Dòng được chỉ vừa đổi trong lúc mình đọc, nên mình chưa làm gì. Bạn nói lại giúp mình nhé.",
+    expired: "Câu hỏi về dòng đó đã hết hạn nên mình chưa làm gì. Bạn nói lại yêu cầu về dòng này nhé.",
   },
   en: {
     understood: (line, text, sentence) =>
@@ -176,5 +197,6 @@ const WORDS: Record<"vi" | "en", Words> = {
     unavailable: "I cannot read that diff right now, so I have not done anything. Open it again and try once more.",
     leftAlone: "OK, I have changed nothing. Point at another line if you like.",
     moved: "The line you were pointing at changed while I was reading, so I have not done anything. Please say it again.",
+    expired: "That question about the line has expired, so I have not done anything. Please say the request about this line again.",
   },
 };

@@ -497,11 +497,15 @@ yêu cầu có dấu `cli-api`, `mcp` hoặc `relay` nhận `403 PERSON_ONLY`.
   phiên bản này không có dòng đó. `changed`, `no-line` và `unavailable` bỏ luôn dòng đang giữ. Nội dung dòng do client
   gửi lên bị từ chối như mọi trường thừa khác (`400`).
 - `GET` trả `line` đang giữ và kết cục của câu nói gần nhất về dòng đó (`heard`: `asking`, `sent`, `declined`, `stale`
-  hoặc `unavailable`). `DELETE` quên cả hai. Chúng chỉ nằm trong bộ nhớ của node, tối đa mười phút.
-- Khi đang mở một thay đổi, câu gõ hay câu nói có "dòng này" được đối chiếu với thay đổi tại đúng lúc đó. Câu hỏi về
-  dòng đó đi vào lượt của model kèm dòng trong phần dữ liệu. Yêu cầu sửa được đọc lại kèm dòng trước, và chỉ đi vào lượt
-  của model sau khi người dùng nói "đúng"; nói "không" thì không sửa gì. Lời chờ này hết sau hai phút hoặc khi có câu
-  khác. Thay đổi đã khác đi thì bị từ chối kèm lý do.
+  `unavailable` hoặc `expired`). `asking` chỉ được báo khi một tiếng "đúng" còn được nhận. `DELETE` quên cả hai. Chúng
+  chỉ nằm trong bộ nhớ của node, tối đa mười phút.
+- Khi đang mở một thay đổi, câu gõ hay câu nói có "dòng này" được đối chiếu với thay đổi tại đúng lúc đó. Chỉ một câu rõ
+  ràng là một trong vài câu hỏi trọn vẹn ("what does this line do?", "giải thích dòng này") mới đi thẳng vào lượt của
+  model, kèm dòng trong phần dữ liệu. Mọi câu khác được coi là yêu cầu: được đọc lại kèm dòng trước, và chỉ đi vào lượt
+  của model sau khi người dùng nói "đúng"; nói "không" thì không sửa gì. Bất cứ gì người dùng gửi tiếp theo đều kết thúc
+  lời chờ, kể cả một lệnh hay tin nhắn kèm tệp. Một từ để dừng ("stop", "cancel", "thôi") không bao giờ là câu trả lời mà
+  vẫn dừng đúng thứ nó vốn dừng. Sau hai phút, "đúng" hay "không" đến muộn được host trả lời rằng câu hỏi đã hết hạn.
+  Thay đổi đã khác đi thì bị từ chối kèm lý do.
 
 ### Đọc một hội thoại dài
 

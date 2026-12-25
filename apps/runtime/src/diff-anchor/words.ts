@@ -65,14 +65,27 @@ export function asksAboutLine(text: string): boolean {
 const NO = /^(?:không(?:,)? (?:phải|đúng)(?: (?:dòng|chỗ) (?:này|đó))?|khong (?:phai|dung)(?: dong (?:nay|do))?|sai(?: rồi| dòng| dòng rồi)?|not (?:this|that)(?: line| one)?|wrong(?: line| one)?|that'?s wrong)$/u;
 const YES = /^(?:(?:đúng|dung)(?: rồi| roi)?(?: (?:sửa|sua|làm|lam|đổi|doi)(?: đi| di)?)?|sửa đi|sua di|yes(?: (?:edit|change|do) it)?|(?:that'?s )?(?:right|correct)|edit it|change it)$/u;
 
+const STOP = /^(?:stop(?: (?:it|now|that|generating|writing))?|cancel(?: (?:it|that))?|dừng(?: (?:lại|đi|lại đi|trả lời|viết))?|(?:ngừng|ngưng)(?: lại)?|thôi(?: đi)?|khoan(?: đã)?|(?:hủy|huỷ)(?: đi)?|dung lai|ngung lai|thoi|khoan da|huy)$/u;
+
+/** An answer without its punctuation and courtesy. */
+function answerWords(text: string): string {
+  return flat(text)
+    .replace(/[.!?？,;:…。]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/^please /u, "")
+    .replace(/(?: (?:nhé|nhe|nha|ạ|please|thanks))+$/u, "");
+}
+
+/** A word that stops something. It is never the answer to the line question: it goes where it would without one. */
+export function isBareStop(text: string): boolean {
+  return STOP.test(answerWords(text));
+}
+
 /** A yes or a no to what Clark said it understood, or `undefined` for a sentence that is something else. */
 export function readLineAnswer(text: string): "yes" | "no" | undefined {
-  if (/[?？]/u.test(text)) return undefined;
-  const bare = flat(text)
-    .replace(/[.!,;:…]+/gu, " ")
-    .replace(/\s+/gu, " ")
-    .replace(/(?: (?:nhé|nhe|nha|ạ|please|thanks))+$/u, "")
-    .trim();
+  if (/[?？]/u.test(text) || isBareStop(text)) return undefined;
+  const bare = answerWords(text);
   if (NO.test(bare)) return "no";
   if (YES.test(bare)) return "yes";
   const decision = interpretDecision(bare);

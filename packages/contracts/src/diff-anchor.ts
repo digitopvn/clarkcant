@@ -198,12 +198,13 @@ export type DiffAnchorResponse = z.infer<typeof diffAnchorResponseSchema>;
 /**
  * What became of the last sentence said about the line. `asking`: Clark said what it understood and waits for yes or no.
  * `sent`: it went to Clark with the line. `declined`: the person said no. `stale`: the diff had changed, so nothing was
- * done with it. `unavailable`: the diff could not be read, so nothing was done.
+ * done with it. `unavailable`: the diff could not be read, so nothing was done. `expired`: the question was not answered
+ * in time, so a yes no longer does anything.
  */
 export const diffAnchorHeardSchema = z.strictObject({
   sentence: z.string().max(DIFF_ANCHOR_LIMITS.sentenceChars),
   lineId: lineIdSchema,
-  state: z.enum(["asking", "sent", "declined", "stale", "unavailable"]),
+  state: z.enum(["asking", "sent", "declined", "stale", "unavailable", "expired"]),
 });
 export type DiffAnchorHeard = z.infer<typeof diffAnchorHeardSchema>;
 

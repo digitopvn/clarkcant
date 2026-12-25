@@ -54,7 +54,7 @@ import { cancelQuestion, FOLLOW_UP_QUESTION, pendingForConversation, PROJECT_LOO
 import { redactLocalPaths } from "../model-turn.ts";
 import { credentialSources } from "../readiness.ts";
 import { voiceCredential } from "../voice-live-check.ts";
-import { checkPointedLine, lineTurn } from "../diff-anchor/turn.ts";
+import { checkPointedLine, closeLineQuestion, lineTurn } from "../diff-anchor/turn.ts";
 import { meantByTurn, type MeantInput, type MeantTurn } from "../scene-grounding/index.ts";
 import { indexMessages } from "../session-search.ts";
 import { type NodeServices } from "../services.ts";
@@ -300,6 +300,7 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
     diffLine: {
       check: ({ conversationId, text }) => checkPointedLine(deps.services, conversationId, text),
       meant: (input) => saidOfLine(deps.services, input),
+      close: (conversationId) => closeLineQuestion(deps.services, conversationId),
     },
     /** Run a widget action the person asked for out loud (`spokenWidgetAction`). */
     widgetAction: (input) => spokenWidgetAction(deps.services, input),

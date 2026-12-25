@@ -48,7 +48,13 @@ export function dropPointer(services: Pick<PointerHost, "runtime">, conversation
 
 export function pointerState(services: Pick<PointerHost, "runtime">, conversationId: string): DiffAnchorState {
   const held = heldPointer(services, conversationId);
-  return { ...(held?.line && { line: held.line }), ...(held?.heard && { heard: held.heard }) };
+  let heard = held?.heard;
+  // "Asking" only while an answer would still be taken for one.
+  if (heard?.state === "asking") {
+    if (held?.pending === undefined) heard = undefined;
+    else if (held.pending.until <= Date.now()) heard = { ...heard, state: "expired" };
+  }
+  return { ...(held?.line && { line: held.line }), ...(heard && { heard }) };
 }
 
 /** The line as it is kept and shown: the node's own words for it, bounded. */

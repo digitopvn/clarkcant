@@ -489,11 +489,15 @@ in [`diff-anchor.ts`](../packages/contracts/src/diff-anchor.ts). The routes are 
   revision now, and `no-line` that this one has no such line. `changed`, `no-line` and `unavailable` drop what was held.
   Text sent by a client is refused with the other extra fields (`400`).
 - `GET` returns the held `line` and what became of the last sentence about it (`heard`: `asking`, `sent`, `declined`,
-  `stale` or `unavailable`). `DELETE` forgets both. They are kept in the node's memory for ten minutes at most.
-- While a change is open, a typed or spoken sentence that says "this line" is checked against the change as it is then. A
-  question about the line reaches the model turn with the line in its data. A request to change it is repeated back with
-  the line first, and reaches the turn only after "yes"; "no" changes nothing. The wait for the answer ends after two minutes,
-  or with another sentence. A change that has moved on is refused with that reason.
+  `stale`, `unavailable` or `expired`). `asking` is reported only while a yes would still be taken. `DELETE` forgets both.
+  They are kept in the node's memory for ten minutes at most.
+- While a change is open, a typed or spoken sentence that says "this line" is checked against the change as it is then.
+  Only a sentence that is plainly one of a few whole questions ("what does this line do?", "giải thích dòng này") reaches
+  the model turn at once, with the line in its data. Every other sentence is taken for a request: it is repeated back with
+  the line first and reaches the turn only after "yes"; "no" changes nothing. Whatever the person sends next ends the
+  wait, including a command or a message with files. A word that stops something ("stop", "cancel", "thôi") is never an
+  answer and stops what it would otherwise stop. After two minutes a late "yes" or "no" is answered by the host, which
+  says the question has expired. A change that has moved on is refused with that reason.
 
 ### Reading a long conversation
 

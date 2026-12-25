@@ -5,11 +5,11 @@ import {
   diffAnchorResponseSchema, diffAnchorStateSchema, gitObservationResponseSchema, patchLineId, readPatch, selectedPatchResponseSchema,
   type DiffAnchorResponse, type GitObservationBinding, type SelectedPatchRequest,
 } from "@clarkcant/contracts";
-import { afterEach, beforeEach, describe, expect } from "vitest";
+import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 
 import { trackedTests } from "../../../tools/test-cleanup.ts";
 import { agentRunBinding } from "../src/git-observation.ts";
-import { asksAboutLine, mentionsDiffLine, readLineAnswer } from "../src/diff-anchor/words.ts";
+import { asksAboutLine, isBareStop, mentionsDiffLine, readLineAnswer } from "../src/diff-anchor/words.ts";
 import { agentNode, conversationId, type AgentNode } from "./fixtures/coding-agents/node.ts";
 
 /**
@@ -44,6 +44,12 @@ describe("the words about a pointed-at line", () => {
     for (const said of ["đúng", "Đúng, sửa đi.", "đúng rồi nhé", "yes", "Yes, edit it", "ok"]) expect(readLineAnswer(said), said).toBe("yes");
     for (const said of ["không", "không phải dòng này", "no", "Not this line", "wrong line"]) expect(readLineAnswer(said), said).toBe("no");
     for (const said of ["đúng không?", "đổi thành 60", "yes but use 60 instead"]) expect(readLineAnswer(said), said).toBeUndefined();
+    // A word that stops something is never an answer, so it reaches what it would have stopped.
+    for (const said of ["stop", "Stop!", "thôi", "cancel", "khoan", "hủy", "huỷ", "dừng lại", "please stop", "stop generating"]) {
+      expect(isBareStop(said), said).toBe(true);
+      expect(readLineAnswer(said), said).toBeUndefined();
+    }
+    for (const said of ["đúng", "dung", "không", "stop this line"]) expect(isBareStop(said), said).toBe(false);
   });
 });
 
@@ -61,6 +67,7 @@ describe("pointing at a line of an agent's diff", () => {
     };
   });
   afterEach(async () => {
+    vi.useRealTimers();
     await settled();
     await node.close();
   });
@@ -164,6 +171,56 @@ describe("pointing at a line of an agent's diff", () => {
       expect(turns, said).toEqual([]);
       expect((await state()).heard, said).toMatchObject({ sentence: said, state: "asking" });
     }
+  });
+
+  /** A request about the line that waits for a yes. */
+  const asking = async (): Promise<void> => {
+    const { taskId, revision, lineId } = await worked();
+    await point(taskId, revision, lineId("return 2"));
+    await type("dòng này đổi thành 50");
+    expect((await state()).heard?.state).toBe("asking");
+  };
+  const reachedWithLine = (): number => turns.filter(({ note }) => note.includes("diffLine")).length;
+
+  it("answers a late yes itself, and stops saying it is asking", async () => {
+    await asking();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 3 * 60_000);
+    expect((await state()).heard?.state).toBe("expired");
+    await type("đúng, sửa đi");
+    expect(turns).toEqual([]);
+    expect(node.said()).toContain("đã hết hạn");
+    expect((await state()).heard).toBeUndefined();
+  });
+
+  it("lets a stop through while a question waits", async () => {
+    await asking();
+    const interrupt = vi.fn(() => true);
+    node.services.turnControl = { running: () => [conversationId], interrupt, steer: async () => false };
+    await type("stop");
+    expect(interrupt).toHaveBeenCalledWith(conversationId);
+    expect(node.said()).not.toContain("mình không sửa gì");
+    expect((await state()).heard?.state).toBe("declined");
+    node.services.turnControl = undefined;
+    await type("đúng");
+    expect(reachedWithLine()).toBe(0);
+  });
+
+  it("closes the question on a slash command or a message with files", async () => {
+    await asking();
+    await type("/agents");
+    expect((await state()).heard).toBeUndefined();
+    await type("ok");
+    expect(reachedWithLine()).toBe(0);
+
+    await type("dòng này đổi thành 50");
+    const file = await node.request("POST", "/attachments", { filename: "a.txt", conversationId, mime: "text/plain", contentBase64: Buffer.from("ghi chú").toString("base64") });
+    const { attachmentId } = (file.body as { attachmentRef: { attachmentId: string } }).attachmentRef;
+    const sent = await node.request("POST", `/conversations/${conversationId}/messages`, { text: "xem tệp này", attachmentIds: [attachmentId] }, COMPOSER);
+    expect(sent.status).toBeLessThan(300);
+    expect((await state()).heard).toBeUndefined();
+    await type("ok");
+    expect(reachedWithLine()).toBe(0);
   });
 
   it("changes nothing on a no, asks about a line without a yes, and asks for one when none is pointed at", async () => {

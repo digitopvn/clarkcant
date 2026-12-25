@@ -410,6 +410,7 @@ export interface VoiceGatewayOptions {
   diffLine?: {
     check: (input: { conversationId: ConversationId; text: string }) => Promise<LineCheck> | undefined;
     meant: (input: { conversationId: ConversationId; text: string; check: LineCheck }) => MeantTurn | undefined;
+    close: (conversationId: ConversationId) => void;
   };
   /** Injected by tests so the transport can be exercised without a provider. */
   createAdapter?: () => VoiceProviderAdapter;
@@ -1468,6 +1469,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (!conversationId || (!onset.workQuestionId && !isWorkStopRequest(text))) return false;
       const invocationId = "spoken-choice:" + randomUUID();
       const guard = beginActionRun({ invocationId, conversationId });
+      // A job named or numbered is not an answer about a line of a diff, and closes a question about one.
+      options.diffLine?.close(conversationId);
       if (guard) recognitionQueue = recognitionQueue.then(() => {
         endActionRun(invocationId);
         if (!guard.signal.aborted && currentSession()) dispatchSentence(text, at, false, onset, retryId);
