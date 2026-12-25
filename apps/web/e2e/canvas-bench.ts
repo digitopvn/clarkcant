@@ -87,3 +87,28 @@ export async function speak({ page, api }: Bench, words: string, seconds: number
   // Then it asks what was on the screen at that moment.
   await socket.waitForEvent("framereceived", { predicate: ({ payload }) => String(payload).includes('"turn-scene-ask"'), timeout: 20_000 });
 }
+
+/** The frame package installed, its widget composed and put on the canvas without being pinned. */
+export async function frameOnCanvas({ page, node, api }: Bench): Promise<string> {
+  await api("POST", "/packages/install", { packageId: "com.example.frame-widget", version: "1.0.0", localDigest: "sha256:frame-widget-digest" });
+  await page.addInitScript(() => localStorage.setItem("cc_onboarded", "1"));
+  await page.goto(`${node.origin}/?token=${node.localToken}&gateway=${encodeURIComponent(node.origin)}`);
+  await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 20_000 });
+  await composer(page).waitFor();
+  await send(page, "widget cách ly");
+  const put = page.locator("[data-put-on-canvas^='widget:']").last();
+  await expect(put).toBeVisible({ timeout: 20_000 });
+  const instanceId = (await put.getAttribute("data-put-on-canvas"))!.slice("widget:".length);
+  await put.click();
+  await expect(page.locator("[data-canvas-item] [data-widget-frame]")).toHaveAttribute("data-frame-status", "ready", { timeout: 20_000 });
+  return instanceId;
+}
+
+export async function isPinned({ api }: Bench, instanceId: string): Promise<boolean> {
+  const { conversations } = await api<{ conversations: { conversationId: string }[] }>("GET", "/conversations");
+  for (const conversation of conversations) {
+    const timeline = await api<{ pins: { instanceId: string }[] }>("GET", `/conversations/${conversation.conversationId}/timeline`);
+    if (timeline.pins.some((pin) => pin.instanceId === instanceId)) return true;
+  }
+  return false;
+}

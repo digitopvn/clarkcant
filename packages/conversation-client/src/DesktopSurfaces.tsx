@@ -904,7 +904,10 @@ export function PinnedLiveSurface({
             </details>
           </div>
         )}
-        {/* Above the frame: a canvas item has a fixed height, and a question below the frame would be out of sight. */}
+        {/*
+          The host's questions about this widget. They take no room here and are drawn in the window's top layer, clear
+          of the frame (`host-question.tsx`); standing before the frame keeps them before it for the keyboard.
+        */}
         {frame !== null && !detachedOpen && pinHost.chrome}
         {frame !== null && !detachedOpen && artifactHost.chrome}
         {frame !== null && !detachedOpen && linkHost.chrome}

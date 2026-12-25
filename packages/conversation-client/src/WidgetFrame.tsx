@@ -24,6 +24,7 @@ import {
 } from "@clarkcant/widget-host/session";
 
 import { registerMountedFrame } from "./frame-performs.ts";
+import { keepFootprint, noteFootprint } from "./host-question-place.ts";
 import { useLocale, useT } from "./i18n/locale-context.tsx";
 import { useWidgetAppearance } from "./use-widget-appearance.ts";
 import { createSemanticSettler, gatePress } from "./semantic-settle.ts";
@@ -356,6 +357,8 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
         // The frame is sized here, within bounds, because the widget cannot see its own box from inside an opaque
         // origin and a request nobody acts on leaves its content cut off at the browser's default iframe height.
         resize: (requested) => {
+          // Where it stood is remembered first: a person may be pressing there, and a question stays off it.
+          noteFootprint(frame);
           setHeight(frameHeight(requested));
           latest.current.chrome.resize(requested);
         },
@@ -446,6 +449,8 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
      * are read from the ref above at the moment they are needed, so a busy parent can re-render all it likes.
      */
   }, [input.instanceId, input.url]);
+
+  useEffect(() => (element.current === null ? undefined : keepFootprint(element.current)), []);
 
   useEffect(() => {
     if (appearance !== undefined) session.current?.announceAppearance(appearance);

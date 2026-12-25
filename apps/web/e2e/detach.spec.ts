@@ -1087,20 +1087,57 @@ test("a widget in a detached window exports through the host and attaches into t
 
   // The pick is the host's: the window's own question, then the "OS dialog" the host opens over it.
   await frame.locator("[data-artifact-pick]").click();
-  await detached.locator("[data-artifact-prompt='pick'] [data-artifact-choose]").click();
+  const pickPrompt = detached.locator("[data-artifact-prompt='pick']");
+  // Whole and pressable in this window, narrow or wide.
+  for (const size of [{ width: 390, height: 844 }, { width: 1280, height: 720 }]) {
+    await detached.setViewportSize(size);
+    await expect(pickPrompt).toBeInViewport({ ratio: 1 });
+    await pickPrompt.locator("[data-artifact-choose]").click({ trial: true });
+    await detached.screenshot({ path: testInfo.outputPath(`detached-artifact-pick-${String(size.width)}.png`) });
+  }
+  await pickPrompt.locator("[data-artifact-choose]").click();
   await expect(frame.locator("[data-artifact-status='picked']")).toHaveCount(1, { timeout: 20_000 });
   await frame.locator("[data-artifact-read]").click();
   await expect(frame.locator("[data-artifact-status='read']")).toHaveCount(1, { timeout: 20_000 });
   await frame.locator("[data-artifact-create]").click();
   await expect(frame.locator("[data-artifact-status='finalized']")).toHaveCount(1, { timeout: 20_000 });
 
+  // In a short window a widget can grow over everything. The question then lies over it, and it takes no press.
+  await detached.setViewportSize({ width: 390, height: 500 });
+  await frame.locator("body").evaluate(() => {
+    const seen = window as unknown as {
+      presses: number;
+      clarkcantWidget: { api: () => { host: { resize: (size: { height: number }) => void } } };
+    };
+    seen.presses = 0;
+    window.addEventListener("mousedown", () => (seen.presses += 1), { capture: true });
+    seen.clarkcantWidget.api().host.resize({ height: 1_200 });
+  });
+  const widgetPresses = (): Promise<number> => frame.locator("body").evaluate(() => (window as unknown as { presses: number }).presses);
+  const mounted = detached.locator("[data-widget-frame] iframe");
+  await expect.poll(async () => (await mounted.boundingBox())?.height ?? 0).toBeGreaterThan(1_000);
+
   // Save As in the window's own chrome; replacing the file picked in this window is offered, by name.
   await frame.locator("[data-artifact-export]").click();
+  const pressedSoFar = await widgetPresses();
   const savePrompt = detached.locator("[data-artifact-prompt='export']");
   await expect(savePrompt).toBeVisible();
   await expect(savePrompt.locator("[data-artifact-replace]")).toContainText("ghi-chu.txt");
   await expect(savePrompt.locator("[data-artifact-web-original]")).toHaveCount(0);
+  await expect(mounted).toHaveAttribute("data-held-by-question", "");
+  await expect(savePrompt).toBeInViewport({ ratio: 1 });
+  await savePrompt.locator("[data-artifact-save]").click({ trial: true });
+  await detached.screenshot({ path: testInfo.outputPath("detached-artifact-held-390.png") });
+  // Where the widget is, beside the question: the press reaches the window, not the widget.
+  const question = await savePrompt.boundingBox();
+  if (question === null) throw new Error("the question is not on screen");
+  await detached.mouse.click(195, question.y > 250 ? question.y - 20 : question.y + question.height + 20);
+  expect(await widgetPresses()).toBe(pressedSoFar);
+  // An answer is a press on its own, not one straight after another.
+  await detached.waitForTimeout(1_300);
   await savePrompt.locator("[data-artifact-save]").click();
+  await expect(mounted).not.toHaveAttribute("data-held-by-question", "");
+  await detached.setViewportSize({ width: 1280, height: 720 });
   await expect(frame.locator("[data-artifact-status='saved']")).toHaveCount(1, { timeout: 20_000 });
   await expect(detached.locator("[data-artifact-notice='info']")).toContainText("ban-viet-hoa.txt");
   expect(readFileSync(testInfo.outputPath("ban-viet-hoa.txt"), "utf8")).toBe(COPY_TEXT);

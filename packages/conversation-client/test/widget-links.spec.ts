@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MESSAGES_EN, MESSAGES_VI, type MessageKey } from "../src/i18n/messages.ts";
-import { LINK_READING_MS, linkTitle, noLinkOpener, shellLinkOpener, watchReadingPause, webAddress } from "../src/widget-links.tsx";
+import { QUESTION_READING_MS as LINK_READING_MS, watchReadingPause } from "../src/host-question.tsx";
+import { linkTitle, noLinkOpener, shellLinkOpener, webAddress } from "../src/widget-links.tsx";
 
 /** What a host does with the address a widget asks it to open. */
 

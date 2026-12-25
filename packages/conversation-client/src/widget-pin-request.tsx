@@ -2,16 +2,16 @@ import { type ReactElement, useCallback, useEffect, useId, useRef, useState } fr
 
 import { stripBidiControls } from "@clarkcant/contracts";
 
+import { QuestionButton, useHostQuestion } from "./host-question.tsx";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
-import { watchReadingPause, windowIsAttended } from "./widget-links.tsx";
 
 /**
  * The host's side of a widget's `host.requestPin`.
  *
  * Asking pins nothing. The host draws the question outside the frame, and only the person's press pins. The widget
- * cannot draw there, press it or learn the answer. It chooses when to ask, so Pin answers only once the question has
- * been in front of the person for a moment, and "Not now" holds for as long as the widget stands here.
+ * cannot draw there, press it or learn the answer. It chooses when to ask (`host-question.tsx`), and "Not now" holds
+ * for as long as the widget stands here.
  */
 export function useWidgetPinHost(input: {
   instanceId: string;
@@ -78,11 +78,10 @@ function OpenPinQuestion({ title, pin, onPinned, onNotNow }: {
 }): ReactElement {
   const t = useT();
   const titleId = useId();
-  const [ready, setReady] = useState(false);
+  const question = useHostQuestion<HTMLElement>("pin");
   const [state, setState] = useState<"asking" | "pinning" | "failed">("asking");
-  useEffect(() => watchReadingPause(setReady, windowIsAttended), []);
   return (
-    <section className="cc-artifact-prompt" data-widget-pin-request="true" aria-labelledby={titleId}>
+    <section ref={question.ref} className="cc-artifact-prompt" data-widget-pin-request="true" aria-labelledby={titleId}>
       <p className="cc-artifact-prompt-title" id={titleId}>
         {title}
       </p>
@@ -92,23 +91,21 @@ function OpenPinQuestion({ title, pin, onPinned, onNotNow }: {
         </p>
       )}
       <div className="cc-artifact-prompt-actions">
-        <button
-          type="button"
-          className="cc-artifact-button"
+        <QuestionButton
+          question={question}
+          inactive={state === "pinning"}
           data-primary="true"
           data-widget-pin-accept="true"
-          aria-disabled={!ready || state === "pinning"}
-          onClick={() => {
-            if (!ready || state === "pinning") return;
+          onAnswer={() => {
             setState("pinning");
             pin().then(onPinned, () => setState("failed"));
           }}
         >
           {t("widgets.surface.pin")}
-        </button>
-        <button type="button" className="cc-artifact-button" data-widget-pin-decline="true" onClick={onNotNow}>
+        </QuestionButton>
+        <QuestionButton question={question} data-widget-pin-decline="true" onAnswer={onNotNow}>
           {t("widgets.pinRequest.notNow")}
-        </button>
+        </QuestionButton>
       </div>
     </section>
   );

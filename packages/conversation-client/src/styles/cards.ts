@@ -129,6 +129,18 @@ ${PHASE_MARK_CSS}
   background: var(--cc-elevated); color: var(--cc-text); overflow-wrap: anywhere;
 }
 .cc-artifact-prompt[data-artifact-prompt="notice"] { border-color: var(--cc-border); background: transparent; }
+/*
+ * In the window's top layer, so it takes no room beside the frame and nothing around the widget can clip it. Where it
+ * goes is worked out at the question (host-question-place.ts). While another view is in front it waits, unseen.
+ */
+.cc-artifact-prompt[popover] {
+  position: fixed; inset: auto; margin: 0; width: min(420px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto;
+  box-shadow: var(--cc-shadow-popover, 0 8px 24px rgb(0 0 0 / 35%));
+}
+.cc-artifact-prompt[popover][data-artifact-prompt="notice"] { background: var(--cc-elevated); }
+.cc-artifact-prompt[data-question-waiting] { display: none; }
+/* A question with no room beside the widget lies over it, and the widget takes no press until it is answered. */
+.cc-widget-frame-document[data-held-by-question] { opacity: 0.45; }
 .cc-artifact-prompt p { margin: 0; }
 .cc-artifact-prompt-title { font-weight: 600; }
 .cc-artifact-prompt-detail { font-size: var(--cc-text-label); color: var(--cc-text-muted); }

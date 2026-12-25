@@ -356,6 +356,8 @@ test("keyboard only, at 390 px, in dark with reduced motion: pick, set, render a
   await expect(prompt.locator("[data-artifact-title]")).toBeFocused({ timeout: 20_000 });
   await page.keyboard.press("Tab");
   await expect(prompt.locator("[data-artifact-choose]")).toBeFocused();
+  // It answers once the question has been in front of the person for a moment.
+  await expect(prompt.locator("[data-artifact-choose]")).toBeEnabled();
   const chooser = page.waitForEvent("filechooser");
   await page.keyboard.press("Enter");
   await (await chooser).setFiles({ name: CLIP_NAME, mimeType: "audio/wav", buffer: CLIP });
