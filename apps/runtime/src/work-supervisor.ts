@@ -81,6 +81,14 @@ export class WorkAbort extends Error {
   }
 }
 
+/**
+ * A failure whose message was written for the person, in their language, and holds nothing from elsewhere: what a
+ * conversation and the inbox may repeat. Any other error goes to the node's log and is said as a plain failure.
+ */
+export class SpokenError extends Error {
+  override readonly name = "SpokenError";
+}
+
 /** The journal the supervisor writes while a run is open. Implemented over `work_runs` by `work-journal.ts`. */
 export interface WorkJournal {
   opened(entry: {

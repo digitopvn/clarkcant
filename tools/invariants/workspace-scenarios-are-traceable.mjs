@@ -26,7 +26,7 @@ function wrongWithTitle(source, title) {
   if (['"', "'", "`"].some((quote) => source.includes(`${quote}${title}${quote}`))) {
     return new RegExp(`\\.(?:skip|fixme|todo)\\(\\s*["'\`]${escaped(title)}["'\`]`).test(source) ? "has switched off" : undefined;
   }
-  for (const [, template, each] of source.matchAll(/\b(?:it|test)\(\s*`([^`]*\$\{[^`]*)`|\]\)\(\s*"([^"\n]*%s[^"\n]*)"/g)) {
+  for (const [, template, each] of source.matchAll(/\b(?:it|test)\(\s*`([^`]*\$\{[^`]*)`|\](?:\s+as const)?\)\(\s*"([^"\n]*%s[^"\n]*)"/g)) {
     const parts = (template ?? each).split(/\$\{[^}]*\}|%s/);
     if (parts.join("").length * 2 > title.length && new RegExp(`^${parts.map(escaped).join(".+")}$`).test(title)) return undefined;
   }

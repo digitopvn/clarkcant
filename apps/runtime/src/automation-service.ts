@@ -9,13 +9,13 @@ import {
   settleIntentRun,
   type TaskServiceDeps,
 } from "@clarkcant/core";
-import { GITHUB_PROVIDER, githubRepositoryFromRemote, remoteMatchesRepository } from "@clarkcant/signal-sources";
+import { GITHUB_PROVIDER, githubRepositoryFromRemote, remoteMatchesRepository, webhookSourceOfTopic } from "@clarkcant/signal-sources";
 import {
   getIntentRunByTask, getPersistentIntent, getSignalDelivery, getTask, nextTimerFireAfter, setIntentRunState,
 } from "@clarkcant/storage";
 
 import { grantCovering, queueDelegate } from "./delegation.ts";
-import { type HostText, hostText, ownerHostText } from "./host-text.ts";
+import { type HostText, hostText, ownerHostText, type SignalOrigin } from "./host-text.ts";
 import { peerName } from "./machine-names.ts";
 import { tryRecordNodeNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
@@ -71,9 +71,19 @@ function automationSubject(
 export function describeSignal(signal: Signal | undefined, text: HostText["automation"] = hostText().automation): string {
   if (signal === undefined) return text.anySignal;
   if (signal.source.kind === "timer") return text.timer;
-  const subject = signal.subject;
-  const what = subject?.id === undefined ? "" : ` (${subject.type === undefined ? "" : `${subject.type} `}${subject.id})`;
-  return text.signal(signal.topic, what, subject?.refs?.repository);
+  return text.signal(signalOrigin(signal));
+}
+
+function signalOrigin(signal: Signal): SignalOrigin {
+  const webhook = webhookSourceOfTopic(signal.topic);
+  if (webhook !== undefined) return { from: "webhook", source: webhook };
+  if (signal.source.kind !== "external" || signal.source.provider !== GITHUB_PROVIDER) return { from: "other" };
+  return {
+    from: "github",
+    family: signal.topic.split(".")[1] ?? "",
+    id: signal.subject?.id,
+    repository: signal.subject?.refs?.repository,
+  };
 }
 
 /**
@@ -192,7 +202,7 @@ export function startAutomationService(
         action.executor === undefined
           ? repositoryBindingRefusal(signal, repositories, readRemote, words)
           : grant === undefined
-            ? words.noLiveGrant(action.executor)
+            ? words.noLiveGrant(peerName(deps.db, action.executor, ownerHostText(services.runtime)))
             : undefined;
       if (refusal !== undefined) {
         settleIntentRun(deps, run.runId, "failed", refusal);
@@ -244,6 +254,8 @@ export function startAutomationService(
       });
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause);
+      // The run keeps the error and the log says it; the person is told that it did not start, in their words.
+      process.stderr.write(`automation: run ${run.runId} could not start (${reason})\n`);
       settleIntentRun(deps, run.runId, "failed", reason);
       // Pointed at the conversation it was set up in, where it can be changed or set up again: a notice that only says
       // something failed, with nowhere to go, leaves the person nothing to do about it.
@@ -252,7 +264,7 @@ export function startAutomationService(
         category: "alert",
         severity: "error",
         title: words.notStartedTitle,
-        body: words.notStarted(intent?.summary, because, reason),
+        body: words.notStarted(intent?.summary, because),
         ...(intent === undefined
           ? {}
           : {
@@ -290,7 +302,7 @@ export function startAutomationService(
       }
       case "parked": {
         if (wait === "checking") return;
-        const why = wait ? words.scheduledWait[wait] : words.waitingForCapability(prepared.capabilityRef);
+        const why = wait ? words.scheduledWait[wait] : words.waitingForCapability;
         // Keep the current reason available through list_automations without repeating the initial notice.
         if (!prepared.newlyParked && (!wait || run.reason)) {
           if (wait && run.reason !== why) setIntentRunState(deps.db, run.runId, "pending", now(), why);
@@ -311,7 +323,7 @@ export function startAutomationService(
           dedupKey: `automation:${run.runId}:waiting`,
           at: now(),
         });
-        setIntentRunState(deps.db, run.runId, "pending", now(), wait ? why : prepared.reason);
+        setIntentRunState(deps.db, run.runId, "pending", now(), why);
         return;
       }
       case "dispatch": {
@@ -388,12 +400,13 @@ export function startAutomationService(
       const matched = matchDueSignals(deps);
       for (const dead of matched.dead) {
         const words = ownerHostText(services.runtime).automation;
+        process.stderr.write(`automation: signal ${dead.signalId} (${dead.topic}) was given up on (${dead.error})\n`);
         tryRecordNodeNotice(services, {
           sourceKind: "automation",
           category: "alert",
           severity: "warning",
           title: words.deadSignalTitle,
-          body: words.deadSignal(dead.topic, dead.error),
+          body: words.deadSignal(describeSignal(getSignalDelivery(deps.db, dead.signalId)?.signal, words)),
           dedupKey: `signal-dead:${dead.signalId}`,
           at: now(),
         });

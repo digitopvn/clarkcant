@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  allRows, backUpBeforeUpdate, backUpDataFolder, backupsFolder, checkDataFolderBackup, currentSchemaVersion, DataFolderError, forgetUnfinishedUpdate, listDataFolderBackups,
+  allRows, backUpBeforeUpdate, backUpDataFolder, backupsFolder, checkDataFolderBackup, currentSchemaVersion, DataFolderError, forgetUnfinishedUpdate, holdDataFolderStart, listDataFolderBackups,
   migrate, type Migration, openDatabase, restoreDataFolder, settleUpdateBackup, untoldUpdateBackup, type DataFolderProblem,
 } from "../src/index.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
@@ -194,6 +194,25 @@ describe("an update that is cut off", () => {
     const { copy } = start(CHANGES);
     expect(names()).toEqual([copy]);
   }, 40_000);
+
+  it("lets one start at a time through, so a second cannot clear away the first one's unfinished copy", async () => {
+    const release = holdDataFolderStart(data);
+    mkdirSync(join(backupsFolder(data), "before-update-2026-12-24T11-00-00Z.partial"), { recursive: true });
+    // Another process, as a second start is.
+    const module = pathToFileURL(join(import.meta.dirname, "../src/index.ts")).href;
+    const second = spawn(process.execPath, ["--input-type=module", "-e", `
+      import { holdDataFolderStart } from ${JSON.stringify(module)};
+      try { holdDataFolderStart(${JSON.stringify(data)}); console.log("through"); } catch (cause) { console.log(cause.problem.why); }
+    `], { stdio: ["ignore", "pipe", "inherit"] });
+    let said = "";
+    second.stdout.on("data", (chunk: Buffer) => { said += chunk.toString(); });
+    await once(second, "close");
+    expect(said.trim()).toBe("in-use");
+    expect(existsSync(join(backupsFolder(data), "before-update-2026-12-24T11-00-00Z.partial"))).toBe(true);
+
+    release();
+    holdDataFolderStart(data)();
+  });
 
   it("copies once, however often a start fails at the first step", () => {
     expect(() => start(breaksAt(3))).toThrow("does not work here");

@@ -324,7 +324,9 @@ describe("a reply that cannot be promised", () => {
     await deliver({ id: "m-1", space: "dm-lan", kind: "direct", from: "u-lan", text: "gửi nhé" });
     await channels.idle();
     const said = textOf(transcript().at(-1) as MessageRecord);
-    expect(said).toMatch(/fake-chat từ chối câu trả lời này: the provider refused the chat/);
+    expect(said).toMatch(/fake-chat từ chối câu trả lời này\. /u);
+    // The provider's own words stay on the delivery receipt, not in the conversation.
+    expect(said).not.toContain("the provider refused the chat");
     expect(said).not.toMatch(/Cài đặt/);
   });
 

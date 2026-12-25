@@ -72,17 +72,19 @@ export interface NoticeText {
    * read in one language. `names` are the results already quoted; `more` is how many were left unnamed.
    */
   packageJobEnded: {
-    completed: (ref: string) => string;
-    produced: (ref: string, names: string, more: number, count: number) => string;
-    notSent: (ref: string) => string;
-    stopped: (ref: string) => string;
-    failed: (ref: string) => string;
-    interrupted: (ref: string) => string;
+    /** `what` is what the package calls the work, quoted, or `unnamed` when this node no longer knows. */
+    unnamed: string;
+    completed: (what: string) => string;
+    produced: (what: string, names: string, more: number, count: number) => string;
+    notSent: (what: string) => string;
+    stopped: (what: string) => string;
+    failed: (what: string) => string;
+    interrupted: (what: string) => string;
   };
   /** A watched GitHub repository this node cannot read (`github-polling.ts`). */
   githubPolling: {
     title: (repository: string) => string;
-    keepsFailing: (repository: string, failures: number, reason: string) => string;
+    keepsFailing: (repository: string, failures: number) => string;
     tokenRefused: (secretName: string, repository: string, status: number) => string;
     refused: (repository: string, status: number) => string;
   };
@@ -118,6 +120,9 @@ export interface NoticeText {
   };
 }
 
+/** A phrase as the start of an English sentence; a quoted name is left as it is. */
+const opening = (what: string): string => what.charAt(0).toUpperCase() + what.slice(1);
+
 const VI: NoticeText = {
   untitled: "(không có tiêu đề)",
   workerOutcome: {
@@ -131,7 +136,7 @@ const VI: NoticeText = {
     lane: {
       declarative: "chỉ dữ liệu",
       "isolated-ui": "widget cách ly",
-      service: "service riêng tiến trình",
+      service: "dịch vụ chạy riêng",
       "trusted-native": "tiện ích gốc của Pi — chạy ngay trong Clark",
     },
     body: (current, next, source, lane, from) =>
@@ -216,7 +221,7 @@ const VI: NoticeText = {
       "Hãy kiểm tra trên trang đó (ví dụ email xác nhận) rồi ghi nhận kết quả, trước khi làm lại.",
     nextCommand:
       "Việc được giữ ở trạng thái chưa rõ kết quả; mọi lệnh ra bên ngoài mà nó nhận ra đều bị từ chối, vì chạy lại có thể làm nó hai lần. " +
-      "Hãy kiểm tra ở nơi nhận (ví dụ remote Git) rồi ghi nhận kết quả, trước khi chạy lại.",
+      "Hãy kiểm tra ở nơi nhận (ví dụ máy chủ Git) rồi ghi nhận kết quả, trước khi chạy lại.",
     actionPrefix: "Thao tác ",
     photoTitle: "Chưa rõ kết quả một lần sửa ảnh",
     photo: (filename) =>
@@ -234,25 +239,26 @@ const VI: NoticeText = {
     other: "Việc của một gói không xong",
   },
   packageJobEnded: {
-    completed: (ref) => `Việc ${ref} của gói đã xong. Widget của nó hiện kết quả.`,
-    produced: (ref, names, more, count) =>
-      `Việc ${ref} của gói đã xong và tạo ra ${names}${more > 0 ? ` và ${String(more)} tệp khác` : ""}. ` +
+    unnamed: "được giao",
+    completed: (what) => `Việc ${what} của gói đã xong. Widget của nó hiện kết quả.`,
+    produced: (what, names, more, count) =>
+      `Việc ${what} của gói đã xong và tạo ra ${names}${more > 0 ? ` và ${String(more)} tệp khác` : ""}. ` +
       `Mở widget của nó để dùng ${count === 1 ? "tệp này" : "các tệp này"}.`,
-    notSent: (ref) =>
-      `Việc ${ref} của gói đã kết thúc trước khi yêu cầu được gửi. Chưa có gì chạy; có thể bắt đầu lại từ widget của nó.`,
-    stopped: (ref) =>
-      `Việc ${ref} của gói đã bị dừng. Gói có thể đã làm xong một phần trước khi nhận lệnh dừng; ` +
+    notSent: (what) =>
+      `Việc ${what} của gói đã kết thúc trước khi yêu cầu được gửi. Chưa có gì chạy; có thể bắt đầu lại từ widget của nó.`,
+    stopped: (what) =>
+      `Việc ${what} của gói đã bị dừng. Gói có thể đã làm xong một phần trước khi nhận lệnh dừng; ` +
       "hãy kiểm tra kết quả trước khi chạy lại.",
-    failed: (ref) =>
-      `Việc ${ref} của gói không thành công. Gói có thể đã làm một phần việc; hãy kiểm tra kết quả trước khi chạy lại.`,
-    interrupted: (ref) =>
-      `Việc ${ref} của gói bị gián đoạn khi Clark khởi động lại. Gói có thể đã làm xong một phần; ` +
+    failed: (what) =>
+      `Việc ${what} của gói không thành công. Gói có thể đã làm một phần việc; hãy kiểm tra kết quả trước khi chạy lại.`,
+    interrupted: (what) =>
+      `Việc ${what} của gói bị gián đoạn khi Clark khởi động lại. Gói có thể đã làm xong một phần; ` +
       "hãy xem lại trước khi thử lại.",
   },
   githubPolling: {
     title: (repository) => `Chưa theo dõi được ${repository}`,
-    keepsFailing: (repository, failures, reason) =>
-      `Chưa đọc được sự kiện GitHub của ${repository} sau ${String(failures)} lần thử (${reason}). Clark vẫn thử lại, thưa dần, và các việc tự động về repository này chờ đến khi đọc được.`,
+    keepsFailing: (repository, failures) =>
+      `Chưa đọc được sự kiện GitHub của ${repository} sau ${String(failures)} lần thử. Clark vẫn thử lại, thưa dần, và các việc tự động về repository này chờ đến khi đọc được.`,
     tokenRefused: (secretName, repository, status) =>
       `GitHub từ chối khóa “${secretName}” khi Clark đọc sự kiện của ${repository} (${String(status)}): khóa có thể đã hết hạn hoặc không có quyền đọc repository này. Hãy nói với Clark để lưu lại khóa; Clark thử lại ngay khi có khóa mới.`,
     refused: (repository, status) =>
@@ -448,24 +454,25 @@ const EN: NoticeText = {
     other: "A package did not finish its work",
   },
   packageJobEnded: {
-    completed: (ref) => `The package finished ${ref}. Its widget shows the result.`,
-    produced: (ref, names, more, count) =>
-      `The package finished ${ref} and made ${names}${more > 0 ? ` and ${String(more)} more` : ""}. ` +
+    unnamed: "its work",
+    completed: (what) => `The package finished ${what}. Its widget shows the result.`,
+    produced: (what, names, more, count) =>
+      `The package finished ${what} and made ${names}${more > 0 ? ` and ${String(more)} more` : ""}. ` +
       `Open its widget to use ${count === 1 ? "it" : "them"}.`,
-    notSent: (ref) => `${ref} ended before the package was asked. Nothing ran; it can be started again from its widget.`,
-    stopped: (ref) =>
-      `${ref} was stopped. The package may have finished part of it before the stop arrived; ` +
+    notSent: (what) => `${opening(what)} ended before the package was asked. Nothing ran; it can be started again from its widget.`,
+    stopped: (what) =>
+      `${opening(what)} was stopped. The package may have finished part of it before the stop arrived; ` +
       "check the result before starting it again.",
-    failed: (ref) =>
-      `${ref} failed. The package may have done part of it; check the result before starting it again.`,
-    interrupted: (ref) =>
-      `${ref} was interrupted when Clark restarted. The package may have finished part of it; ` +
+    failed: (what) =>
+      `${opening(what)} failed. The package may have done part of it; check the result before starting it again.`,
+    interrupted: (what) =>
+      `${opening(what)} was interrupted when Clark restarted. The package may have finished part of it; ` +
       "review it before retrying.",
   },
   githubPolling: {
     title: (repository) => `Cannot watch ${repository} yet`,
-    keepsFailing: (repository, failures, reason) =>
-      `Could not read the GitHub events of ${repository} after ${String(failures)} ${failures === 1 ? "try" : "tries"} (${reason}). Clark keeps trying, less and less often, and automations about this repository wait until it can read them.`,
+    keepsFailing: (repository, failures) =>
+      `Could not read the GitHub events of ${repository} after ${String(failures)} ${failures === 1 ? "try" : "tries"}. Clark keeps trying, less and less often, and automations about this repository wait until it can read them.`,
     tokenRefused: (secretName, repository, status) =>
       `GitHub refused the key “${secretName}” when Clark read the events of ${repository} (${String(status)}): the key may have expired or may not be allowed to read this repository. Ask Clark to save the key again; Clark tries again as soon as there is a new one.`,
     refused: (repository, status) =>

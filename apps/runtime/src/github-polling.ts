@@ -156,7 +156,7 @@ export function createGithubPolling(
     if (!refused && failures < NOTICE_AFTER_FAILURES) return;
     const say = noticeText(ownerLocale(services.runtime)).githubPolling;
     const body = !refused
-      ? say.keepsFailing(target.repository, failures, reason)
+      ? say.keepsFailing(target.repository, failures)
       : withToken
         ? say.tokenRefused(GITHUB_TOKEN_SECRET_NAME, target.repository, error.status)
         : say.refused(target.repository, error.status);

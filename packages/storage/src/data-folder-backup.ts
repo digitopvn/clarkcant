@@ -25,6 +25,13 @@ import { MIGRATIONS, recordedOldestBuild } from "./migrate.ts";
 const DATABASE = "node.sqlite";
 const IDENTITY = "identity.json";
 const BACKUPS = "backups";
+/**
+ * The dependency locks of installed packages, each named by its digest. A restore adds the copy's to the folder and
+ * moves none aside: a copy made before they were copied has none, and the database it brings back refers to them.
+ */
+const LOCKS = "locks";
+/** Held by a start or a restore (`holdDataFolderStart`). It never moves: a lock file that moved would no longer be one. */
+const START_LOCK = "start.lock";
 const FILES = "files";
 const MANIFEST = "manifest.json";
 const LAYOUT = 1;
@@ -36,8 +43,8 @@ const LEFT_OUT: ReadonlySet<string> = new Set([
   // Copied by SQLite, never as files.
   DATABASE, `${DATABASE}-wal`, `${DATABASE}-shm`, `${DATABASE}-journal`,
   BACKUPS,
-  // Held by the process that made them.
-  "locks",
+  // With the journal SQLite keeps beside it while it is held.
+  START_LOCK, `${START_LOCK}-journal`,
   // Sites Clark's own browser is signed in to. Signing in again is cheaper than one more copy of those sign-ins.
   "browser-profiles",
   // Uploads that were never finished.
@@ -171,7 +178,8 @@ function* walk(root: string, below = ""): Generator<Found> {
   }
   for (const entry of entries) {
     const path = below === "" ? entry.name : `${below}/${entry.name}`;
-    if (LEFT_OUT.has(path) || isLeftByRestore(path)) continue;
+    // Half of a lock that was being written as the copy was made is not a lock.
+    if (LEFT_OUT.has(path) || isLeftByRestore(path) || (below === LOCKS && path.endsWith(".partial"))) continue;
     let kind = kindOf(entry);
     if (kind === "link" && below === "") {
       const leadsTo = statSync(join(root, path), { throwIfNoEntry: false });
@@ -457,6 +465,13 @@ function inspect(folder: string): { manifest: DataFolderManifest; problems: stri
     }
   }
   problems.push(...manifest.links.filter(({ path }) => !staysInside(path)).map(({ path }) => `${String(path)} points outside the copy`));
+  // Anything listed below a link would be written through it, to wherever it leads. No copy of this node has that.
+  const linked = new Set<unknown>(manifest.links.map(({ path }) => path));
+  for (const { path } of [...manifest.files, ...manifest.links]) {
+    if (!staysInside(path)) continue;
+    const parts = path.split("/");
+    if (parts.some((_, at) => at > 0 && linked.has(parts.slice(0, at).join("/")))) problems.push(`${path} is listed below a link`);
+  }
   return { manifest, problems };
 }
 
@@ -503,6 +518,30 @@ export function dataFolderInUse(dataDir: string): boolean {
   } finally {
     db?.close();
   }
+}
+
+/** How long one start waits for another to be through before it gives up. */
+const START_WAIT_MS = 2_000;
+
+/**
+ * One start or restore at a time in a data folder: a start holds this from before it finishes a cut-off restore until its
+ * database steps are done. Without it, two that begin together both find the folder idle: they move the same files, one
+ * clears away the other's unfinished copy, and both take the same steps. The system lets go of the lock when the process
+ * ends, however it ends, so none is ever left behind.
+ */
+export function holdDataFolderStart(dataDir: string): () => void {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(join(dataDir, START_LOCK));
+  try {
+    db.exec(`PRAGMA busy_timeout = ${String(START_WAIT_MS)}`);
+    db.exec("BEGIN EXCLUSIVE");
+  } catch (cause) {
+    db.close();
+    // SQLITE_BUSY, also in its extended forms.
+    if ((Number((cause as { errcode?: unknown }).errcode) & 0xff) !== SQLITE_BUSY) throw cause;
+    throw new DataFolderError({ why: "in-use", dataDir: resolve(dataDir) });
+  }
+  return () => db.close();
 }
 
 /**
@@ -566,7 +605,8 @@ function writeMark(dataDir: string, mark: RestoreMark): void {
 }
 
 /** What the data folder holds as its own: everything but the copies and what restores leave. */
-const presentIn = (dataDir: string): string[] => readdirSync(dataDir).filter((name) => name !== BACKUPS && !isLeftByRestore(name));
+const presentIn = (dataDir: string): string[] =>
+  readdirSync(dataDir).filter((name) => name !== BACKUPS && name !== LOCKS && !name.startsWith(START_LOCK) && !isLeftByRestore(name));
 
 const isThere = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 
@@ -650,6 +690,29 @@ export interface RestoredDataFolder {
   before: string | undefined;
 }
 
+const isLock = (path: string): boolean => path.startsWith(`${LOCKS}/`);
+
+/**
+ * Add the copy's dependency locks to the ones that are there. It takes nothing away, so it needs no taking back and no
+ * finishing: it is done before the first thing moves. One that no longer reads as the copy has it is kept in `before`.
+ */
+function putLocksBack(folder: string, manifest: DataFolderManifest, dataDir: string, before: string): void {
+  for (const { path, digest } of manifest.files.filter((file) => isLock(file.path))) {
+    const below = path.split("/");
+    const target = join(dataDir, ...below);
+    const there = isThere(target);
+    if (there && digestOfFile(target) === digest) continue;
+    // Beside where it goes, which may be on another disk than the rest of the data.
+    const unfinished = `${target}.partial`;
+    rmSync(unfinished, { force: true });
+    if (copyFile(join(folder, FILES, ...below), unfinished).digest !== digest) throw new Error(`${path} is not what was checked`);
+    flushToDisk(unfinished);
+    if (there) copyFile(target, join(before, ...below));
+    renameSync(unfinished, target);
+    flushToDisk(dirname(target));
+  }
+}
+
 /**
  * Put a copy back. Nothing is deleted: what was there moves into the `backups` folder as it was.
  *
@@ -664,6 +727,23 @@ export function restoreDataFolder({ backup: folder, dataDir, now }: { backup: st
     if (dataFolderInUse(dataDir)) throw new DataFolderError({ why: "in-use", dataDir: resolve(dataDir) });
   };
   refuseInUse();
+  // A start that is copying the data has no database open meanwhile, so only this says it is there.
+  const release = holdDataFolderStart(dataDir);
+  try {
+    return moveIn({ folder, manifest, dataDir, now, refuseInUse });
+  } finally {
+    release();
+  }
+}
+
+/** The part of a restore that changes the data folder, with the folder held. */
+function moveIn({ folder, manifest, dataDir, now, refuseInUse }: {
+  folder: string;
+  manifest: DataFolderManifest;
+  dataDir: string;
+  now: () => string;
+  refuseInUse: () => void;
+}): RestoredDataFolder {
   /*
    * One that was cut off before this one is completed first, so that what it left is a whole folder to keep. One that
    * cannot be completed is what this restore is the way out of: what is there is kept aside like any other data, and its
@@ -685,11 +765,12 @@ export function restoreDataFolder({ backup: folder, dataDir, now }: { backup: st
     staged = stage(dataDir, stamp);
     const { digest } = copyFile(join(folder, "backup.sqlite"), join(staged, DATABASE));
     if (digest !== manifest.digest) throw new Error("the copied database is not the one that was checked");
-    for (const file of manifest.files) {
+    for (const file of manifest.files.filter(({ path }) => !isLock(path))) {
       const below = file.path.split("/");
       if (copyFile(join(folder, FILES, ...below), join(staged, ...below)).digest !== file.digest) throw new Error(`${file.path} is not what was checked`);
     }
-    for (const { path, to } of manifest.links) {
+    // Only lock files go back into the lock folder. A link there would need the folder moved aside.
+    for (const { path, to } of manifest.links.filter((link) => link.path !== LOCKS && !isLock(link.path))) {
       const link = join(staged, ...path.split("/"));
       mkdirSync(dirname(link), { recursive: true, mode: 0o700 });
       symlinkSync(to, link);
@@ -707,6 +788,7 @@ export function restoreDataFolder({ backup: folder, dataDir, now }: { backup: st
     const present = presentIn(dataDir);
     refuseInUse();
     if (present.length > 0) mkdirSync(before, { mode: 0o700 });
+    putLocksBack(folder, manifest, dataDir, before);
     const under = (path: string): string => relative(resolve(dataDir), resolve(path));
     mark = { backup: basename(folder), staged: under(staged), before: under(before), phase: "moving-out", pid: process.pid, host: hostname() };
     writeMark(dataDir, mark);

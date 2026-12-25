@@ -135,7 +135,8 @@ import { answerSymbolQuestion } from "../spoken-symbol-turn.ts";
 import { resolveLiveSections } from "../mini-app-data.ts";
 import { packageResourceGrant } from "../package-resources.ts";
 import { resourceProfilePolicy } from "../service-host.ts";
-import { WorkAbort, nodeWork } from "../work-supervisor.ts";
+import { isDataClassUnavailable } from "../send-boundary.ts";
+import { SpokenError, WorkAbort, nodeWork } from "../work-supervisor.ts";
 import { folderRetryId, isProjectToken, projectCorrection, verifiedLookupId } from "../local-project-turn.ts";
 import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
 import { rememberedTurn } from "../memory-forget-turn.ts";
@@ -1122,11 +1123,13 @@ function backgroundEndingReply(
   if (reason instanceof WorkAbort) {
     if (reason.cause_ === "shutdown") return undefined;
     if (reason.cause_ === "stopped") return say.stoppedReply(title);
-    // A deadline is worded here, from the limit it carries; anything else keeps the reason it was given.
-    const why = reason.cause_ === "deadline" && reason.limitMs !== undefined ? say.deadline(text.duration(reason.limitMs)) : reason.message;
-    return say.failedReply(why);
+    // A deadline is worded here, from the limit it carries.
+    if (reason.cause_ === "deadline" && reason.limitMs !== undefined) return say.failedReply(say.deadline(text.duration(reason.limitMs)));
   }
-  return say.failed(cause instanceof Error ? cause.message : String(cause));
+  // A model that may not receive the data says which, and what to change: written for the person, like a `SpokenError`.
+  if (cause instanceof SpokenError || isDataClassUnavailable(cause)) return say.failedReply(cause.message.replace(/\.$/u, ""));
+  process.stderr.write(`background: “${title}” did not finish (${cause instanceof Error ? cause.message : String(cause)})\n`);
+  return say.failed;
 }
 
 /**
@@ -1614,7 +1617,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
        */
       const needsOwnTurn = attachedFiles || imageToolScope(text, "chat", []) === "website";
       if (action === "steer" || (action === "background" && needsOwnTurn)) {
-        if (!needsOwnTurn && (await control.steer(conversationId, text, composerSurface(request).origin))) {
+        const from = composerSurface(request);
+        if (!needsOwnTurn && (await control.steer(conversationId, text, from.origin, undefined, from.surface !== undefined && from.origin === "person"))) {
           return json(202, {
             accepted: true,
             resolution: "steered",
@@ -1904,13 +1908,11 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     const parsed = readJson(request);
     if (!parsed.ok) return parsed.response;
 
-    // Held back until the turn is over, like the plain message route: the page runs it when it hears the answer was taken.
-    const hostControl: AppIntentDecision[] = [];
-    const answered = await answerQuestionForNode(services, {
+    const answer = (onAppIntent: (decision: AppIntentDecision) => void) => answerQuestionForNode(services, {
       conversationId,
       principal,
       questionId,
-      onAppIntent: (decision) => void hostControl.push(decision),
+      onAppIntent,
       text: parsed.value.text,
       optionIds: parsed.value.optionIds,
       confirmed: parsed.value.confirmed,
@@ -1919,10 +1921,36 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       // Who answered, from the surface mark like a message: the page's card, or a program on a machine surface.
       origin: composerSurface(request).origin,
     });
-    if (!answered.ok) {
-      const status = answered.code === "QUESTION_NOT_FOUND" ? 404 : 409;
-      return fail(status, answered.code, answered.message);
+    const refusedStatus = (code: string): number => (code === "QUESTION_NOT_FOUND" ? 404 : 409);
+
+    // A page that reads the answer as a stream runs what Clark asks of the screen while the turn goes on, so Clark
+    // hears whether it was done, as with a streamed message.
+    if (request.headers.accept?.includes("text/event-stream")) {
+      return {
+        status: 200,
+        body: null,
+        stream: {
+          contentType: "text/event-stream",
+          run: async (send) => {
+            try {
+              const answered = await answer((decision) => {
+                services.hostControl.expect(decision);
+                send(sse("host-control", { decision }));
+              });
+              if (!answered.ok) return send(sse("error", { status: refusedStatus(answered.code), code: answered.code, message: answered.message }));
+              send(sse("done", { ok: true, note: answered.note, timeline: buildTimeline(services, { conversationId }) }));
+            } catch (cause) {
+              send(sse("error", { status: 500, code: "TURN_FAILED", message: cause instanceof Error ? cause.message : String(cause) }));
+            }
+          },
+        },
+      };
     }
+
+    // Without a stream it is held back until the turn is over, like the plain message route: the caller runs it then.
+    const hostControl: AppIntentDecision[] = [];
+    const answered = await answer((decision) => void hostControl.push(decision));
+    if (!answered.ok) return fail(refusedStatus(answered.code), answered.code, answered.message);
 
     return json(200, {
       ok: true,
@@ -2952,7 +2980,7 @@ async function runApprovedChannelTool(
   },
 ): Promise<{ ok: true; outcome?: string; continuation?: string } | { ok: false; code: string; message: string }> {
   const say = hostText(input.locale).channels;
-  const notRun = (code: string, reason: string): { ok: false; code: string; message: string } => {
+  const notRun = (code: string, why: "call-changed" | "chat-gone", reason: string): { ok: false; code: string; message: string } => {
     // The approval is spent, so the card is answered here too, or it would keep offering Approve.
     appendHostReply(services, {
       conversationId: input.conversationId,
@@ -2961,7 +2989,7 @@ async function runApprovedChannelTool(
           type: "tool-activity",
           toolCallId: `channel-tool-${input.approvalId}`,
           name: input.call.tool,
-          label: say.toolApprovedNotRun(reason),
+          label: say.toolApprovedNotRun(why),
           status: "failed",
           args: { approvalId: input.approvalId, decision: "granted" },
           startedAt: input.at,
@@ -2973,11 +3001,11 @@ async function runApprovedChannelTool(
     return { ok: false, code, message: reason };
   };
   if (channelToolDigest(input.payload) !== input.operationDigest) {
-    return notRun("APPROVAL_DIGEST_MISMATCH", "the call changed after it was shown");
+    return notRun("APPROVAL_DIGEST_MISMATCH", "call-changed", "the call changed after it was shown");
   }
   const binding = getChannelBinding(services.runtime.db, input.call.bindingId);
   if (binding === undefined || binding.state !== "active" || binding.conversationId !== input.conversationId) {
-    return notRun("CHANNEL_BINDING_UNAVAILABLE", "the chat it was asked from is no longer connected here");
+    return notRun("CHANNEL_BINDING_UNAVAILABLE", "chat-gone", "the chat it was asked from is no longer connected here");
   }
   appendAuditEvent(services.runtime.db, {
     auditId: services.conductor.newId("audit"),

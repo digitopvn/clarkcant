@@ -300,6 +300,9 @@ export function openApiDocument(): Record<string, unknown> {
       "/conversations/{conversationId}/questions/{questionId}/answer": {
         post: {
           summary: "Answer a question Clark asked",
+          description:
+            "Answers { ok, note, timeline, hostControl? }. With Accept: text/event-stream it is Server-Sent Events instead: " +
+            "host-control while the turn goes on, then done { ok, note, timeline } or error { status, code, message }.",
           parameters: [conversationId, questionId],
           requestBody: {
             content: {

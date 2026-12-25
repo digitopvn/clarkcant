@@ -22,7 +22,8 @@ if (NODE_PORT === undefined || NODE_PORT === "") {
 const GATEWAY = `http://127.0.0.1:${NODE_PORT}`;
 const PACKAGE = "com.example.notes";
 const FRAME = "[data-pin-live] [data-widget-frame]";
-const EXPORT = "com.example.notes.export@1";
+/** What the package calls that work, which is how the conversation names it. */
+const EXPORT_NAME = "Export the notes to a text file, step by step, as a job the widget can follow and stop";
 
 function token(): string {
   const parsed = JSON.parse(readFileSync(join(DATA_DIR, "identity.json"), "utf8")) as { localToken?: unknown };
@@ -123,7 +124,7 @@ test("a press starts a job whose service progress survives a remount, and the wi
   await expect(resumed).toContainText("may already have completed its effect");
   await expect(widget.locator("[data-notes-export-cancel]")).toBeDisabled();
   // The node's note, in its owner's language: the suite's node keeps the default, Vietnamese.
-  await expect(page.getByText(`Việc ${EXPORT} của gói đã bị dừng`).last()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(`Việc “${EXPORT_NAME}” của gói đã bị dừng`).last()).toBeVisible({ timeout: 30_000 });
 });
 
 test("a finished job hands the widget its file by reference and says so in the conversation", async ({ page }) => {
@@ -136,14 +137,14 @@ test("a finished job hands the widget its file by reference and says so in the c
   await expect(job).toContainText("Exported");
   await expect(job).toHaveAttribute("data-notes-job-files", /\S/);
   // The node's note, in its owner's language: the suite's node keeps the default, Vietnamese.
-  await expect(page.getByText(`Việc ${EXPORT} của gói đã xong`).last()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(`Việc “${EXPORT_NAME}” của gói đã xong`).last()).toBeVisible({ timeout: 30_000 });
   // The same ending is in the inbox, so it is found again after the conversation has moved on, its title in the same
   // language as its body.
   const inbox = (await (await page.request.get(`${GATEWAY}/inbox`, { headers: { authorization: `Bearer ${token()}` } })).json()) as {
     notices: { title: string; body?: string }[];
   };
   expect(inbox.notices).toContainEqual(
-    expect.objectContaining({ title: "Việc của một gói đã xong", body: expect.stringContaining(`Việc ${EXPORT} của gói đã xong`) }),
+    expect.objectContaining({ title: "Việc của một gói đã xong", body: expect.stringContaining(`Việc “${EXPORT_NAME}” của gói đã xong`) }),
   );
 });
 

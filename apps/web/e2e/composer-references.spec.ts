@@ -373,7 +373,8 @@ async function checkProjectBranch(page: Page, request: APIRequestContext, words:
     await expect(page.locator('.cc-row[data-role="assistant"]').last()).toContainText(
       `getUserID · names/legacy.ts · demo-app · dev (${revision.slice(0, 12)})`,
     );
-    expect(await (await response).json()).toMatchObject({ timeline: { metadata: { taskCount: 0 } } });
+    const done = /^event: done\ndata: (.*)$/mu.exec(await (await response).text())?.[1] ?? "{}";
+    expect(JSON.parse(done)).toMatchObject({ timeline: { metadata: { taskCount: 0 } } });
     await expect(composer(page)).toHaveValue(draft);
     await expect(page.locator('[data-reference-chip="demo-app"]')).toBeVisible();
     expect(demoGit("branch", "--show-current")).toBe("main");

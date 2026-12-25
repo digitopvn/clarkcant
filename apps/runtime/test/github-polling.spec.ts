@@ -402,7 +402,7 @@ describe("a private repository, and GitHub refusing", () => {
     const told = notices();
     expect(told).toHaveLength(1);
     expect(told[0]?.body).toContain("sau 3 lần thử");
-    expect(told[0]?.body).toContain("502");
+    expect(told[0]?.body).not.toContain("502");
   });
 
   it("says a refusal at once even after other failures, and once more only after the repository has answered", async () => {

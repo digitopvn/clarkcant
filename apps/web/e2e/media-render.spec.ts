@@ -25,7 +25,8 @@ if (NODE_PORT === undefined || NODE_PORT === "") {
 }
 const GATEWAY = `http://127.0.0.1:${NODE_PORT}`;
 const PACKAGE = "com.clarkcant.reference.media-render";
-const CAPABILITY = "com.clarkcant.reference.media-render.render@1";
+/** What the package calls that work, which is how the conversation names it. */
+const CAPABILITY_NAME = "Render a WAV clip with a gain change and a trim, reading it from the host a chunk at a time";
 const FRAME = "[data-pin-live] [data-widget-frame]";
 const POLICY_KEY = "execution.policy";
 
@@ -217,7 +218,7 @@ test("a clip larger than one chunk renders with the service's progress, and its 
   const digest = (await widget.locator("[data-media-digest]").getAttribute("data-media-digest")) ?? "";
   expect(digest).toMatch(/^sha256:[0-9a-f]{64}$/);
   // The node's note, in its owner's language: the suite's node keeps the default, Vietnamese.
-  await expect(page.getByText(`Việc ${CAPABILITY} của gói đã xong`).last()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(`Việc “${CAPABILITY_NAME}” của gói đã xong`).last()).toBeVisible({ timeout: 30_000 });
   await page.screenshot({ path: testInfo.outputPath("media-render-1280-light.png"), fullPage: true });
 
   // Saved through the host's prompt, the file is the render the digest names: the trimmed clip, at the new gain.
@@ -288,7 +289,7 @@ test("Escape stops a render mid-way, and the stopped render leaves no file", asy
   // Focus goes back to Render, so a keyboard user can start again where they were.
   await expect(widget.locator("[data-media-render]")).toBeFocused();
   // The node's note, in its owner's language: the suite's node keeps the default, Vietnamese.
-  await expect(page.getByText(`Việc ${CAPABILITY} của gói đã bị dừng`).last()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(`Việc “${CAPABILITY_NAME}” của gói đã bị dừng`).last()).toBeVisible({ timeout: 30_000 });
 
   // The node's own snapshot of the stopped job carries no file: nothing was finalized as the render.
   const snapshot = await widget.locator("body").evaluate(async (_body, ref) => {

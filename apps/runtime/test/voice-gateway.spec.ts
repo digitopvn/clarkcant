@@ -1312,10 +1312,12 @@ describe("one spoken turn with selected files", () => {
         },
         interrupt: () => { throw new Error("An addition cannot cancel work"); },
         runInBackground: async () => { throw new Error("An addition cannot fork work"); },
-        steer: async (id, text, origin, target) => {
+        steer: async (id, text, origin, target, asked) => {
           joined.push(text);
+          // An addition is one of a fixed few requirements for the work going on, never a change to the canvas, so it
+          // joins that work whoever's turn it is rather than being skipped.
           verified = id === CONVERSATION && origin === "person" && !!target &&
-            target.commandLimit === limit && target.current();
+            target.commandLimit === limit && target.current() && asked === undefined;
           if (mode === "unknown outcome") throw new Error("Disconnected");
           return mode === "accepted";
         },

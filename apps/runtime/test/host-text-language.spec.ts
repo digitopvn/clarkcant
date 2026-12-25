@@ -345,17 +345,17 @@ describe("an inbox notice the node records follows its owner's interface languag
     const { title, body, note } = await interruptedJob();
     expect(title).toBe("A package did not finish its work");
     expect(body).toBe(
-      "example.export@1 was interrupted when Clark restarted. The package may have finished part of it; review it before retrying.",
+      "Its work was interrupted when Clark restarted. The package may have finished part of it; review it before retrying.",
     );
     expect(`${title} ${body ?? ""}`).not.toMatch(VIETNAMESE_LETTER);
-    expect(note).toContain("example.export@1 was interrupted");
+    expect(note).toContain("Its work was interrupted");
   });
 
   it("words a package job's notice title and body in one language: Vietnamese by default", async () => {
     const { title, body, note } = await interruptedJob();
     expect(title).toBe("Việc của một gói không xong");
-    expect(body).toMatch(/^Việc example\.export@1 của gói bị gián đoạn khi Clark khởi động lại\./u);
-    expect(note).toContain("Việc example.export@1 của gói bị gián đoạn");
+    expect(body).toMatch(/^Việc được giao của gói bị gián đoạn khi Clark khởi động lại\./u);
+    expect(note).toContain("Việc được giao của gói bị gián đoạn");
   });
 
   /** Record a notice whose title cleans down to nothing, as one a paired node sent can, and read its title back. */
@@ -417,14 +417,14 @@ describe("the host's catalog", () => {
       en.tasks.taskInterrupted("ship it"),
       en.tasks.projectSessionOpened("clarkcant", "www/clarkcant", "node", "package.json"),
       en.automation.refused("Triage", en.automation.timer, "no grant"),
-      en.automation.notStarted(undefined, en.automation.anySignal, "boom"),
-      en.automation.parked("Triage", en.automation.signal("issues.opened", " (issue 7)", "acme/widgets"), "busy"),
-      en.automation.waitingForCapability("project.work"),
+      en.automation.notStarted(undefined, en.automation.anySignal),
+      en.automation.parked("Triage", en.automation.signal({ from: "github", family: "issue", id: "7", repository: "acme/widgets" }), "busy"),
+      en.automation.waitingForCapability,
       en.automation.noOriginRemote("/w", "acme/widgets"),
       en.automation.wrongClone("/w", en.automation.notGitHubRemote, "github.com/acme/widgets"),
       en.automation.noLiveGrant("node_b"),
       en.automation.started("Triage", en.automation.timer),
-      en.automation.deadSignal("issues.opened", "boom"),
+      en.automation.deadSignal(en.automation.signal({ from: "webhook", source: "builds" })),
       en.miniApp.templateSummary(en.miniApp.templateTitle.overview, 3, 1),
       en.miniApp.layoutTitle,
       en.questions.expired,
@@ -436,7 +436,7 @@ describe("the host's catalog", () => {
       en.delegation.handedOverRunning("node_b", "“triage”"),
       en.delegation.resultLost("node_b"),
       en.delegation.pairingEnded("node_b"),
-      en.files.summary([en.files.received("notes.md"), en.files.notTaken("big.bin", undefined)].join("; ")),
+      en.files.summary([en.files.received("notes.md"), en.files.notTaken("big.bin")].join("; ")),
       en.files.receivedLater("notes.md", "node_b", "task_1"),
       en.files.receivedEvidence("notes.md", 12, "node_b"),
       en.confirmations.declined,
@@ -456,17 +456,18 @@ describe("the host's catalog", () => {
       "/w is a clone of github.com/acme/other, not github.com/acme/widgets",
     );
     expect(repositoryBindingRefusal(signal, ["/w"], elsewhere, hostText("vi").automation)).toBe(
-      "/w là bản clone của github.com/acme/other, không phải github.com/acme/widgets",
+      "/w là bản sao của github.com/acme/other, không phải github.com/acme/widgets",
     );
     expect(repositoryBindingRefusal(signal, ["/w"], () => undefined, hostText("vi").automation)).toBe(
-      "/w không có remote origin nên không thể đối chiếu với acme/widgets",
+      "/w không có địa chỉ gốc (origin) nên không thể đối chiếu với acme/widgets",
     );
   });
 
   it("keeps the Vietnamese words the node wrote before", () => {
     const vi = hostText();
     expect(vi.tasks.stopped('"ship it"')).toBe('Đã dừng "ship it". Không có việc nào đang chạy nên không còn gì đang chờ.');
-    expect(vi.automation.signal("issues.opened", "", "acme/widgets")).toBe("issues.opened ở acme/widgets");
+    expect(vi.automation.signal({ from: "github", family: "issue", id: "7", repository: "acme/widgets" })).toBe("tin từ GitHub về issue #7 ở acme/widgets");
+    expect(vi.automation.signal({ from: "github", family: "check_suite", id: "991", repository: undefined })).toBe("tin từ GitHub về lượt kiểm tra");
     expect(vi.duration(90_000)).toBe("2 phút");
     expect(vi.questions.expired).toBe("Câu hỏi đã hết hạn");
     expect(vi.files.summary(vi.files.received("notes.md"))).toBe("Tệp: đã nhận notes.md.");

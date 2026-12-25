@@ -222,6 +222,8 @@ describe("a tool made from tables a person changed", () => {
     const mixed = await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.toolId}/preview`, { sources: [euros, ZONES], bindings: [items, both[1]] });
     expect(mixed.body).toMatchObject({ ready: false, problems: expect.arrayContaining([expect.stringMatching(/“Thành tiền”.*EUR.*VND/u)]) });
     expect(mixed.body.reasons).toContainEqual({ kind: "mixed-units", what: "Thành tiền", units: ["EUR", "VND"] });
+    const said = (mixed.body.reasons ?? []).map((reason) => JSON.stringify({ ...reason, ...("units" in reason ? { units: [...reason.units].sort() } : {}) }));
+    expect(new Set(said).size).toBe(said.length);
     const opened = await open(first, saved.toolId, { sources: [euros, zones], bindings: [items, keep("data-2", "zones", "fee", "Phí (EUR)")] });
     expect(opened.status, JSON.stringify(opened.body)).toBe(201);
     const { spec } = await first.live(opened.body.instanceId);
@@ -566,7 +568,7 @@ describe("a tool made from a list with controls over it", () => {
     const priced = (convert: { how: "keep" } | { how: "rate"; rate: number }) => ({ sources, bindings: [{ inputId: "data-1", sourceId: "s", fields: { price: { column: "price", convert } } }] });
     // Kept in đồng, every row costs more than the 200 the slider ends at, and the table would open empty.
     const kept = await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.body.toolId}/preview`, priced({ how: "keep" }));
-    expect([kept.body.ready, kept.body.problems]).toEqual([false, ['a control narrows "Giá" by an amount in USD, so amounts in VND need a rate']]);
+    expect([kept.body.ready, kept.body.problems]).toEqual([false, ['Bộ lọc khoảng của “Giá” tính bằng USD, nên cần tỷ giá cho số tiền bằng VND.']]);
     const rated = await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.body.toolId}/preview`, priced({ how: "rate", rate: 0.00004 }));
     expect([rated.body.ready, rated.body.problems]).toEqual([true, []]);
   });

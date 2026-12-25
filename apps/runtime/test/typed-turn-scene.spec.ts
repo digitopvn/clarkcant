@@ -333,6 +333,25 @@ describe("a request for the canvas that is Clark's to carry out", () => {
     expect(await answer({ "x-clarkcant-surface": "mcp" })).not.toHaveProperty("hostControl");
   });
 
+  it("hears from the screen that it was done when a clicked answer is read as a stream", async () => {
+    await canvas(["one", "Ghi chú họp", 0, 0]);
+    await type("xóa ghi chú đi");
+    const asked = createQuestion(interactionDepsFor(services, TALK), { question: "Bạn chắc chứ?", kind: "confirm" });
+    if (!asked.ok) throw new Error("test setup: the question was not created");
+    const scripted = services.conductor.respondWithModel as NonNullable<typeof services.conductor.respondWithModel>;
+    services.conductor.respondWithModel = async (input) => scripted({ ...input, text: "xóa hết mọi thứ trên canvas" });
+    const response = await call("POST", `/conversations/${TALK}/questions/${asked.interaction.questionId}/answer`, { confirmed: true }, { ...PERSONS, accept: "text/event-stream" });
+    const names: string[] = [];
+    await response.stream?.run(async (frame) => {
+      const [, name = "", data = "{}"] = /^event: (\S+)\ndata: (.*)$/m.exec(String(frame)) ?? [];
+      names.push(name);
+      // The page carries it out and says so while the turn is still going on.
+      if (name === "host-control") services.hostControl.settle((JSON.parse(data) as { decision: { controlId: string } }).decision.controlId, { ran: true, say: "Xong." });
+    });
+    expect(names).toEqual(["host-control", "done"]);
+    expect(said).not.toMatch(/chưa xác nhận được/);
+  });
+
   it("does not take a yes to a question a program's request raised as the person asking for all of it", async () => {
     await canvas(["one", "Ghi chú họp", 0, 0]);
     await type("hỏi rồi xóa hết", undefined, {}, { "x-clarkcant-surface": "mcp" });

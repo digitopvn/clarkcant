@@ -4,6 +4,18 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const left = [];
+const startedBy = process.ppid;
+
+/**
+ * Wait for the test to release `marker`. A stand-in whose folder was removed, or whose starter has gone, has nobody
+ * left to release it, and ends instead of polling for ever.
+ */
+async function released(home, marker) {
+  while (!existsSync(state(home, `go-${marker}`))) {
+    if (!existsSync(state(home, "")) || process.ppid !== startedBy) process.exit(1);
+    await sleep(20);
+  }
+}
 /** The node was started with nothing but the stand-ins on its path, and a command needs the machine's own tools. */
 const windows = process.platform === "win32" ? JSON.parse(readFileSync(new URL("./shell.json", import.meta.url), "utf8")) : undefined;
 const sh = windows?.sh ?? "/bin/sh";
@@ -72,13 +84,13 @@ export async function follow(words, home, { readOnly = false, ask, act = async (
       const id = await act({ kind: "command-start", command });
       await act({ kind: "command-output", id, text: `started ${marker}\n` });
       writeFileSync(state(home, `at-${marker}`), "");
-      while (!existsSync(state(home, `go-${marker}`))) await sleep(20);
+      await released(home, marker);
       await act({ kind: "command-end", id, command, status: 0, output: `started ${marker}\nfinished ${marker}\n` });
     } else if (name === "leave") {
       left.push(spawn(sh, ["-c", rest], { detached: true, stdio: "ignore", env: shell }));
     } else if (name === "wait") {
       writeFileSync(state(home, `at-${rest}`), "");
-      while (!existsSync(state(home, `go-${rest}`))) await sleep(20);
+      await released(home, rest);
     } else if (name === "stubborn") {
       process.on("SIGTERM", () => undefined);
     } else if (name === "crash") {

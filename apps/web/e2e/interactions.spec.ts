@@ -60,3 +60,37 @@ test("a question is asked, answered, and the answer opens the next turn", async 
   // the markdown body), and this assertion is about the answer having arrived, not about how many times it is drawn.
   await expect(page.getByText("Fixture: tui đã nhận câu trả lời").first()).toBeVisible({ timeout: 30_000 });
 });
+
+test("an answer still being worked on does not come back into a conversation started since", async ({ page }) => {
+  await openApp(page);
+  await page.locator("[data-composer]").fill("/new");
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[data-host-card="question"]')).toHaveCount(0);
+
+  await page.locator("[data-composer]").fill("hỏi tui chọn");
+  await page.locator("[data-send]").click();
+  const card = page.locator('[data-host-card="question"]').first();
+  await expect(card.locator('[data-question-option="production"]')).toBeVisible({ timeout: 20_000 });
+
+  // The answer is held on its way, as a turn that takes a while would hold it.
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/questions/*/answer", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await card.locator('[data-question-option="production"]').click();
+  await page.locator("[data-composer]").fill("/new");
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[data-host-card="question"]')).toHaveCount(0);
+
+  const answered = page.waitForResponse((reply) => reply.request().method() === "POST" && reply.url().endsWith("/answer"));
+  release();
+  await (await answered).finished();
+  // Time for the page to act on what it has just read.
+  await page.waitForTimeout(1_000);
+  await expect(page.locator('[data-host-card="question"]')).toHaveCount(0);
+  await expect(page.getByText("Fixture: tui đã nhận câu trả lời")).toHaveCount(0);
+});

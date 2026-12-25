@@ -6,6 +6,7 @@ import {
   type JobStatus,
   type Instant,
   nowInstant,
+  type CapabilityRef,
 } from "@clarkcant/contracts";
 import {
   failInterruptedJobs,
@@ -19,6 +20,7 @@ import {
   type Database,
 } from "@clarkcant/storage";
 
+import { getCapability } from "@clarkcant/core";
 import type { WorkSupervisor } from "./work-supervisor.ts";
 import type { McpToolResult } from "@clarkcant/mcp-adapters";
 import type { ArtifactBrokerDeps } from "./artifact-broker.ts";
@@ -104,9 +106,10 @@ export function jobEndNotice(
   job: Pick<JobRecord, "capabilityRef" | "status" | "resultRefs">,
   outcome: Pick<JobRunOutcome, "status" | "sent">,
   language: AppIntentLocale = "vi",
+  name?: string,
 ): string {
   const say = noticeText(language).packageJobEnded;
-  const ref = job.capabilityRef;
+  const ref = name === undefined ? say.unnamed : `“${name}”`;
   if (outcome.status === "completed") {
     if (job.resultRefs.length === 0) return say.completed(ref);
     const names = job.resultRefs.slice(0, NAMED_RESULTS).map((result) => `“${result.name}”`).join(", ");
@@ -115,6 +118,17 @@ export function jobEndNotice(
   if (outcome.sent === false) return say.notSent(ref);
   if (outcome.status === "cancelled") return say.stopped(ref);
   return say.failed(ref);
+}
+
+/** What the package calls this work, which is how a person knows it; nothing when this node no longer has it. */
+export function capabilityName(db: Database, nodeId: string, ref: CapabilityRef): string | undefined {
+  const summary = getCapability({ db, nodeId }, ref, nodeId)?.summary.trim().replace(/[.。]+$/u, "");
+  return summary === "" ? undefined : summary;
+}
+
+function quotedCapabilityName(db: Database, nodeId: string, ref: CapabilityRef, language: AppIntentLocale): string {
+  const name = capabilityName(db, nodeId, ref);
+  return name === undefined ? noticeText(language).packageJobEnded.unnamed : `“${name}”`;
 }
 
 export function createPackageJobHost(input: {
@@ -166,7 +180,7 @@ export function createPackageJobHost(input: {
     if (job.conversationId !== undefined) {
       try {
         const language = input.language?.() ?? "vi";
-        input.report?.(job.conversationId, jobEndNotice(job, outcome, language), job, language);
+        input.report?.(job.conversationId, jobEndNotice(job, outcome, language, capabilityName(input.db, input.nodeId, job.capabilityRef)), job, language);
       } catch {
         // Reporting is best effort; the persisted job and effect ledger remain authoritative.
       }
@@ -185,7 +199,7 @@ export function createPackageJobHost(input: {
     list: () => listOpenJobs(input.db, input.nodeId).map((job) => ({
       workId: job.jobId,
       kind: "job",
-      title: job.capabilityRef,
+      title: capabilityName(input.db, input.nodeId, job.capabilityRef) ?? job.capabilityRef,
       state: job.status === "queued" ? "queued" : "running",
       ...(job.conversationId === undefined ? {} : { conversationId: job.conversationId }),
       startedAt: job.startedAt ?? job.createdAt,
@@ -321,7 +335,7 @@ export function createPackageJobHost(input: {
           const language = input.language?.() ?? "vi";
           input.report?.(
             job.conversationId,
-            noticeText(language).packageJobEnded.interrupted(job.capabilityRef),
+            noticeText(language).packageJobEnded.interrupted(quotedCapabilityName(input.db, input.nodeId, job.capabilityRef, language)),
             { jobId: job.jobId, status: "failed" },
             language,
           );

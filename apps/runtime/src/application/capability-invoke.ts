@@ -31,7 +31,7 @@ import { describeArtifact, readArtifactRangeAsync } from "../artifact-broker.ts"
 import { type HostText, hostText } from "../host-text.ts";
 import { ServiceCallError, type ServiceArtifactInput, type ServiceHost } from "../service-host.ts";
 import type { NodeServices } from "../services.ts";
-import type { PackageJobHost, JobRunOutcome } from "../job-host.ts";
+import { capabilityName, type PackageJobHost, type JobRunOutcome } from "../job-host.ts";
 
 /**
  * Calling a package's service capability, whoever asked.
@@ -846,7 +846,10 @@ export async function runApprovedCapability(
         : outcome.kind === "refused"
           ? outcome.message
           : "not run";
-  const label = approvalWords(deps, now).capabilityRan(outcome.kind === "job" ? "job" : succeeded ? "done" : "failed", ref);
+  const label = approvalWords(deps, now).capabilityRan(
+    outcome.kind === "job" ? "job" : succeeded ? "done" : "failed",
+    capabilityName(deps.db, deps.nodeId, ref),
+  );
   const block: MessageBlock = {
     type: "tool-activity",
     toolCallId: `invoke-${input.approvalId}`,
