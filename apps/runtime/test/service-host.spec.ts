@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -20,9 +20,11 @@ import {
 } from "@clarkcant/contracts";
 import {
   EXECUTION_POLICY_PREFERENCE_KEY,
+  cachedGitPath,
   getCapability,
   installFromEntry,
   registerCapability,
+  rememberListedAddress,
   uninstallPackage,
   writeRegisteredPreference,
 } from "@clarkcant/core";
@@ -705,6 +707,160 @@ describe("a package installed again after it was uninstalled", () => {
   });
 });
 
+describe("a service's private data and the source it came from", () => {
+  const fromNpm = (name: string) => ({ fetchedFrom: { kind: "npm", name } });
+  const fromFolder = { fetchedFrom: { kind: "local" } };
+
+  /** Install the package from one source, note what its service says it holds, add a note, and uninstall it again. */
+  async function installAndNote(
+    serviceHost: ServiceHost,
+    code: string,
+    source: Record<string, unknown>,
+    text: string,
+  ): Promise<string> {
+    activate(`${PACKAGE}@1.0.0:${code}`, "1.0.0", source);
+    await running(serviceHost);
+    const listed = await invokeCapability(invokeDeps(), { ref: LIST, args: {}, source: "agent" });
+    expect(listed).toMatchObject({ kind: "done" });
+    expect(await invokeCapability(invokeDeps(), { ref: ADD, args: { text }, source: "agent" })).toMatchObject({ kind: "done" });
+    uninstall();
+    await serviceHost.reconcile();
+    return JSON.stringify(listed);
+  }
+
+  /** Every file below the services folder, so a test can say that what was written is still there. */
+  function storedText(folder = join(dir, "services")): string {
+    return readdirSync(folder, { withFileTypes: true })
+      .map((entry) => (entry.isDirectory() ? storedText(join(folder, entry.name)) : readFileSync(join(folder, entry.name), "utf8")))
+      .join("\n");
+  }
+
+  /** What a node that did not yet record whose a folder is leaves: the private folders, and nothing beside them. */
+  function forgetOwners(): void {
+    for (const packageFolder of readdirSync(join(dir, "services"))) {
+      const at = join(dir, "services", packageFolder);
+      for (const entry of readdirSync(at, { withFileTypes: true })) if (entry.isFile()) unlinkSync(join(at, entry.name));
+    }
+  }
+
+  it("is not read by another npm package under the same ids, and goes back to the one that wrote it", async () => {
+    const serviceHost = start();
+    await installAndNote(serviceHost, "code_a", fromNpm("@first/notes"), "của gói đầu");
+
+    const other = await installAndNote(serviceHost, "code_b", fromNpm("@second/notes"), "của gói sau");
+    expect(other).not.toContain("của gói đầu");
+    // Nothing was removed to make room.
+    expect(storedText()).toContain("của gói đầu");
+
+    const again = await installAndNote(serviceHost, "code_c", fromNpm("@first/notes"), "lần nữa");
+    expect(again).toContain("của gói đầu");
+    expect(again).not.toContain("của gói sau");
+    expect(await installAndNote(serviceHost, "code_d", fromNpm("@second/notes"), "nữa")).toContain("của gói sau");
+  });
+
+  it("is continued by a folder install, which does not hand it on to another source", async () => {
+    const serviceHost = start();
+    await installAndNote(serviceHost, "code_a", fromNpm("@first/notes"), "từ npm");
+    expect(await installAndNote(serviceHost, "code_b", fromFolder, "từ thư mục")).toContain("từ npm");
+
+    const other = await installAndNote(serviceHost, "code_c", { fetchedFrom: { kind: "git", url: "https://example.com/notes.git" } }, "từ git");
+    expect(other).not.toContain("từ npm");
+    expect(other).not.toContain("từ thư mục");
+    expect(await installAndNote(serviceHost, "code_d", fromNpm("@first/notes"), "về npm")).toContain("từ thư mục");
+  });
+
+  it("written first by a folder install goes to the published package installed after it, and then stays with that one", async () => {
+    const serviceHost = start();
+    await installAndNote(serviceHost, "code_a", fromFolder, "đang phát triển");
+    expect(await installAndNote(serviceHost, "code_b", fromNpm("@first/notes"), "đã phát hành")).toContain("đang phát triển");
+    expect(await installAndNote(serviceHost, "code_c", fromNpm("@second/notes"), "gói khác")).not.toContain("đang phát triển");
+  });
+
+  it("written before the source was kept beside it stays with the source that wrote it", async () => {
+    await installAndNote(start(), "code_a", fromNpm("@first/notes"), "ghi từ trước");
+    await host?.stopAll();
+    forgetOwners();
+
+    // The node as it starts next, before anything else is installed.
+    const serviceHost = start();
+    expect(await installAndNote(serviceHost, "code_b", fromNpm("@second/notes"), "gói khác")).not.toContain("ghi từ trước");
+    expect(await installAndNote(serviceHost, "code_c", fromNpm("@first/notes"), "trở lại")).toContain("ghi từ trước");
+  });
+
+  it("written before the source was kept is not given to a later install that never ran a service", async () => {
+    await installAndNote(start(), "code_a", fromNpm("@first/notes"), "ghi từ trước");
+    await host?.stopAll();
+    forgetOwners();
+    // Another source's package of the same id, installed while no node was running its services.
+    activate(`${PACKAGE}@1.0.0:code_b`, "1.0.0", fromNpm("@second/notes"));
+    uninstall();
+
+    const serviceHost = start();
+    expect(await installAndNote(serviceHost, "code_c", fromNpm("@first/notes"), "trở lại")).toContain("ghi từ trước");
+  });
+
+  it("found with nothing installed that could have written it is not claimed by what is installed later", async () => {
+    await installAndNote(start(), "code_a", fromNpm("@first/notes"), "không còn lịch sử");
+    await host?.stopAll();
+    forgetOwners();
+    db.prepare("DELETE FROM package_generations").run();
+
+    // The node starts with no engine, so another source's package is installed without its service ever running.
+    const idle = start({ engine: { available: false, reason: NEEDS_ENGINE_REASON, detail: "no engine" } });
+    activate(`${PACKAGE}@1.0.0:code_b`, "1.0.0", fromNpm("@second/notes"));
+    await idle.reconcile();
+    await idle.stopAll();
+    // And starts again with one, now that something is installed under the id.
+    expect(await installAndNote(start(), "code_c", fromNpm("@second/notes"), "gói khác")).not.toContain("không còn lịch sử");
+    expect(storedText()).toContain("không còn lịch sử");
+  });
+
+  it("in a folder the person moved elsewhere and linked back is still only its own source's", async () => {
+    const serviceHost = start();
+    await installAndNote(serviceHost, "code_a", fromNpm("@first/notes"), "ở đĩa khác");
+    const [packageFolder] = readdirSync(join(dir, "services"));
+    const at = join(dir, "services", packageFolder ?? "");
+    const facet = readdirSync(at, { withFileTypes: true }).find((entry) => entry.isDirectory())?.name ?? "";
+    renameSync(join(at, facet), join(dir, "moved"));
+    symlinkSync(join(dir, "moved"), join(at, facet), "junction");
+    forgetOwners();
+
+    expect(await installAndNote(serviceHost, "code_b", fromNpm("@second/notes"), "gói khác")).not.toContain("ở đĩa khác");
+  });
+
+  it("known only by a git copy's folder goes back to that repository once its address with credentials is listed", async () => {
+    const listed = { kind: "git" as const, url: "https://someone:fixture@example.com/notes.git", ref: "v2" };
+    const recorded = { fetchedFrom: { kind: "git", url: "https://example.com/notes.git" } };
+    const serviceHost = start();
+    await installAndNote(serviceHost, "code_a", recorded, "từ bản cũ");
+    // What a node that only had the fetched copy's folder wrote beside the data.
+    const folder = basename(cachedGitPath("", listed.url, "v1"));
+    for (const packageFolder of readdirSync(join(dir, "services"))) {
+      const at = join(dir, "services", packageFolder);
+      for (const entry of readdirSync(at, { withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        const source = { kind: "fetched-copy", registry: "git", folder, version: "1.0.0" };
+        writeFileSync(join(at, entry.name), JSON.stringify({ source, usedAt: "2026-09-29T06:00:00.000Z" }));
+      }
+    }
+
+    rememberListedAddress({ db }, listed);
+
+    expect(await installAndNote(serviceHost, "code_b", recorded, "bản mới")).toContain("từ bản cũ");
+  });
+
+  it("is kept for nobody new when what says whose it is cannot be read", async () => {
+    const serviceHost = start();
+    await installAndNote(serviceHost, "code_a", fromNpm("@first/notes"), "không rõ chủ");
+    for (const packageFolder of readdirSync(join(dir, "services"))) {
+      const at = join(dir, "services", packageFolder);
+      for (const entry of readdirSync(at, { withFileTypes: true })) if (entry.isFile()) writeFileSync(join(at, entry.name), "{");
+    }
+    expect(await installAndNote(serviceHost, "code_b", fromNpm("@first/notes"), "sau đó")).not.toContain("không rõ chủ");
+    expect(storedText()).toContain("không rõ chủ");
+  });
+});
+
 describe("a capability another package held when this one started", () => {
   const OTHER = "com.example.othernotes";
   const OTHER_GENERATION = `${OTHER}@1.0.0:code_1`;
@@ -1183,8 +1339,8 @@ describe("a service that reaches a provider through the host", () => {
       log: (line) => logs.push(line),
       timings: { restartBaseMs: 20, pingIntervalMs: 60_000 },
       egress: {
-        secrets: createSecretBroker({ db, principalId: PRINCIPAL, now: () => new Date().toISOString() as Instant }),
-        secretProblem: (packageId, name) => egressSecretProblem({ db, principalId: PRINCIPAL }, packageId, name),
+        secrets: createSecretBroker({ db, principalId: PRINCIPAL, nodeId: NODE, now: () => new Date().toISOString() as Instant }),
+        secretProblem: (packageId, name) => egressSecretProblem({ db, principalId: PRINCIPAL, nodeId: NODE }, packageId, name),
         audit: (event) => audit.push(event),
         // The fake provider is on loopback, which a node reaches for services only when it is started saying so.
         allowPrivateNetwork: true,

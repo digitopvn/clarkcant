@@ -30,6 +30,7 @@ import {
 } from "./install-lifecycle.ts";
 import { redactCredentials } from "./package-fetch.ts";
 import type { InstalledSourceIdentity } from "./package-source-identity.ts";
+import type { InstanceOwnership } from "./package-lifecycle.ts";
 import { artifactMatchesPlan, resolvePackageSource, type SourceRefusal } from "./package-sources.ts";
 import type { WidgetClaimConflict } from "./widget-claims.ts";
 
@@ -85,6 +86,8 @@ export interface InstallFromSourceInput {
    * the plan or its consent: it names what the package ships, not anything it is allowed to do.
    */
   widgetIds?: readonly string[];
+  /** Which instances of those ids are this package's rather than the host's own; see `InstanceOwnership`. */
+  ownsInstance?: InstanceOwnership;
   /**
    * For a package listed by a path on this machine: the digest of the snapshot the caller copied its files into and
    * installs from. Recorded on the generation, so everything that reads the installed package reads that copy.
@@ -306,6 +309,7 @@ export function installFromSource(deps: InstallDeps, input: InstallFromSourceInp
       .filter((facet) => facet.isolation === "isolated-ui" || facet.isolation === "declarative")
       .map((facet) => facet.facetKind),
     ...(input.widgetIds === undefined ? {} : { widgetIds: input.widgetIds }),
+    ...(input.ownsInstance === undefined ? {} : { ownsInstance: input.ownsInstance }),
     ...(input.snapshotDigest === undefined ? {} : { snapshotDigest: input.snapshotDigest }),
     ...(input.directorySource === undefined ? {} : { directorySource: input.directorySource }),
     source,

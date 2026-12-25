@@ -8,6 +8,8 @@ import {
   JOB_LIST_LIMIT,
   TOKENS_EXTENSION,
   APPEARANCE_EXTENSION,
+  FAILURE_REPORT_EXTENSION,
+  localeTagSchema,
   BRIDGE_PROTOCOL,
   BRIDGE_VERSION,
   acceptBridgeMessage,
@@ -211,6 +213,8 @@ export interface FrameActionAvailability {
 export interface FrameSessionInput {
   instanceId: string;
   appearance?: AppearanceSnapshot;
+  /** The language the app is shown in, such as `vi`; told to the frame before `init`, so it can speak it from the start. */
+  locale?: string;
   /** Issued by the host, never exposed outside this frame. */
   nonce: string;
   props: Record<string, unknown>;
@@ -264,6 +268,8 @@ export interface FrameSessionInput {
     resize: (height: number) => void;
     requestPin: () => void;
     openExternal: (url: string) => void;
+    /** Given, the frame is offered `failures@1`; called at most once per load when the frame's own script fails. */
+    scriptFailed?: (reason: string) => void;
   };
   post: (message: HostToWidgetMessage) => void;
   /**
@@ -342,6 +348,8 @@ export interface FrameSession {
   announceActions(actions: readonly FrameActionAvailability[]): void;
   /** Restyle the existing frame without changing its instance or semantic revisions. */
   announceAppearance(appearance: AppearanceSnapshot): void;
+  /** The app's language changed; a tag that is not one is ignored. */
+  announceLocale(locale: string): void;
   /**
    * Ask the frame to perform an action its definition offers, with input the node has already checked, and wait —
    * bounded — for its answer. Refused at once, with nothing sent or queued, when the frame cannot be asked now.
@@ -460,6 +468,7 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
   let announced = "";
   let appearance = input.appearance === undefined ? undefined : appearanceSnapshotSchema.parse(input.appearance);
   let appearanceRevision = "";
+  let locale = localeTagSchema.safeParse(input.locale).data;
   const offeredActions = new Set(input.offeredActions ?? []);
   let selectionRef: string | null = null;
   let selectedIds: string[] = [];
@@ -484,7 +493,9 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
     ...(input.jobs === undefined ? [] : [JOBS_EXTENSION, JOBS_LIST_EXTENSION]),
     ...(input.tokens === undefined ? [] : [TOKENS_EXTENSION]),
     ...(appearance === undefined ? [] : [APPEARANCE_EXTENSION]),
+    ...(input.chrome.scriptFailed === undefined ? [] : [FAILURE_REPORT_EXTENSION]),
   ];
+  let scriptFailureReported = false;
   const postActions = (): void => {
     if (availability.length === 0) return;
     const key = JSON.stringify(availability);
@@ -603,6 +614,12 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
       ...(appearance === undefined ? {} : { appearance }),
     };
     appearanceRevision = appearance?.revision ?? "";
+    // `init` greets a newly loaded document: what the one before it was told, or said about itself, does not carry over.
+    announced = "";
+    frameReady = false;
+    supportsApprovalTarget = false;
+    scriptFailureReported = false;
+    if (locale !== undefined) input.post({ kind: "locale.changed", nonce: input.nonce, locale });
     input.post(message);
     status = "ready";
     postActions();
@@ -616,6 +633,18 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
         frameReady = true;
         record({ kind: "ready", detail: message.nonce });
         return { ok: true, kind: "ready" };
+
+      case "script.failed": {
+        if (input.chrome.scriptFailed === undefined) {
+          return refuse("EXTENSION_NOT_OFFERED", `${FAILURE_REPORT_EXTENSION} is not offered to this frame`);
+        }
+        if (!scriptFailureReported) {
+          scriptFailureReported = true;
+          record({ kind: "script.failed", detail: message.reason });
+          input.chrome.scriptFailed(message.reason);
+        }
+        return { ok: true, kind: "script.failed", detail: message.reason };
+      }
 
       case "action.performed": {
         if (!performs.has(message.performId)) {
@@ -1037,6 +1066,13 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
       if (status === "awaiting-init" || checked.revision === appearanceRevision) return;
       appearanceRevision = checked.revision;
       input.post({ kind: "appearance.changed", nonce: input.nonce, revision: checked.revision, appearance: checked });
+    },
+
+    announceLocale(next) {
+      const checked = localeTagSchema.safeParse(next).data;
+      if (status === "disposed" || checked === undefined || checked === locale) return;
+      locale = checked;
+      if (status !== "awaiting-init") input.post({ kind: "locale.changed", nonce: input.nonce, locale });
     },
 
     perform(request) {

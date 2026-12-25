@@ -4,6 +4,8 @@
  * until the person attaches it.
  */
 
+import { sha256Hex } from "@clarkcant/contracts";
+
 export type LocalShot =
   | { ok: true; file: File; width: number; height: number; digest: string }
   | { ok: false; refused: "cancelled" | "unreadable" | "blank" };
@@ -41,8 +43,7 @@ async function toShot(source: CanvasImageSource, width: number, height: number):
     const size = { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
     const png = await drawn(source, size.width, size.height).canvas.convertToBlob({ type: "image/png" });
     if (png.size > MAX_BYTES) continue;
-    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", await png.arrayBuffer()));
-    const digest = "sha256:" + Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const digest = `sha256:${await sha256Hex(await png.arrayBuffer())}`;
     return { ok: true, file: new File([png], "dashboard.png", { type: "image/png" }), ...size, digest };
   }
   return { ok: false, refused: "unreadable" };

@@ -761,4 +761,36 @@ describe("a package id that is not a plain name", () => {
     expect((await install("2.0.0")).status).toBe(200);
     expect((await send("GET", "/packages")).body).toMatchObject({ packages: [{ packageId: ODD, version: "2.0.0" }] });
   });
+
+  it("is kept for a package installed before under a plain listing id, whose manifest names another", async () => {
+    const LISTED = "com.example.listed";
+    const nodeId = services.runtime.identity.nodeId;
+    const generation = {
+      generationId: `old:code_2`,
+      packageId: LISTED,
+      version: "1.0.0",
+      digest: "sha256:board-1.0.0",
+      nodeId,
+      codeGeneration: "code_2",
+      activatedAt: AT,
+      uiOnlyFacets: ["ui"],
+      grantedCapabilities: [],
+      fetchedFrom: { kind: "local" },
+    };
+    services.runtime.db
+      .prepare(
+        `INSERT INTO package_generations
+           (generation_id, package_id, version, digest, node_id, code_generation, activated_at, document)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(generation.generationId, LISTED, "1.0.0", generation.digest, nodeId, "code_2", AT, JSON.stringify(generation));
+    const root = join(dir, "listed-2.0.0");
+    writePackage(root, "2.0.0", [], { packageId: ODD, widgetId: "com.example.odd.main@1" });
+    writeFileSync(join(dir, "directory.json"), JSON.stringify([entry("2.0.0", root, LISTED)]));
+
+    const updated = await send("POST", "/packages/install", { packageId: LISTED, version: "2.0.0" });
+
+    expect(updated.body).not.toMatchObject({ code: "PACKAGE_ID_INVALID" });
+    expect(updated.status).toBe(200);
+  });
 });

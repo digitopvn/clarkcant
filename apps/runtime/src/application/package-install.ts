@@ -42,6 +42,7 @@ import {
   PRE_SOURCES_DIRECTORY_SOURCE,
   activeGeneration,
   artifactMatchesPlan,
+  continuedSource,
   decideApprovalWithinTransaction,
   decideExecution,
   declaredWidgetIds,
@@ -56,6 +57,7 @@ import {
   fetchGitArtifact,
   fetchNpmArtifact,
   installFromEntry,
+  mayReceive,
   refreshDirectory,
   readExecutionPolicy,
   readPackage,
@@ -63,6 +65,7 @@ import {
   requestApproval,
   installedSource,
   installedSourceIdentity,
+  rememberListedAddress,
   packageGenerations,
   type InstalledSourceIdentity,
   fetchedFromOf,
@@ -83,7 +86,7 @@ import { type Database, allRows, appendEvent, oneRow, parseJson, toJson, transac
 import { hostText, ownerLocale } from "../host-text.ts";
 import { forgetPackageInstructionsQuietly } from "./package-instructions.ts";
 import { packageName, packageRefusalText } from "./package-refusal-text.ts";
-import { installedWidgetIdsReader } from "./package-widget-ids.ts";
+import { installedRoots, installedWidgetIdsReader, instanceOwnership } from "./package-widget-ids.ts";
 import { readNodeDirectory } from "./widget-dev-store.ts";
 
 /**
@@ -690,6 +693,8 @@ async function installHolding(
    * the directory source below, so switching is said once, and for an approved install too, since a listing can change
    * after the question was asked.
    */
+  // Before anything installed is compared with this listing: an older install may know its repository by a folder alone.
+  rememberListedAddress(coordination, entry.source);
   const installedNow = activeGeneration(coordination, entry.packageId, runtime.identity.nodeId);
   if (installedNow !== undefined) {
     const installedFrom = installedSourceIdentity(coordination, installedNow);
@@ -1182,8 +1187,20 @@ async function installHolding(
     };
   });
 
-  // A package installed while none was: whatever pairs an earlier one left are not a decision about this one.
-  const fresh = activeGeneration(coordination, entry.packageId, runtime.identity.nodeId) === undefined;
+  /*
+   * A package installed while none was, or from another source than the one a folder install was carrying on: whatever
+   * pairs an earlier one left are not a decision about this one.
+   */
+  const running = activeGeneration(coordination, entry.packageId, runtime.identity.nodeId);
+  const fresh = running === undefined || !mayReceive(continuedSource(coordination, running), fetchedFromOf(entry.source));
+  // Which widgets of this id are the package's own rather than the host's, from every version's files and these.
+  const roots = installedRoots(
+    coordination,
+    index.entries.filter((candidate) => candidate.packageId === entry.packageId),
+    cacheRoot,
+    packageGenerations(coordination, entry.packageId),
+  );
+  const ownsInstance = instanceOwnership(resolvedEntry.source.kind === "local" ? [...roots, resolvedEntry.source.path] : roots);
   const outcome = installFromEntry(coordination, {
     entry: resolvedEntry,
     directory: directoryForInstall,
@@ -1212,6 +1229,7 @@ async function installHolding(
       ? {}
       : { requestedCapabilityRefs: request.requestedCapabilityRefs }),
     grantedCapabilities: grant.granted,
+    ownsInstance,
     // Kept on the generation, so uninstalling can still reach these widgets' instances once the files are gone.
     ...(resolvedEntry.source.kind === "local" ? { widgetIds: declaredWidgetIds(resolvedEntry.source.path) } : {}),
     // Recorded on the generation, so every later read of this package finds the snapshot rather than the path.

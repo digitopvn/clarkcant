@@ -7,6 +7,7 @@ import {
   DETACHED_WINDOW_CHANNELS,
   IPC_CHANNELS,
   normalizeExternalUrl,
+  reviewBrowserLink,
   reviewCredentialRequest,
   reviewDevServerUrl,
   reviewIpcCall,
@@ -254,6 +255,48 @@ describe("openExternal only opens https", () => {
   it("refuses input that is not a URL at all", () => {
     for (const candidate of ["", "not a url", "/etc/passwd", "https://"]) {
       expect(normalizeExternalUrl(candidate).ok, `expected ${candidate} to be refused`).toBe(false);
+    }
+  });
+});
+
+describe("a link the person follows from the window", () => {
+  it("hands a web address to their browser, plain http included", () => {
+    expect(reviewBrowserLink("https://example.com/a?b=1#c")).toEqual({ ok: true, url: "https://example.com/a?b=1#c" });
+    expect(reviewBrowserLink("http://192.168.1.4:8787/report")).toEqual({ ok: true, url: "http://192.168.1.4:8787/report" });
+  });
+
+  it("hands a mail link to their mail program", () => {
+    expect(reviewBrowserLink("mailto:a@example.com")).toEqual({ ok: true, url: "mailto:a@example.com" });
+    expect(reviewBrowserLink("MAILTO:a@example.com,b@example.com?subject=Hi%20there&body=one%0Atwo&cc=c@example.com")).toEqual({
+      ok: true,
+      url: "mailto:a@example.com,b@example.com?subject=Hi%20there&body=one%0Atwo&cc=c@example.com",
+    });
+  });
+
+  it("keeps only what a draft shows from a mail link", () => {
+    // Some mail programs read a file to attach from the link itself.
+    expect(reviewBrowserLink("mailto:a@example.com?attach=/home/x/.ssh/id_ed25519&subject=Hi&%61ttachment=/etc/passwd#x")).toEqual({
+      ok: true,
+      url: "mailto:a@example.com?subject=Hi",
+    });
+    expect(reviewBrowserLink("mailto:a@example.com?subject=x%0D%0ABcc:b@example.com")).toEqual({ ok: true, url: "mailto:a@example.com" });
+    expect(reviewBrowserLink("mailto:a@example.com%0ASubject:x").ok).toBe(false);
+    expect(reviewBrowserLink("mailto:a@example.com&attach=/etc/passwd")).toEqual({ ok: true, url: "mailto:a@example.com%26attach=/etc/passwd" });
+  });
+
+  it("leaves a mail link no apostrophe to close a quote with", () => {
+    expect(reviewBrowserLink("mailto:a@example.com?body=x%27%2Cattachment%3D%27%2Fetc%2Fpasswd&subject=it's")).toEqual({
+      ok: true,
+      url: "mailto:a@example.com?body=x%E2%80%99%2Cattachment%3D%E2%80%99%2Fetc%2Fpasswd&subject=it%E2%80%99s",
+    });
+    expect(reviewBrowserLink("mailto:a@example.com',attachment='/etc/passwd").ok).toBe(false);
+    expect(reviewBrowserLink("mailto:a@example.com?cc=b%27,attachment=%27/etc/passwd")).toEqual({ ok: true, url: "mailto:a@example.com" });
+    expect(reviewBrowserLink("mailto:o'brien@example.com")).toEqual({ ok: true, url: "mailto:o'brien@example.com" });
+  });
+
+  it("sends nothing else anywhere", () => {
+    for (const candidate of ["file:///etc/passwd", "data:text/html,x", "tel:+15550100", "vscode://x", "about:blank", "/relative", ""]) {
+      expect(reviewBrowserLink(candidate).ok, `expected ${candidate} to be refused`).toBe(false);
     }
   });
 });

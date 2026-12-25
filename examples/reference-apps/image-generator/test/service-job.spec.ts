@@ -92,8 +92,8 @@ async function startService(): Promise<ServiceHost> {
     log: (line) => logs.push(line),
     timings: { restartBaseMs: 20, pingIntervalMs: 60_000 },
     egress: {
-      secrets: createSecretBroker({ db, principalId: PRINCIPAL, now: () => new Date().toISOString() as Instant }),
-      secretProblem: (packageId, name) => egressSecretProblem({ db, principalId: PRINCIPAL }, packageId, name),
+      secrets: createSecretBroker({ db, principalId: PRINCIPAL, nodeId: NODE, now: () => new Date().toISOString() as Instant }),
+      secretProblem: (packageId, name) => egressSecretProblem({ db, principalId: PRINCIPAL, nodeId: NODE }, packageId, name),
       audit: (event) => audit.push(event),
       // The fake provider is on loopback, which a node reaches for services only when it is started saying so.
       allowPrivateNetwork: true,

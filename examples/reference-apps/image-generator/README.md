@@ -19,8 +19,6 @@ that draws the image itself.
   host offers `jobs.list@1` (`api.jobs.canList()`), the widget lists its own jobs with `jobs.list()` — including jobs
   started by voice or by Clark through the same binding — and reads finished images as `ArtifactRef`s, in 256 KiB
   chunks, into the gallery. On an older host it shows the jobs started while it is open, and says so.
-- **Language:** the widget's text is Vietnamese only, like the reference text editor's; the host translates its own
-  chrome, not a widget's.
 - **Attach and export:** each gallery image can be put in the composer with `artifacts.attachToConversation` or
   handed to the host with `artifacts.export`. The widget learns only whether the host took it. Attach proposes a file
   name from a slug of the prompt and the end of the job's id (`a-red-kite-over-a-green-sea-3f9a1c.png`), which the
@@ -34,7 +32,8 @@ that draws the image itself.
   with the prompt in a JSON body: for a `read` capability the node sends only GET and HEAD, and a prompt in a URL ends
   up in more logs than a body does. Following the job and fetching the image stay GET. Under the default autonomous
   policy the press just runs; a person whose policy asks before external writes sees the host's approval card first.
-- **Voice and Clark:** saying the button's label (*Tạo ảnh*) with the widget focused presses the same binding, and
+- **Language:** the widget's words are in the app's language, Vietnamese or English, and change with it.
+- **Voice and Clark:** saying the button's label (*Tạo ảnh* or *Create image*) with the widget focused presses the same binding, and
   Clark's `invoke_capability` tool starts the job through the conversation's widget that has the binding, so the
   widget follows it either way.
 

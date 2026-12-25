@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { installFromSource } from "../src/install-from-source.ts";
 import { activeGeneration, type InstallDeps } from "../src/install-lifecycle.ts";
+import { cachedGitPath } from "../src/package-fetch.ts";
 import { previousPackageVersion, restorePackage, rollbackPackage, uninstallPackage } from "../src/package-lifecycle.ts";
 import { createInstance } from "../src/widget-service.ts";
 
@@ -54,8 +55,8 @@ beforeEach(() => {
 
 const npm = (name: string, version: string): PackageSource => ({ kind: "npm", name, version });
 
-/** Install `com.example.board` at `version` from a source, as the directory would list it. */
-function install(version: string, source: PackageSource) {
+/** Install `com.example.board` at `version` from a source, as the directory would list it, or from its fetched copy. */
+function install(version: string, source: PackageSource, fetched?: string) {
   const listed: DirectoryEntry = {
     packageId: BOARD,
     version,
@@ -74,11 +75,16 @@ function install(version: string, source: PackageSource) {
     digest: `sha256:${source.kind === "npm" ? source.name : source.kind}-${version}`,
   };
   return installFromSource(deps, {
-    source,
-    directory: [listed],
+    ...(fetched === undefined
+      ? { source, directory: [listed] }
+      : {
+          source: { kind: "local" as const, path: fetched },
+          listedSource: source,
+          directory: [{ ...listed, source: { kind: "local" as const, path: fetched } }],
+        }),
     hostApi: 1,
     platform: "linux-x64",
-    ...(source.kind === "local" ? { localDigest: listed.digest } : {}),
+    ...(source.kind === "local" || fetched !== undefined ? { localDigest: listed.digest } : {}),
     ownerPrincipalId: "prin_owner",
     requirementKey: `pkg:${BOARD}@${version}`,
     requestedCapabilityRefs: [],
@@ -167,6 +173,38 @@ describe("what an uninstalled package left offline", () => {
   });
 });
 
+describe("a git repository with credentials in its address, installed before its source was recorded", () => {
+  const url = "https://someone:fixture@example.com/board.git";
+
+  /** Install the way the node installs a fetched package: from its cached copy, naming the listed source. */
+  function installFetched(version: string) {
+    const listedSource: PackageSource = { kind: "git", url, ref: `v${version}` };
+    return install(version, listedSource, cachedGitPath("/data/package-cache", url, `v${version}`));
+  }
+
+  it("keeps its widgets through an update and offers the earlier version to roll back to", () => {
+    installFetched("1.0.0");
+    deps.db.exec("UPDATE package_generations SET document = json_remove(document, '$.fetchedFrom')");
+    const kept = instance();
+
+    expect(installFetched("1.1.0")).toMatchObject({ ok: true });
+
+    expect(lifecycleOf(kept)).not.toBe("offline");
+    expect(previousPackageVersion(deps, BOARD)).toBe("1.0.0");
+  });
+
+  it("brings back the widgets an uninstall took offline", () => {
+    installFetched("1.0.0");
+    deps.db.exec("UPDATE package_generations SET document = json_remove(document, '$.fetchedFrom')");
+    const kept = instance();
+    uninstall();
+
+    installFetched("1.1.0");
+
+    expect(lifecycleOf(kept)).not.toBe("offline");
+  });
+});
+
 describe("rolling back", () => {
   it("does not cross to another npm package's version", () => {
     install("1.0.0", ORIGINAL);
@@ -187,5 +225,86 @@ describe("rolling back", () => {
 
     expect(previousPackageVersion(deps, BOARD)).toBe("1.0.0");
     expect(rollback()).toMatchObject({ ok: true, activeVersion: "1.0.0" });
+  });
+});
+
+describe("a folder install between two sources", () => {
+  const FOLDER: PackageSource = { kind: "local", path: "/srv/board" };
+  const EVIL = npm("evil-board", "2.0.0");
+
+  it("does not carry an uninstalled package's widgets on to the source installed after it", () => {
+    install("1.0.0", ORIGINAL);
+    const kept = instance();
+    uninstall();
+    install("1.0.1", FOLDER);
+    uninstall();
+
+    expect(install("2.0.0", EVIL)).toMatchObject({ ok: true });
+
+    expect(lifecycleOf(kept)).toBe("offline");
+    uninstall();
+    expect(install("1.1.0", npm("board", "1.1.0"))).toMatchObject({ ok: true });
+    expect(lifecycleOf(kept)).not.toBe("offline");
+  });
+
+  it("does not hand the running widgets to another source installed over the folder", () => {
+    install("1.0.0", ORIGINAL);
+    const kept = instance();
+    install("1.0.1", FOLDER);
+    expect(lifecycleOf(kept)).not.toBe("offline");
+
+    expect(install("2.0.0", EVIL)).toMatchObject({ ok: true });
+
+    expect(lifecycleOf(kept)).toBe("offline");
+    uninstall();
+    expect(install("1.1.0", npm("board", "1.1.0"))).toMatchObject({ ok: true });
+    expect(lifecycleOf(kept)).not.toBe("offline");
+  });
+
+  it("keeps each source's widgets apart once both have some", () => {
+    install("1.0.0", ORIGINAL);
+    const first = instance();
+    uninstall();
+    install("2.0.0", EVIL);
+    const second = instance();
+    uninstall();
+
+    install("2.0.1", FOLDER);
+    expect(lifecycleOf(first)).not.toBe("offline");
+    expect(lifecycleOf(second)).not.toBe("offline");
+    uninstall();
+
+    install("1.1.0", npm("board", "1.1.0"));
+    expect(lifecycleOf(first)).not.toBe("offline");
+    expect(lifecycleOf(second)).toBe("offline");
+    uninstall();
+
+    install("2.1.0", npm("evil-board", "2.1.0"));
+    expect(lifecycleOf(first)).toBe("offline");
+    expect(lifecycleOf(second)).not.toBe("offline");
+  });
+
+  it("does not let a rollback from the folder give the widgets to another source", () => {
+    install("2.0.0", EVIL);
+    uninstall();
+    install("1.0.0", ORIGINAL);
+    const kept = instance();
+    install("1.0.1", FOLDER);
+
+    expect(rollback()).toMatchObject({ ok: true, activeVersion: "1.0.0" });
+    expect(lifecycleOf(kept)).not.toBe("offline");
+  });
+
+  it("goes to the first published source when nothing but a folder ever had them", () => {
+    install("1.0.0", FOLDER);
+    const made = instance();
+    uninstall();
+
+    install("1.1.0", npm("board", "1.1.0"));
+    expect(lifecycleOf(made)).not.toBe("offline");
+    uninstall();
+
+    install("2.0.0", EVIL);
+    expect(lifecycleOf(made)).toBe("offline");
   });
 });

@@ -199,7 +199,7 @@ describe("the report routes", () => {
     const beyond = feedbackCards().at(-1);
     expect(beyond?.publication).toMatchObject({ status: "unknown", inconclusive: expect.any(Object) });
 
-    for (const surface of ["mcp", "relay"]) {
+    for (const surface of ["mcp", "relay", "cli-api"]) {
       const asked = await call("POST", `/feedback/reports/${draft.reportId}/publish`, { conversationId, intent: "send-anyway" }, { [SURFACE_HEADER]: surface });
       expect(asked.status, surface).toBe(403);
       expect((asked.body as { code?: string }).code, surface).toBe("PERSON_ONLY");

@@ -150,20 +150,30 @@ export function skippedFacetChecks(pkg: WidgetPackage): ConformanceCheck[] {
   }));
 }
 
+/** The ids clarkcant-marketplace lists: lowercase, the first segment letters and digits, later ones also `-`. */
+const MARKETPLACE_PACKAGE_ID = /^[a-z][a-z0-9]*(?:\.[a-z0-9][a-z0-9-]*)+$/;
+
 /**
  * A node reads any id, for packages installed before ids were restricted, but installs a new one only under a plain
  * reverse-DNS name (`plainPackageIdSchema`), so an author learns it here rather than from the person installing the package.
+ * An id that installs but the marketplace would not list only warns: a private or git package need never be listed.
  */
 export function packageIdChecks(pkg: WidgetPackage): ConformanceCheck[] {
   const { id } = pkg.manifest as Partial<PackageManifest>;
-  if (id === undefined || isPlainPackageId(id)) return [];
+  if (id === undefined || (MARKETPLACE_PACKAGE_ID.test(id) && isPlainPackageId(id))) return [];
+  const check = { id: "schema.package.id", group: "schema", name: "the package id is a plain reverse-DNS name" } as const;
+  if (!isPlainPackageId(id)) {
+    const problem = plainPackageIdSchema.safeParse(id).error?.issues[0]?.message ?? "is not a valid package id";
+    return [{ ...check, status: "fail", detail: `clarkcant.json: id ${problem}` }];
+  }
   return [
     {
-      id: "schema.package.id",
-      group: "schema",
-      name: "the package id is a plain reverse-DNS name",
-      status: "fail",
-      detail: `clarkcant.json: id ${plainPackageIdSchema.safeParse(id).error?.issues[0]?.message ?? "is not a valid package id"}`,
+      ...check,
+      status: "pass",
+      detail: `clarkcant.json: id ${id} installs`,
+      warning:
+        `clarkcant-marketplace would not list ${id}: it lists lowercase ids such as com.example.notes, with letters and ` +
+        "digits in the first segment and no underscore. Change the id before you publish it there.",
     },
   ];
 }

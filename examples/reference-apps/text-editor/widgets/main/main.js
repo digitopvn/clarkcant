@@ -35,39 +35,10 @@ import {
   semanticProposal,
   withDraft,
 } from "./editor-core.js";
+import { TEXT } from "./text.js";
 
 /** How long typing must pause before the draft is written to widget state. */
 const DRAFT_WRITE_DELAY_MS = 400;
-
-const TEXT = {
-  open: "Mở tệp",
-  save: "Lưu",
-  attach: "Đính kèm vào cuộc trò chuyện",
-  ask: "Nhờ Clark viết lại đoạn chọn",
-  apply: "Thay đoạn đã chọn",
-  dismiss: "Bỏ qua",
-  keepMine: "Giữ bản của tôi",
-  useTheirs: "Dùng bản kia",
-  discardAndOpen: "Bỏ thay đổi và mở tệp khác",
-  cancel: "Huỷ",
-  noFile: "Chưa mở tệp nào",
-  label: "Nội dung tệp",
-  unsaved: "chưa lưu",
-  saved: "đã lưu",
-  lines: (count) => `${String(count)} dòng`,
-  selected: (count) => `đã chọn ${String(count)} ký tự`,
-  askReason: {
-    "no-binding": "Clark chưa được gắn vào trình soạn thảo này, nên chưa nhờ được.",
-    "no-file": "Mở một tệp trước.",
-    empty: "Chọn một đoạn văn bản để nhờ Clark viết lại.",
-    "too-long": `Đoạn chọn quá dài: Clark chỉ đọc được tối đa ${String(EDITOR_LIMITS.excerptChars)} ký tự; hãy chọn ít hơn.`,
-    "one-line": "Clark sẽ đọc đoạn này thành một dòng, nên câu trả lời không giữ được xuống dòng hay khoảng trắng liền nhau; hãy chọn trong một dòng.",
-    hidden: "Đoạn chọn có ký tự ẩn hoặc khoảng trắng đặc biệt (như khoảng trắng không ngắt dòng) mà Clark sẽ đọc thành dấu cách; hãy chọn đoạn không có chúng.",
-    redacted: "Đoạn chọn có nội dung Clark không được xem vì có thể là thông tin riêng (địa chỉ e-mail, dãy số dài, đường dẫn thư mục hay chuỗi giống khoá bí mật); hãy chọn đoạn không có chúng.",
-    // The status line already says what the editor is waiting for; a second sentence would only repeat it.
-    busy: "",
-  },
-};
 
 const root = document.getElementById("root");
 
@@ -124,6 +95,9 @@ function start() {
 
   applyAppearance(api.appearance.current());
   api.appearance.subscribe(applyAppearance);
+  // The app's language as it is now; on a host that does not say it, the one the widget was placed with, or the browser's.
+  const locale = () => (String(api.locale?.current() || api.props.read().locale || navigator.language).toLowerCase().startsWith("vi") ? "vi" : "en");
+  const t = () => TEXT[locale()];
 
   /** @type {import("./editor-core.js").EditorDocument | undefined} */
   let doc;
@@ -155,18 +129,18 @@ function start() {
   /* ------------------------------------------------------------ markup */
 
   const header = element("div", { class: "header" });
-  const name = element("h2", { "data-editor-name": "", id: "editor-name" }, TEXT.noFile);
+  const name = element("h2", { "data-editor-name": "", id: "editor-name" });
   const badge = element("span", { class: "badge", "data-editor-dirty": "false" }, "");
   header.append(name, badge);
 
-  const toolbar = element("div", { class: "toolbar", role: "toolbar", "aria-label": "Trình soạn thảo" });
-  const openButton = element("button", { type: "button", "data-editor-open": "" }, TEXT.open);
-  const saveButton = element("button", { type: "button", "data-editor-save": "", "aria-keyshortcuts": "Control+S Meta+S" }, TEXT.save);
-  const attachButton = element("button", { type: "button", "data-editor-attach": "" }, TEXT.attach);
-  const askButton = element("button", { type: "button", class: "agent", "data-editor-ask": "", "aria-describedby": "editor-ask-reason" }, TEXT.ask);
+  const toolbar = element("div", { class: "toolbar", role: "toolbar" });
+  const openButton = element("button", { type: "button", "data-editor-open": "" });
+  const saveButton = element("button", { type: "button", "data-editor-save": "", "aria-keyshortcuts": "Control+S Meta+S" });
+  const attachButton = element("button", { type: "button", "data-editor-attach": "" });
+  const askButton = element("button", { type: "button", class: "agent", "data-editor-ask": "", "aria-describedby": "editor-ask-reason" });
   toolbar.append(openButton, saveButton, attachButton, askButton);
 
-  const fieldLabel = element("label", { for: "editor-text", class: "visually-hidden" }, TEXT.label);
+  const fieldLabel = element("label", { for: "editor-text", class: "visually-hidden" });
   const textarea = element("textarea", {
     id: "editor-text",
     "data-editor-text": "",
@@ -183,21 +157,17 @@ function start() {
 
   // Asked before discarding unsaved work; the choice is the person's and stays inside the editor.
   const discardPanel = element("div", { class: "panel", role: "group", "aria-labelledby": "editor-discard-title", "data-editor-discard": "", hidden: "" });
-  const discardTitle = element("p", { id: "editor-discard-title", tabindex: "-1" }, "Bạn có thay đổi chưa lưu. Mở tệp khác sẽ bỏ chúng.");
-  const discardYes = element("button", { type: "button", "data-editor-discard-confirm": "" }, TEXT.discardAndOpen);
-  const discardNo = element("button", { type: "button", "data-editor-discard-cancel": "" }, TEXT.cancel);
+  const discardTitle = element("p", { id: "editor-discard-title", tabindex: "-1" });
+  const discardYes = element("button", { type: "button", "data-editor-discard-confirm": "" });
+  const discardNo = element("button", { type: "button", "data-editor-discard-cancel": "" });
   discardPanel.append(discardTitle, element("div", { class: "actions" }));
   discardPanel.lastChild.append(discardYes, discardNo);
 
   // Another view of this editor changed the draft while this one had unsent edits. Neither is thrown away.
   const conflictPanel = element("div", { class: "panel warning", role: "group", "aria-labelledby": "editor-conflict-title", "data-editor-conflict": "", hidden: "" });
-  const conflictTitle = element(
-    "p",
-    { id: "editor-conflict-title", tabindex: "-1" },
-    "Một cửa sổ khác của trình soạn thảo này vừa đổi bản nháp. Bản của bạn vẫn còn ở đây; hãy chọn giữ bản nào.",
-  );
-  const keepMine = element("button", { type: "button", "data-editor-keep-mine": "" }, TEXT.keepMine);
-  const useTheirs = element("button", { type: "button", "data-editor-use-theirs": "" }, TEXT.useTheirs);
+  const conflictTitle = element("p", { id: "editor-conflict-title", tabindex: "-1" });
+  const keepMine = element("button", { type: "button", "data-editor-keep-mine": "" });
+  const useTheirs = element("button", { type: "button", "data-editor-use-theirs": "" });
   conflictPanel.append(conflictTitle, element("div", { class: "actions" }));
   conflictPanel.lastChild.append(keepMine, useTheirs);
 
@@ -207,8 +177,8 @@ function start() {
   // The text the replacement would take the place of, so accepting it is a judgement the person can make.
   const proposalReplaces = element("p", { class: "muted", "data-editor-proposal-replaces": "" }, "");
   const proposalText = element("pre", { "data-editor-proposal-text": "" }, "");
-  const applyButton = element("button", { type: "button", class: "primary", "data-editor-apply": "" }, TEXT.apply);
-  const dismissButton = element("button", { type: "button", "data-editor-dismiss": "" }, TEXT.dismiss);
+  const applyButton = element("button", { type: "button", class: "primary", "data-editor-apply": "" });
+  const dismissButton = element("button", { type: "button", "data-editor-dismiss": "" });
   proposalPanel.append(proposalTitle, proposalReplaces, proposalText, element("div", { class: "actions" }));
   proposalPanel.lastChild.append(applyButton, dismissButton);
 
@@ -221,6 +191,26 @@ function start() {
     status.textContent = message;
   };
 
+  /** Which heading the open proposal panel carries. */
+  let proposalKind = "reply";
+
+  /** The fixed words, said again whenever the app's language changes. */
+  function relabel() {
+    const text = t();
+    document.documentElement.lang = locale();
+    document.title = text.pageTitle;
+    toolbar.setAttribute("aria-label", text.toolbar);
+    for (const [node, words] of [
+      [openButton, text.open], [saveButton, text.save], [attachButton, text.attach], [askButton, text.ask], [fieldLabel, text.label],
+      [discardTitle, text.discardQuestion], [discardYes, text.discardAndOpen], [discardNo, text.cancel],
+      [conflictTitle, text.conflictQuestion], [keepMine, text.keepMine], [useTheirs, text.useTheirs],
+      [applyButton, text.apply], [dismissButton, text.dismiss], [proposalTitle, text[proposalKind]],
+    ]) {
+      node.textContent = words;
+    }
+    proposalReplaces.textContent = asked === undefined ? "" : text.replaces(asked.text);
+  }
+
   function askState() {
     if (rewriteBinding() === undefined) return { ok: false, reason: "no-binding" };
     if (busy) return { ok: false, reason: "busy" };
@@ -229,9 +219,9 @@ function start() {
 
   function render() {
     const dirty = isDirty(doc);
-    name.textContent = doc === undefined ? TEXT.noFile : doc.file.name;
+    name.textContent = doc === undefined ? t().noFile : doc.file.name;
     name.setAttribute("data-editor-name", doc === undefined ? "" : doc.file.name);
-    badge.textContent = doc === undefined ? "" : dirty ? TEXT.unsaved : TEXT.saved;
+    badge.textContent = doc === undefined ? "" : dirty ? t().unsaved : t().saved;
     badge.setAttribute("data-editor-dirty", String(dirty));
     textarea.disabled = doc === undefined;
     openButton.disabled = busy;
@@ -239,13 +229,13 @@ function start() {
     attachButton.disabled = busy || doc === undefined;
     const ask = askState();
     askButton.disabled = !ask.ok;
-    askReason.textContent = ask.ok ? "" : TEXT.askReason[ask.reason];
+    askReason.textContent = ask.ok ? "" : t().askReason[ask.reason];
     const range = doc === undefined ? { start: 0, end: 0 } : clampSelection(doc.draft, selection);
     const chosen = doc === undefined ? 0 : Array.from(doc.draft.slice(range.start, range.end)).length;
-    meta.textContent = doc === undefined ? "" : [TEXT.lines(lineCount(doc.draft)), ...(chosen > 0 ? [TEXT.selected(chosen)] : [])].join(" · ");
+    meta.textContent = doc === undefined ? "" : [t().lines(lineCount(doc.draft)), ...(chosen > 0 ? [t().selected(chosen)] : [])].join(" · ");
     const tooLarge = doc !== undefined && persistedState(doc).draftTooLarge;
     notice.hidden = !tooLarge;
-    notice.textContent = tooLarge ? "Bản nháp này quá lớn để giữ lại khi tải lại trang; hãy lưu để không mất." : "";
+    notice.textContent = tooLarge ? t().draftTooLarge : "";
     root.setAttribute("data-editor-busy", String(busy));
   }
 
@@ -289,7 +279,7 @@ function start() {
     } catch (error) {
       // A stale or refused write is followed by the host's committed state, which `onState` reconciles. Anything
       // else is said, and the draft stays on screen.
-      if (!/STALE|REVISION/i.test(reasonOf(error))) say("refused", `Chưa giữ được bản nháp: ${reasonOf(error)}`);
+      if (!/STALE|REVISION/i.test(reasonOf(error))) say("refused", t().draftNotKept(reasonOf(error)));
     } finally {
       pendingWrite = undefined;
       writing = false;
@@ -347,16 +337,11 @@ function start() {
     if (failure !== undefined) {
       // The draft is still the person's when the saved copy cannot be read back, so it is shown and kept unsaved.
       // Without one there is nothing to show, and an empty text area must not pass for the file.
-      say(
-        "refused",
-        doc === undefined
-          ? `Không đọc lại được “${persisted.file.name}”: ${failure}. Hãy mở lại tệp.`
-          : `Không đọc lại được tệp đã lưu: ${failure}. Bản nháp của bạn vẫn ở đây.`,
-      );
+      say("refused", doc === undefined ? t().fileNotRead(persisted.file.name, failure) : t().savedNotRead(failure));
       return true;
     }
     if (persisted.draftTooLarge) {
-      say("draft-lost", "Bản nháp chưa lưu lần trước quá lớn để giữ lại khi tải lại; đây là bản đã lưu gần nhất.");
+      say("draft-lost", t().draftLost);
     }
     return true;
   }
@@ -387,14 +372,14 @@ function start() {
       selection = { start: 0, end: 0 };
       render();
       publish();
-      say("updated", "Bản nháp đã được cập nhật từ một cửa sổ khác.");
+      say("updated", t().updatedElsewhere);
       return;
     }
     incomingConflict = incoming;
     conflictPanel.hidden = false;
     // Someone typing keeps the keyboard; the panel is announced by the status line and waits for them.
     if (document.activeElement !== textarea) conflictTitle.focus();
-    say("conflict", "Hai bản nháp khác nhau; chưa bản nào bị bỏ.");
+    say("conflict", t().twoDrafts);
   }
 
   /* ------------------------------------------------------------ actions */
@@ -431,14 +416,14 @@ function start() {
 
   function pickAndOpen() {
     discardPanel.hidden = true;
-    void run("working", "Đang chờ bạn chọn tệp…", async () => {
+    void run("working", t().picking, async () => {
       const ref = await api.artifacts.pick({ accept: ACCEPTED_TYPES });
       if (ref === undefined) {
-        say("cancelled", "Bạn đã đóng hộp chọn tệp.");
+        say("cancelled", t().pickClosed);
         return;
       }
       if (ref.sizeBytes > EDITOR_LIMITS.openBytes) {
-        say("refused", `“${ref.name}” lớn hơn 1 MiB, nên trình soạn thảo này không mở.`);
+        say("refused", t().tooLarge(ref.name));
         return;
       }
       const previous = doc;
@@ -453,7 +438,7 @@ function start() {
       proposalPanel.hidden = true;
       await writeState();
       publish();
-      say("opened", `Đã mở “${ref.name}”.`);
+      say("opened", t().opened(ref.name));
     });
   }
 
@@ -473,14 +458,14 @@ function start() {
 
   function save() {
     if (doc === undefined || busy) return;
-    void run("working", "Đang chuẩn bị bản để lưu…", async () => {
+    void run("working", t().preparingSave, async () => {
       const text = doc.draft;
       const copy = await finalizedCopy();
-      say("working", "Đang chờ bạn lưu ở hộp của ứng dụng…");
+      say("working", t().waitingSave);
       const saved = await api.artifacts.export(copy, { suggestedName: doc.file.name });
       if (!saved) {
         release(copy);
-        say("cancelled", "Chưa lưu: bạn đã đóng hộp lưu.");
+        say("cancelled", t().saveClosed);
         return;
       }
       const previousBase = doc.base;
@@ -492,17 +477,17 @@ function start() {
        * The host decided where it went and says so in its own words. The editor only knows the host took the copy: on
        * the desktop it was written, on the web a download has only started. So this says what is true in both.
        */
-      say("saved", `Đã giao bản lưu “${doc.file.name}” cho ứng dụng; xem thông báo của ứng dụng để biết nó ở đâu.`);
+      say("saved", t().handedOver(doc.file.name));
     });
   }
   saveButton.addEventListener("click", save);
 
   attachButton.addEventListener("click", () => {
     if (doc === undefined) return;
-    void run("working", "Đang chuẩn bị bản để đính kèm…", async () => {
+    void run("working", t().preparingAttach, async () => {
       const copy = await finalizedCopy();
       await api.artifacts.attachToConversation(copy);
-      say("attached", `Đã đưa “${doc.file.name}” vào ô soạn tin; gửi tin nhắn để chia sẻ.`);
+      say("attached", t().attached(doc.file.name));
     });
   });
 
@@ -521,20 +506,20 @@ function start() {
     textarea.setSelectionRange(ask.start, ask.end);
     publish();
     asked = ask;
-    void run("asking", "Đang nhờ Clark…", async () => {
+    void run("asking", t().asking, async () => {
       try {
-        const output = await api.actions.invoke(binding, {}, window.crypto.randomUUID());
+        const output = await api.actions.invoke(binding, {});
         const replacement = extractReplacement(output);
         if (replacement === undefined) {
           // Not a proposal: shown as what Clark said, with nothing to apply.
           proposal = undefined;
-          showProposal("Clark trả lời", typeof output === "string" ? output.slice(0, EDITOR_LIMITS.replyChars) : "", false);
-          say("no-proposal", "Clark đã trả lời nhưng không kèm đúng một đoạn thay thế trong khối ```, nên không có gì để thay.");
+          showProposal("reply", typeof output === "string" ? output.slice(0, EDITOR_LIMITS.replyChars) : "", false);
+          say("no-proposal", t().noProposal);
           return;
         }
         proposal = replacement;
-        showProposal("Clark đề xuất thay cho đoạn đã chọn", replacement, true);
-        say("proposed", "Clark đã đề xuất một đoạn thay thế. Xem rồi chọn thay hoặc bỏ qua.");
+        showProposal("proposal", replacement, true);
+        say("proposed", t().proposed);
       } finally {
         asking = false;
         textarea.readOnly = false;
@@ -542,9 +527,10 @@ function start() {
     });
   });
 
-  function showProposal(title, text, applicable) {
-    proposalTitle.textContent = title;
-    proposalReplaces.textContent = asked === undefined ? "" : `Thay cho: «${asked.text}»`;
+  function showProposal(kind, text, applicable) {
+    proposalKind = kind;
+    proposalTitle.textContent = t()[kind];
+    proposalReplaces.textContent = asked === undefined ? "" : t().replaces(asked.text);
     proposalReplaces.hidden = !applicable;
     proposalText.textContent = text;
     applyButton.hidden = !applicable;
@@ -578,7 +564,7 @@ function start() {
     proposalPanel.hidden = true;
     proposal = undefined;
     if (!applied.ok) {
-      say("changed", "Đoạn bạn đã chọn đã thay đổi từ lúc hỏi Clark, nên chưa thay. Hãy chọn lại và hỏi lại.");
+      say("changed", t().changedSinceAsked);
       textarea.focus();
       return;
     }
@@ -587,7 +573,7 @@ function start() {
     textarea.setSelectionRange(selection.start, selection.end);
     render();
     publish();
-    say("applied", `Đã thay đoạn đã chọn. Thay đổi chưa được lưu vào tệp${undoable ? "; Ctrl+Z để hoàn tác" : ""}.`);
+    say("applied", t().applied(undoable));
   });
 
   /*
@@ -599,22 +585,22 @@ function start() {
   if (typeof api.actions.offer === "function") {
     api.actions.offer("replaceSelection", (input) => {
       // A refusal is made with actions.refuse, and only before anything changed: that is what tells Clark nothing did.
-      if (busy || asking) throw api.actions.refuse("EDITOR_BUSY", "trình soạn thảo đang bận; không có gì thay đổi");
+      if (busy || asking) throw api.actions.refuse("EDITOR_BUSY", t().refuseBusy);
       const ask = askableSelection(doc, selection);
-      if (!ask.ok) throw api.actions.refuse("NO_USABLE_SELECTION", `${TEXT.askReason[ask.reason] || "không có đoạn chọn dùng được"}; không có gì thay đổi`);
+      if (!ask.ok) throw api.actions.refuse("NO_USABLE_SELECTION", t().refuseSelection(t().askReason[ask.reason]));
       if (typeof input.expected === "string" && input.expected !== ask.text) {
-        throw api.actions.refuse("SELECTION_CHANGED", "đoạn đang chọn không còn là đoạn Clark đã đọc; không có gì thay đổi");
+        throw api.actions.refuse("SELECTION_CHANGED", t().refuseNotRead);
       }
       // eslint-disable-next-line no-control-regex
       const replacement = String(input.text ?? "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/gu, "");
       const applied = applyReplacement(doc, ask, replacement);
-      if (!applied.ok) throw api.actions.refuse("SELECTION_CHANGED", "đoạn đang chọn đã thay đổi; không có gì thay đổi");
+      if (!applied.ok) throw api.actions.refuse("SELECTION_CHANGED", t().refuseChanged);
       const undoable = insertReplacement(ask, replacement, applied.doc.draft);
       selection = applied.selection;
       textarea.setSelectionRange(selection.start, selection.end);
       render();
       publish();
-      const said = `Clark đã thay đoạn đã chọn. Thay đổi chưa được lưu vào tệp${undoable ? "; Ctrl+Z để hoàn tác" : ""}.`;
+      const said = t().clarkApplied(undoable);
       say("applied", said);
       return said;
     });
@@ -623,7 +609,7 @@ function start() {
   dismissButton.addEventListener("click", () => {
     proposalPanel.hidden = true;
     proposal = undefined;
-    say("dismissed", "Đã bỏ qua đề xuất của Clark.");
+    say("dismissed", t().dismissed);
     textarea.focus();
   });
 
@@ -638,7 +624,7 @@ function start() {
     if (incomingConflict !== undefined) synced = incomingConflict;
     incomingConflict = undefined;
     void writeState();
-    say("kept", "Đã giữ bản nháp của bạn.");
+    say("kept", t().keptMine);
     textarea.focus();
   });
 
@@ -653,7 +639,7 @@ function start() {
       selection = { start: 0, end: 0 };
       render();
       publish();
-      say("updated", "Đã dùng bản nháp từ cửa sổ kia.");
+      say("updated", t().usedTheirs);
       textarea.focus();
     });
   });
@@ -691,6 +677,14 @@ function start() {
 
   api.state.subscribe((state, revision) => void onState(state, revision));
   api.props.subscribe(() => render());
+  // What was last said was said in the old language; a refusal stays, since nothing else repeats it.
+  api.locale?.subscribe(() => {
+    relabel();
+    render();
+    const state = status.getAttribute("data-editor-status");
+    if (state === "conflict") say("conflict", t().twoDrafts);
+    else if (!busy && state !== "refused") say("idle", "");
+  });
   api.lifecycle.onDispose(() => {
     disposed = true;
     if (draftTimer !== undefined) window.clearTimeout(draftTimer);
@@ -703,15 +697,17 @@ function start() {
   const fit = () => api.host.resize({ height: Math.ceil(document.documentElement.scrollHeight) });
   new window.ResizeObserver(fit).observe(document.body);
 
+  relabel();
+  render();
   void (async () => {
     const restored = readPersistedState(api.state.get());
-    if (restored.file !== null) say("working", `Đang mở lại “${restored.file.name}”…`);
+    if (restored.file !== null) say("working", t().reopening(restored.file.name));
     // Overtaken only when the person opened a file meanwhile, which then shows itself.
     if (await load(restored)) {
       render();
       publish();
       if (restored.file !== null && status.getAttribute("data-editor-status") === "working") {
-        say("restored", isDirty(doc) ? "Đã mở lại tệp cùng bản nháp chưa lưu." : "Đã mở lại tệp.");
+        say("restored", isDirty(doc) ? t().reopenedDraft : t().reopened);
       }
     }
     // State another view committed while this one restored is reconciled against what the restore produced.

@@ -1,7 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MESSAGES_EN, MESSAGES_VI, type MessageKey } from "../src/i18n/messages.ts";
-import { linkTitle, noLinkOpener, shellLinkOpener, webAddress } from "../src/widget-links.tsx";
+import { LINK_READING_MS, linkTitle, noLinkOpener, shellLinkOpener, watchReadingPause, webAddress } from "../src/widget-links.tsx";
 
 /** What a host does with the address a widget asks it to open. */
 
@@ -53,5 +53,42 @@ describe("opening it, from the window that asks", () => {
     expect(linkTitle(vi_t, undefined, "example.test")).toBe("Widget này muốn mở một trang ở example.test");
     // A title cannot turn the sentence around.
     expect(linkTitle(en_t, "a‮b", "example.test")).toBe("“ab” wants to open a page on example.test");
+  });
+});
+
+describe("how soon the question takes an answer", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("waits while the question is read, so the second press of a double press opens nothing", () => {
+    vi.useFakeTimers();
+    let ready = false;
+    const stop = watchReadingPause((value) => (ready = value), () => true);
+    expect(ready).toBe(false);
+    vi.advanceTimersByTime(LINK_READING_MS - 100);
+    expect(ready).toBe(false);
+    vi.advanceTimersByTime(100);
+    expect(ready).toBe(true);
+    stop();
+  });
+
+  it("starts the wait over when the person was elsewhere", () => {
+    vi.useFakeTimers();
+    let ready = false;
+    let attended = false;
+    const stop = watchReadingPause((value) => (ready = value), () => attended);
+    vi.advanceTimersByTime(LINK_READING_MS * 3);
+    expect(ready).toBe(false);
+    attended = true;
+    vi.advanceTimersByTime(LINK_READING_MS + 100);
+    expect(ready).toBe(true);
+    attended = false;
+    vi.advanceTimersByTime(100);
+    expect(ready).toBe(false);
+    attended = true;
+    vi.advanceTimersByTime(200);
+    expect(ready).toBe(false);
+    stop();
+    vi.advanceTimersByTime(LINK_READING_MS * 2);
+    expect(ready).toBe(false);
   });
 });

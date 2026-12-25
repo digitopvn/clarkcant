@@ -1,6 +1,6 @@
 import type { Instant } from "@clarkcant/contracts";
 
-import { type Database, allRows, oneRow, transaction } from "../db.ts";
+import { type Database, allRows, inTransaction, oneRow, transaction } from "../db.ts";
 
 /**
  * The accounts package services work on, connected by the host (`apps/runtime/src/package-connections.ts`).
@@ -9,6 +9,9 @@ import { type Database, allRows, oneRow, transaction } from "../db.ts";
  * was connected and why it is not usable. `package_connection_tokens` holds the access and refresh tokens, and only the
  * connection broker reads it: no route lists it, it is not the credential store a person sees in Settings, and deleting
  * a connection deletes its tokens with it.
+ *
+ * A package has one connection here. One that another source's package id connected over waits in
+ * `package_kept_connections`, tokens and all, until that source is installed again.
  */
 
 export type StoredConnectionState = "connected" | "partial" | "expired" | "revoked";
@@ -26,6 +29,8 @@ export interface StoredConnection {
   reason?: string;
   connectedAt: Instant;
   updatedAt: Instant;
+  /** The source of the package it was connected for, as `package-ownership.ts` stores it; absent before that was kept. */
+  source?: string;
 }
 
 interface ConnectionRow {
@@ -40,6 +45,7 @@ interface ConnectionRow {
   reason: string | null;
   connected_at: string;
   updated_at: string;
+  source: string | null;
 }
 
 function fromRow(row: ConnectionRow): StoredConnection {
@@ -56,6 +62,7 @@ function fromRow(row: ConnectionRow): StoredConnection {
     ...(row.reason === null ? {} : { reason: row.reason }),
     connectedAt: row.connected_at as Instant,
     updatedAt: row.updated_at as Instant,
+    ...(row.source === null ? {} : { source: row.source }),
   };
 }
 
@@ -77,20 +84,27 @@ export function listPackageConnections(db: Database, principalId: string): Store
   );
 }
 
+/** Run `work` in the caller's transaction, or in one of its own. */
+function together(db: Database, work: () => void): void {
+  if (inTransaction(db)) work();
+  else transaction(db, work);
+}
+
 /**
  * Record a connection that just completed, with its tokens, replacing whatever the package had: one account per
- * package, so a reconnect is a new connection and the old tokens go with the old row.
+ * package, so a reconnect is a new connection and the old tokens go with the old row. A caller that must keep the one
+ * replaced, because it is another source's, keeps it first (`keepPackageConnection`), in the same transaction.
  */
 export function savePackageConnection(
   db: Database,
   input: Omit<StoredConnection, "updatedAt"> & { accessToken: string; refreshToken?: string },
 ): void {
-  transaction(db, () => {
+  together(db, () => {
     db.prepare("DELETE FROM package_connections WHERE principal_id = ? AND package_id = ?").run(input.principalId, input.packageId);
     db.prepare(
       `INSERT INTO package_connections
-         (connection_ref, principal_id, package_id, provider, declaration_digest, state, granted_scopes, access_expires_at, reason, connected_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (connection_ref, principal_id, package_id, provider, declaration_digest, state, granted_scopes, access_expires_at, reason, connected_at, updated_at, source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       input.connectionRef,
       input.principalId,
@@ -103,9 +117,75 @@ export function savePackageConnection(
       input.reason ?? null,
       input.connectedAt,
       input.connectedAt,
+      input.source ?? null,
     );
     writeTokens(db, input.connectionRef, input.accessToken, input.refreshToken);
   });
+}
+
+const CONNECTION_COLUMNS =
+  "connection_ref, provider, declaration_digest, state, granted_scopes, access_expires_at, reason, connected_at, updated_at";
+
+/** Set a package's connection aside, tokens included, for the source it belongs to. It stops being the connection. */
+export function keepPackageConnection(
+  db: Database,
+  input: { principalId: string; packageId: string; source: string },
+): void {
+  together(db, () => {
+    db.prepare(
+      `INSERT OR REPLACE INTO package_kept_connections
+         (principal_id, package_id, source, ${CONNECTION_COLUMNS}, access_token, refresh_token)
+       SELECT principal_id, package_id, ?, ${CONNECTION_COLUMNS},
+         (SELECT value FROM package_connection_tokens t WHERE t.connection_ref = c.connection_ref AND t.kind = 'access'),
+         (SELECT value FROM package_connection_tokens t WHERE t.connection_ref = c.connection_ref AND t.kind = 'refresh')
+       FROM package_connections c WHERE principal_id = ? AND package_id = ?`,
+    ).run(input.source, input.principalId, input.packageId);
+    db.prepare("DELETE FROM package_connections WHERE principal_id = ? AND package_id = ?").run(input.principalId, input.packageId);
+  });
+}
+
+/** The sources a package has a connection kept for, the most recently connected first. Never the tokens. */
+export function keptPackageConnectionSources(db: Database, principalId: string, packageId: string): string[] {
+  return allRows<{ source: string }>(
+    db,
+    "SELECT source FROM package_kept_connections WHERE principal_id = ? AND package_id = ? ORDER BY connected_at DESC, rowid DESC",
+    principalId,
+    packageId,
+  ).map((row) => row.source);
+}
+
+/** Make a kept connection the package's connection again. The caller has set aside or removed whatever was there. */
+export function restoreKeptPackageConnection(
+  db: Database,
+  input: { principalId: string; packageId: string; source: string },
+): void {
+  together(db, () => {
+    const key = [input.principalId, input.packageId, input.source] as const;
+    db.prepare(
+      `INSERT INTO package_connections (principal_id, package_id, source, ${CONNECTION_COLUMNS})
+       SELECT principal_id, package_id, source, ${CONNECTION_COLUMNS} FROM package_kept_connections
+       WHERE principal_id = ? AND package_id = ? AND source = ?`,
+    ).run(...key);
+    for (const kind of ["access", "refresh"] as const) {
+      db.prepare(
+        `INSERT INTO package_connection_tokens (connection_ref, kind, value)
+         SELECT connection_ref, '${kind}', ${kind}_token FROM package_kept_connections
+         WHERE principal_id = ? AND package_id = ? AND source = ? AND ${kind}_token IS NOT NULL`,
+      ).run(...key);
+    }
+    deleteKeptPackageConnection(db, input);
+  });
+}
+
+export function deleteKeptPackageConnection(
+  db: Database,
+  input: { principalId: string; packageId: string; source: string },
+): void {
+  db.prepare("DELETE FROM package_kept_connections WHERE principal_id = ? AND package_id = ? AND source = ?").run(
+    input.principalId,
+    input.packageId,
+    input.source,
+  );
 }
 
 function writeTokens(db: Database, connectionRef: string, accessToken: string, refreshToken: string | undefined): void {
@@ -165,6 +245,16 @@ export function endPackageConnection(
     );
     db.prepare("DELETE FROM package_connection_tokens WHERE connection_ref = ?").run(input.connectionRef);
   });
+}
+
+/** Record which source a connection belongs to (`@clarkcant/core`'s `package-ownership.ts`). */
+export function setPackageConnectionSource(db: Database, connectionRef: string, source: string): void {
+  db.prepare("UPDATE package_connections SET source = ? WHERE connection_ref = ?").run(source, connectionRef);
+}
+
+/** Every connection of a package, whoever's. Status only. */
+export function packageConnectionsOf(db: Database, packageId: string): StoredConnection[] {
+  return allRows<ConnectionRow>(db, "SELECT * FROM package_connections WHERE package_id = ?", packageId).map(fromRow);
 }
 
 /** Forget a connection and its tokens: a disconnect, or the package being uninstalled. */

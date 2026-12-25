@@ -52,7 +52,7 @@ function draw() {
     output.textContent = "đang gửi…";
     output.removeAttribute("data-lookup-state");
     void api.actions
-      .invoke(DEFINE, { word: field.value }, crypto.randomUUID())
+      .invoke(DEFINE, { word: field.value })
       .then((answer) => {
         output.textContent = answer ?? "host đã nhận hành động";
         output.setAttribute("data-lookup-state", "done");

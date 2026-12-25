@@ -164,7 +164,8 @@ Reader cũng từ chối manifest khi:
 `id` của package là tên reverse-DNS đơn giản như `com.example.notes`: ít nhất hai đoạn nối bằng dấu chấm, mỗi đoạn gồm
 chữ cái, chữ số, `-` và `_`, bắt đầu và kết thúc bằng chữ cái hoặc chữ số, tối đa 160 ký tự. `clark widget test`, `pack`
 và `publish` báo lỗi với mọi id khác, và node trả `400 PACKAGE_ID_INVALID` chứ không cài. Package đã cài trước quy tắc này
-giữ nguyên id, vẫn nạp và cập nhật được.
+giữ nguyên id, vẫn nạp và cập nhật được. `clarkcant-marketplace` chỉ liệt kê một tập hẹp hơn: id viết thường,
+đoạn đầu chỉ gồm chữ và số, không có `_`; `test` và `publish` cảnh báo về id sẽ bị từ chối ở đó, nhưng không làm lỗi.
 
 Mỗi widget id chỉ thuộc về một package đã cài trên một node. Cài, khôi phục hay quay lại bản trước của một package sẽ trả
 `409 WIDGET_ID_TAKEN` khi một package đã cài khác đang giữ một id mà nó sắp nhận mới, nên hãy đặt id widget dưới package
@@ -319,6 +320,15 @@ Docker rootless, mà node nhận ra qua những gì `docker info` báo, service 
 không có đặc quyền nào, vì mọi capability đều bị bỏ và leo thang đặc quyền bị từ chối. Node không có engine nào thì
 không chạy service. Không có fallback chỉ chạy process. Các capability vẫn được đăng ký, ở
 trạng thái chưa load, kèm lý do "needs Docker or Podman to run; this node has neither running".
+
+**Dữ liệu service giữ lại, và ai được nhận lại.** Thư mục mount tại `/data` là `<dataDir>/services/<package>/<facet>`
+trên node (`apps/runtime/src/service-data.ts`). Node ghi bên cạnh nó, ở chỗ service không ghi được, tên npm, kho git hoặc
+thư mục mà dữ liệu đến từ đó. Service chỉ nhận thư mục của đúng nguồn đó. Gói từ nguồn khác dùng cùng id sẽ bắt đầu với
+một thư mục mới, rỗng, còn dữ liệu trước đó được giữ cho nguồn đã ghi nó. Một thư mục trên máy này, kể cả phiên widget
+dev, tiếp tục thư mục được dùng gần nhất và không đổi chủ của nó; dữ liệu mới chỉ được các lần cài từ thư mục dùng sẽ
+thuộc về gói npm hoặc kho git đầu tiên được cài tiếp theo. Gỡ gói không xoá dữ liệu nào, và bản sao lưu thư mục dữ liệu
+mang theo cả dữ liệu lẫn bản ghi. Với dữ liệu được ghi trước khi có bản ghi này, node suy ra nguồn từ lịch sử cài đặt
+lúc khởi động; dữ liệu không xác định được chủ thì chỉ lần cài từ thư mục mới nhận.
 
 Những gì registry báo là những gì host đã quan sát được, không phải điều manifest mong đợi:
 
@@ -2020,7 +2030,7 @@ Author-facing target:
 
     events.emit(name, payload)
 
-    actions.invoke(bindingId, input, invocationId)
+    actions.invoke(bindingId, input, invocationId?)
     actions.availability()
     actions.subscribe(handler)
     actions.offer(name, handler)
@@ -2034,6 +2044,9 @@ Author-facing target:
     host.openExternal(approvedUrl)
 
     semantic.publish(summary, selectedIds, values?)
+
+    locale.current()
+    locale.subscribe(handler)
 
     artifacts.available()
     artifacts.pick({ accept? })
@@ -2055,11 +2068,17 @@ Kiểu đã ship là `WidgetAuthorApi` trong `packages/widget-sdk/src/index.ts`.
 - `actions.invoke` resolve với text output của service khi binding gọi một package service
   (xem [§4](#4-package-manifest)), và với `undefined` trong các trường hợp khác. Nó reject kèm lý do của host, kể cả
   khi action đang chờ approval card. Mỗi lời gọi được trả lời theo `invocationId` của riêng nó, nên hai lời gọi của cùng
-  một binding kết thúc độc lập. Khi lý do nói yêu cầu đã tới service, service có thể đã làm một phần.
+  một binding kết thúc độc lập. Bỏ trống `invocationId` thì runtime tự tạo. Nên làm vậy: node phục vụ giao diện qua
+  HTTP thường cho thiết bị khác, nơi khung không có `crypto.randomUUID`, chỉ có `crypto.getRandomValues`.
+  Khi lý do nói yêu cầu đã tới service, service có thể đã làm một phần.
 - `actions.availability()` trả về điều host nói gần nhất về từng binding có service phía sau: `available`, và lý do khi
   không available. `actions.subscribe(handler)` được gọi khi điều đó thay đổi. Host chỉ gửi thông tin này cho binding
   có service phía sau, và chỉ khi câu trả lời thay đổi. Hãy vô hiệu hoá control đó và hiển thị lý do; phần còn lại của
   widget vẫn hoạt động.
+- `locale.current()` là ngôn ngữ app đang hiển thị (`vi` hoặc `en`), đã có sẵn khi `lifecycle.onMount` chạy, và
+  `locale.subscribe(handler)` theo dõi khi đổi mà không tải lại frame. Nó là `undefined` trên host không nói, nên hãy
+  lùi về `navigator.language`. Host gửi nó dưới dạng `{ kind: "locale.changed", nonce, locale }` ngay trước `init` và
+  mỗi lần đổi; runtime cũ hơn chỉ từ chối đúng message đó và vẫn chạy như trước.
 - `host.resize({ height })` được host tôn trọng: host đặt chiều cao frame theo yêu cầu, giới hạn trong 80–1200 px.
   Frame mở ở 200 px cho tới khi widget yêu cầu.
 - Các message host gửi trước khi runtime của SDK load xong được đệm lại và phát lại đúng thứ tự, nên message
@@ -2111,8 +2130,8 @@ của widget có thể chạy trước khi cầu nối xuất hiện, nên nó �
 
     start();
 
-Các template `blank`, `form` và `dashboard` của `clark widget init` chính là đoạn code này kèm style và theme của host,
-sẵn để sửa. Policy của frame (§14) cũng quyết định các file được làm gì:
+Các template `blank`, `form` và `dashboard` của `clark widget init` chính là đoạn code này kèm style, theme của host và
+ngôn ngữ của app, sẵn để sửa. Policy của frame (§14) cũng quyết định các file được làm gì:
 
 - Code nằm trong file script. Phần tử `<script>` viết thẳng trong trang và thuộc tính `on…` không chạy; style viết
   thẳng thì có.
@@ -2122,10 +2141,23 @@ sẵn để sửa. Policy của frame (§14) cũng quyết định các file đ�
 - Script, style, ảnh và font chỉ đến từ package. Request chỉ tới được origin đã khai báo trong
   `permissions.networkOrigins`.
 - Frame không tự mở được website. Hãy nhờ host bằng `api.host.openExternal(url)`. Việc nhờ chưa mở gì cả: host hiện
-  địa chỉ cho người dùng ngay cạnh frame, và trang chỉ mở trong trình duyệt của họ khi họ bấm nút của host. Chỉ địa chỉ
-  `http:` và `https:` không kèm tên đăng nhập hay mật khẩu mới được đề nghị mở, tối đa 600 ký tự. Ứng dụng máy tính chỉ
+  địa chỉ cho người dùng ngay cạnh frame, và trang chỉ mở trong trình duyệt của họ khi họ bấm nút của host. Nút đó chỉ
+  nhận bấm sau khi câu hỏi đã hiện trước mặt họ một giây, và họ rời cửa sổ thì tính lại từ đầu, nên bấm đúp hay cú bấm
+  đưa cửa sổ trở lại đều không mở gì. Chỉ địa chỉ `http:` và `https:` không kèm tên đăng nhập hay mật khẩu mới được đề
+  nghị mở, tối đa 600 ký tự. Ứng dụng máy tính chỉ
   mở `https:`, còn cửa sổ widget tách rời không mở gì; trong cả hai trường hợp người dùng chép được địa chỉ. Khi một câu
   hỏi đang mở, các yêu cầu tiếp theo bị bỏ qua. Widget không được cho biết người dùng đã chọn gì.
+
+### Khi script của widget bị lỗi (`failures@1`)
+
+Tài liệu frame do node hoặc dev host phục vụ còn mang một script nhỏ của riêng nó, đặt trước script đầu tiên của
+widget. Script này báo sự cố đầu tiên trong số: một file script không tải được, một lỗi không ai bắt, một rejection
+chưa được xử lý mà là lỗi trong mã (hoặc khiến frame không còn gì trên màn hình), hoặc một script bị chính sách của
+frame chặn. Nó được gửi một lần mỗi lượt tải dưới dạng `{ kind: "script.failed", nonce, reason }`, chỉ tới host đã
+công bố `failures@1`, và không phụ thuộc runtime, nên bridge không tải được cũng được báo. Host ghi dưới frame rằng
+một phần widget đã dừng, rằng những gì đã lưu vẫn còn, và đề nghị tải lại. `reason` dành cho nhà phát triển (dev host
+ghi vào log); cuộc trò chuyện không hiển thị nó. Widget không cần làm gì: hãy tự bắt những lỗi bạn giải thích được và
+hiện thông báo của riêng bạn cho chúng.
 
 ### Diện mạo (`appearance@1`)
 
@@ -2861,6 +2893,19 @@ chối với `CAPABILITY_NOT_AUTHENTICATED`. Đây là trạng thái "cần đă
 service mà không cần khởi động lại, và xóa key thì đăng xuất. Secret cũng được lưu cho một consumer `command:` sẽ được
 đưa vào lệnh đó dưới dạng biến môi trường. Egress không dùng loại secret này, nên hãy lưu một secret riêng cho package.
 
+**Key đã lưu là của ai.** Key lưu cho `package:<id>` thuộc về nguồn mà package được cài từ đó: tên npm, kho git hoặc thư
+mục ([package-ownership.ts](../packages/core/src/package-ownership.ts)). Nguồn khác được liệt kê dưới cùng id không bao
+giờ được gửi key đó. Capability của nó được báo là chưa đăng nhập, kèm lý do yêu cầu nhập lại key, và `request_secret` mở
+form cho nó. Giá trị mới không ghi đè giá trị cũ: giá trị cũ được giữ cho nguồn của nó và được dùng lại khi nguồn đó được
+cài lại. Một lần cài từ thư mục được nhận mọi thứ đang lưu. Những gì được lưu khi thư mục đang tiếp nối một npm package
+hoặc kho git thì vẫn thuộc nguồn đó, còn những gì chỉ các lần cài từ thư mục từng có sẽ thuộc về npm package hoặc kho git
+đầu tiên tiếp nhận, và từ đó chỉ thuộc về nguồn ấy. Gỡ cài đặt không xoá key nào; xoá một key thì xoá giá trị của mọi
+nguồn. Lưu một giá trị khác dưới cùng tên cho bên khác (một lệnh, một package khác) thì package vẫn giữ giá trị đã nhập
+cho nó. Một giá trị được lưu mà không nói dành cho ai, chẳng hạn key nhập lại trong Settings, chỉ đến package mà tên đó
+đang được lưu cho, khi nguồn đang cài từng có key dưới tên đó; nguồn khác được yêu cầu nhập key của mình. Package có giá
+trị đã bị package khác hoặc một lệnh thay chỗ thì tiếp tục dùng giá trị của nó: thứ nhập cho một package không bao giờ
+đến package thứ hai. Widget của package cùng state của chúng, và kết nối tài khoản của nó (§14.6), theo cùng quy tắc này.
+
 **Sự đồng ý khi cài hiện những gì.** Một mục trong thư mục nêu phạm vi tiếp cận của package trong `declaredReach`
 (`{ origins, secrets, browserTokens, connections }`, [declared-reach.ts](../packages/contracts/src/declared-reach.ts)); mục không có
 trường này nghĩa là package không tiếp cận gì. Thẻ thư mục trong cuộc trò chuyện, câu hỏi cài đặt trong hộp thư, và chi
@@ -3105,7 +3150,12 @@ widget thấy một trạng thái. Cả hai không bao giờ giữ access token,
 5. **Thu hồi.** *Revoke* trong Settings gọi `POST /packages/:id/connection/revoke`. Node gọi revocation endpoint của nhà
    cung cấp nếu có khai báo, xoá token, và trạng thái thành `revoked` trước khi request trả lời, kể cả khi một lần làm
    mới đang chạy. *Reconnect* chạy lại bước 1. Gỡ package, từ Settings hoặc bằng cách nhờ Clark (`manage_package`),
-   cũng quên kết nối theo cách đó, và một lần uỷ quyền còn đang chờ callback không thể hoàn tất nữa.
+   cũng quên kết nối theo cách đó, và một lần uỷ quyền còn đang chờ callback không thể hoàn tất nữa. Một kết nối thuộc
+   về nguồn mà package được cài từ đó lúc kết nối. Nguồn khác được cài dưới cùng id đọc là `not-connected` và không dùng,
+   thu hồi hay xoá được kết nối đó. Nếu người dùng kết nối tài khoản cho nguồn này, kết nối trước đó được cất riêng, gồm
+   cả token, và trở lại là kết nối của package khi nguồn của nó được cài lại. Trong thời gian đó, kết nối được cất vẫn nằm
+   trên node: *Revoke* và gỡ cài đặt chỉ tác động tới tài khoản của nguồn đang cài, nên muốn chấm dứt sớm hơn thì cài lại
+   nguồn đó hoặc thu hồi ở phía nhà cung cấp.
 6. **Phiên bản mới.** Node giữ một dấu vân tay về nơi mà khai báo cho phép token của tài khoản đi tới: nhà cung cấp,
    client id, các endpoint uỷ quyền, token và thu hồi, các endpoint và probe. Nếu một lần cập nhật hay quay về phiên bản
    cũ thay đổi bất kỳ mục nào, kết nối thành `revoked`, token bị xoá mà không được gửi tới địa chỉ mới, và người dùng
@@ -3331,7 +3381,9 @@ sẽ bị từ chối.
 
 Frame nhận cùng một bridge trong shell và trong cửa sổ tách rời, và widget có thể import `/widget-runtime.js` ở đó như
 trên một nút. Kiểm tra trợ năng chạy bên trong frame đã sandbox: nó lần lượt đặt focus vào từng control và báo control
-trông y hệt khi có và không có focus, nút hay liên kết nhỏ hơn 24 px, và ảnh không có văn bản thay thế.
+trông y hệt khi có và không có focus, nút hay liên kết nhỏ hơn 24 px, ảnh không có văn bản thay thế, animation CSS
+có thời lượng bằng 0, và chữ nằm trên chuyển động kéo dài quá năm giây (nền động, một lớp chuyển động không có chữ của
+riêng nó, hoặc video đang phát). Spinner nằm cạnh nhãn hay hiệu ứng xuất hiện rồi dừng thì không bị báo.
 
 Các module của frame chỉ được phục vụ dưới một đường dẫn mang nonce riêng của tiến trình dev host
 (`/dev/modules/<nonce>/`), và origin mờ `null` của frame chỉ được trả lời ở đó và dưới đường dẫn
@@ -3617,8 +3669,9 @@ Widget không publish-ready nếu thiếu các test sau:
   markup và style do mã của bạn đưa vào trang). Request fail khi origin không nằm trong `permissions.networkOrigins`;
   nạp script, style, ảnh hay font từ bất kỳ origin nào, đã khai báo hay chưa, đều fail.
 - Các địa chỉ loại này còn lại tìm thấy trong file widget (giữ làm dữ liệu, ghép lúc chạy, là liên kết, hoặc nằm trong
-  file entry không nạp) được liệt kê thành cảnh báo và không fail. Địa chỉ truyền cho `api.host.openExternal`, XML
-  namespace, và địa chỉ chỉ để hiển thị, ghi log hay throw thì không được liệt kê.
+  file entry không nạp) được liệt kê thành cảnh báo và không fail. Địa chỉ truyền cho `api.host.openExternal` không
+  được liệt kê, trừ khi mã cũng nạp hay gửi request tới nó. XML namespace, và địa chỉ chỉ để hiển thị, ghi log hay
+  throw, cũng không được liệt kê.
 
 Bộ kiểm thử đọc file đúng như đã viết. Nó không đọc được địa chỉ ghép từ giá trị chỉ biết lúc chạy; policy của frame
 vẫn chặn request đó.

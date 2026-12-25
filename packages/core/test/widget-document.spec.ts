@@ -1,7 +1,7 @@
 import { networkOriginProblem, packageManifestSchema } from "@clarkcant/contracts";
 import { describe, expect, it } from "vitest";
 
-import { resolveFrameAncestors, widgetDocumentPolicy } from "../src/widget-document.ts";
+import { resolveFrameAncestors, widgetDocument, widgetDocumentPolicy } from "../src/widget-document.ts";
 
 /**
  * `resolveFrameAncestors` decides what `frame-ancestors` in a widget document's CSP says.
@@ -161,5 +161,58 @@ describe("the network origins a package may declare", () => {
 
   it("keeps the document on an opaque origin even when it is opened outside its frame", () => {
     expect(widgetDocumentPolicy({ frameAncestors: "'self'", nonce: "n" })).toMatch(/; sandbox allow-scripts$/);
+  });
+});
+
+describe("the script that reports a widget's own failure", () => {
+  const scripts = (document: string): string[] => [...document.matchAll(/<script[^>]*>/g)].map((match) => match[0]);
+
+  it("runs before the widget's first script, and a comment that names one does not move it", () => {
+    const html = '<head><!-- no <script> here --><title>t</title></head><body><script src="./main.js"></script></body>';
+    const document = widgetDocument({ html, nonce: "n" });
+    expect(document.indexOf("<!-- no <script> here -->")).toBeGreaterThan(-1);
+    expect(scripts(document.replace("<!-- no <script> here -->", ""))).toEqual([
+      '<script nonce="n">',
+      '<script src="./main.js">',
+      '<script type="module" nonce="n">',
+    ]);
+  });
+
+  it.each([
+    ['an attribute', `<div data-sample="<script>x</script>">a</div>`],
+    ['a single-quoted attribute that holds the end of a tag', `<div data-sample='> <script>'>a</div>`],
+    ['the title', `<title>About <script> tags</title>`],
+    ['a text box', `<textarea><script>x</script></textarea>`],
+    ['a style sheet', `<style>p::after{content:"<script>"}</style>`],
+    ['a template, where nothing runs', `<template><script>x</script></template>`],
+  ])("leaves a `<script` written in %s as the author wrote it", (_, markup) => {
+    const document = widgetDocument({ html: `<body>${markup}<script src="./main.js"></script></body>`, nonce: "n" });
+    expect(document).toContain(markup);
+    expect(document.indexOf('<script nonce="n">')).toBeGreaterThan(document.indexOf(markup));
+    expect(document.indexOf('<script nonce="n">')).toBeLessThan(document.indexOf('<script src="./main.js">'));
+  });
+
+  it.each(["<!-->", "<!--->", "<!-- a --!>"])("runs before a script that follows %s, where a browser ends the comment", (comment) => {
+    const document = widgetDocument({ html: `<body>${comment}<script src="./main.js"></script></body>`, nonce: "n" });
+    expect(document.indexOf('<script nonce="n">')).toBeLessThan(document.indexOf('<script src="./main.js">'));
+  });
+
+  it.each([
+    ["tags that are never closed", "<a".repeat(200_000)],
+    ["quoted values that hide the next tag", ' x="<b "'.repeat(50_000)],
+    ["comments that are never closed", "<!--".repeat(100_000)],
+    ["elements that are never closed", "<title>".repeat(50_000)],
+  ])("reads %s without stalling", (_, html) => {
+    const started = performance.now();
+    widgetDocument({ html: `<p ${html}`, nonce: "n" });
+    widgetDocument({ html, nonce: "n" });
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  it("is there for a document with no script of its own, which may still act through inline handlers", () => {
+    expect(scripts(widgetDocument({ html: "<body><p>hi</p></body>", nonce: "n" }))).toEqual([
+      '<script nonce="n">',
+      '<script type="module" nonce="n">',
+    ]);
   });
 });

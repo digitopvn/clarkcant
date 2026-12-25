@@ -525,7 +525,8 @@ describe("changing a composed surface", () => {
     const binding = shown.bindings.find((entry) => entry.label === LABELS["data.edit"]);
     if (binding === undefined) throw new Error("no binding");
     const send = (invocationId: string, extra: Record<string, unknown>) => handleRequest({ services, now: () => AT }, {
-      method: "POST", path: `/conversations/${CONVERSATION}/widgets/${instanceId}/actions`, query: {}, headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, "content-type": "application/json" },
+      // The page marks its own presses, so this is what a press on the person's screen looks like.
+      method: "POST", path: `/conversations/${CONVERSATION}/widgets/${instanceId}/actions`, query: {}, headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, "content-type": "application/json", "x-clarkcant-surface": "composer" },
       body: JSON.stringify({
         actionBindingId: binding.actionBindingId, expectedRevision: shown.revision, expectedBindingDigest: binding.bindingDigest, invocationId,
         input: { edit: { kind: "set", table: "scenes", row: "s1", cells: { rate: 41 } } }, ...extra,
@@ -540,7 +541,7 @@ describe("changing a composed surface", () => {
   });
 
   it("does not call what an AI client or a program wrote something the person gave", async () => {
-    for (const surface of ["mcp", "relay"] as const) {
+    for (const surface of ["mcp", "relay", "cli-api"] as const) {
       const instanceId = place(TABLE_EXAMPLE, `msg_from_${surface}`);
       const shown = await live(instanceId);
       const binding = shown.bindings.find((entry) => entry.label === LABELS["data.edit"]);

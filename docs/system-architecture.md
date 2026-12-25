@@ -735,10 +735,10 @@ unsuppress, retry, update, skip-version, ask-again), and every surface reaches i
 (the inbox panel, MCP's `act_on_notice`, `clarkcant api`), the main and voice agent's `act_on_notice` tool
 (`act-on-notice-tool.ts`), and the `notice.act` intent from a typed or spoken sentence. The route matches the raw
 action segment, so a percent-encoded name is not decoded into another action. Each call is audited as an
-`inbox.notice-action` event with the surface it came from (click, chat, voice, agent, voice-agent, mcp, relay, api)
-and its result; the MCP server and the WebSocket relay set the surface themselves and their marker wins over any label
-in the body, and the label only describes the call for the audit — it never allows anything. It refuses in a fixed order and changes nothing when it does: an unknown name, the person's answer
-about an unknown outcome and an update asked for by an agent, MCP or the relay (`403 PERSON_ONLY`), an action that
+`inbox.notice-action` event with the surface it came from (click, chat, voice, agent, voice-agent, mcp, relay,
+cli-api, api) and its result; the MCP server, the WebSocket relay and `clarkcant api` set the surface themselves and
+their marker wins over any label in the body, and the label only describes the call for the audit — it never allows anything. It refuses in a fixed order and changes nothing when it does: an unknown name, the person's answer
+about an unknown outcome and an update asked for by an agent, MCP, the relay or `clarkcant api` (`403 PERSON_ONLY`), an action that
 changes what the person's screen shows (`409 SURFACE_ACTION`), a notice that is not this principal's live one
 (`404`), and, for all but read, unread and restore, an action the notice does not offer now (`409 ACTION_NOT_OFFERED`)
 or offers as unavailable (`409 ACTION_UNAVAILABLE`), re-read from the store at the moment of asking rather than from

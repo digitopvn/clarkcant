@@ -29,24 +29,52 @@ export const GAIN_INPUT = Object.freeze({
   pattern: "[\\-\\u2212]?[0-9]+([.,][0-9]+)?",
 });
 
-/** What each job status reads as, when it has nothing more specific to say. */
-export const STATUS_TEXT = Object.freeze({
-  queued: "Đang xếp hàng…",
-  running: "Đang dựng…",
-  waiting: "Đang chờ…",
-  completed: "Đã dựng xong.",
-  failed: "Không dựng được.",
-  cancelled: "Đã dừng; không có tệp kết quả nào.",
+/** The sentences these rules produce, in the two languages the widget speaks. Vietnamese when no language is given. */
+const SENTENCES = Object.freeze({
+  vi: {
+    status: {
+      queued: "Đang xếp hàng…",
+      running: "Đang dựng…",
+      waiting: "Đang chờ…",
+      completed: "Đã dựng xong.",
+      failed: "Không dựng được.",
+      cancelled: "Đã dừng; không có tệp kết quả nào.",
+    },
+    // A render that completed but whose file the host could not keep: what failed, what is safe, what to do next.
+    noFileKept:
+      "Dịch vụ đã dựng xong nhưng host không giữ được tệp kết quả, thường vì đã hết dung lượng lưu tệp. Tệp gốc vẫn còn; hãy xoá bớt tệp đính kèm rồi dựng lại.",
+    gainRange: (min, max) => `Âm lượng phải từ ${String(min)} đến ${String(max)} dB.`,
+    trimRange: "Thời gian cắt phải là số mili giây nguyên, từ 0 trở lên.",
+    seconds: (value) => `${value} giây`,
+  },
+  en: {
+    status: {
+      queued: "Queued…",
+      running: "Rendering…",
+      waiting: "Waiting…",
+      completed: "Render finished.",
+      failed: "The render failed.",
+      cancelled: "Stopped; no result file was made.",
+    },
+    noFileKept:
+      "The service finished rendering but the host could not keep the result file, usually because file storage is full. The original file is still there; delete some attachments and render again.",
+    gainRange: (min, max) => `Volume must be from ${String(min)} to ${String(max)} dB.`,
+    trimRange: "A trim time must be a whole number of milliseconds, 0 or more.",
+    seconds: (value) => `${value} s`,
+  },
 });
 
-/** A render that completed but whose file the host could not keep: what failed, what is safe, what to do next. */
-export const NO_FILE_KEPT =
-  "Dịch vụ đã dựng xong nhưng host không giữ được tệp kết quả, thường vì đã hết dung lượng lưu tệp. Tệp gốc vẫn còn; hãy xoá bớt tệp đính kèm rồi dựng lại.";
+const sentences = (language) => (language === "en" ? SENTENCES.en : SENTENCES.vi);
+
+/** The Vietnamese sentences by name, which is what the rules answer when no language is given. */
+export const STATUS_TEXT = Object.freeze(SENTENCES.vi.status);
+export const NO_FILE_KEPT = SENTENCES.vi.noFileKept;
 
 /** The sentence a job's status reads as on screen. A completed job with no file says so rather than "rendered". */
-export function statusText(view) {
-  if (view.status === "completed" && view.output === undefined) return NO_FILE_KEPT;
-  return STATUS_TEXT[view.status] ?? view.status;
+export function statusText(view, language = "vi") {
+  const text = sentences(language);
+  if (view.status === "completed" && view.output === undefined) return text.noFileKept;
+  return text.status[view.status] ?? view.status;
 }
 
 /** A number as a person may type it on any keyboard: a typographic minus, a decimal comma, spaces around it. */
@@ -75,16 +103,16 @@ export function readPersistedState(state) {
  * The render parameters from what the person typed, or the sentence saying what is wrong. Checked here so a mistyped
  * number is said next to the field; the service checks them again, because the widget is not what it trusts.
  */
-export function readParameters(fields) {
+export function readParameters(fields, language = "vi") {
   const gainDb = typedNumber(fields.gainDb);
   const trimStartMs = Number(fields.trimStartMs === "" ? 0 : fields.trimStartMs);
   const trimEndMs = Number(fields.trimEndMs === "" ? 0 : fields.trimEndMs);
   if (String(fields.gainDb).trim() === "" || !Number.isFinite(gainDb) || gainDb < RENDER_LIMITS.gainDbMin || gainDb > RENDER_LIMITS.gainDbMax) {
-    return { ok: false, reason: `Âm lượng phải từ ${String(RENDER_LIMITS.gainDbMin)} đến ${String(RENDER_LIMITS.gainDbMax)} dB.` };
+    return { ok: false, reason: sentences(language).gainRange(RENDER_LIMITS.gainDbMin, RENDER_LIMITS.gainDbMax) };
   }
   for (const value of [trimStartMs, trimEndMs]) {
     if (!Number.isInteger(value) || value < 0 || value > RENDER_LIMITS.trimMaxMs) {
-      return { ok: false, reason: "Thời gian cắt phải là số mili giây nguyên, từ 0 trở lên." };
+      return { ok: false, reason: sentences(language).trimRange };
     }
   }
   return { ok: true, value: { gainDb, trimStartMs, trimEndMs } };
@@ -171,8 +199,8 @@ export function formatBytes(bytes) {
   return `${String(bytes)} B`;
 }
 
-export function formatSeconds(seconds) {
-  return `${seconds.toFixed(1)} giây`;
+export function formatSeconds(seconds, language = "vi") {
+  return sentences(language).seconds(seconds.toFixed(1));
 }
 
 /** The name a rendered copy is offered under: the source's name with "-render" before its extension. */

@@ -19,6 +19,16 @@ export const BRIDGE_PROTOCOL = "agent.widgetbridge";
 export const BRIDGE_VERSION = 2;
 export const APPEARANCE_EXTENSION = "appearance@1";
 
+/** A language tag such as `vi` or `en-US`. */
+export const localeTagSchema = z.string().max(35).regex(/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/);
+/**
+ * The frame's own script failed: `failures@1`.
+ *
+ * Offered by a host that can say so in its own chrome. The node's frame document sends `script.failed` at most once per
+ * load, so a widget that shows nothing, or stopped answering, is explained rather than left looking broken.
+ */
+export const FAILURE_REPORT_EXTENSION = "failures@1";
+
 export type DeepReadonly<T> = T extends object ? {readonly [K in keyof T]: DeepReadonly<T[K]>} : T;
 export type ReadonlyAppearanceSnapshot = DeepReadonly<AppearanceSnapshot>;
 
@@ -237,6 +247,12 @@ export const hostToWidgetSchema = z.discriminatedUnion("kind", [
     revision: appearanceSnapshotSchema.shape.revision,
     appearance: appearanceSnapshotSchema,
   }).refine((message) => message.revision === message.appearance.revision, {message: "appearance revision must match its snapshot"}),
+  /**
+   * The language the app is shown in. Sent before `init`, so `locale.current()` already answers when the widget mounts,
+   * and again when it changes. A message of its own rather than a field of `init`, which a runtime older than this would
+   * refuse whole; such a runtime refuses only this one and carries on.
+   */
+  z.strictObject({ kind: z.literal("locale.changed"), nonce: z.string().min(16).max(200), locale: localeTagSchema }),
   z.strictObject({
     kind: z.literal("props"),
     nonce: z.string().min(16).max(200),
@@ -377,6 +393,8 @@ export type SemanticValues = z.infer<typeof semanticValuesSchema>;
 
 export const widgetToHostSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("ready"), nonce: z.string().min(16).max(200), approvalTarget: z.literal(1).optional() }),
+  /** `failures@1`. `reason` is the frame's own words, for a developer; a host does not show them to the person. */
+  z.strictObject({ kind: z.literal("script.failed"), nonce: z.string().min(16).max(200), reason: z.string().min(1).max(300) }),
   z.strictObject({
     kind: z.literal("state.update"),
     nonce: z.string().min(16).max(200),
@@ -517,6 +535,11 @@ export interface ActionAvailability {
 }
 
 export interface WidgetAuthorApi {
+  locale: {
+    /** The language the app is shown in, as a tag such as `vi` or `en`; undefined when the host did not say. */
+    current(): string | undefined;
+    subscribe(handler: (locale: string) => void): () => void;
+  };
   appearance: {
     /** Undefined before init, or when an older host does not offer appearance. */
     current(): ReadonlyAppearanceSnapshot | undefined;
@@ -545,8 +568,11 @@ export interface WidgetAuthorApi {
     /**
      * Resolves when the host accepted the action — with what the service answered, when the binding called a service
      * capability — and rejects with the host's reason otherwise, including "waiting for your approval".
+     *
+     * `invocationId` names one press. Leave it out and the runtime makes one, which is the way to do it: a frame opened
+     * over plain HTTP has no `crypto.randomUUID`.
      */
-    invoke(actionBindingId: string, input: Record<string, unknown>, invocationId: string): Promise<string | undefined>;
+    invoke(actionBindingId: string, input: Record<string, unknown>, invocationId?: string): Promise<string | undefined>;
     /** The service-backed bindings the host has said cannot run right now, with the reason. Empty until it says. */
     availability(): readonly ActionAvailability[];
     /** Called whenever the host reports a change in which service-backed bindings can run. */

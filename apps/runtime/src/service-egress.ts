@@ -15,6 +15,7 @@ import {
   SERVICE_EGRESS_VERSION,
   type ServiceEgress,
 } from "@clarkcant/contracts";
+import { choosePackageSecret, packageConsumer } from "@clarkcant/core";
 import { McpServerRequestError, JSON_RPC_METHOD_NOT_FOUND } from "@clarkcant/mcp-adapters";
 import { type Database, getSecretMetadata, secretBackendFor } from "@clarkcant/storage";
 
@@ -55,22 +56,27 @@ import type { SecretBroker } from "./secret-broker.ts";
  * window as one row with their count, so a service that loops on refused requests cannot flood the trail.
  */
 
-/** The consumer a package's secret must list for the host to use it on the package's behalf. */
-export function packageConsumer(packageId: string): string {
-  return `package:${packageId}`;
-}
-
 /**
  * Why a declared secret cannot be used for a package right now, or `undefined` when it can.
  *
  * Read from the metadata and the backend's own `has`, so checking readiness never reads a value. An empty consumer
- * list does not count: a package's secret is one the person stored for that package.
+ * list does not count: a package's secret is one the person stored for that package. Nor does one stored for another
+ * source listed under the same package id (`package-ownership.ts`).
  */
 export function egressSecretProblem(
-  deps: { db: Database; principalId: string },
+  deps: { db: Database; principalId: string; nodeId: string },
   packageId: string,
   name: string,
 ): string | undefined {
+  const choice = choosePackageSecret(deps, { principalId: deps.principalId, packageId, name });
+  if (choice.use === "kept") {
+    return choice.injectionPolicy === "http-header" || choice.injectionPolicy === "agent-context"
+      ? undefined
+      : `the secret ${name} is not allowed to be sent as a request header`;
+  }
+  if (choice.use === "none" && choice.otherSource) {
+    return `the secret ${name} was stored for this package as installed from another source; enter it again for this one`;
+  }
   const metadata = getSecretMetadata(deps.db, deps.principalId, name);
   if (metadata === undefined) return `the secret ${name} has not been provided on this node`;
   if (!metadata.allowedConsumers.includes(packageConsumer(packageId))) {

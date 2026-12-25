@@ -16,6 +16,7 @@ import {
   approvalCardBlockSchema,
   checkFormValues,
   describeFieldValue,
+  isMachineSurfaceOrigin,
 } from "@clarkcant/contracts";
 import {
   type BoundActionCheck,
@@ -1709,8 +1710,9 @@ export async function invokeWidgetAction(
     { db: services.runtime.db, now: () => new Date().toISOString() as Instant },
     services.runtime.identity.ownerPrincipalId,
   );
-  // An AI client or a program behind the relay presses the same buttons, and what it writes is not what the person said.
-  const actor = source === "agent" || origin === "mcp" || origin === "relay" ? "agent" : "person";
+  // An AI client or a program (MCP, the relay, the HTTP API without the page's mark) presses the same buttons, and what
+  // it writes is not what the person said.
+  const actor = source === "agent" || isMachineSurfaceOrigin(origin) ? "agent" : "person";
   const { runtime, conductor } = services;
   const { ownerPrincipalId, nodeId } = runtime.identity;
   // "The person gave this" is the host's to say: a value an AI client or Clark sends keeps the mark only when it is theirs.

@@ -590,6 +590,28 @@ test("a narrow composer keeps an ambiguous edit local and maps a drag to source 
   await expect(edit.first()).toBeFocused();
 });
 
+test("a photo opens, adjusts and saves on a page without the browser's own digest", async ({ page }) => {
+  // A node reached over plain HTTP from another device serves a page that has no `crypto.subtle`.
+  await page.addInitScript(() => Object.defineProperty(Crypto.prototype, "subtle", { get: () => undefined }));
+  await page.reload();
+  await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });
+  expect(await page.evaluate(() => crypto.subtle)).toBeUndefined();
+
+  const source = await landscape(page);
+  await page.locator("[data-attachment-input]").setInputFiles(source);
+  const chip = page.locator("[data-attachment-chip]");
+  await expect(chip).toHaveAttribute("data-attachment-state", "ready");
+  await chip.locator("[data-photo-edit]").click();
+  const editor = page.getByRole("dialog", { name: "Chỉnh ảnh" }).locator("[data-photo-editor]");
+  await expect(editor).toHaveAttribute("data-photo-source", createHash("sha256").update(source.buffer).digest("hex"));
+  await editor.locator("[data-photo-brightness]").fill("20");
+  await expect.poll(async () => (await pixels(page)).inside[0]).not.toEqual(sky);
+  const downloading = page.waitForEvent("download");
+  await editor.locator("[data-photo-export]").click();
+  const path = await (await downloading).path();
+  expect(readFileSync(path).subarray(1, 4).toString()).toBe("PNG");
+});
+
 test("animated and truncated PNGs stay attached with an explanation and no export", async ({ page }) => {
   // A single pixel alternating red and blue every 100 ms. Check the animation independently of the editor.
   const animation = Buffer.from(

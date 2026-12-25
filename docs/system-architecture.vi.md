@@ -747,10 +747,10 @@ hoàn tác bỏ, hoãn, đưa trở lại, tắt báo, báo lại, chạy lại,
 `act_on_notice` của agent chính và voice agent (`act-on-notice-tool.ts`), và intent `notice.act` từ một câu gõ hoặc
 nói. Route so khớp nguyên văn đoạn tên thao tác trong đường dẫn, nên một tên được mã hoá phần trăm không bị giải mã
 thành thao tác khác. Mỗi lần gọi được ghi nhật ký thành một sự kiện `inbox.notice-action` kèm bề mặt nó đến từ đó
-(click, chat, voice, agent, voice-agent, mcp, relay, api) và kết quả; máy chủ MCP và relay WebSocket tự đặt bề mặt, dấu
-của chúng thắng mọi nhãn trong body, và nhãn chỉ mô tả lần gọi cho nhật ký — nó không bao giờ cho phép điều gì. Nó từ
+(click, chat, voice, agent, voice-agent, mcp, relay, cli-api, api) và kết quả; máy chủ MCP, relay WebSocket và
+`clarkcant api` tự đặt bề mặt, dấu của chúng thắng mọi nhãn trong body, và nhãn chỉ mô tả lần gọi cho nhật ký — nó không bao giờ cho phép điều gì. Nó từ
 chối theo một thứ tự cố định và không đổi gì khi từ chối: tên lạ, câu trả lời của người dùng về một thao tác chưa rõ
-kết quả và một yêu cầu cập nhật đến từ agent, MCP hoặc relay (`403 PERSON_ONLY`), thao tác đổi thứ đang hiện trên màn
+kết quả và một yêu cầu cập nhật đến từ agent, MCP, relay hoặc `clarkcant api` (`403 PERSON_ONLY`), thao tác đổi thứ đang hiện trên màn
 hình của người dùng (`409 SURFACE_ACTION`), thông báo không phải thông báo còn sống của principal này (`404`), và, với
 mọi thao tác trừ đã đọc, chưa đọc và hoàn tác bỏ, thao tác mà thông báo lúc này không đưa ra (`409 ACTION_NOT_OFFERED`)
 hoặc đưa ra nhưng chưa làm được (`409 ACTION_UNAVAILABLE`), được đọc lại từ kho ngay lúc yêu cầu chứ không theo những

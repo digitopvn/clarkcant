@@ -1,4 +1,5 @@
 import type { Instant } from "@clarkcant/contracts";
+import { choosePackageSecret, packageConsumer } from "@clarkcant/core";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import {
   type Database,
@@ -38,6 +39,24 @@ export interface RequestSecretDeps {
 }
 
 const KINDS: SecretKind[] = ["api-key", "token", "password", "webhook-secret", "other"];
+
+/**
+ * The package consumers among these whose package, as installed now, is not handed the stored value because it was
+ * stored for another source listed under its id (`package-ownership.ts`). The form is how that one gets its own.
+ */
+function ofAnotherSource(deps: RequestSecretDeps, name: string, consumers: readonly string[]): string[] {
+  const { nodeId } = deps;
+  if (nodeId === undefined) return [];
+  const prefix = packageConsumer("");
+  return consumers.filter((consumer) => {
+    if (!consumer.startsWith(prefix)) return false;
+    const choice = choosePackageSecret(
+      { db: deps.db, nodeId },
+      { principalId: deps.principalId, packageId: consumer.slice(prefix.length), name },
+    );
+    return choice.use === "none" && choice.otherSource;
+  });
+}
 
 /** `credentialCardBlockSchema`'s bounds: a field's name and label, the consumer list, and the purpose and description. */
 const SECRET_NAME_MAX = 120;
@@ -92,15 +111,24 @@ export function createRequestSecretTool(deps: RequestSecretDeps): ToolDefinition
       const metadata = getSecretMetadata(deps.db, deps.principalId, name);
       const backend = metadata === undefined ? undefined : secretBackendFor(deps.db, deps.principalId, metadata.backend);
       // Both halves have to be true. A metadata row whose value is gone is a secret that is not available, and
-      // answering "available" for it would send a caller off to use something that does not exist.
-      if (metadata !== undefined && backend?.has(metadata.backendRef) === true) {
+      // answering "available" for it would send a caller off to use something that does not exist. So would answering
+      // it for a package that is not handed this value.
+      if (
+        metadata !== undefined &&
+        backend?.has(metadata.backendRef) === true &&
+        ofAnotherSource(deps, name, distinctConsumers(consumer)).length === 0
+      ) {
         const summary = summarizeSecret(metadata);
+        const barred = ofAnotherSource(deps, name, summary.allowedConsumers);
         return {
           text: [
             `${summary.name}: available.`,
             summary.description === "" ? "" : `Description: ${summary.description}`,
             `Allowed consumers: ${summary.allowedConsumers.length === 0 ? "(none listed)" : summary.allowedConsumers.join(", ")}`,
             `Injection policy: ${summary.injectionPolicy}`,
+            barred.length === 0
+              ? ""
+              : `Khoá này được nhập cho một nguồn khác nên ${barred.join(", ")} không được dùng. Gọi lại request_secret với consumer đó để người dùng nhập khoá cho gói đang cài.`,
             // Said plainly, because the useful next step is the name and the tempting one is the value.
             `Bạn không cần giá trị: truyền secretRef "${summary.name}" cho tool hoặc lệnh cần dùng nó.`,
           ]

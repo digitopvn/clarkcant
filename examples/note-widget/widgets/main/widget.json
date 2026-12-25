@@ -1,0 +1,31 @@
+{
+  "id": "com.clarkcant.example.note.main@1",
+  "version": "0.3.0",
+  "renderer": "isolated-app",
+  "propsSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": { "title": { "type": "string", "maxLength": 120 } },
+    "required": ["title"]
+  },
+  "eventSchemas": {
+    "draft.changed": { "type": "object" },
+    "save.requested": { "type": "object" }
+  },
+  "stateSchema": {
+    "type": "object",
+    "properties": {
+      "body": { "type": "string", "maxLength": 10000 },
+      "draft": { "type": ["string", "null"], "maxLength": 10000 },
+      "draftBase": { "type": ["string", "null"], "maxLength": 40 },
+      "revision": { "type": "number" }
+    }
+  },
+  "stateVersion": 0,
+  "semanticDescription": "A personal note with a preserved draft",
+  "requestedCapabilities": ["widget.state.read@1", "widget.state.write@1"],
+  "sizing": { "compact": true, "expanded": true, "minHeight": 160 },
+  "textFallback": "Personal note. The note text is shown as plain text when the editor cannot be mounted.",
+  "effectCategories": ["read"],
+  "datasetRefs": []
+}

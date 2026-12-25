@@ -296,6 +296,18 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
 
   const segments = request.path.split("/").filter((segment) => segment.length > 0);
 
+  /*
+   * A route that is the person's (`isPersonOnlyRoute`) refuses a request a machine surface marked, here for all of them.
+   * The relay, MCP and `clarkcant api` refuse it before it gets here; this keeps it refused without each route having to
+   * remember. A notice action refuses for itself instead, so that who asked for an update is written to its audit.
+   */
+  const markedBy = machineSurfaceOf(request.headers[SURFACE_HEADER]);
+  const recordsItsOwnRefusal = segments[0] === "inbox" && segments[3] === "actions";
+  if (markedBy !== undefined && !recordsItsOwnRefusal && isPersonOnlyRoute(request.method, request.path)) {
+    const refusal = personOnlyRefusal(markedBy, request.method, request.path);
+    return fail(403, refusal.code, refusal.message, { surface: refusal.surface });
+  }
+
   // The browsers signed in to this node, and what this node has to offer one, kept apart from what the browser has.
   const webSessionsResponse = handleWebSessionsRoutes({ services, request, segments, caller, servesPage: servesWebApp() });
   if (webSessionsResponse !== undefined) return webSessionsResponse;
@@ -362,11 +374,6 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   if (updateCheckFixtureResponse !== undefined) return updateCheckFixtureResponse;
 
   if (request.method === "POST" && segments.length === 3 && segments[0] === "tasks" && (segments[2] === "website-preview" || segments[2] === "desktop-shot")) {
-    const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
-    if (surface !== undefined) {
-      const refusal = personOnlyRefusal(surface, request.method, request.path);
-      return fail(403, refusal.code, refusal.message, { surface });
-    }
     const body = readJson(request);
     if (!body.ok) return body.response;
     if (segments[2] === "desktop-shot") {
@@ -485,13 +492,6 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
     });
   }
 
-  // Storing or removing a key is the person's (`isPersonOnlyRoute`). The relays and MCP refuse it before it gets here;
-  // a request a machine surface marked is refused here too, so the vault does not rely on every surface remembering.
-  const credentialSurface = segments[0] === "credentials" ? machineSurfaceOf(request.headers[SURFACE_HEADER]) : undefined;
-  if (credentialSurface !== undefined && isPersonOnlyRoute(request.method, request.path)) {
-    const refusal = personOnlyRefusal(credentialSurface, request.method, request.path);
-    return fail(403, refusal.code, refusal.message, { surface: refusal.surface });
-  }
   const credentialResponse = handleCredentialRoutes({ services, request, segments });
   if (credentialResponse !== undefined) return credentialResponse;
   // Who answers Clark's typed decisions, and its key. Writes are person-only: see `isPersonOnlyRoute`.

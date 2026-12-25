@@ -545,6 +545,9 @@ Node cũng ghi lại ai đã bắt đầu mỗi lượt, thành `origin` của t
 | `peer` | tác vụ một node khác uỷ cho node này |
 | `channel` | một tin nhắn trên kênh nhắn tin bên ngoài được gắn với cuộc trò chuyện (chỉ dịch vụ kênh của node đặt giá trị này) |
 
+Một hành động widget được bấm với `mcp`, `relay` hoặc `cli-api` ghi những gì nó viết là của Clark: giá trị nó nhập vào
+một widget ghép được đánh dấu là giả định, không phải do người dùng đưa, và thay đổi được liệt kê là của Clark.
+
 Một trường trong thân như `"origin": "person"` bị bỏ qua, nên một bề mặt máy không thể tự nhận là người dùng. Token là
 ranh giới tin cậy, giống như với `surface`: người giữ token tự gửi header của ô soạn thảo được xem như chính trang.
 
@@ -1910,9 +1913,14 @@ frame của package, và vẫn còn khi gỡ một package khai báo id đó. C�
 tên npm hoặc kho git mà tệp của nó được lấy về (nếu không, trả `409 PACKAGE_SOURCE_CHANGED`, trên cả đường cài trực tiếp
 lẫn đường chấp thuận, và kiểm tra lại lúc kích hoạt generation), và cả lần kiểm tra cập nhật lẫn danh sách đã cài chỉ đề
 xuất từ nguồn đó. Một thư mục trên máy này có thể thay, hoặc được thay bằng, bất kỳ nguồn nào. Những gì package để lại
-cũng thuộc về nguồn của nó: widget bị lần gỡ chuyển offline và state của chúng chỉ trở lại với lần cài sau, và **Roll
-back** chỉ tới được bản trước, theo đúng luật này. Generation ghi lại nguồn (`fetchedFrom`); với lần cài cũ hơn, nguồn
-được đọc từ plan đã chấp thuận, và lần cài không xác định được nguồn thì không nhận npm hay git nào cho tới khi gỡ.
+cũng thuộc về nguồn của nó: widget bị lần gỡ chuyển offline và state của chúng chỉ trở lại với lần cài sau, **Roll
+back** chỉ tới được bản trước, service chỉ nhận lại thư mục dữ liệu riêng của nó, key lưu cho package chỉ được gửi cho
+nguồn đó và kết nối tài khoản chỉ được nguồn đó dùng ([widget development](widget-development.vi.md)), theo đúng luật
+này. Một lần cài từ thư mục ở giữa không đổi chủ của những thứ đó, nên nguồn cài sau nó không nhận được gì của nguồn
+khác. Generation ghi lại nguồn (`fetchedFrom`); với lần cài cũ hơn, nguồn
+được đọc từ plan đã chấp thuận, và lần cài không xác định được nguồn thì không nhận npm hay git nào cho tới khi gỡ. Một
+lần cài git cũ từ địa chỉ có chứa mật khẩu hoặc token được khớp theo đúng địa chỉ đó; nếu thông tin đăng nhập đã đổi
+trước lần cài package đầu tiên trên phiên bản này, node không thể biết đó vẫn là kho ấy và coi là nguồn khác.
 
 Với một gói được liệt kê bằng đường dẫn trên máy này, node sao chép các tệp của nó vào bộ nhớ đệm gói
 (`<dataDir>/package-cache/local/<sha256>`) và tính digest của bản sao (`digestOfDirectory`, cùng digest mà một lần
@@ -2404,8 +2412,10 @@ người dùng.
 Một lời từ chối nói rõ bề mặt nào đã từ chối và vì sao. Thân của nó là `{ "code": "PERSON_ONLY", "surface", "message" }`,
 trong đó `surface` là `relay`, `mcp` hoặc `cli-api`, còn `message` nêu tên bề mặt đó cùng phương thức và đường dẫn bị từ
 chối (ví dụ "the WebSocket relay refused DELETE /credentials/typesafe: storing or removing a stored credential is the
-person's decision ..."); `clarkcant api` in ra đúng thông điệp đó. Một route credential bị gateway HTTP từ chối vì
-yêu cầu mang dấu của một bề mặt máy cũng nhận cùng thân đó. Client so khớp theo `code` vẫn chạy như cũ.
+person's decision ..."); `clarkcant api` in ra đúng thông điệp đó. Gateway HTTP từ chối mọi route thuộc nhóm này theo
+đúng cách đó khi yêu cầu mang dấu của một bề mặt máy (`x-clarkcant-surface: mcp`, `relay` hoặc `cli-api`), bất kể
+client nào gửi. Thao tác `update` của một thông báo trả lời bằng thông điệp `PERSON_ONLY` riêng của nó và được ghi vào
+nhật ký kèm bề mặt đã yêu cầu. Client so khớp theo `code` vẫn chạy như cũ.
 
 **Kết nối MCP riêng của service trong package.** Node là MCP client của mỗi service trong package mà nó chạy qua
 stdio. Khi facet `tools` của service khai báo `egress`, request `initialize` của node đề nghị

@@ -536,6 +536,9 @@ from what the gateway already knows and never from the request body:
 | `peer` | a task another node delegated to this one |
 | `channel` | a message on an external messaging channel bound to the conversation (set only by the node's channel service) |
 
+A widget action pressed with any of `mcp`, `relay` or `cli-api` records what it writes as Clark's: a value it enters in
+a composed widget is marked assumed, not given by the person, and the change is listed as Clark's.
+
 A body field such as `"origin": "person"` is ignored, so a machine surface cannot claim to be the person. The token
 is the trust boundary, as it is for `surface`: a holder that sends the composer's header itself is treated as the page.
 
@@ -1889,9 +1892,14 @@ Installing over an installed package is accepted only from the npm name or git r
 (`409 PACKAGE_SOURCE_CHANGED` otherwise, on the direct and the approved path, and again as the generation is activated),
 and both the update check and the installed list offer only that source. A folder on this machine may replace, or be
 replaced by, any source. What a package leaves behind stays with its source too: the widgets an uninstall took offline
-and their state come back to a later install, and **Roll back** reaches an earlier version, only under the same rule.
+and their state come back to a later install, **Roll back** reaches an earlier version, a service gets its private data
+folder back, a key stored for the package is sent for it and its account connection is used
+([widget development](widget-development.md)), only under the same rule. A folder install in between does not change
+whose any of these is, so the source installed after it gets nothing of another's.
 The generation records the source (`fetchedFrom`); for an older install it is read from the consented plan, and one that
-cannot be placed takes neither npm nor git until it is uninstalled.
+cannot be placed takes neither npm nor git until it is uninstalled. An older git install from an address holding a
+password or token is matched by that same address; if the credential changed before the first install of the package on
+this version, the node cannot tell that it is the same repository and treats it as another source.
 
 For a package listed by a path on this machine the node copies its files into its package cache
 (`<dataDir>/package-cache/local/<sha256>`) and digests the copy (`digestOfDirectory`, the digest a git or npm fetch
@@ -2373,8 +2381,10 @@ directly with the node token and does not say what it is cannot be told from the
 A refusal says which surface refused and why. Its body is `{ "code": "PERSON_ONLY", "surface", "message" }`, where
 `surface` is `relay`, `mcp` or `cli-api` and `message` names that surface and the refused method and path (for
 example "the WebSocket relay refused DELETE /credentials/typesafe: storing or removing a stored credential is the
-person's decision ..."); `clarkcant api` prints the same message. A credential route refused on the HTTP gateway because
-the request was marked by a machine surface gets the same body. Clients that match on `code` keep working.
+person's decision ..."); `clarkcant api` prints the same message. The HTTP gateway refuses every one of these routes the
+same way when a request carries a machine surface's mark (`x-clarkcant-surface: mcp`, `relay` or `cli-api`), whichever
+client sent it. A notice's `update` action answers with its own `PERSON_ONLY` message and is written to the audit with
+the surface that asked. Clients that match on `code` keep working.
 
 **A package service's own MCP connection.** The node is the MCP client of each package service it runs over stdio.
 When the service's `tools` facet declares `egress`, the node's `initialize` request offers

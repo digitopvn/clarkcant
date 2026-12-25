@@ -1,4 +1,4 @@
-import { websiteReviewSchema, type WebsiteEditOutcome, type WebsiteReview, type WebsiteShotEdit } from "@clarkcant/contracts";
+import { randomUuid, websiteReviewSchema, type WebsiteEditOutcome, type WebsiteReview, type WebsiteShotEdit } from "@clarkcant/contracts";
 import type { ShotHistory, WebsiteShot, WebsiteSubmission } from "./website-preview-shots.ts";
 import { readTabEdits, saveTabEdit, type WebsiteReviewTab } from "./website-review-tab.ts";
 
@@ -115,7 +115,7 @@ export function createWebsiteReviews(conversationId: string | undefined, tab?: W
   ) {
     const expires = Date.parse(shots[0]!.preview.expiresAt);
     const own = shots.every(({ preview }) => preview.conversationId === conversationId && Date.parse(preview.expiresAt) === expires);
-    const revision = crypto.randomUUID();
+    const revision = randomUuid();
     const shown: Shown = {
       expires,
       review: ready && own ? websiteReviewSchema.safeParse({

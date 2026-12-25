@@ -1,5 +1,5 @@
 import type { SavedToolBlocker, SavedToolDetail, SavedToolEditRequest, SavedToolMissingPart, SavedToolRecipe } from "@clarkcant/contracts";
-import { savedToolPartName, savedToolPartsGoneWith } from "@clarkcant/contracts";
+import { randomUuid, savedToolPartName, savedToolPartsGoneWith } from "@clarkcant/contracts";
 import { useCallback, useEffect, useId, useRef, useState, type ReactElement } from "react";
 
 import { GatewayError } from "../api.ts";
@@ -110,7 +110,7 @@ export function SavedToolView({ api, view, hasConversation, onView, onOpen }: {
     if (gone === true) onView({ view: "list", deleted: { toolId, name: summary.name } });
   };
   const openSample = async (): Promise<void> => {
-    opening.current ??= `open-${crypto.randomUUID()}`;
+    opening.current ??= `open-${randomUuid()}`;
     const requestId = opening.current;
     await act(() => onOpen(toolId, { version, sources: [], sample: true, requestId }));
   };

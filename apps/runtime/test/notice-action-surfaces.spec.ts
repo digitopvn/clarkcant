@@ -807,7 +807,7 @@ describe("installing a notice's update is the person's own decision", () => {
   it("refuses the agent, MCP and the relay before reading the notice, and records that they asked", async () => {
     installGeneration("1.0.0", installedFromTheRepository());
     const notice = updateNotice("1.1.0");
-    for (const surface of ["agent", "voice-agent", "mcp", "relay"] as const) {
+    for (const surface of ["agent", "voice-agent", "mcp", "relay", "cli-api"] as const) {
       const outcome = await performNoticeOperation(services, { noticeId: notice.notificationId, action: "update", surface }, () => now as Instant);
       expect(outcome).toMatchObject({ ok: false, status: 403, code: "PERSON_ONLY" });
     }
@@ -820,15 +820,16 @@ describe("installing a notice's update is the person's own decision", () => {
       ["voice-agent", "refused", "PERSON_ONLY"],
       ["mcp", "refused", "PERSON_ONLY"],
       ["relay", "refused", "PERSON_ONLY"],
+      ["cli-api", "refused", "PERSON_ONLY"],
       ["agent", "refused", "PERSON_ONLY"],
     ]);
     expect((await inbox()).notices.map((item) => item.noticeId)).toContain(notice.notificationId);
   });
 
-  it("refuses a request marked as MCP or the relay even when its body claims a press", async () => {
+  it("refuses a request marked by any machine surface even when its body claims a press", async () => {
     installGeneration("1.0.0", installedFromTheRepository());
     const notice = updateNotice("1.1.0");
-    for (const surface of ["mcp", "relay"]) {
+    for (const surface of ["mcp", "relay", "cli-api"]) {
       const refused = await handleRequest(deps, {
         method: "POST",
         path: `/inbox/notices/${notice.notificationId}/actions/update`,
@@ -839,7 +840,20 @@ describe("installing a notice's update is the person's own decision", () => {
       expect(refused.status).toBe(403);
       expect(codeOf(refused)).toBe("PERSON_ONLY");
     }
-    expect(noticeActionEvents().map((event) => event.surface)).toEqual(["mcp", "relay"]);
+    expect(noticeActionEvents().map((event) => event.surface)).toEqual(["mcp", "relay", "cli-api"]);
+  });
+
+  it("records `clarkcant api` as itself, whatever label its body gives, for an action it may take", async () => {
+    const { notificationId } = resultNotice("background:bg_cli");
+    const dismissed = await handleRequest(deps, {
+      method: "POST",
+      path: `/inbox/notices/${notificationId}/actions/dismiss`,
+      query: {},
+      headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, [SURFACE_HEADER]: "cli-api" },
+      body: JSON.stringify({ source: "click" }),
+    });
+    expect(dismissed.status).toBe(200);
+    expect(noticeActionEvents().map((event) => [event.action, event.surface, event.result])).toEqual([["dismiss", "cli-api", "done"]]);
   });
 
   it("is person-only on the route, which every machine surface refuses, and reads the action segment raw", async () => {

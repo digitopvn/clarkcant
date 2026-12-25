@@ -164,7 +164,9 @@ The reader also refuses a manifest when:
 The package `id` is a plain reverse-DNS name such as `com.example.notes`: at least two segments joined by dots, each of
 letters, digits, `-` and `_`, starting and ending with a letter or digit, 160 characters at most. `clark widget test`,
 `pack` and `publish` fail on any other id, and a node answers `400 PACKAGE_ID_INVALID` rather than install it. A package
-installed before this rule keeps its id and goes on loading and updating.
+installed before this rule keeps its id and goes on loading and updating. `clarkcant-marketplace` lists a narrower set,
+lowercase ids whose first segment is letters and digits and with no `_`; `test` and `publish` warn about an id that would
+be refused there, without failing.
 
 A widget id belongs to one installed package on a node. Installing, restoring or rolling back a package answers
 `409 WIDGET_ID_TAKEN` while another installed package holds an id it would newly claim, so name widgets under your package
@@ -314,6 +316,16 @@ only that id, back to the account that runs the daemon, so the private folder st
 privilege there, since every capability is dropped and escalation is refused. A node with neither engine does not run the
 service. There is no process-only fallback. The capabilities are still registered, as not loaded, with the reason
 "needs Docker or Podman to run; this node has neither running".
+
+**What a service keeps, and who gets it back.** The folder mounted at `/data` is
+`<dataDir>/services/<package>/<facet>` on the node (`apps/runtime/src/service-data.ts`). The node records beside it,
+where the service cannot write, the npm name, git repository or folder the data came from. A service gets a folder of
+the same source only. Another source's package under the same ids starts with a new, empty folder, and the earlier data
+stays for the source that wrote it. A folder on this machine, including a widget dev session, continues whatever was
+used last and does not change whose it is; data that only folder installs have used goes to the first npm package or
+repository installed over it. Uninstalling removes none of it, and a data-folder backup carries both the data and the
+record. For data written before the record was kept, the node works the source out from its install history when it
+starts; data it cannot place is given to folder installs only.
 
 What the registry reports is what the host observed, not what the manifest hoped:
 
@@ -2022,7 +2034,7 @@ Author-facing target:
 
     events.emit(name, payload)
 
-    actions.invoke(bindingId, input, invocationId)
+    actions.invoke(bindingId, input, invocationId?)
     actions.availability()
     actions.subscribe(handler)
     actions.offer(name, handler)
@@ -2036,6 +2048,9 @@ Author-facing target:
     host.openExternal(approvedUrl)
 
     semantic.publish(summary, selectedIds, values?)
+
+    locale.current()
+    locale.subscribe(handler)
 
     artifacts.available()
     artifacts.pick({ accept? })
@@ -2057,11 +2072,17 @@ The shipped types are `WidgetAuthorApi` in `packages/widget-sdk/src/index.ts`. W
 - `actions.invoke` resolves with the service's text output when the binding calls a package service
   (see [§4](#4-package-manifest)), and with `undefined` otherwise. It rejects with the host's reason, including when
   the action waits on an approval card. Each call is answered by its own `invocationId`, so two calls of one binding
-  settle independently. When the reason says the request reached the service, the service may have done part of it.
+  settle independently. Leave `invocationId` out and the runtime makes one. Prefer that: a node serves its interface
+  over plain HTTP to another device, where a frame has no `crypto.randomUUID`, only `crypto.getRandomValues`.
+  When the reason says the request reached the service, the service may have done part of it.
 - `actions.availability()` returns what the host last said about each service-backed binding: `available`, and the
   reason when it is not. `actions.subscribe(handler)` is called when that changes. The host sends it only for
   service-backed bindings, and only when the answer changed. Disable that control and show the reason; the rest of the
   widget keeps working.
+- `locale.current()` is the language the app is shown in (`vi` or `en`), already set when `lifecycle.onMount` runs, and
+  `locale.subscribe(handler)` follows a change without reloading the frame. It is `undefined` on a host that does not say,
+  so fall back to `navigator.language`. The host sends it as `{ kind: "locale.changed", nonce, locale }` just before
+  `init` and again on each change; a runtime older than this refuses only that message and works as before.
 - `host.resize({ height })` is honoured: the host sizes the frame to the request, clamped to 80–1200 px. A frame opens
   at 200 px until the widget asks.
 - Messages the host sends before the SDK runtime has loaded are buffered and replayed in order, so an early
@@ -2113,8 +2134,8 @@ The widget's own script can run before the bridge is there, so it waits for the 
 
     start();
 
-The `blank`, `form` and `dashboard` templates of `clark widget init` are this code with styles and the host's theme,
-ready to edit. The frame's policy (§14) also sets what the files may do:
+The `blank`, `form` and `dashboard` templates of `clark widget init` are this code with styles, the host's theme and the
+app's language, ready to edit. The frame's policy (§14) also sets what the files may do:
 
 - Code goes in script files. Inline `<script>` elements and `on…` attributes do not run; inline styles do.
 - Name the package's own files with relative paths (`./main.js`, `./logo.png`). A path that starts with `/` points at
@@ -2124,9 +2145,22 @@ ready to edit. The frame's policy (§14) also sets what the files may do:
   `permissions.networkOrigins`.
 - A frame cannot open a website itself. Ask the host with `api.host.openExternal(url)`. Asking opens nothing: the host
   shows the person the address beside the frame, and the page opens in their browser only when they press the host's
-  button. Only `http:` and `https:` addresses without a user name or password are offered, up to 600 characters. The
+  button. That button answers only once the question has been in front of them for a second, and the wait starts over
+  when they leave the window, so a double press or the press that brings the window back opens nothing. Only `http:` and
+  `https:` addresses without a user name or password are offered, up to 600 characters. The
   desktop app opens only `https:`, and a detached widget window opens nothing; in both cases the person can copy the
   address. While a question is open, further requests are ignored. The widget is not told what the person chose.
+
+### When a widget's script fails (`failures@1`)
+
+The frame document a node or the dev host serves also carries a small script of its own, placed before the widget's
+first script. It reports the first of these: a script file that does not load, an error nobody caught, an unhandled
+rejection that is a mistake in the code (or that leaves the frame with nothing on screen), or a script the frame's
+policy blocked. It is sent once per load as `{ kind: "script.failed", nonce, reason }`, only to a host that advertised
+`failures@1`, and it does not depend on the runtime, so a bridge that did not load is reported too. The host says under
+the frame that part of the widget stopped, that what was saved is kept, and offers to load it again. The `reason` is for
+a developer (the dev host logs it); the conversation does not show it. A widget has nothing to do: catch the errors you
+can explain yourself, and show your own message for them.
 
 ### Appearance (`appearance@1`)
 
@@ -2861,6 +2895,20 @@ lifecycle state `needs_auth`, which stays unset. Storing the key (`POST /credent
 also stored for a `command:` consumer is given to that command as an environment variable. Egress does not use such a
 secret, so store a separate one for the package.
 
+**Whose a stored key is.** A key stored for `package:<id>` belongs to the source the package is installed from: the npm
+name, git repository or folder ([package-ownership.ts](../packages/core/src/package-ownership.ts)). Another source
+listed under the same id is never sent it. Its capabilities read as not signed in, with a reason that says to enter the
+key again, and `request_secret` opens the form for it. The new value does not overwrite the earlier one, which is kept
+for its source and used again when that source is installed again. A folder install is given whatever is stored. What
+is stored while a folder continues an npm package or repository stays that one's, and what only folder installs have had
+goes to the first npm package or repository that takes it over, and is that one's alone from then on. Uninstalling
+removes no key; deleting a key removes every source's value. Storing another value under the same name for someone else
+(a command, another package) leaves the package the one typed for it. A value stored without saying who it is for, such
+as a key entered again in Settings, goes only to the package the name is stored for now, when the installed source has
+had a key under it; another source is asked for its own. A package whose value was displaced, by another package or a
+command, goes on using its own: what is typed for one package never reaches a second one. The package's widgets and their
+state, and its account connection (§14.6), follow the same rule.
+
 **What install consent shows.** A directory entry states the package's reach in `declaredReach`
 (`{ origins, secrets, browserTokens, connections }`, [declared-reach.ts](../packages/contracts/src/declared-reach.ts)); a listing
 without it says the package reaches nothing. The directory card in the conversation, the install question in the inbox,
@@ -3107,7 +3155,12 @@ the widget sees a status. Neither ever holds an access token, a refresh token or
    revocation endpoint when one is declared, deletes the tokens, and the status reads `revoked` before the request
    answers, even when a renewal was in flight. *Reconnect* runs step 1 again. Uninstalling the package, from Settings
    or by asking Clark (`manage_package`), forgets the connection the same way, and an authorization still waiting for
-   its callback can no longer finish.
+   its callback can no longer finish. A connection belongs to the source the package was installed from when it was
+   made. Another source installed under the id reads `not-connected` and cannot use, revoke or remove it. If the person
+   connects an account for that source, the earlier connection is set aside, tokens included, and is the package's again
+   when its source is installed again. A connection set aside stays on the node until then: *Revoke* and uninstalling
+   reach only the installed source's account, so to end it sooner, install its source again or revoke it at the
+   provider.
 6. **A new version.** The node keeps a fingerprint of where the declaration let the account's tokens go: the provider,
    client id, authorization, token and revocation endpoints, the endpoints and the probe. If an update or a rollback
    changes any of them, the connection reads `revoked`, its tokens are deleted without being sent to the new
@@ -3337,8 +3390,10 @@ accepted on that port. Open the URL the dev host prints. A custom hostname, a tu
 
 The frame gets the same bridge in the shell and in the detached window, and a widget may import
 `/widget-runtime.js` there as it does on a node. The accessibility check runs inside the sandboxed frame: it focuses
-each control in turn and reports one that looks the same with and without focus, a button or link under 24 px, and an
-image without alternative text.
+each control in turn and reports one that looks the same with and without focus, a button or link under 24 px, an
+image without alternative text, a CSS animation with a zero duration, and text over motion that keeps going past five
+seconds (an animated background, a moving layer without text of its own, or a playing video). A spinner beside a label
+or an entrance that ends is not reported.
 
 The frame's modules are served only under a path that carries the dev host's per-process nonce
 (`/dev/modules/<nonce>/`), and the frame's opaque `null` origin is answered only there and under the frame's own
@@ -3624,8 +3679,9 @@ A widget is not publish-ready if any of the following tests are missing:
   including markup and styles your code puts into the page). A request fails when its origin is not in
   `permissions.networkOrigins`; loading a script, style, image or font from any origin fails, declared or not.
 - Any other such address it finds in the widget files (kept as data, built at run time, a link, or in a file the entry
-  does not load) is listed as a warning and does not fail. An address passed to `api.host.openExternal`, an XML
-  namespace, and one that is only displayed, logged or thrown are not listed.
+  does not load) is listed as a warning and does not fail. An address passed to `api.host.openExternal` is not listed
+  unless the code also loads or requests it. An XML namespace, and an address that is only displayed, logged or thrown,
+  are not listed.
 
 The suite reads the files as they are written. It cannot read an address built from a value known only at run time;
 the frame's policy still blocks that request.

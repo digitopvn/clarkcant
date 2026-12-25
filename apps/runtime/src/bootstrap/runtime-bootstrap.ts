@@ -491,6 +491,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
   const services = deps.services;
   services.connections = createPackageConnectionBroker({
     db: services.runtime.db,
+    nodeId: services.runtime.identity.nodeId,
     principalId: services.runtime.identity.ownerPrincipalId,
     newId: services.conductor.newId,
     // The same node setting that lets services reach loopback providers lets the node connect to one.
@@ -773,6 +774,7 @@ function serviceEgressDeps(services: NodeServices) {
     secrets: createSecretBroker({
       db,
       principalId,
+      nodeId,
       now,
       audit: (event: { summary: string; ref: string }) =>
         appendAuditEvent(db, {
@@ -786,7 +788,7 @@ function serviceEgressDeps(services: NodeServices) {
           at: now(),
         }),
     }),
-    secretProblem: (packageId: string, name: string) => egressSecretProblem({ db, principalId }, packageId, name),
+    secretProblem: (packageId: string, name: string) => egressSecretProblem({ db, principalId, nodeId }, packageId, name),
     // Loopback, private and link-local origins only when the person started the node saying so.
     allowPrivateNetwork: egressAllowsPrivateNetwork(process.env),
     audit: (event: EgressAuditEvent) =>

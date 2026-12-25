@@ -41,6 +41,7 @@ export * from "./capability-registry.ts";
 export * from "./install-lifecycle.ts";
 export * from "./package-lifecycle.ts";
 export * from "./package-source-identity.ts";
+export * from "./package-ownership.ts";
 export * from "./widget-claims.ts";
 export * from "./widget-service.ts";
 export * from "./composition-data.ts";

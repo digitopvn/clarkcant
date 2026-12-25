@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 2,
+  "id": "com.clarkcant.example.note",
+  "version": "0.3.0",
+  "displayName": "Note",
+  "description": "A personal note that keeps a draft as you type, saves it when you say, and keeps your text when a save is refused. No network or file access.",
+  "hostApi": {
+    "min": 1,
+    "max": 1
+  },
+  "facets": [
+    {
+      "kind": "ui",
+      "id": "com.clarkcant.example.note.main@1",
+      "entry": "widgets/main/index.html",
+      "definition": "widgets/main/widget.json",
+      "isolation": "isolated-ui"
+    }
+  ],
+  "requestedCapabilities": ["widget.state.read@1", "widget.state.write@1"],
+  "permissions": {
+    "networkOrigins": [],
+    "filesystem": [],
+    "microphone": false,
+    "camera": false,
+    "lifecycleScripts": []
+  },
+  "platforms": ["darwin-arm64", "linux-x64", "win32-x64", "web"],
+  "publisher": {
+    "id": "clarkcant",
+    "sourceUrl": "https://github.com/digitopvn/clarkcant",
+    "license": "Apache-2.0"
+  },
+  "dependencies": []
+}

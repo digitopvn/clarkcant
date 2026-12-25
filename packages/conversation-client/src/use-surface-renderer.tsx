@@ -22,6 +22,7 @@ import {
   MAP_VIEW_OPERATION,
   XY_CHART_KIND,
   XY_CHART_VIEW_OPERATION,
+  randomUuid,
 } from "@clarkcant/contracts";
 
 import {
@@ -185,11 +186,6 @@ export function planViewWrite(
   return { send: true, expectedRevision: (queue.revision ?? revision) + 1, keepalive: true };
 }
 
-function newInvocationId(): string {
-  const cryptoApi = globalThis.crypto as { randomUUID?: () => string } | undefined;
-  if (cryptoApi?.randomUUID !== undefined) return cryptoApi.randomUUID();
-  return `inv_${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
-}
 
 
 export interface SurfaceRendererDeps {
@@ -401,7 +397,7 @@ export function useSurfaceRenderer({
                 expectedRevision: plan.expectedRevision + index,
                 expectedBindingDigest: write.action.bindingDigest,
                 input: write.view,
-                invocationId: newInvocationId(),
+                invocationId: randomUuid(),
               },
               { keepalive: true },
             )
@@ -439,7 +435,7 @@ export function useSurfaceRenderer({
             expectedRevision: plan.expectedRevision,
             expectedBindingDigest: action.bindingDigest,
             input: view,
-            invocationId: newInvocationId(),
+            invocationId: randomUuid(),
           },
           plan.keepalive ? { keepalive: true } : {},
         )
@@ -480,7 +476,7 @@ export function useSurfaceRenderer({
           },
           keepalive ? { keepalive: true } : {},
         ),
-      newInvocationId,
+      newInvocationId: randomUuid,
       onSending: (instanceId) => writerDeps.current.clearViewRefusal(instanceId),
       // A node from before the variant took it as an ordinary action and moved the revision: its timeline says so.
       onTimeline: (timeline) => writerDeps.current.applyTimeline(timeline),
@@ -505,7 +501,7 @@ export function useSurfaceRenderer({
           expectedRevision: instance.revision,
           expectedBindingDigest: action.bindingDigest,
           input,
-          invocationId: newInvocationId(),
+          invocationId: randomUuid(),
         })
         .then((result) => {
           applyTimeline(result.timeline);

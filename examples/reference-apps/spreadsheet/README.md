@@ -5,6 +5,8 @@ English | [Tiếng Việt](README.vi.md)
 A ClarkCant package with one isolated UI facet and no service. It shows how a widget works with files, keeps a large
 document bounded, describes itself to Clark, and applies a change Clark chose.
 
+- **Language.** Labels and messages are in the app's language, Vietnamese or English, and change with it. The default
+  sheet names stay in the language the sheet was placed in, because formulas use them.
 - **Files.** Import a CSV or TSV file through `api.artifacts.pick`; the widget reads it in 256 KiB chunks and never sees
   a path. Export writes a new file through `create`, `write`, `finalize` and `export`. XLSX is not supported: no
   vetted parser is in the tree, and the type is not one the host's artifact broker accepts.

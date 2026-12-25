@@ -37,7 +37,7 @@ import { type DetachedPerformHandoff, markFrameDetached } from "./frame-performs
 import { shellArtifactFiles, useWidgetArtifactHost } from "./widget-artifacts.tsx";
 import { useWidgetLinkHost } from "./widget-links.tsx";
 import { WidgetDevStatus } from "./widget-dev-status.tsx";
-import { type AppearanceSnapshot, type AttachmentRef, type WidgetPerformRequest, isCompositionOperation } from "@clarkcant/contracts";
+import { type AppearanceSnapshot, type AttachmentRef, type WidgetPerformRequest, isCompositionOperation, randomUuid } from "@clarkcant/contracts";
 import { readAppearanceSnapshot } from "./appearance.ts";
 import { useImageUrls } from "./use-image-urls.ts";
 import { offscreenPlayback } from "./offscreen-playback.ts";
@@ -322,7 +322,7 @@ export function PinnedLiveSurface({
    * default, and shown while it runs out of view, with a Stop beside it.
    */
   const [keepPlaying, setKeepPlaying] = useState(false);
-  const ownerToken = useRef<string>(newOwnerToken());
+  const ownerToken = useRef<string>(randomUuid());
   /*
    * Whether this surface handed its instance to a detached window that is still open. While it is, the window holds
    * the lease and this surface does not refresh it; and if this surface goes away first (another conversation opened,
@@ -1004,7 +1004,7 @@ export function PinnedLiveSurface({
                         expectedRevision: Math.max(queue.revision, latestRevision.current),
                         expectedBindingDigest: digestForBinding(live, action.actionBindingId),
                         input: intent.input,
-                        invocationId: newOwnerToken(),
+                        invocationId: randomUuid(),
                       });
                       if (Number.isSafeInteger(result.revision)) {
                         queue.revision = result.revision;
@@ -1038,7 +1038,7 @@ export function PinnedLiveSurface({
                     input: intent.input,
                     // A fresh id per attempt: the id is what makes a repeated press one effect, and
                     // reusing it for a genuinely new attempt would be refused as a reused key.
-                    invocationId: newOwnerToken(),
+                    invocationId: randomUuid(),
                   })
                   .then((result) => {
                     onTimeline(result.timeline);
@@ -1137,9 +1137,3 @@ function digestForBinding(live: LiveWidgetResponse, actionBindingId: string): st
   return live.bindings.find((binding) => binding.actionBindingId === actionBindingId)?.bindingDigest ?? "";
 }
 
-/** A unique token for a claim or an invocation. */
-function newOwnerToken(): string {
-  const cryptoApi = globalThis.crypto as { randomUUID?: () => string } | undefined;
-  if (cryptoApi?.randomUUID !== undefined) return cryptoApi.randomUUID();
-  return `tok_${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
-}

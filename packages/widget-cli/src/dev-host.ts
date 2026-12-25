@@ -7,8 +7,8 @@ import type { ViteDevServer } from "vite";
 import { closeDevModuleServer, createDevModuleServer, widgetModuleAllowList } from "./dev-module-server.ts";
 import { browserRuntime, sendPrebundledRuntime } from "./package-assets.ts";
 
-import type { BrowserTokenDeclaration, ResourceRequest, WidgetDevBuild } from "@clarkcant/contracts";
-import { readPackage, startDevEngine, widgetDocumentPolicy, type DevEngine } from "@clarkcant/core";
+import { randomUuid, type BrowserTokenDeclaration, type ResourceRequest, type WidgetDevBuild } from "@clarkcant/contracts";
+import { readPackage, startDevEngine, widgetDocumentPolicy, widgetFailureScript, type DevEngine } from "@clarkcant/core";
 import { widgetToHostSchema } from "@clarkcant/widget-sdk";
 import { catalogFrameHtml, catalogTarget } from "./catalog-target.ts";
 import {
@@ -177,6 +177,8 @@ export function refusedRequest(request: {
  * `state`, `appendLog` and the panel elements it writes into to be declared by the script around it.
  */
 const BRIDGE_SCRIPT = `
+// The contracts' own helper, written into the page: only a secure page has crypto.randomUUID.
+const randomUuid = ${randomUuid.toString()};
 /* The frame speaks the bridge; a dev host shows what it said rather than silently accepting it. */
 window.addEventListener("message", (event) => {
   if (event.source !== frameElement?.contentWindow || event.data?.nonce !== bridgeNonce) return;
@@ -201,6 +203,10 @@ window.addEventListener("message", (event) => {
       appendLog("widget event refused: " + problem);
       compositionResult.textContent = "Không đọc được widget event: " + problem;
     });
+    return;
+  }
+  if (event.data.kind === "script.failed") {
+    appendLog("widget script failed: " + String(event.data.reason).slice(0, 300));
     return;
   }
   if (event.data.kind !== "semantic.publish") return;
@@ -243,6 +249,8 @@ const frameElement = document.querySelector("[data-dev-frame]");
 const bridgeNonce = state.bridgeNonce;
 function sendInit() {
   if (state.bridge !== true) return;
+  // Before init, as the app sends it, so the widget mounts in the browser's language.
+  frameElement.contentWindow?.postMessage({ kind: "locale.changed", nonce: bridgeNonce, locale: navigator.language }, "*");
   frameElement.contentWindow?.postMessage({
     kind: "init",
     protocol: "agent.widgetbridge",
@@ -255,7 +263,7 @@ function sendInit() {
     stateRevision: state.widgetState?.revision ?? 0,
     brokeredCapabilities: Object.entries(state.capabilities).filter(([, decision]) => decision === "granted").map(([ref]) => ref),
     allowedOrigins: [],
-    extensions: ["artifacts@1", "jobs@1", "jobs.list@1", ...(state.browserTokens.length > 0 ? ["tokens@1"] : [])],
+    extensions: ["artifacts@1", "jobs@1", "jobs.list@1", "failures@1", ...(state.browserTokens.length > 0 ? ["tokens@1"] : [])],
   }, "*");
 }
 frameElement?.addEventListener("load", sendInit);
@@ -646,7 +654,7 @@ events.addEventListener("open", () => {
  * @clarkcant/core functions the runtime calls), not a local flag.
  */
 const liveOwnerText = document.querySelector("[data-dev-live-owner]");
-const ownerToken = "shell-" + crypto.randomUUID();
+const ownerToken = "shell-" + randomUuid();
 const detachChannel = new BroadcastChannel("clark-dev-detach");
 
 async function claimInline() {
@@ -703,7 +711,7 @@ events.addEventListener("open", () => {
 });
 
 /* Kept for this window's session, so a reload renews its claim instead of being refused by its own earlier one. */
-const ownerToken = sessionStorage.getItem("clark-dev-detached-owner") ?? "detached-" + crypto.randomUUID();
+const ownerToken = sessionStorage.getItem("clark-dev-detached-owner") ?? "detached-" + randomUuid();
 sessionStorage.setItem("clark-dev-detached-owner", ownerToken);
 const detachChannel = new BroadcastChannel("clark-dev-detach");
 
@@ -1560,6 +1568,8 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
         const runtimeUrl = `${framePrefix}/widget-runtime.js`;
         // A widget may import the node's `/widget-runtime.js`; here that name is this host's copy, under its own prefix.
         const bridge =
+          // First, as on a node, so a script that fails before the bridge exists is still reported.
+          `${widgetFailureScript(nonce)}\n  ` +
           `<script type="importmap" nonce="${nonce}">${JSON.stringify({ imports: { "/widget-runtime.js": runtimeUrl } })}</script>\n  ` +
           `<script type="module" nonce="${nonce}" src="${runtimeUrl}"></script>`;
         const page = html.replace(/(<script\b[^>]*?\ssrc\s*=\s*["'])\/widget-runtime\.js(?=["'])/gi, `$1${runtimeUrl}`);
