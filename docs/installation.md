@@ -448,7 +448,8 @@ with the backup.
 Clark makes that backup itself. The first start of an update that shuts the older version out copies the data directory
 to `backups/before-update-<time>` before it changes anything, so with a lot of data it takes some minutes. The log and a
 message in the inbox give the command that puts it back: run it before you check out the older version, which may not
-have it. Only the newest of these copies is kept. The ones you made yourself stay, and so does one you give another name.
+have it. Where the command holds a path under your home folder, which the inbox never shows, the message points to
+Settings → Experience → Backups for it instead. Only the newest of these copies is kept. The ones you made yourself stay, and so does one you give another name.
 An update that only adds something makes no copy.
 
 When the copy cannot be made, because the disk is too full or another Clark still uses the data, the start stops, changes
