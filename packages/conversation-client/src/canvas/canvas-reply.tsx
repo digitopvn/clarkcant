@@ -11,10 +11,21 @@ const ASKS = new Set(["approval-card", "question-card", "credential-card", "conn
 
 type Message = Timeline["messages"][number];
 
+/** Emphasis is written around words, so the same character inside one, as in "edit_view" or "2*3", is part of it. */
+const EMPHASIS = /(?<![\p{L}\p{N}])(\*{1,3}|_{1,3})(?=\S)((?:(?!\1).)*?\S)\1(?![\p{L}\p{N}])/gu;
+
 /** The start of what a reply says, without the marks its words are written with. */
 export function replyWords(message: Message): string {
   const text = message.blocks.find((block) => block.type === "text" && typeof block.content === "string");
-  return firstWords(String(text?.content ?? "").replace(/[*_`#>]+/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1"), 140);
+  // Code is set aside while the marks come off, so a name such as "__init__" stays as written.
+  const code: string[] = [];
+  const marked = String(text?.content ?? "")
+    .replace(/`+([^`]*)`+/g, (_, inside: string) => `\uE000${String(code.push(inside) - 1)}\uE000`)
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^[ \t]*(?:(?:#{1,6}|>|[*+])[ \t]+)+/gm, "")
+    .replace(EMPHASIS, "$2")
+    .replace(EMPHASIS, "$2");
+  return firstWords(marked.replace(/\uE000(\d+)\uE000/g, (_, index: string) => code[Number(index)] ?? ""), 140);
 }
 
 /**
