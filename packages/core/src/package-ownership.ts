@@ -8,6 +8,7 @@ import {
   getPackageInstanceSource,
   getPackageSecretSource,
   getSecretMetadata,
+  giveKeptPackageSecret,
   inTransaction,
   keepPackageConnection,
   keepPackageSecret,
@@ -22,6 +23,7 @@ import {
   secretsNamingConsumer,
   setPackageConnectionSource,
   type StoredConnection,
+  storedSecretNames,
   transaction,
 } from "@clarkcant/storage";
 
@@ -40,7 +42,8 @@ import {
  * package, git repository or folder it was given to, and only that source is handed it (`sameLineage`). A folder is the
  * person's own choice of files: it is handed whatever is there, what it makes or stores while it continues a published
  * package stays that package's, and what only folder installs have had goes to the first npm package or repository that
- * takes it over. Nothing is removed for belonging to another source; it waits for its own to be installed again.
+ * takes it over, and is that one's alone from then on. Nothing is removed for belonging to another source; it waits for
+ * its own to be installed again.
  *
  * A service's private folder follows the same rule in the runtime (`service-data.ts`).
  */
@@ -106,12 +109,20 @@ export function storingSource(deps: OwnershipDeps, packageId: string): Installed
 
 /**
  * Whose a thing stored at `at` was, for one stored before that was written down: the source installed then, or the first
- * one installed after it when it was stored ahead of any install.
+ * one installed after it when it was stored ahead of any install. What only folder installs had by then went to the first
+ * published source installed after them.
  */
 function sourceAt(deps: OwnershipDeps, packageId: string, at: string): InstalledSourceIdentity | undefined {
   const history = packageGenerations(deps, packageId);
   const then = history.filter((generation) => generation.activatedAt <= at).at(-1) ?? history[0];
-  return then === undefined ? undefined : continuedSource(deps, then);
+  if (then === undefined) return undefined;
+  const source = continuedSource(deps, then);
+  if (source.kind !== "local") return source;
+  for (const later of history.slice(history.indexOf(then) + 1)) {
+    const identity = installedSourceIdentity(deps, later);
+    if (identity.kind !== "local") return identity;
+  }
+  return source;
 }
 
 /** Whether what belongs to `owner` is handed to `source`. An unknown side of either is nothing to hold it back for. */
@@ -173,6 +184,14 @@ export function rememberOwners(
     if (metadata === undefined) continue;
     if (secretOwner(deps, { principalId, name, packageId, updatedAt: metadata.updatedAt })?.kind !== "local") continue;
     putPackageSecretSource(deps.db, { principalId, name, packageId, source: JSON.stringify(source), valueUpdatedAt: metadata.updatedAt });
+  }
+  // A value set aside while only folder installs had it is taken over too, or every later source would be handed it.
+  // It can be under a name that now lists only someone else, so every stored name is looked at.
+  for (const { principalId, name } of storedSecretNames(deps.db)) {
+    for (const kept of listKeptPackageSecrets(deps.db, principalId, name, packageId)) {
+      if (readSource(deps, kept.source).kind !== "local") continue;
+      giveKeptPackageSecret(deps.db, { principalId, name, packageId, from: kept.source, to: JSON.stringify(source) });
+    }
   }
   for (const connection of packageConnectionsOf(deps.db, packageId)) {
     if (connectionOwner(deps, connection)?.kind !== "local") continue;

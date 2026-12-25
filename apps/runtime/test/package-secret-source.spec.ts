@@ -103,6 +103,19 @@ function type(value: string): void {
   expect(outcome).toEqual({ ok: true, names: [NAME] });
 }
 
+/** Store a value under the same name for whoever `consumer` names, or nobody when it is left out. */
+function storeFor(consumer: string | undefined, value: string): void {
+  const outcome = storeCredentialFields({ db, ownerPrincipalId: OWNER, nodeId: NODE, newId: deps.newId }, [
+    { name: NAME, value, kind: "api-key", ...(consumer === undefined ? {} : { consumer }) },
+  ]);
+  expect(outcome).toMatchObject({ ok: true });
+}
+
+/** What a node that did not yet write down whose a stored value is would have: the value, and no record. */
+function forgetOwnerRecords(): void {
+  db.exec("DELETE FROM package_secret_sources");
+}
+
 /** What the host would put on the package's request now. */
 function sent(): unknown {
   return createSecretBroker({ db, principalId: OWNER, nodeId: NODE, now }).headersFor(
@@ -193,6 +206,38 @@ describe("a key typed for a package", () => {
 
     expect(sent()).toEqual(header(FIRST_VALUE));
     expect(problem()).toBeUndefined();
+  });
+
+  it("gives a value only folder installs had to one published source, also once another value took its name", () => {
+    install("1.0.0", FOLDER);
+    type(FIRST_VALUE);
+    storeFor("command:gh", SECOND_VALUE);
+
+    install("1.1.0", FIRST);
+    expect(sent()).toEqual(header(FIRST_VALUE));
+    uninstall();
+
+    install("2.0.0", SECOND);
+    expect(sent()).toMatchObject(REFUSED);
+    uninstall();
+
+    install("1.2.0", FIRST);
+    expect(sent()).toEqual(header(FIRST_VALUE));
+  });
+
+  it("places a value stored before this was written down with the published source that first took it over", () => {
+    install("1.0.0", FOLDER);
+    type(FIRST_VALUE);
+    install("1.1.0", FIRST);
+    uninstall();
+    forgetOwnerRecords();
+
+    install("2.0.0", SECOND);
+    expect(sent()).toMatchObject(REFUSED);
+    uninstall();
+
+    install("1.2.0", FIRST);
+    expect(sent()).toEqual(header(FIRST_VALUE));
   });
 
   it("takes the values kept for other sources with it when a build that does not know them deletes the key", () => {

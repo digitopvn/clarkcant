@@ -142,3 +142,25 @@ export function putPackageGitAddress(db: Database, input: { copyPrefix: string; 
     "INSERT INTO package_git_addresses (copy_prefix, url) VALUES (?, ?) ON CONFLICT(copy_prefix) DO UPDATE SET url = excluded.url",
   ).run(input.copyPrefix, input.url);
 }
+
+/** Every name a secret is stored under, whoever's. A value kept for a package is always under one of these. */
+export function storedSecretNames(db: Database): { principalId: string; name: string }[] {
+  return allRows<{ principal_id: string; name: string }>(db, "SELECT principal_id, name FROM secrets").map((row) => ({
+    principalId: row.principal_id,
+    name: row.name,
+  }));
+}
+
+/**
+ * Give a kept value another source to belong to. When that source already has a value kept under the name, its own
+ * stands and this one, which it supersedes, is dropped, so a value is never kept for two.
+ */
+export function giveKeptPackageSecret(
+  db: Database,
+  input: { principalId: string; name: string; packageId: string; from: string; to: string },
+): void {
+  db.prepare(
+    "UPDATE OR IGNORE package_kept_secrets SET source = ? WHERE principal_id = ? AND name = ? AND package_id = ? AND source = ?",
+  ).run(input.to, input.principalId, input.name, input.packageId, input.from);
+  if (input.from !== input.to) deleteKeptPackageSecret(db, { ...input, source: input.from });
+}
