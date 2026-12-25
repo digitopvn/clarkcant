@@ -72,6 +72,9 @@ export function createDocumentStore({ api, parse, serialize, nameOf, onElsewhere
   let revision = 0;
   let queue = Promise.resolve();
   let doc;
+  // Moves on whenever the screen is taken back to what is saved: a change drawn before that was built on what it dropped.
+  let epoch = 0;
+  let dropped;
 
   const serial = (task) => {
     const next = queue.then(task, task);
@@ -124,28 +127,36 @@ export function createDocumentStore({ api, parse, serialize, nameOf, onElsewhere
     canRedo: () => state.redo.length > 0,
 
     /** Keep `next` as a new version: its file first, then the state that names it. */
-    commit: (next, by) =>
-      serial(async () => {
+    commit: (next, by) => {
+      const made = epoch;
+      const refused = (result) => {
+        epoch += 1;
+        dropped = result;
+        return result;
+      };
+      return serial(async () => {
+        if (made !== epoch) return dropped;
         let ref;
         try {
           const bytes = new window.TextEncoder().encode(serialize(next));
-          if (bytes.byteLength > STORE_LIMITS.bytes) return { ok: false, tooLarge: true, reason: "FILE_TOO_LARGE" };
+          if (bytes.byteLength > STORE_LIMITS.bytes) return refused({ ok: false, tooLarge: true, reason: "FILE_TOO_LARGE" });
           ref = await writeFile(api, bytes, "application/json", fileName(nameOf(), "json"));
         } catch (error) {
-          return { ok: false, reason: String(error?.message ?? error).slice(0, 300) };
+          return refused({ ok: false, reason: String(error?.message ?? error).slice(0, 300) });
         }
         const number = Math.max(0, ...state.versions.map((entry) => entry.n), ...state.redo.map((entry) => entry.n)) + 1;
         const all = [...state.versions, { n: number, ref, by, at: new Date().toISOString() }];
-        const dropped = [...all.slice(0, -STORE_LIMITS.versions), ...state.redo];
+        const gone = [...all.slice(0, -STORE_LIMITS.versions), ...state.redo];
         const written = await write({ versions: all.slice(-STORE_LIMITS.versions), redo: [] });
         if (!written.ok) {
           discard([{ ref }]);
-          return written;
+          return refused(written);
         }
-        discard(dropped);
+        discard(gone);
         doc = next;
         return written;
-      }),
+      });
+    },
 
     undo: () =>
       serial(async () => {

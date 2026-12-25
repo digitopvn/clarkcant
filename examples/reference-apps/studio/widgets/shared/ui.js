@@ -66,7 +66,8 @@ const CLICK_WAIT_MS = 400;
  * Drawing replaces the controls, and a control replaced between a press and its release gets no click. A field is
  * committed as the pointer goes down somewhere else, so what that commit changes is drawn once the press is over.
  *
- * `now` draws at once; `afterPress` draws at once too, unless a pointer is held down.
+ * `now` draws at once. `afterPress` draws once the event in hand is over, which is after a Tab has moved the focus on,
+ * or once a held pointer's press is over.
  */
 export function pressAwareDrawing(draw) {
   let pressed = false;
@@ -76,13 +77,16 @@ export function pressAwareDrawing(draw) {
     owed = false;
     draw();
   };
-  /** The press is over. A timer draws what it held back, after the control has had its click. */
-  const over = () => {
+  const soon = () => {
     clearTimeout(waiting);
-    pressed = false;
     waiting = setTimeout(() => {
       if (owed && !pressed) now();
     }, 0);
+  };
+  /** The press is over. A timer draws what it held back, after the control has had its click. */
+  const over = () => {
+    pressed = false;
+    soon();
   };
   window.addEventListener("pointerdown", () => {
     clearTimeout(waiting);
@@ -99,8 +103,8 @@ export function pressAwareDrawing(draw) {
   return {
     now,
     afterPress: () => {
-      if (pressed) owed = true;
-      else now();
+      owed = true;
+      if (!pressed) soon();
     },
   };
 }

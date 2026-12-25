@@ -185,6 +185,8 @@ test("slides: Clark writes a deck, the person edits it with the keyboard, presen
   const title = deck.locator("[data-field='title']");
   await title.fill("Vì sao đổi");
   await title.press("Tab");
+  // Saving draws the panel again; the keyboard must stay on the field the Tab went to.
+  await expect(deck.locator("[data-field='body']")).toBeFocused();
   await expect(deck.getByRole("button", { name: "Trang 2: Vì sao đổi" })).toBeVisible();
   await expect(deck.locator("[data-deck-status]")).toHaveAttribute("data-deck-status", "saved");
   await shoot(page, "slides-editor");
