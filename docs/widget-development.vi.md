@@ -2205,9 +2205,12 @@ câu hỏi biến một cú bấm thành câu trả lời người dùng không 
 
 - Câu hỏi không chiếm chỗ cạnh frame. Nó được vẽ đè lên cửa sổ, tránh chỗ frame đang đứng và chỗ frame vừa đứng, nên
   widget đổi kích thước frame quanh lúc hỏi cũng không đưa được nút nào vào dưới con trỏ. Host không thấy được các cú
-  bấm bên trong frame, nên coi cả frame là chỗ đang được bấm. Khi không còn chỗ trống, ví dụ frame phình ra chiếm hết
-  một cửa sổ tách rời, câu hỏi nằm đè lên frame; frame bị làm mờ và không nhận cú bấm nào cho tới khi câu hỏi được trả
-  lời.
+  bấm bên trong frame, nên coi cả frame là chỗ đang được bấm.
+- Khi một câu hỏi nằm đè lên frame của widget nào, widget đó không nhận cú bấm nào và frame bị làm mờ trong lúc đó.
+  Chuyện này xảy ra khi không còn chỗ trống, ví dụ frame phình ra chiếm hết một cửa sổ tách rời, hoặc khi frame phình
+  ra hay cuộn vào dưới một câu hỏi đã đứng sẵn.
+- Mỗi lúc chỉ có một câu hỏi trên màn hình, bất kể widget nào hỏi. Câu tiếp theo chờ tới lượt rồi mới được đọc riêng,
+  và trong lúc chờ thì `pick` và `export` chưa trả về.
 - Nút của câu hỏi chỉ nhận một cú bấm đứng riêng: câu hỏi đã hiện trước mặt người dùng một giây, và trong một giây ngay
   trước đó họ không bấm gì khác trên host. Một chuỗi cú bấm chuột, phím Enter hay Space liên tiếp không trả lời được gì.
   Họ rời cửa sổ hoặc câu hỏi đổi chỗ thì tính lại từ đầu.

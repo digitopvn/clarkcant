@@ -2209,9 +2209,12 @@ So the host does not let a question turn a press into an answer the person did n
 
 - The question takes no room beside the frame. It is drawn over the window, off the place where the frame is and where
   it has just been, so resizing the frame around a request brings no button under the pointer. The host cannot see
-  presses made inside the frame, so it treats the whole frame as the place being pressed. When no room is left, such as
-  a frame grown over a whole detached window, the question lies over the frame, which is dimmed and takes no press until
-  the question is answered.
+  presses made inside the frame, so it treats the whole frame as the place being pressed.
+- A widget takes no press while a question lies over its frame, and the frame is dimmed meanwhile. That happens when no
+  room is left, such as a frame grown over a whole detached window, or when a frame grows or scrolls under a question
+  that is already there.
+- One question is on screen at a time, whichever widget asks. The next one waits its turn and is then read on its own,
+  and `pick` and `export` stay pending meanwhile.
 - Its buttons answer only a press that stands alone: the question has been in front of the person for a second, and they
   pressed nothing else on the host in the second before. A run of quick clicks, Enter or Space answers nothing. The wait
   starts over when they leave the window or the question moves.
