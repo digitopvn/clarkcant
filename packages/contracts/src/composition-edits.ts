@@ -549,7 +549,7 @@ function editTables(document: CompositionDocument, edit: CompositionEdit, contex
       if (!next.ok) return next;
       const id = next.row.id;
       const repointed = (table.follows ?? []).filter((follows) => follows.by in edit.cells && next.row.cells[follows.by] !== row.cells[follows.by]).map(followKey);
-      const draft = renamed(withRows(table, rows.map((entry) => (entry.id === row.id ? next.row : entry)), { kind: edit.kind, table: table.key, row: id, name: rowName(table, next.row), fields: Object.keys(edit.cells) }, id), table, row.id, id);
+      const draft = renamed(withRows(table, rows.map((entry) => (entry.id === row.id ? next.row : entry)), { kind: edit.kind, table: table.key, row: id, name: rowName(table, row), fields: Object.keys(edit.cells) }, id), table, row.id, id);
       return repointed.length === 0 || !draft.ok ? draft : rematched(draft, spec, table, (changed, relation) => changed === id && repointed.includes(relation), context);
     }
     case "place": {
