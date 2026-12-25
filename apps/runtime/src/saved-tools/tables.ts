@@ -200,8 +200,12 @@ export function tablesInUnits(
     for (const shift of from.filter(moved)) {
       const other = from.find((entry) => sameUnit(entry.was, shift.was) && !sameUnit(entry.now, shift.now));
       if (other !== undefined) {
-        problems.push(say.twoUnitsTogether(what, unitLabel(shift.now), unitLabel(other.now)));
-        reasons.push({ kind: "mixed-units", what, units: [unitLabel(shift.now), unitLabel(other.now)] });
+        // Said once for the two units, whichever of the amounts was looked at first.
+        const units: [string, string] = [unitLabel(shift.now), unitLabel(other.now)];
+        if (!reasons.some((reason) => reason.kind === "mixed-units" && reason.what === what && units.every((unit) => reason.units.includes(unit)))) {
+          problems.push(say.twoUnitsTogether(what, ...units));
+          reasons.push({ kind: "mixed-units", what, units });
+        }
       }
     }
     if (besideOwnNumber(expression, (node) => behind(table, node).some(moved))) {
@@ -237,11 +241,12 @@ export function tablesInUnits(
     const shift = behind(table, { field }).find(moved);
     const label = data.tables.find((entry) => entry.key === table)?.columns.find((column) => column.key === field)?.label ?? field;
     if (shift !== undefined) {
-      problems.push(`a control narrows "${label}" by an amount in ${unitLabel(shift.was)}, so amounts in ${unitLabel(shift.now)} need a rate`);
+      problems.push(say.rangeNeedsRate(label, unitLabel(shift.was), unitLabel(shift.now)));
       reasons.push({ kind: "own-amount", what: label, units: [unitLabel(shift.was), unitLabel(shift.now)] });
     }
   }
-  return { data: { ...data, tables }, problems: [...new Set(problems)], reasons };
+  const said = new Map(reasons.map((reason) => [JSON.stringify(reason), reason]));
+  return { data: { ...data, tables }, problems: [...new Set(problems)], reasons: [...said.values()] };
 }
 
 /* ------------------------------------------------------------------ *

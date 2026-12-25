@@ -223,19 +223,20 @@ function earlierLine({ lines, kinds }: Page, { taken, alt }: ReadmeShot): number
 function replaceEarlier(readme: string, shots: readonly ReadmeShot[]) {
   const sheet = page(readme);
   const { bom, lines } = sheet;
-  const rest = shots.filter((shot) => {
-    const at = earlierLine(sheet, shot);
-    if (at < 0) return true;
+  // Every earlier line is found before any is written: a new form for one must not hide the next one in its block.
+  const found = shots.map((shot) => ({ shot, at: earlierLine(sheet, shot) }));
+  for (const { shot, at } of found.filter(({ at }) => at >= 0).sort((one, other) => one.at - other.at)) {
     const old = lines[at]!;
     const end = /\r?\n$/.exec(old)?.[0] ?? "";
     const eol = end || (readme.includes("\r\n") ? "\r\n" : "\n");
     const line = pictureLines([shot])[0]![0]!;
     // Markdown right beside HTML would be shown as its text, so a picture that changes form gets a paragraph of its own.
     const turned = line.startsWith("<") !== old.startsWith("<");
-    lines[at] = (turned && !isBlank(lines[at - 1]) ? eol : "") + line + end + (turned && !isBlank(lines[at + 1]) ? eol : "");
-    return false;
-  });
-  return { readme: bom + lines.join(""), rest };
+    // The line above may be one written just now, which ends with the empty line already.
+    const apart = isBlank(lines[at - 1]) || /\n\r?\n$/.test(lines[at - 1]!);
+    lines[at] = (turned && !apart ? eol : "") + line + end + (turned && !isBlank(lines[at + 1]) ? eol : "");
+  }
+  return { readme: bom + lines.join(""), rest: found.filter(({ at }) => at < 0).map(({ shot }) => shot) };
 }
 
 /**
