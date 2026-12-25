@@ -1171,3 +1171,11 @@ describe("actions.perform@1", () => {
     expect(session.accept(fromFrame({ kind: "action.performed", performId: "made_up", status: "done" }))).toMatchObject({ ok: false, code: "PERFORM_UNKNOWN" });
   });
 });
+
+it("tells a newly loaded document again which actions can run, since the one before it took that with it", () => {
+  const { session, posted } = makeSession();
+  session.announceActions([{ actionBindingId: "act_1", available: true }]);
+  session.init();
+  session.init();
+  expect(posted.map((message) => message.kind)).toEqual(["init", "actions", "init", "actions"]);
+});

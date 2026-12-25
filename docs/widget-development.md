@@ -2140,6 +2140,17 @@ ready to edit. The frame's policy (§14) also sets what the files may do:
   desktop app opens only `https:`, and a detached widget window opens nothing; in both cases the person can copy the
   address. While a question is open, further requests are ignored. The widget is not told what the person chose.
 
+### When a widget's script fails (`failures@1`)
+
+The frame document a node or the dev host serves also carries a small script of its own, placed before the widget's
+first script. It reports the first of these: a script file that does not load, an error nobody caught, an unhandled
+rejection that is a mistake in the code (or that leaves the frame with nothing on screen), or a script the frame's
+policy blocked. It is sent once per load as `{ kind: "script.failed", nonce, reason }`, only to a host that advertised
+`failures@1`, and it does not depend on the runtime, so a bridge that did not load is reported too. The host says under
+the frame that part of the widget stopped, that what was saved is kept, and offers to load it again. The `reason` is for
+a developer (the dev host logs it); the conversation does not show it. A widget has nothing to do: catch the errors you
+can explain yourself, and show your own message for them.
+
 ### Appearance (`appearance@1`)
 
 `appearance.current()` returns the checked, deeply frozen `AppearanceSnapshot` used to draw this widget, or `undefined`

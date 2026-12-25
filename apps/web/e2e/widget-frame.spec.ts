@@ -243,3 +243,45 @@ test("a frame whose page cannot be served does not go on saying it is opening", 
   await expect(page.frameLocator("[data-pin-live] [data-widget-frame] iframe").getByText("the package is missing this file")).toBeVisible();
   await expect(frame.locator(".cc-freshness")).toHaveCount(0);
 });
+
+test("a widget whose script fails says so in words, and can be loaded again", async ({ page }) => {
+  // The widget's own script, served broken once: what a person sees must explain it rather than show an empty frame.
+  let broken = true;
+  await page.route(/\/frame\/[^/]+\/.*main\.js$/, async (route) => {
+    if (!broken) return route.fallback();
+    broken = false;
+    await route.fulfill({
+      status: 200,
+      contentType: "text/javascript; charset=utf-8",
+      headers: { "access-control-allow-origin": "*" },
+      body: 'const widget = undefined;\nwidget.render();\n',
+    });
+  });
+  await openFrame(page);
+
+  const frame = page.locator("[data-pin-live] [data-widget-frame]");
+  const explanation = frame.locator("[data-frame-script-failure]");
+  await expect(explanation).toBeVisible({ timeout: 20_000 });
+  await expect(explanation).toHaveAttribute("role", "alert");
+  // The widget's own words are not the host's to show.
+  await expect(explanation).not.toContainText("render");
+
+  await explanation.locator("[data-frame-retry]").click();
+  await expect(page.frameLocator("[data-pin-live] [data-widget-frame] iframe").locator("[data-widget-ready]")).toHaveCount(1);
+  await expect(explanation).toHaveCount(0);
+});
+
+test("a widget whose script file is missing says so as well", async ({ page }) => {
+  await page.route(/\/frame\/[^/]+\/.*main\.js$/, (route) =>
+    route.fulfill({ status: 404, contentType: "text/plain; charset=utf-8", body: "not found" }),
+  );
+  await openFrame(page);
+  await expect(page.locator("[data-pin-live] [data-frame-script-failure]")).toBeVisible({ timeout: 20_000 });
+});
+
+test("a widget that runs shows no failure", async ({ page }) => {
+  await openFrame(page);
+  const frame = page.locator("[data-pin-live] [data-widget-frame]");
+  await expect(frame).toHaveAttribute("data-frame-status", "ready", { timeout: 20_000 });
+  await expect(frame.locator("[data-frame-script-failure]")).toHaveCount(0);
+});

@@ -18,6 +18,13 @@ import { appearanceSnapshotSchema, type AppearanceSnapshot } from "@clarkcant/co
 export const BRIDGE_PROTOCOL = "agent.widgetbridge";
 export const BRIDGE_VERSION = 2;
 export const APPEARANCE_EXTENSION = "appearance@1";
+/**
+ * The frame's own script failed: `failures@1`.
+ *
+ * Offered by a host that can say so in its own chrome. The node's frame document sends `script.failed` at most once per
+ * load, so a widget that shows nothing, or stopped answering, is explained rather than left looking broken.
+ */
+export const FAILURE_REPORT_EXTENSION = "failures@1";
 
 export type DeepReadonly<T> = T extends object ? {readonly [K in keyof T]: DeepReadonly<T[K]>} : T;
 export type ReadonlyAppearanceSnapshot = DeepReadonly<AppearanceSnapshot>;
@@ -377,6 +384,8 @@ export type SemanticValues = z.infer<typeof semanticValuesSchema>;
 
 export const widgetToHostSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("ready"), nonce: z.string().min(16).max(200), approvalTarget: z.literal(1).optional() }),
+  /** `failures@1`. `reason` is the frame's own words, for a developer; a host does not show them to the person. */
+  z.strictObject({ kind: z.literal("script.failed"), nonce: z.string().min(16).max(200), reason: z.string().min(1).max(300) }),
   z.strictObject({
     kind: z.literal("state.update"),
     nonce: z.string().min(16).max(200),

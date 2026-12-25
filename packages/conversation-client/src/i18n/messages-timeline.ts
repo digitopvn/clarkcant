@@ -916,6 +916,9 @@ export const MESSAGES_TIMELINE_VI = {
     "Không tải lại được widget này: liên kết truy cập đã hết hạn và liên kết mới cũng không dùng được. Những gì widget đã lưu vẫn được giữ. Hãy thử lại, hoặc đóng rồi mở lại widget.",
   "widgets.frame.reloadFailedReason": "Lý do: {reason}",
   "widgets.frame.retry": "Thử lại",
+  "widgets.frame.scriptFailed":
+    "Một phần của widget này đã dừng vì lỗi, nên nó có thể trống hoặc không phản hồi. Những gì bạn đã lưu vẫn còn. Nếu vẫn vậy, hãy nhờ Clark sửa.",
+  "widgets.frame.loadAgain": "Tải lại",
   "widgets.frame.semanticNotSent": "Chưa gửi kịp cho Clark điều widget đang hiển thị, nên hành động này chưa chạy. Nội dung trong widget vẫn giữ nguyên. Hãy thử lại sau giây lát.",
 
   // widget-artifacts.tsx — host chrome for a widget's file request
@@ -2168,6 +2171,9 @@ export const MESSAGES_TIMELINE_EN = {
     "This widget could not load again: its access link had expired, and a fresh one did not work. What it saved is kept. Try again, or close and reopen the widget.",
   "widgets.frame.reloadFailedReason": "Reason: {reason}",
   "widgets.frame.retry": "Try again",
+  "widgets.frame.scriptFailed":
+    "Part of this widget stopped with an error, so it may look empty or not respond. What you saved is kept. If it stays this way, ask Clark to fix it.",
+  "widgets.frame.loadAgain": "Load again",
   "widgets.frame.semanticNotSent": "What the widget shows did not reach Clark in time, so this action did not run. Everything in the widget is kept as it was. Try again in a moment.",
 
   "widgets.artifacts.pickTitle": "This widget asks for a file",

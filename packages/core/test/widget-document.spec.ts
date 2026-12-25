@@ -1,7 +1,7 @@
 import { networkOriginProblem, packageManifestSchema } from "@clarkcant/contracts";
 import { describe, expect, it } from "vitest";
 
-import { resolveFrameAncestors, widgetDocumentPolicy } from "../src/widget-document.ts";
+import { resolveFrameAncestors, widgetDocument, widgetDocumentPolicy } from "../src/widget-document.ts";
 
 /**
  * `resolveFrameAncestors` decides what `frame-ancestors` in a widget document's CSP says.
@@ -161,5 +161,27 @@ describe("the network origins a package may declare", () => {
 
   it("keeps the document on an opaque origin even when it is opened outside its frame", () => {
     expect(widgetDocumentPolicy({ frameAncestors: "'self'", nonce: "n" })).toMatch(/; sandbox allow-scripts$/);
+  });
+});
+
+describe("the script that reports a widget's own failure", () => {
+  const scripts = (document: string): string[] => [...document.matchAll(/<script[^>]*>/g)].map((match) => match[0]);
+
+  it("runs before the widget's first script, and a comment that names one does not move it", () => {
+    const html = '<head><!-- no <script> here --><title>t</title></head><body><script src="./main.js"></script></body>';
+    const document = widgetDocument({ html, nonce: "n" });
+    expect(document.indexOf("<!-- no <script> here -->")).toBeGreaterThan(-1);
+    expect(scripts(document.replace("<!-- no <script> here -->", ""))).toEqual([
+      '<script nonce="n">',
+      '<script src="./main.js">',
+      '<script type="module" nonce="n">',
+    ]);
+  });
+
+  it("is there for a document with no script of its own, which may still act through inline handlers", () => {
+    expect(scripts(widgetDocument({ html: "<body><p>hi</p></body>", nonce: "n" }))).toEqual([
+      '<script nonce="n">',
+      '<script type="module" nonce="n">',
+    ]);
   });
 });

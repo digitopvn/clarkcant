@@ -8,7 +8,7 @@ import { closeDevModuleServer, createDevModuleServer, widgetModuleAllowList } fr
 import { browserRuntime, sendPrebundledRuntime } from "./package-assets.ts";
 
 import { randomUuid, type BrowserTokenDeclaration, type ResourceRequest, type WidgetDevBuild } from "@clarkcant/contracts";
-import { readPackage, startDevEngine, widgetDocumentPolicy, type DevEngine } from "@clarkcant/core";
+import { readPackage, startDevEngine, widgetDocumentPolicy, widgetFailureScript, type DevEngine } from "@clarkcant/core";
 import { widgetToHostSchema } from "@clarkcant/widget-sdk";
 import { catalogFrameHtml, catalogTarget } from "./catalog-target.ts";
 import {
@@ -205,6 +205,10 @@ window.addEventListener("message", (event) => {
     });
     return;
   }
+  if (event.data.kind === "script.failed") {
+    appendLog("widget script failed: " + String(event.data.reason).slice(0, 300));
+    return;
+  }
   if (event.data.kind !== "semantic.publish") return;
   appendLog(new Date().toISOString() + " semantic.publish " + JSON.stringify(event.data).slice(0, 400));
   void fetch("/dev/api/semantic", {
@@ -257,7 +261,7 @@ function sendInit() {
     stateRevision: state.widgetState?.revision ?? 0,
     brokeredCapabilities: Object.entries(state.capabilities).filter(([, decision]) => decision === "granted").map(([ref]) => ref),
     allowedOrigins: [],
-    extensions: ["artifacts@1", "jobs@1", "jobs.list@1", ...(state.browserTokens.length > 0 ? ["tokens@1"] : [])],
+    extensions: ["artifacts@1", "jobs@1", "jobs.list@1", "failures@1", ...(state.browserTokens.length > 0 ? ["tokens@1"] : [])],
   }, "*");
 }
 frameElement?.addEventListener("load", sendInit);
@@ -1562,6 +1566,8 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
         const runtimeUrl = `${framePrefix}/widget-runtime.js`;
         // A widget may import the node's `/widget-runtime.js`; here that name is this host's copy, under its own prefix.
         const bridge =
+          // First, as on a node, so a script that fails before the bridge exists is still reported.
+          `${widgetFailureScript(nonce)}\n  ` +
           `<script type="importmap" nonce="${nonce}">${JSON.stringify({ imports: { "/widget-runtime.js": runtimeUrl } })}</script>\n  ` +
           `<script type="module" nonce="${nonce}" src="${runtimeUrl}"></script>`;
         const page = html.replace(/(<script\b[^>]*?\ssrc\s*=\s*["'])\/widget-runtime\.js(?=["'])/gi, `$1${runtimeUrl}`);

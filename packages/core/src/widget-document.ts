@@ -1,8 +1,9 @@
 /**
  * The document a widget runs inside.
  *
- * A widget's entry is an HTML file the author wrote, and the host has to serve it with two things added and nothing
- * else changed: the bootstrap that gives it a bridge to the host, and a policy that says what it may reach. Both are
+ * A widget's entry is an HTML file the author wrote, and the host has to serve it with three things added and nothing
+ * else changed: the bootstrap that gives it a bridge to the host, the script that reports when its own script fails,
+ * and a policy that says what it may reach. Both are
  * here rather than in the route because they are the security surface of the whole feature, and a security surface
  * that can only be checked by starting a server is one that gets checked rarely.
  *
@@ -124,6 +125,73 @@ export function widgetDocumentPolicy(input: {
 }
 
 /**
+ * Tells the host when the widget's own script fails, so it can say so instead of showing an empty or dead frame.
+ *
+ * A classic script of its own, placed before the widget's first script: a module that does not load and a script that
+ * throws while it starts happen before the bridge exists, and the bridge is itself a module that may never load. So
+ * this keeps the first failure and sends it once the host's `init` has given the frame its nonce, to a host that
+ * offered `failures@1`. An `eval` the policy refused is not a failure: libraries probe for it and carry on.
+ */
+export function widgetFailureScript(nonce: string): string {
+  return [
+    `<script nonce="${nonce}">`,
+    "(() => {",
+    "  let identity, reason, sent = false;",
+    "  const flush = () => {",
+    "    if (sent || identity === undefined || reason === undefined) return;",
+    "    sent = true;",
+    '    window.parent.postMessage({ kind: "script.failed", nonce: identity, reason }, "*");',
+    "  };",
+    "  const failed = (why) => {",
+    "    if (reason !== undefined) return;",
+    '    reason = String(why || "a script stopped with an error").slice(0, 300);',
+    "    flush();",
+    "  };",
+    "  window.__clarkcantScriptFailed = failed;",
+    '  window.addEventListener("message", (event) => {',
+    "    const data = event.data;",
+    '    if (event.source !== window.parent || identity !== undefined || !data || data.kind !== "init") return;',
+    '    if (!Array.isArray(data.extensions) || !data.extensions.includes("failures@1") || typeof data.nonce !== "string") return;',
+    "    identity = data.nonce;",
+    "    flush();",
+    "  });",
+    // Capture phase: a script element that fails to load fires `error` on itself, which does not bubble to `window`.
+    '  window.addEventListener("error", (event) => {',
+    "    const target = event.target;",
+    "    if (target && target !== window) {",
+    '      if (target.tagName === "SCRIPT") failed("a script did not load: " + (target.getAttribute("src") || "inline"));',
+    "      return;",
+    "    }",
+    '    if (!String(event.message).includes("ResizeObserver loop")) failed(event.message);',
+    "  }, true);",
+    // A rejection nobody handled counts when it is a mistake in the code, or when it left nothing on screen.
+    '  window.addEventListener("unhandledrejection", (event) => {',
+    "    const cause = event.reason;",
+    "    const mistake = [TypeError, ReferenceError, SyntaxError, RangeError].some((kind) => cause instanceof kind);",
+    "    const body = document.body;",
+    '    const empty = !body || (!body.innerText.trim() && !body.querySelector("img,canvas,svg,video,input,button,select,textarea"));',
+    "    if (mistake || empty) failed(cause && cause.message ? cause.message : cause);",
+    "  });",
+    '  document.addEventListener("securitypolicyviolation", (event) => {',
+    '    const directive = String(event.effectiveDirective || event.violatedDirective);',
+    '    if (directive.startsWith("script-src") && event.blockedURI !== "eval" && event.blockedURI !== "wasm-eval") {',
+    '      failed("the frame\'s policy blocked a script");',
+    "    }",
+    "  });",
+    "})();",
+    "</script>",
+  ].join("\n");
+}
+
+/** `html` with `addition` in front of its first script, leaving comments that mention one alone; unchanged without one. */
+function beforeFirstScript(html: string, addition: string): string | undefined {
+  for (const match of html.matchAll(/<!--[\s\S]*?-->|<script\b/gi)) {
+    if (!match[0].startsWith("<!--")) return `${html.slice(0, match.index)}${addition}\n${html.slice(match.index)}`;
+  }
+  return undefined;
+}
+
+/**
  * The author's document, with the bootstrap added.
  *
  * Inserted before `</body>` when there is one, and appended otherwise — a widget whose markup is a bare fragment
@@ -202,14 +270,20 @@ export function widgetDocument(input: WidgetDocumentInput): string {
     "window.clarkcantWidget = runtime;",
     "    } catch (error) {",
     "      window.__clarkcantBridgeError = String(error && error.message ? error.message : error);",
+    "      window.__clarkcantScriptFailed?.(window.__clarkcantBridgeError);",
     "    }",
     "  })",
     "  .catch((error) => {",
     "    window.__clarkcantBridgeError = String(error && error.message ? error.message : error);",
+    "    window.__clarkcantScriptFailed?.(window.__clarkcantBridgeError);",
     "  });",
     "</script>",
   ].join("\n");
 
-  const closing = input.html.lastIndexOf("</body>");
-  return closing === -1 ? `${input.html}\n${bootstrap}\n` : `${input.html.slice(0, closing)}${bootstrap}\n${input.html.slice(closing)}`;
+  const failures = widgetFailureScript(input.nonce);
+  const watched = beforeFirstScript(input.html, failures);
+  const html = watched ?? input.html;
+  const added = watched === undefined ? `${failures}\n${bootstrap}` : bootstrap;
+  const closing = html.lastIndexOf("</body>");
+  return closing === -1 ? `${html}\n${added}\n` : `${html.slice(0, closing)}${added}\n${html.slice(closing)}`;
 }

@@ -2138,6 +2138,17 @@ sẵn để sửa. Policy của frame (§14) cũng quyết định các file đ�
   mở `https:`, còn cửa sổ widget tách rời không mở gì; trong cả hai trường hợp người dùng chép được địa chỉ. Khi một câu
   hỏi đang mở, các yêu cầu tiếp theo bị bỏ qua. Widget không được cho biết người dùng đã chọn gì.
 
+### Khi script của widget bị lỗi (`failures@1`)
+
+Tài liệu frame do node hoặc dev host phục vụ còn mang một script nhỏ của riêng nó, đặt trước script đầu tiên của
+widget. Script này báo sự cố đầu tiên trong số: một file script không tải được, một lỗi không ai bắt, một rejection
+chưa được xử lý mà là lỗi trong mã (hoặc khiến frame không còn gì trên màn hình), hoặc một script bị chính sách của
+frame chặn. Nó được gửi một lần mỗi lượt tải dưới dạng `{ kind: "script.failed", nonce, reason }`, chỉ tới host đã
+công bố `failures@1`, và không phụ thuộc runtime, nên bridge không tải được cũng được báo. Host ghi dưới frame rằng
+một phần widget đã dừng, rằng những gì đã lưu vẫn còn, và đề nghị tải lại. `reason` dành cho nhà phát triển (dev host
+ghi vào log); cuộc trò chuyện không hiển thị nó. Widget không cần làm gì: hãy tự bắt những lỗi bạn giải thích được và
+hiện thông báo của riêng bạn cho chúng.
+
 ### Diện mạo (`appearance@1`)
 
 `appearance.current()` trả về `AppearanceSnapshot` đã kiểm tra và đóng băng sâu dùng để vẽ widget này, hoặc `undefined`

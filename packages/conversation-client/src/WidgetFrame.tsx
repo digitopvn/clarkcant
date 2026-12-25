@@ -259,6 +259,8 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
    * a document that runs no widget, such as the node's page for a missing file, never does and speaks for itself.
    */
   const [loadedSource, setLoadedSource] = useState<FrameSource | undefined>(undefined);
+  /* The document whose script failed, as the frame reported it: a new document starts clean. */
+  const [failedScriptSource, setFailedScriptSource] = useState<FrameSource | undefined>(undefined);
 
   /*
    * The re-read, when the mount has no URL to load. The session is kept across it: the new document is the same
@@ -353,6 +355,7 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
         },
         requestPin: () => latest.current.chrome.requestPin(),
         openExternal: (url) => latest.current.chrome.openExternal(url),
+        scriptFailed: () => setFailedScriptSource(currentMount.current.source),
       },
       ...(latest.current.artifacts === undefined
         ? {}
@@ -524,6 +527,17 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
           {input.renewUrl !== undefined && (
             <button type="button" data-frame-retry="true" onClick={retry}>
               {t("widgets.frame.retry")}
+            </button>
+          )}
+        </div>
+      )}
+      {/* A script of the widget's own failed. Its words stay in the frame's console: they are the widget's, not Clark's. */}
+      {!failed && failedScriptSource !== undefined && failedScriptSource === mount.source && (
+        <div className="cc-widget-frame-failure" data-frame-script-failure="true" role="alert">
+          <p>{t("widgets.frame.scriptFailed")}</p>
+          {input.renewUrl !== undefined && (
+            <button type="button" data-frame-retry="true" onClick={retry}>
+              {t("widgets.frame.loadAgain")}
             </button>
           )}
         </div>

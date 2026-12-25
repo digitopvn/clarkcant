@@ -8,6 +8,7 @@ import {
   JOB_LIST_LIMIT,
   TOKENS_EXTENSION,
   APPEARANCE_EXTENSION,
+  FAILURE_REPORT_EXTENSION,
   BRIDGE_PROTOCOL,
   BRIDGE_VERSION,
   acceptBridgeMessage,
@@ -264,6 +265,8 @@ export interface FrameSessionInput {
     resize: (height: number) => void;
     requestPin: () => void;
     openExternal: (url: string) => void;
+    /** Given, the frame is offered `failures@1`; called at most once per load when the frame's own script fails. */
+    scriptFailed?: (reason: string) => void;
   };
   post: (message: HostToWidgetMessage) => void;
   /**
@@ -484,7 +487,9 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
     ...(input.jobs === undefined ? [] : [JOBS_EXTENSION, JOBS_LIST_EXTENSION]),
     ...(input.tokens === undefined ? [] : [TOKENS_EXTENSION]),
     ...(appearance === undefined ? [] : [APPEARANCE_EXTENSION]),
+    ...(input.chrome.scriptFailed === undefined ? [] : [FAILURE_REPORT_EXTENSION]),
   ];
+  let scriptFailureReported = false;
   const postActions = (): void => {
     if (availability.length === 0) return;
     const key = JSON.stringify(availability);
@@ -603,6 +608,11 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
       ...(appearance === undefined ? {} : { appearance }),
     };
     appearanceRevision = appearance?.revision ?? "";
+    // `init` greets a newly loaded document: what the one before it was told, or said about itself, does not carry over.
+    announced = "";
+    frameReady = false;
+    supportsApprovalTarget = false;
+    scriptFailureReported = false;
     input.post(message);
     status = "ready";
     postActions();
@@ -616,6 +626,18 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
         frameReady = true;
         record({ kind: "ready", detail: message.nonce });
         return { ok: true, kind: "ready" };
+
+      case "script.failed": {
+        if (input.chrome.scriptFailed === undefined) {
+          return refuse("EXTENSION_NOT_OFFERED", `${FAILURE_REPORT_EXTENSION} is not offered to this frame`);
+        }
+        if (!scriptFailureReported) {
+          scriptFailureReported = true;
+          record({ kind: "script.failed", detail: message.reason });
+          input.chrome.scriptFailed(message.reason);
+        }
+        return { ok: true, kind: "script.failed", detail: message.reason };
+      }
 
       case "action.performed": {
         if (!performs.has(message.performId)) {
