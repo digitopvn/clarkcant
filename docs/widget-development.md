@@ -2901,9 +2901,13 @@ listed under the same id is never sent it. Its capabilities read as not signed i
 key again, and `request_secret` opens the form for it. The new value does not overwrite the earlier one, which is kept
 for its source and used again when that source is installed again. A folder install is given whatever is stored. What
 is stored while a folder continues an npm package or repository stays that one's, and what only folder installs have had
-goes to the first npm package or repository that takes it over. Uninstalling removes no key; deleting a key removes
-every source's value. Storing another value under the same name for someone else leaves the package the one typed for
-it. The package's widgets and their state, and its account connection (§14.6), follow the same rule.
+goes to the first npm package or repository that takes it over, and is that one's alone from then on. Uninstalling
+removes no key; deleting a key removes every source's value. Storing another value under the same name for someone else
+(a command, another package) leaves the package the one typed for it. A value stored without saying who it is for, such
+as a key entered again in Settings, is the new key of each package using that name, and is the one sent, when the
+installed source is the one the earlier value was for; another source is asked for its own. If the name has since been
+stored for a command, a package whose own value was set aside goes on using its own. The package's widgets and their
+state, and its account connection (§14.6), follow the same rule.
 
 **What install consent shows.** A directory entry states the package's reach in `declaredReach`
 (`{ origins, secrets, browserTokens, connections }`, [declared-reach.ts](../packages/contracts/src/declared-reach.ts)); a listing
@@ -3152,8 +3156,11 @@ the widget sees a status. Neither ever holds an access token, a refresh token or
    answers, even when a renewal was in flight. *Reconnect* runs step 1 again. Uninstalling the package, from Settings
    or by asking Clark (`manage_package`), forgets the connection the same way, and an authorization still waiting for
    its callback can no longer finish. A connection belongs to the source the package was installed from when it was
-   made. Another source installed under the id reads `not-connected` and cannot use, revoke or remove it; if the person
-   connects an account for that source, the new connection replaces the stored one.
+   made. Another source installed under the id reads `not-connected` and cannot use, revoke or remove it. If the person
+   connects an account for that source, the earlier connection is set aside, tokens included, and is the package's again
+   when its source is installed again. A connection set aside stays on the node until then: *Revoke* and uninstalling
+   reach only the installed source's account, so to end it sooner, install its source again or revoke it at the
+   provider.
 6. **A new version.** The node keeps a fingerprint of where the declaration let the account's tokens go: the provider,
    client id, authorization, token and revocation endpoints, the endpoints and the probe. If an update or a rollback
    changes any of them, the connection reads `revoked`, its tokens are deleted without being sent to the new

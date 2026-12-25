@@ -1918,7 +1918,9 @@ back** chỉ tới được bản trước, service chỉ nhận lại thư mụ
 nguồn đó và kết nối tài khoản chỉ được nguồn đó dùng ([widget development](widget-development.vi.md)), theo đúng luật
 này. Một lần cài từ thư mục ở giữa không đổi chủ của những thứ đó, nên nguồn cài sau nó không nhận được gì của nguồn
 khác. Generation ghi lại nguồn (`fetchedFrom`); với lần cài cũ hơn, nguồn
-được đọc từ plan đã chấp thuận, và lần cài không xác định được nguồn thì không nhận npm hay git nào cho tới khi gỡ.
+được đọc từ plan đã chấp thuận, và lần cài không xác định được nguồn thì không nhận npm hay git nào cho tới khi gỡ. Một
+lần cài git cũ từ địa chỉ có chứa mật khẩu hoặc token được khớp theo đúng địa chỉ đó; nếu thông tin đăng nhập đã đổi
+trước lần cài package đầu tiên trên phiên bản này, node không thể biết đó vẫn là kho ấy và coi là nguồn khác.
 
 Với một gói được liệt kê bằng đường dẫn trên máy này, node sao chép các tệp của nó vào bộ nhớ đệm gói
 (`<dataDir>/package-cache/local/<sha256>`) và tính digest của bản sao (`digestOfDirectory`, cùng digest mà một lần

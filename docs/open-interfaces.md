@@ -1897,7 +1897,9 @@ folder back, a key stored for the package is sent for it and its account connect
 ([widget development](widget-development.md)), only under the same rule. A folder install in between does not change
 whose any of these is, so the source installed after it gets nothing of another's.
 The generation records the source (`fetchedFrom`); for an older install it is read from the consented plan, and one that
-cannot be placed takes neither npm nor git until it is uninstalled.
+cannot be placed takes neither npm nor git until it is uninstalled. An older git install from an address holding a
+password or token is matched by that same address; if the credential changed before the first install of the package on
+this version, the node cannot tell that it is the same repository and treats it as another source.
 
 For a package listed by a path on this machine the node copies its files into its package cache
 (`<dataDir>/package-cache/local/<sha256>`) and digests the copy (`digestOfDirectory`, the digest a git or npm fetch
