@@ -18,7 +18,7 @@ const entry: WidgetCatalogEntry = {
   definition: {
     id: "clock.card@1",
     version: "1.0.0",
-    renderer: "isolated",
+    renderer: "isolated-app",
     propsSchema: { type: "object", properties: {} },
     eventSchemas: {},
     semanticDescription: "A clock",
