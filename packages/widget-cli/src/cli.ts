@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { definitionDigest } from "@clarkcant/widget-host";
@@ -22,6 +22,7 @@ import { credentialShaped, pnpmPack, readNpmPackageJson, scaffoldPackageJson } f
 import { packageFiles } from "./package-files.ts";
 import { packageVersion, skippedFromReference } from "./package-assets.ts";
 import { REFERENCE_TEMPLATES, referenceCopy, type ReferenceTemplate } from "./reference-templates.ts";
+import { packageSlug, writeNewPackage, type ScaffoldFile } from "./scaffold.ts";
 import { runThemeCli, THEME_COMMANDS } from "./theme-cli.ts";
 
 /**
@@ -50,15 +51,17 @@ type Template = (typeof TEMPLATES)[number];
  * ran). A list both sides read has nothing to disagree with.
  */
 export const WIDGET_COMMANDS = [
-  { name: "init", usage: `clark widget init <dir> [--template ${TEMPLATES.join("|")}]   scaffold a package` },
-  { name: "test", usage: "clark widget test [dir]                                     run the conformance suite" },
-  { name: "pack", usage: "clark widget pack [dir]                                     build the npm archive and its digests" },
+  { name: "init", options: ["--template"], usage: `clark widget init <dir> [--template ${TEMPLATES.join("|")}]   scaffold a package` },
+  { name: "test", options: ["--frames"], usage: "clark widget test [dir]                                     run the conformance suite" },
+  { name: "pack", options: [], usage: "clark widget pack [dir]                                     build the npm archive and its digests" },
   {
     name: "dev",
+    options: ["--port", "--builtin"],
     usage: "clark widget dev [dir] [--port N] [--builtin <id>]          run the dev host and its browser shell",
   },
   {
     name: "publish",
+    options: ["--source"],
     usage: "clark widget publish [dir] [--source npm|local]              prepare the directory entry (does not upload)",
   },
 ] as const;
@@ -104,6 +107,26 @@ export function positional(args: readonly string[]): string | undefined {
     if (FLAGS_WITH_VALUES.includes(arg)) index += 1;
   }
   return undefined;
+}
+
+/**
+ * Why a command's arguments cannot be read, or undefined when they can. Every option here takes a value. Refused rather
+ * than skipped, so a mistyped option never leaves its value to be read as the directory.
+ */
+function argumentProblem(args: readonly string[], options: readonly string[]): string | undefined {
+  const directories: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? "";
+    if (!arg.startsWith("-")) {
+      directories.push(arg);
+      continue;
+    }
+    if (!options.includes(arg)) return `unknown option ${arg}`;
+    const value = args[index + 1];
+    if (value === undefined || value.startsWith("--")) return `${arg} needs a value`;
+    index += 1;
+  }
+  return directories.length > 1 ? `expected one directory, got ${directories.map((name) => JSON.stringify(name)).join(" and ")}` : undefined;
 }
 
 /* ------------------------------------------------------------------ init */
@@ -157,42 +180,47 @@ export function initFromReference(root: string, id: string, template: ReferenceT
   if (!existsSync(join(copy.source, "clarkcant.json"))) {
     throw new Error(`the ${template} template is copied from ${copy.source}, which is missing from this checkout`);
   }
+  const files: ScaffoldFile[] = [];
+  let manifest: PackageManifest | undefined;
   for (const { path, bytes } of packageFiles(copy.source)) {
     if (skippedFromReference(path) || copy.skip?.(path) === true) continue;
-    const target = join(root, ...path.split("/"));
-    mkdirSync(dirname(target), { recursive: true });
     if (!REFERENCE_TEXT.test(path)) {
-      writeFileSync(target, bytes);
+      files.push({ path, contents: bytes });
       continue;
     }
     const text = bytes.toString("utf8").split(copy.referenceId).join(id);
     if (path === "clarkcant.json") {
-      const manifest = {
+      const renamed = {
         ...(JSON.parse(text) as Record<string, unknown>),
         version: "0.1.0",
         displayName: copy.displayName,
         description: copy.description,
         publisher: { id: "example", sourceUrl: copy.sourceUrl, license: "MIT" },
       };
-      writeFileSync(target, asJson(copy.manifest?.(manifest) ?? manifest));
+      const written = copy.manifest?.(renamed) ?? renamed;
+      manifest = written as unknown as PackageManifest;
+      files.push({ path, contents: asJson(written) });
     } else if (path === "widgets/main/widget.json") {
       const definition = { ...(JSON.parse(text) as Record<string, unknown>), version: "0.1.0" };
-      writeFileSync(target, asJson(copy.definition?.(definition) ?? definition));
+      files.push({ path, contents: asJson(copy.definition?.(definition) ?? definition) });
     } else {
-      writeFileSync(target, text);
+      files.push({ path, contents: text });
     }
   }
-  mkdirSync(join(root, "test"), { recursive: true });
-  writeFileSync(join(root, "README.md"), copy.readme);
-  writeFileSync(join(root, "LICENSE"), "MIT\n");
+  if (manifest === undefined) throw new Error(`the ${template} template has no clarkcant.json`);
+  files.push({ path: "README.md", contents: copy.readme }, { path: "LICENSE", contents: "MIT\n" });
   // What the archive ships: every top-level entry the copy holds except its tests and the reference's own dev
-  // fixtures, which describe this repository's checks rather than the package a person installs.
-  const shipped = readdirSync(root, { withFileTypes: true })
-    .filter((entry) => !["test", "dev", "dist", "README.md", "LICENSE", "package.json"].includes(entry.name))
-    .map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name))
-    .sort();
-  const manifest = JSON.parse(readFileSync(join(root, "clarkcant.json"), "utf8")) as PackageManifest;
-  writeFileSync(join(root, "package.json"), asJson(scaffoldPackageJson({ name: npmNameFor(id), manifest, files: shipped, repository: copy.sourceUrl })));
+  // fixtures, which describe this repository's checks rather than the package a person installs. Read from what is
+  // being written, so nothing already in the folder is ever added to it.
+  const shipped = [
+    ...new Set(
+      files
+        .map(({ path }) => (path.includes("/") ? `${path.slice(0, path.indexOf("/"))}/` : path))
+        .filter((name) => !["test/", "dev/", "dist/", "README.md", "LICENSE", "package.json"].includes(name)),
+    ),
+  ].sort();
+  files.push({ path: "package.json", contents: asJson(scaffoldPackageJson({ name: npmNameFor(id), manifest, files: shipped, repository: copy.sourceUrl })) });
+  writeNewPackage(root, files, ["test"]);
 }
 
 /**
@@ -206,18 +234,11 @@ export function npmNameFor(id: string): string {
 const isReferenceTemplate = (template: Template): template is ReferenceTemplate => (REFERENCE_TEMPLATES as readonly string[]).includes(template);
 
 function init(root: string, template: Template): void {
-  // Lower-case letters, digits and hyphens, starting with a letter: the shape a capability name's segments take, so a
-  // service facet added later can name its capabilities under this id.
-  const slug = (root.split(/[\\/]/).pop() ?? "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^[^a-z]+/, "");
-  const id = `com.example.${slug === "" ? "widget" : slug}`;
+  const id = `com.example.${packageSlug(root, "widget")}`;
   if (isReferenceTemplate(template)) {
     initFromReference(root, id, template);
     return;
   }
-  mkdirSync(join(root, "widgets", "main"), { recursive: true });
-  mkdirSync(join(root, "fixtures"), { recursive: true });
-  mkdirSync(join(root, "previews"), { recursive: true });
-  mkdirSync(join(root, "test"), { recursive: true });
 
   const manifest = {
     // The oldest version that carries a widget, so the package installs on every host that reads widgets.
@@ -246,34 +267,39 @@ function init(root: string, template: Template): void {
     dependencies: [],
   };
   const definition = { ...definitionFor(`${id}.main@1`, template), id: `${id}.main@1` };
-
-  writeFileSync(join(root, "clarkcant.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-  writeFileSync(join(root, "widgets", "main", "widget.json"), `${JSON.stringify(definition, null, 2)}\n`);
-  writeFileSync(
-    join(root, "widgets", "main", "index.html"),
-    `<!doctype html>\n<html lang="vi">\n  <head><meta charset="utf-8" /><title>My Widget</title></head>\n  <body>\n    <main id="root"></main>\n    <!-- The runtime is imported from the SDK; nothing here reaches the host directly. -->\n    <script type="module" src="./main.js"></script>\n  </body>\n</html>\n`,
-  );
   // The four states the standard requires, because a widget that has only ever been seen with data is a widget
   // whose empty and error paths have never been looked at.
-  writeFileSync(join(root, "fixtures", "default.json"), `${JSON.stringify({ title: "Xin chào" }, null, 2)}\n`);
-  writeFileSync(join(root, "fixtures", "empty.json"), `${JSON.stringify({ title: "" }, null, 2)}\n`);
-  writeFileSync(join(root, "fixtures", "error.json"), `${JSON.stringify({ title: "Không tải được" }, null, 2)}\n`);
-  writeFileSync(join(root, "fixtures", "compact.json"), `${JSON.stringify({ title: "Gọn" }, null, 2)}\n`);
-  writeFileSync(
-    join(root, "README.md"),
-    "# My Widget\n\nRun `clark widget test`, then `clark widget pack` to build the npm archive in `dist/`, then\n" +
-      "`clark widget publish` to prepare its directory entry. Publishing to npm is `npm publish dist/<archive>.tgz`.\n",
-  );
-  writeFileSync(join(root, "LICENSE"), "MIT\n");
-  writeFileSync(
-    join(root, "package.json"),
-    asJson(
-      scaffoldPackageJson({
-        name: npmNameFor(id),
-        manifest: manifest as unknown as PackageManifest,
-        files: ["clarkcant.json", "widgets/", "fixtures/", "previews/"],
-      }),
-    ),
+  const fixtures = { default: "Xin chào", empty: "", error: "Không tải được", compact: "Gọn" };
+
+  writeNewPackage(
+    root,
+    [
+      { path: "clarkcant.json", contents: asJson(manifest) },
+      { path: "widgets/main/widget.json", contents: asJson(definition) },
+      {
+        path: "widgets/main/index.html",
+        contents: `<!doctype html>\n<html lang="vi">\n  <head><meta charset="utf-8" /><title>My Widget</title></head>\n  <body>\n    <main id="root"></main>\n    <!-- The runtime is imported from the SDK; nothing here reaches the host directly. -->\n    <script type="module" src="./main.js"></script>\n  </body>\n</html>\n`,
+      },
+      ...Object.entries(fixtures).map(([name, title]) => ({ path: `fixtures/${name}.json`, contents: asJson({ title }) })),
+      {
+        path: "README.md",
+        contents:
+          "# My Widget\n\nRun `clark widget test`, then `clark widget pack` to build the npm archive in `dist/`, then\n" +
+          "`clark widget publish` to prepare its directory entry. Publishing to npm is `npm publish dist/<archive>.tgz`.\n",
+      },
+      { path: "LICENSE", contents: "MIT\n" },
+      {
+        path: "package.json",
+        contents: asJson(
+          scaffoldPackageJson({
+            name: npmNameFor(id),
+            manifest: manifest as unknown as PackageManifest,
+            files: ["clarkcant.json", "widgets/", "fixtures/", "previews/"],
+          }),
+        ),
+      },
+    ],
+    ["previews", "test"],
   );
 }
 
@@ -665,17 +691,32 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     process.stdout.write(`${usage()}\n`);
     return 2;
   }
-  const dir = positional(rest) ?? process.cwd();
+  if (command === "--help" || command === "-h" || command === "help") {
+    process.stdout.write(`${usage()}\n`);
+    return 0;
+  }
 
   /*
    * The list is the gate, not just the help text. An unknown command is refused here rather than falling through
    * the chain of `if`s to the same help output, so "is this a command?" has exactly one answer and adding one means
    * editing one place.
    */
-  if (!WIDGET_COMMANDS.some((entry) => entry.name === command)) {
+  const known = WIDGET_COMMANDS.find((entry) => entry.name === command);
+  if (known === undefined) {
     process.stdout.write(`${usage()}\n`);
     return 2;
   }
+  // Before anything reads a directory: help asked for on a command changes nothing on disk.
+  if (rest.includes("--help") || rest.includes("-h")) {
+    process.stdout.write(`${usage()}\n`);
+    return 0;
+  }
+  const problem = argumentProblem(rest, known.options);
+  if (problem !== undefined) {
+    process.stderr.write(`${problem}; usage:\n  ${known.usage}\n`);
+    return 2;
+  }
+  const dir = positional(rest) ?? process.cwd();
 
   if (command === "init") {
     const template = (flag(rest, "--template") ?? "blank") as Template;
