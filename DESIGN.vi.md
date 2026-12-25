@@ -917,6 +917,8 @@ Orb nhỏ là một hàng nút đều nhau, không có chữ. Mỗi nút vẫn c
 
 **Không nghe được.** Chưa có khoá, phiên hết hạn, micro bị từ chối hoặc không có: mỗi trường hợp nói rõ lý do và đưa một bước tiếp theo ngay trên Orb (nhập khoá, bắt đầu lại, thử lại). Viết thì lúc nào cũng được, và khay giữ nguyên những gì đang có.
 
+**Một micro.** Cuộc nói chuyện lấy micro từ phần thử micro. Bật thử giữa cuộc nói chuyện thì được báo là Clark đang dùng micro và không thu gì.
+
 **Cửa sổ bị ẩn.** Orb ngừng chuyển động, tiếng ngừng phát và micro tắt. Quay lại không phát phần đã lỡ và không tự bật micro; người dùng tự bật lại. Mở lại hoặc bung Orb không bao giờ bật phần thu mà người dùng đã tắt.
 
 **Máy bị khóa hoặc ngủ.** Trong ứng dụng trên máy, micro và giọng nói của Clark tắt ngay, kể cả khi cửa sổ đang hiện, và micro của phần chỉnh ảnh cùng phần thử micro cũng vậy. Sau khi mở khóa hoặc thức dậy, cả hai vẫn tắt và Orb nói lý do. Bật micro là cả hai trở lại. Electron báo việc khóa trên macOS và Windows; trên Linux nó chỉ báo máy ngủ, nên ở đó khóa máy không tắt chúng. Trang trong trình duyệt không thấy được việc khóa máy và không nói gì về điều đó.

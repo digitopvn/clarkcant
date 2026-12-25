@@ -2,6 +2,7 @@ import { type ReactElement, useEffect, useState } from "react";
 
 import { onDesktopAway } from "./desktop-away.ts";
 import { useT } from "./i18n/locale-context.tsx";
+import { pageMediaFocus } from "./media-focus.ts";
 import { rmsLevel } from "./voice-session.ts";
 
 /**
@@ -14,13 +15,20 @@ import { rmsLevel } from "./voice-session.ts";
  */
 export function MicrophoneCheck(): ReactElement {
   const t = useT();
-  const [state, setState] = useState<"idle" | "asking" | "live" | "refused" | "unavailable">("idle");
+  const [state, setState] = useState<"idle" | "asking" | "live" | "busy" | "refused" | "unavailable">("idle");
   const [level, setLevel] = useState(0);
 
   useEffect(() => {
     if (state !== "live") return;
     if (typeof navigator === "undefined" || navigator.mediaDevices === undefined) {
       setState("unavailable");
+      return;
+    }
+
+    // A talk with Clark keeps the microphone: the check says so instead of capturing beside it.
+    const taken = pageMediaFocus.takeMicrophone({ owner: "other-widget", stop: () => setState("idle") });
+    if (!taken.ok) {
+      setState("busy");
       return;
     }
 
@@ -63,6 +71,7 @@ export function MicrophoneCheck(): ReactElement {
       cancelAnimationFrame(frame);
       for (const track of stream?.getTracks() ?? []) track.stop();
       void context?.close().catch(() => undefined);
+      taken.release();
     };
   }, [state]);
 
@@ -73,7 +82,9 @@ export function MicrophoneCheck(): ReactElement {
         ? t("settings.mic.refused")
         : state === "unavailable"
           ? t("settings.mic.unavailable")
-          : t("settings.mic.idle");
+          : state === "busy"
+            ? t("settings.mic.busy")
+            : t("settings.mic.idle");
 
   return (
     <div className="cc-mic-check" data-mic-check={state}>

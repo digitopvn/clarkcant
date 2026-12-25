@@ -161,6 +161,28 @@ test("locking the computer stops the microphone and Clark's voice at once, and u
   }
 });
 
+test("the microphone check does not capture beside a talk with Clark", async ({ page }) => {
+  const folder = mkdtempSync(join(tmpdir(), "orb-mic-"));
+  try {
+    await watchSound(page);
+    await openDesktop(page, folder, { locale: "vi" });
+    await page.locator('button[data-voice-open="true"]').click();
+    await expect.poll(() => hearing(page)).toBe(true);
+    // The Orb covers the page; folded away, the talk goes on and Settings can be reached.
+    await page.locator("[data-voice-minimize]").click();
+    await page.locator('[data-settings="true"]').click();
+    await page.locator("#cc-tab-devices").click();
+    const before = await asked(page);
+    await page.locator("[data-mic-ask]").click();
+    await expect(page.locator('[data-mic-check="busy"]')).toBeVisible();
+    // The browser was not asked for a second stream.
+    expect(await asked(page)).toBe(before);
+    expect(await hearing(page)).toBe(true);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test("locking the computer also closes the photo's microphone and the microphone check, and opens neither again", async ({ page }) => {
   const folder = mkdtempSync(join(tmpdir(), "orb-lock-"));
   try {

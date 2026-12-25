@@ -892,6 +892,8 @@ Every utterance, from either source, is made canonical before it is read as a co
 
 A call widget, a music widget and the assistant voice must not silently compete for the microphone/speaker. `MediaFocusService` shows who is using the mic/camera; duck/pause follows only rules the user has accepted. Audio in a Zoom call is not automatically sent to the voice model "for convenient analysis". Mute/end have a local host control that does not depend on a remote node or model.
 
+Built today: one page holds one media focus ([media-focus.ts](../packages/conversation-client/src/media-focus.ts)) for its microphone. A talk with Clark takes it from the microphone check in Settings, and the check started during a talk says Clark is using it and opens no stream. The speaker is not arbitrated: the host's players still stop each other, and nothing ducks or pauses them for the voice, since no such rule has been accepted. Widget frames, other tabs and detached windows are outside it, and it has not been tried with a physical microphone.
+
 Ending voice does not stop pinned read subscriptions or jobs. Reloading Pi does not restart WebRTC. When a worker/node loses the network, the UI lets text/local actions continue but does not pretend a remote tool is still running.
 
 ## 13. Security baseline

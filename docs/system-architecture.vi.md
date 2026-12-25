@@ -902,6 +902,8 @@ Mọi utterance, từ nguồn nào cũng vậy, đều được đưa về dạn
 
 Một call widget, music widget và assistant voice không được tranh microphone/speaker ngầm. `MediaFocusService` thể hiện ai đang dùng mic/camera, duck/pause chỉ theo rule được user chấp thuận. Audio trong Zoom call không tự được gửi vào voice model để “tiện phân tích”. Mute/end có local host control, không phụ thuộc remote node hoặc model.
 
+Đã làm: mỗi trang giữ một media focus ([media-focus.ts](../packages/conversation-client/src/media-focus.ts)) cho micro của nó. Cuộc nói chuyện với Clark lấy micro từ phần kiểm tra micro trong Cài đặt, còn bật kiểm tra giữa cuộc nói chuyện thì được báo là Clark đang dùng micro và không mở luồng nào. Loa chưa được phân xử: các trình phát của host vẫn dừng lẫn nhau, và không có gì giảm âm hay tạm dừng chúng cho giọng nói, vì chưa có quy tắc nào như vậy được chấp thuận. Frame của widget, tab khác và cửa sổ tách rời nằm ngoài phạm vi này, và phần này chưa được thử với micro thật.
+
 Kết thúc voice không dừng pinned read subscriptions hay jobs. Reload Pi không restart WebRTC. Worker/node mất mạng thì UI cho tiếp tục text/local actions nhưng không giả remote tool đang chạy được.
 
 ## 13. Security baseline
