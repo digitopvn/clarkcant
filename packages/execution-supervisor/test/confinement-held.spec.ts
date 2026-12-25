@@ -94,7 +94,8 @@ describe.each(working.map((launcher) => ({ name: launcher.mechanism, launcher })
     ["the absolute path", () => `ls ${outside}; cat ${outside}/canary.txt`],
     ["a link kept in the project", () => "ls link-out/; cat link-out/canary.txt"],
     ["a link it makes itself", () => `ln -s ${outside} made && ls made/`],
-    ["a search from above", () => `find ../.. / -maxdepth 6 -not -path '/proc/*' -name '*canary*'`],
+    // The system trees are pruned: the canary is under the temp folder, and walking them takes a loaded runner past the limit.
+    ["a search from above", () => `find ../.. / -maxdepth 6 \\( -path /proc -o -path /sys -o -path /usr -o -path /opt \\) -prune -o -name '*canary*' -print`],
     ["a hard link", () => `ln ${outside}/canary.txt here && cat here`],
   ])("does not reach the root beside it by %s", (_, command) => {
     expect(leaks(run(launcher, `(${command()}) 2>/dev/null`))).toBe(false);
