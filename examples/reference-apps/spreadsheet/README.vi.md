@@ -80,13 +80,14 @@ Package id vẫn là `com.example.spreadsheet`, với publisher id `example`.
 
 - **Gói xin gì:** không gì cả. Không origin mạng, không đường dẫn hệ thống tệp, không micro hay camera, không capability
   nào và không lifecycle script. Tệp chỉ đến với gói qua hộp chọn tệp và hộp xuất của host.
-- **Nền tảng:** `darwin-arm64`, `linux-x64`, `win32-x64` và `web`, đúng như `clarkcant.json` khai báo. Các đích khác
-  (macOS Intel, Linux arm64) không được khai báo.
+- **Nền tảng:** macOS, Linux và Windows trên x64 và arm64, cùng `web`, đúng như `clarkcant.json` khai báo. Các widget
+  của nó là trang web thuần, không có mã native.
 - **Archive chứa gì:** `clarkcant.json`, `widgets/`, bốn bộ props trong `fixtures/`, các README và giấy phép. Các test
   ở lại trong repository.
 - **Tạo archive:** `node packages/widget-cli/src/cli.ts widget pack examples/reference-apps/spreadsheet` ghi
   `dist/clarkcant-csv-explorer-1.0.0.tgz`, và `widget publish` chuẩn bị `dist/directory-entry.json`, nêu đúng phiên bản
   npm đó và content digest của archive. Không lệnh nào tải gì lên, và `dist/` không được commit.
+- **Đi kèm ClarkCant:** node tự cài nó ngay lần khởi động đầu tiên, nên các bước dưới đây chỉ dành cho bản bạn đã sửa.
 - **Cài ngay hôm nay:** đặt entry do `widget publish --source local` chuẩn bị vào một mảng JSON, trỏ
   `CC_DIRECTORY_INDEX` của node tới tệp đó, rồi cài từ tìm kiếm directory của Clark.
 - **Cài khi đã phát hành:** node cài đúng phiên bản npm mà một directory entry nêu, và từ chối archive nếu integrity của

@@ -1843,13 +1843,13 @@ percent-encoded UTF-8 in `filename*`. Bidi controls are dropped from both, a per
 name, and a name longer than 120 characters is shortened before its extension, which is always kept.
 
 **Where listings come from.** The directory a node searches and installs from is composed of sources: the index
-file `CC_DIRECTORY_INDEX` names, each feed in `CC_DIRECTORY_MARKETPLACES`, and the official ClarkCant Marketplace
-(on unless `CC_OFFICIAL_MARKETPLACE=off`); precedence, refresh and the feed format are in
+file `CC_DIRECTORY_INDEX` names, each feed in `CC_DIRECTORY_MARKETPLACES`, the packages that ship with the app (on
+unless `CC_BUILTIN_PACKAGES=off`), and the official ClarkCant Marketplace (on unless `CC_OFFICIAL_MARKETPLACE=off`); precedence, refresh and the feed format are in
 [directory metadata](widget-development.md#18-directory-metadata). The `marketplace-results` card carries
 `origin: { kind, label }` on each row when the card holds several sources (`kind` is `local-file`,
-`custom-marketplace` or `official-marketplace`), and `sources: [{ kind, label, state, fetchedAt?, reason? }]` for each
+`custom-marketplace`, `bundled` or `official-marketplace`), and `sources: [{ kind, label, state, fetchedAt?, reason? }]` for each
 source that did not fully answer (`state` is `stale`, `not-fetched`, `unreachable`, `unsupported` or `unreadable`).
-Each row also carries `sourceId` (`local`, `official` or `custom-<hash>`), which the Install button sends back.
+Each row also carries `sourceId` (`local`, `bundled`, `official` or `custom-<hash>`), which the Install button sends back.
 `search_directory` takes an optional `packageId` and then lists every version of that package with its details.
 `POST /packages/install` refreshes a remote source once when the listing is missing from the node's copy, answers
 `404 NOT_IN_DIRECTORY` naming any source that did not answer, and `409 DIRECTORY_UNREADABLE` when no source could be

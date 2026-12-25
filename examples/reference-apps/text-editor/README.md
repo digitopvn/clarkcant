@@ -90,13 +90,15 @@ published, so no Marketplace lists it either. The source is
 
 - **What it asks for:** nothing. No network origin, no filesystem path, no microphone or camera, no requested
   capability and no lifecycle script. Files reach it only through the host's picker and export prompt.
-- **Platforms:** `darwin-arm64`, `linux-x64`, `win32-x64` and `web`, as `clarkcant.json` declares. Other targets
-  (Intel macOS, Linux on arm64) are not declared.
+- **Platforms:** macOS, Linux and Windows on x64 and arm64, and `web`, as `clarkcant.json` declares. Its widgets are
+  plain web pages with no native code.
 - **What the archive ships:** `clarkcant.json`, `widgets/`, the four `fixtures/` prop sets, this README and the
   licence. The tests stay in the repository.
 - **Build the archive:** `node packages/widget-cli/src/cli.ts widget pack examples/reference-apps/text-editor` writes
   `dist/clarkcant-quick-notes-1.0.0.tgz`, and `widget publish` prepares `dist/directory-entry.json`, which names that
   exact npm version and the archive's content digest. Neither command uploads anything, and `dist/` is not committed.
+- **It ships with ClarkCant:** a node installs it by itself when it first starts, so the steps below are only for a
+  copy you changed.
 - **Install it today:** put the entry `widget publish --source local` prepares in a JSON array, point the node's
   `CC_DIRECTORY_INDEX` at that file, and install it from Clark's directory search.
 - **Install it once published:** a node installs the exact npm version a directory entry names, and refuses the

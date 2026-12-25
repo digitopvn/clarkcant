@@ -407,6 +407,14 @@ Overlay này gỡ cổng của node khỏi host và chỉ cho vào qua Caddy (TL
 chỉ công khai của mình (`CC_PUBLIC_ORIGIN`), nơi duy nhất trình duyệt đăng nhập được. Ai cũng tải được trang ở đó; còn
 đọc hay làm bất cứ việc gì thì cần một trình duyệt đã đăng nhập hoặc token của chủ máy.
 
+## Trình soạn đi kèm ClarkCant
+
+Node cài các trình soạn đi kèm ClarkCant ngay lần khởi động đầu tiên: tài liệu và tệp văn bản, bảng tính, canvas thiết
+kế và slide. Không cần mạng hay marketplace. Bạn có thể gỡ bất kỳ trình soạn nào trong Cài đặt → Tiện ích; nó
+vẫn ở trạng thái đã gỡ sau khi khởi động lại và cập nhật, và khôi phục được ở đó. Cập nhật ClarkCant sẽ cập nhật những
+trình soạn bạn giữ lại, và widget của chúng giữ nguyên những gì bạn đã tạo. Nếu execution policy của bạn hỏi trước mọi
+tác động, việc cài sẽ nằm trong inbox chờ bạn trả lời. Để không cài trình soạn nào, đặt `CC_BUILTIN_PACKAGES=off`.
+
 ## Cập nhật
 
 ```sh

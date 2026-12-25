@@ -3577,7 +3577,9 @@ where an unknown field is a mistake rather than a newer format.
 1. the index file `CC_DIRECTORY_INDEX` names, read exactly as above;
 2. each marketplace or catalog feed in `CC_DIRECTORY_MARKETPLACES` (HTTPS URLs separated by commas or spaces; plain
    HTTP only to this machine's loopback), in the order given;
-3. the official ClarkCant Marketplace feed, `https://marketplace.clarkcant.cc/api/v1/directory`, on by default and
+3. the packages that ship with ClarkCant ([bundled-packages.ts](../packages/core/src/bundled-packages.ts)), read from
+   the app's own folder and turned off with `CC_BUILTIN_PACKAGES=off`;
+4. the official ClarkCant Marketplace feed, `https://marketplace.clarkcant.cc/api/v1/directory`, on by default and
    turned off with `CC_OFFICIAL_MARKETPLACE=off`.
 
 A package id belongs to the first source that lists it: a later source's listings for the same id are left out and
@@ -3610,8 +3612,21 @@ ids to a later one:
   `409 DIRECTORY_SOURCE_CHANGED`, nothing is installed and the question leaves the inbox; installing again asks about
   the new source.
 
-When no source can be read (for example, only the official Marketplace is on and it does not serve the feed yet), the
-directory is `unreadable`. The reason names each source, says why it failed and says how to set up an index file or a
+**Packages that ship with ClarkCant.** The editors behind the library's Document, Spreadsheet, Design canvas and
+Slides kinds ([§24.1](#241-text-editor), [§24.2](#242-spreadsheet), [§24.5](#245-studio)) are ordinary packages on a
+reviewed list inside the app. A node installs each one when it starts, without the network, through the same install
+path as any listing: the files are copied into a snapshot and digested, and the execution policy applies, so a policy
+that asks puts the question in the inbox and a no is not asked again. A listed package may not request capabilities,
+permissions, declared reach or other packages, and every facet must be isolated UI or declarative, so shipping one
+grants nothing. What you do with them stays:
+
+- Uninstalling one keeps it uninstalled after restarts and updates. Restore brings it back with its widgets and state.
+- One you installed from your own index or a feed is left alone.
+- An update of ClarkCant replaces the installed copy with the one it ships, and widgets keep their state. Rolling back
+  is not offered, because the app holds only the copy it ships.
+
+When no source can be read (for example, built-in packages are off, only the official Marketplace is on and it does not
+serve the feed yet), the directory is `unreadable`. The reason names each source, says why it failed and says how to set up an index file or a
 catalog.
 
 A feed ([marketplace-directory.ts](../packages/core/src/marketplace-directory.ts)) serves directory entries in the
@@ -4072,7 +4087,8 @@ lives. `clark widget init --template pure-ui` starts a new package from a copy o
 **npm package.** It is packaged as **Quick Notes**, `@clarkcant/quick-notes` 1.0.0, with its own `package.json`,
 Apache-2.0 `LICENSE` and README. `clark widget pack` builds `dist/clarkcant-quick-notes-1.0.0.tgz`, and `publish`
 prepares the npm directory entry ([§16](#16-developer-cli-target)). It is **not published to npm yet**: the publishing
-account has to own the `@clarkcant` scope first.
+account has to own the `@clarkcant` scope first. It ships with ClarkCant, so a node installs it without npm
+([§18](#18-directory-metadata)).
 [reference-packages-npm-install.spec.ts](../apps/runtime/test/reference-packages-npm-install.spec.ts) packs a copy
 with the CLI, installs that archive through `POST /packages/install` from a local registry answering like npm's, and
 refuses a tampered archive.
@@ -4210,7 +4226,8 @@ describes itself to Clark and applies a change Clark chose.
 and READMEs; its package id stays `com.example.spreadsheet`. `clark widget pack` builds
 `dist/clarkcant-csv-explorer-1.0.0.tgz`, and `publish` prepares the npm directory entry. It is **not published to npm
 yet**: the publishing account has to own the `@clarkcant` scope first, and its licence is pending the maintainer's
-decision (the manifests declare Apache-2.0 while the `LICENSE` file holds MIT text). The same
+decision (the manifests declare Apache-2.0 while the `LICENSE` file holds MIT text). It ships with ClarkCant, with that
+`LICENSE` file in the copy a node installs ([§18](#18-directory-metadata)). The same
 [install test](../apps/runtime/test/reference-packages-npm-install.spec.ts) as §24.1 covers it.
 
 - **Files.** CSV and TSV come in through `api.artifacts.pick` ([§10.1](#101-files-by-reference-artifacts1)) and are
@@ -4436,7 +4453,7 @@ motion, with 44 px controls and a negative gain. It needs a container engine tha
 
 [`examples/reference-apps/studio`](../examples/reference-apps/studio) is one package with two isolated UI facets, a
 design canvas and a slide deck. It declares no service, no permissions and no capability. Read it for an editor whose
-document is larger than widget state allows.
+document is larger than widget state allows. It ships with ClarkCant ([§18](#18-directory-metadata)).
 
 - **Versions as files.** [`widgets/shared/store.js`](../examples/reference-apps/studio/widgets/shared/store.js) writes
   each save as a finalized JSON file through `artifacts@1` ([§10.1](#101-files-by-reference-artifacts1)) and keeps only

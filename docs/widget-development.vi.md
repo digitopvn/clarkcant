@@ -3572,7 +3572,9 @@ ngặt, nơi một trường lạ là lỗi chứ không phải định dạng m
 1. file index mà `CC_DIRECTORY_INDEX` trỏ tới, được đọc đúng như mô tả ở trên;
 2. từng feed marketplace hoặc catalog trong `CC_DIRECTORY_MARKETPLACES` (các URL HTTPS ngăn cách bằng dấu phẩy hoặc
    khoảng trắng; HTTP thường chỉ được dùng tới loopback của chính máy này), theo thứ tự đã ghi;
-3. feed của ClarkCant Marketplace chính thức, `https://marketplace.clarkcant.cc/api/v1/directory`, bật mặc định và
+3. các package đi kèm ClarkCant ([bundled-packages.ts](../packages/core/src/bundled-packages.ts)), đọc từ chính thư mục
+   của ứng dụng và tắt bằng `CC_BUILTIN_PACKAGES=off`;
+4. feed của ClarkCant Marketplace chính thức, `https://marketplace.clarkcant.cc/api/v1/directory`, bật mặc định và
    tắt bằng `CC_OFFICIAL_MARKETPLACE=off`.
 
 Một package id thuộc về nguồn đầu tiên liệt kê nó: các listing của nguồn sau cho cùng id bị bỏ ra và được đếm là
@@ -3602,8 +3604,22 @@ package id của nó cho nguồn sau:
   khác đã sở hữu listing đó, kể cả với nội dung y hệt, việc chấp thuận trả `409 DIRECTORY_SOURCE_CHANGED`, không có gì
   được cài và câu hỏi rời khỏi inbox; cài lại sẽ hỏi về nguồn mới.
 
-Khi không đọc được nguồn nào (ví dụ chỉ bật Marketplace chính thức và nó chưa phục vụ feed), directory là
-`unreadable`. Lý do nêu tên từng nguồn, vì sao nó lỗi, và cách thiết lập một file index hoặc một catalog.
+**Package đi kèm ClarkCant.** Các trình soạn đứng sau các loại Tài liệu, Bảng tính, Canvas thiết kế và Slide của thư
+viện ([§24.1](#241-trình-soạn-thảo-văn-bản), [§24.2](#242-bảng-tính), [§24.5](#245-studio)) là package bình thường nằm
+trong một danh sách đã được rà soát bên trong ứng dụng. Node cài từng package khi khởi động, không cần mạng, qua đúng
+đường cài đặt của mọi listing: tệp được chép vào snapshot và tính digest, execution policy được áp dụng, nên policy ở
+chế độ hỏi sẽ đưa câu hỏi vào inbox và câu trả lời "không" không bị hỏi lại. Package trong danh sách không được yêu cầu
+capability, quyền, declared reach hay package khác, và mọi facet phải là giao diện cách ly hoặc declarative, nên việc đi
+kèm không cấp thêm gì. Việc bạn làm với chúng được giữ nguyên:
+
+- Gỡ một package thì nó vẫn ở trạng thái đã gỡ sau khi khởi động lại và cập nhật. Khôi phục đưa nó trở lại cùng widget
+  và state.
+- Package bạn đã cài từ index hoặc feed của mình được để yên.
+- Cập nhật ClarkCant sẽ thay bản đã cài bằng bản đi kèm, widget giữ nguyên state. Không có rollback, vì ứng dụng chỉ giữ
+  bản nó đi kèm.
+
+Khi không đọc được nguồn nào (ví dụ đã tắt package đi kèm, chỉ bật Marketplace chính thức và nó chưa phục vụ feed),
+directory là `unreadable`. Lý do nêu tên từng nguồn, vì sao nó lỗi, và cách thiết lập một file index hoặc một catalog.
 
 Một feed ([marketplace-directory.ts](../packages/core/src/marketplace-directory.ts)) phục vụ các mục directory theo
 đúng dạng ở trên, có thể chia trang:
@@ -4067,7 +4083,7 @@ nằm ở đâu. `clark widget init --template pure-ui` tạo một package mớ
 **Gói npm.** Ứng dụng được đóng gói thành **Quick Notes**, `@clarkcant/quick-notes` 1.0.0, có `package.json`, `LICENSE`
 Apache-2.0 và README riêng. `clark widget pack` tạo `dist/clarkcant-quick-notes-1.0.0.tgz`, và `publish` chuẩn bị
 directory entry npm ([§16](#16-developer-cli-target)). Gói **chưa được phát hành lên npm**: tài khoản phát hành phải sở
-hữu scope `@clarkcant` trước.
+hữu scope `@clarkcant` trước. Gói đi kèm ClarkCant, nên node cài nó mà không cần npm ([§18](#18-directory-metadata)).
 [reference-packages-npm-install.spec.ts](../apps/runtime/test/reference-packages-npm-install.spec.ts) đóng gói một bản
 sao bằng CLI, cài đúng archive đó qua `POST /packages/install` từ một registry cục bộ trả lời như npm, và từ chối một
 archive bị sửa.
@@ -4209,7 +4225,8 @@ hạn, tự mô tả cho Clark và áp dụng một thay đổi do Clark chọn.
 và các README riêng; package id vẫn là `com.example.spreadsheet`. `clark widget pack` tạo
 `dist/clarkcant-csv-explorer-1.0.0.tgz`, và `publish` chuẩn bị directory entry npm. Gói **chưa được phát hành lên
 npm**: tài khoản phát hành phải sở hữu scope `@clarkcant` trước, và giấy phép đang chờ người bảo trì quyết định (các
-manifest khai báo Apache-2.0 trong khi tệp `LICENSE` chứa văn bản MIT). Cùng
+manifest khai báo Apache-2.0 trong khi tệp `LICENSE` chứa văn bản MIT). Gói đi kèm ClarkCant, và bản node cài có cả tệp
+`LICENSE` đó ([§18](#18-directory-metadata)). Cùng
 [bài test cài đặt](../apps/runtime/test/reference-packages-npm-install.spec.ts) như §24.1 kiểm tra gói này.
 
 - **Tệp.** CSV và TSV được nhập qua `api.artifacts.pick` ([§10.1](#101-tệp-theo-tham-chiếu-artifacts1)) và đọc theo
@@ -4435,7 +4452,7 @@ chạy được container Linux.
 
 [`examples/reference-apps/studio`](../examples/reference-apps/studio) là một package có hai facet giao diện cách ly, một
 canvas thiết kế và một bài trình bày slide. Nó không khai báo service, quyền hay capability nào. Đọc nó khi cần một
-trình soạn mà tài liệu lớn hơn mức widget state cho phép.
+trình soạn mà tài liệu lớn hơn mức widget state cho phép. Package đi kèm ClarkCant ([§18](#18-directory-metadata)).
 
 - **Phiên bản là tệp.** [`widgets/shared/store.js`](../examples/reference-apps/studio/widgets/shared/store.js) ghi mỗi
   lần lưu thành một tệp JSON đã chốt qua `artifacts@1` ([§10.1](#101-files-by-reference-artifacts1)) và chỉ giữ tham
