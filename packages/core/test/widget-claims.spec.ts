@@ -112,6 +112,16 @@ function recordLegacy(packageId: string, version: string): void {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(generation.generationId, packageId, version, generation.digest, deps.nodeId, "legacy", at, JSON.stringify(generation));
+  // The consented plan every install has, which is where an install made before the source was recorded names it.
+  const candidate = { id: packageId, version, digest: generation.digest, artifactUrl: `npm:${packageId}@${version}` };
+  deps.db
+    .prepare(
+      `INSERT INTO install_plans
+         (plan_id, requirement_key, owner_principal_id, target_node_id, candidate, plan_digest, document, state,
+          consented_digest, consented_at, created_at, expires_at)
+       VALUES (?, ?, 'prin_owner', ?, ?, 'sha256:plan', '{}', 'active', 'sha256:plan', ?, ?, ?)`,
+    )
+    .run(`plan_${packageId}`, `pkg:${packageId}@${version}`, deps.nodeId, JSON.stringify(candidate), at, at, EXPIRES);
 }
 
 function makeInstance(): string {

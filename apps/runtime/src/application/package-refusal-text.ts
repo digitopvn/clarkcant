@@ -26,7 +26,7 @@ const VI: PackageRefusalText = {
     return `${refused}: mã widget ${conflict.widgetId} đang thuộc về gói đã cài ${holder}. Mỗi mã widget chỉ thuộc một gói đã cài, nên chưa có gì thay đổi. Hãy gỡ ${holder} trong Cài đặt → Tiện ích rồi ${again}, hoặc nhờ tác giả đổi sang mã theo tên gói của họ.`;
   },
   sourceChanged(subject, installed, listed) {
-    return `Chưa cài ${subject}: gói đang cài lấy từ ${viSource(installed)}, còn danh sách này lấy từ ${viSource(listed)}, nên đó là một gói khác trùng tên. Chưa có gì thay đổi. Muốn chuyển sang nguồn mới, hãy gỡ ${subject} trong Cài đặt → Tiện ích trước, rồi cài lại từ nguồn đó.`;
+    return `Chưa cài ${subject}: gói đang cài lấy từ ${viSource(installed)}, còn danh sách này lấy từ ${viSource(listed)}, nên đó là một gói khác trùng tên. Chưa có gì thay đổi. Muốn chuyển sang nguồn mới, hãy gỡ ${subject} trong Cài đặt → Tiện ích trước, rồi cài lại từ nguồn đó. Widget của gói đang cài và dữ liệu chúng đã lưu vẫn thuộc về nó: gói từ nguồn mới không nhận được, còn cài lại từ nguồn cũ thì chúng trở lại.`;
   },
   folderTooLarge(subject, limit) {
     const reason = {
@@ -49,7 +49,7 @@ const EN: PackageRefusalText = {
     return `${refused}: its widget id ${conflict.widgetId} belongs to the installed package ${holder}. Only one installed package can hold a widget id, so nothing was changed. Uninstall ${holder} in Settings → Extensions, then ${again}, or ask its author to use an id under their own package name.`;
   },
   sourceChanged(subject, installed, listed) {
-    return `${subject} was not installed: the installed package comes from ${enSource(installed)}, and this listing takes it from ${enSource(listed)}, so it is a different package under the same name. Nothing was changed. To switch, uninstall ${subject} in Settings → Extensions first, then install it from the new source.`;
+    return `${subject} was not installed: the installed package comes from ${enSource(installed)}, and this listing takes it from ${enSource(listed)}, so it is a different package under the same name. Nothing was changed. To switch, uninstall ${subject} in Settings → Extensions first, then install it from the new source. The installed package's widgets and what they saved stay with it: the new source does not get them, and installing from the old source again brings them back.`;
   },
   folderTooLarge(subject, limit) {
     const reason = {

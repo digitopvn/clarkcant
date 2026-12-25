@@ -102,7 +102,7 @@ function artifactIdentity(artifactUrl: string, version: string): InstalledSource
  * switching to or from a folder is allowed. Between npm packages and git repositories the name or address must be the
  * same one; an install this node cannot place takes neither.
  */
-export function takesFrom(identity: InstalledSourceIdentity, source: PackageSource): boolean {
+export function takesFrom(identity: InstalledSourceIdentity, source: PackageSource | PackageFetchedFrom): boolean {
   if (source.kind === "local" || identity.kind === "local") return true;
   switch (identity.kind) {
     case "npm":
@@ -118,4 +118,24 @@ export function takesFrom(identity: InstalledSourceIdentity, source: PackageSour
     case "unknown":
       return false;
   }
+}
+
+/**
+ * Whether two installs under one package id are the same package continuing, so that what the earlier one left (the
+ * widgets an uninstall took offline, a version to roll back to) belongs to the later one: `takesFrom`'s rule, between
+ * two installs. Installs whose source this node cannot read back match only each other, or the same cache folder.
+ */
+export function sameLineage(a: InstalledSourceIdentity, b: InstalledSourceIdentity): boolean {
+  if (a.kind === "local" || b.kind === "local") return true;
+  if (a.kind === "npm" || a.kind === "git") return takesFrom(b, a);
+  if (b.kind === "npm" || b.kind === "git") return takesFrom(a, b);
+  if (a.kind === "unknown" || b.kind === "unknown") return a.kind === b.kind;
+  return a.registry === b.registry && cachedPackage(a) === cachedPackage(b);
+}
+
+/** A cache folder's name without the part that changes from one version of a package to the next. */
+function cachedPackage(copy: { registry: "npm" | "git"; folder: string; version: string }): string {
+  return copy.registry === "npm"
+    ? copy.folder.slice(0, -basename(cachedNpmPath("", "", copy.version)).length)
+    : copy.folder.slice(0, basename(cachedGitPath("", "", "")).length);
 }

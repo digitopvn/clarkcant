@@ -2,6 +2,7 @@ import type { PackageGeneration } from "@clarkcant/contracts";
 import { allRows, oneRow, parseJson, toJson, transaction } from "@clarkcant/storage";
 
 import type { InstallDeps } from "./install-lifecycle.ts";
+import { installedSourceIdentity, sameLineage } from "./package-source-identity.ts";
 import {
   conflictingWidgetClaim,
   widgetClaimMessage,
@@ -26,6 +27,9 @@ import {
  *
  * One installed package holds each widget id (`widget-claims.ts`): an uninstall leaves the instances of ids another
  * installed package holds alone, and a restore or rollback that would newly claim such an id is refused.
+ *
+ * A package id can also be listed by another author later. What one source's package left behind, its offline widgets
+ * and its earlier versions, stays with that source (`sameLineage` in `package-source-identity.ts`).
  */
 
 export type PackageLifecycleRefusal =
@@ -78,16 +82,37 @@ function active(deps: InstallDeps, packageId: string): GenerationRow | undefined
   );
 }
 
-function newestSuperseded(deps: InstallDeps, packageId: string, exceptVersion?: string): GenerationRow | undefined {
+function newestSuperseded(deps: InstallDeps, packageId: string): GenerationRow | undefined {
   return oneRow<GenerationRow>(
     deps.db,
     `SELECT generation_id, version, digest, superseded_at, document FROM package_generations
-      WHERE package_id = ? AND node_id = ? AND superseded_at IS NOT NULL AND version <> ?
+      WHERE package_id = ? AND node_id = ? AND superseded_at IS NOT NULL
       ORDER BY superseded_at DESC, activated_at DESC LIMIT 1`,
     packageId,
     deps.nodeId,
-    exceptVersion ?? "",
   );
+}
+
+function generationOf(row: GenerationRow): PackageGeneration {
+  return parseJson<PackageGeneration>(row.document, "package_generations.document");
+}
+
+function sameSource(deps: InstallDeps, a: PackageGeneration, b: PackageGeneration): boolean {
+  return sameLineage(installedSourceIdentity(deps, a), installedSourceIdentity(deps, b));
+}
+
+/** The most recently replaced other version of the same source as the active one: what a rollback goes back to. */
+function rollbackTarget(deps: InstallDeps, packageId: string, current: GenerationRow): GenerationRow | undefined {
+  const running = generationOf(current);
+  return allRows<GenerationRow>(
+    deps.db,
+    `SELECT generation_id, version, digest, superseded_at, document FROM package_generations
+      WHERE package_id = ? AND node_id = ? AND superseded_at IS NOT NULL AND version <> ?
+      ORDER BY superseded_at DESC, activated_at DESC`,
+    packageId,
+    deps.nodeId,
+    current.version,
+  ).find((row) => sameSource(deps, running, generationOf(row)));
 }
 
 function placeholders(count: number): string {
@@ -151,6 +176,8 @@ function takeOffline(
   deps: InstallDeps,
   packageId: string,
   instances: readonly { instance_id: string; lifecycle: string; document: string }[],
+  /** The time the uninstalled generation was retired at, which is how the record names it. */
+  at: string,
 ): number {
   let moved = 0;
   for (const row of instances) {
@@ -161,29 +188,47 @@ function takeOffline(
          ON CONFLICT(instance_id) DO UPDATE SET package_id = excluded.package_id,
            lifecycle_before = excluded.lifecycle_before, recorded_at = excluded.recorded_at`,
       )
-      .run(row.instance_id, packageId, row.lifecycle, deps.now());
+      .run(row.instance_id, packageId, row.lifecycle, at);
     writeLifecycle(deps, row, "offline");
     moved += 1;
   }
   return moved;
 }
 
+/** The generation an uninstall recorded at this time retired: the newest one superseded by then. */
+function uninstalledGeneration(deps: InstallDeps, packageId: string, recordedAt: string): PackageGeneration | undefined {
+  const row = oneRow<GenerationRow>(
+    deps.db,
+    `SELECT generation_id, version, digest, superseded_at, document FROM package_generations
+      WHERE package_id = ? AND node_id = ? AND superseded_at IS NOT NULL AND superseded_at <= ?
+      ORDER BY superseded_at DESC, rowid DESC LIMIT 1`,
+    packageId,
+    deps.nodeId,
+    recordedAt,
+  );
+  return row === undefined ? undefined : generationOf(row);
+}
+
 /**
- * Bring back the widgets this package's uninstall took offline, each to the lifecycle it had then.
+ * Bring back the widgets this package's uninstall took offline, each to the lifecycle it had then, to `target` when it
+ * comes from the same source as the package uninstalled. Another source's package leaves them, and their record, as
+ * they are.
  *
  * An instance that was already offline, or was taken offline some other way, has no record and stays as it is:
  * Restore undoes the uninstall, not every reason a widget might be offline.
  */
-function bringBack(deps: InstallDeps, packageId: string, widgetIds: readonly string[]): number {
+function bringBack(deps: InstallDeps, target: PackageGeneration, widgetIds: readonly string[]): number {
   let moved = 0;
   for (const row of instancesOf(deps, widgetIds)) {
-    const record = oneRow<{ lifecycle_before: string }>(
+    const record = oneRow<{ lifecycle_before: string; recorded_at: string }>(
       deps.db,
-      "SELECT lifecycle_before FROM package_uninstall_lifecycles WHERE instance_id = ? AND package_id = ?",
+      "SELECT lifecycle_before, recorded_at FROM package_uninstall_lifecycles WHERE instance_id = ? AND package_id = ?",
       row.instance_id,
-      packageId,
+      target.packageId,
     );
     if (record === undefined) continue;
+    const uninstalled = uninstalledGeneration(deps, target.packageId, record.recorded_at);
+    if (uninstalled === undefined || !sameSource(deps, uninstalled, target)) continue;
     deps.db.prepare("DELETE FROM package_uninstall_lifecycles WHERE instance_id = ?").run(row.instance_id);
     if (row.lifecycle !== "offline") continue;
     writeLifecycle(deps, row, record.lifecycle_before);
@@ -199,8 +244,8 @@ function bringBack(deps: InstallDeps, packageId: string, widgetIds: readonly str
  * the same wish as Restore, so the same instances come back with the same state and the uninstall's record is settled,
  * which is also what stops Restore from offering it. Runs inside the caller's transaction.
  */
-export function bringBackUninstalledWidgets(deps: InstallDeps, packageId: string, fromFiles: readonly string[]): number {
-  return bringBack(deps, packageId, widgetIdsFor(deps, packageId, fromFiles));
+export function bringBackUninstalledWidgets(deps: InstallDeps, installed: PackageGeneration, fromFiles: readonly string[]): number {
+  return bringBack(deps, installed, widgetIdsFor(deps, installed.packageId, fromFiles));
 }
 
 function statesKept(deps: InstallDeps, instances: readonly { instance_id: string }[]): number {
@@ -255,13 +300,14 @@ export function uninstallPackage(
     if (current === undefined) {
       return { ok: false as const, code: "NOT_INSTALLED" as const, message: `${input.packageId} is not installed on this node` };
     }
+    const at = deps.now();
     deps.db
       .prepare("UPDATE package_generations SET superseded_at = ? WHERE generation_id = ?")
-      .run(deps.now(), current.generation_id);
+      .run(at, current.generation_id);
     const elsewhere = widgetIdsHeldElsewhere(deps, [input.packageId, ...(input.aliases ?? [])]);
     const widgetIds = widgetIdsFor(deps, input.packageId, input.widgetIds).filter((id) => !elsewhere.has(id));
     const instances = instancesOf(deps, widgetIds, input.ownsInstance);
-    const offline = takeOffline(deps, input.packageId, instances);
+    const offline = takeOffline(deps, input.packageId, instances, at);
     return {
       ok: true as const,
       packageId: input.packageId,
@@ -311,9 +357,10 @@ export function restorePackage(
     }
     const taken = claimOf(deps, input, target);
     if (taken !== undefined) return taken;
-    deps.db.prepare("UPDATE package_generations SET superseded_at = NULL WHERE generation_id = ?").run(target.generation_id);
     const widgetIds = widgetIdsFor(deps, input.packageId, input.widgetIds);
-    const restored = bringBack(deps, input.packageId, widgetIds);
+    // Before reviving it, while the generations the uninstall records name are still retired.
+    const restored = bringBack(deps, generationOf(target), widgetIds);
+    deps.db.prepare("UPDATE package_generations SET superseded_at = NULL WHERE generation_id = ?").run(target.generation_id);
     return {
       ok: true as const,
       packageId: input.packageId,
@@ -327,7 +374,7 @@ export function restorePackage(
 }
 
 /**
- * Roll back: make the most recently replaced *other* version active again.
+ * Roll back: make the most recently replaced *other* version of the same source active again.
  *
  * Only code moves. A widget's stored state stays at whatever version it was migrated to; if that is newer than the
  * restored definition understands, the widget opens read-only and says so, because there is no migration down.
@@ -341,7 +388,7 @@ export function rollbackPackage(
     if (current === undefined) {
       return { ok: false as const, code: "NOT_INSTALLED" as const, message: `${input.packageId} is not installed on this node` };
     }
-    const target = newestSuperseded(deps, input.packageId, current.version);
+    const target = rollbackTarget(deps, input.packageId, current);
     if (target === undefined) {
       return {
         ok: false as const,
@@ -379,7 +426,7 @@ export function rollbackPackage(
 export function previousPackageVersion(deps: InstallDeps, packageId: string): string | undefined {
   const current = active(deps, packageId);
   if (current === undefined) return undefined;
-  return newestSuperseded(deps, packageId, current.version)?.version;
+  return rollbackTarget(deps, packageId, current)?.version;
 }
 
 export interface RestorablePackageView {

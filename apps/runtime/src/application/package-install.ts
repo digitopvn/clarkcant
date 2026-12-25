@@ -62,6 +62,7 @@ import {
   requestApproval,
   installedSource,
   installedSourceIdentity,
+  type InstalledSourceIdentity,
   fetchedFromOf,
   takesFrom,
   conflictingWidgetClaim,
@@ -462,6 +463,16 @@ function localSourceUnreadable(
   };
 }
 
+/** The refusal for a listing that would install another source's files over the installed package. */
+function sourceChanged(locale: AppIntentLocale, entry: DirectoryEntry, installedFrom: InstalledSourceIdentity): PackageInstallOutcome {
+  return {
+    kind: "refused",
+    status: 409,
+    code: "PACKAGE_SOURCE_CHANGED",
+    message: packageRefusalText(locale).sourceChanged(entry.displayName, installedFrom, fetchedFromOf(entry.source)),
+  };
+}
+
 /** The refusal for an install that would claim a widget id another installed package holds. */
 function widgetIdTaken(
   locale: AppIntentLocale,
@@ -680,14 +691,7 @@ async function installHolding(
   const installedNow = activeGeneration(coordination, entry.packageId, runtime.identity.nodeId);
   if (installedNow !== undefined) {
     const installedFrom = installedSourceIdentity(coordination, installedNow);
-    if (!takesFrom(installedFrom, entry.source)) {
-      return {
-        kind: "refused",
-        status: 409,
-        code: "PACKAGE_SOURCE_CHANGED",
-        message: packageRefusalText(ownerLocale(runtime)).sourceChanged(entry.displayName, installedFrom, fetchedFromOf(entry.source)),
-      };
-    }
+    if (!takesFrom(installedFrom, entry.source)) return sourceChanged(ownerLocale(runtime), entry, installedFrom);
   }
   /*
    * Which source a listing comes from is part of what is installed: the same package id in another source is another
@@ -1200,6 +1204,7 @@ async function installHolding(
   });
 
   if (!outcome.ok) {
+    if (outcome.installedFrom !== undefined) return sourceChanged(ownerLocale(runtime), entry, outcome.installedFrom);
     return outcome.heldBy === undefined
       ? { kind: "refused", status: 400, code: outcome.code, message: outcome.message }
       : widgetIdTaken(ownerLocale(runtime), entry, index.entries, outcome.heldBy);
