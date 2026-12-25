@@ -499,6 +499,9 @@ describe("the agent and the canvas", () => {
       }
       expect(control({ kind }, () => true).result.status).toBe("delivered");
     }
+    // Asking for what was removed goes with the request, so the screen brings that back and not only the latest step.
+    expect(control({ kind: "canvas.undo", canvasRemoval: true }, () => true).delivered[0]).toMatchObject({ decision: { intent: { kind: "canvas.undo", canvasRemoval: true } } });
+    expect(control({ kind: "canvas.redo", canvasRemoval: true }, () => true).delivered[0]).not.toHaveProperty("decision.intent.canvasRemoval");
     // Looking is not changing.
     expect(control({ kind: "canvas.look" }).result.status).toBe("read");
     change({ do: "remove", items: ["sitem_sea"] }, { do: "note", text: "Bí mật" });
