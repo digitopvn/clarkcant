@@ -142,6 +142,7 @@ import { rememberedTurn } from "../memory-forget-turn.ts";
 import { forgetRequest } from "../memory-words.ts";
 import { projectAliasTurn } from "../project-alias-turn.ts";
 import { answerReadmeQuestion, readmeAnswerTurn, readmeImagesTurn } from "../readme-images-turn.ts";
+import { checkPointedLine, lineTurn } from "../diff-anchor/turn.ts";
 import { meantByTurn, type MeantTurn, type TargetMarks } from "../scene-grounding/index.ts";
 import { symbolEditAttempt } from "../symbol-edit-scope.ts";
 import { editAdditionTurn } from "../edit-addition.ts";
@@ -1333,6 +1334,15 @@ async function readSentMessage(
     const appended = appendHostReply(services, { conversationId, blocks: slashCommandBlocks(answer), at: at() as never });
     return { kind: "slash", answer, messageId: appended.messageId };
   }
+
+  // "This line" while a diff is open, or the yes or no to what Clark said back about it (`diff-anchor/turn.ts`).
+  const lineRead = input.origin === "person" && !attachedFiles ? checkPointedLine(services, conversationId, text) : undefined;
+  const onLine = lineRead && lineTurn(services, { conversationId, text, check: await lineRead });
+  if (onLine?.kind === "say") {
+    const appended = appendHostReply(services, { conversationId, text: onLine.say, at: at() as never });
+    return { kind: "intent", said: onLine.say, messageId: appended.messageId };
+  }
+  if (onLine?.kind === "data") return { kind: "message", attachmentRefs: attachments.refs, pointed: onLine };
 
   const alias = projectAliasTurn(services, principal.principalId, conversationId, text, input.references, input.origin === "person" && !attachedFiles);
   if (alias) return { kind: "message", attachmentRefs: attachments.refs, resolve: alias.alias,
