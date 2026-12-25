@@ -198,12 +198,12 @@ describe("what Clark is told about the sheets", () => {
 });
 
 describe("the spreadsheet package", () => {
-  it("passes the conformance suite with its offered fill and chart actions", () => {
+  it("passes the conformance suite with its offered actions", () => {
     const result = runConformance(ROOT);
     expect(result.checks.filter((check) => check.status === "fail")).toEqual([]);
     const definition = JSON.parse(readFileSync(new URL("../widgets/main/widget.json", import.meta.url), "utf8")) as {
       offeredActions: { name: string }[];
     };
-    expect(definition.offeredActions.map((action) => action.name)).toEqual(["format", "fill", "chart"]);
+    expect(definition.offeredActions.map((action) => action.name)).toEqual(["format", "fill", "chart", "notice"]);
   });
 });

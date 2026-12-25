@@ -2270,9 +2270,11 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
      */
     const formatting = /^(?:format this as a percentage|định dạng phần trăm cho vùng này)$/iu.test(input.text.trim());
     const upper = /^(?:uppercase the selection|viết hoa đoạn đang chọn)$/iu.test(input.text.trim());
-    if (formatting || upper) {
+    // A sheet's "notice": the model's own words beside the grid, here a fixed sentence about two cells.
+    const noticing = /^(?:note what you notice|ghi lại điều bạn để ý)$/iu.test(input.text.trim());
+    if (formatting || upper || noticing) {
       const services = deps.services();
-      const wanted = formatting ? "format" : "replaceSelection";
+      const wanted = formatting ? "format" : noticing ? "notice" : "replaceSelection";
       const offered = conversationOfferedActions(services, input.conversationId);
       const spokenData = [input.data ?? "", input.dataAtStart?.() ?? ""].join("\n");
       const spokenBinding = new RegExp(`^- ${OFFERED_BINDING_KEY}(\\S+), action ${wanted}:`, "mu").exec(spokenData)?.[1];
@@ -2282,6 +2284,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
           : offered.find((entry) => entry.action === wanted);
       let performInput: Record<string, unknown> | undefined;
       if (target !== undefined && formatting) performInput = { format: "percent" };
+      if (target !== undefined && noticing) performInput = { text: "Fixture: hàng Bình lớn hơn hàng An (không phải model thật).", range: "B2:B3" };
       if (target !== undefined && upper) {
         const doc = conversationUiContext(services.conductor, input.conversationId).find((entry) => entry.doc.instanceId === target.instanceId)?.doc;
         const selected = doc?.values.selectedText;

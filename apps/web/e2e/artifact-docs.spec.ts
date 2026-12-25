@@ -369,3 +369,52 @@ test("a spreadsheet: Clark fills a column from another sheet, the person undoes 
   await expect(libraryItems(page)).toHaveCount(1, { timeout: 20_000 });
   await expect(libraryItems(page).first()).toHaveAttribute("data-library-kind", "spreadsheet");
 });
+
+test("a filtered sheet hides rows without touching them, and Clark's note beside it stays until dismissed", async ({ page }) => {
+  await install("com.example.spreadsheet");
+  await open(page);
+  await say(page, "place widget com.example.spreadsheet.main@1");
+  await expect(page.locator("[data-open-live]").last()).toBeVisible({ timeout: 30_000 });
+  await openLive(page);
+
+  const sheet = frameOf(page);
+  await expect(sheet.locator("#root[data-widget-ready='true']")).toBeVisible({ timeout: 20_000 });
+  const cell = (name: string) => sheet.locator(`.cell[data-cell='${name}']`);
+  for (const [name, value] of [["A1", "Tên"], ["B1", "Số"], ["A2", "An"], ["B2", "10"], ["A3", "Bình"], ["B3", "30"], ["A4", "Anh"], ["B4", "5"]] as const) {
+    await cell(name).click();
+    await page.keyboard.type(value);
+    await page.keyboard.press("Enter");
+  }
+
+  await cell("A2").click();
+  await sheet.locator("[data-sheet-filter-toggle]").click();
+  await expect(sheet.locator("[data-sheet-filter-text]")).toBeFocused();
+  await sheet.locator("[data-sheet-filter-text]").fill("an");
+  await expect(sheet.locator("[data-sheet-filter-count]")).toContainText("Đang hiện 2/3 hàng.");
+  await expect(cell("A3")).toHaveCount(0);
+
+  // The cursor steps over the hidden row, and Delete over a range leaves what is hidden as it was.
+  await cell("B2").click();
+  await page.keyboard.press("ArrowDown");
+  await expect(sheet.locator("[data-sheet-address]")).toHaveText("B4");
+  await cell("B2").click();
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("Delete");
+  await expect(cell("B2")).toHaveText("");
+  await expect(cell("B4")).toHaveText("");
+  await sheet.locator("[data-sheet-filter-text]").press("Escape");
+  await expect(sheet.locator("[data-sheet-filter]")).toBeHidden();
+  await expect(sheet.locator("[data-sheet-filter-toggle]")).toBeFocused();
+  await expect(cell("B3")).toHaveText("30");
+
+  await say(page, "ghi lại điều bạn để ý");
+  const note = sheet.locator("[data-sheet-noticed]");
+  await expect(note).toContainText("Fixture: hàng Bình lớn hơn hàng An", { timeout: 30_000 });
+  await note.locator("[data-sheet-noticed-show]").click();
+  await expect(sheet.locator("[data-sheet-address]")).toContainText("B2:B3");
+
+  await reload(page);
+  await expect(note).toContainText("Fixture: hàng Bình", { timeout: 30_000 });
+  await note.locator("[data-sheet-noticed-dismiss]").click();
+  await expect(note).toBeHidden();
+});

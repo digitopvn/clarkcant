@@ -183,6 +183,32 @@
           "column"
         ],
         "additionalProperties": false
+      },
+      "noticed": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "range": {
+            "type": "string",
+            "maxLength": 24
+          },
+          "sheet": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 7
+          }
+        },
+        "required": [
+          "text",
+          "sheet"
+        ],
+        "additionalProperties": false
       }
     },
     "additionalProperties": false
@@ -192,7 +218,7 @@
     "active",
     "anchor"
   ],
-  "semanticDescription": "A spreadsheet with up to eight sheets: formulas, CSV and TSV import and export, cells Clark can fill (with Keep and Undo) and a chart read from a column.",
+  "semanticDescription": "A spreadsheet with up to eight sheets: formulas, CSV and TSV import and export, cells Clark can fill (with Keep and Undo), a chart read from a column, a row filter and a note Clark can leave beside it.",
   "requestedCapabilities": [],
   "offeredActions": [
     {
@@ -273,6 +299,30 @@
             "type": "boolean"
           }
         },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "notice",
+      "label": "Point something out",
+      "description": "Leave one thing you noticed in this sheet as a short note beside it, for the person to read or dismiss. Say only what you read from the sheet. Nothing in the sheet changes. range names the cells it is about and gives the note a button that selects them.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400
+          },
+          "range": {
+            "type": "string",
+            "maxLength": 24,
+            "pattern": "^[A-Za-z]{1,3}[0-9]{1,7}(:[A-Za-z]{1,3}[0-9]{1,7})?$"
+          }
+        },
+        "required": [
+          "text"
+        ],
         "additionalProperties": false
       }
     }
