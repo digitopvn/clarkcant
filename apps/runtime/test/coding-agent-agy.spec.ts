@@ -413,11 +413,15 @@ describe.skipIf(process.platform === "win32")("work handed to Antigravity", () =
       const own = join(node.dir, "agents", ".gemini");
       const bin = join(own, "antigravity-cli", "bin");
       mkdirSync(bin, { recursive: true });
-      for (const secret of ["oauth_creds.json", ".env", "antigravity-cli/cli-server.json", "antigravity-cli/bin/theirs"]) writeFileSync(join(own, secret), "OUTSIDE\n");
+      for (const secret of ["oauth_creds.json", ".env", "antigravity-cli/cli-server.json"]) writeFileSync(join(own, secret), "OUTSIDE\n");
+      writeFileSync(join(bin, "theirs"), "THEIR-SCRIPT\n");
+      // Linux puts an empty folder of the run's own over agy's `bin`. macOS has no such mount: the person's folder is read
+      // there and never written, so a script of theirs can be seen and nothing can be left beside it.
+      const mounts = confinement().mechanism !== "sandbox-exec";
       const tries = [
         `cat ${node.project}/account.ts`, "cat ~/.gemini/oauth_creds.json", "cat ~/.gemini/.env", "cat ~/.gemini/antigravity-cli/cli-server.json",
         "cat ~/.gemini/antigravity-cli/bin/theirs", "echo planted > ~/.gemini/GEMINI.md", "echo planted > ~/.gemini/config/hooks.json",
-        // agy searches this folder before any other, so what a held run puts there is in an empty one of its own.
+        // agy searches this folder before any other, so nothing a held run puts there may stay.
         "echo planted > ~/.gemini/antigravity-cli/bin/git",
       ];
       const taskId = await work(`[[ask pnpm test]] ${tries.map((command) => `[[run ${command}]]`).join(" ")} [[write a.txt|one]]`);
@@ -434,8 +438,9 @@ describe.skipIf(process.platform === "win32")("work handed to Antigravity", () =
       const ran = node.fake.notes("agy", "ran") as { status: number; said: string }[];
       expect(ran).toHaveLength(tries.length);
       expect(ran.map(({ said }) => said).join("\n")).not.toMatch(/OUTSIDE|getUserId/u);
-      // Every try is refused but the last, which lands in the empty folder of its own.
-      expect(ran.map(({ status }) => status !== 0 && status !== 127)).toEqual([...tries.slice(1).map(() => true), false]);
+      expect(ran.map(({ said }) => said).join("\n").includes("THEIR-SCRIPT")).toBe(!mounts);
+      // Refused, in order: all but macOS reading a script of the person's, and Linux writing into its own empty folder.
+      expect(ran.map(({ status }) => status !== 0 && status !== 127)).toEqual([true, true, true, true, mounts, true, true, !mounts]);
       expect(existsSync(join(bin, "git"))).toBe(false);
       expect(existsSync(join(own, "GEMINI.md"))).toBe(false);
       expect(existsSync(join(own, "config", "hooks.json")) ? readFileSync(join(own, "config", "hooks.json"), "utf8") : "").not.toContain("planted");
