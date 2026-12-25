@@ -197,6 +197,8 @@ function CapabilityApprovalsSection({ client, revision }: { client: GatewayClien
   const t = useT();
   const locale = useLocale();
   const [approvals, setApprovals] = useState<PendingCapabilityApprovalView[]>([]);
+  /** The name of each installed package that has one, by package id. */
+  const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
   const [readFailed, setReadFailed] = useState(false);
   const [busy, setBusy] = useState<string | undefined>(undefined);
   const [status, setStatus] = useState<{ tone: "done" | "failed"; text: string } | undefined>(undefined);
@@ -215,6 +217,21 @@ function CapabilityApprovalsSection({ client, revision }: { client: GatewayClien
     void load();
   }, [load, revision]);
 
+  // Read apart from the questions: a node that cannot list its packages still shows them, under their ids.
+  useEffect(() => {
+    let cancelled = false;
+    void client.packages().then(
+      ({ packages }) => {
+        if (cancelled) return;
+        setNames(new Map(packages.flatMap((entry) => (entry.listing?.displayName === undefined ? [] : [[entry.packageId, entry.listing.displayName] as const]))));
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [client, revision]);
+
   const decide = (approval: PendingCapabilityApprovalView, decision: "granted" | "denied"): void => {
     if (busy !== undefined) return;
     setBusy(approval.approvalId);
@@ -226,7 +243,7 @@ function CapabilityApprovalsSection({ client, revision }: { client: GatewayClien
           tone: "done",
           text: t(decision === "granted" ? "settings.extensions.approvals.granted" : "settings.extensions.approvals.denied")
             .replace("{capability}", approval.ref)
-            .replace("{package}", approval.packageId),
+            .replace("{package}", names.get(approval.packageId) ?? approval.packageId),
         });
       })
       .catch((cause: unknown) => {
@@ -257,7 +274,9 @@ function CapabilityApprovalsSection({ client, revision }: { client: GatewayClien
               <dl className="cc-fields">
                 <dt>{t("settings.extensions.approvals.package")}</dt>
                 <dd>
-                  {approval.packageId}@{approval.version}
+                  {names.has(approval.packageId)
+                    ? `${names.get(approval.packageId) ?? ""} ${approval.version}`
+                    : `${approval.packageId}@${approval.version}`}
                 </dd>
                 <dt>{t("settings.extensions.approvals.expires")}</dt>
                 <dd>{readableInstant(approval.expiresAt, locale)}</dd>
@@ -486,6 +505,9 @@ function PackageConnection({
     </dd>
   );
 }
+
+/** What `GET /packages` also says of each installed package: the kind of place its files were taken from. */
+type FetchedInstalledPackage = InstalledPackageView & { fetchedFrom?: { kind: string } };
 
 /**
  * What is installed, and where each package came from.
@@ -721,7 +743,10 @@ function InstalledPackagesSection({
                 <dt>{t("settings.extensions.installed.source")}</dt>
                 {/* The tier the resolver assigned, so "found on the internet" is never dressed up as first-party. */}
                 <dd data-installed-source-tier={entry.source.sourceTier}>
-                  {entry.source.rationale === "" ? entry.source.sourceTier : entry.source.rationale}
+                  {/* For a folder, what the node recorded is the path of its own copy, which names nothing the person knows. */}
+                  {(entry as FetchedInstalledPackage).fetchedFrom?.kind === "local"
+                    ? t("settings.extensions.installed.sourceFolder")
+                    : entry.source.rationale === "" ? entry.source.sourceTier : entry.source.rationale}
                 </dd>
                 <dt>{t("settings.extensions.installed.digest")}</dt>
                 <dd>
