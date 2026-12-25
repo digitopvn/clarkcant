@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -141,6 +141,41 @@ describe("installing an archive the CLI packed, from an npm registry", () => {
       expect(changed.status).toBe(409);
       expect(changed.body).toMatchObject({ code: "NOT_INSTALLED" });
       expect((await get("/packages/widgets")).body).toMatchObject({ packages: [{ ok: false, code: "NOT_INSTALLED" }] });
+
+      // The listing keeps the installed version and digest but names another source, whose copy was never agreed to.
+      const other = join(dir, "node", "package-cache", "npm", `other-${entry.version}`);
+      mkdirSync(join(other, "widgets", "main"), { recursive: true });
+      writeFileSync(join(other, "widgets", "main", "index.html"), "<p>swapped</p>");
+      const files = `/packages/${entry.packageId}/${entry.version}/files/widgets/main/index.html`;
+      for (const source of [
+        { kind: "npm", name: "other", version: entry.version },
+        { kind: "local", path: other },
+      ]) {
+        writeFileSync(indexPath, JSON.stringify([{ ...entry, source }]));
+        for (const answer of [await get(frameUrl(entry), false), await get(files)]) {
+          expect(answer.status).toBe(409);
+          expect(answer.body).toMatchObject({ code: "NOT_INSTALLED" });
+        }
+      }
+
+      // The fetched copy itself changed after the install.
+      writeFileSync(indexPath, JSON.stringify([entry]));
+      expect((await get(frameUrl(entry), false)).status).toBe(200);
+      expect((await get(`/packages/${entry.packageId}/${entry.version}/files/.git/config`)).status).toBe(404);
+      const fetched = join(dir, "node", "package-cache", "npm", `quick-notes-${entry.version}`);
+      writeFileSync(join(fetched, "added.txt"), "added");
+      expect((await get(frameUrl(entry), false)).body).toMatchObject({ code: "NOT_INSTALLED" });
+      rmSync(join(fetched, "added.txt"));
+
+      const removed = await handleRequest(deps, {
+        method: "POST",
+        path: `/packages/${entry.packageId}/uninstall`,
+        query: {},
+        headers: { authorization: `Bearer ${services.runtime.identity.localToken}` },
+        body: "",
+      });
+      expect(removed.status).toBe(200);
+      expect((await get(frameUrl(entry), false)).body).toMatchObject({ code: "NOT_INSTALLED" });
     } finally {
       await registry.close();
     }

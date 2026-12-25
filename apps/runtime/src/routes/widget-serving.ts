@@ -5,11 +5,11 @@ import type { DirectoryEntry } from "@clarkcant/contracts";
 import {
   activeGenerations,
   installedDirectoryEntries,
+  installedSource,
   notInstalledAsListedMessage,
   readPackage,
   readPackageFile,
   resolveFrameAncestors,
-  resolveLocalSource,
   widgetDocument,
   widgetDocumentPolicy,
 } from "@clarkcant/core";
@@ -65,17 +65,19 @@ export function handleWidgetServingRoutes(deps: WidgetServingRouteDeps): Gateway
     return fail(404, "NOT_IN_DIRECTORY", "the package this grant names is no longer in the directory");
   }
   /*
-   * A git or npm listing is served from the node's fetched copy, and only when it is the one the active generation
-   * installed: the directory is re-read on each request and may name other bytes than the person agreed to.
+   * A git or npm listing is served from the node's fetched copy, and only when that copy is what the active generation
+   * installed. A local listing with a snapshot was resolved above; one installed without a snapshot is checked too.
    */
   let served = entry;
-  if (entry.source.kind !== "local") {
-    const matches = generations.some(
-      (generation) =>
-        generation.packageId === entry.packageId && generation.version === entry.version && generation.digest === entry.digest,
-    );
-    if (!matches) return fail(409, "NOT_INSTALLED", notInstalledAsListedMessage(grant.packageId, grant.version));
-    served = { ...entry, source: resolveLocalSource(entry, cacheRoot) };
+  const localPath = entry.source.kind === "local" ? entry.source.path : undefined;
+  const generation = generations.find((candidate) => candidate.packageId === entry.packageId || candidate.packageId === localPath);
+  if (entry.source.kind !== "local" && generation === undefined) {
+    return fail(409, "NOT_INSTALLED", `${grant.packageId}@${grant.version} is not installed on this node`);
+  }
+  if (generation !== undefined && generation.snapshotDigest === undefined) {
+    const source = installedSource(entry, cacheRoot, generation);
+    if (source === undefined) return fail(409, "NOT_INSTALLED", notInstalledAsListedMessage(grant.packageId, grant.version));
+    served = { ...entry, source };
   }
   const file = readPackageFile({ entry: served, relativePath: segments.slice(2).join("/") });
   if (!file.ok) {

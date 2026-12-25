@@ -6,13 +6,13 @@ import {
   INSTALL_VERIFICATION,
   activeGeneration,
   installedWidgets,
+  installedSource,
   notInstalledAsListedMessage,
   listInstalledPackages,
   listRestorablePackages,
   readPackage,
   readPackageFile,
   resolveFrameAncestors,
-  resolveLocalSource,
   widgetDocument,
   widgetDocumentPolicy,
 } from "@clarkcant/core";
@@ -222,8 +222,9 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
          * the package is called. The directory entry is the package's own answer, and it is the name the person saw
          * when they installed it.
          */
-        // A fetched git or npm copy is read only when the listing still names the bytes that were installed.
-        if (listed.source.kind !== "local" && listed.digest !== entry.digest) {
+        // Read from the copy that runs, and only when that copy is what was installed.
+        const source = installedSource(listed, join(runtime.dataDir, "package-cache"), entry);
+        if (source === undefined) {
           return {
             packageId: entry.packageId,
             version: entry.version,
@@ -235,8 +236,7 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
         const read = installedWidgets({
           packageId: listed.packageId,
           version: listed.version,
-          // Read from the copy that runs: a local install's snapshot, or the fetched git or npm artifact.
-          source: resolveLocalSource(listed, join(runtime.dataDir, "package-cache"), entry),
+          source,
           skippedAtInstall: entry.skippedFacets,
         });
         return read.ok
@@ -487,8 +487,9 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
 
     // A local install is served from the snapshot its generation recorded, never from the path, whose files may have
     // changed since they were digested.
-    const resolvedSource = resolveLocalSource(entry, join(runtime.dataDir, "package-cache"), generation);
-    const entry_ = resolvedSource === entry.source ? entry : { ...entry, source: resolvedSource };
+    const resolvedSource = installedSource(entry, join(runtime.dataDir, "package-cache"), generation);
+    if (resolvedSource === undefined) return fail(409, "NOT_INSTALLED", notInstalledAsListedMessage(packageId, version));
+    const entry_ = { ...entry, source: resolvedSource };
 
     const file = readPackageFile({ entry: entry_, relativePath: segments.slice(4).join("/") });
     if (!file.ok) {

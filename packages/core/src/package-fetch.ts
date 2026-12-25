@@ -368,6 +368,32 @@ export function installedDirectoryEntries<G extends SnapshottedGeneration>(
 }
 
 /**
+ * The folder to read an installed package from, only when its bytes are the ones `installed` recorded.
+ *
+ * A listing is re-read on every request and may keep an installed id, version and digest while naming another source,
+ * whose cached copy was fetched but never agreed to. So the listed digest is not trusted: the folder is digested again.
+ * A local snapshot is already named by its content. A local install made before snapshots, which also predates the
+ * recorded directory source, keeps reading its path. Returns the source unchanged when nothing here has its bytes, and
+ * undefined when the listing or the folder is not what was installed.
+ */
+export function installedSource(
+  entry: Pick<DirectoryEntry, "source" | "version" | "digest">,
+  cacheRoot: string,
+  installed: Pick<PackageGeneration, "version" | "digest" | "snapshotDigest" | "directorySource">,
+): PackageSource | undefined {
+  // A local install is recorded under its path and runs its snapshot, whatever version the listing gives it.
+  if (entry.source.kind === "local" && (installed.snapshotDigest !== undefined || installed.directorySource === undefined)) {
+    return resolveLocalSource(entry, cacheRoot, installed);
+  }
+  if (installed.version !== entry.version || installed.digest !== entry.digest) return undefined;
+  const source = resolveLocalSource(entry, cacheRoot, installed);
+  if (source.kind !== "local" || !existsSync(source.path)) return source;
+  // An npm digest covers every file of the archive; git and local digests leave out the checkout's own `.git`.
+  const actual = digestOfDirectory(source.path, entry.source.kind === "npm" ? {} : { exclude: [".git"] });
+  return actual.ok && actual.digest === installed.digest ? source : undefined;
+}
+
+/**
  * For a reader walking a listing: the facets the installed generation of each entry skipped at install
  * (`PackageGeneration.skippedFacets`), so it reads that package without them. Matched the way
  * `installedDirectoryEntries` matches, by the package id or the local path a generation was recorded under, and the
