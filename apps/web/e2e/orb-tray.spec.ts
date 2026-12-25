@@ -324,3 +324,35 @@ for (const [width, height] of [[1280, 800], [390, 844], [640, 400]] as const) {
     expect(await page.locator(".cc-voice-body").evaluate((body) => body.scrollTop)).toBe(0);
   });
 }
+
+test("pictures of the tray that are drawn after Clark's answer do not push it off the screen", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // The small pictures are held back until the answer is on the screen: how long drawing them takes is the machine's.
+  await page.addInitScript(() => {
+    const held: (() => void)[] = [];
+    const toBlob = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (done, type, quality) {
+      held.push(() => toBlob.call(this, done, type, quality));
+    };
+    Object.assign(window, { drawPictures: () => held.splice(0).forEach((draw) => draw()) });
+  });
+  const voice = await gateVoice(page);
+  await openApp(page);
+  await openOrb(page);
+  await page.locator("[data-attachment-input]").setInputFiles(
+    await Promise.all([1, 2, 3, 4].map(async (number) => ({ name: `anh-${String(number)}.png`, mimeType: "image/png", buffer: png(20, 20, number * 50) }))),
+  );
+  await expect(rows(page, "attached")).toHaveCount(4, { timeout: 20_000 });
+  const pictures = page.locator("[data-tray-row] .cc-chip-preview");
+  await expect(pictures).toHaveCount(0);
+  const onScreen = () => page.locator("[data-voice-transcript-agent]").evaluate((element) =>
+    element.getBoundingClientRect().bottom <= element.closest(".cc-voice-body")!.getBoundingClientRect().bottom + 1);
+  voice.fromNode(JSON.stringify({ type: "transcript", role: "user", text: "Bốn ảnh này chụp ở đâu?", final: true }));
+  voice.fromNode(JSON.stringify({ type: "transcript", role: "assistant", text: "Cả bốn ảnh đều chụp ở bến Bạch Đằng, ".repeat(4), final: true }));
+  await expect.poll(onScreen).toBe(true);
+
+  await page.evaluate(() => (window as unknown as { drawPictures: () => void }).drawPictures());
+  await expect(pictures).toHaveCount(4);
+  await expect.poll(onScreen).toBe(true);
+});
+
