@@ -1850,6 +1850,22 @@ the listing when the person was asked, and `POST /packages/approvals/{id}/decisi
 `409 DIRECTORY_SOURCE_CHANGED` when another source owns it by then. A listing from a marketplace installs through
 exactly the same checks as one from a file.
 
+**Results by package, and what is installed.** A search without `packageId` matches packages rather than versions: at
+most 10 packages, each with its listed versions newest first, within 50 rows. The card shows one row per package and
+source, folds the other versions under it, and reads `GET /packages` to say what this node already has. That route gives
+each installed package `listing: { displayName?, listingId, sourceId, update? }` — its name, the id a directory lists it
+under, its source and a newer version from that source that runs here — and each restorable one `displayName` when a
+directory still lists it.
+
+**Adding an installed widget.** `GET /packages/widgets` names each package (`installedAs`, `displayName`, `sourceKind`)
+and marks a frame widget this node is running from it with `placement`: `direct`, or `ask-clark` when it needs a value or
+a service button that only Clark can fill. `POST /packages/widgets/place`
+`{ "conversationId", "widgetId", "packageId", "requestId" }` is the library's **Add to conversation**: the same placement
+as Clark's `place_widget`, written as a message of the node's own. It answers `201 { conversationId, messageId,
+instanceId }`, and `200` with the same answer when the request is repeated; `404 CONVERSATION_NOT_FOUND`;
+`409 WIDGET_CHANGED` when that package is not running the widget, `409 WIDGET_NEEDS_INPUT` or `409 WIDGET_NOT_PLACED`.
+It is person-only.
+
 **Installing a package is person-only.** `POST /packages/install` `{ "packageId", "version" }` is what the app's own
 Install button and a notice's `update` call; no agent tool installs a package from a directory (the package tool lists,
 uninstalls, restores and rolls back), and the WebSocket relay, `clarkcant api` and MCP refuse the route with
@@ -2297,7 +2313,8 @@ raised), choosing which of two clashing edits a scene keeps
 wrote in favour of its own), pointing at code in their editor (a `code-symbol` on `POST /workspace/references`; an AI client
 could otherwise choose what "fix this function" changes), deciding a package capability, installing a package (`POST /packages/install`, or a widget dev session's
 `POST /widget-dev/sessions`, `/rebuild` and `/place`) or deciding an install the
-person's execution mode asked about, writing or undoing a setting that widens what Clark may do (listed below), opening or removing a copy one worked in (every write under `/coding-agents`), confirming an app intent, reporting what the page did with an action the agent asked for, reporting what a widget's frame did with an action Clark asked it to perform (`POST /app-intents/widget-perform/{performId}`), trusting a paired peer,
+person's execution mode asked about, adding an installed package's widget from the library
+(`POST /packages/widgets/place`; a machine surface asks Clark, which has `place_widget`), writing or undoing a setting that widens what Clark may do (listed below), opening or removing a copy one worked in (every write under `/coding-agents`), confirming an app intent, reporting what the page did with an action the agent asked for, reporting what a widget's frame did with an action Clark asked it to perform (`POST /app-intents/widget-perform/{performId}`), trusting a paired peer,
 issuing a grant, asking for a browser token for a frame
 (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; only the host chrome that mounted the frame asks, and a
 machine client would be asking for a credential to keep), publishing a product report (`POST /feedback/reports/{reportId}/publish`; filing to GitHub on the person's behalf is

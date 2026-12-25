@@ -3886,7 +3886,7 @@ Vì entry đó là code browser do một CLI Node phát đi, nó nằm trong dan
 
 ### 23.6 Provenance của package đã cài
 
-Thư viện liệt kê package đã cài như **provenance**, trên danh sách riêng: `packageId@version`, source tier,
+Thư viện liệt kê package đã cài như **provenance**, trên danh sách riêng: tên và phiên bản, mã gói, source tier,
 digest (rút gọn, bản đầy đủ ở `title`) và trust lane; wording của lane nằm một chỗ trong
 `packages/conversation-client/src/package-provenance.ts` để extension Pi gốc và widget cách ly không bao giờ
 đọc giống nhau. Ba trạng thái được tách: đang đọc, không đọc được (có nút thử lại), và chưa cài gì. Widget mà
@@ -3907,8 +3907,27 @@ Một package có thể khai báo widget, và widget đó trở thành card th�
    không hỏi node câu nào;
 2. node tìm package trong directory index (`CC_DIRECTORY_INDEX`) rồi đọc định nghĩa từ đĩa
    (`installedWidgets` trong `packages/core/src/installed-widgets.ts`);
-3. card chỉ được tạo nếu **client** có renderer cho definition id đó (`resolveRenderer`). Cổng nằm ở client vì
-   renderer nằm ở client; một ý kiến thứ hai ở node sẽ lệch khỏi ý kiến này.
+3. card được tạo khi **client** hiển thị được widget. Widget chạy trong khung riêng (`renderer: "isolated-app"`, như
+   mọi template của CLI khai báo) luôn là một card: phần xem trước là `textFallback` của definition, và thư viện không
+   bao giờ chạy mã của package để vẽ ảnh thu nhỏ. Definition khác cần có renderer trong bản build này
+   (`resolveRenderer`); nếu không có thì nó được nêu trong phần ghi chú.
+
+Card từ package đã cài đứng trước, dưới **Từ gói đã cài**, mang tên `displayName` của package (kèm id ngắn của
+widget khi package khai báo nhiều widget).
+
+**Đặt một widget chạy trong khung.** Phần chi tiết có đúng một thao tác, lấy từ `placement` mà node báo khi nó đang chạy
+widget đó từ package đó:
+
+- `direct`: **Thêm vào cuộc trò chuyện** gọi `POST /packages/widgets/place`, đi qua cùng `placeWidget` như `place_widget`
+  của Clark: các hành động được cung cấp được gắn cho Clark và widget được ghi vào một tin nhắn mới của chính node, một
+  lần cho mỗi request. Prop `title` lấy tên package; prop bắt buộc khác lấy `default`, ngôn ngữ giao diện cho `locale`,
+  hoặc giá trị `enum` đầu tiên.
+- `ask-clark`: **Nhờ Clark thêm** gửi một tin nhắn vào chat. Dùng khi một prop bắt buộc không có giá trị như vậy, hoặc khi
+  package chạy service và widget có prop `…Binding` cho một nút, vì không gì khai báo capability nào thuộc prop nào.
+
+Việc đặt không cấp cho package điều gì mà cách đặt của Clark không cấp, và route này chỉ dành cho người dùng
+([giao diện mở](open-interfaces.vi.md)). **Cài đặt → Tiện ích** liệt kê widget của từng package đã cài kèm nút
+**Mở**, mở đúng phần chi tiết đó.
 
 **Card id được namespace.** Mọi definition id mà renderer hiện có vẽ được đều đã là entry của catalog, nên một
 package dùng chính definition id làm danh tính card sẽ không bao giờ hiện được: entry của catalog thắng id đó
