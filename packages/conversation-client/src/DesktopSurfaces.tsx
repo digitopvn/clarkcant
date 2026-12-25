@@ -869,6 +869,12 @@ export function PinnedLiveSurface({
         aria-label={displayMode === "expanded" ? t("shell.live.expandedAria").replace("{title}", title ?? instanceId) : undefined}
       >
         {head}
+        <p className="cc-freshness" data-app-package="true" style={{ margin: "0 0 var(--cc-space-xs)", overflowWrap: "anywhere" }}>
+          {t("mcpApp.package")
+            .replace("{name}", live.package.name ?? live.package.id)
+            .replace("{id}", live.package.version === undefined ? live.package.id : `${live.package.id} ${live.package.version}`)}
+          {live.package.source !== undefined && ` · ${t("mcpApp.source").replace("{source}", live.package.source)}`}
+        </p>
         {notice !== undefined && (
           <p className="cc-freshness" data-live-notice="true" style={{ margin: "0 0 var(--cc-space-xs)" }}>
             {notice}

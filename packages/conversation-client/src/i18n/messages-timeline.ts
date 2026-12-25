@@ -929,6 +929,8 @@ export const MESSAGES_TIMELINE_VI = {
   "mcpApp.awaitingApproval": "Việc này đang chờ bạn duyệt trên thẻ trong cuộc trò chuyện. Chưa có gì được chạy.",
   "mcpApp.left": "Giao diện này đã cố chuyển sang trang khác nên Clark đã đóng nó. Kết quả vẫn còn trong cuộc trò chuyện.",
   "mcpApp.gone": "Dịch vụ của giao diện này không còn chạy. Đây là kết quả đã nhận được.",
+  "mcpApp.package": "Giao diện của gói {name} ({id})",
+  "mcpApp.source": "nguồn: {source}",
   "widgets.frame.tooFast": "Widget này gửi quá nhiều cùng lúc nên một phần đã bị bỏ qua.",
   "widgets.frame.semanticNotSent": "Chưa gửi kịp cho Clark điều widget đang hiển thị, nên hành động này chưa chạy. Nội dung trong widget vẫn giữ nguyên. Hãy thử lại sau giây lát.",
 
@@ -2202,6 +2204,8 @@ export const MESSAGES_TIMELINE_EN = {
   "mcpApp.awaitingApproval": "This is waiting for your approval on the card in the conversation. Nothing has run yet.",
   "mcpApp.left": "This view tried to go to another page, so Clark closed it. The result is still in the conversation.",
   "mcpApp.gone": "The service behind this view is not running. This is the result it returned.",
+  "mcpApp.package": "App from the package {name} ({id})",
+  "mcpApp.source": "source: {source}",
   "widgets.frame.tooFast": "This widget sent too much at once, so some of it was skipped.",
   "widgets.frame.semanticNotSent": "What the widget shows did not reach Clark in time, so this action did not run. Everything in the widget is kept as it was. Try again in a moment.",
 

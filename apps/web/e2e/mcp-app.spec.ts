@@ -84,6 +84,9 @@ test("an MCP app shows its tool's result, calls its own tool, and is kept inside
 
   const app = page.locator("[data-pin-live] [data-mcp-app]");
   await expect(app).toHaveAttribute("data-mcp-app-status", "ready", { timeout: 30_000 });
+  // The host says whose app it is and where it came from, outside the frame.
+  await expect(page.locator("[data-pin-live] [data-app-package]")).toContainText("Tally (com.example.tally 1.0.0)");
+  await expect(page.locator("[data-pin-live] [data-app-package]")).toContainText("directory.json");
   await expect(app.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts");
   const inner = app.frameLocator("iframe").frameLocator("iframe");
   await expect(inner.locator("[data-count]")).toHaveText("0");

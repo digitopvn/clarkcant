@@ -60,6 +60,7 @@ describe("an MCP app's tool call", () => {
       revision: 0,
       title: "Tally",
       textFallback: "",
+      package: { id: "com.example.tally" },
       frame: { url, document: "mcp-app:gen:ref", urlExpiresInMs: 100 },
     });
     expect(keepMountedFrame(read("/frame/a/mcp-app"), read("/frame/b/mcp-app")).frame?.url).toBe("/frame/a/mcp-app");

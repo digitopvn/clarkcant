@@ -277,6 +277,8 @@ describe("a package service with an MCP app", () => {
 
   it("shows the result in the conversation with the app, and runs the app's own tool through the widget gate", async () => {
     const { instanceId, live } = await placedView();
+    // The host names the package beside the app, from the manifest and the install record, not from the app.
+    expect((live as unknown as { package: unknown }).package).toMatchObject({ id: PACKAGE, version: "1.0.0", name: expect.any(String) });
     expect(live).toMatchObject({
       kind: "mcp-app",
       textFallback: "The tally is 0.",

@@ -272,6 +272,8 @@ export interface McpAppLiveResponse {
   title: string;
   /** The result's text, shown when the app cannot run. */
   textFallback: string;
+  /** Whose app this is. The name and source are known while the service that answered runs that code. */
+  package: { id: string; version?: string; name?: string; source?: string };
   /** Null when the service that answered the call no longer runs that code. */
   frame: { url: string; urlExpiresInMs?: number; urlExpiresAt?: number; document: string } | null;
   app?: {

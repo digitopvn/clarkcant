@@ -318,6 +318,10 @@ export interface ServiceApp {
   version: string;
   generationId: string;
   generationDigest: string;
+  /** The name in the package's own manifest. */
+  packageName: string;
+  /** Where the installed files came from: an npm name, a git address or the directory that listed a folder. */
+  source?: string;
   ref: CapabilityRef;
   tool: McpToolMetadata;
   resource: McpAppResource;
@@ -413,6 +417,8 @@ interface ServiceEntry {
   generation: PackageGeneration;
   facet: ToolsFacet;
   packageRoot: string;
+  /** The name in the package's own manifest. */
+  packageName: string;
   /** What the package's manifest asks for; undefined asks for the light profile. */
   resources: ResourceRequest | undefined;
   /** The origins the package's manifest declares, which bound what one of its apps may reach. */
@@ -467,6 +473,14 @@ interface ServiceEntry {
    * capabilities usable and not others.
    */
   authReasons: Map<CapabilityRef, string | undefined>;
+}
+
+/** Where a generation's files came from, in the words the person would recognise. */
+function sourceOf(generation: PackageGeneration): string | undefined {
+  const from = generation.fetchedFrom;
+  if (from?.kind === "npm") return `npm ${from.name}`;
+  if (from?.kind === "git") return from.url;
+  return generation.directorySource?.label;
 }
 
 export function createServiceHost(options: ServiceHostOptions): ServiceHost {
@@ -969,7 +983,7 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
 
   type Wanted = Pick<
     ServiceEntry,
-    "key" | "generation" | "facet" | "packageRoot" | "containerName" | "resources" | "networkOrigins"
+    "key" | "generation" | "facet" | "packageRoot" | "packageName" | "containerName" | "resources" | "networkOrigins"
   >;
 
   function desired(): Map<string, Wanted> {
@@ -997,6 +1011,7 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
           generation,
           facet,
           packageRoot: resolve(root),
+          packageName: manifest.displayName,
           resources: manifest.resources,
           networkOrigins: manifest.permissions?.networkOrigins ?? [],
           containerName: serviceContainerName({
@@ -1454,6 +1469,8 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
         version: entry.generation.version,
         generationId: entry.generation.generationId,
         generationDigest: entry.generation.digest,
+        packageName: entry.packageName,
+        ...(sourceOf(entry.generation) === undefined ? {} : { source: sourceOf(entry.generation) as string }),
         ref,
         tool,
         resource,

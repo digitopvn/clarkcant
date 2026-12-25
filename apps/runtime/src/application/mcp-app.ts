@@ -217,6 +217,13 @@ export function resolveLiveMcpApp(
     revision: instance.revision,
     title,
     textFallback: data?.result.content.map((part) => part.text).join("\n").slice(0, 4000) || title,
+    // Whose app this is, drawn by the host beside it: the app cannot draw it, so it cannot claim to be another.
+    package: {
+      id: row.packageId,
+      ...(data === undefined ? {} : { version: data.version }),
+      ...(app === undefined ? {} : { name: app.packageName.slice(0, 200) }),
+      ...(app?.source === undefined ? {} : { source: app.source.slice(0, 300) }),
+    },
   };
   if (data === undefined || app === undefined) return { ...base, frame: null };
   const tools = data.tools.flatMap((tool) => {
