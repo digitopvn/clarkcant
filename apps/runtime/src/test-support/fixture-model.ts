@@ -1110,6 +1110,33 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
       }
     }
 
+    /* A note, placed through the same view `show_view` uses. */
+    if (/^(?:đặt|place)\s+ghi chú$/iu.test(input.text.trim())) {
+      const services = deps.services();
+      const view = buildViewCatalog(services.conductor, undefined, () => ({
+        db: services.runtime.db,
+        nodeId: services.runtime.identity.nodeId,
+        serviceHost: services.serviceHost,
+        now: () => new Date().toISOString(),
+        newId: services.conductor.newId,
+      })).find((entry) => entry.id === "canvas.note@1");
+      if (view === undefined) return undefined;
+      try {
+        const block = await view.build({
+          props: { title: "Ghi chú họp" },
+          caption: "",
+          at: instantSchema.parse(new Date().toISOString()),
+          principal: input.principal as never,
+          messageId: input.messageId,
+          conversationId: input.conversationId,
+        });
+        return { text: "Fixture: đặt một ghi chú (không phải model thật).", block };
+      } catch (error) {
+        const reply = error instanceof Error ? error.message : String(error);
+        return { text: reply, block: { type: "text", format: "plain", content: reply, streaming: false } };
+      }
+    }
+
     /*
      * A form and a list, placed through the views the model's `show_view` uses.
      *
