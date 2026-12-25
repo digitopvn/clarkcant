@@ -476,7 +476,7 @@ export function useSurfaceRenderer({
           },
           keepalive ? { keepalive: true } : {},
         ),
-      newInvocationId,
+      newInvocationId: randomUuid,
       onSending: (instanceId) => writerDeps.current.clearViewRefusal(instanceId),
       // A node from before the variant took it as an ordinary action and moved the revision: its timeline says so.
       onTimeline: (timeline) => writerDeps.current.applyTimeline(timeline),
