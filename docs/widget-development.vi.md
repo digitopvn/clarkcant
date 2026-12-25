@@ -3589,9 +3589,14 @@ Widget không publish-ready nếu thiếu các test sau:
 - `rendering.entry` fail khi file entry của một facet `ui` không có trong package.
 - `rendering.references` fail khi trang entry, hoặc file nó nạp, gọi tới file package không có, đường dẫn bắt đầu bằng
   `/`, hoặc tên mô-đun trần.
-- `security.undeclaredNetwork` đọc mọi file widget. Địa chỉ có origin không nằm trong `permissions.networkOrigins` thì
-  fail, và nạp script, style, ảnh hay font từ bất kỳ origin nào, đã khai báo hay chưa, cũng fail. Địa chỉ truyền cho
-  `api.host.openExternal`, XML namespace, và địa chỉ chỉ để hiển thị, ghi log hay throw thì không tính.
+- `security.undeclaredNetwork` chỉ fail với địa chỉ mà frame chắc chắn dùng tới, trong trang entry hoặc file nó nạp:
+  địa chỉ truyền thẳng cho `fetch`, `WebSocket`, `EventSource`, `XMLHttpRequest.open`, `navigator.sendBeacon` hay
+  `import`, hoặc được thuộc tính hay style nạp nó gọi tới (`src`, `<link>` stylesheet, CSS `url()` và `@import`, kể cả
+  markup và style do mã của bạn đưa vào trang). Request fail khi origin không nằm trong `permissions.networkOrigins`;
+  nạp script, style, ảnh hay font từ bất kỳ origin nào, đã khai báo hay chưa, đều fail.
+- Các địa chỉ loại này còn lại tìm thấy trong file widget (giữ làm dữ liệu, ghép lúc chạy, là liên kết, hoặc nằm trong
+  file entry không nạp) được liệt kê thành cảnh báo và không fail. Địa chỉ truyền cho `api.host.openExternal`, XML
+  namespace, và địa chỉ chỉ để hiển thị, ghi log hay throw thì không được liệt kê.
 
 Bộ kiểm thử đọc file đúng như đã viết. Nó không đọc được địa chỉ ghép từ giá trị chỉ biết lúc chạy; policy của frame
 vẫn chặn request đó.

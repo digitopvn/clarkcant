@@ -313,6 +313,7 @@ function report(result: ConformanceReport): string {
     for (const check of checks) {
       const mark = check.status === "pass" ? "ok  " : check.status === "fail" ? "FAIL" : "n/a ";
       lines.push(`  ${mark} ${check.name} — ${check.detail}`);
+      if (check.warning !== undefined) lines.push(`  warn ${check.name} — ${check.warning}`);
     }
   }
   lines.push(

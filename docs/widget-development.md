@@ -3594,10 +3594,14 @@ A widget is not publish-ready if any of the following tests are missing:
 - `rendering.entry` fails when a `ui` facet's entry file is not in the package.
 - `rendering.references` fails when the entry page, or a file it loads, names a file the package does not hold, a path
   that starts with `/`, or a bare module name.
-- `security.undeclaredNetwork` reads every widget file. An address whose origin is not in
-  `permissions.networkOrigins` fails, and so does loading a script, style, image or font from any origin, declared or
-  not. An address passed to `api.host.openExternal`, an XML namespace, and one that is only displayed, logged or thrown
-  do not count.
+- `security.undeclaredNetwork` fails only on an address the frame certainly reaches for, in the entry page or a file it
+  loads: one passed straight to `fetch`, `WebSocket`, `EventSource`, `XMLHttpRequest.open`, `navigator.sendBeacon` or
+  `import`, or named by an attribute or style that loads it (`src`, a stylesheet `<link>`, CSS `url()` and `@import`,
+  including markup and styles your code puts into the page). A request fails when its origin is not in
+  `permissions.networkOrigins`; loading a script, style, image or font from any origin fails, declared or not.
+- Any other such address it finds in the widget files (kept as data, built at run time, a link, or in a file the entry
+  does not load) is listed as a warning and does not fail. An address passed to `api.host.openExternal`, an XML
+  namespace, and one that is only displayed, logged or thrown are not listed.
 
 The suite reads the files as they are written. It cannot read an address built from a value known only at run time;
 the frame's policy still blocks that request.

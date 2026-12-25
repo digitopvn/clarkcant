@@ -46,6 +46,8 @@ export interface ConformanceCheck {
   name: string;
   status: CheckStatus;
   detail: string;
+  /** What is worth a look but does not fail the check. */
+  warning?: string;
 }
 
 export interface ConformanceReport {
@@ -119,6 +121,16 @@ function networkProblem(refused: readonly NetworkAddress[], declared: readonly s
 }
 
 /**
+ * What the files name that the frame may never reach for: kept as data, built at run time, or in a file the entry does
+ * not load. It is said rather than refused, because the frame's policy blocks an undeclared request either way.
+ */
+function networkWarning(unsure: readonly NetworkAddress[]): string | undefined {
+  if (unsure.length === 0) return undefined;
+  const lines = listed([...new Set(unsure.map((address) => `${address.file}:${String(address.line)} ${address.url}`))]);
+  return `named, but not certainly used: ${lines}. A frame blocks a request to an origin the manifest does not declare`;
+}
+
+/**
  * A facet kind this clark does not know fails here, although a host reads past it (`readPackageManifest`): to an
  * author it is more often a misspelling than a newer kind, and a package published from tools that cannot read one of
  * its facets would be listed as less than it is. A newer kind needs a newer clark.
@@ -145,8 +157,9 @@ export function runConformance(root: string, options: { frames?: FrameFacts } = 
     name: string,
     status: CheckStatus,
     detail: string,
+    warning?: string,
   ): void => {
-    checks.push({ id, group, name, status, detail });
+    checks.push({ id, group, name, status, detail, ...(warning === undefined ? {} : { warning }) });
   };
 
   if (pkg.problems.length > 0 || pkg.facets.length === 0) {
@@ -350,20 +363,27 @@ export function runConformance(root: string, options: { frames?: FrameFacts } = 
 
   /*
    * A request reaches a declared origin and nothing else; a script, style, image or font comes from the package alone,
-   * whatever is declared, because the frame's policy gives those no network source.
+   * whatever is declared, because the frame's policy gives those no network source. Only what the frame certainly reaches
+   * for fails: refusing a package over an address it never uses costs more than missing one the policy blocks anyway.
    */
   const declaredOrigins = pkg.manifest.permissions.networkOrigins;
-  const refused = files.network.filter((address) => !declaredOrigins.includes(address.origin) || address.use === "load");
+  const blocked = files.network.filter((address) => !declaredOrigins.includes(address.origin) || address.use === "load");
+  const refused = blocked.filter((address) => address.certain);
+  const unsure = blocked.filter((address) => !address.certain);
+  const reached = [...new Set(files.network.filter((address) => declaredOrigins.includes(address.origin)).map((address) => address.origin))];
   add(
     "security.undeclaredNetwork",
     "security",
     "widget files reach no origin the manifest does not declare",
     refused.length === 0 ? "pass" : "fail",
-    refused.length === 0
-      ? files.network.length === 0
-        ? "the widget files name no network address"
-        : `declared: ${[...new Set(files.network.map((address) => address.origin))].join(", ")}`
-      : networkProblem(refused, declaredOrigins),
+    refused.length > 0
+      ? networkProblem(refused, declaredOrigins)
+      : reached.length > 0
+        ? `declared: ${reached.join(", ")}`
+        : files.network.length === 0
+          ? "the widget files name no network address"
+          : "the frame certainly reaches no undeclared address",
+    networkWarning(unsure),
   );
 
   /*

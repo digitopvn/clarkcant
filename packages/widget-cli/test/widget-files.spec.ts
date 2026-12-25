@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -155,6 +155,81 @@ describe("the network addresses in widget files", () => {
   });
 });
 
+describe("what the frame certainly reaches for", () => {
+  /** The addresses the suite fails on; the rest of what it lists is only a warning. */
+  const certain = (files: Record<string, string>) =>
+    read(files)
+      .network.filter((address) => address.certain)
+      .map((address) => address.url);
+
+  it.each([
+    ["a fetch", 'fetch("https://api.example.org");'],
+    ["a fetch through the window", 'window.fetch("https://api.example.org");'],
+    ["a socket", 'new WebSocket("https://api.example.org");'],
+    ["an event stream", 'new EventSource("https://api.example.org");'],
+    ["a beacon", 'navigator.sendBeacon("https://api.example.org", "x");'],
+    ["an XHR", 'const x = new XMLHttpRequest(); x.open("GET", "https://api.example.org");'],
+    ["an import", 'await import("https://api.example.org");'],
+    ["a static import", 'import "https://api.example.org";'],
+    ["an image's source", 'new Image().src = "https://api.example.org";'],
+    ["a source attribute", 'element.setAttribute("src", "https://api.example.org");'],
+    ["a constant of its own scope", 'const API = "https://api.example.org"; export function load(id) { return fetch(`${API}/items/${id}`); }'],
+    ["an address built into a URL", 'fetch(new URL("items", "https://api.example.org/v1/"));'],
+    ["markup put into the page", "root.innerHTML = '<img src=\"https://api.example.org/x.png\">';"],
+    ["a style rule put into the page", 'element.style.backgroundImage = "url(https://api.example.org/x.png)";'],
+  ])("fails %s", (_name, code) => {
+    expect(certain({ "widgets/main/main.js": code }).join(" ")).toContain("https://api.example.org");
+  });
+
+  it.each([
+    ["a parameter of the same name as a constant", 'const u = "https://api.example.org"; export const load = (u) => fetch(u);'],
+    ["a variable of the same name in another block", 'export function a() { const u = "https://api.example.org"; return u.length; } export function b(u) { return fetch(u); }'],
+    ["a local fetch", 'const fetch = (u) => u; fetch("https://api.example.org");'],
+    ["a method called fetch", 'store.fetch("https://api.example.org");'],
+    ["a request address whose host is not all written", 'export const load = (name) => fetch("https://api." + name);'],
+    ["an address kept in data", 'export const api = { base: "https://api.example.org" };'],
+    ["a source kept in data", 'export const item = { src: "https://api.example.org/p.png" };'],
+    ["a link in a string of markup", "export const note = '<a href=\"https://api.example.org\">more</a>';"],
+    ["markup only kept in a string", "export const sample = '<img src=\"https://api.example.org/x.png\">';"],
+  ])("only warns for %s", (_name, code) => {
+    expect(certain({ "widgets/main/main.js": code })).toEqual([]);
+  });
+
+  it("only warns for a file the entry does not load", () => {
+    const files = { "widgets/main/main.js": "", "widgets/main/main.test.js": 'globalThis.fetch = () => {};\nfetch("https://api.example.org");' };
+
+    expect(certain(files)).toEqual([]);
+    expect(addresses(files)).toEqual(["https://api.example.org"]);
+  });
+
+  it("joins nothing from unrelated names, as minified code reuses them everywhere", () => {
+    // The shape pdf.js's worker has: one letter names a namespace in one function and anything at all in another.
+    const code = 'function a(){const t="http://www.w3.org/2000/svg";return t}function b(t){const e="Encoding";return fetch(t+e)}function c(e){return e+a()}';
+
+    expect(addresses({ "widgets/main/main.js": code })).toEqual([]);
+  });
+
+  it("does not take what a page only writes down for an address it loads", () => {
+    const html = [
+      '<meta property="og:url" content="https://site.example.org/page">',
+      '<link rel="canonical" href="https://site.example.org/page">',
+      '<input placeholder="https://site.example.org">',
+      '<img alt="https://site.example.org" title="https://site.example.org" src="data:image/png;base64,AAAA">',
+      '<div data-home="https://site.example.org"></div>',
+      '<a href="https://site.example.org">site</a>',
+      '<link rel="preconnect" href="https://site.example.org">',
+    ].join("\n");
+
+    expect(certain({ "widgets/main/index.html": html })).toEqual([]);
+  });
+
+  it("borrows any made-up base to parse with, and says nothing about it", () => {
+    const code = 'new URL(path, "http://dummy");\nnew URL(path, "https://example.com");\nnew URL(path, "http://base.invalid");';
+
+    expect(addresses({ "widgets/main/main.js": code })).toEqual([]);
+  });
+});
+
 describe("conformance over a scaffolded package", () => {
   async function scaffold(): Promise<string> {
     const root = folder({});
@@ -177,20 +252,49 @@ describe("conformance over a scaffolded package", () => {
     expect(failed(root).map((check) => check.id)).toContain("rendering.entry");
   });
 
+  /** Adds a module the widget's own script loads, so what it does happens in the frame. */
+  function loadExtra(root: string, code: string): void {
+    const main = join(root, "widgets", "main", "main.js");
+    writeFileSync(main, `import "./extra.js";\n${readFileSync(main, "utf8")}`);
+    writeFileSync(join(root, "widgets", "main", "extra.js"), code);
+  }
+
   it("lets a request reach a declared origin, but loads no file from one", async () => {
     const root = await scaffold();
-    const manifest = JSON.parse((await import("node:fs")).readFileSync(join(root, "clarkcant.json"), "utf8")) as {
+    const manifest = JSON.parse(readFileSync(join(root, "clarkcant.json"), "utf8")) as {
       permissions: { networkOrigins: string[] };
     };
     manifest.permissions.networkOrigins = ["https://api.example.org"];
     writeFileSync(join(root, "clarkcant.json"), JSON.stringify(manifest));
 
-    writeFileSync(join(root, "widgets", "main", "extra.js"), 'fetch("https://api.example.org/data");\n');
+    loadExtra(root, 'fetch("https://api.example.org/data");\n');
     expect(failed(root)).toEqual([]);
 
     writeFileSync(join(root, "widgets", "main", "extra.js"), 'new Image().src = "https://api.example.org/p.png";\n');
     expect(failed(root)).toEqual([
       expect.objectContaining({ id: "security.undeclaredNetwork", detail: expect.stringContaining("from the package only") }),
     ]);
+  });
+
+  it.each([
+    ["a fetch", 'fetch("https://api.example.org");\n'],
+    ["a socket", 'new WebSocket("wss://ws.example.org");\n'],
+  ])("fails %s to an undeclared origin", async (_name, code) => {
+    const root = await scaffold();
+    loadExtra(root, code);
+
+    expect(failed(root)).toEqual([expect.objectContaining({ id: "security.undeclaredNetwork" })]);
+  });
+
+  it("warns, without failing, about an address it cannot be sure the frame reaches", async () => {
+    const root = await scaffold();
+    loadExtra(root, 'export const help = { base: "https://docs.example.org" };\n');
+
+    const result = runConformance(root);
+
+    expect(result.ok).toBe(true);
+    expect(result.checks.find((check) => check.id === "security.undeclaredNetwork")?.warning).toContain(
+      "widgets/main/extra.js:1 https://docs.example.org",
+    );
   });
 });
