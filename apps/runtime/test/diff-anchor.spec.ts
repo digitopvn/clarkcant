@@ -188,6 +188,9 @@ describe("pointing at a line of an agent's diff", () => {
     await type("dòng này đổi thành 50");
     expect((await state()).heard?.state).toBe("asking");
   };
+  /** A reply being written here, and what a new message does to it. */
+  const replying = (interrupt: () => boolean, steer: () => Promise<boolean>) =>
+    ({ running: () => [conversationId], interrupt, steer, runInBackground: async () => "" });
   const reachedWithLine = (): number => turns.filter(({ note }) => note.includes("diffLine")).length;
 
   it("answers a late yes itself, and stops saying it is asking", async () => {
@@ -204,12 +207,12 @@ describe("pointing at a line of an agent's diff", () => {
   it("lets a stop through while a question waits", async () => {
     await asking();
     const interrupt = vi.fn(() => true);
-    node.services.turnControl = { running: () => [conversationId], interrupt, steer: async () => false };
+    node.services.turnControl = replying(interrupt, async () => false);
     await type("stop");
     expect(interrupt).toHaveBeenCalledWith(conversationId);
     expect(node.said()).not.toContain("mình không sửa gì");
     expect((await state()).heard?.state).toBe("declined");
-    node.services.turnControl = undefined;
+    delete node.services.turnControl;
     await type("đúng");
     expect(reachedWithLine()).toBe(0);
   });
@@ -235,7 +238,7 @@ describe("pointing at a line of an agent's diff", () => {
     await asking();
     const interrupt = vi.fn(() => true);
     const steer = vi.fn(async () => true);
-    node.services.turnControl = { running: () => [conversationId], interrupt, steer };
+    node.services.turnControl = replying(interrupt, steer);
     await type("đúng");
     expect(steer).not.toHaveBeenCalled();
     expect(interrupt).toHaveBeenCalledWith(conversationId);
