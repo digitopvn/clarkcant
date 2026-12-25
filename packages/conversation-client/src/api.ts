@@ -740,6 +740,8 @@ export interface InstalledPackageView {
   codeGeneration: string;
   activatedAt: string;
   source: { sourceTier: string; rationale: string; artifactUrl: string };
+  /** The directory source it was installed from, when the node recorded one. `bundled` ships with the app. */
+  directorySource?: { id: string; kind: string; label: string };
   /** The strongest lane among the package's facets: a package is as trusted as its least isolated part. */
   lane: "isolated-ui" | "service" | "declarative" | "trusted-native";
   consentedDigest?: string;

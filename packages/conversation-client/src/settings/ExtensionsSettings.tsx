@@ -648,8 +648,12 @@ function InstalledPackagesSection({ client, onChanged }: { client: GatewayClient
               <dl className="cc-fields">
                 <dt>{t("settings.extensions.installed.source")}</dt>
                 {/* The tier the resolver assigned, so "found on the internet" is never dressed up as first-party. */}
-                <dd data-installed-source-tier={entry.source.sourceTier}>
-                  {entry.source.rationale === "" ? entry.source.sourceTier : entry.source.rationale}
+                <dd data-installed-source-tier={entry.source.sourceTier} data-installed-source-kind={entry.directorySource?.kind}>
+                  {entry.directorySource?.kind === "bundled"
+                    ? t("settings.extensions.installed.builtIn")
+                    : entry.source.rationale === ""
+                      ? entry.source.sourceTier
+                      : entry.source.rationale}
                 </dd>
                 <dt>{t("settings.extensions.installed.digest")}</dt>
                 <dd>
