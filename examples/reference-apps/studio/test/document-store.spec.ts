@@ -53,3 +53,78 @@ describe("saving versions of a document", () => {
     expect(store.document()).toEqual({ b: 2 });
   });
 });
+
+/** A node holding one document another view can also write. */
+function sharedNode() {
+  let value: unknown;
+  let revision = 0;
+  let writes = 0;
+  let refuse = false;
+  let listener: ((state: unknown, revision: number) => void) | undefined;
+  const files = new Map<string, Uint8Array>();
+  return {
+    writes: () => writes,
+    value: () => value,
+    refuseNext: () => (refuse = true),
+    elsewhere: (next: unknown) => {
+      value = next;
+      revision += 1;
+      listener?.(value, revision);
+    },
+    api: {
+      state: {
+        get: () => value,
+        revision: () => revision,
+        update: async (from: number, next: unknown) => {
+          writes += 1;
+          if (refuse || from !== revision) {
+            refuse = false;
+            throw new Error("STALE_REVISION");
+          }
+          value = next;
+          revision += 1;
+        },
+        subscribe: (heard: (state: unknown, revision: number) => void) => ((listener = heard), () => undefined),
+      },
+      artifacts: {
+        create: async () => ({ id: `file-${String(files.size + 1)}` }),
+        write: async (ref: { id: string }, bytes: Uint8Array) => (files.set(ref.id, bytes), ref),
+        finalize: async (ref: unknown) => ref,
+        read: async (ref: { id: string }) => ({ bytes: files.get(ref.id), eof: true }),
+        discard: async () => undefined,
+      },
+    },
+  };
+}
+
+describe("a screen taken back to what is saved", () => {
+  const opened = async () => {
+    const node = sharedNode();
+    const store = createDocumentStore({ api: node.api, parse: JSON.parse, serialize: JSON.stringify, nameOf: () => "deck", onElsewhere: () => undefined });
+    await store.load();
+    const commit = (next: object) => store.commit(next, "you") as unknown as Promise<{ ok: boolean }>;
+    await commit({ a: 1 });
+    await commit({ a: 2 });
+    return { node, store, commit };
+  };
+
+  it("drops a change drawn before another view's version was read", async () => {
+    const { node, store, commit } = await opened();
+    store.watch();
+    const theirs = node.value();
+    node.elsewhere(theirs);
+    const before = node.writes();
+    expect((await commit({ a: 3 })).ok).toBe(false);
+    expect(node.writes()).toBe(before);
+    expect((await commit({ a: 4 })).ok).toBe(true);
+  });
+
+  it("drops a change drawn before a refused undo", async () => {
+    const { node, store, commit } = await opened();
+    node.refuseNext();
+    const before = node.writes();
+    const [undone, saved] = await Promise.all([store.undo() as unknown as Promise<{ ok: boolean }>, commit({ a: 3 })]);
+    expect([undone.ok, saved.ok]).toEqual([false, false]);
+    expect(node.writes()).toBe(before + 1);
+  });
+});

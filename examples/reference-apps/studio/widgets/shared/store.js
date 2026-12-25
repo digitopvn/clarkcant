@@ -99,6 +99,13 @@ export function createDocumentStore({ api, parse, serialize, nameOf, onElsewhere
     return doc;
   }
 
+  /** The screen went back to what is saved: changes queued before this were built on what it dropped, and end here. */
+  const takenBack = (result) => {
+    epoch += 1;
+    dropped = result;
+    return result;
+  };
+
   const discard = (entries) => {
     for (const entry of entries) api.artifacts.discard(entry.ref).catch(() => undefined);
   };
@@ -115,7 +122,7 @@ export function createDocumentStore({ api, parse, serialize, nameOf, onElsewhere
       const elsewhere = /STALE|REVISION|cũ/iu.test(message);
       doc = await load();
       onElsewhere?.();
-      return { ok: false, elsewhere, reason: message };
+      return takenBack({ ok: false, elsewhere, reason: message });
     }
   }
 
@@ -129,20 +136,15 @@ export function createDocumentStore({ api, parse, serialize, nameOf, onElsewhere
     /** Keep `next` as a new version: its file first, then the state that names it. */
     commit: (next, by) => {
       const made = epoch;
-      const refused = (result) => {
-        epoch += 1;
-        dropped = result;
-        return result;
-      };
       return serial(async () => {
         if (made !== epoch) return dropped;
         let ref;
         try {
           const bytes = new window.TextEncoder().encode(serialize(next));
-          if (bytes.byteLength > STORE_LIMITS.bytes) return refused({ ok: false, tooLarge: true, reason: "FILE_TOO_LARGE" });
+          if (bytes.byteLength > STORE_LIMITS.bytes) return takenBack({ ok: false, tooLarge: true, reason: "FILE_TOO_LARGE" });
           ref = await writeFile(api, bytes, "application/json", fileName(nameOf(), "json"));
         } catch (error) {
-          return refused({ ok: false, reason: String(error?.message ?? error).slice(0, 300) });
+          return takenBack({ ok: false, reason: String(error?.message ?? error).slice(0, 300) });
         }
         const number = Math.max(0, ...state.versions.map((entry) => entry.n), ...state.redo.map((entry) => entry.n)) + 1;
         const all = [...state.versions, { n: number, ref, by, at: new Date().toISOString() }];
@@ -150,7 +152,7 @@ export function createDocumentStore({ api, parse, serialize, nameOf, onElsewhere
         const written = await write({ versions: all.slice(-STORE_LIMITS.versions), redo: [] });
         if (!written.ok) {
           discard([{ ref }]);
-          return refused(written);
+          return written;
         }
         discard(gone);
         doc = next;
@@ -184,6 +186,7 @@ export function createDocumentStore({ api, parse, serialize, nameOf, onElsewhere
         void serial(async () => {
           if (next <= revision) return;
           doc = await load();
+          takenBack({ ok: false, elsewhere: true, reason: "STALE_REVISION" });
           onElsewhere?.();
         });
       }),
