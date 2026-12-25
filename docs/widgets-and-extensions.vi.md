@@ -232,8 +232,8 @@ Ghi rõ phần nào của §4 đã có trong repo và phần nào còn là thi�
 
 **Chưa có (deferred, không được claim là đã xong):**
 
-- `isolated-app` và `mcp-app`: sandbox policy/registry có code và test, nhưng **renderer runtime cho app cách ly chưa được chứng minh**. Không có app runtime trong repo.
-- Google Calendar connector và custom iframe mini-app nằm ngoài M1. Phê duyệt một bước của workflow chỉ chạy riêng bước đó chứ không tiếp tục workflow.
+- `mcp-app`: **chưa có host MCP Apps**. Contract chấp nhận tên renderer này, nhưng node không phục vụ frame cho nó (`findIsolatedFrame` trong `packages/core/src/widget-frame.ts` từ chối), và `examples/mcp-app-fixture` mới chỉ được test ở lớp mã hoá message. Widget `isolated-app` thì chạy được: node phục vụ tài liệu của package, client gắn nó vào iframe `sandbox="allow-scripts"`, và `apps/web/e2e/widget-frame.spec.ts` cùng các app mẫu ở trên chạy nó.
+- Google Calendar connector nằm ngoài M1. Phê duyệt một bước của workflow chỉ chạy riêng bước đó chứ không tiếp tục workflow.
 - Bảng family coverage trong §4 vẫn là đích đến của release gate: repo hiện có test cho các family mà composed surface cần (`metrics`, `filter`, `trend`, `calendar`, `media`, `cta`, `tables`, `layout`), không phải cho toàn bộ danh sách.
 
 - **Nội dung tệp tới agent**: tệp văn bản đi vào prompt của lượt (`attachmentBrief` chèn nội dung, `read_attachment` đọc lại theo id), **PDF được trích văn bản** bằng `apps/runtime/src/pdf-text.ts` (không thêm dependency), và hai journey chứng minh câu trả lời **dùng** nội dung đó — một cho tệp văn bản, một cho PDF ([attachments](../apps/web/e2e/attachments.spec.ts)). **Ảnh được giao như một ảnh**: `read_attachment` trả `{ type: "image", data, mimeType }` và `toSdkTool` chuyển nguyên block đó cho SDK, nên model nhận chính bức ảnh thay vì một câu mô tả nó. Hai test giữ điều đó: một ở seam adapter (`packages/pi-adapter/test/pi-adapter.spec.ts`, "hands the image to the SDK as an image block, not as a sentence about one") và một ở tool (`apps/runtime/test/read-attachment-tool.spec.ts`, "hands a picture over as a picture rather than describing it").
