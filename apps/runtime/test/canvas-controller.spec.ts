@@ -6,15 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CanvasChangeStep, SceneItem, SceneItemId, WorkspaceClientId } from "@clarkcant/contracts";
 import { createConversation, createPin, recordWorkRun, upsertArtifact, upsertTask, upsertWidgetInstance } from "@clarkcant/storage";
 
-import { createCanvasController, type CanvasController } from "../../../packages/conversation-client/src/canvas/canvas-controller.ts";
+import { createCanvasController, type CanvasController, type CanvasControllerDeps } from "../../../packages/conversation-client/src/canvas/canvas-controller.ts";
 import type { CanvasResult } from "../../../packages/conversation-client/src/canvas/canvas-results.ts";
 import { storageOr } from "../../../packages/conversation-client/src/canvas/canvas-state.ts";
 import { LIVE_LIMIT, LIVE_ZOOM } from "../../../packages/conversation-client/src/canvas/live-budget.ts";
 import { MESSAGES_CANVAS_CHANGE_VI } from "../../../packages/conversation-client/src/i18n/messages-canvas-change.ts";
 import { MESSAGES_CANVAS_VI } from "../../../packages/conversation-client/src/i18n/messages-canvas.ts";
 import { MESSAGES_COMPOSITION_VI } from "../../../packages/conversation-client/src/i18n/messages-composition.ts";
-import type { ViewHistory } from "../../../packages/conversation-client/src/canvas/views-on-screen.ts";
+import { createViewChanges } from "../../../packages/conversation-client/src/canvas/view-changes.ts";
+import { fakeView } from "../../../packages/conversation-client/test/canvas/fake-view-node.ts";
 import { createWorkspaceApi, type TextStorage, type WorkspaceApi } from "../../../packages/conversation-client/src/workspace/index.ts";
+import { GatewayError } from "../../../packages/conversation-client/src/api.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
@@ -55,7 +57,7 @@ interface Screen {
   synced(): Promise<void>;
 }
 
-function screen(name: string, storage: { tab?: TextStorage; device?: TextStorage; views?: ViewHistory } = {}): Screen {
+function screen(name: string, storage: { tab?: TextStorage; device?: TextStorage; views?: CanvasControllerDeps["views"] } = {}): Screen {
   const wire = { online: true };
   const latest: Screen["latest"] = { result: undefined };
   const { tab = storageOr(() => undefined), device = storageOr(() => undefined), views } = storage;
@@ -387,27 +389,28 @@ describe("arranging and taking it back", () => {
   });
 
   it("takes back a change made inside a view when the words came after it, and its own once that is the newer", async () => {
-    let changed: string | undefined;
-    const pressed: string[] = [];
-    const on = await opened("desktop", {
-      views: {
-        newest: () => (changed === undefined ? undefined : { instanceId: "wi_tracker", at: changed }),
-        press: (instanceId, way) => {
-          pressed.push(`${way} ${instanceId}`);
-          if (way === "undo") changed = undefined;
-          return "sửa Số lượng của Chị Lan";
-        },
-      },
-    });
+    const tab = storageOr(() => undefined);
+    const changes = createViewChanges(() => tab);
+    const view = fakeView(() => changes);
+    const on = await opened("desktop", { tab, views: { changes, node: view.node } });
     await withNotes(on, "Một");
-    changed = new Date((clock += 1000)).toISOString();
-    expect(await on.canvas.run({ kind: "canvas.undo" })).toBe("Đã hoàn tác: sửa Số lượng của Chị Lan.");
+    view.byHand(7);
+    expect(await on.canvas.run({ kind: "canvas.undo" })).toMatch(/^Đã hoàn tác: sửa .+\.$/u);
+    expect(view.lengthOfSecondScene()).toBe(10);
     expect(on.items(), "the canvas is as it was").toHaveLength(1);
-    expect(await on.canvas.run({ kind: "canvas.redo" })).toBe("Đã làm lại: sửa Số lượng của Chị Lan.");
-    // A change in the view older than what the canvas did last: the canvas takes its own back.
-    changed = new Date(clock - 3_600_000).toISOString();
+    expect(await on.canvas.run({ kind: "canvas.redo" })).toMatch(/^Đã làm lại: sửa .+\.$/u);
+    expect(view.lengthOfSecondScene()).toBe(7);
+
+    // Refused by the node: nothing is said to be done, and the canvas does not take something of its own back instead.
+    view.fail(new GatewayError(409, "CONFLICT", "no"));
+    await expect(on.canvas.run({ kind: "canvas.undo" })).rejects.toThrow(vi_["composition.undo.refused"]);
+    expect(on.items()).toHaveLength(1);
+    expect(view.lengthOfSecondScene()).toBe(7);
+
+    // What the canvas did after the change in the view comes first.
+    await withNotes(on, "Hai");
     expect(await on.canvas.run({ kind: "canvas.undo" })).toBe(vi_["canvas.said.undone"]);
-    expect(pressed).toEqual(["undo wi_tracker", "redo wi_tracker"]);
+    expect(view.lengthOfSecondScene()).toBe(7);
   });
 
   it("takes nothing back on another canvas, or from words that are not its own", async () => {

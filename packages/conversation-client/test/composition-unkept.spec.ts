@@ -16,7 +16,7 @@ import {
 
 import { FILM, FILM_ROWS, editContext } from "../../contracts/test/composition-data-fixtures.ts";
 import { CompositionBar } from "../src/composition/composition-bar.tsx";
-import { describeSummary } from "../src/composition/composition-view.ts";
+import { describeSummary } from "../src/composition/describe-summary.ts";
 import { PartFooter } from "../src/composition/part-footer.tsx";
 import { type PartHost, PartHostProvider } from "../src/composition/part-host.tsx";
 import { PicksView, placeBefore } from "../src/composition/picks-view.tsx";

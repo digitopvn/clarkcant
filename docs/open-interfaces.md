@@ -329,7 +329,7 @@ the agent's `control_app`:
 | `canvas.select` | Chooses what `canvasQuery` says: names, places in reading order, a range, an exception ("2 to 5 except 3") |
 | `canvas.back` | Goes to the item before this one |
 | `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Shows all of it, tidies it, groups the selection, takes the last arrangement back. `canvasItemIds` can say which items to group or choose, in place of the selection or the words. |
-| `canvas.undo`, `canvas.redo` | Takes back the last change this screen made to the canvas, and does it again. What can be taken back is kept for the tab, so it is still there after a reload. A thing that was changed since is left as it is, and that is said. |
+| `canvas.undo`, `canvas.redo` | Takes back the last change this screen made to the canvas, or the newer one made inside a composed view (through that view's `data.undo`), and does it again. What can be taken back is kept for the tab, so it is still there after a reload. A thing that was changed since is left as it is, and that is said. |
 | `canvas.ungroup` | Takes the group that is chosen apart |
 | `canvas.view` | Looks closer (`canvasView` `in`), from further away (`out`), or `left`, `right`, `up` or `down` along it, on this screen only |
 | `canvas.remove` | Takes the items in `canvasItemIds` off the canvas. What they show stays where it lives. |

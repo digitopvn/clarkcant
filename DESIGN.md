@@ -229,8 +229,10 @@ rules hold for anything added to it:
 - Everything a drag does has a key, a place in the list view and a sentence. The list is the same canvas, not a lesser one.
 - What a person changed can be taken back and done again (Ctrl or Cmd+Z, with Shift to do it again), also after a reload.
   It takes back this screen's own changes only, and never writes over what somebody else changed since.
-- Undo asked for in words means the newest thing the person changed, on the canvas or inside a view on screen (a cell of a
-  table): that view takes it back with its own Undo. The canvas's button and Ctrl or Cmd+Z stay with the canvas.
+- Undo asked for in words means the newest thing the person changed, on the canvas or inside a composed view (a cell of
+  a table), also when that view is scrolled or panned out of sight: it is taken back with the view's own Undo, and is
+  said to be done only once the node has done it. A view leaves the canvas only when adding or moving it was the last
+  thing done. The canvas's button and Ctrl or Cmd+Z stay with the canvas.
 - Taking things off asks nothing first, also when it is everything: one step brings all of it back, and what comes back is
   the same thing, so whatever pointed at it still does. Which thing lies on top can be taken back too: sending one behind,
   and a press that brings a covered one forward, are each a step. A drag that drops a thing over another is one step.

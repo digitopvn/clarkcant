@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 
-import type { CanvasPlace, SceneSize, WorkspaceClientId } from "@clarkcant/contracts";
+import { type CanvasPlace, type SceneSize, TIMELINE_PAGE_MAX_INSTANCES, type WorkspaceClientId } from "@clarkcant/contracts";
 
 import type { GatewayClient, Timeline } from "../api.ts";
 import type { MessageKey } from "../i18n/messages.ts";
@@ -11,7 +11,9 @@ import type { CanvasIntent } from "./canvas-intent.ts";
 import { canvasShortcut } from "./canvas-keys.ts";
 import { resultIn, type CanvasResult } from "./canvas-results.ts";
 import { isBeside, storageOr } from "./canvas-state.ts";
-import { viewHistoryIn, watchWorkingView } from "./views-on-screen.ts";
+import type { ViewRef } from "./typed-undo.ts";
+import { viewChanges } from "./view-changes.ts";
+import { watchWorkingView } from "./views-on-screen.ts";
 import { readScreenShape } from "../workspace/projection/screen-shape.ts";
 
 /** How often another screen's edits are looked for while the canvas is on screen. The node does not push yet. */
@@ -102,7 +104,21 @@ export function useCanvas(client: GatewayClient, conversationId: string | undefi
           return result === undefined ? undefined : sized(result);
         },
         held: () => document.activeElement?.closest("[data-canvas-content]")?.closest<HTMLElement>("[data-canvas-item]")?.dataset.canvasItem,
-        views: viewHistoryIn(() => document),
+        views: {
+          changes: viewChanges,
+          node: {
+            conversationId: () => chat.current.conversationId,
+            read: async (also: readonly ViewRef[]) => {
+              const { conversationId: here } = chat.current;
+              if (here === undefined) return;
+              const named = [...new Set([...also.filter((view) => view.conversationId === here).map((view) => view.instanceId), ...viewChanges.instancesOf(here)])];
+              const page = await latest.current.timelinePage(here, { kind: "latest" }, undefined, named.slice(0, TIMELINE_PAGE_MAX_INSTANCES));
+              viewChanges.observe(here, page.instances, page.metadata.updatedAt);
+            },
+            live: (conversation, instanceId) => latest.current.liveWidget(conversation, instanceId),
+            invoke: (conversation, instanceId, invocation) => latest.current.invokeAction(conversation, instanceId, invocation),
+          },
+        },
       }),
     };
   });

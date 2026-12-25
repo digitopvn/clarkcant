@@ -22,8 +22,8 @@ interface Member {
   groupId: GroupId | null;
 }
 
-/** `at`: when it was done, or done again. It says whether this or a change inside a view was the newer. */
-export type CanvasStep = StepTaken & { at?: string };
+/** `order`: where it stands among what was done here, changes inside views included (`view-changes.ts`). */
+export type CanvasStep = StepTaken & { order?: number };
 
 type StepTaken =
   /** `commandId`: the one command that arranged them all, which the node can take back exactly. */
@@ -49,7 +49,7 @@ export interface CanvasHistoryDeps {
   edit: (change: SceneEdit) => SceneDispatch;
   select: (itemIds: readonly ItemId[]) => void;
   changed: (can: { undoable: boolean; redoable: boolean }) => void;
-  now?: () => Date;
+  order?: () => number;
 }
 
 /** `kept`: the change could not be sent now, so the step is still there for later. */
@@ -97,7 +97,7 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
   let together: CanvasStep[] | undefined;
   /** Counts every change to what can be taken back or done again. */
   let version = 0;
-  const stamped = (step: CanvasStep): CanvasStep => ({ ...step, at: (deps.now ?? (() => new Date()))().toISOString() });
+  const stamped = (step: CanvasStep): CanvasStep => ({ ...step, order: deps.order?.() ?? 0 });
 
   const itemOf = (itemId: ItemId): SceneItem | undefined => scene()?.items.find((item) => item.itemId === itemId);
   const groupOf = (groupId: string) => scene()?.groups.find((group) => group.groupId === groupId);

@@ -24,6 +24,7 @@ import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS, type MessageKey } from "./i18n/messages.ts";
 import { compositionPictures, liveCompositionData } from "./composition/composition-view.ts";
 import { tableViewReporterFor } from "./table-view-reports.ts";
+import { viewChanges } from "./canvas/view-changes.ts";
 import { MiniAppSurface, type CompositeSurfaceView, actionForIntent, actsOnWhatIsShown, composedImageRefs, isQueuedIntent } from "./mini-app-surface.tsx";
 import { type FrameSource, WidgetFrame } from "./WidgetFrame.tsx";
 import {
@@ -414,6 +415,7 @@ export function PinnedLiveSurface({
       if (submitted !== queue.submitted) return true;
       // Overtaken: the frame was removed while this was read, and what it saved last may be missing from it.
       if (reads !== frameReads.current && resolved.kind === "isolated-frame") return true;
+      viewChanges.observeLive(conversationId, resolved);
       setLive((previous) => keepMountedFrame(previous, resolved));
       setGraphReadThrough(submitted);
       queue.lost = false;
@@ -439,6 +441,9 @@ export function PinnedLiveSurface({
     if (fresh.kind !== "isolated-frame" || fresh.frame === null) throw new Error("");
     return { url: client.nodeUrl(fresh.frame.url), urlExpiresAt: fresh.frame.urlExpiresAt };
   }, [client, conversationId, instanceId]);
+
+  // Taken back by words rather than by a press here: read what the node holds now.
+  useEffect(() => viewChanges.watch(instanceId, () => void load()), [instanceId, load]);
 
   // Skipped on the first render on purpose: the claim effect already reads the surface, and a second read of the
   // same revision would be noise. Only a change means a spoken action landed.
@@ -1035,6 +1040,7 @@ export function PinnedLiveSurface({
             : (intent, onSettled) => {
                 const action = actionForIntent(live.spec.actions, intent);
                 if (action === undefined) return onSettled?.("refused");
+                onSettled = viewChanges.noting(conversationId, instanceId, intent, onSettled);
                 if (isQueuedIntent(intent.action)) {
                   const queue = graphQueue.current;
                   queue.pending += 1;
