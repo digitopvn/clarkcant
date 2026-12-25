@@ -4,6 +4,7 @@ import { extname, join } from "node:path";
 
 import {
   ARTIFACT_LIMITS,
+  ARTIFACT_EXPORT_TYPES,
   ARTIFACT_MIME_ALLOWLIST,
   artifactAcceptMatches,
   artifactNameSchema,
@@ -197,7 +198,7 @@ export function createDevArtifactBroker(input: {
         return { status: "ok", ref: artifact.ref, chunkBase64: Buffer.from(bytes).toString("base64"), eof: range.eof };
       }
       case "create": {
-        if (!ARTIFACT_MIME_ALLOWLIST.includes(request.mimeType)) {
+        if (!ARTIFACT_MIME_ALLOWLIST.includes(request.mimeType) && !ARTIFACT_EXPORT_TYPES.includes(request.mimeType)) {
           return refuse("ARTIFACT_TYPE_UNSUPPORTED", `${request.mimeType} is not a type a widget may create`);
         }
         const name = request.name === undefined || request.name.trim() === "" ? defaultArtifactName(request.mimeType) : request.name;
@@ -252,6 +253,9 @@ export function createDevArtifactBroker(input: {
         if (request.op === "export") {
           record("export", { ...artifact.ref, name: request.suggestedName });
           return { status: "ok", ref: artifact.ref };
+        }
+        if (ARTIFACT_EXPORT_TYPES.includes(artifact.ref.mimeType)) {
+          return refuse("ARTIFACT_TYPE_UNSUPPORTED", "that file is a copy for saving, not one to attach");
         }
         /*
          * Named as a node names it: the widget's proposal, or the artifact's own name, sanitized either way — and only on

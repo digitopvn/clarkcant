@@ -12,6 +12,8 @@ import {
   artifactAcceptMatches,
   checkArtifactRange,
   classifyAttachment,
+  isArtifactExportType,
+  validateArtifactCandidate,
   decideArtifactAccess,
   defaultArtifactName,
   normalizePickedType,
@@ -61,6 +63,7 @@ import {
   removeBlob,
   removeStagedBlob,
   sealStagedBlob,
+  sniffArtifactType,
   sniffContentType,
   stagingDir,
   writeBlob,
@@ -295,12 +298,12 @@ export function checkWorkingArtifactCandidate(
   input: { principalId: string; instanceId: string; mimeType: string; name?: string | undefined },
 ): BrokerResult<{ mimeType: string; name: string }> {
   const mimeType = input.mimeType.trim().toLowerCase();
-  if (classifyAttachment({ mime: mimeType }) === undefined) {
+  if (classifyAttachment({ mime: mimeType }) === undefined && !isArtifactExportType(mimeType)) {
     return refuse("ARTIFACT_TYPE_UNSUPPORTED", `${mimeType === "" ? "an empty content type" : mimeType} is not a type a widget may create`);
   }
   const suggested = stripBidiControls(input.name ?? "");
   const name = suggested.trim() === "" ? defaultArtifactName(mimeType) : suggested;
-  const checked = validateAttachmentCandidate({
+  const checked = validateArtifactCandidate({
     filename: name,
     mime: mimeType,
     sizeBytes: 0,
@@ -518,7 +521,7 @@ export function appendArtifactChunk(
     return refuse("ARTIFACT_TOO_LARGE", `an artifact may be at most ${ARTIFACT_LIMITS.maxBytes} bytes`);
   }
   // The artifact's own bytes are already in the usage; only the new chunk is added to it.
-  const quota = validateAttachmentCandidate({
+  const quota = validateArtifactCandidate({
     filename: record.name,
     mime: record.mimeType,
     sizeBytes: input.bytes.byteLength,
@@ -579,7 +582,7 @@ export function finalizeArtifact(
   const emptyText = staged.bytes.byteLength === 0 && EMPTY_TEXT_TYPES.has(record.mimeType);
   const sniffed = emptyText
     ? { ok: true as const, mime: record.mimeType, extension: ARTIFACT_EXTENSIONS[record.mimeType]?.[0] ?? "txt" }
-    : sniffContentType(staged.bytes, record.mimeType);
+    : sniffArtifactType(staged.bytes, record.mimeType);
   if (!sniffed.ok) return refuseAsAttachment(sniffed);
   if (sniffed.mime !== record.mimeType) {
     return refuse("ARTIFACT_TYPE_MISMATCH", `the bytes are ${sniffed.mime} but the artifact was created as ${record.mimeType}`);
@@ -655,6 +658,7 @@ export function attachArtifact(
   if (existing !== undefined) {
     return { ok: true, ref: artifactRefFromRecord(record), attachmentRef: attachmentRefFromRecord(existing) };
   }
+  if (isArtifactExportType(record.mimeType)) return refuse("ARTIFACT_TYPE_UNSUPPORTED", "that file is a copy for saving, not one to attach");
   const blob = readBlob({ dataDir: deps.dataDir, blobPath: record.blobPath });
   if (!blob.ok) return refuse("ARTIFACT_BYTES_MISSING", blob.message);
   const sniffed = sniffContentType(blob.bytes, record.mimeType);

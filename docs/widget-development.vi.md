@@ -2051,6 +2051,10 @@ Kiểu đã ship là `WidgetAuthorApi` trong `packages/widget-sdk/src/index.ts`.
   không available. `actions.subscribe(handler)` được gọi khi điều đó thay đổi. Host chỉ gửi thông tin này cho binding
   có service phía sau, và chỉ khi câu trả lời thay đổi. Hãy vô hiệu hoá control đó và hiển thị lý do; phần còn lại của
   widget vẫn hoạt động.
+- `artifacts.create` nhận các kiểu của tệp đính kèm. Nó còn nhận hai kiểu chỉ có để lưu ra, tài liệu Word
+  (`application/vnd.openxmlformats-officedocument.wordprocessingml.document`) và hình SVG (`image/svg+xml`): tạo,
+  `finalize`, `export` rồi `discard`. Node kiểm tra byte của chúng, không bao giờ đính kèm vào cuộc trò chuyện, không đọc
+  cho Clark, và không phục vụ chúng để hiện ngay trong trang.
 - `host.resize({ height })` được host tôn trọng: host đặt chiều cao frame theo yêu cầu, giới hạn trong 80–1200 px.
   Frame mở ở 200 px cho tới khi widget yêu cầu.
 - Các message host gửi trước khi runtime của SDK load xong được đệm lại và phát lại đúng thứ tự, nên message
