@@ -5,6 +5,7 @@ import type { GatewayClient } from "../api.ts";
 import { useLocale, useT } from "../i18n/locale-context.tsx";
 import { returnFocusTarget } from "../Modal.tsx";
 import { keepTabIn } from "../tab-loop.ts";
+import type { Creation } from "./creation-progress.ts";
 import { type ArtifactCreateRequest, itemMeta, kindById, LibraryBrowse } from "./library-browse.tsx";
 import { LibraryFileView, type FileViewClient } from "./library-file-view.tsx";
 import { LibraryIcon } from "./library-icons.tsx";
@@ -39,6 +40,9 @@ export interface ArtifactLibraryProps {
   onCreate: (request: ArtifactCreateRequest) => void;
   /** Whether the person can be taken to this conversation now. */
   canShowConversation: (conversationId: string) => boolean;
+  /** What a create tile started and is still being made. */
+  creating?: Creation | undefined;
+  onCancelCreating?: () => void;
   now?: () => Date;
 }
 
@@ -52,6 +56,8 @@ export function ArtifactLibrary({
   onOpen,
   onCreate,
   canShowConversation,
+  creating,
+  onCancelCreating,
   now = () => new Date(),
 }: ArtifactLibraryProps): ReactElement {
   const t = useT();
@@ -99,6 +105,14 @@ export function ArtifactLibrary({
       returnFocusTarget(opener)?.focus();
     };
   }, []);
+
+  // Once the reply that was making something ends, the list is read again, so what it made is in it.
+  const making = creating !== undefined;
+  const wasMaking = useRef(making);
+  useEffect(() => {
+    if (wasMaking.current && !making) setAttempt((current) => current + 1);
+    wasMaking.current = making;
+  }, [making]);
 
   const closeView = useCallback(() => setViewing(undefined), []);
 
@@ -263,6 +277,8 @@ export function ArtifactLibrary({
                 onClose();
               }}
               onOpenItem={openItem}
+              creating={creating}
+              onCancelCreating={onCancelCreating}
             />
           )}
         </div>

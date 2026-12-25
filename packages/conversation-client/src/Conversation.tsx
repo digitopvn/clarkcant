@@ -757,6 +757,7 @@ export function Conversation({
     composerInput,
     showComposer: () => setVoiceOpen(false),
     t: localeState.t,
+    turn: { busy, sentText: pendingUser?.text, segments: live, stop },
   });
 
   /**

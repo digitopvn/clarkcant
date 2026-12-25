@@ -4,6 +4,8 @@ import type { ReactElement } from "react";
 import { useLocale, useT } from "../i18n/locale-context.tsx";
 import type { LocaleChoice } from "../i18n/locale.ts";
 import type { MessageKey } from "../i18n/messages.ts";
+import type { Creation } from "./creation-progress.ts";
+import { LibraryCreationCard } from "./library-creation-card.tsx";
 import { relativeTime, sizeLabel } from "./library-format.ts";
 import { LibraryIcon } from "./library-icons.tsx";
 import { CardPreview, type PreviewClient } from "./library-preview.tsx";
@@ -71,6 +73,9 @@ export interface LibraryBrowseProps {
   onRetry: () => void;
   onCreate: (request: ArtifactCreateRequest) => void;
   onOpenItem: (item: ArtifactLibraryItem) => void;
+  /** What a create tile started and is still being made. */
+  creating?: Creation | undefined;
+  onCancelCreating?: (() => void) | undefined;
 }
 
 export function LibraryBrowse({
@@ -86,12 +91,20 @@ export function LibraryBrowse({
   onRetry,
   onCreate,
   onOpenItem,
+  creating,
+  onCancelCreating,
 }: LibraryBrowseProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   const kinds = data?.kinds ?? [];
   const creatable = kinds.filter((kind) => kind.create !== undefined);
   const chips = kinds.filter((kind) => kind.count > 0 || kind.id === kindId);
+  // Shown while the list it would appear in is on screen: every kind, or its own.
+  const making = creating !== undefined && asked === "" && (kindId === undefined || kindId === creating.kindId) ? creating : undefined;
+  const makingCard =
+    making === undefined ? null : (
+      <LibraryCreationCard creation={making} kind={kindById(kinds, making.kindId)} onCancel={() => onCancelCreating?.()} />
+    );
 
   /** A card that could only be opened by leaving for another conversation, when the person cannot be taken there now. */
   const blocked = (item: ArtifactLibraryItem): boolean =>
@@ -160,12 +173,13 @@ export function LibraryBrowse({
         <p className="cc-library-state" role="status">
           {t("artifacts.loading")}
         </p>
-      ) : data.items.length === 0 ? (
+      ) : data.items.length === 0 && making === undefined ? (
         <p className="cc-library-state" role="status">
           {asked === "" ? t("artifacts.empty") : t("artifacts.noMatch").replace("{query}", () => asked)}
         </p>
       ) : (
         <ul className="cc-library-grid" aria-label={t("artifacts.itemsAria")} aria-busy={status === "loading"}>
+          {makingCard}
           {data.items.map((item) => {
             const icon = kindById(kinds, item.kindId)?.icon ?? "file";
             const held = blocked(item);
