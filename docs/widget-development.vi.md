@@ -164,7 +164,8 @@ Reader cũng từ chối manifest khi:
 `id` của package là tên reverse-DNS đơn giản như `com.example.notes`: ít nhất hai đoạn nối bằng dấu chấm, mỗi đoạn gồm
 chữ cái, chữ số, `-` và `_`, bắt đầu và kết thúc bằng chữ cái hoặc chữ số, tối đa 160 ký tự. `clark widget test`, `pack`
 và `publish` báo lỗi với mọi id khác, và node trả `400 PACKAGE_ID_INVALID` chứ không cài. Package đã cài trước quy tắc này
-giữ nguyên id, vẫn nạp và cập nhật được.
+giữ nguyên id, vẫn nạp và cập nhật được. `clarkcant-marketplace` chỉ liệt kê một tập hẹp hơn: id viết thường,
+đoạn đầu chỉ gồm chữ và số, không có `_`; `test` và `publish` cảnh báo về id sẽ bị từ chối ở đó, nhưng không làm lỗi.
 
 Mỗi widget id chỉ thuộc về một package đã cài trên một node. Cài, khôi phục hay quay lại bản trước của một package sẽ trả
 `409 WIDGET_ID_TAKEN` khi một package đã cài khác đang giữ một id mà nó sắp nhận mới, nên hãy đặt id widget dưới package

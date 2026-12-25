@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { runCli } from "../src/cli.ts";
 import { runConformance } from "../src/conformance.ts";
@@ -617,5 +617,46 @@ describe("a package id that is not a plain reverse-DNS name", () => {
 
     expect(result.ok).toBe(false);
     expect(result.checks.filter((check) => check.status === "fail").map((check) => check.id)).toEqual(["schema.package.id"]);
+  });
+});
+
+describe("a package id the marketplace would not list", () => {
+  it.each(["com.Example.notes", "com.example.my_notes", "my-org.notes", "1com.example.notes"])(
+    "warns about %s without failing conformance",
+    async (id) => {
+      const root = await tempPackage();
+      const path = join(root, "clarkcant.json");
+      const manifest = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+      writeFileSync(path, JSON.stringify({ ...manifest, id }));
+
+      const check = runConformance(root).checks.find((entry) => entry.id === "schema.package.id");
+
+      expect(check?.status).toBe("pass");
+      expect(check?.warning).toContain("clarkcant-marketplace would not list");
+    },
+  );
+
+  it("says so when it is published, and prepares the entry all the same", async () => {
+    const root = await tempPackage();
+    const path = join(root, "clarkcant.json");
+    const manifest = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    writeFileSync(path, JSON.stringify({ ...manifest, id: "com.Example.notes" }));
+    const written: string[] = [];
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => written.push(String(chunk)) > 0);
+    try {
+      expect(await runCli(["widget", "publish", root])).toBe(0);
+    } finally {
+      stderr.mockRestore();
+    }
+    expect(written.join("")).toContain("warning: clarkcant-marketplace would not list com.Example.notes");
+  });
+
+  it("says nothing about an id it lists", async () => {
+    const root = await tempPackage();
+    const path = join(root, "clarkcant.json");
+    const manifest = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    writeFileSync(path, JSON.stringify({ ...manifest, id: "com.example.my-notes" }));
+
+    expect(runConformance(root).checks.some((entry) => entry.id === "schema.package.id")).toBe(false);
   });
 });

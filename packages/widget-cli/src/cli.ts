@@ -686,6 +686,10 @@ function publish(root: string, requested: "npm" | "local" | undefined): number {
       "warning: " + definitionsPath + " is missing, so this version was not checked against the last one; keep that file under version control.\n",
     );
   }
+  // Said on success too, where the report is not printed: a listing that would be refused later is worth knowing now.
+  for (const check of result.checks) {
+    if (check.warning !== undefined) process.stderr.write(`warning: ${check.warning}\n`);
+  }
   packed.write();
   writeFileSync(entryPath, JSON.stringify(parsed.data, null, 2));
   writeFileSync(definitionsPath, JSON.stringify(nextDefinitions, null, 2));
