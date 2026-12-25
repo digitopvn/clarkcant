@@ -942,7 +942,8 @@ dùng đang kéo.
 - **Chỉnh sửa không tới được node được báo ngay.** Khi yêu cầu không tới được node, trang kiểm tra kết nối, giữ thay đổi
   trên màn hình, nói rằng chưa xác nhận đã lưu, và giữ lời của nó trong tab, nên tải lại trang không làm mất. Khi node trả
   lời lại, thay đổi được đối chiếu với bản node đang giữ: nếu node đã có thì không nói gì thêm, nếu chưa thì được đề nghị
-  sửa lại như ở trên.
+  sửa lại như ở trên. Điều người dùng viết đè lên trong lúc đó thay cho thay đổi ấy, nên giá trị cũ của chính họ không bao
+  giờ được đề nghị lại.
 - **Thay đổi trên nhiều dòng có thể chờ.** Một đề xuất liệt kê từng dòng và tổng trước và sau, chưa dời gì, rồi được áp
   dụng hoặc bỏ đi.
 - **Nói rõ giá trị từ đâu ra.** Mỗi giá trị là do người dùng cho, từ tệp, do Clark nói là từ tệp (`stated`), được tính,

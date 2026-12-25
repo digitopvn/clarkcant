@@ -48,6 +48,57 @@ export function withUnkept(entries: readonly UnkeptEdit[], entry: UnkeptEdit): U
   return [...entries.filter((held) => held.gesture !== entry.gesture), entry].slice(-MAX_UNKEPT);
 }
 
+/**
+ * What is left of an earlier change once the person has written over it: their last value is the one that counts.
+ *
+ * Only what the later edit writes is taken out, so the rest of an earlier one is still theirs to put back. A row added
+ * earlier takes the later values, since the row it would be written on does not exist until it is added again.
+ */
+export function overwritten(earlier: UnkeptEdit["edit"], later: CompositionEdit, spec: CompositionDataSpec, added?: string): CompositionEdit | undefined {
+  if (later.kind === "rank") return earlier.kind === "rank" && earlier.table === later.table ? undefined : earlier;
+  if (later.kind === "sketch") return earlier.kind === "sketch" && earlier.section === later.section ? undefined : earlier;
+  if (later.kind === "part") return earlier.kind === "part" && earlier.section === later.section ? undefined : earlier;
+  if (later.kind === "gap") return earlier.kind === "gap" && earlier.gap === later.gap ? undefined : earlier;
+  if (!("row" in later) || !("table" in later)) return earlier;
+  if (earlier.kind === "add") {
+    if (earlier.table !== later.table || added !== later.row) return earlier;
+    if (later.kind === "remove") return undefined;
+    return later.kind === "set" ? { ...earlier, cells: { ...earlier.cells, ...later.cells } } : earlier;
+  }
+  if (!("row" in earlier) || !("table" in earlier) || earlier.table !== later.table || earlier.row !== later.row) return earlier;
+  if (later.kind === "remove") return undefined;
+  if (later.kind === "place") return earlier.kind === "place" ? undefined : earlier;
+  const table = spec.tables.find((entry) => entry.key === later.table);
+  const interval = table?.roles?.interval;
+  const written: readonly (string | undefined)[] =
+    later.kind === "set" ? Object.keys(later.cells)
+    : later.kind === "move" ? [later.start === undefined ? undefined : interval?.start, later.duration === undefined ? undefined : interval?.duration]
+    : later.kind === "choose" ? [table?.roles?.choose?.field]
+    : [];
+  if (earlier.kind === "choose") return written.includes(table?.roles?.choose?.field) ? undefined : earlier;
+  if (earlier.kind === "set") {
+    const left = Object.entries(earlier.cells).filter(([field]) => !written.includes(field));
+    return left.length === Object.keys(earlier.cells).length ? earlier : left.length === 0 ? undefined : { ...earlier, cells: Object.fromEntries(left) };
+  }
+  if (earlier.kind === "move" && interval !== undefined) {
+    const { start, duration, ...move } = earlier;
+    const keptStart = written.includes(interval.start) ? undefined : start;
+    const keptDuration = written.includes(interval.duration) ? undefined : duration;
+    if (keptStart === start && keptDuration === duration) return earlier;
+    if (keptStart === undefined && keptDuration === undefined) return undefined;
+    return { ...move, ...(keptStart === undefined ? {} : { start: keptStart }), ...(keptDuration === undefined ? {} : { duration: keptDuration }) };
+  }
+  return earlier;
+}
+
+/** One change not yet kept, as it stands after the person's later one; nothing when all of it was written over. */
+export function afterLater<T extends Omit<UnkeptEdit, "answer" | "base">>(held: T, later: CompositionEdit, gesture: string, spec: CompositionDataSpec): T | undefined {
+  // The moves of one gesture replace each other by name, and a proposal writes nothing yet.
+  if (held.gesture === gesture || held.operation !== "data.edit") return held;
+  const left = overwritten(held.edit, later, spec, held.summary?.row);
+  return left === undefined ? undefined : left === held.edit ? held : { ...held, edit: left };
+}
+
 /** Forget what a later change of the same gesture has replaced, now that the node kept that one. */
 export function withoutGesture(entries: readonly UnkeptEdit[], gesture: string): readonly UnkeptEdit[] {
   return entries.some((entry) => entry.gesture === gesture) ? entries.filter((entry) => entry.gesture !== gesture) : entries;
@@ -117,6 +168,19 @@ export function readUnkept(instanceId: string, storage = tabStorage()): UnkeptEd
     });
   } catch {
     return [];
+  }
+}
+
+/** Put every change kept through a reload past `change`, in the order they were made. */
+export function reviseUnkept(instanceId: string, change: (entry: UnkeptEdit) => UnkeptEdit | undefined, storage = tabStorage()): void {
+  try {
+    const kept = readUnkept(instanceId, storage);
+    const next = kept.flatMap((entry) => change(entry) ?? []);
+    if (next.length === kept.length && next.every((entry, index) => entry === kept[index])) return;
+    if (next.length === 0) storage?.removeItem(storageKey(instanceId));
+    else storage?.setItem(storageKey(instanceId), JSON.stringify(next));
+  } catch {
+    // As for `rememberUnkept`.
   }
 }
 

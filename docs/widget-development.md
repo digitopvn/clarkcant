@@ -942,7 +942,8 @@ than a page can redo while a person drags.
 - **An edit the node never got is said at once.** When the request cannot reach the node, the page checks the connection,
   keeps the change on screen, says it is not confirmed as saved, and keeps the words in the tab, so a reload does not lose
   them. Once the node answers again the change is compared with what the node holds: already there, nothing more is said;
-  otherwise it is offered as above.
+  otherwise it is offered as above. What the person writes over it in the meantime replaces it, so an older value of
+  theirs is never offered back.
 - **A change to many rows can wait.** A proposed one lists each row and total before and after, moves nothing, and is
   applied or dropped.
 - **Where a value came from is said.** Each value is from the person, from a file, said by Clark to be from a file (`stated`),
