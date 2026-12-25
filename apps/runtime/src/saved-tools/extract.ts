@@ -518,7 +518,8 @@ function dataSection(work: Extraction, section: CompositionSection): Record<stri
   if (collected === undefined) return work.leave(section, "value");
   // A part's own unit is the unit of what it draws, when the values and headings did not say one.
   if (typeof props.unit === "string") {
-    const named = Array.isArray(props.series) ? props.series.filter((name): name is string => typeof name === "string") : [];
+    const series = props.series ?? props.y;
+    const named = Array.isArray(series) ? series.filter((name): name is string => typeof name === "string") : [];
     const drawn = named.length > 0 ? named : collected.input.fields.filter((field) => field.cell === "number").slice(0, 1).map((field) => field.key);
     for (const key of drawn) giveUnit(collected, key, unitNamed(props.unit));
   }

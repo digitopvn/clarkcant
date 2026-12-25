@@ -23,15 +23,17 @@ import {
   findCompositionByInstance,
   findCompositionByMessage,
   getPresentationBundle,
+  insertAttachment,
   insertLocalImage,
   tombstonePresentationBundle,
 } from "@clarkcant/storage";
 import { definitionDigest } from "@clarkcant/widget-host";
 
+import { writeBlob } from "../src/blobs.ts";
 import { type ComposeDeps, rowsBySlotOf } from "../src/compose-mini-app.ts";
 import { compileLayout, composeLayout } from "../src/compose-layout.ts";
 import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
-import { publishMiniAppData } from "../src/mini-app-data.ts";
+import { publishMiniAppData, resolveLiveSections } from "../src/mini-app-data.ts";
 import { createModelTurn } from "../src/model-turn.ts";
 import { bootNodeServices, buildTimeline, type NodeServices } from "../src/services.ts";
 import { buildViewCatalog } from "../src/view-catalog.ts";
@@ -349,6 +351,137 @@ describe("placing the person's pictures in a layout", () => {
   it("refuses a gallery or carousel when the node holds no picture to show", () => {
     expect(problemsOf(leaf("canvas.gallery@1"))).toContain("asks for pictures, and there is no imported image on this node to show");
     expect(problemsOf(leaf("canvas.carousel@1"))).toContain("asks for pictures");
+  });
+});
+
+describe("placing what the model wrote and a file this conversation holds", () => {
+  const CODE_LEAF = leaf("canvas.code@1", { path: "src/add.ts", language: "ts", code: "export const add = (a: number, b: number) => a + b;" });
+  const DIFF_LEAF = leaf("canvas.diff@1", {
+    files: [{ path: "src/add.ts", hunks: [{ oldStart: 1, newStart: 1, lines: [{ kind: "remove", text: "old line" }, { kind: "add", text: "new line" }] }] }],
+  });
+  const TREE_LEAF = leaf("canvas.tree@1", { title: "Folders", nodes: [{ id: "src", label: "src", children: [{ id: "add", label: "add.ts" }] }] });
+  const SALES = { name: "sales", columns: ["month", "revenue", "cost"], rows: [{ month: "Jan", revenue: 10, cost: 4 }, { month: "Feb", revenue: 14, cost: 6 }] };
+
+  function store(layout: unknown, messageId: string, statedDatasets?: { name: string; columns: string[]; rows: Record<string, unknown>[] }[]) {
+    return composeLayout(compose, {
+      conversationId: CONVERSATION,
+      messageId,
+      principalId: PRINCIPAL,
+      intent: "",
+      layout,
+      ...(statedDatasets === undefined ? {} : { statedDatasets: statedDatasets as never }),
+    });
+  }
+
+  function attach(attachmentId: string, text: string, conversationId = CONVERSATION): void {
+    const bytes = new TextEncoder().encode(text);
+    const blob = writeBlob({ dataDir: dir, bytes, extension: "txt" });
+    insertAttachment(db(), {
+      attachmentId,
+      principalId: PRINCIPAL,
+      conversationId,
+      filename: "notes.txt",
+      mime: "text/plain",
+      kind: "text",
+      sizeBytes: bytes.byteLength,
+      sha256: blob.digest,
+      blobPath: blob.blobPath,
+      createdAt: AT,
+    } as never);
+  }
+
+  it("places code, a diff, a tree and a diagram beside each other, each with its own words", () => {
+    const diagram = leaf("canvas.diagram@1", { layout: "tree", mermaid: "flowchart TB\n  Start[Start here] --> Done[All done]" });
+    const outcome = store({ kind: "grid", columns: 2, children: [CODE_LEAF, DIFF_LEAF, TREE_LEAF, diagram] }, "msg_content");
+    expect(outcome).toMatchObject({ ok: true });
+    const bundle = findBundleForMessage(db(), "msg_content", PRINCIPAL);
+    expect(bundle?.sections.map((section) => [section.sectionId, section.slot])).toEqual([
+      ["code-1", "code"],
+      ["diff-1", "diff"],
+      ["tree-1", "tree"],
+      ["diagram-1", "diagram"],
+    ]);
+    const text = bundle?.sections.map((section) => section.textAlternative) ?? [];
+    expect(text[0]).toContain("export const add");
+    expect(text[1]).toContain("+new line");
+    expect(text[2]).toContain("add.ts");
+    expect(text[3]).toContain("Start here");
+    // The mermaid the model wrote is read by the node; only the nodes and edges it found are stored.
+    expect(bundle?.sections[3]?.props).not.toHaveProperty("mermaid");
+    expect(bundle?.sections[3]?.props).toMatchObject({ layout: "tree", nodes: expect.arrayContaining([expect.objectContaining({ label: "Start here" })]) });
+    // A content part acts through no binding of its own.
+    expect(bundle?.composition.actions).toEqual([]);
+  });
+
+  it("lets a tree and a diagram selection write the surface's state", () => {
+    const outcome = composeLayout(compose, {
+      conversationId: CONVERSATION,
+      messageId: "msg_pick",
+      principalId: PRINCIPAL,
+      intent: "",
+      state: { picked: { type: "string", initial: "" } },
+      layout: { kind: "row", children: [{ ...TREE_LEAF, on: [{ event: "tree.select", steps: [{ op: "select-field", key: "picked", field: "selectedId" }] }] }] },
+    });
+    expect(outcome).toMatchObject({ ok: true });
+    expect(findCompositionByMessage(db(), "msg_pick", PRINCIPAL)?.actions.map((action) => action.sectionId)).toEqual(["tree-1"]);
+  });
+
+  it("draws area and scatter charts from the rows this turn stated, and reads them back live", () => {
+    const outcome = store(
+      {
+        kind: "stack",
+        children: [
+          leaf("canvas.area@1", { datasetRef: "sales", x: "month", y: ["revenue", "cost"] }),
+          leaf("canvas.scatter@1", { datasetRef: "sales", x: "cost", y: ["revenue"] }),
+        ],
+      },
+      "msg_xy",
+      [SALES],
+    );
+    expect(outcome).toMatchObject({ ok: true });
+    const composition = findCompositionByMessage(db(), "msg_xy", PRINCIPAL);
+    if (composition === undefined) throw new Error("nothing stored");
+    expect(composition.sections.map((section) => section.slot)).toEqual(["area", "scatter"]);
+    expect(composition.sections[0]?.dataRefs[0]).toMatch(/^stated_/u);
+    expect(composition.sections[0]?.textAlternative).toContain("revenue");
+    const live = resolveLiveSections(compose, { principalId: PRINCIPAL, composition, state: {} });
+    expect(live.sections.map((section) => section.rows)).toEqual([SALES.rows, SALES.rows]);
+    expect(live.availability).toMatchObject({ "area-1": "cached", "scatter-1": "cached" });
+  });
+
+  it("refuses an area chart with no stated rows, or a field its rows do not have", () => {
+    const missing = store(leaf("canvas.area@1", { datasetRef: "sales", x: "month", y: ["revenue"] }), "msg_no_rows");
+    expect(missing).toMatchObject({ ok: false });
+    expect(missing.ok ? "" : (missing.problems ?? []).join(" ")).toContain("naming a dataset in this call's top-level data");
+    const wrong = store(leaf("canvas.area@1", { datasetRef: "sales", x: "month", y: ["profit"] }), "msg_wrong_field", [SALES]);
+    expect(wrong.ok ? "" : (wrong.problems ?? []).join(" ")).toContain("profit");
+  });
+
+  it("pages a text file this conversation holds into a document part", () => {
+    attach("att_notes", "Alpha line\nBravo line");
+    const outcome = store(leaf("canvas.document@1", { attachmentId: "att_notes", title: "My notes" }), "msg_document");
+    expect(outcome).toMatchObject({ ok: true });
+    const section = findBundleForMessage(db(), "msg_document", PRINCIPAL)?.sections[0];
+    expect(section).toMatchObject({ slot: "document", props: { title: "My notes", documentRef: "attachment:att_notes", name: "notes.txt", pages: ["Alpha line\nBravo line"] } });
+    expect(section?.props).not.toHaveProperty("attachmentId");
+    expect(section?.textAlternative).toContain("notes.txt");
+    expect(section?.textAlternative).toContain("Alpha line");
+  });
+
+  it("refuses a document from another conversation, or pages the model wrote itself", () => {
+    services.runtime.db
+      .prepare("INSERT INTO conversations (conversation_id, title, home_node_id, created_at, updated_at) VALUES (?, NULL, ?, ?, ?)")
+      .run("conv_other", services.runtime.identity.nodeId, AT, AT);
+    attach("att_elsewhere", "Not here", "conv_other");
+    const elsewhere = store(leaf("canvas.document@1", { attachmentId: "att_elsewhere" }), "msg_elsewhere");
+    expect(elsewhere.ok ? "" : (elsewhere.problems ?? []).join(" ")).toContain("there is no file with that attachmentId");
+    const written = store(leaf("canvas.document@1", { pages: ["made up"], name: "fake.txt" }), "msg_written");
+    expect(written.ok ? "" : (written.problems ?? []).join(" ")).toContain("not something a model sets");
+  });
+
+  it("still refuses a board, whose moves need a widget of its own", () => {
+    const outcome = store(leaf("canvas.board@1", { columns: [] }), "msg_board");
+    expect(outcome.ok ? "" : (outcome.problems ?? []).join(" ")).toContain("place it with its own show_view");
   });
 });
 

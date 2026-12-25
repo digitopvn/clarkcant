@@ -801,7 +801,9 @@ function rowsForSlot(
     case "metrics":
       return { rows: published.metrics.rows, state: published.metrics.rows.length === 0 ? "missing" : "live" };
     case "trend":
-    case "table": {
+    case "table":
+    case "area":
+    case "scatter": {
       const ref = section.props.datasetRef;
       if (typeof ref !== "string" || section.dataRefs.length !== 1 || section.dataRefs[0] !== ref) {
         return { rows: undefined, state: "missing" };

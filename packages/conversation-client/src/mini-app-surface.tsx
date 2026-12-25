@@ -11,9 +11,11 @@ import {
   MAX_GRAPH_LIST,
   MAP_SELECT_OPERATION,
   MAP_VIEW_OPERATION,
+  MEDIA_VIEW_OPERATION,
   type PartRows,
   PICKS_SELECT_EVENT,
   TRACK_SELECT_EVENT,
+  XY_CHART_VIEW_OPERATION,
   applyGraphEvent,
   describeLayout,
   graphFeedState,
@@ -181,12 +183,14 @@ export const STATE_EVENT_OPERATION = "state.event";
 
 /**
  * These events describe the local view. Only a declared graph rule can report one to the node, through
- * `state.event`. For maps this keeps the camera local even when a selection drives another section.
+ * `state.event`. For maps this keeps the camera local even when a selection drives another section. A chart's hidden
+ * series and a document's page stay on the page too: a part of a composed surface has no binding to keep them.
  * A calendar's selected day still goes to `date.select`, which the surface itself answers.
  */
 const VIEW_EVENTS: ReadonlySet<string> = new Set([
   "query.change", "selection.change", "calendar.view", "timeline.select", "tree.select", "tree.toggle", "diagram.select",
   "media.select", MAP_SELECT_OPERATION, MAP_VIEW_OPERATION, TRACK_SELECT_EVENT, PICKS_SELECT_EVENT,
+  MEDIA_VIEW_OPERATION, XY_CHART_VIEW_OPERATION,
 ]);
 
 export function emitSurfaceIntent(onIntent: MiniAppSurfaceProps["onIntent"], intent: SurfaceIntent): void {

@@ -185,13 +185,13 @@ afterEach(async () => {
 });
 
 describe("the model's vocabulary", () => {
-  it("offers both only on a node that has a media policy, and keeps them out of layouts", () => {
+  it("offers both only on a node that has a media policy, and lists only the document for layouts", () => {
     const withMedia = buildViewCatalog(services.conductor, undefined, undefined, media()).map((view) => view.id);
     expect(withMedia).toEqual(expect.arrayContaining([AUDIO.id, DOCUMENT.id]));
     expect(buildViewCatalog(services.conductor).map((view) => view.id)).not.toContain(AUDIO.id);
     const leaves = layoutLeafWidgets(services.compose.registry);
     expect(leaves).not.toContain(AUDIO.id);
-    expect(leaves).not.toContain(DOCUMENT.id);
+    expect(leaves).toContain(DOCUMENT.id);
     const audio = buildViewCatalog(services.conductor, undefined, undefined, media()).find((view) => view.id === AUDIO.id);
     expect(audio?.notes).toContain("never plays by itself");
     expect(audio?.notes).toContain("none unless the operator named some");

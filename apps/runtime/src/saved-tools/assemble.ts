@@ -22,6 +22,7 @@ import {
   savedToolPartName,
   savedToolPartsGoneWith,
   SNAPSHOT_TEXT_LIMIT,
+  XY_CHART_KIND,
 } from "@clarkcant/contracts";
 import { primitivePropsProblems } from "@clarkcant/data-canvas";
 import { type CatalogRegistry, definitionDigest, validateProps } from "@clarkcant/widget-host";
@@ -98,8 +99,10 @@ function relabel(shown: unknown, fields: readonly SavedToolField[], units: Fille
 
 /** The series of a chart drawn under one unit, when the new data puts them in different ones. */
 export function chartUnitsDisagree(props: Record<string, unknown>, units: ReadonlyMap<string, SavedToolUnit>): boolean {
-  if (typeof props.unit !== "string" || !Array.isArray(props.series)) return false;
-  const shown = new Set(props.series.filter((name): name is string => typeof name === "string").map((name) => {
+  // A bar or line names its series in `series`; an area or scatter chart names them in `y`.
+  const series = props.series ?? props.y;
+  if (typeof props.unit !== "string" || !Array.isArray(series)) return false;
+  const shown = new Set(series.filter((name): name is string => typeof name === "string").map((name) => {
     const unit = units.get(name);
     return unit === undefined ? "" : unitLabel(unit);
   }));
@@ -111,7 +114,8 @@ function rowSectionProps(section: CompositionSection, recipe: SavedToolRecipe, f
   const { columns, totals, unit, ...settings } = section.props;
   const props: Record<string, unknown> = { ...settings, datasetRef: datasetId };
   if (unit !== undefined) {
-    const series = Array.isArray(section.props.series) ? section.props.series : [];
+    const named = section.props.series ?? section.props.y;
+    const series = Array.isArray(named) ? named : [];
     props.unit = relabel(unit, series.length === 0 ? fields : fields.filter((field) => series.includes(field.key)), filled.units);
   }
   if (Array.isArray(columns)) {
@@ -339,7 +343,7 @@ export function assembleTool(input: AssembleInput): Assembled {
     sections.push({
       sectionId: section.sectionId, slot: section.slot, definitionRef: section.definitionRef, props, dataRefs,
       ...(rows === undefined ? {} : { rows }),
-      textAlternative: stated === undefined
+      textAlternative: stated === undefined || XY_CHART_KIND[entry.definition.id] !== undefined
         ? sectionText(entry.definition, section.slot, props, rows, locale)
         : hostText(locale).miniApp.describeSavedRows(String(props.title || hostText(locale).miniApp.slotTitle.other), stated.rows.length),
     });

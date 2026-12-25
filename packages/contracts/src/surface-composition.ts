@@ -21,8 +21,8 @@ import { effectCategorySchema, instantSchema } from "./primitives.ts";
  * rather than merely intended:
  *
  * 1. **No recursion of content.** A section is a leaf. There is no `sections` field inside a
- *    section, and `props` is checked for a nested `sections` or `layout` key, so a composition
- *    cannot contain a composition. At most twelve sections. A version 2 spec arranges them with a
+ *    section, and `props` is checked for a nested `sections` key or a `layout` object, so a composition
+ *    cannot contain a composition. A `layout` that is a word, as a diagram's "layered" or "tree", is a setting. At most twelve sections. A version 2 spec arranges them with a
  *    bounded `layout` tree (`composition-layout.ts`), but the tree only points at sections by id:
  *    nesting is arrangement, never a second composition.
  * 2. **Nothing executable.** The spec carries definition ids, prop values, opaque data
@@ -74,6 +74,13 @@ export const compositionSlotSchema = z.enum([
   "track",
   "picks",
   "sketch",
+  "area",
+  "scatter",
+  "code",
+  "diff",
+  "tree",
+  "diagram",
+  "document",
 ]);
 export type CompositionSlot = z.infer<typeof compositionSlotSchema>;
 
@@ -443,7 +450,8 @@ export function checkSurfaceCompositionSpec(
     }
 
     for (const nested of ["sections", "layout"]) {
-      if (Object.hasOwn(section.props, nested)) {
+      // A layout tree is an object. A word under the same key is a setting of the widget, not a nested composition.
+      if (Object.hasOwn(section.props, nested) && (nested === "sections" || typeof section.props[nested] !== "string")) {
         problems.push(
           `section "${section.sectionId}" carries a nested "${nested}" prop; compositions are one level deep, and a layout only arranges them`,
         );

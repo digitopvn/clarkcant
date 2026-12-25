@@ -18,26 +18,39 @@ import {
   SECTION_TEXT_LIMIT,
   SNAPSHOT_TEXT_LIMIT,
   ROW_PARTS,
+  XY_CHART_KIND,
   chartRowsProblems,
   checkCompositionGraph,
   checkLayout,
   clipWithMarker,
   deriveTables,
   describeLayout,
+  diagramPropsFromInput,
+  diagramText,
   graphSections,
   mapText,
+  markHiddenCharacters,
   normalizeTableColumns,
   partRowsProblems,
   partText,
   projectPart,
+  readArtifactViewer,
+  readDiagram,
   readMap,
   readStatusCard,
   readTimeline,
+  readTree,
+  readXyChart,
+  artifactViewerText,
   startCompositionDocument,
   statusCardText,
   timelineText,
+  treeText,
+  xyChartData,
+  xyChartProblems,
+  xyChartText,
 } from "@clarkcant/contracts";
-import { STATUS_CARD_KIND, primitivePropsProblems } from "@clarkcant/data-canvas";
+import { ARTIFACT_VIEWER_KIND, STATUS_CARD_KIND, primitivePropsProblems } from "@clarkcant/data-canvas";
 import { type CatalogRegistry, definitionDigest, validateProps } from "@clarkcant/widget-host";
 
 import {
@@ -57,6 +70,7 @@ import {
 } from "./compose-mini-app.ts";
 import { type CompiledTables, readPartRows, readTables } from "./compose-tables.ts";
 import { givenIn } from "./given-values.ts";
+import { readDocumentProps } from "./held-sources.ts";
 import { hostText } from "./host-text.ts";
 import { MAX_COMPOSED_PICTURES, publishMiniAppData } from "./mini-app-data.ts";
 import type { StatedDataset, StatedLayoutDataset } from "./stated-data.ts";
@@ -90,8 +104,8 @@ export type ProposedLayoutNode =
  * The widget families a leaf may be drawn from, and the region each one reads.
  *
  * The region is what decides where a section's rows come from, so a family is listed here only when
- * the node has a real source for it. Media is not a family here: of its widgets, only an imported image and a gallery or
- * carousel of the person's imported pictures have one (see `slotFor`); a video or a YouTube embed has none yet.
+ * the node has a real source for it. Media is not a family here: of its widgets, only an imported image, a gallery or
+ * carousel of the person's imported pictures and a document this conversation holds are placed (see `slotFor`).
  */
 export const SLOT_BY_FAMILY: Readonly<Record<string, CompositionSlot>> = {
   metrics: "metrics",
@@ -119,6 +133,21 @@ const PICTURE_SLOT_BY_DEFINITION: Readonly<Record<string, CompositionSlot>> = {
   "canvas.image@1": "image",
   "canvas.gallery@1": "pictures",
   "canvas.carousel@1": "pictures",
+};
+
+/**
+ * Widgets placed by their own definition rather than by family: what each shows is written in its props, stated in this
+ * call, or read from a file of this conversation, and is checked as its own `show_view` checks it. None acts through a
+ * binding here: a selection stays on the page unless the surface's graph reads it.
+ */
+const SLOT_BY_DEFINITION: Readonly<Record<string, CompositionSlot>> = {
+  "canvas.area@1": "area",
+  "canvas.scatter@1": "scatter",
+  "canvas.code@1": "code",
+  "canvas.diff@1": "diff",
+  "canvas.tree@1": "tree",
+  "canvas.diagram@1": "diagram",
+  "canvas.document@1": "document",
 };
 
 /** How many pictures a gallery or carousel holds, from its own props schema. */
@@ -171,6 +200,7 @@ export function layoutLeafWidgets(registry: CatalogRegistry): string[] {
         SLOT_BY_FAMILY[entry.family] !== undefined ||
         entry.family === "choice" ||
         entry.family === "input" ||
+        SLOT_BY_DEFINITION[entry.definition.id] !== undefined ||
         PICTURE_SLOT_BY_DEFINITION[entry.definition.id] !== undefined,
     )
     .map((entry) => entry.definition.id)
@@ -346,6 +376,11 @@ export interface CompileLayoutInput {
   state?: unknown;
   /** The surface's own tables, already read and checked (`compose-tables.ts`). */
   tables?: CompiledTables;
+  /**
+   * Reads the file a document part names, for this conversation; throws with the reason. Absent where a part is changed
+   * or a saved tool is filled, which read no file.
+   */
+  documentOf?: (props: Record<string, unknown>) => { props: Record<string, unknown>; fallback: string };
   /** The reader's interface language, for the titles, labels and text alternatives the host writes; Vietnamese when absent. */
   locale?: AppIntentLocale;
 }
@@ -480,20 +515,48 @@ export function compileLeaf(
     pictures = picturesForLeaf(input.pictureRefs ?? [], node.pictureAlts, pictureLimit(entry.definition), where, problems);
     if (pictures === undefined) return undefined;
   }
+  // A diagram written as Mermaid is read into nodes and edges, as its own view reads it; a document is read from the file
+  // it names.
+  let proposed = node.props;
+  let document: string | undefined;
+  if (slot === "diagram") {
+    const read = diagramPropsFromInput(node.props);
+    if (!read.ok) {
+      problems.push(`${where} (${entry.definition.id}) cannot be placed: ${read.problems.join("; ")}`);
+      return undefined;
+    }
+    proposed = read.props as Record<string, unknown>;
+  }
+  if (slot === "document") {
+    if (input.documentOf === undefined) {
+      problems.push(`${where} (${entry.definition.id}) reads a file of this conversation; place it in a new view`);
+      return undefined;
+    }
+    try {
+      const read = input.documentOf(node.props);
+      proposed = read.props;
+      document = documentAlternative(read);
+    } catch (error) {
+      problems.push(`${where}: ${error instanceof Error ? error.message : "the document could not be read"}`);
+      return undefined;
+    }
+  }
   // The recipe's defaults for a region, so a leaf that asks for metrics without a title gets the same one the
   // overview gives it, and a save button its label and description.
   const recipe = findTemplate("overview");
-  const requested = { ...fixedRegionProps(recipe, slot, input.locale), ...node.props };
-  const readsRows = slot === "table" || slot === "trend";
+  const requested = { ...fixedRegionProps(recipe, slot, input.locale), ...proposed };
+  // An area or scatter chart names its fields, so it draws only rows this call stated.
+  const namesFields = XY_CHART_KIND[entry.definition.id] !== undefined;
+  const readsRows = slot === "table" || slot === "trend" || namesFields;
   const name = node.props.datasetRef;
   const stated = typeof name === "string" ? input.statedDatasets?.get(name) : undefined;
   const hasStatedData = (input.statedDatasets?.size ?? 0) > 0;
-  if (readsRows && (name !== undefined || hasStatedData) && stated === undefined) {
+  if (readsRows && (namesFields || name !== undefined || hasStatedData) && stated === undefined) {
     problems.push(`${where} (${node.widget}) needs props.datasetRef naming a dataset in this call's top-level data`);
     return undefined;
   }
   if (!readsRows && name !== undefined) {
-    problems.push(`${where} (${node.widget}) cannot use stated data. Remove props.datasetRef or use a table, bar, line or donut leaf`);
+    problems.push(`${where} (${node.widget}) cannot use stated data. Remove props.datasetRef or use a table, bar, line, donut, area or scatter leaf`);
     return undefined;
   }
   const props: Record<string, unknown> = stated === undefined
@@ -534,10 +597,17 @@ export function compileLeaf(
     props,
     dataRefs: props.datasetRef === undefined ? [] : [String(props.datasetRef)],
     ...(rows === undefined ? {} : { rows }),
-    textAlternative: stated === undefined
+    textAlternative: document ?? (stated === undefined || namesFields
       ? sectionText(entry.definition, slot, props, rows, input.locale)
-      : hostText(input.locale).miniApp.describeSavedRows(String(props.title || hostText(input.locale).miniApp.slotTitle.other), stated.rows.length),
+      : hostText(input.locale).miniApp.describeSavedRows(String(props.title || hostText(input.locale).miniApp.slotTitle.other), stated.rows.length)),
   };
+}
+
+/** What a document part says to a reader who cannot see it: what it is, then as much of its text as a part keeps. */
+function documentAlternative(read: { props: Record<string, unknown>; fallback: string }): string {
+  const pages = Array.isArray(read.props.pages) ? read.props.pages.filter((page): page is string => typeof page === "string") : [];
+  const text = markHiddenCharacters(pages.join("\n")).text.trim();
+  return clipWithMarker(text === "" ? read.fallback : `${read.fallback}\n${text}`, SECTION_TEXT_LIMIT);
 }
 
 /** A leaf that shows the surface's own rows: what it draws follows from them, so it is given no data of its own. */
@@ -591,6 +661,11 @@ export function statedLeafProblem(
   dataset: StatedDataset,
   props: Record<string, unknown>,
 ): string | undefined {
+  const fieldsKind = XY_CHART_KIND[node.widget];
+  if (fieldsKind !== undefined) {
+    const found = xyChartProblems(fieldsKind, props, dataset.rows, dataset.columns);
+    return found.length === 0 ? undefined : found.join("; ");
+  }
   if (node.widget === "canvas.table@1") {
     const columns = normalizeTableColumns(props.columns, dataset.rows);
     if (columns.length === 0) return "the table has no columns to show";
@@ -678,7 +753,28 @@ export function sectionText(
   }
   const kind = STATUS_CARD_KIND[definition.id];
   const card = kind === undefined ? undefined : readStatusCard(kind, props);
-  return card === undefined ? describeSection(definition, slot, rows, locale) : statusCardText(card, SECTION_TEXT_LIMIT);
+  if (card !== undefined) return statusCardText(card, SECTION_TEXT_LIMIT);
+  return contentText(definition.id, props, rows) ?? describeSection(definition, slot, rows, locale);
+}
+
+/** The words of a part that carries its own content, or a chart that names its fields: the same its own card keeps. */
+function contentText(definitionId: string, props: Record<string, unknown>, rows: Record<string, unknown>[] | undefined): string | undefined {
+  const viewer = ARTIFACT_VIEWER_KIND[definitionId];
+  if (viewer !== undefined) {
+    const content = readArtifactViewer(viewer, props);
+    return content === undefined ? undefined : artifactViewerText(content, SECTION_TEXT_LIMIT);
+  }
+  if (definitionId === "canvas.tree@1") {
+    const tree = readTree(props);
+    return tree === undefined ? undefined : treeText(tree, SECTION_TEXT_LIMIT);
+  }
+  if (definitionId === "canvas.diagram@1") {
+    const diagram = readDiagram(props);
+    return diagram === undefined ? undefined : diagramText(diagram, SECTION_TEXT_LIMIT);
+  }
+  const fields = XY_CHART_KIND[definitionId];
+  const chart = fields === undefined || rows === undefined ? undefined : readXyChart(fields, props);
+  return chart === undefined || rows === undefined ? undefined : xyChartText(chart, xyChartData(chart, rows), SECTION_TEXT_LIMIT);
 }
 
 function slotFor(definitionId: string, family: string, wired: boolean, where: string, problems: string[]): CompositionSlot | undefined {
@@ -686,8 +782,8 @@ function slotFor(definitionId: string, family: string, wired: boolean, where: st
   if (slot !== undefined) return slot;
   // A choice or an input placed on its own acts only through the surface's state, so it is placed only when it writes some.
   if ((family === "choice" || family === "input") && wired) return family;
-  const picture = PICTURE_SLOT_BY_DEFINITION[definitionId];
-  if (picture !== undefined) return picture;
+  const own = SLOT_BY_DEFINITION[definitionId] ?? PICTURE_SLOT_BY_DEFINITION[definitionId];
+  if (own !== undefined) return own;
   if (family === "layout") {
     problems.push(`${where} names the container "${definitionId}"; nest a ${LAYOUT_CONTAINER_KINDS.join(", ")} node instead`);
   } else if (family === "action") {
@@ -700,10 +796,12 @@ function slotFor(definitionId: string, family: string, wired: boolean, where: st
     problems.push(
       `${where} names "${definitionId}", which sends its value nowhere on its own; give it an "on" rule that writes the surface's state, or make it a field of a canvas.form@1`,
     );
-  } else if (definitionId === "canvas.audio@1" || definitionId === "canvas.document@1") {
+  } else if (definitionId === "canvas.audio@1") {
     problems.push(
-      `${where} names "${definitionId}"; it is placed with its own show_view, where the node checks its source under the media content policy, not inside a layout`,
+      `${where} names "${definitionId}"; it is placed with its own show_view, where the node checks its source and keeps where it was paused, not inside a layout`,
     );
+  } else if (family === "board") {
+    problems.push(`${where} names "${definitionId}"; a board keeps its cards' moves in its own widget, so place it with its own show_view`);
   } else if (family === "media") {
     problems.push(
       `${where} names "${definitionId}", and this node has no source for it yet; only an imported image, or a gallery or carousel of imported pictures, can be placed`,
@@ -768,6 +866,8 @@ export function composeLayout(deps: ComposeDeps, input: ComposeLayoutInput): Com
     pictureRefs: published.pictureRefs,
     ...(input.state === undefined ? {} : { state: input.state }),
     ...(tables.tables === undefined ? {} : { tables: tables.tables }),
+    documentOf: (props) =>
+      readDocumentProps(deps.db, deps.dataDir, { principalId: input.principalId, conversationId: input.conversationId }, props),
     locale,
   });
   if (!compiled.ok) {

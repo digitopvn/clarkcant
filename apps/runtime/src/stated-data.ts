@@ -74,7 +74,7 @@ export const STATED_DATA_SCHEMA: Record<string, unknown> = {
   type: "object",
   description:
     `Rows you gathered, under a name of your choosing ({"<name>":{"rows":[{...}],"columns"?:[...]}}). Each name is kept ` +
-    `as a dataset. Put its name in props.datasetRef on a standalone chart, table or calendar, or on table, bar, line or donut leaves of props.layout, or make it a table the person can change with props.tables. Up to ` +
+    `as a dataset. Put its name in props.datasetRef on a standalone chart, table or calendar, or on table, bar, line, donut, area or scatter leaves of props.layout, or make it a table the person can change with props.tables. Up to ` +
     `${String(MAX_STATED_DATASETS)} names, ${String(MAX_STATED_ROWS)} rows and ${String(MAX_STATED_COLUMNS)} fields each; ` +
     `a value is text, a number, true/false or null. For a table in props.tables that the person fills in from nothing, give "columns" and an empty "rows"; do not invent sample rows. Numbers must be JSON numbers, never text like "12%"; one of more than 15 digits, such as an account number, is text.`,
   maxProperties: MAX_STATED_DATASETS,

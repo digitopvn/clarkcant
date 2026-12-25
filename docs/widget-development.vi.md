@@ -770,6 +770,20 @@ duyệt [input-primitives.spec.ts](../apps/web/e2e/input-primitives.spec.ts), ch
 
 ### 8.3 Nối các widget trên cùng một bề mặt
 
+**Lá còn có thể là gì.** Ngoài các widget theo vùng, lá của layout có thể là widget mang sẵn nội dung của nó:
+
+- `canvas.code@1`, `canvas.diff@1`, `canvas.tree@1` và `canvas.diagram@1` nhận đúng các props mà `show_view` riêng của
+  chúng nhận; sơ đồ có thể viết bằng Mermaid.
+- `canvas.area@1` và `canvas.scatter@1` nêu một bộ trong `data` của cùng lần gọi bằng `props.datasetRef`, kèm `x` và `y`.
+- `canvas.document@1` nêu một tệp PDF hoặc tệp văn bản của hội thoại bằng `attachmentId` hoặc `artifactId`; node đọc
+  tệp khi ghép bề mặt.
+
+Các phần này không tác động qua binding riêng. Lựa chọn trên cây hay sơ đồ có thể ghi vào state của bề mặt qua quy tắc
+`on`; nếu không, lựa chọn đó, chuỗi bị ẩn của biểu đồ và trang của tài liệu chỉ nằm trên trang, node không giữ. Bảng
+kanban (board) và trình phát âm thanh bị từ chối, vì board giữ việc di chuyển thẻ còn trình phát giữ vị trí nghe trong
+widget riêng của chúng. Không đổi được một phần của bề mặt đã có thành tài liệu, và công cụ đã lưu bỏ mã, diff, cây,
+sơ đồ và tài liệu ra cùng nội dung của chúng.
+
 Cây bố cục ([widget và extension §4.1](widgets-and-extensions.vi.md#41-trạng-thái-triển-khai-2026-09-17)) đặt các
 widget. Đồ thị state nói chúng tác động
 lên nhau thế nào: một lựa chọn quyết định biểu đồ vẽ chuỗi nào, một ô tìm kiếm lọc một bảng, các dòng được chọn của một
@@ -1121,7 +1135,7 @@ Node bảo đảm:
   của mã, các tệp và số đếm của diff, và tên, loại, kích thước của tệp. Nó không bao giờ chứa mã hay chính các dòng,
   nhưng có nói mã hay diff chứa bao nhiêu ký tự ẩn. Độ mới của nó là `unknown`: thẻ hiển thị những gì model viết lúc
   đặt thẻ, và không có gì được đọc lại.
-- **Không phải lá của layout.** Chúng thuộc họ `artifact`, không vùng layout nào đọc họ này. Model đặt từng thẻ riêng.
+- **Trong layout.** `canvas.code@1` và `canvas.diff@1` làm được lá của layout (§8.3); `canvas.file@1` được đặt riêng.
 
 Trang làm gì:
 
@@ -1180,8 +1194,8 @@ hai lần, `x` lặp lại trong `y`, một nhãn cho trường mà biểu đồ
 một chuỗi (một điểm được gọi tên bằng trường không dùng để đặt nó, nên bảng dưới biểu đồ không bao giờ có hai cột
 giống nhau). `stacked` chỉ dành cho biểu đồ vùng, còn `pointLabel` chỉ dành cho biểu đồ phân tán.
 
-Model đặt từng biểu đồ bằng `show_view`. Chúng thuộc họ `chart`, họ mà không vùng bố cục nào đọc, nên model đặt mỗi
-biểu đồ riêng lẻ.
+Model đặt từng biểu đồ bằng `show_view`, hoặc làm lá bố cục vẽ các hàng được khai báo trong cùng lần gọi (§8.3).
+Cả hai không hiển thị được bảng riêng của bề mặt ghép (`rows`).
 
 Những gì node bảo đảm:
 
@@ -1276,9 +1290,9 @@ benchmark được yêu cầu), `show_view` nhận chúng trong `data`, dưới 
   nào có sẽ bị từ chối, trường tên `__proto__` cũng vậy. Thứ gì không vừa đều bị từ chối toàn bộ, kèm lý do, và không
   view nào được dựng.
 - Khi dùng `props.layout`, đặt các hàng trong `data` ở cấp ngoài cùng của cùng lần gọi. Mỗi bảng, biểu đồ cột,
-  đường hoặc vành khuyên cần có `props.datasetRef` trỏ đến một bộ dữ liệu vừa khai báo. Chẳng hạn, cả bảng
+  đường, vành khuyên, miền hoặc phân tán cần có `props.datasetRef` trỏ đến một bộ dữ liệu vừa khai báo. Chẳng hạn, cả bảng
   và biểu đồ cột đều có thể dùng `bench` ở ví dụ trên. Biểu đồ cột và đường dùng các trường số trong
-  `props.series`. Biểu đồ vành khuyên dùng trường số đầu tiên của hàng đầu tiên. Mỗi trường dùng để vẽ
+  `props.series`; biểu đồ miền và phân tán nêu trường của mình trong `props.x` và `props.y`. Biểu đồ vành khuyên dùng trường số đầu tiên của hàng đầu tiên. Mỗi trường dùng để vẽ
   phải có số hữu hạn ở tất cả các hàng. Nếu người xem có thể chuyển chuỗi dữ liệu, quy tắc này áp dụng cho
   mọi cột số có thể chọn. Máy chủ chỉ rõ hàng và trường có giá trị sai, từ chối tên tập dữ liệu lạ hoặc không
   được dùng và lưu các hàng cùng bố cục. Phiên bản đã lưu có tính đến thứ tự các trường để tránh tự đổi chuỗi
@@ -1577,8 +1591,8 @@ mới, còn ảnh đã bị xoá thì không còn được vẽ. Node tự đi�
 Mỗi mô tả phải khớp chính xác với đúng một trong 48 ảnh người dùng nhập gần nhất. Nếu mô tả trống, lặp, thiếu
 ảnh hoặc khớp nhiều ảnh, node dừng ghép bố cục. Chỉ dùng mô tả người dùng đã nêu hoặc đã có trong ngữ cảnh.
 Node không gửi danh sách ảnh đã nhập cho mô hình. Một layout yêu cầu gallery hay carousel khi node không có ảnh nào sẽ bị từ chối kèm lý do, và một bộ ảnh
-đã đặt mà mọi ảnh đều bị xoá được hiển thị là thiếu thay vì ảnh hỏng. Video hay YouTube embed vẫn chưa có nguồn và bị từ
-chối. Chọn một ảnh trong gallery hay carousel của layout ghép sẽ phát `media.select` với `{ "selectedIndex" }`, đúng
+đã đặt mà mọi ảnh đều bị xoá được hiển thị là thiếu thay vì ảnh hỏng. Tài liệu trong hội thoại cũng là một nguồn
+(§8.3). Video hay YouTube embed vẫn chưa có nguồn và bị từ chối. Chọn một ảnh trong gallery hay carousel của layout ghép sẽ phát `media.select` với `{ "selectedIndex" }`, đúng
 trường mà widget lưu, nên một quy tắc đồ thị như `select-field` vào một khoá number đã khai báo sẽ giữ lựa chọn đó trên
 node. Lá nào chọn cùng khoá đó sẽ nhận lại giá trị làm lựa chọn của chính nó: hai lá media nối vào một khoá sẽ đi theo
 nhau, và `semanticState` của bề mặt cùng `inspect_ui` đều báo giá trị đó. Giá trị đó là chỉ số được lưu, đếm từ 0:

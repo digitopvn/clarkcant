@@ -768,6 +768,20 @@ browser journey [input-primitives.spec.ts](../apps/web/e2e/input-primitives.spec
 
 ### 8.3 Connecting widgets on one surface
 
+**What a leaf may also be.** Beside the region widgets, a layout leaf may be a widget that carries its own content:
+
+- `canvas.code@1`, `canvas.diff@1`, `canvas.tree@1` and `canvas.diagram@1` take the props their own `show_view` takes;
+  a diagram may be written as Mermaid.
+- `canvas.area@1` and `canvas.scatter@1` name a set in the same call's `data` with `props.datasetRef`, plus `x` and `y`.
+- `canvas.document@1` names a PDF or text file of the conversation with `attachmentId` or `artifactId`; the node reads
+  it when the surface is composed.
+
+These parts act through no binding of their own. A tree or diagram selection can write the surface's state through an
+`on` rule; otherwise it, a chart's hidden series and a document's page stay on the page and are not kept by the node. A
+board and an audio player are refused, because a board keeps its moves and a player its position in a widget of their
+own. A part of an existing surface cannot be changed into a document, and a saved tool leaves code, diffs, trees,
+diagrams and documents out with their content.
+
 A layout tree ([widgets and extensions §4.1](widgets-and-extensions.md#41-implementation-status-2026-09-17)) places
 widgets. A state graph says how
 they affect one another: a choice picks the series a chart plots, a search box narrows a table, a table's selection
@@ -1120,8 +1134,8 @@ What the node guarantees:
   range of code, the files and counts of a diff, and a file's name, type and size. It never carries the code or the
   lines themselves. It does say how many hidden characters the code or diff holds. Its freshness is `unknown`: the
   card shows what the model wrote when it placed it, and nothing is read again.
-- **Not layout leaves.** They belong to the `artifact` family, which no layout region reads. A model places each one
-  on its own.
+- **In a layout.** `canvas.code@1` and `canvas.diff@1` can be layout leaves (§8.3); `canvas.file@1` is placed on its
+  own.
 
 What the page does:
 
@@ -1180,8 +1194,8 @@ a label for a field the chart does not plot, or a `pointLabel` that is `x` or on
 field it is not placed by, so the table under the chart never has the same column twice). `stacked` belongs to an area
 chart and `pointLabel` to a scatter plot.
 
-A model places each one with `show_view`. They are in the `chart` family, which no layout region reads, so a model
-places each on its own.
+A model places each one with `show_view`, or as a layout leaf over rows the same call states (§8.3). Neither can show
+a composed surface's own tables (`rows`).
 
 What the node guarantees:
 
@@ -1274,9 +1288,10 @@ benchmark comparison it was asked for), `show_view` takes them in `data`, under 
   such as an account number, is asked for as text. `columns` may list fields in display order; one no row has is
   refused, and so is a field named `__proto__`. Anything that does not fit is refused whole, with the reason, and
   nothing is built.
-- With `props.layout`, put the rows in the same call's top-level `data`. Every table, bar, line and donut
-  leaf needs a `props.datasetRef` naming one of those sets. For example, a table and a bar chart can both name
-  `bench` from the example above. Bar and line charts use numeric fields named in `props.series`. A donut uses
+- With `props.layout`, put the rows in the same call's top-level `data`. Every table, bar, line, donut, area and
+  scatter leaf needs a `props.datasetRef` naming one of those sets. For example, a table and a bar chart can both name
+  `bench` from the example above. Bar and line charts use numeric fields named in `props.series`; area and scatter charts name theirs in
+  `props.x` and `props.y`. A donut uses
   the first numeric field in the first row. Every plotted field must contain a finite number in every row.
   When a control lets the reader switch series, that rule covers all numeric columns it can select. The host
   identifies the row and field of an invalid value. It refuses unknown or unused dataset names and saves the
@@ -1575,8 +1590,8 @@ A gallery or carousel can request an ordered subset by putting `pictureAlts` bes
 Each description must match exactly one of the owner's newest 48 imports. Blank, repeated, missing or ambiguous
 descriptions stop composition. Use descriptions the person supplied or that are already in context. The host
 does not send a list of imports to the model. A layout that asks for one when the node holds no picture is refused with the reason,
-and a placed set whose pictures were all removed is shown as missing rather than as broken images. A video or a YouTube
-embed still has no source and is refused. Choosing a picture in a composed gallery or carousel emits `media.select`
+and a placed set whose pictures were all removed is shown as missing rather than as broken images. A document of the
+conversation is a source too (§8.3). A video or a YouTube embed still has no source and is refused. Choosing a picture in a composed gallery or carousel emits `media.select`
 with `{ "selectedIndex" }`, the same field the widget stores, so a graph rule such as `select-field` into a declared
 number key keeps the choice on the node. A leaf that picks the same key gets that value back as its own selection: two
 media leaves wired to one key follow each other, and the surface's `semanticState` and `inspect_ui` report it. That

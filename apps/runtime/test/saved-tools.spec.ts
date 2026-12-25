@@ -683,3 +683,29 @@ describe("files nobody vouches for", () => {
     expect(JSON.stringify(refused.body)).not.toContain(text);
   });
 });
+
+describe("saving a mini-app with a chart that names its fields", () => {
+  const app = {
+    title: "Sales",
+    data: { sales: { rows: [{ month: "Jan", revenue: 10, cost: 4 }, { month: "Feb", revenue: 14, cost: 6 }] } },
+    layout: { kind: "widget", widget: "canvas.area@1", props: { datasetRef: "sales", x: "month", y: ["revenue", "cost"] } },
+  };
+
+  it("keeps its fields and draws the chart from another file", async () => {
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId: compose(first, app), name: "Sales chart" });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const recipe = (await first.call<SavedToolDetail>("GET", `/saved-tools/${saved.body.toolId}`)).body.recipe;
+    const opened = await first.call<SavedToolOpened>("POST", `/saved-tools/${saved.body.toolId}/open`, {
+      conversationId: "conv_first",
+      requestId: "request-area",
+      sources: [{ sourceId: "file", name: "next.csv", text: "month,revenue,cost\nMar,21,9\nApr,25,11" }],
+      bindings: [{ inputId: recipe?.inputs[0]?.inputId, sourceId: "file" }],
+    });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const view = findCompositionByInstance(first.services.runtime.db, opened.body.instanceId, owner(first) as never);
+    expect(view?.sections[0]).toMatchObject({ slot: "area", props: { x: "month", y: ["revenue", "cost"] } });
+    expect(view?.sections[0]?.textAlternative).toContain("revenue");
+    const dataset = getDatasetForPrincipal(first.services.runtime.db, String(view?.sections[0]?.props.datasetRef), owner(first), "owned");
+    expect(JSON.stringify(dataset?.document)).toContain("Apr");
+  });
+});
