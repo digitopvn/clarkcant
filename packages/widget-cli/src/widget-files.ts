@@ -1,0 +1,574 @@
+/**
+ * What a package's widget files load and reach, read the way the node's frame would follow them.
+ *
+ * A frame gets the package's own files and nothing else: scripts, styles, images and fonts come from the package (the
+ * policy has no network source for them), a `fetch` or socket reaches only the origins the manifest declares, and a
+ * bare module name resolves to nothing. A file the package does not hold is a widget that draws nothing once installed,
+ * so the conformance suite reads every widget file for both.
+ *
+ * HTML, CSS and SVG are read with patterns over their markup; JavaScript is parsed, so a comment is never an address
+ * and an address split across a concatenation is still one. Reading stays on the safe side of what a static reader can
+ * know: an address built from a value only known at run time is left to the frame's policy.
+ */
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { posix } from "node:path";
+
+import { parseSync } from "vite";
+
+/** How an address is used: loaded by the frame, requested by code, linked to, or only written down. */
+export type NetworkUse = "load" | "request" | "link" | "text";
+
+export interface NetworkAddress {
+  file: string;
+  line: number;
+  url: string;
+  origin: string;
+  use: NetworkUse;
+}
+
+export interface BrokenReference {
+  file: string;
+  line: number;
+  reference: string;
+  reason: string;
+}
+
+export interface WidgetFileInspection {
+  missingEntries: string[];
+  brokenReferences: BrokenReference[];
+  network: NetworkAddress[];
+}
+
+/** An address found in a file, before it is sorted into the network or the package. */
+interface Found {
+  value: string;
+  line: number;
+  use: NetworkUse;
+  /** `module` specifiers are not URLs: a bare name resolves to nothing in a frame. */
+  kind: "url" | "module";
+  /** A worker's address is read against the page that runs the code, not against the file it is written in. */
+  againstPage?: boolean;
+}
+
+const SCANNED = /\.(?:html?|m?js|cjs|css|svg)$/i;
+/** The runtime the node serves at its own root; the one root path a widget may import. */
+const RUNTIME_PATH = "/widget-runtime.js";
+const NETWORK = /^\s*(?:https?|wss?):\/\/[^\s/?#"'<>`\\]/i;
+const PROTOCOL_RELATIVE = /^\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#]|$)/i;
+
+/** Hosts that name a document format rather than a server: XML namespaces and schema identifiers. */
+const NAMING_HOSTS = new Set([
+  "www.w3.org",
+  "w3.org",
+  "xml.org",
+  "schemas.openxmlformats.org",
+  "schemas.microsoft.com",
+  "purl.org",
+  "purl.oclc.org",
+  "ns.adobe.com",
+  "www.inkscape.org",
+  "sodipodi.sourceforge.net",
+  "xmlns.com",
+  "schemas.android.com",
+  "json-schema.org",
+  "www.xfa.org",
+  "docs.oasis-open.org",
+]);
+
+/** The addresses bundled libraries put in their error messages. They are text, never requested. */
+const LIBRARY_MESSAGES = [
+  "https://react.dev/",
+  "https://reactjs.org/docs/error-decoder",
+  "https://vuejs.org/error-reference/",
+  "https://svelte.dev/e/",
+  "https://lit.dev/msg/",
+  "https://angular.dev/errors/",
+  "https://angular.io/errors/",
+  "https://g.co/ng/",
+  "https://redux.js.org/Errors",
+  "https://redux-toolkit.js.org/Errors",
+  "https://mui.com/production-error",
+  "https://motion.dev/troubleshooting/",
+];
+
+const lineAt = (text: string, index: number): number => {
+  let line = 1;
+  for (let at = text.indexOf("\n"); at !== -1 && at < index; at = text.indexOf("\n", at + 1)) line += 1;
+  return line;
+};
+
+/** The same length with only the line breaks kept, so what is removed does not move the lines after it. */
+const blank = (text: string): string => text.replace(/[^\n]/g, " ");
+
+const decodeEntities = (value: string): string =>
+  value.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quot|apos));/gi, (match, decimal: string, hex: string, name: string) => {
+    if (name !== undefined) return ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" } as Record<string, string>)[name.toLowerCase()] ?? match;
+    const code = Number.parseInt(decimal ?? hex, decimal === undefined ? 16 : 10);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : match;
+  });
+
+/* ------------------------------------------------------------------ CSS */
+
+function inCss(css: string, firstLine: number): Found[] {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, blank);
+  const found: Found[] = [];
+  const pattern = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']+))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')/gi;
+  for (const match of text.matchAll(pattern)) {
+    const value = match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5] ?? "";
+    found.push({ value, line: firstLine + lineAt(text, match.index) - 1, use: "load", kind: "url" });
+  }
+  return found;
+}
+
+/* ------------------------------------------------------------------ HTML and SVG */
+
+const TAG = /<([a-zA-Z][\w:-]*)((?:(?:\s+|(?<=["']))[^\s"'<>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>`]+))?)*)\s*\/?>/g;
+const ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+)))?/g;
+const LOADING_LINKS = new Set(["stylesheet", "preload", "modulepreload", "icon", "apple-touch-icon", "prefetch", "manifest", "preconnect", "dns-prefetch"]);
+const LOADING_ATTRIBUTES: Readonly<Record<string, readonly string[]>> = {
+  script: ["src"],
+  img: ["src", "srcset"],
+  source: ["src", "srcset"],
+  video: ["src", "poster"],
+  audio: ["src"],
+  track: ["src"],
+  iframe: ["src"],
+  embed: ["src"],
+  input: ["src"],
+  object: ["data"],
+  image: ["href", "xlink:href"],
+  use: ["href", "xlink:href"],
+  feimage: ["href", "xlink:href"],
+  body: ["background"],
+};
+
+/** The addresses of a `srcset`, split the way HTML splits it, so the commas inside a `data:` URL stay in it. */
+function srcsetAddresses(value: string): string[] {
+  const addresses: string[] = [];
+  for (let rest = value.replace(/^[\s,]+/, ""); rest !== ""; rest = rest.replace(/^[^,]*,?[\s,]*/, "")) {
+    const address = /^\S+/.exec(rest)?.[0] ?? "";
+    rest = rest.slice(address.length);
+    addresses.push(address.replace(/,+$/, ""));
+    if (address.endsWith(",")) rest = `,${rest}`;
+  }
+  return addresses;
+}
+
+function attributeUses(tag: string, name: string, value: string, rel: string): Found["use"] | undefined {
+  if (name === "srcset" || name === "imagesrcset") return "load";
+  if (LOADING_ATTRIBUTES[tag]?.includes(name) === true) return "load";
+  if (tag === "link" && name === "href") return rel.split(/\s+/).some((item) => LOADING_LINKS.has(item)) ? "load" : "link";
+  if (((tag === "a" || tag === "area") && (name === "href" || name === "xlink:href")) || name === "action" || name === "formaction") return "link";
+  return NETWORK.test(value) || PROTOCOL_RELATIVE.test(value) ? "text" : undefined;
+}
+
+function inMarkup(markup: string, file: string): Found[] {
+  const found: Found[] = [];
+  let text = markup.replace(/<!--[\s\S]*?-->/g, blank);
+  // Script and style bodies are read as code and styles, not as markup.
+  text = text.replace(
+    /(<(script|style)\b(?:"[^"]*"|'[^']*'|[^"'>])*>)([\s\S]*?)(<\/\2\s*>)/gi,
+    (_match, open: string, element: string, body: string, close: string, offset: number) => {
+      const firstLine = lineAt(text, offset + open.length);
+      if (element.toLowerCase() === "style") found.push(...inCss(body, firstLine));
+      else {
+        const type = /\stype\s*=\s*["']?([^"'\s>]+)/i.exec(open)?.[1]?.toLowerCase();
+        if (type === undefined || type === "module" || type.endsWith("javascript")) found.push(...inScript(body, file, firstLine));
+      }
+      return `${open}${blank(body)}${close}`;
+    },
+  );
+  for (const tagMatch of text.matchAll(TAG)) {
+    const tag = (tagMatch[1] ?? "").toLowerCase();
+    const attributes = new Map<string, string>();
+    for (const attribute of (tagMatch[2] ?? "").matchAll(ATTRIBUTE)) {
+      attributes.set((attribute[1] ?? "").toLowerCase(), decodeEntities(attribute[2] ?? attribute[3] ?? attribute[4] ?? "").trim());
+    }
+    const line = lineAt(text, tagMatch.index);
+    const add = (value: string, use: NetworkUse): void => {
+      found.push({ value, line, use, kind: "url" });
+    };
+    const rel = (attributes.get("rel") ?? "").toLowerCase();
+    for (const [name, value] of attributes) {
+      if (name === "style") {
+        found.push(...inCss(value, line));
+        continue;
+      }
+      // Namespace names look like addresses and are never fetched.
+      if (name === "xmlns" || name.startsWith("xmlns:")) continue;
+      if (tag === "meta" && name === "content" && attributes.get("http-equiv")?.toLowerCase() === "refresh") {
+        const target = /url\s*=\s*['"]?([^'"]+)/i.exec(value)?.[1];
+        if (target !== undefined) add(target, "link");
+        continue;
+      }
+      const use = attributeUses(tag, name, value, rel);
+      if (use === undefined) continue;
+      // The metadata a drawing tool writes into an SVG names licences and types; nothing fetches them.
+      if (use === "text" && (tag.includes(":") || name.startsWith("rdf:"))) continue;
+      // A link to another of the package's pages is navigation, not something the frame loads.
+      if (use === "link" && !NETWORK.test(value) && !PROTOCOL_RELATIVE.test(value)) continue;
+      for (const address of name === "srcset" || name === "imagesrcset" ? srcsetAddresses(value) : [value]) add(address, use);
+    }
+  }
+  return found;
+}
+
+/* ------------------------------------------------------------------ JavaScript */
+
+type Node = Record<string, unknown> & { type: string; start: number };
+
+const isNode = (value: unknown): value is Node => typeof value === "object" && value !== null && typeof (value as { type?: unknown }).type === "string";
+
+/**
+ * Visits every node in source order with the node that holds it, under which key, and at which position of a list.
+ * A list of work rather than recursion, so a long generated expression cannot exhaust the stack.
+ */
+function walk(program: Node, visit: (node: Node, parent: Node | undefined, key: string, index: number) => void): void {
+  const pending: [Node, Node | undefined, string, number][] = [[program, undefined, "", 0]];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const [node, parent, key, index] = next;
+    visit(node, parent, key, index);
+    const children: [Node, Node, string, number][] = [];
+    for (const [childKey, child] of Object.entries(node)) {
+      if (Array.isArray(child)) {
+        child.forEach((item, position) => {
+          if (isNode(item)) children.push([item, node, childKey, position]);
+        });
+      } else if (isNode(child)) children.push([child, node, childKey, 0]);
+    }
+    for (let position = children.length - 1; position >= 0; position -= 1) pending.push(children[position] as [Node, Node, string, number]);
+  }
+}
+
+/** The name a call or a member is made by: `fetch`, `openExternal` in `api.host.openExternal`. */
+function calledName(node: unknown): string | undefined {
+  if (!isNode(node)) return undefined;
+  if (node.type === "Identifier") return node["name"] as string;
+  if (node.type === "MemberExpression") {
+    const property = node["property"] as Node;
+    if (node["computed"] !== true) return property["name"] as string;
+    return typeof property["value"] === "string" ? property["value"] : undefined;
+  }
+  if (node.type === "ChainExpression") return calledName(node["expression"]);
+  return undefined;
+}
+
+const literalText = (node: unknown): string | undefined =>
+  isNode(node) && node.type === "Literal" && typeof node["value"] === "string" ? node["value"] : undefined;
+
+/** The leading text an expression is known to have, and whether that is all of it. */
+function constantText(node: Node, constants: ReadonlyMap<string, string>): { text: string; whole: boolean } {
+  const literal = literalText(node);
+  if (literal !== undefined) return { text: literal, whole: true };
+  if (node.type === "Identifier") {
+    const value = constants.get(node["name"] as string);
+    return value === undefined ? { text: "", whole: false } : { text: value, whole: true };
+  }
+  if (node.type === "ParenthesizedExpression") return constantText(node["expression"] as Node, constants);
+  if (node.type === "BinaryExpression" && node["operator"] === "+") {
+    // Down the left side in a loop: `a + b + c + …` nests one level per term.
+    const rights: Node[] = [];
+    let first = node;
+    while (first.type === "BinaryExpression" && first["operator"] === "+") {
+      rights.push(first["right"] as Node);
+      first = first["left"] as Node;
+    }
+    let { text, whole } = constantText(first, constants);
+    for (let position = rights.length - 1; whole && position >= 0; position -= 1) {
+      const right = constantText(rights[position] as Node, constants);
+      text += right.text;
+      whole = right.whole;
+    }
+    return { text, whole };
+  }
+  if (node.type === "TemplateLiteral") {
+    const quasis = node["quasis"] as Node[];
+    const expressions = node["expressions"] as Node[];
+    let text = "";
+    for (const [position, quasi] of quasis.entries()) {
+      text += (quasi["value"] as { cooked?: string }).cooked ?? "";
+      const expression = expressions[position];
+      if (expression === undefined) break;
+      const value = constantText(expression, constants);
+      text += value.text;
+      if (!value.whole) return { text, whole: false };
+    }
+    return { text, whole: true };
+  }
+  return { text: "", whole: false };
+}
+
+/** Properties whose value a person reads: assigned to an element, or given to a component. */
+const DISPLAY_PROPERTIES = new Set(["placeholder", "textContent", "innerText", "title", "alt", "ariaLabel", "aria-label", "label", "children"]);
+const TEXT_TESTS = new Set(["startsWith", "endsWith", "includes", "indexOf", "replace", "replaceAll", "split"]);
+const COMPARISONS = new Set(["===", "==", "!==", "!="]);
+
+/** What the code around an expression does with it: an address it loads or requests, or one it only writes down. */
+function usedAs(node: Node, parent: Node | undefined, key: string, index: number): NetworkUse | "ignored" {
+  if (parent === undefined) return "text";
+  if (key === "source" && (parent.type === "ImportExpression" || parent.type.startsWith("Import") || parent.type.startsWith("Export"))) return "load";
+  if (parent.type === "ThrowStatement" || (parent.type === "SwitchCase" && key === "test")) return "ignored";
+  if (parent.type === "CallExpression" || parent.type === "NewExpression") {
+    if (key !== "arguments") return "text";
+    const callee = parent["callee"] as Node;
+    const name = calledName(callee);
+    const args = parent["arguments"] as Node[];
+    // Handed to the host to open, written to the console, or put in an error's message: none of it is fetched here.
+    if (name === "openExternal" || /Error$/.test(name ?? "") || (callee.type === "MemberExpression" && calledName(callee["object"]) === "console")) {
+      return "ignored";
+    }
+    if (parent.type === "NewExpression") {
+      // `new URL(path, "http://localhost")` borrows a base to parse with; nothing is requested from it.
+      if (name === "URL" && index === 1 && /^https?:\/\/localhost\/?$/i.test(literalText(node) ?? "")) return "ignored";
+      if (index === 0 && (name === "Worker" || name === "SharedWorker")) return "load";
+      if (index === 0 && (name === "WebSocket" || name === "EventSource" || name === "Request")) return "request";
+      return "text";
+    }
+    if (name === "importScripts") return "load";
+    if (index === 0 && (name === "fetch" || name === "sendBeacon")) return "request";
+    if (name === "open" && index === 1 && /^(?:get|post|put|patch|delete|head|options)$/i.test(literalText(args[0]) ?? "")) return "request";
+    if (name === "setAttribute" && index === 1) {
+      const attribute = literalText(args[0]) ?? "";
+      if (/^(?:src|srcset|poster)$/i.test(attribute)) return "load";
+      if (/^(?:href|action|xlink:href)$/i.test(attribute)) return "link";
+      if (/^(?:placeholder|title|alt|aria-label)$/i.test(attribute)) return "ignored";
+    }
+    return name !== undefined && TEXT_TESTS.has(name) ? "ignored" : "text";
+  }
+  if (parent.type === "BinaryExpression" && COMPARISONS.has(parent["operator"] as string)) return "ignored";
+  if ((parent.type === "AssignmentExpression" && key === "right") || (parent.type === "Property" && key === "value")) {
+    const target = parent.type === "Property" ? parent["key"] : parent["left"];
+    const property = calledName(target) ?? literalText(target) ?? "";
+    if (property === "src" || property === "srcset" || property === "poster") return "load";
+    if (property === "href" || property === "action") return "link";
+    if (DISPLAY_PROPERTIES.has(property)) return "ignored";
+  }
+  return "text";
+}
+
+/** The name a value is kept under, where a later `openExternal(name)` would take it from. */
+function keptAs(parent: Node | undefined, key: string): string | undefined {
+  if (parent?.type === "VariableDeclarator" && key === "init") return calledName(parent["id"]);
+  if (parent?.type === "Property" && key === "value") return calledName(parent["key"]) ?? literalText(parent["key"]);
+  if (parent?.type === "AssignmentExpression" && key === "right") return calledName(parent["left"]);
+  return undefined;
+}
+
+/** Markup and styles written inside a string: what they would load once the string is put into the page. */
+function inText(text: string, line: number): Found[] {
+  const found: Found[] = [];
+  if (/<[a-z]/i.test(text)) {
+    for (const match of text.matchAll(/\s(src|srcset|poster|action|formaction|data|href)\s*=\s*["']?((?:(?:https?|wss?):)?\/\/[^\s"'<>\\]+)/gi)) {
+      const use = (match[1] ?? "").toLowerCase() === "href" || (match[1] ?? "").toLowerCase().endsWith("action") ? "link" : "load";
+      found.push({ value: match[2] ?? "", line, use, kind: "url" });
+    }
+  }
+  for (const match of text.matchAll(/url\(\s*["']?((?:https?:)?\/\/[^\s"')\\]+)/gi)) {
+    found.push({ value: match[1] ?? "", line, use: "load", kind: "url" });
+  }
+  return found;
+}
+
+function parse(file: string, code: string) {
+  const asModule = parseSync(file, code, { sourceType: "module" });
+  if (asModule.errors.length === 0) return asModule;
+  const asScript = parseSync(file, code, { sourceType: "script" });
+  return asScript.errors.length === 0 ? asScript : undefined;
+}
+
+function inScript(code: string, file: string, firstLine: number): Found[] {
+  const found: Found[] = [];
+  const at = (index: number): number => firstLine + lineAt(code, index) - 1;
+  const parsed = parse("widget.js", code);
+  if (parsed === undefined) {
+    // Code that does not parse cannot run either; its addresses are still named rather than passed over.
+    const bare = code.replace(/\/\*[\s\S]*?\*\//g, blank).replace(/(^|[^:\\])\/\/.*$/gm, "$1");
+    for (const match of bare.matchAll(/(?:https?|wss?):\/\/[^\s"'`<>)\\]+/gi)) {
+      found.push({ value: match[0], line: firstLine + lineAt(bare, match.index) - 1, use: "text", kind: "url" });
+    }
+    return found;
+  }
+  const program = parsed.program as unknown as Node;
+
+  const constants = new Map<string, string>();
+  const opened = new Set<string>();
+  walk(program, (node, parent) => {
+    if (node.type === "VariableDeclarator" && parent?.["kind"] === "const" && isNode(node["init"])) {
+      const name = calledName(node["id"]);
+      const value = constantText(node["init"], constants);
+      if (name !== undefined && value.whole && value.text !== "") constants.set(name, value.text);
+    }
+    if (node.type === "CallExpression" && calledName(node["callee"]) === "openExternal") {
+      const name = calledName((node["arguments"] as Node[])[0]);
+      if (name !== undefined) opened.add(name);
+    }
+  });
+
+  walk(program, (node, parent, key, index) => {
+    if (node.type === "NewExpression" && calledName(node["callee"]) === "URL") {
+      const [first, base] = node["arguments"] as Node[];
+      const relative = literalText(first);
+      // `new URL("./file", import.meta.url)` names a file beside the module.
+      if (relative !== undefined && isNode(base) && calledName(base) === "url" && (base["object"] as Node | undefined)?.type === "MetaProperty") {
+        found.push({ value: relative, line: at(node.start), use: "load", kind: "url" });
+      }
+    }
+    if ((node.type === "NewExpression" && /^(?:Shared)?Worker$/.test(calledName(node["callee"]) ?? "")) || (node.type === "CallExpression" && calledName(node["callee"]) === "importScripts")) {
+      for (const argument of node.type === "NewExpression" ? (node["arguments"] as Node[]).slice(0, 1) : (node["arguments"] as Node[])) {
+        const value = literalText(argument);
+        if (value !== undefined && !NETWORK.test(value) && !PROTOCOL_RELATIVE.test(value)) {
+          found.push({ value, line: at(node.start), use: "load", kind: "url", againstPage: node.type === "NewExpression" });
+        }
+      }
+    }
+
+    const isText = literalText(node) !== undefined || node.type === "TemplateLiteral" || (node.type === "BinaryExpression" && node["operator"] === "+");
+    const isName = node.type === "Identifier" && constants.has(node["name"] as string);
+    if (!isText && !isName) return;
+    // A concatenation is read once, from its outermost expression.
+    if (parent?.type === "BinaryExpression" && parent["operator"] === "+") return;
+    const use = usedAs(node, parent, key, index);
+    const specifier = key === "source" && use === "load" && parent !== undefined && parent.type !== "CallExpression";
+    // A name is followed only where its value is loaded or requested; its declaration is read on its own.
+    if (isName && use !== "load" && use !== "request") return;
+    const { text, whole } = constantText(node, constants);
+    if (specifier) {
+      if (whole && text !== "") found.push({ value: text, line: at(node.start), use: "load", kind: "module" });
+      return;
+    }
+    if (!NETWORK.test(text) && !(PROTOCOL_RELATIVE.test(text) && (use === "load" || use === "request"))) {
+      found.push(...inText(text, at(node.start)));
+      return;
+    }
+    if (use === "ignored") return;
+    if (use === "text") {
+      const kept = keptAs(parent, key);
+      if (kept !== undefined && opened.has(kept)) return;
+      if (isDocumentationText(text)) return;
+    }
+    found.push({ value: text.trim(), line: at(node.start), use, kind: "url" });
+  });
+  return found;
+}
+
+/** An address code carries without ever fetching it: a namespace, a library's error page, or a parser's dummy base. */
+function isDocumentationText(value: string): boolean {
+  if (LIBRARY_MESSAGES.some((prefix) => value.startsWith(prefix))) return true;
+  try {
+    const { hostname } = new URL(value);
+    return NAMING_HOSTS.has(hostname) || (!hostname.includes(".") && hostname !== "localhost" && !hostname.startsWith("["));
+  } catch {
+    return false;
+  }
+}
+
+/* ------------------------------------------------------------------ the package */
+
+/** Whether the package holds this path, matching each name's case as a node on any system must. */
+function holds(root: string, path: string, directory: boolean): boolean {
+  let current = root;
+  for (const segment of path.split("/").filter((part) => part !== "" && part !== ".")) {
+    try {
+      if (!readdirSync(current).includes(segment)) return false;
+    } catch {
+      return false;
+    }
+    current = `${current}/${segment}`;
+  }
+  const found = statSync(current, { throwIfNoEntry: false });
+  return found !== undefined && (directory ? found.isDirectory() : found.isFile());
+}
+
+type Resolved = { network: string } | { path: string; directory: boolean } | { reason: string } | undefined;
+
+function resolveFound(found: Found, from: string): Resolved {
+  const value = found.value.trim();
+  if (value === "" || value.startsWith("#") || /^(?:data|blob|about|javascript|mailto|tel):/i.test(value)) return undefined;
+  if (NETWORK.test(value)) return { network: value };
+  if (PROTOCOL_RELATIVE.test(value)) return { network: `https:${value}` };
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return { reason: "a frame cannot load this kind of address" };
+  if (value === RUNTIME_PATH) return undefined;
+  // A placeholder the widget's code fills in before the address is used.
+  if (/\{\{|\$\{|<%/.test(value)) return undefined;
+  if (found.kind === "module" && !value.startsWith(".") && !value.startsWith("/")) {
+    return { reason: "a frame resolves no package names; import the file by its path, or bundle it" };
+  }
+  if (value.startsWith("/")) return { reason: "a path from the root does not reach the package once installed; write it relative to the file" };
+  let relative = value.replace(/[?#].*$/s, "");
+  try {
+    relative = decodeURIComponent(relative);
+  } catch {
+    // Kept as written: a lone `%` is part of the name.
+  }
+  if (relative === "") return undefined;
+  const path = posix.join(posix.dirname(from), relative);
+  if (path === ".." || path.startsWith("../")) return { reason: "it points outside the package" };
+  return { path, directory: relative.endsWith("/") || relative === "." || relative === ".." };
+}
+
+function filesUnder(root: string, directory: string): string[] {
+  const files: string[] = [];
+  for (const item of readdirSync(`${root}/${directory}`, { withFileTypes: true })) {
+    const path = posix.join(directory, item.name);
+    if (item.isDirectory() && item.name !== "node_modules") files.push(...filesUnder(root, path));
+    else if (item.isFile() && SCANNED.test(item.name)) files.push(path);
+  }
+  return files;
+}
+
+/**
+ * Reads each widget's files. What the entry loads, to any depth, must be in the package. Every other file in the entry's
+ * folder is read for network addresses only: nothing shows it is loaded, so a build input that imports a package by name
+ * is no fault. An entry at the package root has no folder of its own, so only what it loads is read.
+ */
+export function inspectWidgetFiles(root: string, entries: readonly string[]): WidgetFileInspection {
+  const missingEntries: string[] = [];
+  const brokenReferences: BrokenReference[] = [];
+  const network: NetworkAddress[] = [];
+  /** Each loaded file, with the entry page whose address a worker's relative path is read against. */
+  const loaded = new Map<string, string>();
+  const beside = new Map<string, string>();
+
+  for (const entry of entries) {
+    const path = posix.normalize(entry);
+    if (!holds(root, path, false)) missingEntries.push(entry);
+    else loaded.set(path, path);
+    const directory = posix.dirname(path);
+    if (directory !== "." && holds(root, directory, true)) {
+      for (const file of filesUnder(root, directory)) if (!beside.has(file)) beside.set(file, path);
+    }
+  }
+
+  const read = (file: string, page: string, isLoaded: boolean): void => {
+    const text = readFileSync(`${root}/${file}`, "utf8");
+    const found = /\.(?:html?|svg)$/i.test(file) ? inMarkup(text, file) : /\.css$/i.test(file) ? inCss(text, 1) : inScript(text, file, 1);
+    for (const item of found) {
+      const resolved = resolveFound(item, item.againstPage === true ? page : file);
+      if (resolved === undefined) continue;
+      if ("network" in resolved) {
+        let origin: string;
+        try {
+          origin = new URL(resolved.network).origin;
+        } catch {
+          continue;
+        }
+        if (!network.some((other) => other.file === file && other.url === resolved.network && other.use === item.use)) {
+          network.push({ file, line: item.line, url: resolved.network, origin, use: item.use });
+        }
+      } else if (!isLoaded) {
+        continue;
+      } else if ("reason" in resolved) {
+        brokenReferences.push({ file, line: item.line, reference: item.value, reason: resolved.reason });
+      } else if (!holds(root, resolved.path, resolved.directory)) {
+        brokenReferences.push({ file, line: item.line, reference: item.value, reason: "the package has no such file" });
+      } else if (!resolved.directory && SCANNED.test(resolved.path) && !loaded.has(resolved.path)) {
+        loaded.set(resolved.path, page);
+      }
+    }
+  };
+
+  // A Map visits what is added while it is walked, so this follows references to any depth, each file once.
+  for (const [file, page] of loaded) read(file, page, true);
+  for (const [file, page] of beside) if (!loaded.has(file)) read(file, page, false);
+  return { missingEntries, brokenReferences, network };
+}
