@@ -17,6 +17,12 @@ export function agentKind(runtimeOrName: string): AgentKind {
   return /antigravity|agy/iu.test(runtimeOrName) ? "agy" : "other";
 }
 
+/** The colour that tells one agent from another, from the drawn theme. The name beside it says the same. */
+export function agentTint(kind: AgentKind): string {
+  if (kind === "claude") return "var(--cc-warning)";
+  return kind === "codex" ? "color-mix(in oklab, var(--cc-success) 60%, var(--cc-accent))" : "var(--cc-accent)";
+}
+
 /** The two letters on an agent's mark. */
 export function agentMark(kind: AgentKind, name: string): string {
   if (kind === "claude") return "cl";

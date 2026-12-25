@@ -3,11 +3,11 @@
  *
  * Nothing here animates, so reduced motion has nothing to stop.
  */
+import { agentTint } from "../agents/agent-model.ts";
+
 export const AGENT_VIEW_CSS = `
 @layer panels {
-[data-agent-kind] { --cc-agent-tint: var(--cc-accent); }
-[data-agent-kind="claude"] { --cc-agent-tint: var(--cc-warning); }
-[data-agent-kind="codex"] { --cc-agent-tint: color-mix(in oklab, var(--cc-success) 60%, var(--cc-accent)); }
+${(["claude", "codex", "agy", "other"] as const).map((kind) => `[data-agent-kind="${kind}"] { --cc-agent-tint: ${agentTint(kind)}; }`).join("\n")}
 .cc-agent-mark {
   flex: none; display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: var(--cc-radius-field, 10px);
   background: color-mix(in oklab, var(--cc-agent-tint) 22%, var(--cc-card));
@@ -63,6 +63,7 @@ button.cc-agent-switch-item[aria-pressed="true"] { border-color: var(--cc-accent
 .cc-agent-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cc-space-xs); }
 .cc-agent-actions .cc-action, .cc-agent-card .cc-action { min-height: 36px; margin: 0; }
 .cc-agent-actions [data-stop-work], .cc-agent-card [data-stop-work] { color: var(--cc-danger); }
+@media (pointer: coarse) { .cc-agent-actions .cc-action, .cc-agent-card .cc-action { min-height: 44px; } }
 
 .cc-agent-run-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(240px, 360px) minmax(0, 1fr); }
 .cc-agent-assignment { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--cc-space-lg); padding: var(--cc-space-md) var(--cc-space-lg); border-inline-end: 1px solid var(--cc-border); }
@@ -106,6 +107,29 @@ button.cc-agent-switch-item[aria-pressed="true"] { border-color: var(--cc-accent
 .cc-agent-run pre { margin: var(--cc-space-xs) 0 0; max-height: 240px; overflow: auto; padding: var(--cc-space-sm) var(--cc-space-md); border: 1px solid var(--cc-border); border-radius: var(--cc-radius-field, 10px); background: var(--cc-card); white-space: pre-wrap; overflow-wrap: anywhere; }
 .cc-agent-output li > p { margin: 0; }
 .cc-agent-empty { display: flex; flex-direction: column; gap: var(--cc-space-md); width: min(520px, 100%); margin: 10vh auto 0; text-align: center; }
+
+/* The cards on the stage, one per agent, and the line under the Orb that counts them. */
+.cc-agent-card { display: flex; flex-direction: column; gap: var(--cc-space-sm); box-sizing: border-box; padding: var(--cc-space-md); background: var(--cc-card); border: 1px solid var(--cc-border); box-shadow: var(--cc-stage-shadow, none); }
+.cc-agent-card header { display: flex; align-items: center; gap: var(--cc-space-sm); }
+.cc-agent-card-name { flex: 1; min-width: 0; }
+.cc-agent-card-name h3 { margin: 0; font-size: var(--cc-text-body-md); font-weight: 700; }
+.cc-agent-card-name p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cc-text-tertiary); font: var(--cc-text-mono-sm) var(--cc-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); }
+.cc-agent-card-goal { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-weight: 700; }
+.cc-agent-card-work { list-style: none; margin: 0; padding: var(--cc-space-sm); display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--cc-border); border-radius: var(--cc-radius-field, 10px); color: var(--cc-text-muted); font-size: var(--cc-text-label); }
+.cc-agent-card-work li { display: flex; align-items: center; gap: var(--cc-space-xs); min-width: 0; }
+.cc-agent-card-work li[data-step-status="in-progress"] { color: var(--cc-text); font-weight: 600; }
+.cc-agent-card-work .cc-agent-counts { margin-inline-start: auto; }
+.cc-agent-card .cc-agent-words { margin: 0; }
+.cc-agent-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cc-space-xs); }
+.cc-agent-card-actions [data-stop-work] { margin-inline-start: auto; }
+.cc-agent-found-slot { flex: none; }
+.cc-agent-coordination { display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 552px; text-align: center; }
+.cc-agent-eyebrow { margin: 0; color: var(--cc-text-tertiary); font-size: var(--cc-text-label); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.cc-agent-headline { margin: 0; font-size: var(--cc-text-heading-md); font-weight: 700; letter-spacing: -0.02em; }
+.cc-agent-chain { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--cc-space-xs); }
+.cc-agent-chain li { display: inline-flex; align-items: center; gap: 6px; padding: 3px 12px 3px 4px; border-radius: var(--cc-radius-pill, 999px); border: 1px solid var(--cc-border); background: var(--cc-card); font-size: var(--cc-text-label); font-weight: 600; }
+.cc-agent-chain li.cc-agent-chain-then { padding: 0; border: 0; background: transparent; color: var(--cc-text-tertiary); }
+.cc-shell[data-stage-chat="open"] .cc-agent-coordination > :not(button) { display: none; }
 
 @media (max-width: 800px) {
   .cc-agent-view { padding: var(--cc-space-sm); }

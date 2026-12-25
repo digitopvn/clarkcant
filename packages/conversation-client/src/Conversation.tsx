@@ -1047,6 +1047,9 @@ export function Conversation({
           onOpenModel={() => void appIntents.openSettings("ai")}
           onTalk={() => void talkFromHere(openVoice)}
           onOpenLibrary={() => appIntents.clickIntent("artifacts.open")}
+          conversationId={conversationId}
+          onOpenAgents={appIntents.openAgentView}
+          onManageAgents={() => void appIntents.openSettings("control")}
           onStop={stopConversation}
           composerInput={composerInput}
         />
