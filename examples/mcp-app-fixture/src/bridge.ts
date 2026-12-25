@@ -21,9 +21,9 @@ import {
 
 /**
  * The package's one copy of the label, on the module the registry's evidence tests exercise. The host
- * this names is the injected one the tests build from `FixtureHost`, never a reference MCP Apps host:
- * there is no such host in this repository, and the registry entry `example.mcp-app-fixture` is where
- * that gap is named.
+ * this names is the injected one the tests build from `FixtureHost`: this fixture speaks its own codec,
+ * not the MCP Apps protocol, so it does not run against the node's MCP Apps host. The registry entry
+ * `example.mcp-app-fixture` is where that gap is named.
  */
 export const MCP_FIXTURE_STATUS = "implemented-against-injected-fixture";
 

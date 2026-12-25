@@ -41,7 +41,7 @@ Executable third-party/user UI. Runs in an isolated origin/frame and communicate
 
 ### MCP App
 
-Use the MCP Apps adapter when the package already exists in that ecosystem; it must still follow ClarkCant's host isolation, lifecycle and action semantics.
+Use MCP Apps when the package's service already draws its results that way; it must still follow ClarkCant's host isolation, lifecycle and action semantics. What the host supports and refuses is in [widgets and extensions §8.1](widgets-and-extensions.md#81-mcp-apps).
 
 Do not turn an isolated widget into a native Pi extension just to get permissions more easily.
 
@@ -4074,7 +4074,7 @@ This section states which parts of the document already have code, so that nobod
   own frame detached for real is driven by the desktop smoke test (`pnpm --filter @clarkcant/app-desktop smoke`),
   which mounts it from the host's read and relays a state write, a publish, a press and a dev-session read to a
   stand-in node, and forwards Clark's perform to the window and posts its report.
-- Runtime for MCP Apps: the isolated-app path is implemented; MCP Apps have not yet been proven on that same path.
+- Runtime for MCP Apps: a package service's `ui://` app runs on its own host path, not the widget conformance harness; the harness does not check MCP Apps ([what is supported](widgets-and-extensions.md#81-mcp-apps)).
 
 ---
 

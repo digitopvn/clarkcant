@@ -41,7 +41,7 @@ Executable third-party/user UI. Chạy trong isolated origin/frame, chỉ giao t
 
 ### MCP App
 
-Dùng adapter MCP Apps khi package đã tồn tại trong ecosystem đó; vẫn phải tuân host isolation, lifecycle và action semantics của ClarkCant.
+Dùng MCP Apps khi service của package đã vẽ kết quả theo cách đó; vẫn phải tuân host isolation, lifecycle và action semantics của ClarkCant. Phần host hỗ trợ và từ chối nằm ở [widgets và extensions §8.1](widgets-and-extensions.vi.md#81-mcp-apps).
 
 Không chuyển một isolated widget thành native Pi extension chỉ để lấy quyền dễ hơn.
 
@@ -4059,7 +4059,7 @@ Mục này nói rõ phần nào của tài liệu đã có code, để không ai
   riêng được tách thật do smoke test desktop (`pnpm --filter @clarkcant/app-desktop smoke`) điều khiển: nó mount widget
   từ lần đọc của host và chuyển tiếp một lần ghi state, một lần publish, một lần bấm và một lần đọc phiên phát triển tới
   một node giả lập, đồng thời chuyển lần perform của Clark tới cửa sổ và gửi báo cáo của nó.
-- Runtime cho MCP Apps: đường isolated-app đã có; MCP Apps chưa được chứng minh trên cùng đường đó.
+- Runtime cho MCP Apps: app `ui://` của service trong package chạy trên đường host riêng, không qua harness conformance của widget; harness không kiểm tra MCP Apps ([phần được hỗ trợ](widgets-and-extensions.vi.md#81-mcp-apps)).
 
 ---
 

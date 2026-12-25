@@ -2,7 +2,7 @@
   "name": "@clarkcant/mcp-app-fixture",
   "version": "0.2.0",
   "private": true,
-  "description": "MCP App fixture: receives props and calls a host tool. Requires a reference MCP Apps host implementation.",
+  "description": "MCP App fixture: receives props and calls a host tool through its own codec, not the MCP Apps protocol.",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./src/index.ts",

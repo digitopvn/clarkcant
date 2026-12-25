@@ -233,7 +233,7 @@ This records which parts of §4 are already in the repo and which are still desi
 
 **Not present (deferred, must not be claimed as done):**
 
-- `mcp-app`: **there is no MCP Apps host**. The contracts accept the renderer name, but the node serves no frame for it (`findIsolatedFrame` in `packages/core/src/widget-frame.ts` refuses it), and `examples/mcp-app-fixture` is only tested at the message codec. `isolated-app` widgets do run: the node serves the package document, the client mounts it in an iframe with `sandbox="allow-scripts"`, and `apps/web/e2e/widget-frame.spec.ts` and the reference apps above drive it.
+- A package UI facet that declares `renderer: "mcp-app"` still gets no frame (`findIsolatedFrame` in `packages/core/src/widget-frame.ts` refuses it). MCP Apps come from a package service's `ui://` resource instead (§8.1). `examples/mcp-app-fixture` speaks its own codec, not the MCP Apps protocol, and is only tested at the codec.
 - The Google Calendar connector is outside M1. Approving a workflow step runs that step alone rather than resuming the workflow.
 - The family coverage table in §4 is still the release-gate target: the repo currently has tests for the families the composed surface needs (`metrics`, `filter`, `trend`, `calendar`, `media`, `cta`, `tables`, `layout`), not for the whole list.
 
@@ -398,6 +398,32 @@ Unsafe HTML/SVG/Markdown is sanitized; Mermaid is a flowchart subset parsed on t
 Files follow the same rule (`artifacts@1`, [widget-development.md §10.1](widget-development.md#101-files-by-reference-artifacts1)). An isolated widget holds an `ArtifactRef`, never a path. The ref is a pointer, not a permission: the node re-checks every read, write, export and attach against the owner, the instance's expiring and revocable grant, and the artifact's state. Picking a file and saving a copy are host chrome outside the frame. On the desktop they use native dialogs; on the web they use a file input and a download. Replacing the original file is desktop-only. The bytes go through the attachment pipeline's type sniffing, allowlist, size ceiling and quota, and chunks are bounded at 256 KiB. One instance holds at most 128 MiB of the person's 1 GiB, a frame's file requests are rate-limited, and a widget can discard only a file it made. An agent button's `artifact:` context reference is read under the same decision as the pressed widget and reaches the model as the file's name, type and size plus, for text, a short excerpt marked as data. A widget that could draw its own "choose a file" button inside the frame still gets nothing until the person answers the host's prompt.
 
 Long-running package work follows it too (`jobs@1`, [widget-development.md §10.2](widget-development.md#102-long-running-jobs-jobs1)). A capability declared with `execution: { kind: "job", version: 1 }` answers a press with a JobRef and runs for up to 30 minutes under the node's job host. The JobRef is a pointer, not a permission: every read and cancel is re-checked against the principal, the instance, its binding, the package generation that binding was authorized under, and the capability, and anything else is refused as if the job did not exist. Progress is only what the service reports over MCP, result files are `ArtifactRef`s, stopping it from the work list, emergency Stop and shutdown cancel the job with a "may already have completed its effect" caution (the conversation's Stop leaves it running, like other background work), a restart marks it failed instead of running it again, and a policy question is answered on the host's approval card before the job starts, never by the widget.
+
+### 8.1 MCP Apps
+
+A package service can draw a tool's result with its own UI, following the MCP Apps extension (`io.modelcontextprotocol/ui`, specification 2026-01-26). The node advertises the extension to the package services it runs. This applies only to `tools` facets of installed packages: an MCP server connected another way shows no app.
+
+**Supported**
+
+- On a tool the manifest declares: `_meta.ui.resourceUri` (a `ui://` address, or the deprecated `_meta["ui/resourceUri"]`) and `_meta.ui.visibility`. The node reads the resource once per run of the service with `resources/read`. It must be `text/html;profile=mcp-app` and at most 2 MiB. A resource that cannot be shown is logged and the tool still answers in text.
+- When such a tool finishes for Clark (a typed or spoken request, or an approval card), the conversation keeps the text result and offers **Open current version**, which runs the app in the pinned live view. A call made by another widget's button does not create an app view.
+- The app's HTML runs inside a proxy page the node serves, in an inner `srcdoc` frame. Both frames are `sandbox="allow-scripts"` without `allow-same-origin`, so the app has no origin, cookies, storage or access to the host page. The proxy also drops its own address, which carries the frame grant, before the app exists. The specification asks for a sandbox proxy with `allow-same-origin` on a separate origin; this is stricter, and an app that needs `localStorage` or cookies does not work.
+- The policy is `default-src 'none'` with inline script and style, `frame-src 'none'`, `form-action 'none'` and `base-uri 'none'`. `connectDomains` and `resourceDomains` are the origins the resource asks for **that the package manifest also declares** in `permissions.networkOrigins` (the install question lists them); anything else is dropped. An app that navigates away is removed. As for isolated widgets, the policy does not cover WebRTC.
+- From the app: `ui/initialize`, `ui/notifications/initialized`, `ping`, `tools/call`, `ui/open-link` (the person is asked first), `ui/request-display-mode` (always answered `inline`) and `ui/notifications/size-changed` (height 80 to 1200 px). To the app: `ui/notifications/tool-input` and then `tool-result`, after the handshake.
+- A tool call from the app is a press of an action binding the node compiled when it placed the view. It passes the same owner, revision, binding digest, rate limit, input schema, execution policy, approval card and effect ledger as a widget button, and no token or host API reaches the app. The app can call only tools of the same service that are visible to the app. A tool with `visibility: ["app"]` is not offered to the model. A call the policy asks about answers "waiting for approval"; only the person's card can allow it, and its result goes to the conversation rather than back into the app.
+- Limits: 256 KiB per message, 64 KiB of arguments, 4 calls at once, a burst of 100 messages refilled at 30 a second, and 32 tools per view.
+- The view runs only while the package generation that answered is still running. After an update, rollback or uninstall it shows the text result.
+
+**Refused or not supported**
+
+- `csp.frameDomains`, `csp.baseUriDomains`, `permissions` (camera, microphone, geolocation, clipboard write) and `domain` are never granted; the node logs what was asked.
+- The `fullscreen` and `pip` display modes.
+- From the app: `resources/*`, `prompts/*`, `sampling/*`, `elicitation/*`, `ui/message`, `ui/update-model-context` and every other method answer `-32601`; `notifications/message` and other notifications are dropped.
+- The host does not send `ui/notifications/host-context-changed`, `tool-input-partial`, `tool-cancelled` or `ui/resource-teardown`.
+- `_meta.ui` on `resources/list` entries is not read, only on the content `resources/read` returns.
+- Job tools and tools that take a file are not callable from an app, and files in a tool result are not passed to it (text and `structuredContent` only).
+
+Tests: `packages/mcp-adapters/test/apps.spec.ts`, `packages/core/test/mcp-app-document.spec.ts`, `packages/widget-host/test/mcp-app-session.spec.ts`, `apps/runtime/test/mcp-app-host.spec.ts` and the browser journey `apps/web/e2e/mcp-app.spec.ts` with the local fixture package `apps/web/e2e/fixtures/mcp-app-service` (needs Docker or Podman).
 
 ## 9. Frontend credentials: an exception that must be designed correctly
 

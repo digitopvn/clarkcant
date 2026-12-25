@@ -232,7 +232,7 @@ Ghi rõ phần nào của §4 đã có trong repo và phần nào còn là thi�
 
 **Chưa có (deferred, không được claim là đã xong):**
 
-- `mcp-app`: **chưa có host MCP Apps**. Contract chấp nhận tên renderer này, nhưng node không phục vụ frame cho nó (`findIsolatedFrame` trong `packages/core/src/widget-frame.ts` từ chối), và `examples/mcp-app-fixture` mới chỉ được test ở lớp mã hoá message. Widget `isolated-app` thì chạy được: node phục vụ tài liệu của package, client gắn nó vào iframe `sandbox="allow-scripts"`, và `apps/web/e2e/widget-frame.spec.ts` cùng các app mẫu ở trên chạy nó.
+- Facet UI của package khai `renderer: "mcp-app"` vẫn không được cấp frame (`findIsolatedFrame` trong `packages/core/src/widget-frame.ts` từ chối). MCP Apps đến từ tài nguyên `ui://` của service trong package (§8.1). `examples/mcp-app-fixture` dùng bộ mã hoá riêng, không phải giao thức MCP Apps, và chỉ được test ở lớp mã hoá.
 - Google Calendar connector nằm ngoài M1. Phê duyệt một bước của workflow chỉ chạy riêng bước đó chứ không tiếp tục workflow.
 - Bảng family coverage trong §4 vẫn là đích đến của release gate: repo hiện có test cho các family mà composed surface cần (`metrics`, `filter`, `trend`, `calendar`, `media`, `cta`, `tables`, `layout`), không phải cho toàn bộ danh sách.
 
@@ -397,6 +397,32 @@ Unsafe HTML/SVG/Markdown sanitize; Mermaid là một tập con flowchart đượ
 Tệp cũng theo đúng quy tắc đó (`artifacts@1`, [widget-development.vi.md §10.1](widget-development.vi.md#101-tệp-theo-tham-chiếu-artifacts1)). Một widget cách ly giữ một `ArtifactRef`, không bao giờ giữ đường dẫn. Ref là con trỏ, không phải quyền: node kiểm tra lại mỗi lần đọc, ghi, lưu ra và đính kèm, đối chiếu với chủ sở hữu, grant của instance (có hạn và thu hồi được) và trạng thái của artifact. Chọn tệp và lưu bản sao là giao diện của host, nằm ngoài frame. Trên desktop, chúng dùng hộp thoại gốc của hệ điều hành; trên web, chúng dùng ô chọn tệp và một lượt tải xuống. Ghi đè tệp gốc chỉ có trên desktop. Các byte đi qua các bước dò kiểu, danh sách cho phép, giới hạn kích thước và hạn mức của luồng đính kèm, và mỗi đoạn tối đa 256 KiB. Một instance giữ tối đa 128 MiB trong 1 GiB của người dùng, các yêu cầu tệp của một frame bị giới hạn tốc độ, và widget chỉ bỏ được tệp do chính nó tạo. Tham chiếu ngữ cảnh `artifact:` của một nút agent được đọc theo cùng quyết định như widget được bấm và tới model dưới dạng tên, kiểu và kích thước của tệp, cùng một đoạn trích ngắn được đánh dấu là dữ liệu nếu là văn bản. Một widget có thể tự vẽ nút "chọn tệp" trong frame, nhưng vẫn không nhận được gì cho tới khi người dùng trả lời lời nhắc của host.
 
 Công việc chạy lâu của package cũng theo quy tắc đó (`jobs@1`, [widget-development.vi.md §10.2](widget-development.vi.md#102-job-chạy-lâu-jobs1)). Một capability khai báo `execution: { kind: "job", version: 1 }` trả lời một lần bấm bằng một JobRef và chạy tối đa 30 phút dưới job host của node. JobRef là con trỏ, không phải quyền: mỗi lần đọc và huỷ đều được kiểm tra lại theo principal, instance, binding của nó, package generation mà binding đó được cấp quyền, và capability; mọi trường hợp khác bị từ chối như thể job không tồn tại. Tiến độ chỉ là những gì service báo qua MCP, tệp kết quả là `ArtifactRef`, việc dừng nó từ danh sách công việc, Dừng khẩn cấp và việc tắt node huỷ job kèm lời cảnh báo "may already have completed its effect" (nút Dừng của hội thoại để nó chạy tiếp, giống các công việc nền khác), khởi động lại đánh dấu job thất bại thay vì chạy lại, và câu hỏi của policy được trả lời trên thẻ phê duyệt của host trước khi job bắt đầu, không bao giờ bởi widget.
+
+### 8.1 MCP Apps
+
+Service trong package có thể vẽ kết quả của một tool bằng giao diện riêng, theo extension MCP Apps (`io.modelcontextprotocol/ui`, đặc tả 2026-01-26). Node khai báo extension này với các service package mà nó chạy. Chỉ áp dụng cho facet `tools` của package đã cài: MCP server nối theo cách khác không hiện app.
+
+**Được hỗ trợ**
+
+- Trên tool mà manifest khai báo: `_meta.ui.resourceUri` (địa chỉ `ui://`, hoặc dạng cũ `_meta["ui/resourceUri"]`) và `_meta.ui.visibility`. Node đọc tài nguyên một lần cho mỗi lần service chạy bằng `resources/read`. Tài nguyên phải là `text/html;profile=mcp-app` và tối đa 2 MiB. Tài nguyên không hiển thị được thì được ghi log, còn tool vẫn trả lời bằng chữ.
+- Khi tool đó chạy xong cho Clark (yêu cầu gõ hoặc nói, hoặc thẻ phê duyệt), cuộc trò chuyện giữ kết quả bằng chữ và có nút **Mở bản hiện tại**, chạy app trong khung trực tiếp đã ghim. Lời gọi từ nút của widget khác không tạo khung app.
+- HTML của app chạy trong một trang proxy do node phục vụ, ở khung `srcdoc` bên trong. Cả hai khung đều là `sandbox="allow-scripts"` không có `allow-same-origin`, nên app không có origin, cookie, bộ lưu trữ hay quyền đọc trang host. Proxy cũng bỏ địa chỉ của chính nó, vốn mang frame grant, trước khi app tồn tại. Đặc tả yêu cầu proxy sandbox có `allow-same-origin` trên origin riêng; cách làm này chặt hơn, và app cần `localStorage` hoặc cookie sẽ không chạy được.
+- Chính sách là `default-src 'none'` cho phép script và style viết thẳng trong trang, `frame-src 'none'`, `form-action 'none'` và `base-uri 'none'`. `connectDomains` và `resourceDomains` là những origin tài nguyên yêu cầu **đồng thời được manifest của package khai** trong `permissions.networkOrigins` (câu hỏi cài đặt có liệt kê); phần còn lại bị bỏ. App tự chuyển trang sẽ bị gỡ. Giống widget cô lập, chính sách không kiểm soát được WebRTC.
+- Từ app: `ui/initialize`, `ui/notifications/initialized`, `ping`, `tools/call`, `ui/open-link` (hỏi người dùng trước), `ui/request-display-mode` (luôn trả `inline`) và `ui/notifications/size-changed` (chiều cao 80 đến 1200 px). Tới app: `ui/notifications/tool-input` rồi `tool-result`, sau khi bắt tay xong.
+- Mỗi lần app gọi tool là một lần bấm action binding mà node đã biên dịch khi đặt khung. Lời gọi đi qua đúng chủ sở hữu, revision, digest của binding, giới hạn tần suất, schema đầu vào, chính sách thực thi, thẻ phê duyệt và sổ hiệu ứng như nút của widget; không token hay API host nào tới được app. App chỉ gọi được tool của chính service đó và cho phép app dùng. Tool có `visibility: ["app"]` không được đưa cho model. Lời gọi mà chính sách cần hỏi sẽ trả "đang chờ phê duyệt"; chỉ thẻ của người dùng mới cho phép được, và kết quả đi vào cuộc trò chuyện chứ không quay lại app.
+- Giới hạn: 256 KiB mỗi thông điệp, 64 KiB tham số, 4 lời gọi cùng lúc, loạt 100 thông điệp nạp lại 30 cái mỗi giây, và 32 tool mỗi khung.
+- Khung chỉ chạy khi generation package đã trả lời vẫn đang chạy. Sau khi cập nhật, rollback hoặc gỡ cài đặt, khung chỉ hiện kết quả bằng chữ.
+
+**Bị từ chối hoặc chưa hỗ trợ**
+
+- `csp.frameDomains`, `csp.baseUriDomains`, `permissions` (camera, micro, vị trí, ghi clipboard) và `domain` không bao giờ được cấp; node ghi log những gì được yêu cầu.
+- Chế độ hiển thị `fullscreen` và `pip`.
+- Từ app: `resources/*`, `prompts/*`, `sampling/*`, `elicitation/*`, `ui/message`, `ui/update-model-context` và mọi method khác trả `-32601`; `notifications/message` và các notification khác bị bỏ.
+- Host không gửi `ui/notifications/host-context-changed`, `tool-input-partial`, `tool-cancelled` hay `ui/resource-teardown`.
+- `_meta.ui` trên mục của `resources/list` không được đọc, chỉ đọc trên nội dung `resources/read` trả về.
+- Tool dạng job và tool nhận tệp không gọi được từ app; tệp trong kết quả tool không được chuyển cho app (chỉ chữ và `structuredContent`).
+
+Kiểm thử: `packages/mcp-adapters/test/apps.spec.ts`, `packages/core/test/mcp-app-document.spec.ts`, `packages/widget-host/test/mcp-app-session.spec.ts`, `apps/runtime/test/mcp-app-host.spec.ts` và hành trình trình duyệt `apps/web/e2e/mcp-app.spec.ts` với package mẫu cục bộ `apps/web/e2e/fixtures/mcp-app-service` (cần Docker hoặc Podman).
 
 ## 9. Frontend credentials: ngoại lệ phải thiết kế đúng
 
