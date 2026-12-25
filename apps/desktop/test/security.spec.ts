@@ -265,8 +265,26 @@ describe("a link the person follows from the window", () => {
     expect(reviewBrowserLink("http://192.168.1.4:8787/report")).toEqual({ ok: true, url: "http://192.168.1.4:8787/report" });
   });
 
+  it("hands a mail link to their mail program", () => {
+    expect(reviewBrowserLink("mailto:a@example.com")).toEqual({ ok: true, url: "mailto:a@example.com" });
+    expect(reviewBrowserLink("MAILTO:a@example.com,b@example.com?subject=Hi%20there&body=one%0Atwo&cc=c@example.com")).toEqual({
+      ok: true,
+      url: "mailto:a@example.com,b@example.com?subject=Hi%20there&body=one%0Atwo&cc=c@example.com",
+    });
+  });
+
+  it("keeps only what a draft shows from a mail link", () => {
+    // Some mail programs read a file to attach from the link itself.
+    expect(reviewBrowserLink("mailto:a@example.com?attach=/home/x/.ssh/id_ed25519&subject=Hi&%61ttachment=/etc/passwd#x")).toEqual({
+      ok: true,
+      url: "mailto:a@example.com?subject=Hi",
+    });
+    expect(reviewBrowserLink("mailto:a@example.com?subject=x%0D%0ABcc:b@example.com")).toEqual({ ok: true, url: "mailto:a@example.com" });
+    expect(reviewBrowserLink("mailto:a@example.com%0ASubject:x").ok).toBe(false);
+  });
+
   it("sends nothing else anywhere", () => {
-    for (const candidate of ["file:///etc/passwd", "data:text/html,x", "mailto:a@example.com", "vscode://x", "about:blank", "/relative", ""]) {
+    for (const candidate of ["file:///etc/passwd", "data:text/html,x", "tel:+15550100", "vscode://x", "about:blank", "/relative", ""]) {
       expect(reviewBrowserLink(candidate).ok, `expected ${candidate} to be refused`).toBe(false);
     }
   });

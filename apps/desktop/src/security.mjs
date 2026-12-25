@@ -200,11 +200,12 @@ export function normalizeExternalUrl(raw) {
 }
 
 /**
- * A link the person follows from the window into their own browser.
+ * A link the person follows from the window into their own browser or mail program.
  *
  * The client's links ask for a new window, which no window here is given; a web address is handed to the system browser
- * instead. Plain http counts too, because messages link to pages on this computer and the local network. Everything
- * else goes nowhere, for the reasons above. This widens nothing the `openExternal` channel does, which stays https only.
+ * instead, and a mail link to the mail program, which opens a draft and sends nothing. Plain http counts too, because
+ * messages link to pages on this computer and the local network. Everything else goes nowhere, for the reasons above.
+ * This widens nothing the `openExternal` channel does, which stays https only.
  */
 const BROWSER_LINK_PROTOCOLS = Object.freeze(["https:", "http:"]);
 
@@ -212,10 +213,29 @@ const BROWSER_LINK_PROTOCOLS = Object.freeze(["https:", "http:"]);
 export function reviewBrowserLink(raw) {
   try {
     const parsed = new URL(raw);
+    if (parsed.protocol === "mailto:") return reviewMailLink(parsed);
     return BROWSER_LINK_PROTOCOLS.includes(parsed.protocol) ? { ok: true, url: parsed.toString() } : { ok: false };
   } catch {
     return { ok: false };
   }
+}
+
+/** What a draft shows the person before they send it. */
+const MAIL_FIELDS = Object.freeze(["to", "cc", "bcc", "subject", "body"]);
+/** A line break, which outside the body would start a header of its own. */
+const ENCODED_BREAK = /%0[ad]/i;
+
+/**
+ * A mail link with only what a draft shows. Some mail programs take more from a link than that, a file to attach for one,
+ * so every other field is dropped.
+ */
+function reviewMailLink(parsed) {
+  if (ENCODED_BREAK.test(parsed.pathname)) return { ok: false };
+  const fields = parsed.search.slice(1).split("&").filter((field) => {
+    const [name, ...value] = field.split("=");
+    return value.length > 0 && MAIL_FIELDS.includes(name.toLowerCase()) && (name.toLowerCase() === "body" || !ENCODED_BREAK.test(field));
+  });
+  return { ok: true, url: `mailto:${parsed.pathname}${fields.length > 0 ? `?${fields.join("&")}` : ""}` };
 }
 
 /**

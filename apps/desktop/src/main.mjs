@@ -1424,8 +1424,8 @@ async function createShellWindow({ show = true, url } = {}) {
     if (level >= 2) process.stderr.write(`renderer console: ${message}\n`);
   });
 
-  // No new window is ever given. A web link the page opens goes to the person's own browser; a sandboxed widget frame
-  // has no `allow-popups`, so nothing it does reaches this.
+  // No new window is ever given. A web link the page opens goes to the person's own browser and a mail link to their
+  // mail program; a sandboxed widget frame has no `allow-popups`, so nothing it does reaches this.
   window.webContents.setWindowOpenHandler(({ url: target }) => {
     const link = reviewBrowserLink(target);
     if (link.ok) {
@@ -1747,7 +1747,7 @@ async function runSmokeTest(desktopContext) {
 
     step = "follow a link from a window";
     const windowsBefore = BrowserWindow.getAllWindows().length;
-    // The way the client draws a link in a message, then the two addresses that must go nowhere.
+    // The way the client draws a link in a message, then what window.open asks for, two of which must go nowhere.
     const followed = await detachShell.webContents.executeJavaScript(`new Promise((resolve) => {
       const link = document.createElement("a");
       link.href = "https://example.com/from-a-message";
@@ -1756,13 +1756,14 @@ async function runSmokeTest(desktopContext) {
       document.body.append(link);
       link.click();
       link.remove();
-      const handles = ["http://example.com/plain", "file:///etc/passwd", "data:text/html,x"].map((address) => window.open(address, "_blank"));
+      const handles = ["http://example.com/plain", "mailto:someone@example.com?subject=Hello", "file:///etc/passwd", "data:text/html,x"]
+        .map((address) => window.open(address, "_blank"));
       setTimeout(() => resolve({ noWindowHandle: handles.every((handle) => handle === null) }), 500);
     })`);
     checks.push([
       // The widget document above asked for a window too, from inside its sandbox, and is not among them.
-      "a web link opens in the person's browser and no window is made",
-      browserLinks.join(" ") === "https://example.com/from-a-message http://example.com/plain" &&
+      "a web or mail link opens outside the app and no window is made",
+      browserLinks.join(" ") === "https://example.com/from-a-message http://example.com/plain mailto:someone@example.com?subject=Hello" &&
         followed?.noWindowHandle === true && BrowserWindow.getAllWindows().length === windowsBefore,
     ]);
 
