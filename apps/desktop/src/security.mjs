@@ -200,6 +200,25 @@ export function normalizeExternalUrl(raw) {
 }
 
 /**
+ * A link the person follows from the window into their own browser.
+ *
+ * The client's links ask for a new window, which no window here is given; a web address is handed to the system browser
+ * instead. Plain http counts too, because messages link to pages on this computer and the local network. Everything
+ * else goes nowhere, for the reasons above. This widens nothing the `openExternal` channel does, which stays https only.
+ */
+const BROWSER_LINK_PROTOCOLS = Object.freeze(["https:", "http:"]);
+
+/** @returns {{ ok: true, url: string } | { ok: false }} */
+export function reviewBrowserLink(raw) {
+  try {
+    const parsed = new URL(raw);
+    return BROWSER_LINK_PROTOCOLS.includes(parsed.protocol) ? { ok: true, url: parsed.toString() } : { ok: false };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/**
  * Content Security Policy for the shell document.
  *
  * `script-src 'self'` with no `unsafe-inline` and no `unsafe-eval`: a page that cannot load
