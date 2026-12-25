@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -31,8 +31,10 @@ import {
   removeServiceContainer,
   runEngine,
   serviceContainerName,
+  serviceContainerUser,
   serviceRunArgs,
 } from "../src/service-container.ts";
+import { giveServiceDataDir } from "../src/service-data-owner.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 
 /**
@@ -112,6 +114,21 @@ const capacity = engine.available ? await readEngineCapacity(engine.engine) : {}
 let dir: string;
 let name: string;
 
+/** A private folder as the host makes one ready for this engine. */
+async function privateFolder(folder: string): Promise<void> {
+  if (!engine.available) throw new Error("unreachable");
+  prepareServiceDataDir(folder);
+  expect(await giveServiceDataDir(folder, serviceContainerUser(engine))).toBeUndefined();
+}
+
+/** Who a service's files belong to on this host under Linux: the node's account, unless that is root. */
+function expectServiceOwns(path: string): void {
+  const nodeUid = process.getuid?.();
+  if (process.platform !== "linux" || nodeUid === undefined) return;
+  const rootless = engine.available && engine.rootless === true;
+  expect(statSync(path).uid, path).toBe(nodeUid === 0 && !rootless ? 65534 : nodeUid);
+}
+
 describe.skipIf(!engine.available)("a service container on a real engine", () => {
   beforeAll(async () => {
     if (!engine.available) return;
@@ -121,7 +138,7 @@ describe.skipIf(!engine.available)("a service container on a real engine", () =>
     mkdirSync(join(dir, "pkg"));
     writeFileSync(join(dir, "pkg", "probe.mjs"), PROBE);
     writeFileSync(join(dir, "pkg", "limits.mjs"), LIMITS_PROBE);
-    prepareServiceDataDir(join(dir, "data"));
+    await privateFolder(join(dir, "data"));
     name = serviceContainerName({ nodeId: "node_test", generationId: `probe-${String(Date.now())}`, facetId: "probe" });
   }, 600_000);
 
@@ -179,11 +196,9 @@ describe.skipIf(!engine.available)("a service container on a real engine", () =>
     if (engine.rootless === true) expect(tried.uid).toBe(0);
     else expect(tried.uid).not.toBe(0);
     // On Linux the file it wrote is the person's own on the host, which is what makes the private folder theirs to read,
-    // back up and delete. Docker Desktop and Podman machines map mount ownership themselves.
-    // A node run as root hands the service an unprivileged id instead (`serviceUser`), so it is not checked then.
-    if (process.platform === "linux" && typeof process.getuid === "function" && process.getuid() !== 0) {
-      expect(statSync(join(dir, "data", "kept.txt")).uid).toBe(process.getuid());
-    }
+    // back up and delete; a node run as root hands the service an unprivileged id instead (`serviceUser`). Docker Desktop
+    // and Podman machines map mount ownership themselves.
+    expectServiceOwns(join(dir, "data", "kept.txt"));
     expect(tried.env).toEqual([]);
   }, 180_000);
 
@@ -248,7 +263,7 @@ describe.skipIf(!engine.available)("a service container on a real engine", () =>
   it("runs the notes package's service: a note is added, listed, and kept in the private folder", async () => {
     if (!engine.available) throw new Error("unreachable");
     const dataDir = join(dir, "notes-data");
-    prepareServiceDataDir(dataDir);
+    await privateFolder(dataDir);
     const notesName = `${name}-notes`;
     const args = serviceRunArgs({
       engine: engine.engine,
@@ -281,9 +296,7 @@ describe.skipIf(!engine.available)("a service container on a real engine", () =>
       expect(added?.isError).toBeUndefined();
       expect(listed?.content?.[0]?.text).toContain("kept across the boundary");
       expect(JSON.parse(readFileSync(join(dataDir, "notes.json"), "utf8"))).toEqual(["kept across the boundary"]);
-      if (process.platform === "linux" && typeof process.getuid === "function" && process.getuid() !== 0) {
-        expect(statSync(join(dataDir, "notes.json")).uid).toBe(process.getuid());
-      }
+      expectServiceOwns(join(dataDir, "notes.json"));
     } finally {
       await removeServiceContainer(engine.engine, notesName);
     }
@@ -473,6 +486,116 @@ describe.skipIf(!engine.available)("the media render package's service on a real
     } finally {
       try {
         jobs.stopAll();
+        await host.stopAll();
+      } finally {
+        db.close();
+        await removeTestDirectory(work);
+      }
+    }
+  }, 600_000);
+});
+
+/**
+ * The notes package's private folder, written through a real host. On a node run as root the service is another user
+ * than the node, so the host has to give it the folder, also when the files in it belong to root again, as a restore
+ * leaves them.
+ */
+describe.skipIf(!engine.available)("a package service's private folder on a real engine", () => {
+  const NOTES = "com.example.notes";
+  const ADD = "com.example.notes.add@1" as CapabilityRef;
+  const LIST = "com.example.notes.list@1" as CapabilityRef;
+  const NODE_ID = `node_folder_${String(Date.now())}`;
+
+  it("is written by the service and by nobody else, and keeps what it held when root owns the files again", async () => {
+    if (!engine.available) throw new Error("unreachable");
+    const work = mkdtempSync(join(tmpdir(), "cc-service-folder-"));
+    const packageRoot = join(work, "notes");
+    cpSync(NOTES_PACKAGE, packageRoot, { recursive: true });
+    const db = openDatabase({ path: ":memory:" });
+    migrate(db);
+    const generationId = `${NOTES}@1.0.0:code_1`;
+    const at = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO package_generations
+         (generation_id, package_id, version, digest, node_id, code_generation, activated_at, document)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      generationId,
+      NOTES,
+      "1.0.0",
+      "sha256:notes-digest",
+      NODE_ID,
+      "code_1",
+      at,
+      JSON.stringify({ generationId, packageId: NOTES, version: "1.0.0", digest: "sha256:notes-digest", nodeId: NODE_ID, codeGeneration: "code_1", activatedAt: at, uiOnlyFacets: [], grantedCapabilities: [] }),
+    );
+    const logs: string[] = [];
+    let dataDir = "";
+    const host = createServiceHost({
+      registry: { db, nodeId: NODE_ID },
+      dataDir: work,
+      engine: async () => engine,
+      packageRoot: () => packageRoot,
+      launcher: (spec) => {
+        dataDir = spec.dataDir;
+        return containerLauncher(spec);
+      },
+      containers: engineContainers,
+      log: (line) => logs.push(line),
+    });
+    const running = async (): Promise<void> => {
+      await host.reconcile();
+      const started = Date.now();
+      while (!host.status().some((entry) => entry.state === "running")) {
+        if (Date.now() - started > 120_000) throw new Error(`the service did not start: ${logs.join(" | ")}`);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    };
+    const add = (text: string) => host.call(ADD, { text }, { timeoutMs: 15_000 });
+    const nodeUid = process.getuid?.();
+
+    try {
+      await running();
+      await add("first");
+
+      for (const path of [dataDir, join(dataDir, "notes.json")]) {
+        expectServiceOwns(path);
+        if (process.platform === "linux") expect(statSync(path).mode & 0o022, path).toBe(0);
+      }
+      // Whose the folder is stays the node's record, beside it and out of the service's reach.
+      if (nodeUid !== undefined) expect(statSync(`${dataDir}.source.json`).uid).toBe(nodeUid);
+
+      await host.stopAll({ restart: false });
+      // As a restore leaves them: the node's own, and closed to everybody else.
+      if (nodeUid === 0) {
+        chownSync(dataDir, 0, 0);
+        chownSync(join(dataDir, "notes.json"), 0, 0);
+      }
+      chmodSync(dataDir, 0o700);
+      chmodSync(join(dataDir, "notes.json"), 0o600);
+      const again = createServiceHost({
+        registry: { db, nodeId: NODE_ID },
+        dataDir: work,
+        engine: async () => engine,
+        packageRoot: () => packageRoot,
+        containers: engineContainers,
+        log: (line) => logs.push(line),
+      });
+      try {
+        await again.reconcile();
+        const started = Date.now();
+        while (!again.status().some((entry) => entry.state === "running")) {
+          if (Date.now() - started > 120_000) throw new Error(`the service did not restart: ${logs.join(" | ")}`);
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        await again.call(ADD, { text: "second" }, { timeoutMs: 15_000 });
+        const listed = await again.call(LIST, {}, { timeoutMs: 15_000 });
+        expect(JSON.stringify(listed.content)).toContain("second | first");
+      } finally {
+        await again.stopAll();
+      }
+    } finally {
+      try {
         await host.stopAll();
       } finally {
         db.close();

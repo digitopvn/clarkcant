@@ -275,7 +275,7 @@ export interface ServiceContainerSpec {
   dataDir: string;
   /** The facet's entry, relative to the package root, as the manifest declares it. */
   entry: string;
-  /** The user the container runs as. Defaults to `serviceUser()`, or to `ROOTLESS_DOCKER_USER` under rootless Docker. */
+  /** The user the container runs as. Defaults to `serviceContainerUser`. */
   user?: { uid: number; gid: number };
   /** The engine is Docker running rootless, as `detectServiceEngine` found it. */
   rootless?: boolean;
@@ -288,8 +288,9 @@ export interface ServiceContainerSpec {
  * The user a service runs as.
  *
  * On Linux the private folder is owned by whoever runs the node, and a container user with a different id could not
- * write it, so the node's own ids are used — unless the node runs as root, which a service must never be. Docker Desktop
- * and Podman machines on macOS and Windows map file ownership for their mounts, so a fixed unprivileged id works there.
+ * write it, so the node's own ids are used — unless the node runs as root, which a service must never be. Then the
+ * service is an unprivileged user and the folder is given to it (`giveServiceDataDir`). Docker Desktop and Podman
+ * machines on macOS and Windows map file ownership for their mounts, so a fixed unprivileged id works there.
  */
 export function serviceUser(platform: NodeJS.Platform = process.platform): { uid: number; gid: number } {
   if (platform === "win32" || typeof process.getuid !== "function" || typeof process.getgid !== "function") {
@@ -310,6 +311,11 @@ export function serviceUser(platform: NodeJS.Platform = process.platform): { uid
  * and there is no network, and outside the container it is the unprivileged person who started the daemon.
  */
 export const ROOTLESS_DOCKER_USER = { uid: 0, gid: 0 } as const;
+
+/** The user a service's container runs as on this engine. */
+export function serviceContainerUser(spec: { engine: ContainerEngineName; rootless?: boolean }): { uid: number; gid: number } {
+  return spec.engine === "docker" && spec.rootless === true ? ROOTLESS_DOCKER_USER : serviceUser();
+}
 
 /**
  * The arguments that start one service container.
@@ -334,7 +340,7 @@ export function mountSource(path: string): string {
 }
 
 export function serviceRunArgs(spec: ServiceContainerSpec): string[] {
-  const user = spec.user ?? (spec.engine === "docker" && spec.rootless === true ? ROOTLESS_DOCKER_USER : serviceUser());
+  const user = spec.user ?? serviceContainerUser(spec);
   const entry = posix.join("/pkg", spec.entry.replaceAll("\\", "/"));
   const bounds = (spec.profile ?? RESOURCE_PROFILES[DEFAULT_RESOURCE_PROFILE]).container;
   return [

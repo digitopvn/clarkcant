@@ -100,13 +100,13 @@
     },
     {
       "path": "platform-smoke.md",
-      "bytes": 19611,
-      "sha256": "c0eb5447057080eed8a433dc1f18c8ac3c9b8c2defcc3ba92fbda23da1754c76"
+      "bytes": 19731,
+      "sha256": "0f7089be63cbd7ffec27b198ece2b94284d2cb978cfc043143c5c992984c34f3"
     },
     {
       "path": "platform-smoke.vi.md",
-      "bytes": 23930,
-      "sha256": "b94b2f8663b825cc129d994db7d58c40d62e32ea658d9069618e9fd43c57cfcf"
+      "bytes": 24070,
+      "sha256": "a584185760eaa94a47acdd3330e0268fb44b4506df0ab0fd2b89c533db10512f"
     },
     {
       "path": "research-and-decisions.md",
@@ -140,13 +140,13 @@
     },
     {
       "path": "widget-development.md",
-      "bytes": 375733,
-      "sha256": "38720b74bbe37150dcf56b4b3924ec50acf021f60ab70378af7ab4384bfe0327"
+      "bytes": 376577,
+      "sha256": "e7bb8db0d15fe6ee76d0855e90284fee1a92ef3c409e950e40ab3bfeafd43853"
     },
     {
       "path": "widget-development.vi.md",
-      "bytes": 457279,
-      "sha256": "88a8a4de4c58c992f20cc6f5a1acb07a387832af1b68168ba7fa2c596296188e"
+      "bytes": 458403,
+      "sha256": "65bfc252acb95e70b7af183e474324b800bd48001377223f679438c70573795c"
     },
     {
       "path": "widgets-and-extensions.md",

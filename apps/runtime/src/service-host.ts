@@ -74,11 +74,13 @@ import {
   removeServiceContainer,
   type ServiceEngine,
   serviceContainerName,
+  serviceContainerUser,
   serviceRunArgs,
   sweepServiceContainers,
 } from "./service-container.ts";
 import type { SecretBroker } from "./secret-broker.ts";
 import { recordEarlierServiceData, serviceDataDirFor } from "./service-data.ts";
+import { giveServiceDataDir } from "./service-data-owner.ts";
 import { EGRESS_EXPERIMENTAL, type EgressAuditEvent, egressRequestHandler } from "./service-egress.ts";
 
 export { engineEnvironment } from "./service-container.ts";
@@ -88,9 +90,9 @@ export { engineEnvironment } from "./service-container.ts";
  *
  * One container per `tools` facet of every active generation, started when the node boots and whenever what is
  * installed changes, and stopped when the generation stops being active. Each has a private data folder that only its
- * package's source gets back (`service-data.ts`). The host is the only thing that talks to a
- * service: a widget, the agent and voice reach one through `invokeCapability`, which asks the policy first and calls
- * `call` here only once the answer is to go ahead.
+ * package's source gets back (`service-data.ts`) and that the user it runs as can write (`service-data-owner.ts`). The
+ * host is the only thing that talks to a service: a widget, the agent and voice reach one through `invokeCapability`,
+ * which asks the policy first and calls `call` here only once the answer is to go ahead.
  *
  * What the registry says about a service capability is what the host has seen, never what the manifest hoped:
  *
@@ -1170,6 +1172,10 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
       if (kept.keptForAnother) {
         log(`services: ${entry.key} starts with an empty private folder; the data kept under this id came from another source and stays for it`);
       }
+      const user = serviceContainerUser({ engine: found.engine, rootless: found.rootless === true });
+      const unwritable = await giveServiceDataDir(dataDir, user);
+      if (!current(entry, epoch)) return;
+      if (unwritable !== undefined) log(`services: ${entry.key} may be unable to write its private folder: ${unwritable}`);
       launch = launcher({
         engine: found.engine,
         ...(found.rootless === true ? { rootless: true } : {}),

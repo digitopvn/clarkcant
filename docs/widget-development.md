@@ -324,6 +324,15 @@ privilege there, since every capability is dropped and escalation is refused. A 
 service. There is no process-only fallback. The capabilities are still registered, as not loaded, with the reason
 "needs Docker or Podman to run; this node has neither running".
 
+**Who can write `/data`.** A service runs as the account the node runs as, which owns the folder. A node run as root on
+Linux is the exception, because a service is never root: it runs as uid 65534, and at each start the node gives it what
+root owns in its private folder, the folder included, such as the folder the node has just made or files a restore put
+back (`apps/runtime/src/service-data-owner.ts`). Only the owner changes. No mode or group changes, nothing outside the
+folder is touched, no link inside it is followed, and what another account owns is left as it is. When the folder itself
+belongs to another account, the node changes nothing in it and its log says the service may be unable to write there.
+Running that node as an ordinary account again needs the data folder given back to that account, the service folders
+with it.
+
 **What a service keeps, and who gets it back.** The folder mounted at `/data` is
 `<dataDir>/services/<package>/<facet>` on the node (`apps/runtime/src/service-data.ts`). The node records beside it,
 where the service cannot write, the npm name, git repository or folder the data came from. A service gets a folder of

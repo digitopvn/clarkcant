@@ -327,6 +327,15 @@ không có đặc quyền nào, vì mọi capability đều bị bỏ và leo th
 không chạy service. Không có fallback chỉ chạy process. Các capability vẫn được đăng ký, ở
 trạng thái chưa load, kèm lý do "needs Docker or Podman to run; this node has neither running".
 
+**Ai ghi được `/data`.** Service chạy bằng chính tài khoản đang chạy node, tài khoản sở hữu thư mục đó. Node chạy
+bằng root trên Linux là ngoại lệ, vì service không bao giờ là root: service chạy với uid 65534, và mỗi lần khởi động
+node giao cho nó những gì root đang sở hữu trong thư mục riêng, gồm cả chính thư mục, chẳng hạn thư mục node vừa tạo
+hoặc tệp được khôi phục từ bản sao lưu (`apps/runtime/src/service-data-owner.ts`). Chỉ chủ sở hữu thay đổi. Quyền truy
+cập và nhóm giữ nguyên, không có gì ngoài thư mục bị đụng tới, không liên kết nào bên trong được đi theo, và những gì
+thuộc tài khoản khác được để nguyên. Khi chính thư mục thuộc về tài khoản khác, node không đổi gì trong đó và ghi vào
+log rằng service có thể không ghi được ở đấy. Muốn chạy lại node đó bằng tài khoản thường thì phải trả thư mục dữ liệu
+về cho tài khoản ấy, gồm cả các thư mục của service.
+
 **Dữ liệu service giữ lại, và ai được nhận lại.** Thư mục mount tại `/data` là `<dataDir>/services/<package>/<facet>`
 trên node (`apps/runtime/src/service-data.ts`). Node ghi bên cạnh nó, ở chỗ service không ghi được, tên npm, kho git hoặc
 thư mục mà dữ liệu đến từ đó. Service chỉ nhận thư mục của đúng nguồn đó. Gói từ nguồn khác dùng cùng id sẽ bắt đầu với
