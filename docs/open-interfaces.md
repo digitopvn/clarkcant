@@ -1889,7 +1889,8 @@ Installing over an installed package is accepted only from the npm name or git r
 (`409 PACKAGE_SOURCE_CHANGED` otherwise, on the direct and the approved path, and again as the generation is activated),
 and both the update check and the installed list offer only that source. A folder on this machine may replace, or be
 replaced by, any source. What a package leaves behind stays with its source too: the widgets an uninstall took offline
-and their state come back to a later install, and **Roll back** reaches an earlier version, only under the same rule.
+and their state come back to a later install, **Roll back** reaches an earlier version, and a service gets its private
+data folder back ([widget development](widget-development.md)), only under the same rule.
 The generation records the source (`fetchedFrom`); for an older install it is read from the consented plan, and one that
 cannot be placed takes neither npm nor git until it is uninstalled.
 

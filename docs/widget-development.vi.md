@@ -320,6 +320,15 @@ không có đặc quyền nào, vì mọi capability đều bị bỏ và leo th
 không chạy service. Không có fallback chỉ chạy process. Các capability vẫn được đăng ký, ở
 trạng thái chưa load, kèm lý do "needs Docker or Podman to run; this node has neither running".
 
+**Dữ liệu service giữ lại, và ai được nhận lại.** Thư mục mount tại `/data` là `<dataDir>/services/<package>/<facet>`
+trên node (`apps/runtime/src/service-data.ts`). Node ghi bên cạnh nó, ở chỗ service không ghi được, tên npm, kho git hoặc
+thư mục mà dữ liệu đến từ đó. Service chỉ nhận thư mục của đúng nguồn đó. Gói từ nguồn khác dùng cùng id sẽ bắt đầu với
+một thư mục mới, rỗng, còn dữ liệu trước đó được giữ cho nguồn đã ghi nó. Một thư mục trên máy này, kể cả phiên widget
+dev, tiếp tục thư mục được dùng gần nhất và không đổi chủ của nó; dữ liệu mới chỉ được các lần cài từ thư mục dùng sẽ
+thuộc về gói npm hoặc kho git đầu tiên được cài tiếp theo. Gỡ gói không xoá dữ liệu nào, và bản sao lưu thư mục dữ liệu
+mang theo cả dữ liệu lẫn bản ghi. Với dữ liệu được ghi trước khi có bản ghi này, node suy ra nguồn từ lịch sử cài đặt
+lúc khởi động; dữ liệu không xác định được chủ thì chỉ lần cài từ thư mục mới nhận.
+
 Những gì registry báo là những gì host đã quan sát được, không phải điều manifest mong đợi:
 
 - tool mà service liệt kê nhưng manifest không khai báo thì không bao giờ được đăng ký;

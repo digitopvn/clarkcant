@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { isAbsolute, relative, resolve } from "node:path";
+import { resolve } from "node:path";
 
 import {
   ARTIFACT_LIMITS,
@@ -64,7 +64,6 @@ import {
   engineEnvironment,
   ensureServiceImage,
   NEEDS_ENGINE_REASON,
-  prepareServiceDataDir,
   removeServiceContainer,
   type ServiceEngine,
   serviceContainerName,
@@ -72,6 +71,7 @@ import {
   sweepServiceContainers,
 } from "./service-container.ts";
 import type { SecretBroker } from "./secret-broker.ts";
+import { recordEarlierServiceData, serviceDataDirFor } from "./service-data.ts";
 import { EGRESS_EXPERIMENTAL, type EgressAuditEvent, egressRequestHandler } from "./service-egress.ts";
 
 export { engineEnvironment } from "./service-container.ts";
@@ -80,7 +80,8 @@ export { engineEnvironment } from "./service-container.ts";
  * The host for packages' service facets.
  *
  * One container per `tools` facet of every active generation, started when the node boots and whenever what is
- * installed changes, and stopped when the generation stops being active. The host is the only thing that talks to a
+ * installed changes, and stopped when the generation stops being active. Each has a private data folder that only its
+ * package's source gets back (`service-data.ts`). The host is the only thing that talks to a
  * service: a widget, the agent and voice reach one through `invokeCapability`, which asks the policy first and calls
  * `call` here only once the answer is to go ahead.
  *
@@ -422,27 +423,6 @@ interface ServiceEntry {
   authReasons: Map<CapabilityRef, string | undefined>;
 }
 
-/**
- * A folder name for a package's or a facet's private data: readable, unique even when the id is a local path, and a
- * single segment every platform reads as a plain name — no separator, no dot (so no `..` and no `CON.x` device name),
- * never empty.
- */
-function dataFolderFor(id: string): string {
-  const readable = id.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(-60) || "id";
-  return `${readable}-${createHash("sha256").update(id).digest("hex").slice(0, 8)}`;
-}
-
-/** The facet's private folder, refused if it would resolve anywhere but under the node's own services folder. */
-function serviceDataDir(dataDir: string, packageId: string, facetId: string): string {
-  const servicesRoot = resolve(dataDir, "services");
-  const folder = resolve(servicesRoot, dataFolderFor(packageId), dataFolderFor(facetId));
-  const inside = relative(servicesRoot, folder);
-  if (inside === "" || inside.startsWith("..") || isAbsolute(inside)) {
-    throw new Error(`the service's private folder would be outside ${servicesRoot}`);
-  }
-  return folder;
-}
-
 export function createServiceHost(options: ServiceHostOptions): ServiceHost {
   const { registry } = options;
   const now = options.now ?? (() => new Date().toISOString() as Instant);
@@ -512,6 +492,9 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
     }
     return decideResourceProfile({ request: entry.resources, needsContainer: true, capacity, policyRefusal });
   }
+
+  // Before anything is installed on this run: a data folder written before its source was recorded is told whose it is.
+  recordEarlierServiceData(registry, options.dataDir, log);
 
   /*
    * What the registry said about a service when the node last ran is not what is true now: nothing has started yet on
@@ -1061,8 +1044,11 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
     let launch: { command: string; args: string[] };
     let dataDir: string;
     try {
-      dataDir = serviceDataDir(options.dataDir, entry.generation.packageId, entry.facet.id);
-      prepareServiceDataDir(dataDir);
+      const kept = serviceDataDirFor(registry, options.dataDir, { generation: entry.generation, facetId: entry.facet.id, at: now() });
+      dataDir = kept.folder;
+      if (kept.keptForAnother) {
+        log(`services: ${entry.key} starts with an empty private folder; the data kept under this id came from another source and stays for it`);
+      }
       launch = launcher({
         engine: found.engine,
         ...(found.rootless === true ? { rootless: true } : {}),

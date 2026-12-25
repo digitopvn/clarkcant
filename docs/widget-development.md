@@ -315,6 +315,16 @@ privilege there, since every capability is dropped and escalation is refused. A 
 service. There is no process-only fallback. The capabilities are still registered, as not loaded, with the reason
 "needs Docker or Podman to run; this node has neither running".
 
+**What a service keeps, and who gets it back.** The folder mounted at `/data` is
+`<dataDir>/services/<package>/<facet>` on the node (`apps/runtime/src/service-data.ts`). The node records beside it,
+where the service cannot write, the npm name, git repository or folder the data came from. A service gets a folder of
+the same source only. Another source's package under the same ids starts with a new, empty folder, and the earlier data
+stays for the source that wrote it. A folder on this machine, including a widget dev session, continues whatever was
+used last and does not change whose it is; data that only folder installs have used goes to the first npm package or
+repository installed over it. Uninstalling removes none of it, and a data-folder backup carries both the data and the
+record. For data written before the record was kept, the node works the source out from its install history when it
+starts; data it cannot place is given to folder installs only.
+
 What the registry reports is what the host observed, not what the manifest hoped:
 
 - a tool the service lists but the manifest does not declare is never registered;
