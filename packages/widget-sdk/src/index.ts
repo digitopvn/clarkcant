@@ -575,7 +575,8 @@ export interface WidgetAuthorApi {
     revision(): number;
     /**
      * Resolves once the host has committed the write, and rejects with the host's reason when it refused — a stale
-     * revision, a value outside the declared schema, a state too large, or a widget that is read-only right now.
+     * revision, a value outside the declared schema, a state too large, a widget that is read-only right now, or a
+     * frame sending faster than the host takes (`MESSAGE_RATE_LIMITED`; write again later).
      */
     update(expectedRevision: number, patch: Record<string, unknown>): Promise<void>;
     /** Called whenever the host sends committed state, including the answer to a refused write. */

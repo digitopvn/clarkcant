@@ -2107,6 +2107,12 @@ The shipped types are `WidgetAuthorApi` in `packages/widget-sdk/src/index.ts`. W
   suspends frames offers `suspend@1`.
 - Messages the host sends before the SDK runtime has loaded are buffered and replayed in order, so an early
   availability message is not lost.
+- What a frame sends shares one rate (state writes, action presses, publishes, events and host requests; files, jobs and
+  tokens have their own): a burst of 200, then 30 a second. It is a rate, not a total, so a widget left open all day
+  keeps saving. Past it, `state.update` rejects with `MESSAGE_RATE_LIMITED` and the state goes back to what is saved, so
+  tell the person and write again later. A press rejects the same way. Anything else is dropped, and ClarkCant says so
+  under the frame. A write or press that is over 64 KiB or cannot be read is also answered, with `TOO_LARGE` or
+  `SCHEMA_INVALID`, so none is left waiting.
 
 Do not expose:
 
@@ -2389,7 +2395,7 @@ that never existed.
 What a job reports is the service's own: progress comes only from MCP `notifications/progress` the service sends for
 the call, and files it returns become `ArtifactRef`s the widget can read through `artifacts@1`. Job reads have their
 own budget per frame session (a burst of 60, then 5 a second, at most 4 waiting at once), separate from the message
-budget, so a widget following a job does not starve its other bridge calls.
+rate, so a widget following a job does not starve its other bridge calls.
 
 A job may run for up to 30 minutes instead of the 60-second press deadline; past that it ends as failed. While it
 runs it is listed with the node's running work (`GET /work`), and stopping it there (`POST /work/{id}/cancel`),

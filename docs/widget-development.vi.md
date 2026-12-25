@@ -2102,6 +2102,12 @@ Kiểu đã ship là `WidgetAuthorApi` trong `packages/widget-sdk/src/index.ts`.
   tạm dừng frame thì cung cấp `suspend@1`.
 - Các message host gửi trước khi runtime của SDK load xong được đệm lại và phát lại đúng thứ tự, nên message
   availability đến sớm không bị mất.
+- Những gì frame gửi đi dùng chung một tốc độ giới hạn (ghi state, bấm action, publish, event và yêu cầu tới host; tệp,
+  job và token có giới hạn riêng): một đợt 200, sau đó 30 mỗi giây. Đây là tốc độ chứ không phải tổng số, nên widget mở
+  cả ngày vẫn lưu được. Vượt tốc độ đó, `state.update` bị reject với `MESSAGE_RATE_LIMITED` và state quay về bản đã lưu,
+  nên hãy báo cho người dùng và ghi lại sau. Lần bấm action cũng bị reject như vậy. Những thứ khác bị bỏ qua, và
+  ClarkCant nói điều đó dưới frame. Lần ghi hoặc bấm lớn hơn 64 KiB hay không đọc được cũng được trả lời, bằng
+  `TOO_LARGE` hoặc `SCHEMA_INVALID`, nên không lời gọi nào bị treo.
 
 Không expose:
 
@@ -2390,8 +2396,8 @@ nào, kể cả một ref bị chép sang widget khác, đều nhận `JOB_NOT_F
 
 Những gì job báo cáo là của chính service: tiến độ chỉ đến từ `notifications/progress` của MCP mà service gửi cho lời
 gọi đó, và các tệp nó trả về trở thành `ArtifactRef` mà widget đọc được qua `artifacts@1`. Việc đọc job có ngân sách
-riêng cho mỗi phiên frame (tối đa 60 lần dồn, sau đó 5 lần mỗi giây, tối đa 4 lần chờ cùng lúc), tách khỏi ngân sách
-message, nên widget đang theo dõi job không làm nghẽn các lời gọi bridge khác.
+riêng cho mỗi phiên frame (tối đa 60 lần dồn, sau đó 5 lần mỗi giây, tối đa 4 lần chờ cùng lúc), tách khỏi tốc độ giới hạn
+của message, nên widget đang theo dõi job không làm nghẽn các lời gọi bridge khác.
 
 Một job được chạy tối đa 30 phút thay vì hạn 60 giây của một lần bấm; quá thời hạn đó nó kết thúc ở trạng thái thất
 bại. Trong lúc chạy, nó nằm trong danh sách công việc đang chạy của node (`GET /work`), và việc dừng nó ở đó

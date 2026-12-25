@@ -424,7 +424,7 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
        * messages are being dropped, and only one of those is worth a person's time.
        */
       setStatus("refused");
-      setNotice(accepted.message);
+      setNotice(accepted.code === "MESSAGE_RATE_LIMITED" ? translate.current("widgets.frame.tooFast") : accepted.message);
     };
 
     window.addEventListener("message", onMessage);

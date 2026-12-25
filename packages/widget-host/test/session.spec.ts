@@ -146,18 +146,87 @@ describe("what the host refuses", () => {
     if (!result.ok) expect(result.code).toBe("TOO_LARGE");
   });
 
-  it("stops a frame that keeps talking", () => {
-    const { session } = makeSession({ maxMessages: 2 });
+  it("keeps saving however long the widget has been open", async () => {
+    let now = 1_000_000;
+    let revision = 0;
+    const { session, posted } = makeSession({
+      now: () => now,
+      persistState: async ({ patch }) => ({ ok: true, stateRevision: (revision += 1), state: patch }),
+    });
+    session.init();
+
+    // Far past any count of messages a session could be given up front: a note typed in for an afternoon.
+    for (let write = 0; write < 1_000; write += 1) {
+      now += 100;
+      expect(session.accept(fromFrame({ kind: "state.update", expectedRevision: write, patch: { write } })).ok).toBe(true);
+      // The node's answer.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(posted.at(-1)).toMatchObject({ kind: "state", revision: 1_000, state: { write: 999 } });
+    expect(posted.at(-1)).not.toHaveProperty("refused");
+  });
+
+  it("slows a runaway frame to a rate, and answers the write it turns away", () => {
+    let now = 1_000_000;
+    const { session, posted } = makeSession({ messageBurst: 2, messageRefillPerSecond: 1, now: () => now });
     session.init();
     const event = fromFrame({ kind: "event", name: "x", payload: {} });
+    const write = fromFrame({ kind: "state.update", expectedRevision: 0, patch: { tab: "b" } });
 
     expect(session.accept(event).ok).toBe(true);
     expect(session.accept(event).ok).toBe(true);
-    const third = session.accept(event);
+    // A rate, because a frame is untrusted code and one that can send without limit can spend the host's time.
+    expect(session.accept(event)).toMatchObject({ ok: false, code: "MESSAGE_RATE_LIMITED" });
 
-    // A budget, because a frame is untrusted code and one that can send without limit can spend the host's time.
-    expect(third.ok).toBe(false);
-    if (!third.ok) expect(third.code).toBe("MESSAGE_BUDGET_EXCEEDED");
+    // The widget is waiting on its write, so it is told, with what is saved.
+    expect(session.accept(write)).toMatchObject({ ok: false, code: "MESSAGE_RATE_LIMITED", answered: true });
+    expect(posted.at(-1)).toMatchObject({ kind: "state", revision: 0, state: {}, refused: { code: "MESSAGE_RATE_LIMITED" } });
+
+    now += 1_000;
+    expect(session.accept(write).ok).toBe(true);
+    expect(posted.at(-1)).toMatchObject({ kind: "state", revision: 1, state: { tab: "b" } });
+  });
+
+  it("answers the press it turns away for the rate, so the widget's call ends", () => {
+    const { session, posted, ran } = makeSession({ messageBurst: 0, messageRefillPerSecond: 0 });
+    session.init();
+
+    const result = session.accept(
+      fromFrame({ kind: "action.invoke", actionBindingId: "act_1", expectedRevision: 0, input: {}, invocationId: "inv_1" }),
+    );
+
+    expect(result).toMatchObject({ ok: false, code: "MESSAGE_RATE_LIMITED", answered: true });
+    expect(posted.at(-1)).toMatchObject({ kind: "action-result", invocationId: "inv_1", status: "refused" });
+    expect(String(posted.at(-1)?.message)).toContain("MESSAGE_RATE_LIMITED");
+    expect(ran).toEqual([]);
+  });
+
+  it("answers a write it cannot read, and still shows it as the widget's fault", () => {
+    const { session, posted } = makeSession({ maxMessageBytes: 200 });
+    session.init();
+    const write = (patch: Record<string, unknown>) => fromFrame({ kind: "state.update", expectedRevision: 0, patch });
+
+    const big = session.accept(write({ note: "a".repeat(500) }));
+    expect(big).toMatchObject({ ok: false, code: "TOO_LARGE" });
+    expect(big).not.toHaveProperty("answered");
+    expect(posted.at(-1)).toMatchObject({ kind: "state", revision: 0, refused: { code: "TOO_LARGE" } });
+
+    // A value a message can be posted with and JSON cannot hold.
+    expect(session.accept(write({ count: 1n }))).toMatchObject({ ok: false, code: "SCHEMA_INVALID" });
+    expect(posted.at(-1)).toMatchObject({ kind: "state", refused: { code: "SCHEMA_INVALID" } });
+
+    expect(session.accept(fromFrame({ kind: "state.update", expectedRevision: -1, patch: {} }))).toMatchObject({ ok: false });
+    expect(posted.at(-1)).toMatchObject({ kind: "state", refused: { code: "SCHEMA_INVALID" } });
+  });
+
+  it("tells a document with another nonce nothing", () => {
+    const { session, posted } = makeSession({ messageBurst: 0, messageRefillPerSecond: 0 });
+    session.init();
+    const before = posted.length;
+
+    session.accept({ data: { kind: "state.update", nonce: "someone-elses-nonce", expectedRevision: 0, patch: {} }, sourceMatchesExpectedWindow: true });
+
+    expect(posted).toHaveLength(before);
   });
 
   it("refuses a write planned against a revision that has moved", () => {
@@ -173,7 +242,7 @@ describe("what the host refuses", () => {
   });
 
   it("refuses an action binding the host never accepted for this instance", () => {
-    const { session, ran } = makeSession();
+    const { session, ran, posted } = makeSession();
     session.init();
 
     const result = session.accept(
@@ -182,6 +251,7 @@ describe("what the host refuses", () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.code).toBe("ACTION_UNKNOWN");
+    expect(posted.at(-1)).toMatchObject({ kind: "action-result", invocationId: "inv_1", status: "refused" });
     // Nothing ran. There is no path from an id in a message to a generic call.
     expect(ran).toEqual([]);
   });
@@ -692,10 +762,11 @@ describe("the artifacts@1 extension", () => {
     expect((answer?.jobs as unknown[]).length).toBe(20);
   });
 
-  it("paces job reads at their own rate, so watching a job does not spend the frame's message budget", async () => {
+  it("paces job reads at their own rate, so watching a job does not spend the frame's message rate", async () => {
     let now = 1_000_000;
     const { session, posted } = makeSession({
-      maxMessages: 1,
+      messageBurst: 1,
+      messageRefillPerSecond: 0,
       jobBurst: 2,
       jobRefillPerSecond: 1,
       now: () => now,
@@ -718,7 +789,8 @@ describe("the artifacts@1 extension", () => {
   it("paces artifact requests at a rate apart from other messages, and answers the one it turns away", async () => {
     let now = 1_000_000;
     const { session, posted } = makeSession({
-      maxMessages: 1,
+      messageBurst: 1,
+      messageRefillPerSecond: 0,
       artifactBurst: 2,
       artifactRefillPerSecond: 1,
       now: () => now,
@@ -772,7 +844,8 @@ describe("the artifacts@1 extension", () => {
   it("spends nothing on a message from another window, so another widget cannot use up this frame's rate or budget", async () => {
     let seen = 0;
     const { session, posted } = makeSession({
-      maxMessages: 1,
+      messageBurst: 1,
+      messageRefillPerSecond: 0,
       artifactBurst: 1,
       artifactRefillPerSecond: 0,
       now: () => 5_000,
@@ -1015,7 +1088,8 @@ describe("tokens@1", () => {
     expect(plain.posted.at(-1)).toMatchObject({ kind: "token-result", requestId: "tokreq-1", status: "refused", code: "EXTENSION_NOT_OFFERED" });
 
     let now = 1_000_000;
-    const { session, posted } = withTokens({ maxMessages: 1, tokenBurst: 1, tokenRefillPerSecond: 0.5, now: () => now });
+    const { session, posted } = withTokens({ messageBurst: 1,
+      messageRefillPerSecond: 0, tokenBurst: 1, tokenRefillPerSecond: 0.5, now: () => now });
     session.init();
     expect(session.accept(ask("tokreq-1")).ok).toBe(true);
     await flush();

@@ -919,6 +919,7 @@ export const MESSAGES_TIMELINE_VI = {
   "widgets.frame.scriptFailed":
     "Một phần của widget này đã dừng vì lỗi, nên nó có thể trống hoặc không phản hồi. Những gì bạn đã lưu vẫn còn. Nếu vẫn vậy, hãy nhờ Clark sửa.",
   "widgets.frame.loadAgain": "Tải lại",
+  "widgets.frame.tooFast": "Widget này gửi quá nhiều cùng lúc nên một phần đã bị bỏ qua.",
   "widgets.frame.semanticNotSent": "Chưa gửi kịp cho Clark điều widget đang hiển thị, nên hành động này chưa chạy. Nội dung trong widget vẫn giữ nguyên. Hãy thử lại sau giây lát.",
 
   // widget-artifacts.tsx — host chrome for a widget's file request
@@ -2178,6 +2179,7 @@ export const MESSAGES_TIMELINE_EN = {
   "widgets.frame.scriptFailed":
     "Part of this widget stopped with an error, so it may look empty or not respond. What you saved is kept. If it stays this way, ask Clark to fix it.",
   "widgets.frame.loadAgain": "Load again",
+  "widgets.frame.tooFast": "This widget sent too much at once, so some of it was skipped.",
   "widgets.frame.semanticNotSent": "What the widget shows did not reach Clark in time, so this action did not run. Everything in the widget is kept as it was. Try again in a moment.",
 
   "widgets.artifacts.pickTitle": "This widget asks for a file",
