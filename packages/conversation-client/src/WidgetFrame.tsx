@@ -108,7 +108,8 @@ export interface WidgetFrameProps {
   chrome: {
     focus: () => void;
     resize: (height: number) => void;
-    requestPin: () => void;
+    /** Asks the person to pin. Absent where there is nowhere to pin, and the widget is then told so. */
+    requestPin?: (() => void) | undefined;
     openExternal: (url: string) => void;
   };
   revision: number;
@@ -328,6 +329,7 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
       // Settled here rather than sent per publish: the node only needs what the widget says once it stops changing.
       publishSemantic: (proposal) => semantic.publish(proposal),
       brokeredCapabilities: latest.current.brokeredCapabilities,
+      pinRequests: latest.current.chrome.requestPin !== undefined,
       allowedOrigins: latest.current.allowedOrigins,
       knownActionBindings: latest.current.knownActionBindings,
       ...((latest.current.offeredActions ?? []).length === 0 ? {} : { offeredActions: latest.current.offeredActions }),
@@ -357,7 +359,7 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
           setHeight(frameHeight(requested));
           latest.current.chrome.resize(requested);
         },
-        requestPin: () => latest.current.chrome.requestPin(),
+        requestPin: () => latest.current.chrome.requestPin?.(),
         openExternal: (url) => latest.current.chrome.openExternal(url),
         scriptFailed: () => setFailedScriptSource(currentMount.current.source),
       },

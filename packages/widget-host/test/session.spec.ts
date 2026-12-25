@@ -406,6 +406,18 @@ describe("what the host does with an accepted message", () => {
     expect(ran).toEqual(["inv_1"]);
   });
 
+  it("offers pinning and suspension only when the embedder says it does them", () => {
+    expect(makeSession().session.init().extensions).toBeUndefined();
+    expect(makeSession({ pinRequests: true, suspends: true }).session.init().extensions).toEqual(["pin.request@1", "suspend@1"]);
+  });
+
+  it("takes a pin request with no chrome for it as nothing to do", () => {
+    const { session, chrome } = makeSession({ chrome: { focus: () => {}, resize: () => {}, openExternal: () => {} } });
+
+    expect(session.accept(fromFrame({ kind: "host.request", request: "request-pin" }))).toMatchObject({ ok: true });
+    expect(chrome.pin).toBe(0);
+  });
+
   it("routes every host request to the host's own chrome", () => {
     const { session, chrome } = makeSession();
     session.init();

@@ -381,7 +381,6 @@ function DetachedWidgetFrame({
         chrome={{
           focus,
           resize: () => undefined,
-          requestPin: () => undefined,
           openExternal: linkHost.open,
         }}
         artifacts={artifactHost.broker}

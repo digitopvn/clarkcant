@@ -36,6 +36,7 @@ import {
 import { type DetachedPerformHandoff, markFrameDetached } from "./frame-performs.ts";
 import { shellArtifactFiles, useWidgetArtifactHost } from "./widget-artifacts.tsx";
 import { useWidgetLinkHost } from "./widget-links.tsx";
+import { useWidgetPinHost } from "./widget-pin-request.tsx";
 import { WidgetDevStatus } from "./widget-dev-status.tsx";
 import { type AppearanceSnapshot, type AttachmentRef, type WidgetPerformRequest, isCompositionOperation, randomUuid } from "@clarkcant/contracts";
 import { readAppearanceSnapshot } from "./appearance.ts";
@@ -298,6 +299,19 @@ export function PinnedLiveSurface({
   const artifactHost = useWidgetArtifactHost({ files: artifactFiles, widgetTitle: title, onAttach: onAttachArtifact });
   // A link the frame asks to open waits for the person here, beside the frame.
   const linkHost = useWidgetLinkHost({ instanceId, widgetTitle: title });
+  const pinHost = useWidgetPinHost({
+    instanceId,
+    widgetTitle: title,
+    // The chat's expanded pin is the view with a way to close it: what stands there is pinned already.
+    pinned: onClose !== undefined,
+    pin: async () => {
+      try {
+        onTimeline((await client.pin(conversationId, instanceId, "expanded")).timeline);
+      } catch (cause) {
+        if (!(cause instanceof GatewayError) || cause.code !== "ALREADY_PINNED") throw cause;
+      }
+    },
+  });
   const panel = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const [live, setLive] = useState<LiveWidgetResponse | IsolatedFrameLiveResponse | undefined>(undefined);
@@ -866,6 +880,8 @@ export function PinnedLiveSurface({
             </details>
           </div>
         )}
+        {/* Above the frame: a canvas item has a fixed height, and a question below the frame would be out of sight. */}
+        {frame !== null && !detachedOpen && pinHost.chrome}
         {/*
           No frame means the package is gone: what the widget said about itself is what is left to show, and it is
           shown as text rather than as an empty box or a frame that would fail to load.
@@ -941,7 +957,7 @@ export function PinnedLiveSurface({
           chrome={{
             focus: () => panel.current?.focus(),
             resize: () => undefined,
-            requestPin: () => undefined,
+            requestPin: pinHost.request,
             openExternal: linkHost.open,
           }}
           artifacts={artifactHost.broker}

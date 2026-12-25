@@ -2063,6 +2063,7 @@ Author-facing target:
     artifacts.discard(ref)
 
     lifecycle.onMount()
+    lifecycle.canSuspend()
     lifecycle.onSuspend()
     lifecycle.onResume()
     lifecycle.onDispose()
@@ -2085,6 +2086,18 @@ The shipped types are `WidgetAuthorApi` in `packages/widget-sdk/src/index.ts`. W
   `init` and again on each change; a runtime older than this refuses only that message and works as before.
 - `host.resize({ height })` is honoured: the host sizes the frame to the request, clamped to 80–1200 px. A frame opens
   at 200 px until the widget asks.
+- `host.requestPin()` pins nothing. ClarkCant asks the person above the frame, and only their press pins; "Not now"
+  holds while the widget stays there, and the widget is not told the answer. It returns `{ status: "sent" }`, or
+  `{ status: "unsupported", code: "PIN_REQUEST_UNSUPPORTED" }` where the host has nowhere to pin, such as a detached
+  window. A widget already standing in its pin gets no question.
+- `events.emit(name, payload)` returns `{ status: "unsupported", code: "EVENTS_UNSUPPORTED" }` in ClarkCant: the host
+  records a frame's events and delivers them nowhere. Do not build behaviour on another part receiving them. A host
+  that does deliver them offers `events@1` and the call returns `{ status: "sent" }`.
+- `capabilities.request(ref, justification)` resolves for a capability already granted to the widget. Anything else
+  rejects with `CAPABILITY_NOT_BROKERED` first. It opens no consent prompt and grants nothing.
+- `lifecycle.canSuspend()` is false in ClarkCant, so `onSuspend` and `onResume` handlers never run. An off-screen frame
+  is removed and mounted again later from saved state: keep what must survive with `state.update`. A host that
+  suspends frames offers `suspend@1`.
 - Messages the host sends before the SDK runtime has loaded are buffered and replayed in order, so an early
   availability message is not lost.
 

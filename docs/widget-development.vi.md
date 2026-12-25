@@ -2059,6 +2059,7 @@ Author-facing target:
     artifacts.discard(ref)
 
     lifecycle.onMount()
+    lifecycle.canSuspend()
     lifecycle.onSuspend()
     lifecycle.onResume()
     lifecycle.onDispose()
@@ -2081,6 +2082,18 @@ Kiểu đã ship là `WidgetAuthorApi` trong `packages/widget-sdk/src/index.ts`.
   mỗi lần đổi; runtime cũ hơn chỉ từ chối đúng message đó và vẫn chạy như trước.
 - `host.resize({ height })` được host tôn trọng: host đặt chiều cao frame theo yêu cầu, giới hạn trong 80–1200 px.
   Frame mở ở 200 px cho tới khi widget yêu cầu.
+- `host.requestPin()` không tự ghim gì. ClarkCant hỏi người dùng ngay phía trên frame, và chỉ khi họ bấm mới ghim; bấm
+  "Để sau" thì không hỏi lại chừng nào widget còn ở đó, và widget không được biết câu trả lời. Lệnh trả về
+  `{ status: "sent" }`, hoặc `{ status: "unsupported", code: "PIN_REQUEST_UNSUPPORTED" }` ở host không có chỗ để ghim,
+  ví dụ cửa sổ tách rời. Widget đang đứng sẵn trong ghim của nó thì không có câu hỏi nào.
+- `events.emit(name, payload)` trong ClarkCant trả về `{ status: "unsupported", code: "EVENTS_UNSUPPORTED" }`: host ghi
+  lại event của frame và không chuyển đi đâu. Đừng xây hành vi dựa trên việc nơi khác sẽ nhận được. Host nào có chuyển
+  event thì cung cấp `events@1` và lệnh trả về `{ status: "sent" }`.
+- `capabilities.request(ref, justification)` resolve với capability widget đã được cấp. Mọi trường hợp khác bị từ chối
+  với mã `CAPABILITY_NOT_BROKERED` đứng đầu. Lệnh này không mở hộp xin quyền và không cấp quyền gì.
+- `lifecycle.canSuspend()` là false trong ClarkCant, nên handler `onSuspend` và `onResume` không bao giờ chạy. Frame
+  ra khỏi màn hình bị gỡ và sau đó mount lại từ state đã lưu: cái gì cần giữ thì lưu bằng `state.update`. Host nào có
+  tạm dừng frame thì cung cấp `suspend@1`.
 - Các message host gửi trước khi runtime của SDK load xong được đệm lại và phát lại đúng thứ tự, nên message
   availability đến sớm không bị mất.
 

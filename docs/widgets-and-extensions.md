@@ -336,11 +336,11 @@ The agent is not allowed to hot-evaluate generated JSX in the app renderer. Writ
 ```text
 props.read / props.subscribe
 state.get / state.update(expectedRevision)
-events.emit(typedEvent)
+events.emit(typedEvent)  # answers unsupported where the host delivers it nowhere (as ClarkCant's does)
 actions.invoke(boundActionId, validatedInput)  # resolves with a service's output
 actions.availability / actions.subscribe(handler)  # which service-backed actions can run, and why not
 actions.offer(name, handler)  # do an offered action Clark asks for (actions.perform@1)
-capabilities.request(requestedCapability)  # opens host consent, not grants itself
+capabilities.request(requestedCapability)  # resolves if already granted, else rejects; never grants
 host.focus / host.resize(request) / host.requestPin
 host.openExternal(approvedUrl)
 semantic.publish(summary, selectedIds, values?)  # a proposal; actions come from the instance's bindings
@@ -348,10 +348,10 @@ artifacts.pick / read / create / write / finalize  # files by reference (artifac
 artifacts.export / attachToConversation  # the host's Save As and the composer; the person decides
 artifacts.discard  # let go of a file this instance made
 jobs.get / subscribe / cancel / list  # package jobs by JobRef (jobs@1), re-checked on every use
-lifecycle.onMount / onSuspend / onResume / onDispose
+lifecycle.onMount / onSuspend / onResume / onDispose / canSuspend
 ```
 
-`requestPin` is a proposal unless it originated directly from a clear user gesture. The SDK has no `readAllSecrets`, `shell`, `queryCoreDb`, `disableCSP`, `approve`, `installAnything` or `registerSidebar`.
+`requestPin` is always a proposal: the host cannot tell a frame's user gesture from its script, so it asks the person and only their press pins. What a call does in ClarkCant today, including what answers unsupported, is in [widget development §10](widget-development.md#10-widget-sdk-surface). The SDK has no `readAllSecrets`, `shell`, `queryCoreDb`, `disableCSP`, `approve`, `installAnything` or `registerSidebar`.
 
 An offered action works the same way when the widget is open in its own desktop window: the desktop host forwards
 Clark's perform to that window and reports the answer, so the widget's handler needs no change
@@ -484,7 +484,7 @@ The declaration is read, never run, and grants nothing. The `id` equals the face
 
 Initial targets (must be measured): ordinary catalog spec ≤256 KiB; lazy mount heavy widgets; per-app CPU/memory/frame budgets; bounded logs/network/API rate; large datasets get labeled pagination/downsampling. Do not auto-limit rich widgets into uselessness, but one chart must not freeze the composer.
 
-Offscreen widgets suspend rendering/subscriptions depending on type; an active user-authorized player/call is an exception with a clear indicator. A stalled widget has a timeout/error boundary/text fallback and does not crash the chat. Text alternatives, keyboard controls, reduced motion, contrast, focus restore and no focus-stealing are release gates.
+Offscreen widgets suspend rendering/subscriptions depending on type; an active user-authorized player/call is an exception with a clear indicator. A stalled widget has a timeout/error boundary/text fallback and does not crash the chat. A widget that throws while it is drawn takes only its own place: that place says so, offers another try, and offers unpin (or, in a detached window, put back) where the widget can be taken off. Text alternatives, keyboard controls, reduced motion, contrast, focus restore and no focus-stealing are release gates.
 
 State is clearly split into client view, durable instance state and external service truth. An optimistic value is only pending; do not show "message sent" before provider ack/verification.
 

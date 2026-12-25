@@ -9,6 +9,8 @@ import {
   TOKENS_EXTENSION,
   APPEARANCE_EXTENSION,
   FAILURE_REPORT_EXTENSION,
+  PIN_REQUEST_EXTENSION,
+  SUSPEND_EXTENSION,
   localeTagSchema,
   BRIDGE_PROTOCOL,
   BRIDGE_VERSION,
@@ -266,12 +268,17 @@ export interface FrameSessionInput {
   chrome: {
     focus: () => void;
     resize: (height: number) => void;
-    requestPin: () => void;
+    /** Ask the person whether to pin. It never pins by itself. */
+    requestPin?: (() => void) | undefined;
     openExternal: (url: string) => void;
     /** Given, the frame is offered `failures@1`; called at most once per load when the frame's own script fails. */
     scriptFailed?: (reason: string) => void;
   };
   post: (message: HostToWidgetMessage) => void;
+  /** This host asks the person when the frame asks to be pinned (`chrome.requestPin`). Advertised as `pin.request@1`. */
+  pinRequests?: boolean | undefined;
+  /** This host suspends the frames it keeps loaded and resumes them (`session.suspend`). Advertised as `suspend@1`. */
+  suspends?: boolean | undefined;
   /**
    * The `artifacts@1` extension. Given, it is advertised in `init` and each request is handed here; absent (a host
    * that has no broker, an older dev host), it is not advertised and a request is refused with an answer, so the
@@ -494,6 +501,8 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
     ...(input.tokens === undefined ? [] : [TOKENS_EXTENSION]),
     ...(appearance === undefined ? [] : [APPEARANCE_EXTENSION]),
     ...(input.chrome.scriptFailed === undefined ? [] : [FAILURE_REPORT_EXTENSION]),
+    ...(input.pinRequests === true ? [PIN_REQUEST_EXTENSION] : []),
+    ...(input.suspends === true ? [SUSPEND_EXTENSION] : []),
   ];
   let scriptFailureReported = false;
   const postActions = (): void => {
@@ -834,7 +843,7 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
         }
         if (message.request === "focus") input.chrome.focus();
         else if (message.request === "resize") input.chrome.resize(Number(message.argument ?? "0"));
-        else if (message.request === "request-pin") input.chrome.requestPin();
+        else if (message.request === "request-pin") input.chrome.requestPin?.();
         else input.chrome.openExternal(message.argument ?? "");
         record({ kind: "host.request", detail: message.request });
         return { ok: true, kind: "host.request", detail: message.request };

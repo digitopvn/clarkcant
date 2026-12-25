@@ -427,6 +427,33 @@ describe("what the runtime sends", () => {
   });
 });
 
+describe("what a host does nothing with", () => {
+  it("says so under a code, and still sends what the host keeps on record", async () => {
+    const bus = channel();
+    const runtime = createWidgetRuntime({ endpoint: bus.endpoint });
+    bus.deliver(initMessage());
+    bus.sent.length = 0;
+    const api = runtime.api();
+
+    expect(api.events.emit("filter.changed", {})).toMatchObject({ status: "unsupported", code: "EVENTS_UNSUPPORTED" });
+    expect(api.host.requestPin()).toMatchObject({ status: "unsupported", code: "PIN_REQUEST_UNSUPPORTED" });
+    expect(api.lifecycle.canSuspend()).toBe(false);
+    await expect(api.capabilities.request("filesystem.write@1", "cần ghi file")).rejects.toThrow(/^CAPABILITY_NOT_BROKERED: /);
+    expect(bus.sent.map((message) => message.kind)).toEqual(["event", "host.request"]);
+  });
+
+  it("answers sent where the host offers the extension", () => {
+    const bus = channel();
+    const runtime = createWidgetRuntime({ endpoint: bus.endpoint });
+    bus.deliver(initMessage({ extensions: ["pin.request@1", "events@1", "suspend@1"] }));
+    const api = runtime.api();
+
+    expect(api.events.emit("filter.changed", {})).toEqual({ status: "sent" });
+    expect(api.host.requestPin()).toEqual({ status: "sent" });
+    expect(api.lifecycle.canSuspend()).toBe(true);
+  });
+});
+
 describe("the widget lifecycle", () => {
   it("suspends, resumes on the next props update, and disposes once", () => {
     const bus = channel();

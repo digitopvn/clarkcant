@@ -1009,6 +1009,10 @@ export const MESSAGES_TIMELINE_VI = {
   "widgets.snapshot.unreadable":
     "Không đọc lại được phần này của cuộc trò chuyện nên nó không được hiển thị. Phần còn lại vẫn được giữ nguyên. Nếu cần, hãy nhờ Clark hiển thị lại.",
   "widgets.surface.pin": "Ghim lại",
+  "widgets.pinRequest.title": "Widget này muốn được ghim trong cuộc trò chuyện của nó",
+  "widgets.pinRequest.titleNamed": "“{widget}” muốn được ghim trong cuộc trò chuyện của nó",
+  "widgets.pinRequest.notNow": "Để sau",
+  "widgets.pinRequest.failed": "Chưa ghim được. Không có gì thay đổi, bạn thử lại nhé.",
 
   // DetachedWidgetSurface.tsx
   "widgets.detached.cannotOpen": "Không mở được widget này",
@@ -2260,6 +2264,10 @@ export const MESSAGES_TIMELINE_EN = {
   "widgets.snapshot.unreadable":
     "This part of the conversation could not be read back, so it is not shown. The rest is kept as it was. Ask Clark to show it again if you need it.",
   "widgets.surface.pin": "Pin",
+  "widgets.pinRequest.title": "This widget asks to be pinned in its conversation",
+  "widgets.pinRequest.titleNamed": "“{widget}” asks to be pinned in its conversation",
+  "widgets.pinRequest.notNow": "Not now",
+  "widgets.pinRequest.failed": "It could not be pinned. Nothing changed; try again.",
 
   "widgets.detached.cannotOpen": "Could not open this widget",
   "widgets.detached.opening": "Opening widget…",

@@ -29,6 +29,24 @@ export const localeTagSchema = z.string().max(35).regex(/^[A-Za-z]{2,3}(-[A-Za-z
  */
 export const FAILURE_REPORT_EXTENSION = "failures@1";
 
+/**
+ * A host that asks the person when the widget asks to be pinned: `pin.request@1`. A detached window has nowhere to pin
+ * to and does not offer it.
+ */
+export const PIN_REQUEST_EXTENSION = "pin.request@1";
+/** A host that hands a frame's events to something that acts on them: `events@1`. ClarkCant's app does not offer it yet. */
+export const EVENTS_EXTENSION = "events@1";
+/**
+ * A host that suspends a frame it keeps loaded and resumes it: `suspend@1`. ClarkCant's app does not offer it: it
+ * removes an off-screen frame and mounts it again later from saved state.
+ */
+export const SUSPEND_EXTENSION = "suspend@1";
+
+/** Whether the host does anything with what the frame just asked. `unsupported` says why, under a stable code. */
+export type HostSupport =
+  | { status: "sent" }
+  | { status: "unsupported"; code: "EVENTS_UNSUPPORTED" | "PIN_REQUEST_UNSUPPORTED"; message: string };
+
 export type DeepReadonly<T> = T extends object ? {readonly [K in keyof T]: DeepReadonly<T[K]>} : T;
 export type ReadonlyAppearanceSnapshot = DeepReadonly<AppearanceSnapshot>;
 
@@ -563,7 +581,13 @@ export interface WidgetAuthorApi {
     /** Called whenever the host sends committed state, including the answer to a refused write. */
     subscribe(handler: (state: Record<string, unknown>, revision: number) => void): void;
   };
-  events: { emit(name: string, payload: Record<string, unknown>): void };
+  events: {
+    /**
+     * Sends a typed event, which the host keeps on record. Answers `unsupported` (`EVENTS_UNSUPPORTED`) when the host
+     * delivers it nowhere, so nothing else will happen because of it.
+     */
+    emit(name: string, payload: Record<string, unknown>): HostSupport;
+  };
   actions: {
     /**
      * Resolves when the host accepted the action — with what the service answered, when the binding called a service
@@ -595,11 +619,21 @@ export interface WidgetAuthorApi {
      */
     refuse(code: string, message: string): Error;
   };
-  capabilities: { request(capabilityRef: string, justification: string): Promise<void> };
+  capabilities: {
+    /**
+     * Resolves for a capability already granted to this frame. Anything else rejects with `CAPABILITY_NOT_BROKERED`
+     * first: asking from a widget opens no consent prompt and grants nothing.
+     */
+    request(capabilityRef: string, justification: string): Promise<void>;
+  };
   host: {
     focus(): void;
     resize(request: { height: number }): void;
-    requestPin(): void;
+    /**
+     * Asks to be pinned. The person decides in the host's own UI, and the widget is not told the answer. Answers
+     * `unsupported` (`PIN_REQUEST_UNSUPPORTED`) where the host has nowhere to pin, such as a detached window.
+     */
+    requestPin(): HostSupport;
     openExternal(approvedUrl: string): void;
   };
   semantic: { publish(summary: string, selectedIds: string[], values?: SemanticValues): void };
@@ -667,6 +701,11 @@ export interface WidgetAuthorApi {
   };
   lifecycle: {
     onMount(handler: () => void): void;
+    /**
+     * Whether this host suspends and resumes frames (`suspend@1`). False before init, and in ClarkCant's app, where
+     * `onSuspend` and `onResume` handlers never run: keep what must survive in `state.update`.
+     */
+    canSuspend(): boolean;
     onSuspend(handler: (reason: string) => void): void;
     onResume(handler: () => void): void;
     onDispose(handler: () => void): void;

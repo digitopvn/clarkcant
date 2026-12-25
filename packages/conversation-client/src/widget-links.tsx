@@ -69,7 +69,7 @@ export function watchReadingPause(say: (ready: boolean) => void, attended: () =>
   return () => clearInterval(timer);
 }
 
-const windowIsAttended = (): boolean => document.visibilityState === "visible" && document.hasFocus();
+export const windowIsAttended = (): boolean => document.visibilityState === "visible" && document.hasFocus();
 
 type Request = { kind: "ask"; address: WebAddress } | { kind: "refused" };
 

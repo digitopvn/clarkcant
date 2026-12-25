@@ -335,11 +335,11 @@ Không cho agent tự hot-evaluate generated JSX trong app renderer. Tự viết
 ```text
 props.read / props.subscribe
 state.get / state.update(expectedRevision)
-events.emit(typedEvent)
+events.emit(typedEvent)  # trả lời unsupported ở host không chuyển event đi đâu (như ClarkCant)
 actions.invoke(boundActionId, validatedInput)  # resolve với output của service
 actions.availability / actions.subscribe(handler)  # action nào có service phía sau chạy được, và vì sao không
 actions.offer(name, handler)  # thực hiện một hành động được cho phép khi Clark yêu cầu (actions.perform@1)
-capabilities.request(requestedCapability)  # opens host consent, not grants itself
+capabilities.request(requestedCapability)  # resolve nếu đã được cấp, không thì bị từ chối; không bao giờ tự cấp
 host.focus / host.resize(request) / host.requestPin
 host.openExternal(approvedUrl)
 semantic.publish(summary, selectedIds, values?)  # chỉ là đề xuất; action lấy từ binding của instance
@@ -347,10 +347,10 @@ artifacts.pick / read / create / write / finalize  # tệp theo tham chiếu (ar
 artifacts.export / attachToConversation  # Lưu thành… của host và ô soạn tin; người dùng quyết định
 artifacts.discard  # bỏ một tệp do chính instance này tạo
 jobs.get / subscribe / cancel / list  # job của package theo JobRef (jobs@1), kiểm tra lại mỗi lần dùng
-lifecycle.onMount / onSuspend / onResume / onDispose
+lifecycle.onMount / onSuspend / onResume / onDispose / canSuspend
 ```
 
-`requestPin` là proposal trừ khi originated trực tiếp từ user gesture đã rõ. SDK không có `readAllSecrets`, `shell`, `queryCoreDb`, `disableCSP`, `approve`, `installAnything` hoặc `registerSidebar`.
+`requestPin` luôn chỉ là đề xuất: host không phân biệt được thao tác của người dùng trong frame với script của frame, nên host hỏi người dùng và chỉ khi họ bấm mới ghim. Mỗi lệnh hiện làm gì trong ClarkCant, gồm cả lệnh nào trả lời unsupported, được ghi ở [widget development §10](widget-development.vi.md#10-widget-sdk-surface). SDK không có `readAllSecrets`, `shell`, `queryCoreDb`, `disableCSP`, `approve`, `installAnything` hoặc `registerSidebar`.
 
 Hành động được cho phép vẫn hoạt động y như vậy khi widget đang mở trong cửa sổ desktop riêng: host desktop chuyển lần
 perform của Clark tới cửa sổ đó và báo lại câu trả lời, nên handler của widget không cần đổi gì
@@ -483,7 +483,7 @@ Khai báo chỉ được đọc, không bao giờ chạy, và không cấp quy�
 
 Initial targets (phải đo): ordinary catalog spec ≤256 KiB; lazy mount heavy widgets; per-app CPU/memory/frame budgets; bounded logs/network/API rate; datasets lớn pagination/downsampling có nhãn. Không auto-limit rich widget thành vô dụng, nhưng một chart không được freeze composer.
 
-Offscreen widgets suspend rendering/subscriptions theo loại; active user-authorized player/call có exception và clear indicator. Stalled widget có timeout/error boundary/text fallback, không crash chat. Text alternatives, keyboard controls, reduced motion, contrast, focus restore và không focus-steal là release gates.
+Offscreen widgets suspend rendering/subscriptions theo loại; active user-authorized player/call có exception và clear indicator. Stalled widget có timeout/error boundary/text fallback, không crash chat. Widget ném lỗi khi vẽ chỉ làm hỏng đúng chỗ của nó: chỗ đó nói rõ, cho thử lại, và cho bỏ ghim (hoặc đưa về, trong cửa sổ tách rời) ở nơi gỡ được widget. Text alternatives, keyboard controls, reduced motion, contrast, focus restore và không focus-steal là release gates.
 
 State chia rõ client view, durable instance state và external service truth. Giá trị optimistic chỉ là pending; không hiện “đã gửi tin” trước provider ack/verification.
 
