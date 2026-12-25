@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+
+import { openDrawerInStageRun, STAGE_RUN, test } from "./layout-journeys.ts";
 
 /**
  * A status, the progress of one thing, and a few labelled facts, placed in the conversation and browsed in the library.
@@ -310,6 +312,7 @@ test("the cards read at phone width without scrolling sideways", async ({ browse
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();
   try {
+    await openDrawerInStageRun(page);
     await openApp(page);
     const { status, value, steps, details } = await placeAll(page);
     for (const card of [status, value, steps, details]) {
@@ -410,7 +413,8 @@ test("a details card as a tile of a grid asked for three columns keeps each labe
   const columns = await gridColumns(surface);
   expect(columns.tiles).toBe(3);
   expect(columns.drawn, "the grid is drawn with as many columns as fit, up to the three asked for").toBe(Math.min(3, columns.fit));
-  expect(columns.drawn, "a grid asked for three columns is two in the conversation column at 1280").toBe(2);
+  // The stage lifts the grid out of the conversation column into its own, which is wide enough for all three.
+  expect(columns.drawn, "a grid asked for three columns is two in the conversation column at 1280, three on the stage").toBe(STAGE_RUN ? 3 : 2);
   testInfo.annotations.push({ type: "grid columns at 1280", description: `${columns.drawn} of the 3 asked for` });
 
   for (const scheme of ["dark", "light"] as const) {
@@ -446,6 +450,7 @@ test("the grid of cards reads at phone width, each fact's value under its label"
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();
   try {
+    await openDrawerInStageRun(page);
     await openApp(page);
     const surface = await arrangeCards(page);
     const details = surface.locator("[data-widget-role='details']");

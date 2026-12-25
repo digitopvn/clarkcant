@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 import { closePageAfterEach } from "./close-page.ts";
 import { saysItIsOpen } from "./screens-bench.ts";
 
