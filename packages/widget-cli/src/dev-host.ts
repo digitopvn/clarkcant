@@ -583,10 +583,13 @@ async function audit() {
 }
 
 document.querySelector("[data-dev-action='a11y-audit']")?.addEventListener("click", () => void audit());
-/* Once the widget has had time to draw, and not while the author is typing in a control here. */
+/*
+ * Once the widget has had time to draw, and not while the author is typing: in a control here, or anywhere in the frame,
+ * whose fields this page cannot see. The audit moves the focus, so what is typed there afterwards would be lost.
+ */
 window.addEventListener("load", () => {
   setTimeout(() => {
-    if (!document.activeElement?.matches("input, textarea, select")) void audit();
+    if (!document.activeElement?.matches("input, textarea, select, iframe")) void audit();
   }, 500);
 });
 

@@ -24,14 +24,19 @@ afterEach(async () => {
   host = undefined;
 });
 
-async function openNote(): Promise<{ page: Page; frame: FrameLocator }> {
+async function openFrame(): Promise<{ page: Page; frame: FrameLocator }> {
   host = await startDevHost({ root: NOTE, port: 0, watchFiles: false });
   browser = await chromium.launch({ headless: true, args: await chromiumTestArgs(chromium) });
   const page = await browser.newPage();
   await page.goto(host.url);
-  // The dev host audits the frame half a second after it loads, which takes the focus from a text field being typed in.
-  await page.locator("[data-dev-findings] li").first().waitFor();
   return { page, frame: page.frameLocator("iframe[data-dev-frame]") };
+}
+
+/** Opened and audited, so nothing the dev host does on its own happens in the middle of what follows. */
+async function openNote(): Promise<{ page: Page; frame: FrameLocator }> {
+  const opened = await openFrame();
+  await opened.page.locator("[data-dev-findings] li").first().waitFor();
+  return opened;
 }
 
 type NoteApi = {
@@ -64,6 +69,17 @@ async function writeAtNode(patch: Record<string, unknown>): Promise<void> {
 const status = (frame: FrameLocator, name: string) => frame.locator(`[data-note-status='${name}']`).waitFor({ timeout: 10_000 });
 
 describe("the note example in Chromium", () => {
+  it("keeps every keystroke typed as soon as the widget is drawn", async () => {
+    const { page, frame } = await openFrame();
+    const text = frame.locator("textarea");
+
+    await text.click();
+    // Long enough to run past the moment the dev host would audit the frame on its own.
+    await page.keyboard.type("mua sua va trung cho ca tuan", { delay: 40 });
+
+    expect(await text.inputValue()).toBe("mua sua va trung cho ca tuan");
+  }, 60_000);
+
   it("keeps a draft while typing, and changes the note only when the person saves", async () => {
     const { page, frame } = await openNote();
     const text = frame.locator("textarea");
