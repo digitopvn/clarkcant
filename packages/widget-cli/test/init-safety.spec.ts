@@ -200,3 +200,26 @@ describe("the package id", () => {
     expect(manifest.id).toBe("com.example.lich-lam-viec");
   });
 });
+
+describe("the package's name", () => {
+  const manifestName = (root: string): string =>
+    (JSON.parse(readFileSync(join(root, "clarkcant.json"), "utf8")) as { displayName: string }).displayName;
+
+  it.each(["blank", "form", "dashboard", "pure-ui"])("is the folder's, with --template %s", async (template) => {
+    const root = join(temp(), "weather-board");
+
+    expect((await run(["widget", "init", root, "--template", template])).code).toBe(0);
+
+    expect(manifestName(root)).toBe("Weather board");
+    expect(readFileSync(join(root, "README.md"), "utf8")).toContain("# Weather board\n");
+  });
+
+  it("keeps the folder name's own letters, and writes it safely into the page", async () => {
+    const root = join(temp(), "lịch_làm & việc");
+
+    expect((await run(["widget", "init", root])).code).toBe(0);
+
+    expect(manifestName(root)).toBe("Lịch làm & việc");
+    expect(readFileSync(join(root, "widgets", "main", "index.html"), "utf8")).toContain("<title>Lịch làm &amp; việc</title>");
+  });
+});

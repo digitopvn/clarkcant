@@ -12,6 +12,7 @@ export interface ScaffoldFile {
 }
 
 /** Long enough for any folder name a person types, short enough that the ids built on it stay within their limits. */
+const MAX_DISPLAY_NAME = 80;
 const MAX_SLUG = 64;
 
 /**
@@ -32,6 +33,16 @@ export function packageSlug(directory: string, fallback: string): string {
     .replace(/^-+|-+$/g, "");
   if (name === "") return fallback;
   return (/^[a-z]/.test(name) ? name : `${fallback}-${name}`).slice(0, MAX_SLUG).replace(/-+$/, "");
+}
+
+/** What a new package is called until its author renames it: the folder's own name, as words. */
+export function packageDisplayName(directory: string, fallback: string): string {
+  const words = basename(resolve(directory))
+    .normalize("NFC")
+    .replace(/[-_\s\p{Cc}]+/gu, " ")
+    .trim();
+  const [first, ...rest] = Array.from(words);
+  return first === undefined ? fallback : [first.toLocaleUpperCase(), ...rest].slice(0, MAX_DISPLAY_NAME).join("").trim();
 }
 
 /** Whether something is at `path`, a dangling link included. */

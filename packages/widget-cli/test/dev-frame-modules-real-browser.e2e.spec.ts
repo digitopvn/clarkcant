@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -208,4 +208,68 @@ describe("the frame's modules in Chromium", () => {
       expect(answer.headers.get("access-control-allow-origin"), `${origin} ${path}`).toBeNull();
     }
   }, 240_000);
+});
+
+/** What the widget in a window's frame shows, or nothing while there is no frame to read. */
+const frameText = (page: Page): Promise<string> =>
+  page
+    .frameLocator("iframe[data-dev-frame]")
+    .locator("body")
+    .innerText()
+    .catch(() => "");
+
+async function formPackage(): Promise<string> {
+  const root = mkdtempSync(join(tmpdir(), "clark-devframe-"));
+  created.push(root);
+  expect(await runCli(["widget", "init", root, "--template", "form"])).toBe(0);
+  return root;
+}
+
+describe("the dev host's windows over the frame", () => {
+  it("draws a widget that imports the node's runtime, and starts it in the detached window too", async () => {
+    const root = await formPackage();
+    const main = join(root, "widgets", "main", "main.js");
+    writeFileSync(
+      main,
+      `import { applyAppearanceToElement } from "/widget-runtime.js";\ndocument.body.dataset.helper = typeof applyAppearanceToElement;\n${readFileSync(main, "utf8")}`,
+    );
+    host = await startDevHost({ root, port: 0, watchFiles: false });
+    const { page, failures } = await watchedPage();
+    await page.goto(host.url);
+    await eventually(async () => (await frameText(page)).includes("Save"), "the widget");
+    expect(await page.frameLocator("iframe[data-dev-frame]").locator("body").getAttribute("data-helper")).toBe("function");
+
+    const [detached] = await Promise.all([page.context().waitForEvent("page"), page.click("[data-dev-detach='true']")]);
+    await eventually(async () => (await frameText(detached)).includes("Save"), "the widget in the detached window");
+
+    // What is saved from there reaches the dev host, so the bridge answers in that window too.
+    const field = detached.frameLocator("iframe[data-dev-frame]").locator("input").first();
+    await field.fill("kept");
+    await field.press("Enter");
+    const saved = async (): Promise<boolean> => {
+      const state = (await (await fetch(`${host?.url ?? ""}dev/api/state`)).json()) as { widgetState: { state: { values?: string[] } } };
+      return state.widgetState.state.values?.[0] === "kept";
+    };
+    await eventually(saved, "the write from the detached window");
+    expect(failures).toEqual([]);
+  }, 60_000);
+
+  it("audits the sandboxed frame, and names a control whose focus indicator was removed", async () => {
+    const root = await formPackage();
+    host = await startDevHost({ root, port: 0 });
+    const { page, failures } = await watchedPage();
+    await page.goto(host.url);
+    const findings = (): Promise<string> =>
+      page
+        .locator("[data-dev-findings]")
+        .innerText()
+        .catch(() => "");
+
+    await eventually(async () => (await findings()) !== "", "the first audit");
+    expect(await findings()).toBe("không có phát hiện nào");
+
+    appendFileSync(join(root, "widgets", "main", "main.css"), "button:focus, button:focus-visible { outline: none; }\n");
+    await eventually(async () => (await findings()).includes("focus is not visible on: Save"), "the removed indicator");
+    expect(failures).toEqual([]);
+  }, 60_000);
 });

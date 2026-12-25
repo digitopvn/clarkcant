@@ -11,12 +11,12 @@ import type { ScaffoldFile } from "./scaffold.ts";
 export const STARTER_TEMPLATES = ["blank", "form", "dashboard"] as const;
 export type StarterTemplate = (typeof STARTER_TEMPLATES)[number];
 
-const PAGE = `<!doctype html>
+const page = (title: string): string => `<!doctype html>
 <html lang="vi">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>My Widget</title>
+    <title>${title.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</title>
     <link rel="stylesheet" href="./main.css" />
   </head>
   <body>
@@ -293,9 +293,9 @@ start();
 }
 
 /** The widget files of one starter template, under the package's `widgets/main/`. */
-export function starterWidgetFiles(template: StarterTemplate): ScaffoldFile[] {
+export function starterWidgetFiles(template: StarterTemplate, name: string): ScaffoldFile[] {
   return [
-    { path: "widgets/main/index.html", contents: PAGE },
+    { path: "widgets/main/index.html", contents: page(name) },
     { path: "widgets/main/main.css", contents: STYLES },
     { path: "widgets/main/main.js", contents: script(template) },
   ];

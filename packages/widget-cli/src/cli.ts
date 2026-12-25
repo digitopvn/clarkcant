@@ -22,7 +22,7 @@ import { credentialShaped, pnpmPack, readNpmPackageJson, scaffoldPackageJson } f
 import { packageFiles } from "./package-files.ts";
 import { packageVersion, skippedFromReference } from "./package-assets.ts";
 import { REFERENCE_TEMPLATES, referenceCopy, type ReferenceTemplate } from "./reference-templates.ts";
-import { packageSlug, writeNewPackage, type ScaffoldFile } from "./scaffold.ts";
+import { packageDisplayName, packageSlug, writeNewPackage, type ScaffoldFile } from "./scaffold.ts";
 import { STARTER_TEMPLATES, starterStateSchema, starterWidgetFiles, type StarterTemplate } from "./starter-widgets.ts";
 import { runThemeCli, THEME_COMMANDS } from "./theme-cli.ts";
 
@@ -176,8 +176,8 @@ const asJson = (document: Record<string, unknown>): string => `${JSON.stringify(
  * The reference's id becomes the new package's everywhere its text names it — the manifest, the facets, a capability
  * ref, the frame code — so the copy is a package of its own and its capabilities are named under its own id.
  */
-export function initFromReference(root: string, id: string, template: ReferenceTemplate): void {
-  const copy = referenceCopy(template);
+export function initFromReference(root: string, id: string, template: ReferenceTemplate, name?: string): void {
+  const copy = referenceCopy(template, name);
   if (!existsSync(join(copy.source, "clarkcant.json"))) {
     throw new Error(`the ${template} template is copied from ${copy.source}, which is missing from this checkout`);
   }
@@ -236,8 +236,9 @@ const isReferenceTemplate = (template: Template): template is ReferenceTemplate 
 
 function init(root: string, template: Template): void {
   const id = `com.example.${packageSlug(root, "widget")}`;
+  const displayName = packageDisplayName(root, "My Widget");
   if (isReferenceTemplate(template)) {
-    initFromReference(root, id, template);
+    initFromReference(root, id, template, displayName);
     return;
   }
 
@@ -246,7 +247,7 @@ function init(root: string, template: Template): void {
     schemaVersion: packageManifestSchemaVersionFor([{ kind: "ui" }]),
     id,
     version: "0.1.0",
-    displayName: "My Widget",
+    displayName,
     description: `A ${template} widget.`,
     hostApi: { min: 1, max: 1 },
     facets: [
@@ -277,12 +278,13 @@ function init(root: string, template: Template): void {
     [
       { path: "clarkcant.json", contents: asJson(manifest) },
       { path: "widgets/main/widget.json", contents: asJson(definition) },
-      ...starterWidgetFiles(template),
+      ...starterWidgetFiles(template, displayName),
       ...Object.entries(fixtures).map(([name, title]) => ({ path: `fixtures/${name}.json`, contents: asJson({ title }) })),
       {
         path: "README.md",
         contents:
-          "# My Widget\n\nEdit `widgets/main/main.js`, and see it with `clark widget dev`. Run `clark widget test`, then\n" +
+          `# ${displayName}\n\n` +
+          "Edit `widgets/main/main.js`, and see it with `clark widget dev`. Run `clark widget test`, then\n" +
           "`clark widget pack` to build the npm archive in `dist/`, then `clark widget publish` to prepare its directory\n" +
           "entry. Publishing to npm is `npm publish dist/<archive>.tgz`.\n",
       },
@@ -313,6 +315,7 @@ function report(result: ConformanceReport): string {
     for (const check of checks) {
       const mark = check.status === "pass" ? "ok  " : check.status === "fail" ? "FAIL" : "n/a ";
       lines.push(`  ${mark} ${check.name} — ${check.detail}`);
+      if (check.warning !== undefined) lines.push(`  warn ${check.name} — ${check.warning}`);
     }
   }
   lines.push(
@@ -348,14 +351,34 @@ function readFrames(path: string): FrameFacts | undefined {
 interface PreparedPack {
   ok: true;
   artifact: { authorDigest: string; files: { path: string; bytes: number; sha256: string }[]; npm?: NpmArtifact };
+  /** This version had been packed with other bytes and never prepared, so it is being packed again. */
+  repacked: boolean;
   /** Writes `dist/` and says what was packed. */
   write: () => void;
 }
 
+/**
+ * Whether `publish` has prepared this version. From then on a directory may name its digest, so its bytes are fixed. A
+ * record that cannot be read counts as one that names it.
+ */
+function preparedVersion(dist: string, version: string): boolean {
+  return ["directory-entry.json", "published-definitions.json"].some((name) => {
+    const path = join(dist, name);
+    if (!existsSync(path)) return false;
+    try {
+      return (JSON.parse(readFileSync(path, "utf8")) as { version?: unknown }).version === version;
+    } catch {
+      return true;
+    }
+  });
+}
+
+/** `replaceUnprepared` lets a version that was only packed be packed again with other bytes, which `publish` does. */
 function preparePack(
   root: string,
   result: ConformanceReport,
   conform: (root: string) => ConformanceReport,
+  { replaceUnprepared = false }: { replaceUnprepared?: boolean } = {},
 ): PreparedPack | { ok: false; message: string } {
   const refuse = (message: string): { ok: false; message: string } => ({ ok: false, message });
   if (!result.ok) return refuse(`${report(result)}\n\nRefusing to pack a package that fails conformance.`);
@@ -404,6 +427,7 @@ function preparePack(
 
   const dist = join(root, "dist");
   const artifactPath = join(dist, "artifact.json");
+  let repacked = false;
   if (existsSync(artifactPath)) {
     let previous: { version?: string; digest?: string; authorDigest?: string; npm?: { contentDigest?: string } } | undefined;
     try {
@@ -418,10 +442,13 @@ function preparePack(
     const previousContent = previous?.npm?.contentDigest;
     const contentChanged = previousContent !== undefined && npm !== undefined && previousContent !== npm.artifact.contentDigest;
     if (previous?.version === pkg.manifest.version && (previousAuthor !== authorDigest || contentChanged)) {
-      return refuse(
-        `version ${pkg.manifest.version} was already packed with a different digest.\n` +
-          `A version whose bytes changed is a different package wearing the same number; bump the version.`,
-      );
+      if (!replaceUnprepared || preparedVersion(dist, pkg.manifest.version)) {
+        return refuse(
+          `version ${pkg.manifest.version} was already packed with a different digest.\n` +
+            `A version whose bytes changed is a different package wearing the same number; bump the version.`,
+        );
+      }
+      repacked = true;
     }
   }
 
@@ -443,6 +470,7 @@ function preparePack(
   return {
     ok: true,
     artifact,
+    repacked,
     write: () => {
       mkdirSync(dist, { recursive: true });
       if (npm !== undefined) writeFileSync(join(dist, npm.artifact.tarball), npm.bytes);
@@ -569,7 +597,7 @@ function publish(root: string, requested: "npm" | "local" | undefined): number {
     process.stderr.write(`${report(result)}\n\nRefusing to publish a package that fails conformance.\n`);
     return 1;
   }
-  const packed = preparePack(root, result, runConformance);
+  const packed = preparePack(root, result, runConformance, { replaceUnprepared: true });
   if (!packed.ok) {
     process.stderr.write(`${packed.message}\n`);
     return 1;
@@ -662,6 +690,9 @@ function publish(root: string, requested: "npm" | "local" | undefined): number {
   writeFileSync(entryPath, JSON.stringify(parsed.data, null, 2));
   writeFileSync(definitionsPath, JSON.stringify(nextDefinitions, null, 2));
   const lines = [
+    ...(packed.repacked
+      ? [`${entry.version} had been packed with other bytes and never prepared, so it was packed again. If you already ran npm publish on that archive, bump the version.`]
+      : []),
     `prepared the directory entry for ${entry.packageId}@${entry.version}`,
     `  source:    ${source === "npm" && npm !== undefined ? `npm ${npm.name}@${npm.version}` : "local"}`,
     `  risk lane: ${entry.riskTier}`,

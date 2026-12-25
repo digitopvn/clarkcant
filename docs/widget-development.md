@@ -3274,6 +3274,10 @@ accents, with other characters as hyphens: `Ứng dụng ghi chú` becomes `ung-
 with a letter gets `widget-` in front, and one with no usable characters becomes `widget`. `--help` on any command
 prints the help and changes nothing.
 
+The blank, dashboard, form and pure-ui templates also take their display name from the folder, keeping its letters:
+`weather-board` is called `Weather board`. The first three show Vietnamese or English by the browser's language, because
+the bridge does not give a frame the app's language.
+
 Templates:
 
 - blank: a title and a line of text;
@@ -3327,6 +3331,11 @@ it. Any request other than `GET`, `HEAD` or `OPTIONS` that names an `Origin` mus
 too. With `--port 80` a browser leaves the port out, so the bare names `127.0.0.1`, `localhost` and `[::1]` are
 accepted on that port. Open the URL the dev host prints. A custom hostname, a tunnel or a proxy that forwards its own
 `Host` is refused.
+
+The frame gets the same bridge in the shell and in the detached window, and a widget may import
+`/widget-runtime.js` there as it does on a node. The accessibility check runs inside the sandboxed frame: it focuses
+each control in turn and reports one that looks the same with and without focus, a button or link under 24 px, and an
+image without alternative text.
 
 The frame's modules are served only under a path that carries the dev host's per-process nonce
 (`/dev/modules/<nonce>/`), and the frame's opaque `null` origin is answered only there and under the frame's own
@@ -3535,7 +3544,9 @@ refuses a version that violates the rules in §20. This file is the comparison b
 `dist/directory-entry.json` exists but this file is missing (fresh clone, cleaned `dist`), publish warns that the version has not been checked.
 
 A refused publish writes nothing, so `dist/` still holds what the last successful command left and publishing alone
-never uses up a version number. `pack` does record the version it packs ([pack](#pack)).
+never uses up a version number. `pack` does record the version it packs ([pack](#pack)), and packing other bytes under
+that number is refused. `publish` packs such a version again while it has never prepared it, and says so: if you already
+ran `npm publish` on the earlier archive, bump the version instead, because npm keeps the first upload.
 
 ---
 
@@ -3601,10 +3612,17 @@ A widget is not publish-ready if any of the following tests are missing:
 - `rendering.entry` fails when a `ui` facet's entry file is not in the package.
 - `rendering.references` fails when the entry page, or a file it loads, names a file the package does not hold, a path
   that starts with `/`, or a bare module name.
-- `security.undeclaredNetwork` reads every widget file. An address whose origin is not in
-  `permissions.networkOrigins` fails, and so does loading a script, style, image or font from any origin, declared or
-  not. An address passed to `api.host.openExternal`, an XML namespace, and one that is only displayed, logged or thrown
-  do not count.
+- `rendering.inlineCode` fails when a page the entry loads carries code the frame does not run: a `<script>` element
+  with a body, or an `on…` attribute such as `onclick`. Put the code in a script file and attach handlers with
+  `addEventListener`.
+- `security.undeclaredNetwork` fails only on an address the frame certainly reaches for, in the entry page or a file it
+  loads: one passed straight to `fetch`, `WebSocket`, `EventSource`, `XMLHttpRequest.open`, `navigator.sendBeacon` or
+  `import`, or named by an attribute or style that loads it (`src`, a stylesheet `<link>`, CSS `url()` and `@import`,
+  including markup and styles your code puts into the page). A request fails when its origin is not in
+  `permissions.networkOrigins`; loading a script, style, image or font from any origin fails, declared or not.
+- Any other such address it finds in the widget files (kept as data, built at run time, a link, or in a file the entry
+  does not load) is listed as a warning and does not fail. An address passed to `api.host.openExternal`, an XML
+  namespace, and one that is only displayed, logged or thrown are not listed.
 
 The suite reads the files as they are written. It cannot read an address built from a value known only at run time;
 the frame's policy still blocks that request.

@@ -23,15 +23,19 @@ async function scaffold(): Promise<string> {
   return root;
 }
 
-async function run(args: readonly string[]): Promise<{ code: number; err: string }> {
+async function run(args: readonly string[]): Promise<{ code: number; err: string; out: string }> {
   const err: string[] = [];
-  const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+  const out: string[] = [];
+  const stdout = vi.spyOn(process.stdout, "write").mockImplementation((chunk: unknown) => {
+    out.push(String(chunk));
+    return true;
+  });
   const stderr = vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
     err.push(String(chunk));
     return true;
   });
   try {
-    return { code: await runCli(args), err: err.join("") };
+    return { code: await runCli(args), err: err.join(""), out: out.join("") };
   } finally {
     stdout.mockRestore();
     stderr.mockRestore();
@@ -83,6 +87,48 @@ describe("publishing a local package", () => {
     const fixed = await run(["widget", "publish", root]);
     expect(fixed.code, fixed.err).toBe(0);
     expect((JSON.parse(readFileSync(artifact, "utf8")) as { version: string }).version).toBe("0.2.0");
+  });
+
+  it("publishes a version that was only packed, once the build publish refused is fixed", async () => {
+    const root = await scaffold();
+    const definition = join(root, "widgets", "main", "widget.json");
+    expect((await run(["widget", "publish", root])).code).toBe(0);
+    for (const file of ["clarkcant.json", "package.json"]) {
+      editJson(join(root, file), (value) => {
+        value["version"] = "0.2.0";
+      });
+    }
+    editJson(definition, (value) => {
+      value["stateSchema"] = { type: "object", properties: { done: { type: "boolean" } }, additionalProperties: true };
+    });
+    expect((await run(["widget", "pack", root])).code).toBe(0);
+    expect((await run(["widget", "publish", root])).code).toBe(1);
+
+    editJson(definition, (value) => {
+      value["stateVersion"] = 1;
+      value["stateMigrations"] = [{ from: 0, to: 1, ops: [{ op: "default", key: "done", value: false }] }];
+    });
+    writeFileSync(join(root, "fixtures", "state-v0.json"), "{}\n");
+    const fixed = await run(["widget", "publish", root]);
+
+    expect(fixed.code, fixed.err).toBe(0);
+    expect(fixed.out).toContain("packed again");
+    const entry = JSON.parse(readFileSync(join(root, "dist", "directory-entry.json"), "utf8")) as { version: string; digest: string };
+    const artifact = JSON.parse(readFileSync(join(root, "dist", "artifact.json"), "utf8")) as { npm: { contentDigest: string } };
+    expect(entry).toMatchObject({ version: "0.2.0", digest: artifact.npm.contentDigest });
+  });
+
+  it("keeps the bytes of a version it has prepared, so other bytes need another number", async () => {
+    const root = await scaffold();
+    expect((await run(["widget", "publish", root])).code).toBe(0);
+    const artifact = readFileSync(join(root, "dist", "artifact.json"), "utf8");
+    writeFileSync(join(root, "widgets", "main", "main.css"), "body { margin: 4px; }\n");
+
+    const refused = await run(["widget", "publish", root]);
+
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("bump the version");
+    expect(readFileSync(join(root, "dist", "artifact.json"), "utf8")).toBe(artifact);
   });
 });
 

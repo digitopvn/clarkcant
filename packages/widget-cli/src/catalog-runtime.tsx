@@ -14,6 +14,7 @@ import { createRoot } from "react-dom/client";
 import { WidgetPreview } from "@clarkcant/conversation-client";
 
 import { catalogTarget, type CatalogRuntimeInput } from "./catalog-target.ts";
+import { answerAudits } from "./dev-frame-audit.ts";
 
 /**
  * Draws the target into `host`. Returns `false` when there was nothing this build could draw.
@@ -39,4 +40,7 @@ const input =
   typeof window === "undefined"
     ? undefined
     : (window as unknown as { __CC_CATALOG__?: CatalogRuntimeInput }).__CC_CATALOG__;
-if (host !== null && input !== undefined) mountCatalogPreview(input, host);
+if (host !== null && input !== undefined) {
+  answerAudits(window);
+  mountCatalogPreview(input, host);
+}

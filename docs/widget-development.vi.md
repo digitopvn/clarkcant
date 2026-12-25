@@ -3269,6 +3269,10 @@ tên thư mục (được phân giải trước, nên `.` chỉ thư mục hiệ
 nối: `Ứng dụng ghi chú` thành `ung-dung-ghi-chu`. Tên không bắt đầu bằng chữ cái được thêm `widget-` ở đầu, và tên
 không còn ký tự nào dùng được trở thành `widget`. `--help` trên lệnh nào cũng in trợ giúp và không thay đổi gì.
 
+Template blank, dashboard, form và pure-ui cũng lấy tên hiển thị từ thư mục, giữ nguyên chữ của nó: `weather-board`
+được gọi là `Weather board`. Ba template đầu hiện tiếng Việt hay tiếng Anh theo ngôn ngữ của trình duyệt, vì bridge không
+cho frame biết ngôn ngữ của ứng dụng.
+
 Templates:
 
 - blank: một tiêu đề và một dòng chữ;
@@ -3321,6 +3325,10 @@ cầu không phải `GET`, `HEAD` hay `OPTIONS` mà có ghi `Origin` cũng phả
 `--port 80`, trình duyệt bỏ số cổng đi, nên trên cổng đó các tên trần `127.0.0.1`, `localhost` và `[::1]` cũng được
 chấp nhận. Hãy mở URL mà dev host in ra. Một tên máy tự đặt, một tunnel hay một proxy chuyển tiếp `Host` của riêng nó
 sẽ bị từ chối.
+
+Frame nhận cùng một bridge trong shell và trong cửa sổ tách rời, và widget có thể import `/widget-runtime.js` ở đó như
+trên một nút. Kiểm tra trợ năng chạy bên trong frame đã sandbox: nó lần lượt đặt focus vào từng control và báo control
+trông y hệt khi có và không có focus, nút hay liên kết nhỏ hơn 24 px, và ảnh không có văn bản thay thế.
 
 Các module của frame chỉ được phục vụ dưới một đường dẫn mang nonce riêng của tiến trình dev host
 (`/dev/modules/<nonce>/`), và origin mờ `null` của frame chỉ được trả lời ở đó và dưới đường dẫn
@@ -3530,7 +3538,9 @@ từ chối version vi phạm quy tắc ở §20. File này là mốc so sánh n
 `dist/directory-entry.json` mà thiếu file này (clone mới, dọn `dist`), publish cảnh báo rằng version chưa được kiểm tra.
 
 Lần publish bị từ chối không ghi gì, nên `dist/` vẫn giữ những gì lệnh thành công gần nhất để lại và riêng việc publish
-không bao giờ làm mất một số version. `pack` thì có ghi lại version nó đã đóng gói ([pack](#pack)).
+không bao giờ làm mất một số version. `pack` thì có ghi lại version nó đã đóng gói ([pack](#pack)), và việc đóng gói
+byte khác dưới số đó bị từ chối. `publish` đóng gói lại version như vậy khi nó chưa từng chuẩn bị version đó, và nói rõ:
+nếu bạn đã chạy `npm publish` với archive trước, hãy tăng version, vì npm giữ bản tải lên đầu tiên.
 
 ---
 
@@ -3596,9 +3606,16 @@ Widget không publish-ready nếu thiếu các test sau:
 - `rendering.entry` fail khi file entry của một facet `ui` không có trong package.
 - `rendering.references` fail khi trang entry, hoặc file nó nạp, gọi tới file package không có, đường dẫn bắt đầu bằng
   `/`, hoặc tên mô-đun trần.
-- `security.undeclaredNetwork` đọc mọi file widget. Địa chỉ có origin không nằm trong `permissions.networkOrigins` thì
-  fail, và nạp script, style, ảnh hay font từ bất kỳ origin nào, đã khai báo hay chưa, cũng fail. Địa chỉ truyền cho
-  `api.host.openExternal`, XML namespace, và địa chỉ chỉ để hiển thị, ghi log hay throw thì không tính.
+- `rendering.inlineCode` fail khi một trang mà entry nạp có mã frame không chạy: phần tử `<script>` có nội dung, hoặc
+  thuộc tính `on…` như `onclick`. Hãy đưa mã vào file script và gắn handler bằng `addEventListener`.
+- `security.undeclaredNetwork` chỉ fail với địa chỉ mà frame chắc chắn dùng tới, trong trang entry hoặc file nó nạp:
+  địa chỉ truyền thẳng cho `fetch`, `WebSocket`, `EventSource`, `XMLHttpRequest.open`, `navigator.sendBeacon` hay
+  `import`, hoặc được thuộc tính hay style nạp nó gọi tới (`src`, `<link>` stylesheet, CSS `url()` và `@import`, kể cả
+  markup và style do mã của bạn đưa vào trang). Request fail khi origin không nằm trong `permissions.networkOrigins`;
+  nạp script, style, ảnh hay font từ bất kỳ origin nào, đã khai báo hay chưa, đều fail.
+- Các địa chỉ loại này còn lại tìm thấy trong file widget (giữ làm dữ liệu, ghép lúc chạy, là liên kết, hoặc nằm trong
+  file entry không nạp) được liệt kê thành cảnh báo và không fail. Địa chỉ truyền cho `api.host.openExternal`, XML
+  namespace, và địa chỉ chỉ để hiển thị, ghi log hay throw thì không được liệt kê.
 
 Bộ kiểm thử đọc file đúng như đã viết. Nó không đọc được địa chỉ ghép từ giá trị chỉ biết lúc chạy; policy của frame
 vẫn chặn request đó.
