@@ -131,3 +131,14 @@ export function deleteKeptPackageSecret(
     input.source,
   );
 }
+
+/** The address, without credentials, of the git repository whose fetched copies are in folders starting `copyPrefix`. */
+export function getPackageGitAddress(db: Database, copyPrefix: string): string | undefined {
+  return oneRow<{ url: string }>(db, "SELECT url FROM package_git_addresses WHERE copy_prefix = ?", copyPrefix)?.url;
+}
+
+export function putPackageGitAddress(db: Database, input: { copyPrefix: string; url: string }): void {
+  db.prepare(
+    "INSERT INTO package_git_addresses (copy_prefix, url) VALUES (?, ?) ON CONFLICT(copy_prefix) DO UPDATE SET url = excluded.url",
+  ).run(input.copyPrefix, input.url);
+}

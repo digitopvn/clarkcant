@@ -65,6 +65,7 @@ import {
   requestApproval,
   installedSource,
   installedSourceIdentity,
+  rememberListedAddress,
   packageGenerations,
   type InstalledSourceIdentity,
   fetchedFromOf,
@@ -692,6 +693,8 @@ async function installHolding(
    * the directory source below, so switching is said once, and for an approved install too, since a listing can change
    * after the question was asked.
    */
+  // Before anything installed is compared with this listing: an older install may know its repository by a folder alone.
+  rememberListedAddress(coordination, entry.source);
   const installedNow = activeGeneration(coordination, entry.packageId, runtime.identity.nodeId);
   if (installedNow !== undefined) {
     const installedFrom = installedSourceIdentity(coordination, installedNow);

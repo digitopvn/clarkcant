@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync,
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -20,9 +20,11 @@ import {
 } from "@clarkcant/contracts";
 import {
   EXECUTION_POLICY_PREFERENCE_KEY,
+  cachedGitPath,
   getCapability,
   installFromEntry,
   registerCapability,
+  rememberListedAddress,
   uninstallPackage,
   writeRegisteredPreference,
 } from "@clarkcant/core";
@@ -824,6 +826,27 @@ describe("a service's private data and the source it came from", () => {
     forgetOwners();
 
     expect(await installAndNote(serviceHost, "code_b", fromNpm("@second/notes"), "gói khác")).not.toContain("ở đĩa khác");
+  });
+
+  it("known only by a git copy's folder goes back to that repository once its address with credentials is listed", async () => {
+    const listed = { kind: "git" as const, url: "https://someone:fixture@example.com/notes.git", ref: "v2" };
+    const recorded = { fetchedFrom: { kind: "git", url: "https://example.com/notes.git" } };
+    const serviceHost = start();
+    await installAndNote(serviceHost, "code_a", recorded, "từ bản cũ");
+    // What a node that only had the fetched copy's folder wrote beside the data.
+    const folder = basename(cachedGitPath("", listed.url, "v1"));
+    for (const packageFolder of readdirSync(join(dir, "services"))) {
+      const at = join(dir, "services", packageFolder);
+      for (const entry of readdirSync(at, { withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        const source = { kind: "fetched-copy", registry: "git", folder, version: "1.0.0" };
+        writeFileSync(join(at, entry.name), JSON.stringify({ source, usedAt: "2026-09-29T06:00:00.000Z" }));
+      }
+    }
+
+    rememberListedAddress({ db }, listed);
+
+    expect(await installAndNote(serviceHost, "code_b", recorded, "bản mới")).toContain("từ bản cũ");
   });
 
   it("is kept for nobody new when what says whose it is cannot be read", async () => {

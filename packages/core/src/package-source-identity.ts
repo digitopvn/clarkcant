@@ -8,7 +8,7 @@ import {
   type PackageGeneration,
   type PackageSource,
 } from "@clarkcant/contracts";
-import { oneRow, parseJson, type Database } from "@clarkcant/storage";
+import { getPackageGitAddress, oneRow, parseJson, putPackageGitAddress, type Database } from "@clarkcant/storage";
 import { z } from "zod";
 
 import { cachedGitPath, cachedLocalSnapshotPath, cachedNpmPath, fetchedCopyDigest, redactCredentials } from "./package-fetch.ts";
@@ -57,6 +57,25 @@ export function fetchedFromOf(source: PackageSource): PackageFetchedFrom {
 }
 
 /**
+ * Write down which repository a fetched copy's folder was made from, when the listed address holds credentials. Such a
+ * folder is named by a fingerprint of the address as listed, while a recorded source has the credentials left out, so
+ * nothing else would show that an install known only by its folder is the same repository. No credential is written.
+ */
+export function rememberListedAddress(deps: { db: Database }, source: PackageSource): void {
+  if (source.kind !== "git") return;
+  const url = redactCredentials(source.url);
+  if (url === source.url) return;
+  putPackageGitAddress(deps.db, { copyPrefix: basename(cachedGitPath("", source.url, "")), url });
+}
+
+/** An identity with all this node knows of it: a git copy known only by its folder is its repository, once listed. */
+export function knownSource(deps: { db: Database }, identity: InstalledSourceIdentity): InstalledSourceIdentity {
+  if (identity.kind !== "fetched-copy" || identity.registry !== "git") return identity;
+  const url = getPackageGitAddress(deps.db, cachedPackage(identity));
+  return url === undefined ? identity : { kind: "git", url };
+}
+
+/**
  * The source of an installed generation: as recorded on it, or, for one installed before that was kept, worked out from
  * what else it recorded. A snapshot is only ever taken of a folder; otherwise the consented plan of that install names
  * the artifact it installed.
@@ -70,7 +89,7 @@ export function installedSourceIdentity(
   if (generation.snapshotDigest !== undefined) return { kind: "local" };
 
   const artifactUrl = plannedArtifact(deps, generation);
-  return artifactUrl === undefined ? { kind: "unknown" } : artifactIdentity(artifactUrl, generation.version);
+  return artifactUrl === undefined ? { kind: "unknown" } : knownSource(deps, artifactIdentity(artifactUrl, generation.version));
 }
 
 /** The artifact address the consented plan of this generation's install named. */

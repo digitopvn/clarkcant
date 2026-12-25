@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { instantSchema, type DirectoryEntry, type Instant, type PackageSource } from "@clarkcant/contracts";
-import { installFromSource, type InstallDeps, packageConsumer, uninstallPackage } from "@clarkcant/core";
+import { cachedGitPath, installFromSource, type InstallDeps, packageConsumer, uninstallPackage } from "@clarkcant/core";
 import { type Database, deleteCredential, migrate, openDatabase } from "@clarkcant/storage";
 
 import { storeCredentialFields } from "../src/application/credential-vault.ts";
@@ -220,5 +220,97 @@ describe("a key typed for a package", () => {
     uninstall();
     install("1.1.0", FIRST);
     expect(sent()).toMatchObject({ ok: false, code: "SECRET_NOT_FOUND" });
+  });
+});
+
+/**
+ * A node that did not yet record a package's source knows a git install only from the folder it was fetched into, whose
+ * name is a fingerprint of the address as listed, credentials included. The source recorded since has none of them.
+ */
+describe("a git package with credentials in its address, installed before its source was recorded", () => {
+  const url = (password: string): string => `https://someone:${password}@example.com/search.git`;
+  const listed = (password: string, ref: string): PackageSource => ({ kind: "git", url: url(password), ref });
+
+  /** Install the way the node installs a fetched package: from its cached copy, naming the listed source. */
+  function installFetched(version: string, password: string): void {
+    const source = listed(password, `v${version}`);
+    const path = cachedGitPath("/data/package-cache", url(password), `v${version}`);
+    const entry: DirectoryEntry = {
+      packageId: PACKAGE,
+      version,
+      displayName: "Search",
+      description: "A search service.",
+      source: { kind: "local", path },
+      publisher: { id: "example", sourceUrl: "https://example.com", license: "MIT" },
+      preview: {},
+      facets: ["ui"],
+      isolations: [{ facetKind: "ui", isolation: "isolated-ui" }],
+      platforms: ["linux-x64"],
+      hostApi: { min: 1, max: 1 },
+      permissionsSummary: [],
+      riskTier: "isolated-ui",
+      sizeBytes: 1024,
+      digest: `sha256:git-${version}`,
+    };
+    const outcome = installFromSource(deps, {
+      source: { kind: "local", path },
+      listedSource: source,
+      directory: [entry],
+      hostApi: 1,
+      platform: "linux-x64",
+      localDigest: entry.digest,
+      ownerPrincipalId: OWNER,
+      requirementKey: `pkg:${PACKAGE}@${version}`,
+      requestedCapabilityRefs: [],
+      grantedCapabilities: [],
+      isolationPlan: entry.isolations,
+      widgetIds: [],
+      codeGeneration: `code_${String(++counter)}`,
+      healthcheck: () => true,
+      expiresAt: instantSchema.parse(new Date(Date.now() + 60_000).toISOString()),
+    });
+    expect(outcome).toMatchObject({ ok: true });
+  }
+
+  /** Take the recorded source off every generation, leaving what such a node wrote. */
+  function unrecord(): void {
+    db.exec("UPDATE package_generations SET document = json_remove(document, '$.fetchedFrom')");
+  }
+
+  it("keeps its key through an update, a reinstall and a changed password", () => {
+    installFetched("1.0.0", "first-password");
+    unrecord();
+    type(FIRST_VALUE);
+    expect(sent()).toEqual(header(FIRST_VALUE));
+
+    installFetched("1.1.0", "first-password");
+    expect(sent()).toEqual(header(FIRST_VALUE));
+    uninstall();
+
+    installFetched("1.2.0", "second-password");
+    expect(sent()).toEqual(header(FIRST_VALUE));
+    expect(problem()).toBeUndefined();
+  });
+
+  it("keeps its key when it was uninstalled before the update", () => {
+    installFetched("1.0.0", "first-password");
+    unrecord();
+    type(FIRST_VALUE);
+    uninstall();
+
+    installFetched("1.1.0", "first-password");
+    expect(sent()).toEqual(header(FIRST_VALUE));
+  });
+
+  it("writes the password nowhere new", () => {
+    installFetched("1.0.0", "first-password");
+    unrecord();
+    type(FIRST_VALUE);
+    installFetched("1.1.0", "first-password");
+
+    const written = ["package_generations", "package_secret_sources", "install_plans"].map((table) =>
+      JSON.stringify(db.prepare(`SELECT * FROM ${table}`).all()),
+    );
+    expect(written.join("")).not.toContain("first-password");
   });
 });

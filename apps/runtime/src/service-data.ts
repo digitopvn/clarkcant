@@ -7,6 +7,7 @@ import {
   installedSourceIdentity,
   type InstalledSourceIdentity,
   installedSourceIdentitySchema,
+  knownSource,
   packageGenerations,
   packageProvidedCapabilities,
   type RegistryDeps,
@@ -128,7 +129,7 @@ export function serviceDataDirFor(
   const rank = (record: FolderRecord | undefined): number =>
     record === undefined ? 0 : source.kind !== "local" && record.source.kind !== "local" ? 2 : 1;
   const taken = folders
-    .filter(({ record }) => record === undefined || sameLineage(record.source, source))
+    .filter(({ record }) => record === undefined || sameLineage(knownSource(deps, record.source), source))
     .sort((a, b) => rank(b.record) - rank(a.record) || (b.record?.usedAt ?? "").localeCompare(a.record?.usedAt ?? ""))[0];
 
   let name = taken?.name ?? facet;

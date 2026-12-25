@@ -2559,6 +2559,14 @@ export const MIGRATIONS: readonly Migration[] = [
         END;
 
         ALTER TABLE package_connections ADD COLUMN source TEXT;
+
+        -- A git address with credentials, as a listing named it: the fingerprint its fetched copy's folder starts with,
+        -- and the address without the credentials. It is how an install known only by that folder is read as the same
+        -- repository as one that recorded its source. Neither column holds a credential.
+        CREATE TABLE package_git_addresses (
+          copy_prefix  TEXT PRIMARY KEY,
+          url          TEXT NOT NULL
+        );
       `);
     },
   },

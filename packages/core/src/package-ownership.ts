@@ -21,6 +21,7 @@ import {
 import {
   installedSourceIdentity,
   installedSourceIdentitySchema,
+  knownSource,
   sameLineage,
   type InstalledSourceIdentity,
 } from "./package-source-identity.ts";
@@ -118,10 +119,10 @@ function sameOwner(a: InstalledSourceIdentity, b: InstalledSourceIdentity): bool
 }
 
 /** A source as stored. One that cannot be read says nobody knows, so no published source is handed what it names. */
-function readSource(text: string): InstalledSourceIdentity {
+function readSource(deps: OwnershipDeps, text: string): InstalledSourceIdentity {
   try {
     const parsed = installedSourceIdentitySchema.safeParse(JSON.parse(text));
-    if (parsed.success) return parsed.data;
+    if (parsed.success) return knownSource(deps, parsed.data);
   } catch {
     // Not JSON: the same as a source of the wrong shape.
   }
@@ -133,7 +134,7 @@ function readSource(text: string): InstalledSourceIdentity {
 /** Whose a widget instance of this package is, as far as it was written down. */
 export function instanceOwner(deps: OwnershipDeps, instanceId: string, packageId: string): InstalledSourceIdentity | undefined {
   const row = getPackageInstanceSource(deps.db, instanceId);
-  return row === undefined || row.packageId !== packageId ? undefined : readSource(row.source);
+  return row === undefined || row.packageId !== packageId ? undefined : readSource(deps, row.source);
 }
 
 export function recordInstanceOwner(
@@ -180,7 +181,7 @@ function secretOwner(
   input: { principalId: string; name: string; packageId: string; updatedAt: string },
 ): InstalledSourceIdentity | undefined {
   const row = getPackageSecretSource(deps.db, input.principalId, input.name, input.packageId);
-  if (row !== undefined && row.valueUpdatedAt === input.updatedAt) return readSource(row.source);
+  if (row !== undefined && row.valueUpdatedAt === input.updatedAt) return readSource(deps, row.source);
   return sourceAt(deps, input.packageId, input.updatedAt);
 }
 
@@ -203,7 +204,7 @@ export function choosePackageSecret(
   if (live !== undefined && mayReceive(secretOwner(deps, { ...input, updatedAt: live.updatedAt }), source)) return { use: "live" };
   const kept = listKeptPackageSecrets(deps.db, input.principalId, input.name, input.packageId);
   const usable = kept
-    .map((entry) => ({ ...entry, owner: readSource(entry.source) }))
+    .map((entry) => ({ ...entry, owner: readSource(deps, entry.source) }))
     .filter((entry) => mayReceive(entry.owner, source));
   // The publisher's own before one that only folder installs had.
   const found = usable.find((entry) => entry.owner.kind !== "local") ?? usable[0];
@@ -252,7 +253,7 @@ export function recordPackageSecrets(deps: OwnershipDeps, input: { principalId: 
     if (source === undefined) continue;
     putPackageSecretSource(deps.db, { ...input, packageId, source: JSON.stringify(source), valueUpdatedAt: stored.updatedAt });
     for (const kept of listKeptPackageSecrets(deps.db, input.principalId, input.name, packageId)) {
-      if (sameOwner(readSource(kept.source), source)) deleteKeptPackageSecret(deps.db, { ...input, packageId, source: kept.source });
+      if (sameOwner(readSource(deps, kept.source), source)) deleteKeptPackageSecret(deps.db, { ...input, packageId, source: kept.source });
     }
   }
 }
@@ -262,7 +263,7 @@ export function recordPackageSecrets(deps: OwnershipDeps, input: { principalId: 
 function connectionOwner(deps: OwnershipDeps, connection: StoredConnection): InstalledSourceIdentity | undefined {
   return connection.source === undefined
     ? sourceAt(deps, connection.packageId, connection.connectedAt)
-    : readSource(connection.source);
+    : readSource(deps, connection.source);
 }
 
 /** Whether the installed package is handed this stored connection, and so may use, revoke or remove it. */

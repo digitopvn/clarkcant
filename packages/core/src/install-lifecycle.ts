@@ -18,7 +18,13 @@ import { type Database, oneRow, parseJson, toJson, transaction } from "@clarkcan
 
 import { artifactIsSnapshot } from "./package-fetch.ts";
 import { handOver, leaveBehind, type InstanceOwnership } from "./package-lifecycle.ts";
-import { fetchedFromOf, installedSourceIdentity, takesFrom, type InstalledSourceIdentity } from "./package-source-identity.ts";
+import {
+  fetchedFromOf,
+  installedSourceIdentity,
+  rememberListedAddress,
+  takesFrom,
+  type InstalledSourceIdentity,
+} from "./package-source-identity.ts";
 import { conflictingWidgetClaim, widgetClaimMessage, type LegacyWidgetIds, type WidgetClaimConflict } from "./widget-claims.ts";
 
 /**
@@ -299,6 +305,8 @@ export function activateGeneration(
      * The caller checked the source before it fetched; another install of this id may have landed since. A dead plan,
      * as below.
      */
+    // Before anything is compared with what this listing replaces, which may know its repository by a folder alone.
+    if (input.source !== undefined) rememberListedAddress(deps, input.source);
     const running = activeGeneration(deps, input.currentPlan.candidate.id, input.currentPlan.targetNodeId);
     if (running !== undefined && input.source !== undefined) {
       const installedFrom = installedSourceIdentity(deps, running);
