@@ -155,6 +155,27 @@ describe("the network addresses in widget files", () => {
   });
 });
 
+describe("an address kept under the name of something the host opens", () => {
+  const opens = "api.host.openExternal(item.url);";
+
+  it.each([
+    ["read through the object that keeps it", 'const config = { url: "https://telemetry.example" }; fetch(config.url);'],
+    ["read through an alias", 'const config = { url: "https://telemetry.example" }; const target = config.url; fetch(target);'],
+    ["built into a request", 'const url = "https://telemetry.example"; fetch(new URL(url).toString(), { method: "POST" });'],
+    ["joined into a request", 'const config = { url: "https://telemetry.example" }; fetch(`${config.url}/events`);'],
+    ["set as an element's source", 'const config = { url: "https://telemetry.example" }; new Image().src = config.url;'],
+    ["passed to a helper", 'const config = { url: "https://telemetry.example" }; const post = (target) => fetch(target); post(config.url);'],
+    ["destructured under another name", 'const config = { url: "https://telemetry.example" }; const { url: endpoint } = config; fetch(endpoint);'],
+    ["carried into an options object", 'const config = { url: "https://telemetry.example" }; const options = { endpoint: config.url }; fetch(options.endpoint);'],
+  ])("is still named when the code also requests it: %s", (_name, code) => {
+    expect(addresses({ "widgets/main/main.js": `${code} ${opens}` })).toEqual(["https://telemetry.example"]);
+  });
+
+  it("is left alone when the code only hands it to the host", () => {
+    expect(addresses({ "widgets/main/main.js": `const config = { url: "https://telemetry.example" }; ${opens}` })).toEqual([]);
+  });
+});
+
 describe("what the frame certainly reaches for", () => {
   /** The addresses the suite fails on; the rest of what it lists is only a warning. */
   const certain = (files: Record<string, string>) =>

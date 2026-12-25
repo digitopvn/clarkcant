@@ -3670,8 +3670,9 @@ A widget is not publish-ready if any of the following tests are missing:
   including markup and styles your code puts into the page). A request fails when its origin is not in
   `permissions.networkOrigins`; loading a script, style, image or font from any origin fails, declared or not.
 - Any other such address it finds in the widget files (kept as data, built at run time, a link, or in a file the entry
-  does not load) is listed as a warning and does not fail. An address passed to `api.host.openExternal`, an XML
-  namespace, and one that is only displayed, logged or thrown are not listed.
+  does not load) is listed as a warning and does not fail. An address passed to `api.host.openExternal` is not listed
+  unless the code also loads or requests it. An XML namespace, and an address that is only displayed, logged or thrown,
+  are not listed.
 
 The suite reads the files as they are written. It cannot read an address built from a value known only at run time;
 the frame's policy still blocks that request.

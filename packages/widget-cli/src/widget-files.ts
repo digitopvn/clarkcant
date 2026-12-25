@@ -564,6 +564,65 @@ function keptAs(parent: Node | undefined, key: string): string | undefined {
   return undefined;
 }
 
+/**
+ * The names a load or a request takes its address from, such as `url` in `fetch(config.url)`, and in turn the names that
+ * went into those: through a declaration, an assignment, a property or a parameter of a function the file declares.
+ * Names are matched as written, whatever their scope, so this errs toward naming an address.
+ */
+function requestedNames(program: Node, scopes: Map<Node, Scope>, places: Map<Node, Place>): Set<string> {
+  const given = new Map<string, unknown[]>();
+  const parameters = new Map<string, unknown[]>();
+  const calls: Node[] = [];
+  const read: unknown[] = [];
+  const give = (target: unknown, value: unknown): void => {
+    if (!isNode(target) || !isNode(value)) return;
+    if (target.type === "AssignmentPattern") give(target["left"], value);
+    else if (target.type === "ObjectPattern") {
+      for (const property of target["properties"] as Node[]) if (property.type === "Property") give(property["value"], property["key"]);
+    } else {
+      const name = calledName(target) ?? literalText(target);
+      if (name !== undefined) given.set(name, [...(given.get(name) ?? []), value]);
+    }
+  };
+  const declare = (name: unknown, value: unknown): void => {
+    const called = calledName(name);
+    if (called !== undefined && isNode(value) && FUNCTIONS.has(value.type)) parameters.set(called, value["params"] as unknown[]);
+  };
+
+  walk(program, (node, parent, key, index) => {
+    const uses = usedAs({ node, parent, key, index }, scopes.get(node), (inner) => places.get(inner));
+    if (uses !== "ignored" && (uses.use === "load" || uses.use === "request")) read.push(node);
+    if (node.type === "VariableDeclarator") {
+      give(node["id"], node["init"]);
+      declare(node["id"], node["init"]);
+    } else if (node.type === "AssignmentExpression") {
+      give(node["left"], node["right"]);
+      declare(node["left"], node["right"]);
+    } else if (node.type === "Property" && parent?.type === "ObjectExpression") {
+      give(node["key"], node["value"]);
+      declare(node["key"], node["value"]);
+    } else if (node.type === "FunctionDeclaration") declare(node["id"], node);
+    else if (node.type === "CallExpression") calls.push(node);
+  });
+  for (const call of calls) {
+    const params = parameters.get(calledName(call["callee"]) ?? "");
+    if (params !== undefined) (call["arguments"] as unknown[]).forEach((argument, position) => give(params[position], argument));
+  }
+
+  const names = new Set<string>();
+  for (let next = read.pop(); next !== undefined; next = read.pop()) {
+    if (!isNode(next)) continue;
+    walk(next, (node) => {
+      if (node.type !== "Identifier" && node.type !== "MemberExpression") return;
+      const name = calledName(node);
+      if (name === undefined || names.has(name)) return;
+      names.add(name);
+      read.push(...(given.get(name) ?? []));
+    });
+  }
+  return names;
+}
+
 /** Markup and styles written inside a string: what they would load once the string is put into the page. */
 function inText(text: string, line: number, sink: { markup: boolean; style: boolean }): Found[] {
   const found: Found[] = [];
@@ -612,6 +671,7 @@ function inScript(code: string, file: string, firstLine: number): Found[] {
       if (name !== undefined) opened.add(name);
     }
   });
+  const requested = opened.size === 0 ? new Set<string>() : requestedNames(program, scopes, places);
 
   walk(program, (node, parent, key, index) => {
     const scope = scopes.get(node);
@@ -654,8 +714,9 @@ function inScript(code: string, file: string, firstLine: number): Found[] {
     }
     if (uses === "ignored") return;
     if (uses.use === "text") {
+      // Left alone only when the host is all that takes it: a name a request also reads says nothing either way.
       const kept = keptAs(parent, key);
-      if (kept !== undefined && opened.has(kept)) return;
+      if (kept !== undefined && opened.has(kept) && !requested.has(kept)) return;
       if (isDocumentationText(text)) return;
     }
     found.push({ value: text.trim(), line: at(node.start), use: uses.use, certain: uses.certain && hostIsWritten(text, whole), kind: "url" });
