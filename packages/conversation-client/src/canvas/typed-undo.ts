@@ -7,7 +7,7 @@
 
 import { type CompositionDataSpec, type EditSummary, currentDataSpec, randomUuid, readCompositionDocument } from "@clarkcant/contracts";
 
-import { type ActionInvocationResult, GatewayError, type IsolatedFrameLiveResponse, type LiveWidgetResponse } from "../api.ts";
+import { type ActionInvocationResult, GatewayError, type IsolatedFrameLiveResponse, type LiveWidgetResponse, type McpAppLiveResponse } from "../api.ts";
 import type { MessageKey } from "../i18n/messages.ts";
 import { nodeDecidedRefusal } from "../node-view-refusal.ts";
 import { type ViewChange, type ViewChanges, stepName } from "./view-changes.ts";
@@ -23,7 +23,7 @@ export interface ViewNode {
   conversationId: () => string | undefined;
   /** Reads the views of the conversation on screen again, these included, and has them numbered. */
   read: (also: readonly ViewRef[]) => Promise<void>;
-  live: (conversationId: string, instanceId: string) => Promise<LiveWidgetResponse | IsolatedFrameLiveResponse>;
+  live: (conversationId: string, instanceId: string) => Promise<LiveWidgetResponse | IsolatedFrameLiveResponse | McpAppLiveResponse>;
   invoke: (
     conversationId: string,
     instanceId: string,
@@ -75,7 +75,7 @@ export function createTypedUndo(deps: {
     const why = WHY[way];
     // A second try when something else of the view moved between the read and the press, such as how it is sorted.
     for (let again = true; ; again = false) {
-      let live: LiveWidgetResponse | IsolatedFrameLiveResponse;
+      let live: LiveWidgetResponse | IsolatedFrameLiveResponse | McpAppLiveResponse;
       try {
         live = await node.live(change.conversationId, change.instanceId);
       } catch {
