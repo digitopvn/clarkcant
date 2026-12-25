@@ -35,7 +35,7 @@ const VI: PackageRefusalText = {
       folders: `có hơn ${String(limit.max)} thư mục`,
       depth: `thư mục lồng nhau quá ${String(limit.max)} cấp`,
     }[limit.kind];
-    return `Chưa cài ${subject}: tệp trên máy này quá lớn để kiểm tra, vì ${reason}. Không tính .git, node_modules và các tệp do lệnh pack ghi vào dist/. Hãy xoá hoặc chuyển đi những gì gói không cần, rồi cài lại.`;
+    return `Chưa cài ${subject}: tệp trên máy này quá lớn để kiểm tra, vì ${reason}. Không tính .git, các tệp do lệnh pack ghi vào dist/, và node_modules của gói không chạy dịch vụ trên máy này. Hãy xoá hoặc chuyển đi những gì gói không cần, rồi cài lại.`;
   },
 };
 
@@ -58,7 +58,7 @@ const EN: PackageRefusalText = {
       folders: `there are more than ${String(limit.max)} folders`,
       depth: `folders are nested more than ${String(limit.max)} deep`,
     }[limit.kind];
-    return `${subject} was not installed: its files on this machine are too large to verify, because ${reason}. .git, node_modules and what pack writes into dist/ are not counted. Remove or move what the package does not need, then install it again.`;
+    return `${subject} was not installed: its files on this machine are too large to verify, because ${reason}. .git, what pack writes into dist/, and the node_modules of a package that runs no service here are not counted. Remove or move what the package does not need, then install it again.`;
   },
 };
 

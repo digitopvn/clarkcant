@@ -3401,8 +3401,9 @@ dùng: mỗi thay đổi đọc được thành một gói trở thành một ge
 chép vào bộ nhớ đệm gói của node, chỉ được liệt kê cho riêng node này, và được cài qua đường cài thông thường. Các listing
 đó mang nguồn riêng, `widget-dev`, được ghi lên generation đã cài, nên bấm Cài trên một dòng marketplace liệt kê cùng id
 và version sẽ bị từ chối thay vì cài các tệp của phiên. Không có gì
-đi qua npm, Marketplace hay một directory index, và không có gì được phát hành. Các thư mục `node_modules` và những tệp
-`clark widget publish` ghi trong `dist/` bị loại khỏi mỗi lần dựng; đầu ra đã dựng khác trong `dist` vẫn được giữ.
+đi qua npm, Marketplace hay một directory index, và không có gì được phát hành. Thư mục `node_modules` ở gốc và những tệp
+`clark widget publish` ghi trong `dist/` bị loại khỏi mỗi lần dựng, các thư mục `node_modules` sâu hơn cũng vậy trừ khi
+gói khai báo facet dịch vụ hoặc native; đầu ra đã dựng khác trong `dist` vẫn được giữ.
 
 Clark phát triển widget trong không gian widget riêng của mình (`<dataDir>/widget-workspace`), nơi Clark dựng khung một
 widget mới. Để Clark làm việc với một dự án widget bạn đã có, hãy tự chọn thư mục của nó: gõ `/develop` (hoặc
@@ -4065,8 +4066,10 @@ một package git hay npm từ thư mục đã fetch. Việc sao chép là bất
 dẫn được liệt kê trước, với cùng giới hạn như digest của listing (5.000 tệp, 5.000 thư mục, lồng sâu 64 cấp, 64 MiB) và
 cùng các lần từ chối như `digestOfDirectory` (symbolic link, junction, hard link). Những gì không bản đóng gói nào của
 thư mục đem theo thì bị bỏ khỏi bản sao, digest và các giới hạn đó, dù viết hoa hay viết thường
-(`leftOutOfLocalPackage`): thư mục `node_modules` ở bất kỳ đâu, `.git` ở gốc, và những tệp `clark widget publish` ghi
-trong `dist/` (`*.tgz`, `artifact.json`, `directory-entry.json`, `published-definitions.json`). Sau đó từng tệp được mở (với `O_NOFOLLOW` ở nền tảng có nó; Windows không có), và handle đã mở phải là
+(`localPackageSkip`): thư mục `node_modules` ở bất kỳ đâu, `.git` ở gốc, và những tệp `clark widget publish` ghi
+trong `dist/` (`*.tgz`, `artifact.json`, `directory-entry.json`, `published-definitions.json`). Gói có manifest khai báo
+một facet có isolation `service` hoặc `trusted-native` thì giữ `node_modules`, trừ `node_modules/.bin`, vì mã đó nạp
+những gì tác giả đóng kèm. Sau đó từng tệp được mở (với `O_NOFOLLOW` ở nền tảng có nó; Windows không có), và handle đã mở phải là
 đúng tệp đã liệt kê, theo thiết bị và mã định danh tệp, nên một tên bị thay bằng link hay một tệp khác ở giữa hai bước
 bị từ chối trên mọi nền tảng; kích thước của chính tệp đó được so với phần giới hạn byte còn lại trước khi đọc, và tệp
 không được đọc quá kích thước đó. Các byte được ghi vào một thư mục `.tmp-*` và được băm ngay khi ghi, theo thứ tự của

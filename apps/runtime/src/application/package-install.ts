@@ -66,7 +66,7 @@ import {
   fetchedFromOf,
   takesFrom,
   conflictingWidgetClaim,
-  leftOutOfLocalPackage,
+  localPackageSkip,
   snapshotLocalPackage,
   type PackageLimit,
   type WidgetClaimConflict,
@@ -402,7 +402,7 @@ export const LOCAL_DIGEST_MAX_BYTES = 64 * 1024 * 1024;
  * Bounded, because it runs on every local row a search lists (ten by default) and every install question the inbox
  * shows: a path past `LOCAL_DIGEST_MAX_FILES` files or `LOCAL_DIGEST_MAX_BYTES` bytes is not digested at
  * all (`tooLarge`). Nothing is skipped to fit: only what no package of the folder ships is left out
- * (`leftOutOfLocalPackage`), as the snapshot an install copies leaves it out.
+ * (`localPackageSkip`), as the snapshot an install copies leaves it out.
  */
 export function localContentDigest(
   entry: DirectoryEntry,
@@ -410,7 +410,7 @@ export function localContentDigest(
   if (entry.source.kind !== "local") return undefined;
   try {
     const digest = digestOfDirectory(entry.source.path, {
-      skip: leftOutOfLocalPackage,
+      skip: localPackageSkip(entry.source.path),
       limits: { maxFiles: LOCAL_DIGEST_MAX_FILES, maxBytes: LOCAL_DIGEST_MAX_BYTES },
     });
     return digest.ok
