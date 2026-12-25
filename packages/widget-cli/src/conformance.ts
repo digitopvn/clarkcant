@@ -20,6 +20,7 @@ import { REQUIRED_FIXTURES, readPackage, type WidgetPackage } from "@clarkcant/c
 import { semanticDocWithinLimits } from "./dev-semantic.ts";
 import { validateDeclaredWidgetEventSchema } from "./dev-composition.ts";
 import { readServiceSimulator } from "./service-simulator.ts";
+import { inspectWidgetFiles, type NetworkAddress } from "./widget-files.ts";
 
 /**
  * The conformance suite a widget has to pass before it is publish-ready.
@@ -83,8 +84,8 @@ function initFor(_pkg: WidgetPackage, props: Record<string, unknown>) {
   };
 }
 
-/** Every http(s) origin mentioned in the entry, which is what the manifest has to declare. */
-function originsInEntry(path: string): string[] {
+/** Every http(s) origin a file names, comments included. */
+function originsNamedIn(path: string): string[] {
   if (!existsSync(path)) return [];
   const source = readFileSync(path, "utf8");
   const found = new Set<string>();
@@ -96,6 +97,25 @@ function originsInEntry(path: string): string[] {
     }
   }
   return [...found];
+}
+
+/** The first few findings in full, so a generated file with hundreds of them still reads. */
+function listed(lines: readonly string[]): string {
+  const shown = lines.slice(0, 8).join("; ");
+  return lines.length > 8 ? `${shown}; and ${String(lines.length - 8)} more` : shown;
+}
+
+/** Which addresses a node would refuse, and what the author can do about each kind. */
+function networkProblem(refused: readonly NetworkAddress[], declared: readonly string[]): string {
+  const undeclared = [...new Set(refused.filter((address) => !declared.includes(address.origin)).map((address) => address.origin))];
+  const loaded = refused.some((address) => address.use === "load");
+  const lines = listed([...new Set(refused.map((address) => `${address.file}:${String(address.line)} ${address.url}`))]);
+  return [
+    ...(undeclared.length === 0 ? [] : [`undeclared: ${undeclared.join(", ")}`]),
+    lines,
+    ...(loaded ? ["a frame loads scripts, styles, images and fonts from the package only, so put those files in it"] : []),
+    ...(undeclared.length === 0 ? [] : ["declare an origin the widget requests in permissions.networkOrigins, and open a link with api.host.openExternal"]),
+  ].join(". ");
 }
 
 /**
@@ -308,19 +328,42 @@ export function runConformance(root: string, options: { frames?: FrameFacts } = 
       : `reachable: ${leaked.join(", ")}`,
   );
 
-  const origins = originsInEntry(join(root, facet.entryPath));
+  const files = inspectWidgetFiles(root, pkg.facets.map((item) => item.entryPath));
+  add(
+    "rendering.entry",
+    "rendering",
+    "every widget's entry file is in the package",
+    files.missingEntries.length === 0 ? "pass" : "fail",
+    files.missingEntries.length === 0
+      ? `present: ${pkg.facets.map((item) => item.entryPath).join(", ")}`
+      : `missing: ${files.missingEntries.join(", ")}`,
+  );
+  add(
+    "rendering.references",
+    "rendering",
+    "every file a widget loads is in the package",
+    files.brokenReferences.length === 0 ? "pass" : "fail",
+    files.brokenReferences.length === 0
+      ? "every script, style, image and module the widget files name is there"
+      : listed(files.brokenReferences.map((item) => `${item.file}:${String(item.line)} ${item.reference} (${item.reason})`)),
+  );
+
+  /*
+   * A request reaches a declared origin and nothing else; a script, style, image or font comes from the package alone,
+   * whatever is declared, because the frame's policy gives those no network source.
+   */
   const declaredOrigins = pkg.manifest.permissions.networkOrigins;
-  const undeclared = origins.filter((origin) => !declaredOrigins.includes(origin));
+  const refused = files.network.filter((address) => !declaredOrigins.includes(address.origin) || address.use === "load");
   add(
     "security.undeclaredNetwork",
     "security",
-    "the entry reaches no origin the manifest does not declare",
-    undeclared.length === 0 ? "pass" : "fail",
-    undeclared.length === 0
-      ? origins.length === 0
-        ? "the entry names no origin"
-        : `declared: ${origins.join(", ")}`
-      : `undeclared: ${undeclared.join(", ")}`,
+    "widget files reach no origin the manifest does not declare",
+    refused.length === 0 ? "pass" : "fail",
+    refused.length === 0
+      ? files.network.length === 0
+        ? "the widget files name no network address"
+        : `declared: ${[...new Set(files.network.map((address) => address.origin))].join(", ")}`
+      : networkProblem(refused, declaredOrigins),
   );
 
   /*
@@ -341,9 +384,9 @@ export function runConformance(root: string, options: { frames?: FrameFacts } = 
       ),
     );
     const widgetDir = dirname(join(root, facet.entryPath));
-    const named = readdirSync(widgetDir, { recursive: true, encoding: "utf8" })
+    const named = (existsSync(widgetDir) ? readdirSync(widgetDir, { recursive: true, encoding: "utf8" }) : [])
       .filter((file) => /\.(?:html|m?js|css|json)$/.test(file))
-      .flatMap((file) => originsInEntry(join(widgetDir, file)).filter((origin) => connectionOrigins.has(origin)).map((origin) => `${file}: ${origin}`));
+      .flatMap((file) => originsNamedIn(join(widgetDir, file)).filter((origin) => connectionOrigins.has(origin)).map((origin) => `${file}: ${origin}`));
     add(
       "security.connectionHostOwned",
       "security",

@@ -2073,6 +2073,52 @@ Không expose:
 - registerSidebar;
 - arbitrary host window access.
 
+### Đoạn code mà một frame cần
+
+Node và dev host nạp entry HTML của package rồi thêm cầu nối vào trang đó dưới tên `window.clarkcantWidget`. Script
+của widget có thể chạy trước khi cầu nối xuất hiện, nên nó đợi cầu nối và thông điệp đầu tiên của host:
+
+    <main id="root"></main>
+    <script type="module" src="./main.js"></script>
+
+    // main.js
+    const root = document.getElementById("root");
+
+    function start() {
+      const runtime = window.clarkcantWidget;
+      if (runtime === undefined || runtime.status() !== "ready") {
+        if (window.__clarkcantBridgeError) root.textContent = String(window.__clarkcantBridgeError);
+        else setTimeout(start, 20);
+        return;
+      }
+      const api = runtime.api();
+      const render = (props) => {
+        root.textContent = String(props.title ?? "");
+        api.semantic.publish(root.textContent, []);
+      };
+      api.props.subscribe(render);
+      render(api.props.read());
+      // Frame mở ở chiều cao 200 px và không tự cao thêm được.
+      new ResizeObserver(() => {
+        if (runtime.status() === "ready") api.host.resize({ height: document.documentElement.scrollHeight });
+      }).observe(document.body);
+    }
+
+    start();
+
+Các template `blank`, `form` và `dashboard` của `clark widget init` chính là đoạn code này kèm style và theme của host,
+sẵn để sửa. Policy của frame (§14) cũng quyết định các file được làm gì:
+
+- Code nằm trong file script. Phần tử `<script>` viết thẳng trong trang và thuộc tính `on…` không chạy; style viết
+  thẳng thì có.
+- Gọi file của chính package bằng đường dẫn tương đối (`./main.js`, `./logo.png`). Đường dẫn bắt đầu bằng `/` trỏ tới
+  node, không trỏ vào package.
+- `import "some-library"` theo tên trần không phân giải được. Hãy gộp thư viện vào các file package mang theo.
+- Script, style, ảnh và font chỉ đến từ package. Request chỉ tới được origin đã khai báo trong
+  `permissions.networkOrigins`.
+- Frame không tự mở được website. Hãy nhờ host bằng `api.host.openExternal(url)`; giao diện của node chưa thực hiện
+  yêu cầu này, nên hãy hiện thêm địa chỉ dưới dạng chữ để người dùng sao chép.
+
 ### Diện mạo (`appearance@1`)
 
 `appearance.current()` trả về `AppearanceSnapshot` đã kiểm tra và đóng băng sâu dùng để vẽ widget này, hoặc `undefined`
@@ -3106,6 +3152,10 @@ Nếu migration fail:
 - disable mutation;
 - đưa recovery choice.
 
+**Restore** và **Roll back** cần thư mục (directory) của node vẫn còn liệt kê version đó với đúng digest node này đã
+cài. Nếu không, node từ chối bằng `VERSION_UNAVAILABLE` và giữ nguyên bản đang chạy, nên hãy giữ entry của version cũ
+trong index của directory khi bạn đăng version mới.
+
 Uninstall presentation facet không tự xóa domain data của user. Gỡ package chỉ thôi kích hoạt generation đang
 chạy: instance chuyển offline với text fallback, state và snapshot được giữ. Việc này áp dụng cho mọi widget mà manifest
 khai báo, kể cả widget có definition node này không nạp được và widget của package không còn file trên node: id lấy từ
@@ -3142,9 +3192,10 @@ Trên một máy sạch có Node 22.19 trở lên và pnpm (`corepack enable pnp
     pnpm exec clark widget pack quick-notes
     npm publish quick-notes/dist/quick-notes-0.1.0.tgz
 
-- **Template.** `blank`, `form` và `dashboard` là một widget isolated tối giản. `pure-ui` (trình soạn thảo văn bản),
-  `media-tool`, `ai-generator`, `ui-with-service` và `connected-app` sao chép một ứng dụng tham chiếu mà chính các kiểm
-  thử của repository này giữ cho chạy được ([init](#init)). Tên thư mục trở thành đoạn cuối của package id
+- **Template.** `blank`, `form` và `dashboard` là các widget khởi đầu nhỏ, vẽ được nội dung ngay khi nạp
+  ([đoạn code mà một frame cần](#đoạn-code-mà-một-frame-cần)). `pure-ui` (trình soạn thảo văn bản), `media-tool`,
+  `ai-generator`, `ui-with-service` và `connected-app` sao chép một ứng dụng tham chiếu mà chính các kiểm thử của
+  repository này giữ cho chạy được ([init](#init)). Tên thư mục trở thành đoạn cuối của package id
   (`com.example.quick-notes`) và tên npm (`quick-notes`); hãy đổi tên, hoặc dùng scope của bạn, trước khi publish.
 - **SDK.** `pnpm add -D @clarkcant/widget-sdk` cung cấp các mô-đun ES an toàn cho trình duyệt kèm khai báo kiểu: `.`
   chứa các hợp đồng và runtime cầu nối (`createWidgetRuntime`, `MessageEndpoint`, …), còn `./dom` gắn appearance của
@@ -3206,11 +3257,17 @@ publish nó, và `@clarkcant/widget-sdk` 0.2.0) được publish thủ công, v�
 
 ### init
 
+`clark widget init <dir> [--template <name>]` tạo thư mục rồi ghi package vào đó. Lệnh không bao giờ thay thế file:
+khi thư mục đã có bất kỳ file nào nó định ghi, nó không ghi gì và nêu tên các file đó. Package id và tên npm lấy từ
+tên thư mục (được phân giải trước, nên `.` chỉ thư mục hiện tại), viết thường, bỏ dấu, ký tự khác đổi thành dấu gạch
+nối: `Ứng dụng ghi chú` thành `ung-dung-ghi-chu`. Tên không bắt đầu bằng chữ cái được thêm `widget-` ở đầu, và tên
+không còn ký tự nào dùng được trở thành `widget`. `--help` trên lệnh nào cũng in trợ giúp và không thay đổi gì.
+
 Templates:
 
-- blank;
-- dashboard;
-- form;
+- blank: một tiêu đề và một dòng chữ;
+- dashboard: một danh sách cột nhỏ, với các con số được ghi rõ là dữ liệu mẫu;
+- form: các ô nhập được lưu bằng `state.update` và hiện lại sau khi nạp lại;
 - pure-ui: bản sao của trình soạn thảo văn bản mẫu ([§24.1](#241-trình-soạn-thảo-văn-bản)), mang id,
   facet id và tên riêng của package mới, không kèm các kiểm thử của trình soạn thảo;
 - media-tool: bản sao của trình dựng âm thanh mẫu ([§24.4](#244-trình-dựng-âm-thanh)), gồm một widget và một
@@ -3269,15 +3326,18 @@ chính nó, không thể đọc workspace của bạn qua dev host. Trong một 
 `packages/` và `node_modules/` của workspace, không đọc phần còn lại của repository; CLI đã cài chỉ đọc thư mục của chính nó. Một thay đổi điều khiển gửi tới `/dev/api/action` mà không phải `{ kind, value }` với
 một `kind` đã biết sẽ bị từ chối bằng `400`, và shell giữ nguyên trạng thái.
 
-Với một package, dev host thực hiện bắt tay `init` thật của bridge. Nó gửi props của fixture đang chọn và đưa ra
-`artifacts@1` (§10.1). Control **File picker** của nó giả lập lựa chọn của người dùng. Control này liệt kê các tệp
-trong `fixtures/files/` của package, thêm một mục Huỷ, và lần `pick` kế tiếp trả về mục đang được chọn. Nó chỉ liệt kê
-những tệp mà node sẽ nhận: kiểu nằm trong danh sách cho phép, tên tệp đơn thuần, tối đa 25 MiB, và tối đa 32 tệp. Tệp
-nào bị bỏ qua thì được liệt kê kèm lý do. Nó trả lời `read`, `create`, `write`, `finalize`, `export` và `attach` với
-cùng các mã từ chối và cùng giới hạn 256 KiB như node. Widget nhận được tên trần, kiểu, kích thước và digest của tệp,
-không bao giờ biết tệp nằm ở đâu. Bản giả lập giữ mọi thứ trong bộ nhớ và quên hết khi dev host dừng. Nó không dò
-kiểu từ byte, và không ghi gì xuống đĩa. Một lần `export` hay `attach` chỉ được ghi vào nhật ký của shell, nên một
-bản phát hành vẫn phải được kiểm thử với Lưu thành… và ô soạn tin của một host thật.
+Với một package, dev host thực hiện bắt tay `init` thật của bridge. Nó gửi props của fixture đang chọn và trả lời
+`state.update` bằng đúng các kiểm tra của node (read-only, revision, `stateSchema` và kích thước). State được giữ
+trong bộ nhớ: nạp lại thì thấy giá trị đã lưu, còn dừng dev host thì quên hết. Thư mục không tồn tại hoặc không phải
+package widget, và cổng đang bị chiếm, đều được báo bằng một thông điệp. Nó đưa ra `artifacts@1` (§10.1). Control
+**File picker** của nó giả lập lựa chọn của người dùng. Control này liệt kê các tệp trong `fixtures/files/` của
+package, thêm một mục Huỷ, và lần `pick` kế tiếp trả về mục đang được chọn. Nó chỉ liệt kê những tệp mà node sẽ nhận:
+kiểu nằm trong danh sách cho phép, tên tệp đơn thuần, tối đa 25 MiB, và tối đa 32 tệp. Tệp nào bị bỏ qua thì được liệt
+kê kèm lý do. Nó trả lời `read`, `create`, `write`, `finalize`, `export` và `attach` với cùng các mã từ chối và cùng
+giới hạn 256 KiB như node. Widget nhận được tên trần, kiểu, kích thước và digest của tệp, không bao giờ biết tệp nằm ở
+đâu. Bản giả lập giữ mọi thứ trong bộ nhớ và quên hết khi dev host dừng. Nó không dò kiểu từ byte, và không ghi gì
+xuống đĩa. Một lần `export` hay `attach` chỉ được ghi vào nhật ký của shell, nên một bản phát hành vẫn phải được kiểm
+thử với Lưu thành… và ô soạn tin của một host thật.
 
 Với mỗi capability `tools`, shell có thể đặt readiness dịch vụ thành `loading`, `ready`, `blocked` hoặc `unhealthy`,
 kèm lý do cho trạng thái blocked và unhealthy. Offline được ưu tiên hơn readiness; capability đang ready vẫn dùng
@@ -3445,8 +3505,8 @@ author digest của nó, vì file này trở thành một phần của package; 
 ### publish
 
 Chuẩn bị directory entry; lệnh này không bao giờ upload gì. `dist/directory-entry.json` trỏ tới đúng version npm
-(`source: { kind: "npm", name, version }`) và `contentDigest` của archive khi pack đã build archive, hoặc tới thư mục
-của chính package cùng `authorDigest` trong trường hợp còn lại. `--source npm|local` chọn tường minh. Output nêu
+(`source: { kind: "npm", name, version }`) và `contentDigest` của archive khi pack đã build archive, hoặc tới đường
+dẫn tuyệt đối của thư mục package trên máy này cùng `authorDigest` trong trường hợp còn lại. `--source npm|local` chọn tường minh. Output nêu
 riêng ba kết quả — prepared: yes; published to npm: no; Marketplace submission: no — và in lệnh publish đúng archive
 đã được kiểm tra:
 
@@ -3461,6 +3521,9 @@ chiếu (§24); `npm publish <tarball>` đọc giá trị này từ archive. Sau
 Trước khi ghi entry, publish so các definition với lần chuẩn bị trước (`dist/published-definitions.json`) và
 từ chối version vi phạm quy tắc ở §20. File này là mốc so sánh nên cần được commit cùng source; nếu đã có
 `dist/directory-entry.json` mà thiếu file này (clone mới, dọn `dist`), publish cảnh báo rằng version chưa được kiểm tra.
+
+Lần publish bị từ chối không ghi gì, nên `dist/` vẫn giữ những gì lệnh thành công gần nhất để lại và riêng việc publish
+không bao giờ làm mất một số version. `pack` thì có ghi lại version nó đã đóng gói ([pack](#pack)).
 
 ---
 
@@ -3484,7 +3547,7 @@ Widget không publish-ready nếu thiếu các test sau:
 - forged nonce/source reject;
 - secret unavailable;
 - generic host API unavailable;
-- undeclared network blocked;
+- không file widget nào chứa địa chỉ mạng chưa khai báo;
 - untrusted host-owned card impossible.
 
 ### Lifecycle
@@ -3520,6 +3583,18 @@ Widget không publish-ready nếu thiếu các test sau:
 - offline;
 - reduced motion;
 - text fallback.
+
+### Bộ kiểm thử đọc gì trong các file widget
+
+- `rendering.entry` fail khi file entry của một facet `ui` không có trong package.
+- `rendering.references` fail khi trang entry, hoặc file nó nạp, gọi tới file package không có, đường dẫn bắt đầu bằng
+  `/`, hoặc tên mô-đun trần.
+- `security.undeclaredNetwork` đọc mọi file widget. Địa chỉ có origin không nằm trong `permissions.networkOrigins` thì
+  fail, và nạp script, style, ảnh hay font từ bất kỳ origin nào, đã khai báo hay chưa, cũng fail. Địa chỉ truyền cho
+  `api.host.openExternal`, XML namespace, và địa chỉ chỉ để hiển thị, ghi log hay throw thì không tính.
+
+Bộ kiểm thử đọc file đúng như đã viết. Nó không đọc được địa chỉ ghép từ giá trị chỉ biết lúc chạy; policy của frame
+vẫn chặn request đó.
 
 ---
 

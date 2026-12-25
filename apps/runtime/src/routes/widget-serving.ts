@@ -35,6 +35,61 @@ export interface WidgetServingRouteDeps {
   runtime: { db: Database; identity: { nodeId: string }; dataDir: string };
 }
 
+/** Whether the answer is shown to a person: the frame's own document, rather than a script or a file it loads. */
+function asksForPage(request: GatewayRequest, path: string): boolean {
+  const destination = request.headers["sec-fetch-dest"];
+  if (destination !== undefined) return destination === "iframe" || destination === "document";
+  return /\.html?$/i.test(path);
+}
+
+const escapeHtml = (value: string): string =>
+  value.replace(/[&<>"']/g, (character) => `&#${String(character.charCodeAt(0))};`);
+
+/**
+ * What a frame shows when the package does not hold its page. The frame is where the person looks, and a JSON error
+ * there says nothing they can act on, so it says what happened, what is kept and what to do, in both languages.
+ */
+function missingPage(path: string): GatewayResponse {
+  const configured = resolveFrameAncestors(process.env["CC_APP_ORIGIN"]);
+  const file = `<code>${escapeHtml(path)}</code>`;
+  const page = `<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Widget thiếu tệp / Widget file missing</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { margin: 0; padding: 12px; font: 14px/1.5 system-ui, sans-serif; background: #fff; color: #18181b; overflow-wrap: anywhere; }
+      @media (prefers-color-scheme: dark) { body { background: #1f1f23; color: #f4f4f5; } }
+      p { margin: 0 0 8px; }
+    </style>
+  </head>
+  <body>
+    <p><strong>Widget này không mở được vì gói của nó thiếu tệp ${file}.</strong></p>
+    <p>Dữ liệu đã lưu vẫn còn. Hãy cài một phiên bản khác của gói, hoặc báo cho tác giả gói.</p>
+    <div lang="en">
+      <p><strong>This widget cannot open: its package is missing the file ${file}.</strong></p>
+      <p>What was saved is kept. Install another version of the package, or tell its author.</p>
+    </div>
+  </body>
+</html>
+`;
+  return {
+    status: 404,
+    body: null,
+    binary: {
+      bytes: Buffer.from(page, "utf8"),
+      contentType: "text/html; charset=utf-8",
+      // Not kept, so a repaired package is seen at the next load.
+      cache: "no-store",
+      headers: {
+        "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; sandbox; frame-ancestors ${configured.ok ? configured.sources : "'self'"}`,
+      },
+    },
+  };
+}
+
 /**
  * The frame family. `undefined` means the request is not one of these routes.
  */
@@ -79,8 +134,10 @@ export function handleWidgetServingRoutes(deps: WidgetServingRouteDeps): Gateway
     if (source === undefined) return fail(409, "NOT_INSTALLED", notInstalledAsListedMessage(grant.packageId, grant.version));
     served = { ...entry, source };
   }
-  const file = readPackageFile({ entry: served, relativePath: segments.slice(2).join("/") });
+  const relativePath = segments.slice(2).join("/");
+  const file = readPackageFile({ entry: served, relativePath });
   if (!file.ok) {
+    if (file.code === "FILE_NOT_FOUND" && asksForPage(request, relativePath)) return missingPage(relativePath);
     return fail(
       file.code === "FILE_NOT_FOUND" ? 404 : file.code === "FILE_OUTSIDE_PACKAGE" ? 403 : 409,
       file.code,

@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import { APPEARANCE_API_VERSION, packageManifestSchemaVersionFor } from "@clarkcant/contracts";
 
 import type { ConformanceReport } from "./conformance.ts";
+import { packageSlug } from "./scaffold.ts";
 import { runThemeConformance } from "./theme-conformance.ts";
 import { startThemeDevHost } from "./theme-dev-host.ts";
 
@@ -16,8 +17,7 @@ export const THEME_COMMANDS = [
 
 export function initTheme(root: string): void {
   if (existsSync(root) && readdirSync(root).length > 0) throw new Error("Theme init requires an empty directory; existing files are preserved");
-  const slug = basename(resolve(root)).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^[^a-z]+/, "") || "theme";
-  const id = `com.example.${slug}`;
+  const id = `com.example.${packageSlug(root, "theme")}`;
   const facetId = `${id}.main`;
   mkdirSync(join(root, "themes"), { recursive: true });
   const manifest = {
@@ -39,9 +39,11 @@ export async function runThemeCli(args: readonly string[], delivery: {
   report: (report: ConformanceReport) => string;
 }): Promise<number> {
   const [command, ...rest] = args;
-  if (!THEME_COMMANDS.some((entry) => entry.name === command)) {
+  // Help is answered before anything reads or writes a directory.
+  const help = command === "help" || args.includes("--help") || args.includes("-h");
+  if (help || !THEME_COMMANDS.some((entry) => entry.name === command)) {
     process.stdout.write(`${THEME_COMMANDS.map((entry) => entry.usage).join("\n")}\n`);
-    return 2;
+    return help ? 0 : 2;
   }
   const portIndex = rest.indexOf("--port");
   const positions = rest.filter((value, index) => value !== "--port" && (portIndex < 0 || index !== portIndex + 1));
