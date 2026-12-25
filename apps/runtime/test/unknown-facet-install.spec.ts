@@ -145,7 +145,7 @@ describe("installing a package with a facet kind this node does not know", () =>
       path: "/packages",
       query: {},
       headers: { authorization: `Bearer ${services.runtime.identity.localToken}` },
-      body: undefined,
+      body: "",
     });
     expect((listed.body as { packages: unknown[] }).packages).toEqual([expect.objectContaining({ notLoaded: ["skills"] })]);
     const tool = createManagePackageTool({
