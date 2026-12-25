@@ -44,6 +44,9 @@ const TYPE_LABELS: Readonly<Record<string, MessageKey>> = {
   "image/gif": "widgets.artifacts.type.gif",
   "audio/*": "widgets.artifacts.type.audioAny",
   "audio/wav": "widgets.artifacts.type.wav",
+  "video/*": "widgets.artifacts.type.videoAny",
+  "video/mp4": "widgets.artifacts.type.mp4",
+  "video/webm": "widgets.artifacts.type.webm",
 };
 
 /** One accepted type as a person says it: "ảnh PNG", "text files". A type with no name is shown as itself. */

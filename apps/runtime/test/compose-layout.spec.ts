@@ -165,7 +165,7 @@ describe("compiling a proposed layout", () => {
     );
     expect(problemsOf(leaf("canvas.overview@1"))).toContain("names the container");
     expect(problemsOf(leaf("canvas.action@1"))).toContain("a button is placed with its own show_view");
-    expect(problemsOf(leaf("canvas.video@1", { videoRef: "video_x", alt: "A clip" }))).toContain("no source for it yet");
+    expect(problemsOf(leaf("canvas.video@1", { videoRef: "video_x", alt: "A clip" }))).toContain("placed with its own show_view");
   });
 
   it("refuses a field a node does not have, rather than dropping it", () => {

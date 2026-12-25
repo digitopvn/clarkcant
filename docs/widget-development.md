@@ -778,9 +778,9 @@ browser journey [input-primitives.spec.ts](../apps/web/e2e/input-primitives.spec
 
 These parts act through no binding of their own. A tree or diagram selection can write the surface's state through an
 `on` rule; otherwise it, a chart's hidden series and a document's page stay on the page and are not kept by the node. A
-board and an audio player are refused, because a board keeps its moves and a player its position in a widget of their
-own. A part of an existing surface cannot be changed into a document, and a saved tool leaves code, diffs, trees,
-diagrams and documents out with their content.
+board, an audio player and a video player are refused, because a board keeps its moves and a player its position in a
+widget of their own. A part of an existing surface cannot be changed into a document, and a saved tool leaves code,
+diffs, trees, diagrams and documents out with their content.
 
 A layout tree ([widgets and extensions §4.1](widgets-and-extensions.md#41-implementation-status-2026-09-17)) places
 widgets. A state graph says how
@@ -1591,7 +1591,7 @@ Each description must match exactly one of the owner's newest 48 imports. Blank,
 descriptions stop composition. Use descriptions the person supplied or that are already in context. The host
 does not send a list of imports to the model. A layout that asks for one when the node holds no picture is refused with the reason,
 and a placed set whose pictures were all removed is shown as missing rather than as broken images. A document of the
-conversation is a source too (§8.3). A video or a YouTube embed still has no source and is refused. Choosing a picture in a composed gallery or carousel emits `media.select`
+conversation is a source too (§8.3). A video player ([§8.11](#811-media-widgets-and-semantic-state)) is placed on its own rather than in a layout, and a YouTube embed still has no source; both are refused. Choosing a picture in a composed gallery or carousel emits `media.select`
 with `{ "selectedIndex" }`, the same field the widget stores, so a graph rule such as `select-field` into a declared
 number key keeps the choice on the node. A leaf that picks the same key gets that value back as its own selection: two
 media leaves wired to one key follow each other, and the surface's `semanticState` and `inspect_ui` report it. That
@@ -1675,9 +1675,15 @@ carousel follow, reads the value through the live surface and `inspect_ui`, relo
 and counts the writes against the clock ticks, refuses one write, reads the paused position through `inspect_ui`, and
 reloads after pinning to check that the player reopens at that position without playing.
 
-The node cannot import video yet: `/images` accepts only pictures. A local video therefore plays only from a reference a
-host already serves, and the browser journey answers its clip's one reference itself; the authenticated fetch, the
-object URL, the page policy, the player and the node-held state are the production path. That video plays from an
+**Where a video comes from.** A person attaches an mp4 or webm file to the conversation, up to the 25 MiB one file may
+be. The node takes it only when its bytes hold a picture track, so sound alone and a QuickTime `.mov` are refused. A
+model places `canvas.video@1` with the required `alt` and names the file with `attachmentId`, or `artifactId` for a
+video a widget saved. The node checks that it is a video of this conversation and stores the reference
+(`attachment:<id>` or `artifact:<id>`), so the player reads it from the node. Clark is told the file's name, type and
+size only; it does not see or hear the video. The node does not convert video or make a poster, so whether a file plays
+depends on the codecs the browser has. The browser journey for the player answers a fixture reference with a real clip;
+the authenticated fetch, the object URL, the page policy, the player and the node-held state are the production path.
+That video plays from an
 object URL the client creates from bytes it fetched with the node's token, exactly like an
 imported picture. The page policy therefore allows `media-src 'self' blob:` in both
 [apps/web/index.html](../apps/web/index.html) and the desktop window policy
@@ -1710,7 +1716,7 @@ comes back after a reload and that Play starts from it, that a stale press does 
 pauses another, and that a refused source is said and takes the focus.
 
 **When an attached file's bytes are read.** An attached picture is read when the conversation lists it, like any
-picture. Any other attached file (text, PDF, audio) is listed on request in the same object-URL set and is read only when
+picture. Any other attached file (text, PDF, audio, video) is listed on request in the same object-URL set and is read only when
 the person presses its card's Download button ([#417](https://github.com/digitopvn/clarkcant/issues/417)): opening a
 conversation reads none of its files, and pressing Download reads that one file once through the authenticated client.
 The page never holds the node's attachment route as a link, only the object URL the client made. Pressing it again

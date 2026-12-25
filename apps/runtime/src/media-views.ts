@@ -14,11 +14,12 @@ import {
   markHiddenCharacters,
   mediaRefusal,
   normalizeAudioType,
+  parseHostFileRef,
   redactSecrets,
   stripBidiControls,
 } from "@clarkcant/contracts";
 import { type WidgetDeps, placeInstance } from "@clarkcant/core";
-import { AUDIO, DOCUMENT } from "@clarkcant/data-canvas";
+import { AUDIO, DOCUMENT, VIDEO } from "@clarkcant/data-canvas";
 import {
   blobStillReferenced,
   insertBrokerArtifact,
@@ -31,12 +32,13 @@ import { removeBlob, writeBlob } from "./blobs.ts";
 import { checkKeys, heldSource, oneSource, readDocumentProps, refuse } from "./held-sources.ts";
 import { type FetchedAudio, checkAudioBytes, fetchAudio } from "./media-fetch.ts";
 import type { ViewDescriptor, ViewRequest } from "./model-turn.ts";
+import { sniffVideo } from "./video-content.ts";
 import { keptText, mediaViewBinding } from "./view-catalog.ts";
 
 /**
- * The audio player and the document preview, as a model places them.
+ * The audio player, the video player and the document preview, as a model places them.
  *
- * Both take a source the node can vouch for and nothing the page would have to fetch: a model names an ArtifactRef or
+ * Each takes a source the node can vouch for and nothing the page would have to fetch: a model names an ArtifactRef or
  * an attachment from this conversation, or for audio an https URL the node's media policy allows. The node reads the
  * bytes, holds them to the media content policy, and stores what the renderer needs — a host reference, the type, the
  * duration, or a document's text already split into pages. Anything the node fills in is refused when a model supplies
@@ -252,6 +254,60 @@ export function documentView(deps: WidgetDeps, media: MediaViewDeps): ViewDescri
         bind: (instanceId) => [mediaViewBinding(deps, DOCUMENT, packageDigest, instanceId)],
       });
       return surface(DOCUMENT, snapshot);
+    },
+  };
+}
+
+/** The file a video's props name, by either id or by a host reference written as `videoRef`; absent for any other ref. */
+function videoFileSource(props: Record<string, unknown>): { key: string; value: string } | undefined {
+  if (props.attachmentId !== undefined || props.artifactId !== undefined) {
+    if (props.videoRef !== undefined) refuse(VIDEO.id, mediaRefusal("source", "name exactly one source: attachmentId, artifactId or videoRef"));
+    return oneSource(VIDEO.id, props, ["artifactId", "attachmentId"]);
+  }
+  const file = typeof props.videoRef === "string" ? parseHostFileRef(props.videoRef) : undefined;
+  return file === undefined ? undefined : { key: `${file.kind}Id`, value: file.id };
+}
+
+export function videoView(deps: WidgetDeps, media: MediaViewDeps): ViewDescriptor {
+  return {
+    id: VIDEO.id,
+    label: VIDEO.semanticDescription,
+    notes:
+      `props.alt describes the video for someone who cannot see it and is required; props.title names it. ` +
+      `For a video file of this conversation, name it with props.attachmentId or props.artifactId: the node checks that it is an mp4 or webm video. ` +
+      `It never plays by itself. The host keeps where the person paused.`,
+    shownText: `Shown: ${VIDEO.id}. The person presses play; the host keeps where they paused.`,
+    build: (request) => {
+      let props = request.props;
+      let fallback = VIDEO.textFallback;
+      const source = videoFileSource(props);
+      if (source !== undefined) {
+        const held = heldSource(deps.db, media.dataDir, { principalId: request.principal.principalId, conversationId: request.conversationId }, source);
+        if (!("bytes" in held)) refuse(VIDEO.id, held);
+        // The page plays the bytes under the recorded type, so the two have to agree.
+        if (sniffVideo(held.bytes) !== held.mimeType) {
+          refuse(VIDEO.id, mediaRefusal("type-not-allowed", `that file is ${held.mimeType}, not a video this node plays (mp4 or webm)`));
+        }
+        const { attachmentId: _attachment, artifactId: _artifact, ...rest } = props;
+        props = { ...rest, videoRef: held.ref };
+        const named = typeof rest.title === "string" && rest.title.trim() !== "" ? rest.title.trim() : held.name;
+        const described = typeof rest.alt === "string" ? `. ${markHiddenCharacters(rest.alt).text}` : "";
+        fallback = clipWithMarker(`Video: ${markHiddenCharacters(named).text}${described}`, SNAPSHOT_TEXT_LIMIT);
+      }
+      const schema = validateProps(VIDEO, props);
+      if (!schema.ok) refuse(VIDEO.id, `its props do not fit its schema: ${schema.problems.join(", ")}`);
+      const packageDigest = definitionDigest(VIDEO);
+      const { snapshot } = placeInstance(deps, {
+        definition: VIDEO,
+        packageDigest,
+        ownerPrincipalId: request.principal.principalId,
+        props,
+        messageId: request.messageId,
+        textAlternative: keptText(VIDEO.id, request.caption, fallback),
+        presentationRef: `catalog:${VIDEO.id}`,
+        bind: (instanceId) => [mediaViewBinding(deps, VIDEO, packageDigest, instanceId)],
+      });
+      return surface(VIDEO, snapshot);
     },
   };
 }

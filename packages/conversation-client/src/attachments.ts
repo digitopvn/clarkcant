@@ -275,6 +275,8 @@ const PASTED_EXTENSIONS: Record<string, string> = {
   "text/tab-separated-values": "tsv",
   "application/json": "json",
   "audio/wav": "wav",
+  "video/mp4": "mp4",
+  "video/webm": "webm",
 };
 
 /**

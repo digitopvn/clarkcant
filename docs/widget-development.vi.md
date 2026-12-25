@@ -780,9 +780,9 @@ duyệt [input-primitives.spec.ts](../apps/web/e2e/input-primitives.spec.ts), ch
 
 Các phần này không tác động qua binding riêng. Lựa chọn trên cây hay sơ đồ có thể ghi vào state của bề mặt qua quy tắc
 `on`; nếu không, lựa chọn đó, chuỗi bị ẩn của biểu đồ và trang của tài liệu chỉ nằm trên trang, node không giữ. Bảng
-kanban (board) và trình phát âm thanh bị từ chối, vì board giữ việc di chuyển thẻ còn trình phát giữ vị trí nghe trong
-widget riêng của chúng. Không đổi được một phần của bề mặt đã có thành tài liệu, và công cụ đã lưu bỏ mã, diff, cây,
-sơ đồ và tài liệu ra cùng nội dung của chúng.
+kanban (board), trình phát âm thanh và trình phát video bị từ chối, vì board giữ việc di chuyển thẻ còn trình phát giữ vị
+trí phát trong widget riêng của chúng. Không đổi được một phần của bề mặt đã có thành tài liệu, và công cụ đã lưu bỏ mã,
+diff, cây, sơ đồ và tài liệu ra cùng nội dung của chúng.
 
 Cây bố cục ([widget và extension §4.1](widgets-and-extensions.vi.md#41-trạng-thái-triển-khai-2026-09-17)) đặt các
 widget. Đồ thị state nói chúng tác động
@@ -1592,7 +1592,7 @@ Mỗi mô tả phải khớp chính xác với đúng một trong 48 ảnh ngư�
 ảnh hoặc khớp nhiều ảnh, node dừng ghép bố cục. Chỉ dùng mô tả người dùng đã nêu hoặc đã có trong ngữ cảnh.
 Node không gửi danh sách ảnh đã nhập cho mô hình. Một layout yêu cầu gallery hay carousel khi node không có ảnh nào sẽ bị từ chối kèm lý do, và một bộ ảnh
 đã đặt mà mọi ảnh đều bị xoá được hiển thị là thiếu thay vì ảnh hỏng. Tài liệu trong hội thoại cũng là một nguồn
-(§8.3). Video hay YouTube embed vẫn chưa có nguồn và bị từ chối. Chọn một ảnh trong gallery hay carousel của layout ghép sẽ phát `media.select` với `{ "selectedIndex" }`, đúng
+(§8.3). Trình phát video ([§8.11](#811-widget-media-và-trạng-thái-semantic)) được đặt riêng chứ không nằm trong layout, còn YouTube embed vẫn chưa có nguồn; cả hai đều bị từ chối. Chọn một ảnh trong gallery hay carousel của layout ghép sẽ phát `media.select` với `{ "selectedIndex" }`, đúng
 trường mà widget lưu, nên một quy tắc đồ thị như `select-field` vào một khoá number đã khai báo sẽ giữ lựa chọn đó trên
 node. Lá nào chọn cùng khoá đó sẽ nhận lại giá trị làm lựa chọn của chính nó: hai lá media nối vào một khoá sẽ đi theo
 nhau, và `semanticState` của bề mặt cùng `inspect_ui` đều báo giá trị đó. Giá trị đó là chỉ số được lưu, đếm từ 0:
@@ -1673,9 +1673,15 @@ theo, đọc giá trị qua bề mặt live và `inspect_ui`, tải lại, và k
 với số nhịp đồng hồ, từ chối một lần ghi, đọc vị trí đã dừng qua `inspect_ui`, rồi tải lại sau khi ghim để kiểm tra
 player mở lại đúng vị trí đó mà không tự phát.
 
-Node chưa nhập được video: `/images` chỉ nhận ảnh. Vì vậy video cục bộ chỉ phát được từ một tham chiếu mà host đã phục
-vụ sẵn, và browser journey tự trả bytes cho đúng một tham chiếu của clip; phần fetch có xác thực, object URL, page
-policy, player và state do node giữ đều là đường production. Video đó phát từ object URL mà client tạo từ bytes đã fetch
+**Video đến từ đâu.** Người dùng đính kèm một tệp mp4 hoặc webm vào hội thoại, tối đa 25 MiB như mọi tệp. Node chỉ
+nhận khi bytes của tệp có track hình, nên tệp chỉ có tiếng và tệp QuickTime `.mov` bị từ chối. Model đặt
+`canvas.video@1` kèm `alt` bắt buộc và nêu tệp bằng `attachmentId`, hoặc `artifactId` với video do một widget lưu. Node
+kiểm tra đó là video của hội thoại này rồi lưu tham chiếu (`attachment:<id>` hoặc `artifact:<id>`), nên trình phát đọc
+tệp từ node. Clark chỉ được biết tên, loại và dung lượng tệp; Clark không xem được hình hay nghe được tiếng. Node không
+chuyển đổi video và không tạo poster, nên tệp có phát được hay không tùy vào codec của trình duyệt. Journey trình duyệt
+của trình phát trả lời một tham chiếu fixture bằng một clip thật; phần fetch có xác thực, object URL, page policy,
+player và state do node giữ đều là đường production.
+Video đó phát từ object URL mà client tạo từ bytes đã fetch
 bằng token của node, giống hệt ảnh đã nhập. Vì vậy page
 policy cho phép `media-src 'self' blob:` ở cả [apps/web/index.html](../apps/web/index.html) và policy của cửa sổ desktop
 ([security.mjs](../apps/desktop/src/security.mjs)), và không gì hơn: không origin media từ xa và không media `data:`
@@ -1707,7 +1713,7 @@ quay lại sau khi tải lại và nút Phát bắt đầu từ vị trí đó, 
 dừng player khác, và nguồn bị từ chối được thông báo và nhận focus.
 
 **Khi nào bytes của tệp đính kèm được đọc.** Ảnh đính kèm được đọc khi cuộc hội thoại liệt kê nó, như mọi ảnh khác. Mọi
-tệp đính kèm khác (văn bản, PDF, âm thanh) được liệt kê theo yêu cầu trong cùng tập object URL và chỉ được đọc khi người
+tệp đính kèm khác (văn bản, PDF, âm thanh, video) được liệt kê theo yêu cầu trong cùng tập object URL và chỉ được đọc khi người
 dùng bấm nút Tải về trên thẻ của nó ([#417](https://github.com/digitopvn/clarkcant/issues/417)): mở một cuộc hội thoại
 không đọc tệp nào, và bấm Tải về đọc đúng tệp đó một lần qua client có xác thực. Trang không bao giờ giữ route tệp đính
 kèm của node dưới dạng liên kết, chỉ giữ object URL do client tạo. Bấm lại sẽ tải về bytes đã đọc, không đọc lần hai.

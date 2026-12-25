@@ -796,7 +796,7 @@ function slotFor(definitionId: string, family: string, wired: boolean, where: st
     problems.push(
       `${where} names "${definitionId}", which sends its value nowhere on its own; give it an "on" rule that writes the surface's state, or make it a field of a canvas.form@1`,
     );
-  } else if (definitionId === "canvas.audio@1") {
+  } else if (definitionId === "canvas.audio@1" || definitionId === "canvas.video@1") {
     problems.push(
       `${where} names "${definitionId}"; it is placed with its own show_view, where the node checks its source and keeps where it was paused, not inside a layout`,
     );

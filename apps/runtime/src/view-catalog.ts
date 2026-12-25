@@ -173,7 +173,7 @@ import { noteSaveBinding } from "./note-binding.ts";
 import { COMPOSITION_TEMPLATES, type ComposeDeps, type ComposeInput, composeMiniApp } from "./compose-mini-app.ts";
 import { composeLayout, layoutLeafWidgets, pictureLimit } from "./compose-layout.ts";
 import { MAX_COMPOSED_PICTURES } from "./mini-app-data.ts";
-import { type MediaViewDeps, audioView, documentView } from "./media-views.ts";
+import { audioView, documentView, type MediaViewDeps, videoView } from "./media-views.ts";
 import { definitionDigest, validateProps } from "@clarkcant/widget-host";
 
 import type { ViewDescriptor } from "./model-turn.ts";
@@ -380,7 +380,9 @@ export function buildViewCatalog(
     treeView(deps),
     diagramView(deps),
     mapView(deps),
-    ...[CAROUSEL, GALLERY, VIDEO].map((definition) => mediaView(deps, definition)),
+    ...[CAROUSEL, GALLERY].map((definition) => mediaView(deps, definition)),
+    // With somewhere to keep files, a video can be one the conversation holds, checked before it is placed.
+    media === undefined ? mediaView(deps, VIDEO) : videoView(deps, media),
     boardView(deps, actions),
   );
   // Only with somewhere to keep files: an audio player and a document preview are placed from bytes the node holds.

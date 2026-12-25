@@ -35,6 +35,8 @@ export const PICKABLE_TYPES = Object.freeze([
   { mime: "text/tab-separated-values", extensions: ["tsv", "tab"] },
   { mime: "application/json", extensions: ["json"] },
   { mime: "audio/wav", extensions: ["wav"] },
+  { mime: "video/mp4", extensions: ["mp4"] },
+  { mime: "video/webm", extensions: ["webm"] },
 ]);
 
 /**

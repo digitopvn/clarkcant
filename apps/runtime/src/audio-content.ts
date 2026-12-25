@@ -91,7 +91,7 @@ function oggDuration(bytes: Uint8Array): number | undefined {
 }
 
 /** An EBML variable-length integer: its value and how many bytes it took, or undefined past the end. */
-function vint(bytes: Uint8Array, at: number, keepMarker: boolean): { value: number; length: number; unknown: boolean } | undefined {
+export function vint(bytes: Uint8Array, at: number, keepMarker: boolean): { value: number; length: number; unknown: boolean } | undefined {
   const first = bytes[at];
   if (first === undefined || first === 0) return undefined;
   let length = 1;

@@ -247,9 +247,9 @@ export function attachmentRefsOf(record: MessageRecord): AttachmentRef[] {
   return record.blocks.flatMap((block) => (block.type === "attachment" ? [block.attachment] : []));
 }
 
-/** What a file says as text, or undefined when this node cannot read any out of it: a picture, sound, or a file that is gone. */
+/** What a file says as text, or undefined when this node cannot read any out of it: a picture, sound, video, or a file that is gone. */
 export function readAttachmentText(dataDir: string, ref: AttachmentRef): string | undefined {
-  if (ref.kind === "image" || ref.kind === "audio") return undefined;
+  if (ref.kind === "image" || ref.kind === "audio" || ref.kind === "video") return undefined;
   const blob = readAttachmentBytes(dataDir, ref);
   if (!blob.ok) return undefined;
   if (ref.kind !== "pdf") return new TextDecoder("utf-8", { fatal: false }).decode(blob.bytes);
@@ -297,6 +297,13 @@ export function attachmentBrief(input: {
     // than handed bytes it would describe from the file name.
     if (ref.kind === "audio") {
       lines.push(`${header}: tệp âm thanh. Clark không đọc được nội dung âm thanh; chỉ có tên, loại và dung lượng.`);
+      continue;
+    }
+    // Video is the same: nothing here watches it, but a player can show it to the person.
+    if (ref.kind === "video") {
+      lines.push(
+        `${header}: tệp video. Clark không xem được hình hay nghe được tiếng; chỉ có tên, loại và dung lượng. Muốn phát cho người dùng, đặt canvas.video@1 với props.attachmentId là id này.`,
+      );
       continue;
     }
 

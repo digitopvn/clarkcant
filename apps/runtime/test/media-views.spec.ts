@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -14,7 +14,7 @@ import {
   mediaRefusal,
 } from "@clarkcant/contracts";
 import { getActionBinding, getInstance, liveStateOf } from "@clarkcant/core";
-import { AUDIO, DOCUMENT } from "@clarkcant/data-canvas";
+import { AUDIO, DOCUMENT, VIDEO } from "@clarkcant/data-canvas";
 import { appendMessage, getArtifactGrant, getBrokerArtifact, insertAttachment, insertBrokerArtifact } from "@clarkcant/storage";
 
 import { invokeWidgetAction } from "../src/application/widget-actions.ts";
@@ -104,7 +104,7 @@ function heldArtifact(artifactId: string, bytes: Uint8Array, mimeType: string, o
   } as never);
 }
 
-function heldAttachment(attachmentId: string, bytes: Uint8Array, filename: string, mime: string, kind: "pdf" | "text" | "audio"): string {
+function heldAttachment(attachmentId: string, bytes: Uint8Array, filename: string, mime: string, kind: "pdf" | "text" | "audio" | "video"): string {
   const blob = writeBlob({ dataDir: dir, bytes, extension: filename.split(".").at(-1) ?? "bin" });
   insertAttachment(services.runtime.db, {
     attachmentId,
@@ -325,6 +325,47 @@ describe("placing an audio player from a file the conversation holds", () => {
     await expect(place(AUDIO.id, { title: "x", attachmentId: "att_note" })).rejects.toThrow("(media policy rule: type-not-allowed)");
     heldArtifact("art_long", toneWav({ seconds: MEDIA_CONTENT_LIMITS.maxAudioSeconds + 10, sampleRate: 1 }), "audio/wav");
     await expect(place(AUDIO.id, { title: "x", artifactId: "art_long" })).rejects.toThrow("(media policy rule: too-long)");
+  });
+});
+
+describe("placing a video", () => {
+  /** A real eight-second WebM, the one the browser journeys play. */
+  const clip = (): Uint8Array => new Uint8Array(readFileSync(new URL("../../web/e2e/fixtures/media/local-clip.webm", import.meta.url)));
+  const ALT = "Eight seconds of a test pattern";
+
+  it("plays a video the person sent, under a reference the node serves", async () => {
+    heldAttachment("att_clip", clip(), "clip.webm", "video/webm", "video");
+    const block = await place(VIDEO.id, { attachmentId: "att_clip", alt: ALT });
+    const instanceId = block.snapshot.instanceId ?? "";
+    expect(getInstance(services.conductor, instanceId)?.props).toEqual({ videoRef: "attachment:att_clip", alt: ALT });
+    expect(block.snapshot.textAlternative).toBe(`Video: clip.webm. ${ALT}`);
+    expect(getActionBinding(services.conductor, getInstance(services.conductor, instanceId)?.actionBindingIds[0] ?? "")).toBeDefined();
+  });
+
+  it("plays an artifact by its id, and checks a reference written as videoRef the same way", async () => {
+    heldArtifact("art_clip", clip(), "video/webm", { name: "made.webm" });
+    const byId = await place(VIDEO.id, { artifactId: "art_clip", alt: ALT, title: "Made here" });
+    expect(getInstance(services.conductor, byId.snapshot.instanceId ?? "")?.props).toEqual({ videoRef: "artifact:art_clip", alt: ALT, title: "Made here" });
+    const byRef = await place(VIDEO.id, { videoRef: "artifact:art_clip", alt: ALT });
+    expect(getInstance(services.conductor, byRef.snapshot.instanceId ?? "")?.props).toEqual({ videoRef: "artifact:art_clip", alt: ALT });
+    heldArtifact("art_elsewhere", clip(), "video/webm", { conversationId: "conv_other" });
+    for (const videoRef of ["artifact:art_elsewhere", "attachment:att_absent"]) {
+      await expect(place(VIDEO.id, { videoRef, alt: ALT })).rejects.toThrow("(media policy rule: not-found)");
+    }
+  });
+
+  it("refuses a file that is not a video, two sources, and props a video does not have", async () => {
+    heldArtifact("art_tone", toneWav({ seconds: 1 }), "audio/wav");
+    heldArtifact("art_lie", clip(), "video/mp4");
+    for (const artifactId of ["art_tone", "art_lie"]) {
+      await expect(place(VIDEO.id, { artifactId, alt: ALT })).rejects.toThrow("(media policy rule: type-not-allowed)");
+    }
+    await expect(place(VIDEO.id, { artifactId: "art_tone", videoRef: "video_x", alt: ALT })).rejects.toThrow("(media policy rule: source)");
+    await expect(place(VIDEO.id, { artifactId: "art_tone", attachmentId: "att_x", alt: ALT })).rejects.toThrow("(media policy rule: source)");
+    heldArtifact("art_clip", clip(), "video/webm");
+    await expect(place(VIDEO.id, { artifactId: "art_clip" })).rejects.toThrow("do not fit its schema");
+    await expect(place(VIDEO.id, { artifactId: "art_clip", alt: ALT, autoplay: true })).rejects.toThrow("do not fit its schema");
+    expect(instanceRows()).toBe(0);
   });
 });
 
