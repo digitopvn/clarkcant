@@ -429,7 +429,8 @@ export async function collectTaskArtifact(deps: ArtifactIntakeDeps, taskId: stri
     const at = deps.now();
     if (!fetched.ok) {
       if (!settleReceivedTaskArtifact(deps.db, { taskId, peerArtifactId, at, state: "failed", reason: fetched.message.slice(0, 500) })) return;
-      tellIfSettled(deps, taskId, deps.words().files.failedLater(file.name, peerName(deps.db, file.peerNodeId, deps.words()), workOf(deps.db, taskId), fetched.message));
+      process.stderr.write(`artifact: ${file.name} for task ${taskId} was not received (${fetched.message})\n`);
+      tellIfSettled(deps, taskId, deps.words().files.failedLater(file.name, peerName(deps.db, file.peerNodeId, deps.words()), workOf(deps.db, taskId)));
       return;
     }
     const artifactId = deps.newId("art");
@@ -513,7 +514,7 @@ export function describeResultArtifacts(
     } else if (file.state === "accepted") {
       parts.push(say.downloading(name));
     } else {
-      parts.push(say.notTaken(name, file.reason ?? undefined));
+      parts.push(say.notTaken(name));
     }
   }
   return { text: say.summary(parts.join("; ")), blocks };

@@ -35,7 +35,7 @@ export interface MeshTexts {
   /** A file another machine sent here for its own work. */
   fileOnward: (name: string) => string;
   /** On the machine that would have run it: a task's files did not come, or were not the ones approved. */
-  inputsNotTaken: (label: string, work: string, reason: string) => string;
+  inputsNotTaken: (label: string, work: string, file: string) => string;
   state: (state: TaskState) => string;
   effects: (effects: TaskEffectCounts) => string;
   age: (ms: number) => string;
@@ -184,7 +184,7 @@ const VI: MeshTexts = {
   fileTooLarge: (name) => `Tệp ${name} quá lớn để gửi kèm một việc.`,
   fileType: (name) => `Tệp ${name} thuộc loại không gửi được sang máy khác.`,
   fileOnward: (name) => `Tệp ${name} do một máy khác gửi tới cho việc của nó, nên không được gửi tiếp sang máy thứ ba.`,
-  inputsNotTaken: (label, work, reason) => `Không nhận đủ tệp ${label} gửi kèm việc ${work}, nên việc không chạy ở đây: ${reason}.`,
+  inputsNotTaken: (label, work, file) => `Không nhận được tệp “${file}” mà ${label} gửi kèm việc ${work}, nên việc không chạy ở đây. Hãy giao lại việc từ ${label}.`,
   state: (state) => VI_STATE[state] ?? state,
   effects: ({ submitted, confirmed, unknown }) => {
     const parts = [
@@ -336,7 +336,7 @@ const EN: MeshTexts = {
   fileTooLarge: (name) => `The file ${name} is too large to send with a task.`,
   fileType: (name) => `The file ${name} is of a kind that cannot be sent to another machine.`,
   fileOnward: (name) => `Another machine sent the file ${name} here for its own work, so it is not sent on to a third one.`,
-  inputsNotTaken: (label, work, reason) => `The files ${label} sent with ${work} did not all arrive as approved, so it does not run here: ${reason}.`,
+  inputsNotTaken: (label, work, file) => `The file “${file}” that ${label} sent with ${work} did not arrive as approved, so it does not run here. Hand the work over again from ${label}.`,
   state: (state) => EN_STATE[state] ?? state,
   effects: ({ submitted, confirmed, unknown }) => {
     const parts = [

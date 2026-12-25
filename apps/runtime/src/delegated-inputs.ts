@@ -243,7 +243,7 @@ export interface InputIntakeDeps {
   /** Every file is here as it was approved: run the task. */
   start: (taskId: string) => void;
   /** A file is not coming, or is not the one approved: the task does not run, and the node that sent it is told why. */
-  fail: (taskId: string, failure: { code: RouteRejectionCode; message: string }) => void;
+  fail: (taskId: string, failure: { code: RouteRejectionCode; message: string; file: string }) => void;
   fetchImpl?: typeof fetch;
 }
 
@@ -270,7 +270,7 @@ export async function collectInputs(deps: InputIntakeDeps, taskId: string): Prom
       if (file.state !== "accepted") continue;
       const failed = (code: RouteRejectionCode, message: string): void => {
         settleReceivedTaskArtifact(deps.db, { taskId, peerArtifactId: file.peerArtifactId, at: deps.now(), state: "failed", reason: message.slice(0, 500) });
-        deps.fail(taskId, { code, message: `${file.name}: ${message}` });
+        deps.fail(taskId, { code, message: `${file.name}: ${message}`, file: file.name });
       };
       const peer = getPeer(deps.db, file.peerNodeId);
       if (peer === undefined || peer.trustedAt === null || peer.revokedAt !== null) {

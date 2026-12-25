@@ -11,8 +11,7 @@ import { dataClassTaskRefusal } from "./send-boundary.ts";
  *
  * The dispatcher's sentence for a task is written from this in English (`dispatchRefusalMessage`): that is what the task's
  * evidence records and what a peer that handed the task over is sent, both unchanged. The owner of this node is told
- * the same thing in their own language (`taskSettledText`), where text from elsewhere — an error, a lease's own
- * message — is quoted rather than blended into the sentence, and internal codes are left out.
+ * the same thing in their own language (`taskSettledText`), where the text of an error and internal codes are left out.
  */
 export type DispatchRefusal =
   | { code: "stopped-before-start" }

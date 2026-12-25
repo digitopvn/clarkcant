@@ -312,7 +312,8 @@ describe("a task set up in the conversation", () => {
     const waiting = assistantTexts(conversationId).filter((text) => text.includes("đang chờ"));
     expect(waiting).toHaveLength(1);
     // Why it waits, in the same language as the sentence around it.
-    expect(waiting[0]).toContain("đang chờ tính năng ");
+    expect(waiting[0]).toContain("máy này hiện chưa sẵn sàng cho loại việc này");
+    expect(waiting[0]).not.toMatch(/@\d|[a-z]+\.[a-z-]+\.[a-z-]+/u);
     expect(waiting[0]).not.toContain("waiting for");
     registerCapability({ db: services.runtime.db, nodeId: services.runtime.identity.nodeId }, codeChange());
     service?.tick();
@@ -442,7 +443,8 @@ describe("a task set up in the conversation", () => {
     expect(notices[0]).toMatchObject({ title: "Việc tự động không bắt đầu được", conversation_id: conversationId });
     expect(notices[0]?.body).toContain("“Sửa issue khi có nhãn” không bắt đầu được");
     // The exception is quoted as what it is, a diagnostic, rather than worded into the sentence.
-    expect(notices[0]?.body).toContain("Lỗi gặp phải: “disk is full”");
+    expect(notices[0]?.body).toContain("vì có lỗi");
+    expect(notices[0]?.body).not.toContain("disk is full");
     expect(notices[0]?.body).toContain("bản thân việc tự động vẫn được giữ nguyên");
     expect(notices[0]?.dedup_key).toMatch(/^automation:irun_[^:]+$/);
     expect(JSON.parse(notices[0]?.subject ?? "null")).toEqual({

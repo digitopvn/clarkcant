@@ -109,9 +109,10 @@ export function inputIntakeDeps(services: NodeServices, now: () => Instant): Inp
       if (!applyTaskEvent(coordination, taskId, "resolve.start").ok || !applyTaskEvent(coordination, taskId, "resolve.failed").ok) return;
       queueResult(deps, task.origin.peerNodeId, taskId, { outcome: "failed", ran: false, message: failure.message, code: failure.code });
       const peer = peerName(runtime.db, task.origin.peerNodeId, ownerHostText(runtime));
+      process.stderr.write(`mesh: the files sent with task ${taskId} were not taken in (${failure.code}: ${failure.message})\n`);
       appendHostReply(services, {
         conversationId: task.conversationId,
-        text: meshTexts(ownerLocale(runtime)).inputsNotTaken(peer, workOf(runtime.db, taskId), failure.message),
+        text: meshTexts(ownerLocale(runtime)).inputsNotTaken(peer, workOf(runtime.db, taskId), failure.file),
         at: now(),
       });
       services.peerDelivery?.kick();

@@ -922,7 +922,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
 
     await waitUntil(() => said(a, onA).some((text) => text.includes("không chạy cho")), "A to refuse the run");
     expect(said(a, onA).find((text) => text.includes("không chạy cho"))).toContain(
-      `không còn quyền nào đang hiệu lực cho phép ${identityOf(b).nodeId} chạy việc này`,
+      "không còn quyền nào đang hiệu lực cho phép laptop chạy việc này",
     );
     expect(tasksOn(b)).toEqual([]);
   });

@@ -534,7 +534,7 @@ describe("the policy in front of a service", () => {
     // Vietnamese, as before, while the owner never chose a language.
     const vietnamese = await askAndRun();
     expect(vietnamese.description).toMatch(/^Gọi /u);
-    expect(vietnamese.label).toBe(`Đã gọi ${ADD}`);
+    expect(vietnamese.label).toBe("Đã chạy “Add a note to the notes the service keeps”");
 
     const chosen = writeRegisteredPreference(
       { db, now: () => new Date().toISOString() as Instant },
@@ -543,7 +543,7 @@ describe("the policy in front of a service", () => {
     if (!chosen.ok) throw new Error(chosen.message);
     const english = await askAndRun();
     expect(english.description).toMatch(new RegExp(`^Call .+ \\(${ADD.replaceAll(".", "\\.")}\\)$`, "u"));
-    expect(english.label).toBe(`Called ${ADD}`);
+    expect(english.label).toBe("Ran “Add a note to the notes the service keeps”");
   });
 
   it("does not run an approval the policy has since refused, or one for a capability that changed", async () => {

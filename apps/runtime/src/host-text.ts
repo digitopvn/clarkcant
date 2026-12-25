@@ -12,9 +12,15 @@ export type ChannelNotSentCause =
   | { kind: "connection-gone" }
   | { kind: "revoked" }
   | { kind: "no-adapter" }
-  | { kind: "policy"; reason: string }
-  | { kind: "provider"; reason: string }
+  | { kind: "policy" }
+  | { kind: "provider" }
   | { kind: "ledger" };
+
+/** Where a signal came from, in the parts a sentence names. */
+export type SignalOrigin =
+  | { from: "github"; family: string; id: string | undefined; repository: string | undefined }
+  | { from: "webhook"; source: string }
+  | { from: "other" };
 
 /**
  * The words this node writes into a conversation itself, in the person's interface language.
@@ -66,7 +72,7 @@ export interface HostText {
     failedNotice: (title: string) => string;
     stoppedReply: (title: string) => string;
     failedReply: (reason: string) => string;
-    failed: (reason: string) => string;
+    failed: string;
     deadline: (limit: string) => string;
     closing: string;
     queueFull: (running: number, queued: number) => string;
@@ -140,28 +146,29 @@ export interface HostText {
   automation: {
     anySignal: string;
     timer: string;
-    signal: (topic: string, what: string, where: string | undefined) => string;
+    /** A signal as something that happened, without the program's own names for it. */
+    signal: (origin: SignalOrigin) => string;
     refused: (summary: string, because: string, refusal: string) => string;
     refusedTitle: string;
     notStartedTitle: string;
-    /** `error` is the exception's own text, quoted as a diagnostic rather than worded into the sentence. */
-    notStarted: (summary: string | undefined, because: string, error: string) => string;
+    /** The error itself goes to the node's log and the run's record, never into this sentence. */
+    notStarted: (summary: string | undefined, because: string) => string;
     remind: (summary: string, message: string) => string;
     parked: (summary: string, because: string, reason: string) => string;
     parkedTitle: string;
     /** Why a run waits: nothing here can run the capability it needs yet. */
-    waitingForCapability: (capabilityRef: string) => string;
+    waitingForCapability: string;
     scheduledWait: Record<import("./scheduled-project.ts").ScheduledWait, string>;
     /** Why a run is refused: the folder it would work in cannot be checked, or is a clone of another repository. */
     noOriginRemote: (path: string, repository: string) => string;
     wrongClone: (path: string, where: string, expected: string) => string;
     notGitHubRemote: string;
     /** Why a run for another node is refused: no live grant lets that node run it. */
-    noLiveGrant: (executor: string) => string;
+    noLiveGrant: (machine: string) => string;
     /** `peer` names the machine its work runs on, when that is not this one. */
     started: (summary: string, because: string, peer?: string) => string;
     deadSignalTitle: string;
-    deadSignal: (topic: string, error: string) => string;
+    deadSignal: (what: string) => string;
   };
   /**
    * The label a tool call's row shows, by the tool's name. `label` is the label the tool was defined with, which is
@@ -227,9 +234,9 @@ export interface HostText {
     notOffered: (name: string) => string;
     received: (name: string) => string;
     downloading: (name: string) => string;
-    notTaken: (name: string, reason: string | undefined) => string;
+    notTaken: (name: string) => string;
     receivedLater: (name: string, peer: string, work: string) => string;
-    failedLater: (name: string, peer: string, work: string, message: string) => string;
+    failedLater: (name: string, peer: string, work: string) => string;
     /** The evidence a received file leaves on its task: its size, the machine it came from, and that it is the one offered. */
     receivedEvidence: (name: string, bytes: number, peer: string) => string;
   };
@@ -319,8 +326,8 @@ export interface HostText {
     terminalScope: (project: string) => string;
     /** The row a command leaves when nothing more specific was said about it. */
     commandRan: (cwd: string) => string;
-    /** The row an approved capability call leaves. */
-    capabilityRan: (outcome: "job" | "done" | "failed", ref: string) => string;
+    /** The row an approved capability call leaves. `name` is what the package calls it, when it is known. */
+    capabilityRan: (outcome: "job" | "done" | "failed", name: string | undefined) => string;
     /** A command's receipt: the code it exited with (`null` when there was none) and how long it took, already worded. */
     exitEvidence: (exitCode: number | null, took: string) => string;
     /** A command's receipt when it ran out of time. */
@@ -428,7 +435,7 @@ export interface HostText {
     /** The receipt when the owner refuses such a call. */
     toolRefused: string;
     /** The receipt when an approved call could not be carried on (the binding or the payload changed). */
-    toolApprovedNotRun: (reason: string) => string;
+    toolApprovedNotRun: (why: "call-changed" | "chat-gone") => string;
     /** The host-written line the turn after an approval answers. */
     toolApprovedLine: string;
   };
@@ -638,7 +645,7 @@ const VI: HostText = {
     failedNotice: (title) => `Việc nền không xong: ${title}`,
     stoppedReply: (title) => `Đã dừng việc nền “${title}” theo yêu cầu. Kết quả dở dang không được giữ lại.`,
     failedReply: (reason) => `Việc nền không xong: ${reason}. Bạn có thể yêu cầu lại, hoặc chia nhỏ việc này.`,
-    failed: (reason) => `Việc nền không xong: ${reason}`,
+    failed: "Việc nền không xong vì có lỗi khi chạy. Bạn có thể yêu cầu lại, hoặc chia nhỏ việc này.",
     deadline: (limit) => `việc nền chạy quá ${limit} nên đã bị dừng`,
     closing: "Clark đang tắt nên việc này chưa được bắt đầu. Nhắn lại sau khi Clark chạy lại.",
     queueFull: (running, queued) =>
@@ -730,7 +737,7 @@ const VI: HostText = {
       "Bản này chưa được xem trước ở chiều rộng 390 và 1280 px và không có Hoàn tác một lần.",
     retainedCheckout: (work, path, branch) =>
       `Việc ${work} để lại bản sao ở ${path} (nhánh ${branch}). Hãy kiểm tra nội dung trước khi dùng.`,
-    worktreeKeptNoticeTitle: "Worktree còn thay đổi chưa commit",
+    worktreeKeptNoticeTitle: "Bản sao làm việc còn thay đổi chưa lưu vào Git",
     worktreeKeptNoticeBody: (work) =>
       `Việc ${work} đã kết thúc nhưng để lại thay đổi chưa commit. Clark giữ nguyên, không xoá gì; vị trí có trong cuộc trò chuyện.`,
     capabilityReady: (work) => `Thứ mà việc ${work} đang chờ đã sẵn sàng, nên việc giờ chạy tiếp.`,
@@ -751,19 +758,28 @@ const VI: HostText = {
   automation: {
     anySignal: "một tín hiệu",
     timer: "đến giờ đã hẹn",
-    signal: (topic, what, where) => `${topic}${what}${where === undefined ? "" : ` ở ${where}`}`,
+    signal: (origin) => {
+      if (origin.from === "webhook") return `tin mới từ nguồn “${origin.source}”`;
+      if (origin.from === "other") return "một tín hiệu mới";
+      const thing = {
+        issue: "issue", pull_request: "pull request", issue_comment: "bình luận ở issue", pull_request_review_comment: "bình luận rà soát",
+        workflow_run: "lượt chạy workflow", check_suite: "lượt kiểm tra",
+      }[origin.family] ?? "kho mã";
+      const which = origin.id === undefined || (origin.family !== "issue" && origin.family !== "pull_request") ? "" : ` #${origin.id}`;
+      return `tin từ GitHub về ${thing}${which}${origin.repository === undefined ? "" : ` ở ${origin.repository}`}`;
+    },
     refused: (summary, because, refusal) => `Việc tự động "${summary}" không chạy cho ${because}: ${refusal}.`,
     refusedTitle: "Việc tự động bị từ chối",
     notStartedTitle: "Việc tự động không bắt đầu được",
-    notStarted: (summary, because, error) =>
+    notStarted: (summary, because) =>
       summary === undefined
-        ? `Lần chạy cho ${because} không bắt đầu được. Lỗi gặp phải: “${error}”. Lần này sẽ không chạy lại.`
-        : `“${summary}” không bắt đầu được cho ${because}. Lỗi gặp phải: “${error}”. Lần này sẽ không chạy lại; bản thân việc tự động vẫn được giữ nguyên.`,
+        ? `Lần chạy cho ${because} không bắt đầu được vì có lỗi. Lần này sẽ không chạy lại.`
+        : `“${summary}” không bắt đầu được cho ${because} vì có lỗi. Lần này sẽ không chạy lại; bản thân việc tự động vẫn được giữ nguyên, và bạn có thể nhờ Clark thiết lập lại nếu lỗi lặp lại.`,
     remind: (summary, message) => `Nhắc bạn — ${summary}: ${message}`,
     parked: (summary, because, reason) =>
       `Việc tự động "${summary}" đã khớp ${because}, nhưng đang chờ: ${reason}. Nó sẽ tiếp tục khi có thứ chạy được nó.`,
     parkedTitle: "Việc tự động đang chờ",
-    waitingForCapability: (capabilityRef) => `đang chờ tính năng ${capabilityRef}`,
+    waitingForCapability: "máy này hiện chưa sẵn sàng cho loại việc này",
     scheduledWait: {
       scope: "hãy kiểm tra lịch và quyền đọc, ghi cục bộ cho một kho mã",
       project: "hãy kiểm tra kho Git đã được lập chỉ mục và quyền truy cập thư mục",
@@ -772,14 +788,14 @@ const VI: HostText = {
       busy: "một tác vụ khác đang dùng kho mã hoặc công cụ lập trình",
       policy: "cài đặt hiện tại chưa cho phép đọc hoặc sửa dự án",
     },
-    noOriginRemote: (path, repository) => `${path} không có remote origin nên không thể đối chiếu với ${repository}`,
-    wrongClone: (path, where, expected) => `${path} là bản clone của ${where}, không phải ${expected}`,
-    notGitHubRemote: "một remote không phải repository GitHub",
-    noLiveGrant: (executor) => `không còn quyền nào đang hiệu lực cho phép ${executor} chạy việc này; hãy nhờ Clark thiết lập lại`,
+    noOriginRemote: (path, repository) => `${path} không có địa chỉ gốc (origin) nên không thể đối chiếu với ${repository}`,
+    wrongClone: (path, where, expected) => `${path} là bản sao của ${where}, không phải ${expected}`,
+    notGitHubRemote: "một địa chỉ không phải kho mã trên GitHub",
+    noLiveGrant: (machine) => `không còn quyền nào đang hiệu lực cho phép ${machine} chạy việc này; hãy nhờ Clark thiết lập lại`,
     started: (summary, because, peer) =>
       `Việc tự động "${summary}" bắt đầu vì ${because} và đang chạy trên ${peer ?? "máy này"}.`,
     deadSignalTitle: "Một tín hiệu không xử lý được",
-    deadSignal: (topic, error) => `${topic}: ${error}. Đã thử lại nhiều lần; tín hiệu được giữ lại nhưng không chạy gì.`,
+    deadSignal: (what) => `Clark nhận được ${what} nhưng thử nhiều lần vẫn không xử lý được. Tín hiệu được giữ lại và chưa có gì được chạy.`,
   },
   toolLabel: (_name, label) => label,
   questions: {
@@ -852,9 +868,9 @@ const VI: HostText = {
     notOffered: (name) => `chưa nhận được đề nghị gửi ${name}`,
     received: (name) => `đã nhận ${name}`,
     downloading: (name) => `đang tải ${name} về`,
-    notTaken: (name, reason) => `không nhận ${name}: ${reason ?? "không rõ lý do"}`,
+    notTaken: (name) => `không nhận ${name}`,
     receivedLater: (name, peer, work) => `Đã nhận tệp ${name} từ ${peer} cho việc ${work}.`,
-    failedLater: (name, peer, work, message) => `Không nhận được tệp ${name} từ ${peer} cho việc ${work}: ${message}.`,
+    failedLater: (name, peer, work) => `Không nhận được tệp ${name} từ ${peer} cho việc ${work}. Bạn có thể yêu cầu chạy lại việc.`,
     receivedEvidence: (name, bytes, peer) => `${name} (${String(bytes)} byte) từ ${peer}, đúng bản máy đó đã báo`,
   },
   fileSearch: {
@@ -928,8 +944,10 @@ const VI: HostText = {
     terminalScope: (project) =>
       `Terminal này do Clark mở và chỉ thấy dự án ${project}. Để dùng cả máy, hãy tự mở một terminal của bạn.`,
     commandRan: (cwd) => `Chạy lệnh trong ${cwd}`,
-    capabilityRan: (outcome, ref) =>
-      outcome === "job" ? `Đã bắt đầu việc ${ref}` : outcome === "done" ? `Đã gọi ${ref}` : `Không gọi được ${ref}`,
+    capabilityRan: (outcome, name) => {
+      const what = name === undefined ? "tính năng của gói" : `“${name}”`;
+      return outcome === "job" ? `Đã bắt đầu ${what}` : outcome === "done" ? `Đã chạy ${what}` : `Không chạy được ${what}`;
+    },
     exitEvidence: (exitCode, took) => `Lệnh thoát với mã ${exitCode ?? "không rõ"} sau ${took}.`,
     timedOutEvidence: (took) => `Lệnh bị dừng sau ${took} vì vượt thời gian cho phép.`,
     foundFrom: (where, relPath) => `được tìm thấy từ “${where}” (${relPath})`,
@@ -1055,10 +1073,10 @@ const VI: HostText = {
         case "no-adapter":
           return `Câu trả lời này chưa được gửi sang ${provider}: Clark chưa cài phần kết nối ${provider}. ${kept} Cài lại nó rồi Clark trả lời được ở đó.`;
         case "policy":
-          // The policy's own reason is English for the record and only restates that it is a setting.
+          // The policy's own reason is kept for the record and only restates that it is a setting.
           return `Câu trả lời này chưa được gửi sang ${provider} vì cài đặt của bạn. ${kept} Đổi lại trong Cài đặt → Kiểm soát nếu muốn Clark trả lời ở đó.`;
         case "provider":
-          return `${provider} từ chối câu trả lời này: ${cause.reason}. ${kept} Clark không tự gửi lại.`;
+          return `${provider} từ chối câu trả lời này. ${kept} Clark không tự gửi lại; hãy kiểm tra kết nối ${provider}.`;
         case "ledger":
           return `Câu trả lời này chưa được gửi sang ${provider}: Clark không ghi lại được nó, và không gửi điều gì Clark không ghi lại được. ${kept}`;
       }
@@ -1075,7 +1093,8 @@ const VI: HostText = {
       `${String(count)} tin nhắn cũ từ ${provider} bị bỏ qua vì đến quá dồn dập; Clark trả lời những tin mới nhất.`,
     toolCard: (provider, label, tool) => `Một người không phải bạn trên ${provider} nhờ Clark dùng “${label}” (${tool})`,
     toolRefused: "Đã từ chối: việc người gửi trên kênh nhờ không được làm. Không có gì được chạy.",
-    toolApprovedNotRun: (reason) => `Đã duyệt, nhưng không làm được: ${reason}. Không có gì được chạy.`,
+    toolApprovedNotRun: (why) =>
+      `Đã duyệt, nhưng không làm được vì ${why === "call-changed" ? "yêu cầu đã đổi sau khi được hiện ra" : "cuộc trò chuyện đã gửi yêu cầu không còn được kết nối"}. Không có gì được chạy.`,
     toolApprovedLine: "Chủ của Clark đã duyệt việc người gửi nhờ.",
   },
   toolsTab: {
@@ -1174,7 +1193,7 @@ const EN: HostText = {
     failedNotice: (title) => `Background work did not finish: ${title}`,
     stoppedReply: (title) => `Stopped the background work “${title}” as asked. The partial result was not kept.`,
     failedReply: (reason) => `The background work did not finish: ${reason}. You can ask again, or split it into smaller pieces.`,
-    failed: (reason) => `The background work did not finish: ${reason}`,
+    failed: "The background work did not finish because something went wrong while it ran. You can ask again, or split it into smaller pieces.",
     deadline: (limit) => `it ran for more than ${limit}, so it was stopped`,
     closing: "Clark is shutting down, so this was not started. Send it again once Clark is back.",
     queueFull: (running, queued) =>
@@ -1295,19 +1314,28 @@ const EN: HostText = {
   automation: {
     anySignal: "a signal",
     timer: "the scheduled time",
-    signal: (topic, what, where) => `${topic}${what}${where === undefined ? "" : ` in ${where}`}`,
+    signal: (origin) => {
+      if (origin.from === "webhook") return `news from “${origin.source}”`;
+      if (origin.from === "other") return "a new signal";
+      const thing = {
+        issue: "issue", pull_request: "pull request", issue_comment: "an issue comment", pull_request_review_comment: "a review comment",
+        workflow_run: "a workflow run", check_suite: "a set of checks",
+      }[origin.family] ?? "a repository";
+      const which = origin.id === undefined || (origin.family !== "issue" && origin.family !== "pull_request") ? "" : ` #${origin.id}`;
+      return `news from GitHub about ${thing}${which}${origin.repository === undefined ? "" : ` in ${origin.repository}`}`;
+    },
     refused: (summary, because, refusal) => `The automation "${summary}" did not run for ${because}: ${refusal}.`,
     refusedTitle: "An automation was refused",
     notStartedTitle: "An automation could not start",
-    notStarted: (summary, because, error) =>
+    notStarted: (summary, because) =>
       summary === undefined
-        ? `The run for ${because} could not start. The error was: “${error}”. It will not be retried.`
-        : `“${summary}” could not start for ${because}. The error was: “${error}”. This run will not be retried; the automation itself is kept as it is.`,
+        ? `The run for ${because} could not start because something went wrong. It will not be retried.`
+        : `“${summary}” could not start for ${because} because something went wrong. This run will not be retried; the automation itself is kept as it is, and you can ask Clark to set it up again if this keeps happening.`,
     remind: (summary, message) => `Reminder — ${summary}: ${message}`,
     parked: (summary, because, reason) =>
       `The automation "${summary}" matched ${because}, but is waiting: ${reason}. It carries on once something can run it.`,
     parkedTitle: "An automation is waiting",
-    waitingForCapability: (capabilityRef) => `waiting for ${capabilityRef}`,
+    waitingForCapability: "this machine is not ready for this kind of work yet",
     scheduledWait: {
       scope: "check the schedule and the read and local write permissions for one repository",
       project: "check that the Git repository is indexed and its folder is accessible",
@@ -1319,11 +1347,11 @@ const EN: HostText = {
     noOriginRemote: (path, repository) => `${path} has no origin remote, so it cannot be checked against ${repository}`,
     wrongClone: (path, where, expected) => `${path} is a clone of ${where}, not ${expected}`,
     notGitHubRemote: "a remote that is not a GitHub repository",
-    noLiveGrant: (executor) => `no live grant lets ${executor} run it any more; ask Clark to set it up again`,
+    noLiveGrant: (machine) => `no live grant lets ${machine} run it any more; ask Clark to set it up again`,
     started: (summary, because, peer) =>
       `The automation "${summary}" started because of ${because} and is running on ${peer ?? "this machine"}.`,
     deadSignalTitle: "A signal could not be handled",
-    deadSignal: (topic, error) => `${topic}: ${error}. Tried several times; the signal is kept, but nothing ran.`,
+    deadSignal: (what) => `Clark got ${what} but could not handle it after several tries. The signal is kept, and nothing ran.`,
   },
   toolLabel: (name, label) => TOOL_LABELS_EN[name] ?? label,
   questions: {
@@ -1389,9 +1417,9 @@ const EN: HostText = {
     notOffered: (name) => `no offer to send ${name} has arrived yet`,
     received: (name) => `received ${name}`,
     downloading: (name) => `downloading ${name}`,
-    notTaken: (name, reason) => `did not take ${name}: ${reason ?? "no reason given"}`,
+    notTaken: (name) => `did not take ${name}`,
     receivedLater: (name, peer, work) => `Received the file ${name} from ${peer} for ${work}.`,
-    failedLater: (name, peer, work, message) => `Did not receive the file ${name} from ${peer} for ${work}: ${message}.`,
+    failedLater: (name, peer, work) => `Could not receive ${name} from ${peer} for ${work}. You can ask for the work to run again.`,
     receivedEvidence: (name, bytes, peer) => `${name} (${String(bytes)} bytes) from ${peer}, exactly the file it said it made`,
   },
   fileSearch: {
@@ -1464,8 +1492,10 @@ const EN: HostText = {
     strayHomeFile: "Note: the command wrote to its private home folder, and this file was not kept:",
     terminalScope: (project) => `Clark opened this terminal, and it sees only the project ${project}. To use the whole machine, open a terminal of your own.`,
     commandRan: (cwd) => `Ran a command in ${cwd}`,
-    capabilityRan: (outcome, ref) =>
-      outcome === "job" ? `Started ${ref}` : outcome === "done" ? `Called ${ref}` : `Could not call ${ref}`,
+    capabilityRan: (outcome, name) => {
+      const what = name === undefined ? "the package’s action" : `“${name}”`;
+      return outcome === "job" ? `Started ${what}` : outcome === "done" ? `Ran ${what}` : `Could not run ${what}`;
+    },
     exitEvidence: (exitCode, took) => `The command exited with code ${exitCode ?? "unknown"} after ${took}.`,
     timedOutEvidence: (took) => `The command was stopped after ${took} because it ran past its time limit.`,
     foundFrom: (where, relPath) => `found from “${where}” (${relPath})`,
@@ -1591,9 +1621,9 @@ const EN: HostText = {
         case "no-adapter":
           return `This reply was not sent to ${provider}: Clark has no ${provider} connector installed. ${kept} Install it again and Clark can answer there.`;
         case "policy":
-          return `This reply was not sent to ${provider} because of your settings: ${cause.reason}. ${kept} Change it in Settings → Control if Clark should answer there.`;
+          return `This reply was not sent to ${provider} because of your settings. ${kept} Change it in Settings → Control if Clark should answer there.`;
         case "provider":
-          return `${provider} refused this reply: ${cause.reason}. ${kept} Clark does not send it again on its own.`;
+          return `${provider} refused this reply. ${kept} Clark does not send it again on its own; check the ${provider} connection.`;
         case "ledger":
           return `This reply was not sent to ${provider}: Clark could not record it, and it sends nothing it cannot record. ${kept}`;
       }
@@ -1610,7 +1640,8 @@ const EN: HostText = {
       `${String(count)} older messages from ${provider} were skipped because they arrived too quickly; Clark answered the newest.`,
     toolCard: (provider, label, tool) => `Someone who is not you on ${provider} asked Clark to use “${label}” (${tool})`,
     toolRefused: "Refused: what the sender on the channel asked for was not done. Nothing ran.",
-    toolApprovedNotRun: (reason) => `Approved, but it could not go ahead: ${reason}. Nothing ran.`,
+    toolApprovedNotRun: (why) =>
+      `Approved, but it could not go ahead because ${why === "call-changed" ? "the request changed after it was shown" : "the chat it was asked from is no longer connected"}. Nothing ran.`,
     toolApprovedLine: "The owner approved what the sender asked for.",
   },
   toolsTab: {

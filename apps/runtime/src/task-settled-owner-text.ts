@@ -11,8 +11,8 @@ import type { DispatchRefusal } from "./task-settled-text.ts";
  * How a settled task's host-written reason is worded for this node's owner, in English or Vietnamese.
  *
  * Not the sentence a peer is sent or a task records (`dispatchRefusalMessage`, and the conductor's own message): this is
- * for a person reading their conversation or inbox. Text the node did not write — an error, a lease's message, what a
- * run reported, an effect's intent — is quoted as written; internal codes and raw state names are left out.
+ * for a person reading their conversation or inbox. What a run reported and an effect's intent are quoted as written.
+ * The text of an error is not said here: the task's evidence records it. Internal codes and raw state names are left out.
  */
 
 /** Text from elsewhere, set apart as a quotation. */
@@ -40,7 +40,7 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
     case "stopped-before-start":
       return "stopped before it was started";
     case "capability-busy":
-      return `${reason.waitedMs === undefined ? "another task is using what this one needs" : `other tasks were using what this one needs for the ${waitWords(reason.waitedMs, "en")} it waited`}${reason.detail === undefined ? "" : ` (${quoted(reason.detail)})`}; it was not run, and you can ask for it again`;
+      return `${reason.waitedMs === undefined ? "another task is using what this one needs" : `other tasks were using what this one needs for the ${waitWords(reason.waitedMs, "en")} it waited`}; it was not run, and you can ask for it again`;
     case "browser-not-asked":
       return `refused: a browser task acts only for a person who asked for it in the conversation, and this one was not started that way; ${never}`;
     case "browser-no-sites":
@@ -70,7 +70,7 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
     case "no-model":
       return `refused: this machine has no model set up to do the work; ${never} and nothing was done`;
     case "model-not-chosen":
-      return `refused: the model for it could not be chosen (${quoted(reason.detail)}); ${never} and nothing was done`;
+      return `refused: the model for it could not be chosen; check the models in ${SETTINGS.en}; ${never} and nothing was done`;
     case "model-no-tools":
       return `refused: the model this task would run on (${reason.model}) cannot call tools, so it could not use the browser; choose one that can in ${SETTINGS.en}; ${never} and nothing was done`;
     case "policy-denied":
@@ -82,11 +82,11 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
     case "readme-draft-not-made":
       return "refused: a README gets pictures only in a separate checkout, and Git could not make one of that folder. Nothing in the project was changed.";
     case "worktree-failed":
-      return `refused: the task's worktree could not be prepared (${quoted(reason.detail)}); ${never}`;
+      return `refused: the task's own copy of the repository could not be prepared; ${never}`;
     case "project-owner":
       return projectOwnerText(reason, "en");
     case "inputs-not-placed":
-      return `refused: the files sent with this task could not be used (${quoted(reason.detail)}); ${never}`;
+      return `refused: the files sent with this task could not be used; ${never}`;
     case "no-browser":
       return `refused: this machine gives no task a browser; ${never}`;
     case "browser-policy-unknown":
@@ -98,7 +98,7 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
     case "token-budget":
       return `the token budget of ${String(reason.maxTokens)} was exceeded (it used ${String(reason.used)}); the run already happened but is not accepted, and can be retried with a higher budget`;
     case "worker-failed":
-      return `it could not run: ${quoted(reason.detail)}`;
+      return "something went wrong and it could not run; you can ask for it again";
     case "coding-agent":
       return codingAgentProblemText(reason, "en");
     case "shutting-down":
@@ -116,7 +116,7 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
     case "stopped-before-start":
       return "đã dừng trước khi việc này được bắt đầu";
     case "capability-busy":
-      return `${reason.waitedMs === undefined ? "một việc khác đang dùng thứ việc này cần" : `các việc khác đã dùng thứ việc này cần suốt ${waitWords(reason.waitedMs, "vi")} nó chờ`}${reason.detail === undefined ? "" : ` (${quoted(reason.detail)})`}; việc chưa được chạy và bạn có thể yêu cầu lại`;
+      return `${reason.waitedMs === undefined ? "một việc khác đang dùng thứ việc này cần" : `các việc khác đã dùng thứ việc này cần suốt ${waitWords(reason.waitedMs, "vi")} nó chờ`}; việc chưa được chạy và bạn có thể yêu cầu lại`;
     case "browser-not-asked":
       return `đã từ chối: việc dùng trình duyệt chỉ chạy cho người đã yêu cầu nó trong cuộc trò chuyện, mà việc này không được bắt đầu như vậy; ${never}`;
     case "browser-no-sites":
@@ -143,7 +143,7 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
     case "no-model":
       return `đã từ chối: máy này chưa cài đặt model nào để làm việc này; ${never} và chưa có gì được làm`;
     case "model-not-chosen":
-      return `đã từ chối: không chọn được model cho việc này (${quoted(reason.detail)}); ${never} và chưa có gì được làm`;
+      return `đã từ chối: không chọn được model cho việc này; hãy kiểm tra các model trong ${SETTINGS.vi}; ${never} và chưa có gì được làm`;
     case "model-no-tools":
       return `đã từ chối: model việc này sẽ chạy (${reason.model}) không gọi được công cụ, nên không dùng được trình duyệt; hãy chọn một model gọi được công cụ trong ${SETTINGS.vi}; ${never} và chưa có gì được làm`;
     case "policy-denied":
@@ -151,15 +151,15 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
     case "no-worktree-place":
       return `đã từ chối: máy này không có chỗ để giữ bản sao repository riêng cho việc, nên không thể làm việc trên một repository; ${never}`;
     case "draft-links-unverified":
-      return "Chưa xác minh được liên kết Git trong thư mục làm việc mới. README vẫn nguyên vẹn. Hãy dùng git worktree list để kiểm tra trước khi khởi động lại vì Clark có thể dọn thư mục chưa có thay đổi.";
+      return "Chưa xác minh được liên kết Git trong thư mục làm việc mới. README vẫn nguyên vẹn. Hãy dùng `git worktree list` để kiểm tra trước khi khởi động lại vì Clark có thể dọn thư mục chưa có thay đổi.";
     case "readme-draft-not-made":
       return "đã từ chối: ảnh chỉ được thêm vào README trong một bản sao riêng, và Git không tạo được bản sao từ thư mục đó. Dự án chưa có gì thay đổi.";
     case "worktree-failed":
-      return `đã từ chối: không chuẩn bị được worktree cho việc này (${quoted(reason.detail)}); ${never}`;
+      return `đã từ chối: không chuẩn bị được bản sao repository riêng cho việc này; ${never}`;
     case "project-owner":
       return projectOwnerText(reason, "vi");
     case "inputs-not-placed":
-      return `đã từ chối: không dùng được các tệp gửi kèm việc này (${quoted(reason.detail)}); ${never}`;
+      return `đã từ chối: không dùng được các tệp gửi kèm việc này; ${never}`;
     case "no-browser":
       return `đã từ chối: máy này không cấp trình duyệt cho việc nào; ${never}`;
     case "browser-policy-unknown":
@@ -171,7 +171,7 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
     case "token-budget":
       return `đã vượt giới hạn ${String(reason.maxTokens)} token (đã dùng ${String(reason.used)}); lần chạy đã diễn ra nhưng kết quả không được nhận, và có thể chạy lại với giới hạn cao hơn`;
     case "worker-failed":
-      return `không chạy được: ${quoted(reason.detail)}`;
+      return "có lỗi nên việc không chạy được; bạn có thể yêu cầu lại";
     case "coding-agent":
       return codingAgentProblemText(reason, "vi");
     case "shutting-down":

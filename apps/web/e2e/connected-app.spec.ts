@@ -315,7 +315,7 @@ test("the agent and a spoken command call the same capability, through the same 
   const readsBefore = connector.stats().reads;
 
   await say(page, "đọc công việc");
-  await expect(page.getByText(`Đã gọi ${LIST_REF}`).last()).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("Đã chạy “List the tasks in the connected account”").last()).toBeVisible({ timeout: 60_000 });
   await expect.poll(() => connector.stats().reads, { timeout: 10_000 }).toBe(readsBefore + 1);
 
   const widget = await openTasks(page);
