@@ -60,6 +60,7 @@ export function ConversationHeader({
         <Orb size={30} className="cc-orb" label="" pointerTarget={shell} {...(orbProfile === undefined ? {} : { profile: orbProfile })} />
         <span>ClarkCant</span>
       </button>
+      <LayoutSlot name="context" />
       <div className="cc-header-end">
         <div className="cc-status" role="status" aria-live="polite" data-connection={connection}>
           <span className="cc-dot" data-state={connection} aria-hidden="true" />
@@ -87,7 +88,7 @@ export function ConversationHeader({
  * An empty place in the header where a layout puts its own controls, so they sit in reading and tab order where they are
  * drawn. It makes no box, so the classic header is laid out as if it were not there.
  */
-function LayoutSlot({ name }: { name: "start" | "theme" | "end" }): ReactElement {
+function LayoutSlot({ name }: { name: "context" | "start" | "theme" | "end" }): ReactElement {
   return <div data-stage-slot={name} style={{ display: "contents" }} />;
 }
 

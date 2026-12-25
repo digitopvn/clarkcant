@@ -103,7 +103,7 @@ The stable surface is the one `/openapi.json` describes:
 | POST | `/signals/github` | a GitHub webhook delivery, signed with the webhook secret instead of the token — see below |
 | POST | `/signals/webhook/{source}` | `{ id, topic, payload?, subject?, occurredAt? }` signed with that source's secret instead of the token — see below |
 | GET | `/automations` | – the standing requests set up in conversation, each with its recent runs |
-| GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=` | – what the composer offers after `/` or `@` |
+| GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=&kind=project` | – what the composer offers after `/` or `@` |
 | POST | `/stop` | – emergency stop |
 
 ```bash
@@ -1497,7 +1497,8 @@ reading, running or changing anything it names still goes through the node's usu
 services, conversations (by title, or by the start of the first message when the title is the clients' placeholder) and
 background work after `@`; one directory of a project after `@<project>/`. At most 8 rows, ranked exact, then prefix,
 then substring, then by kind (commands, skills; or projects, services, conversations, work), recently used first, with
-diacritics optional when typing. With nothing typed after `/` or `@`, each kind gets its share of the rows, and a share
+diacritics optional when typing. `kind=project` after `@` lists the projects alone, at most 20, for the stage header's
+project list. With nothing typed after `/` or `@`, each kind gets its share of the rows, and a share
 one kind cannot fill goes to the others, so a bare `/` always lists skills however many commands there are. A skill is
 written into the draft as `/<name>`, or as `/skill:<name>` when `/<name>` would be read as one of the node's slash
 commands, so a message that carries a skill named `new` is that skill and never the `/new` command; `/skill:` typed

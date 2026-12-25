@@ -27,6 +27,32 @@ ${S} .cc-body { position: relative; }
 /* The header: model, what needs the person, the library, light or dark, settings and the way into the chat. */
 ${S} .cc-header { min-height: 60px; }
 ${S} .cc-header-end .cc-icon-btn { width: 40px; height: 40px; }
+${S} .cc-header-end { margin-inline-start: auto; }
+${S} .cc-onstage-project { position: relative; min-width: 0; margin-inline-start: var(--cc-space-sm); }
+${S} .cc-onstage-project-pill {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 34px; max-width: min(28ch, 100%);
+  padding: 0 12px; border-radius: 999px; border: 1px solid var(--cc-border);
+  background: var(--cc-stage-surface); color: var(--cc-text); cursor: pointer; font: inherit; font-size: var(--cc-text-label); font-weight: 600;
+}
+${S} .cc-onstage-project-pill span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+${S} .cc-onstage-project-pill svg { flex: none; color: var(--cc-text-muted); }
+/* What a header control or the command bar summons over the stage. */
+${S} .cc-onstage-popover {
+  position: absolute; z-index: 6; top: calc(100% + 8px); left: 0; box-sizing: border-box; width: min(320px, calc(100vw - 24px));
+  max-height: min(60vh, 420px); overflow-y: auto; padding: 8px; text-align: start;
+  background: var(--cc-elevated); border: 1px solid var(--cc-stage-line-strong); border-radius: 16px; box-shadow: var(--cc-stage-shadow);
+}
+${S} .cc-onstage-popover-title { margin: 4px 8px 6px; font-size: var(--cc-text-label); font-weight: 700; color: var(--cc-text-muted); }
+${S} .cc-onstage-popover ul { list-style: none; margin: 0; padding: 0; }
+${S} .cc-onstage-popover li button {
+  display: flex; flex-direction: column; align-items: flex-start; width: 100%; min-height: 40px; justify-content: center; padding: 4px 8px;
+  border: 0; border-radius: 10px; background: transparent; color: var(--cc-text); font: inherit; text-align: start; cursor: pointer;
+  overflow-wrap: anywhere;
+}
+${S} .cc-onstage-popover li button:is(:hover, :focus-visible):not(:disabled) { background: var(--cc-stage-highlight); }
+${S} .cc-onstage-popover li button[aria-current] { font-weight: 700; }
+${S} .cc-onstage-popover li button:disabled { opacity: 0.55; cursor: default; }
+
 ${S} .cc-onstage-model {
   display: inline-flex; align-items: center; gap: 6px; min-height: 34px; max-width: 24ch;
   padding: 0 12px; border-radius: 999px; border: 1px solid var(--cc-border);
@@ -282,6 +308,11 @@ ${S} .cc-onstage-ref-mark {
 }
 @media (max-width: 599px) {
   ${S} .cc-onstage-model, ${S} .cc-onstage-chat kbd { display: none; }
+  /* The project's name is said, not drawn: the header has no room for it. */
+  ${S} .cc-onstage-project { margin-inline-start: 0; }
+  ${S} .cc-onstage-project-pill { width: 40px; min-height: 40px; justify-content: center; padding: 0; }
+  ${S} .cc-onstage-project-pill > :is(span, svg:last-child) { display: none; }
+  ${S} .cc-onstage-popover { position: fixed; top: 60px; left: 12px; }
   /* The header has to hold five controls: the mark, the inbox and the chat say their names to assistive tech only. */
   ${S} .cc-header > .cc-brand > span, ${S} .cc-header .cc-inbox-mark > span:not(.cc-dot) {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
@@ -303,7 +334,7 @@ ${S} .cc-onstage-ref-mark {
   ${VOICE_BAR} .cc-onstage-stop { width: 40px; padding: 0; gap: 0; font-size: 0; }
 }
 @media (pointer: coarse) {
-  ${S} .cc-onstage-chat, ${S} .cc-onstage-model, ${S} .cc-onstage-step { min-height: 44px; }
+  ${S} .cc-onstage-chat, ${S} .cc-onstage-model, ${S} .cc-onstage-step, ${S} .cc-onstage-project-pill, ${S} .cc-onstage-popover li button { min-height: 44px; }
   ${S} .cc-header-end .cc-icon-btn { width: 44px; height: 44px; }
   ${VOICE_BAR} .cc-voice-action-icon { width: 44px; height: 44px; }
 }

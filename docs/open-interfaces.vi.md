@@ -104,7 +104,7 @@ Bề mặt ổn định là phần `/openapi.json` mô tả:
 | POST | `/signals/github` | một lần giao webhook của GitHub, ký bằng webhook secret thay cho token — xem bên dưới |
 | POST | `/signals/webhook/{source}` | `{ id, topic, payload?, subject?, occurredAt? }` ký bằng secret của nguồn đó thay cho token — xem bên dưới |
 | GET | `/automations` | – những việc tự động đã đặt trong hội thoại, kèm các lần chạy gần nhất |
-| GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=` | – những gì ô soạn tin gợi ý sau `/` hoặc `@` |
+| GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=&kind=project` | – những gì ô soạn tin gợi ý sau `/` hoặc `@` |
 | POST | `/stop` | – dừng khẩn cấp |
 
 ```bash
@@ -1521,7 +1521,8 @@ của node.
 vụ, hội thoại (theo tiêu đề, hoặc theo phần đầu tin nhắn đầu tiên khi tiêu đề chỉ là tên mặc định của client) và việc nền
 sau `@`; một thư mục của dự án sau `@<dự án>/`. Tối đa 8 dòng, xếp theo khớp chính xác, rồi khớp đầu, rồi khớp một phần,
 rồi theo loại (lệnh, kỹ năng; hoặc dự án, dịch vụ, hội thoại, việc nền), thứ dùng gần đây lên trước, gõ dấu hay không đều
-được. Khi chưa gõ gì sau `/` hoặc `@`, mỗi loại đều có phần dòng của mình, và phần một loại không dùng hết thì nhường cho
+được. `kind=project` sau `@` chỉ liệt kê dự án, tối đa 20, cho danh sách dự án trên tiêu đề của bố cục sân khấu. Khi chưa
+gõ gì sau `/` hoặc `@`, mỗi loại đều có phần dòng của mình, và phần một loại không dùng hết thì nhường cho
 các loại khác, nên `/` trống luôn liệt kê kỹ năng dù node có bao nhiêu lệnh. Kỹ năng được ghi vào bản nháp thành
 `/<tên>`, hoặc thành `/skill:<tên>` khi `/<tên>` sẽ bị đọc thành một lệnh gạch chéo của node, nên tin nhắn mang kỹ năng
 tên `new` là kỹ năng đó chứ không bao giờ là lệnh `/new`; gõ `/skill:` sau dấu gạch chéo thì chỉ liệt kê kỹ năng. Dòng

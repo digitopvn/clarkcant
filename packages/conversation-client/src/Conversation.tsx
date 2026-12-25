@@ -1053,6 +1053,8 @@ export function Conversation({
           onManageAgents={() => void appIntents.openSettings("control")}
           onStop={stopConversation}
           composerInput={composerInput}
+          references={references}
+          messages={timeline?.messages ?? []}
         />
         <div className="cc-scroll" ref={scroller} tabIndex={-1}>
           <ConversationHeroEmptyState

@@ -13,12 +13,14 @@ import type { ResolvedColorScheme } from "@clarkcant/contracts";
 import { StageAgents } from "../agents/stage-agents.tsx";
 import type { GatewayClient } from "../api.ts";
 import { useT } from "../i18n/locale-context.tsx";
+import type { ComposerReferencesState } from "../use-composer-references.ts";
 import { OrbAura, type OrbSatellite } from "../orb-aura.tsx";
 import { Orb } from "../Orb.tsx";
 import type { ResolvedOrbProfile } from "../orb-profile.ts";
 import type { ConnectionState } from "../use-connection-status.ts";
 import { ORB_RADIUS } from "../use-hero-orb-layout.ts";
 import { auraState, runningSatellites } from "./orb-state.ts";
+import { ProjectPill } from "./project-pill.tsx";
 import { loadShell, showStageView, useShownShell } from "./shell-store.ts";
 import { StageLinks } from "./stage-links.tsx";
 import { showStageSlots, useStageVoice } from "./stage-presence.ts";
@@ -50,6 +52,9 @@ export interface StageShellProps {
   /** The conversation's own stop: the reply being written and the actions running in this conversation. */
   onStop: () => void;
   composerInput: RefObject<HTMLTextAreaElement | null>;
+  /** The composer's references and the conversation, which the header's project pill reads and adds to. */
+  references: ComposerReferencesState;
+  messages: readonly { readonly blocks: readonly Record<string, unknown>[] }[];
 }
 
 export function StageShell(props: StageShellProps): ReactElement {
@@ -137,6 +142,7 @@ function useRunningWork(client: GatewayClient, refreshKey: number): readonly Orb
 
 /** Parts of the page the conversation draws, which the stage adds to or lays out around. */
 interface Targets {
+  context: Element | null;
   model: Element | null;
   theme: Element | null;
   chat: Element | null;
@@ -147,7 +153,7 @@ interface Targets {
   pinned: boolean;
 }
 
-const NO_TARGETS: Targets = { model: null, theme: null, chat: null, composer: null, voiceBar: null, canvasOpen: false, pinned: false };
+const NO_TARGETS: Targets = { context: null, model: null, theme: null, chat: null, composer: null, voiceBar: null, canvasOpen: false, pinned: false };
 
 function applePlatform(): boolean {
   return typeof navigator !== "undefined" && /mac|iphone|ipad|ipod/i.test(navigator.platform);
@@ -219,6 +225,7 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
   // The header's slots, the composer and the voice bar are drawn by the conversation; they are looked for after every render.
   useLayoutEffect(() => {
     const next: Targets = {
+      context: shell.querySelector('[data-stage-slot="context"]'),
       model: shell.querySelector('[data-stage-slot="start"]'),
       theme: shell.querySelector('[data-stage-slot="theme"]'),
       chat: shell.querySelector('[data-stage-slot="end"]'),
@@ -363,6 +370,11 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
         </div>
       )}
 
+      {targets.context !== null &&
+        createPortal(
+          <ProjectPill client={client} references={props.references} messages={props.messages} onChosen={() => composerInput.current?.focus()} />,
+          targets.context,
+        )}
       {targets.model !== null && props.model !== undefined &&
         createPortal(
           <button
