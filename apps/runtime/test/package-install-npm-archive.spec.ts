@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { directoryEntrySchema, type DirectoryEntry } from "@clarkcant/contracts";
+import { mintFrameGrant } from "@clarkcant/core";
 import { startFakeNpmRegistry } from "@clarkcant/core/test-support/fake-npm-registry";
 
 import { runCli } from "../../../packages/widget-cli/src/cli.ts";
@@ -42,6 +43,28 @@ async function authorPackage(): Promise<{ entry: DirectoryEntry; tarball: Buffer
   const entry = directoryEntrySchema.parse(JSON.parse(readFileSync(join(root, "dist", "directory-entry.json"), "utf8")));
   const artifact = JSON.parse(readFileSync(join(root, "dist", "artifact.json"), "utf8")) as { npm: { tarball: string } };
   return { entry, tarball: readFileSync(join(root, "dist", artifact.npm.tarball)) };
+}
+
+async function get(path: string, authorized = true): Promise<GatewayResponse> {
+  return handleRequest(deps, {
+    method: "GET",
+    path,
+    query: {},
+    headers: authorized ? { authorization: `Bearer ${services.runtime.identity.localToken}` } : {},
+    body: "",
+  });
+}
+
+/** The address a widget's frame loads, as the node mints it for a placed widget. */
+function frameUrl(entry: DirectoryEntry): string {
+  const grant = mintFrameGrant({
+    instanceId: "winst_npm",
+    packageId: entry.packageId,
+    version: entry.version,
+    secret: services.runtime.identity.localToken,
+    expiresAtMs: Date.now() + 60_000,
+  });
+  return `/frame/${grant}/widgets/main/index.html`;
 }
 
 async function install(entry: DirectoryEntry): Promise<GatewayResponse> {
@@ -88,6 +111,36 @@ describe("installing an archive the CLI packed, from an npm registry", () => {
       const body = response.body as Record<string, unknown>;
       expect((body["installed"] as Record<string, unknown>)["packageId"]).toBe(entry.packageId);
       expect(body["state"]).toBe("active");
+    } finally {
+      await registry.close();
+    }
+  });
+
+  it("serves the installed widget's frame and definitions from the fetched archive", async () => {
+    const { entry, tarball } = await authorPackage();
+    const registry = await startFakeNpmRegistry({ name: "quick-notes", version: entry.version, tarball });
+    try {
+      const indexPath = join(dir, "directory.json");
+      writeFileSync(indexPath, JSON.stringify([entry]));
+      setEnv("CC_DIRECTORY_INDEX", indexPath);
+      setEnv("CC_NPM_REGISTRY_URL", registry.url);
+      expect((await install(entry)).status).toBe(200);
+
+      const frame = await get(frameUrl(entry), false);
+      expect(frame.status).toBe(200);
+
+      const library = await get("/packages/widgets");
+      expect(library.status).toBe(200);
+      expect((library.body as { packages: unknown[] }).packages).toEqual([
+        expect.objectContaining({ packageId: entry.packageId, ok: true }),
+      ]);
+
+      // The listing now names other bytes than the ones installed: neither is read from the fetched copy.
+      writeFileSync(indexPath, JSON.stringify([{ ...entry, digest: `sha256:${"0".repeat(64)}` }]));
+      const changed = await get(frameUrl(entry), false);
+      expect(changed.status).toBe(409);
+      expect(changed.body).toMatchObject({ code: "NOT_INSTALLED" });
+      expect((await get("/packages/widgets")).body).toMatchObject({ packages: [{ ok: false, code: "NOT_INSTALLED" }] });
     } finally {
       await registry.close();
     }

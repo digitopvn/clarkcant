@@ -6,6 +6,7 @@ import {
   INSTALL_VERIFICATION,
   activeGeneration,
   installedWidgets,
+  notInstalledAsListedMessage,
   listInstalledPackages,
   listRestorablePackages,
   readPackage,
@@ -221,14 +222,21 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
          * the package is called. The directory entry is the package's own answer, and it is the name the person saw
          * when they installed it.
          */
+        // A fetched git or npm copy is read only when the listing still names the bytes that were installed.
+        if (listed.source.kind !== "local" && listed.digest !== entry.digest) {
+          return {
+            packageId: entry.packageId,
+            version: entry.version,
+            ok: false,
+            code: "NOT_INSTALLED",
+            message: notInstalledAsListedMessage(entry.packageId, entry.version),
+          };
+        }
         const read = installedWidgets({
           packageId: listed.packageId,
           version: listed.version,
-          // A local install is read from the snapshot it runs from, not from the path it was copied from.
-          source:
-            listed.source.kind === "local"
-              ? resolveLocalSource(listed, join(runtime.dataDir, "package-cache"), entry)
-              : listed.source,
+          // Read from the copy that runs: a local install's snapshot, or the fetched git or npm artifact.
+          source: resolveLocalSource(listed, join(runtime.dataDir, "package-cache"), entry),
           skippedAtInstall: entry.skippedFacets,
         });
         return read.ok
