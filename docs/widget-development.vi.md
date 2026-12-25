@@ -1291,7 +1291,8 @@ benchmark được yêu cầu), `show_view` nhận chúng trong `data`, dưới 
   số viết dưới dạng chữ (`"12%"`) vẫn là chữ. Số nguyên có nhiều chữ số hơn mức một số giữ được chính xác, chẳng hạn số
   tài khoản, phải được đưa vào dưới dạng chữ. `columns` có thể liệt kê các trường theo thứ tự hiển thị; trường không hàng
   nào có sẽ bị từ chối, trường tên `__proto__` cũng vậy. Thứ gì không vừa đều bị từ chối toàn bộ, kèm lý do, và không
-  view nào được dựng.
+  view nào được dựng. Một cái tên không `datasetRef` nào dùng cũng bị từ chối như vậy, trước khi có hàng nào được lưu,
+  dù view đứng riêng hay nằm trong layout.
 - Khi dùng `props.layout`, đặt các hàng trong `data` ở cấp ngoài cùng của cùng lần gọi. Mỗi bảng, biểu đồ cột,
   đường, vành khuyên, miền hoặc phân tán cần có `props.datasetRef` trỏ đến một bộ dữ liệu vừa khai báo. Chẳng hạn, cả bảng
   và biểu đồ cột đều có thể dùng `bench` ở ví dụ trên. Biểu đồ cột và đường dùng các trường số trong

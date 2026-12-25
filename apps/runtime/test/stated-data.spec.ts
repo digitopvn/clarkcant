@@ -200,6 +200,24 @@ describe("show_view draws rows the model passes", () => {
     expect(built).toEqual([]);
   });
 
+  it.each([
+    ["given without a datasetRef", { series: ["score"] }, ["bench"], "data.bench is unused"],
+    ["beside a datasetRef that names something else", { datasetRef: "dataset_fixture_usage" }, ["bench"], "data.bench is unused"],
+    ["under a second name nothing uses", { datasetRef: "bench" }, ["bench", "extra"], "data.extra is unused"],
+  ])("refuses rows %s, keeping and drawing nothing", async (_label, props, names, problem) => {
+    const kept: StatedDatasetInput[] = [];
+    const { tool, built } = await chartTool((input) => {
+      kept.push(input);
+      return "dataset_kept";
+    });
+    const data = Object.fromEntries(names.map((name) => [name, { rows: [{ score: 1 }] }]));
+    const result = await tool.execute({ view: "canvas.bar@1", props, data });
+    expect(result.text).toContain(`was not shown: ${problem}`);
+    expect(result.text).not.toContain("drawn from");
+    expect(kept).toEqual([]);
+    expect(built).toEqual([]);
+  });
+
   it("refuses a layout on a standalone chart before keeping any rows", async () => {
     const kept: StatedDatasetInput[] = [];
     const { tool, built } = await chartTool((input) => {

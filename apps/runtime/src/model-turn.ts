@@ -83,7 +83,7 @@ import { COMMAND_LIMIT_REFUSAL, allowedWithoutCommands, commandLimitNote, forbid
 import { wordsBesideReferences } from "./composer-references.ts";
 import { canonicalJson, channelToolWords } from "./channels/channel-tool-gate.ts";
 import { hostText } from "./host-text.ts";
-import { type StatedDataset, type StatedDatasetInput, STATED_DATA_SCHEMA, bindStatedRefs, blankOutsideTables, readStatedData } from "./stated-data.ts";
+import { type StatedDataset, type StatedDatasetInput, STATED_DATA_SCHEMA, bindStatedRefs, blankOutsideTables, readStatedData, unusedStatedData } from "./stated-data.ts";
 import { type ContextReader, type ContextSource, readContextTool } from "./context-bundle.ts";
 import {
   type InstructionTouch,
@@ -2053,6 +2053,11 @@ export async function createModelTurn(options: {
         const blank = blankOutsideTables(stated.datasets, overview ? given.tables : undefined);
         if (blank !== undefined) {
           return { text: `The view "${requested}" was not shown: data.${blank}.rows is empty, and only a table in props.tables can start empty.` };
+        }
+        // A layout refuses data nothing names when it compiles; a standalone view has to here, before the rows are kept.
+        const unused = overview ? undefined : unusedStatedData(stated.datasets, given);
+        if (unused !== undefined) {
+          return { text: `The view "${requested}" was not shown: data.${unused} is unused. Name it in props.datasetRef or remove it.` };
         }
         // Standalone views read by stored id during build. A layout resolves names only against this
         // call, then captures its datasets and presentation together in the same transaction.

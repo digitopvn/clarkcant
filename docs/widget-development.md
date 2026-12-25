@@ -1290,7 +1290,8 @@ benchmark comparison it was asked for), `show_view` takes them in `data`, under 
   or null; a number written as text (`"12%"`) stays text. A whole number with more digits than a number keeps exactly,
   such as an account number, is asked for as text. `columns` may list fields in display order; one no row has is
   refused, and so is a field named `__proto__`. Anything that does not fit is refused whole, with the reason, and
-  nothing is built.
+  nothing is built. A name no `datasetRef` uses is refused the same way, before any rows are kept, whether the view is
+  on its own or composed.
 - With `props.layout`, put the rows in the same call's top-level `data`. Every table, bar, line, donut, area and
   scatter leaf needs a `props.datasetRef` naming one of those sets. For example, a table and a bar chart can both name
   `bench` from the example above. Bar and line charts use numeric fields named in `props.series`; area and scatter charts name theirs in

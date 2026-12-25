@@ -344,7 +344,12 @@ describe("show_view with rows in a layout", () => {
     const tool = await showView();
     const nodes = [{ id: "a", label: "Draft" }, { id: "b", label: "Publish" }];
     const props = { layout: "tree", nodes, edges: [{ from: "a", to: "b" }] };
-    const result = await tool.execute({ view: "canvas.diagram@1", data, props });
+    // A diagram draws no rows, so data beside it is refused for that, not because the word looks like a layout.
+    const refused = await tool.execute({ view: "canvas.diagram@1", data, props });
+    expect(refused.text).toContain("data.locatedPhotos is unused");
+    expect(refused.text).not.toContain("composed layout");
+    expect(savedIds()).toEqual([]);
+    const result = await tool.execute({ view: "canvas.diagram@1", props });
     expect(result.text).toContain("Shown: canvas.diagram@1");
     expect(findCompositionByMessage(services.runtime.db, MESSAGE, principal.principalId)).toBeUndefined();
   });
