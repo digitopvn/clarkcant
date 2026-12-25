@@ -369,3 +369,25 @@ test("a picture drawn late takes the room kept for it, and the answer stays on t
   expect(await trayHeight()).toBe(before);
   expect(await onScreen()).toBe(true);
 });
+
+test("words drawn between the Orb's own scroll and its report do not stop the answer being followed", async ({ page }) => {
+  const { line, onScreen } = await answerUnderFourPictures(page);
+  await expect(tray(page).locator("img.cc-chip-preview")).toHaveCount(4);
+  line("user", "Bốn ảnh này chụp ở đâu?", true);
+  await expect(page.locator("[data-voice-transcript]")).toBeVisible();
+  // A browser reports a scroll on its next frame. The line is made longer before the report of its own scroll arrives.
+  await page.evaluate(() => {
+    const scroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function grow(this: Element, options?: boolean | ScrollIntoViewOptions) {
+      scroll.call(this, options);
+      if (!this.matches("[data-voice-transcript-agent]")) return;
+      Element.prototype.scrollIntoView = scroll;
+      (this as HTMLElement).style.paddingBottom = "40px";
+    };
+  });
+  line("assistant", "Cả bốn ảnh", false);
+  await expect.poll(() => page.locator("[data-voice-transcript-agent]").evaluate((element) => (element as HTMLElement).style.paddingBottom)).toBe("40px");
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  line("assistant", "Cả bốn ảnh đều chụp ở bến Bạch Đằng, ".repeat(5), true);
+  await expect.poll(onScreen).toBe(true);
+});
