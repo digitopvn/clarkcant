@@ -69,6 +69,8 @@ export type Grounded =
   | { kind: "data"; request: string | null; targets: TurnTarget[]; evidence: TurnEvidence; marks: TargetMarks };
 
 const NOTHING: TargetMarks = { state: "none", targets: [] };
+const needsNameOrPress = (question: TargetQuestion): boolean => question.kind === "which" && question.options.some((option) => option.why === "numbered");
+const knownStarts = (evidence: TurnEvidence): TurnEvidence[] => [evidence, ...(evidence.alternatives ?? [])].filter((start) => start !== undefined);
 const marked = (state: TargetMarks["state"], targets: readonly TurnTarget[]): TargetMarks => ({
   state,
   // All of a crowded canvas can be meant. Marking the first of them says so well enough.
@@ -83,12 +85,24 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
   const last = takeDone(conversationId, deps.now);
   const done = evidence === undefined || last?.clientId === undefined || evidence.snapshot.clientId === last.clientId ? last?.verb : undefined;
   const describe = describer(deps);
+  // A reassigned number cannot answer its own question, even if the newer labels are now stable.
+  const awaitingName = question !== undefined && needsNameOrPress(question);
+  if (awaitingName && !deps.isCommand(text)) {
+    const repeated = knownStarts(question.evidence).some(({ snapshot }) => {
+      if (snapshot.lens === undefined) return false;
+      const again = readLensTurn(text, snapshot.lens, deps.locale);
+      return (again?.kind === "intent" && again.intent.kind === "lens.choose") ||
+        (again?.kind === "things" && (again.verb === null || again.verb === question.words.verb) && again.numbers.some((number) => question.options.some((option) => option.number === number)));
+    });
+    if (repeated) return askByName(deps, conversationId, question);
+  }
   // Numbers on the screen were put there after whatever was asked before them, so a number is one of these.
   if (evidence?.alternatives !== undefined && !deps.isCommand(text)) {
     const lens = evidence.snapshot.lens;
     const changed = evidence.alternatives.some((other) => JSON.stringify(other?.snapshot.lens) !== JSON.stringify(lens));
-    if (changed && [evidence, ...evidence.alternatives].some((start) => start?.snapshot.lens !== undefined && readLensTurn(text, start.snapshot.lens, deps.locale) !== undefined)) {
-      return { kind: "say", say: words(deps).which([], words(deps).verb(null)), marks: marked("asking", []) };
+    if (changed) {
+      const unresolved = changedNumbers(deps, conversationId, text, evidence);
+      if (unresolved !== undefined) return unresolved;
     }
   }
   const numbered = evidence?.snapshot.lens === undefined || deps.isCommand(text) ? undefined : byNumber(deps, conversationId, text, evidence, evidence.snapshot.lens);
@@ -97,6 +111,13 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
     const answered = answerTo(question, text, evidence, describe);
     if (answered === "off") return { kind: "say", say: words(deps).leftAlone, marks: NOTHING };
     if (answered !== undefined) {
+      if (awaitingName && evidence !== undefined) {
+        const original = question.evidence.snapshot;
+        const current = evidence.snapshot;
+        if (original.clientId !== current.clientId || original.sceneId !== current.sceneId || original.surface !== current.surface) {
+          return { kind: "say", say: words(deps).leftAlone, marks: NOTHING };
+        }
+      }
       const settled = question.settled.map((targets, at) => (at === question.at ? answered : targets));
       return proceed(deps, conversationId, { ...question, settled }, question.sentence);
     }
@@ -214,20 +235,55 @@ function byName(deps: GroundingDeps, conversationId: string, text: string, evide
   return proceed(deps, conversationId, { sentence: text, words, evidence, settled: [targets], at: 0, kind: "which", options: [], asked: [] }, null);
 }
 
+function numberedTargets(deps: GroundingDeps, evidence: TurnEvidence, lens: TurnLens, numbers: readonly number[]): TurnTarget[] {
+  const things = new Map(evidence.snapshot.things.map((thing) => [thing.ref as string, thing]));
+  const describe = describer(deps);
+  return numbers.map((number): TurnTarget => {
+    const ref = lens.entries.find((entry) => entry.number === number)?.ref ?? "";
+    const thing = things.get(ref);
+    const described = thing === undefined ? undefined : describe(thing);
+    return { ref, label: (described?.title ?? described?.name ?? thing?.label ?? "").replace(/\s+/g, " ").trim().slice(0, 60), itemId: thing?.itemId ?? null, why: "numbered", number };
+  });
+}
+
+function askByName(deps: GroundingDeps, conversationId: string, question: TargetQuestion): Grounded {
+  askTarget(conversationId, question, deps.now);
+  const say = words(deps);
+  return { kind: "say", say: say.which([], say.verb(question.words.verb)), marks: marked("asking", []) };
+}
+
+/** Keep the request and the possible targets, without assigning yet another set of numbers to them. */
+function changedNumbers(deps: GroundingDeps, conversationId: string, text: string, evidence: TurnEvidence): Grounded | undefined {
+  const readings = knownStarts(evidence).flatMap((start) => {
+    const lens = start.snapshot.lens;
+    if (lens === undefined) return [];
+    const turn = readLensTurn(text, lens, deps.locale);
+    return turn === undefined ? [] : [{ start, lens, turn }];
+  });
+  if (readings.length === 0) return undefined;
+  const first = readings.find(({ turn }) => turn.kind === "things");
+  if (first?.turn.kind === "things") {
+    const { verb, numbers } = first.turn;
+    const options = new Map<string, TurnTarget>();
+    for (const { start, lens, turn } of readings) {
+      if (turn.kind !== "things" || turn.verb !== verb || turn.numbers.length !== numbers.length) continue;
+      for (const target of numberedTargets(deps, start, lens, turn.numbers)) options.set(target.ref, target);
+    }
+    return askByName(deps, conversationId, {
+      sentence: text, evidence, settled: [undefined], at: 0, kind: "which", options: [...options.values()], asked: [0],
+      words: { verb, references: [{ by: "this", place: null, count: numbers.length, named: "", part: null }] },
+    });
+  }
+  return { kind: "say", say: words(deps).which([], words(deps).verb(null)), marks: marked("asking", []) };
+}
+
 /** What is said to the numbers on the screen, or `undefined` when it is about something else. */
 function byNumber(deps: GroundingDeps, conversationId: string, text: string, evidence: TurnEvidence, lens: TurnLens): Grounded | undefined {
   const turn = readLensTurn(text, lens, deps.locale);
   if (turn === undefined) return undefined;
   if (turn.kind === "say") return { kind: "say", say: turn.say, marks: NOTHING };
   if (turn.kind === "intent") return { kind: "intent", intent: turn.intent, marks: NOTHING };
-  const things = new Map(evidence.snapshot.things.map((thing) => [thing.ref as string, thing]));
-  const describe = describer(deps);
-  const targets = turn.numbers.map((number): TurnTarget => {
-    const ref = lens.entries.find((entry) => entry.number === number)?.ref ?? "";
-    const thing = things.get(ref);
-    const described = thing === undefined ? undefined : describe(thing);
-    return { ref, label: (described?.title ?? described?.name ?? thing?.label ?? "").replace(/\s+/g, " ").trim().slice(0, 60), itemId: thing?.itemId ?? null, why: "numbered", number };
-  });
+  const targets = numberedTargets(deps, evidence, lens, turn.numbers);
   // Seen as the sentence began and not there now: the numbers that still stand stay up to choose from.
   const gone = targets.filter((target) => standing(deps, target, evidence) !== "there").flatMap((target) => target.number ?? []);
   if (gone.length > 0) return { kind: "say", say: numbersGone(lens, gone, deps.locale), marks: NOTHING };
@@ -277,6 +333,7 @@ function answerTo(question: TargetQuestion, text: string, evidence: TurnEvidence
   const spokenOf = (option: TurnTarget): RecallCandidate => describe({ ref: option.ref, label: option.label, kind: option.ref.startsWith("item:") ? "item" : "widget", itemId: option.itemId as never });
   const called = said.kind !== "" && options.map(spokenOf).some(({ title, name }) => [title, name].some((own) => own !== null && foldRecallText(own) === foldRecallText(text)));
   if (places?.ok === true && !called) {
+    if (needsNameOrPress(question)) return undefined;
     const chosen = places.places.flatMap((place) => options[place - 1] ?? []);
     // "Ảnh số 2" is number two only when number two can be a picture.
     const ofKind = said.kind === "" ? [] : recallSceneItems(said.kind, options.map((option) => ({ ...spokenOf(option), itemId: option.ref }))).map((match) => match.itemId);
@@ -291,7 +348,7 @@ function answerTo(question: TargetQuestion, text: string, evidence: TurnEvidence
   const now = evidence ?? question.evidence;
   const limited: TurnEvidence = options.length === 0 ? now : { ...now, snapshot: { ...now.snapshot, things: now.snapshot.things.filter((thing) => options.some((option) => option.ref === thing.ref)) } };
   const pointed = evidence !== undefined && evidence.pressed.length > 0 && again === undefined ? [{ by: "this" as const, place: null, count, named: "", part: null }] : again?.references;
-  if (pointed?.length === 1) {
+  if (pointed?.length === 1 && !needsNameOrPress(question)) {
     // What it is seen from need not be one of those asked about: "cái bên phải ảnh biển".
     const beside = pointed[0]?.near !== undefined;
     const [outcome] = resolveReferences(pointed, beside ? now : limited, describe);
@@ -339,10 +396,15 @@ function proceed(deps: GroundingDeps, conversationId: string, question: TargetQu
       const options = choices[at]?.length || read.references[at]?.part != null ? (choices[at] ?? []) : everythingWhole(deps, evidence);
       return ask(at, "which", options, say.which(options, verb));
     }
-    const states = targets.map((target) => ({ target, now: standing(deps, target, evidence) }));
+    const states = targets.map((target) => {
+      // A number can appear between starts, and the same candidate can appear at different revisions.
+      const starts = target.number === undefined ? [evidence] : knownStarts(evidence);
+      const now = starts.map((start) => standing(deps, target, start)).find((state) => state !== "there") ?? "there";
+      return { target, now };
+    });
     const gone = states.find((entry) => entry.now === "gone")?.target;
     if (gone !== undefined) return asked ? { kind: "say", say: say.goneAgain(gone.label), marks: marked("gone", [gone]) } : ask(at, "gone", [], say.gone(gone.label, verb), [gone]);
-    if (asked) continue;
+    if (asked && !needsNameOrPress(question)) continue;
     // Names and numbers can bypass the spatial resolver. They still have to agree across possible starts.
     if (targets.some((target) => (target.why === "numbered" || target.why === "named") && evidence.alternatives?.some((other) => other === undefined || !sameTarget(evidence.snapshot, other.snapshot, target, target)))) {
       return ask(at, "which", targets, say.which(targets, verb));
@@ -373,7 +435,7 @@ function proceed(deps: GroundingDeps, conversationId: string, question: TargetQu
  * this way. A row that was chosen by its own number is that row, and the item around it is never taken instead.
  */
 function wholeOf(deps: GroundingDeps, target: TurnTarget): TurnTarget {
-  if (target.itemId === null || target.ref === `item:${target.itemId}` || target.why === "numbered" || target.why === "selected") return target;
+  if (target.itemId === null || target.ref === `item:${target.itemId}` || target.number !== undefined || target.why === "selected") return target;
   const item = deps.candidates.find((candidate) => candidate.itemId === target.itemId);
   return { ...target, ref: `item:${target.itemId}`, label: (item?.title ?? item?.name ?? target.label).slice(0, 60) };
 }
