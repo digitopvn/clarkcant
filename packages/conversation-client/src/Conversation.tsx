@@ -956,7 +956,7 @@ export function Conversation({
     screens: { tells: screens.tells, canNotify },
     // A notification leads to what it was about: the inbox opens on that notice or waiting item.
     onOpenInbox: (target) => appIntents.clickIntent("inbox.open", target === undefined ? undefined : { inboxTarget: target }),
-    onNoticesArrived: readAgainIn,
+    onArrivedIn: readAgainIn,
   });
   // Re-derived from the current locale on every render rather than memoized: a language switch mid-typewriter
   // must show the new language's phrases, not finish the cycle in the one that was active when it started.

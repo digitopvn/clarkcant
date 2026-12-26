@@ -547,6 +547,24 @@ test("an approval from another conversation is decided from the inbox without le
   await expect(card.locator("[data-approve]")).toHaveCount(0);
 });
 
+// The node can ask after the page last read the conversation: a spoken task whose question is posted once the
+// person has ended Voice, or anything started from somewhere else. The inbox poll is what tells the open page.
+test("a question the node asks by itself appears in the open conversation", async ({ page }) => {
+  await openApp(page);
+  await drainWaiting(page);
+  const headers = { authorization: `Bearer ${token()}` };
+  const created = await page.request.post(`${GATEWAY}/conversations`, { headers, data: { title: "Câu hỏi đến sau" } });
+  const { conversationId } = (await created.json()) as { conversationId: string };
+  await page.evaluate((id) => window.sessionStorage.setItem("cc_conversation", id), conversationId);
+  await openApp(page);
+  await expect(page.locator("[data-host-card]")).toHaveCount(0);
+
+  const asked = await page.request.post(`${GATEWAY}/conversations/${conversationId}/messages`, { headers, data: { text: "hỏi tôi" } });
+  expect(asked.ok()).toBe(true);
+
+  await expect(page.getByText("Bạn muốn tôi mở dự án nào?").first()).toBeVisible({ timeout: 20_000 });
+});
+
 /**
  * An action whose outcome nobody saw leaves one notice that asks the person, and the answer is theirs to give.
  *

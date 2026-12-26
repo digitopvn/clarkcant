@@ -6,6 +6,7 @@ import { GatewayError } from "../src/api.ts";
 import { MESSAGES_EN, MESSAGES_VI, type MessageKey } from "../src/i18n/messages.ts";
 import {
   canOpenOtherConversation,
+  conversationsWithArrivals,
   decideFailureCategory,
   decideFailureMessageKey,
   inboxMarkState,
@@ -464,5 +465,25 @@ describe("a notice's details, as Copy details writes them", () => {
     expect(text).toBe(
       ["Thông báo: Nhắc việc đã chạy", "Nguồn: Việc nền · Kết quả", "Mức độ: Thành công", `Thời điểm: ${READ_AT}`, "Về: Việc tự động · intent_1"].join("\n"),
     );
+  });
+});
+describe("the conversations something arrived in", () => {
+  const instant = "2026-10-01T00:00:00.000Z" as Instant;
+  const question = (questionId: string, conversationId: string): WaitingItem =>
+    ({ kind: "question", questionId, conversationId, prompt: "?", requestedAt: instant });
+
+  it("counts a newly waiting question or approval, once", () => {
+    const waiting = [question("q_1", "conv_a")];
+    expect(conversationsWithArrivals({ notices: [], waiting }, new Set())).toEqual(["conv_a"]);
+    expect(conversationsWithArrivals({ notices: [], waiting }, new Set(waiting.map(waitingKey)))).toEqual([]);
+  });
+
+  it("names each conversation once across notices and waiting items, and none for what belongs to none", () => {
+    const install = { kind: "install-approval", approvalId: "appr_1" } as unknown as WaitingItem;
+    const inbox = {
+      notices: [{ noticeId: "n_1", conversationId: "conv_a" }, { noticeId: "n_2" }],
+      waiting: [question("q_2", "conv_a"), question("q_3", "conv_b"), install],
+    };
+    expect(conversationsWithArrivals(inbox, new Set())).toEqual(["conv_a", "conv_b"]);
   });
 });

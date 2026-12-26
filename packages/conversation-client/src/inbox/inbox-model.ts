@@ -126,6 +126,25 @@ export function waitingKey(item: WaitingItem): string {
 }
 
 /**
+ * The conversations something arrived in since the last read: a notice, or something that now waits for the person (a
+ * question, an approval). `knownIds` holds `notice:<id>` and `waitingKey` values, so each is reported once.
+ */
+export function conversationsWithArrivals(
+  inbox: { notices: readonly { noticeId: string; conversationId?: string | undefined }[]; waiting: readonly WaitingItem[] },
+  knownIds: ReadonlySet<string>,
+): string[] {
+  const found = new Set<string>();
+  for (const notice of inbox.notices) {
+    if (notice.conversationId !== undefined && !knownIds.has(`notice:${notice.noticeId}`)) found.add(notice.conversationId);
+  }
+  for (const item of inbox.waiting) {
+    // An approval for a package or an install belongs to no conversation.
+    if ("conversationId" in item && item.conversationId !== undefined && !knownIds.has(waitingKey(item))) found.add(item.conversationId);
+  }
+  return [...found];
+}
+
+/**
  * How long ago something happened, as a person says it.
  *
  * Coarse on purpose: "3 minutes ago" is what a glance needs, and a precise timestamp is one hover away in the
