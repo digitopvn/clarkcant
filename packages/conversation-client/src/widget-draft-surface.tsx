@@ -1,6 +1,7 @@
 /**
  * A note or form drawn with the draft the node keeps for it: it waits for the kept words before it can be typed in,
- * says when they could not be kept and why, and asks which to keep when another window wrote different ones.
+ * says when they could not be kept and why, asks which to keep when another window wrote different ones, and says when
+ * another window already sent a form's words.
  */
 
 import { Fragment, type ReactElement, useCallback, useEffect, useRef, useSyncExternalStore } from "react";
@@ -65,6 +66,11 @@ export function DraftedWidget({
             </button>
           </div>
         </div>
+      )}
+      {held.sentElsewhere !== undefined && (
+        <p className="cc-freshness" data-draft-sent-elsewhere={held.sentElsewhere} role="status">
+          {t(held.sentElsewhere === "done" ? "widgets.draft.sentElsewhere" : "widgets.draft.sentElsewhereWaiting")}
+        </p>
       )}
       {(held.save === "failed" || held.save === "refused" || held.save === "gone") && (
         <p className="cc-freshness" data-draft-unkept={held.save} role="status">

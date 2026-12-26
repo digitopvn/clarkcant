@@ -7,6 +7,7 @@ import {
   type Instant,
   MAX_DETAIL_ITEMS,
   MAX_MAP_FEATURES,
+  MAX_SAVED_TOOL_CELL_TEXT,
   MAX_SAVED_TOOL_FALLBACK,
   MAX_SAVED_TOOL_FIELDS,
   MAX_SAVED_TOOL_NAME,
@@ -99,6 +100,18 @@ function fieldOf(key: string, label: string, cells: readonly SavedToolCell[], re
   return { key, label: label.slice(0, 120), type, cell, ...(unit === undefined || type !== "number" ? {} : { unit }), required };
 }
 
+/**
+ * Rows as an input asks for them, which is what an example is kept from. A line a card was drawn without, or a column the
+ * tool does not ask for, is not in them, and text longer than an example may hold is cut short and marked.
+ */
+function askedFor(rows: readonly SavedToolRow[], fields: readonly SavedToolField[]): SavedToolRow[] {
+  return rows.map((row) => Object.fromEntries(fields.flatMap(({ key }) => {
+    if (!Object.hasOwn(row, key)) return [];
+    const cell = row[key] ?? null;
+    return [[key, typeof cell === "string" ? clipWithMarker(cell, MAX_SAVED_TOOL_CELL_TEXT, "…") : cell]];
+  })));
+}
+
 /* ------------------------------------------------------------------ *
  * What is being collected
  * ------------------------------------------------------------------ */
@@ -155,7 +168,7 @@ class Extraction {
     const base = label.slice(0, 110);
     let name = base;
     for (let count = 2; taken.has(name); count += 1) name = `${base} ${String(count)}`;
-    const added: Collected = { input: { inputId, label: name, rows: many ? "many" : "one", maxRows, fields }, rows };
+    const added: Collected = { input: { inputId, label: name, rows: many ? "many" : "one", maxRows, fields }, rows: askedFor(rows, fields) };
     this.inputs.push(added);
     this.values.add(rows);
     for (const field of fields) this.fieldNames.add(field.key);

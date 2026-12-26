@@ -100,6 +100,42 @@ describe("the draft store", () => {
     expect(node.writes).toEqual([{ instanceId: "w1", draft: { body: "half a sent" }, keepalive: true }]);
   });
 
+  it("does not leave a draft too large to be sent on leaving waiting for a pause", async () => {
+    // A browser refuses a `keepalive` body over 64 KiB, so what waits for the page to go would be lost with it.
+    const node = fakeNode();
+    const time = clock();
+    const store = createDraftStore(node.node, { schedule: time.schedule });
+    store.load("conv", "w1");
+    await settle();
+    // Under the limit in characters and over it in bytes: what is counted is what is sent.
+    const long = { values: Object.fromEntries(Array.from({ length: 8 }, (_, at) => [`part${String(at)}`, "ệ".repeat(3_000)])) };
+    store.change("conv", "w1", long);
+    expect(node.writes.map((write) => write.draft)).toEqual([long]);
+    await settle();
+
+    const longer = { values: { ...long.values, part0: `${"ệ".repeat(3_000)}a` } };
+    store.change("conv", "w1", longer);
+    expect(node.writes.map((write) => write.draft)).toEqual([long, longer]);
+  });
+
+  it("sends a last write the browser would refuse without keepalive", async () => {
+    const node = fakeNode();
+    const time = clock();
+    const store = createDraftStore(node.node, { schedule: time.schedule });
+    store.load("conv", "w1");
+    await settle();
+    const long = { values: { notes: "a".repeat(70_000) } };
+    store.change("conv", "w1", { values: { notes: "a" } });
+    // Typed while the node is away, so it is still unwritten when the page goes.
+    node.offline(true);
+    await time.pass();
+    store.change("conv", "w1", long);
+    await time.pass();
+    node.offline(false);
+    store.flushAll({ keepalive: true });
+    expect(node.writes.at(-1)).toEqual({ instanceId: "w1", draft: long, keepalive: false });
+  });
+
   it("asks the person which words to keep when another window wrote different ones", async () => {
     const node = fakeNode();
     const time = clock();
@@ -266,5 +302,63 @@ describe("the draft store", () => {
     store.awaitApproval("conv", "w1", sent, "appr_2");
     await time.pass();
     expect(node.held.get("w1")?.draft).toEqual({ values: { who: "Binh" } });
+  });
+
+  it("drops a form's values that another window sent, so they are not sent again", async () => {
+    const node = fakeNode();
+    const time = clock();
+    const store = createDraftStore(node.node, { schedule: time.schedule });
+    store.load("conv", "w1");
+    await settle();
+    store.change("conv", "w1", { values: { who: "An" } });
+    await time.pass();
+    await expect(store.recheckForm("conv", "w1")).resolves.toBe(false);
+
+    // The other window sent these values, so the node dropped the draft.
+    node.held.set("w1", { version: 2, draft: null });
+    const before = store.snapshot("conv", "w1").generation;
+    await expect(store.recheckForm("conv", "w1")).resolves.toBe(true);
+    expect(store.snapshot("conv", "w1")).toMatchObject({ draft: undefined, sentElsewhere: "done", generation: before + 1 });
+    await time.pass();
+    expect(node.held.get("w1")).toEqual({ version: 2, draft: null });
+
+    // New words are a new send, and nothing is said about the old one.
+    store.change("conv", "w1", { values: { who: "Binh" } });
+    expect(store.snapshot("conv", "w1").sentElsewhere).toBeUndefined();
+  });
+
+  it("answers every read begun before another window's send was seen that the form no longer stands", async () => {
+    const node = fakeNode();
+    const time = clock();
+    const store = createDraftStore(node.node, { schedule: time.schedule });
+    store.load("conv", "w1");
+    await settle();
+    store.change("conv", "w1", { values: { who: "An" } });
+    await time.pass();
+    node.held.set("w1", { version: 2, draft: null });
+    // One as the window is returned to, and one as Send is pressed in the same moment.
+    const onReturn = store.recheckForm("conv", "w1");
+    const onPress = store.recheckForm("conv", "w1");
+    await expect(onReturn).resolves.toBe(true);
+    await expect(onPress).resolves.toBe(true);
+  });
+
+  it("says a form's values are waiting on an approval another window asked for, and keeps them", async () => {
+    const node = fakeNode();
+    const time = clock();
+    const store = createDraftStore(node.node, { schedule: time.schedule });
+    store.load("conv", "w1");
+    await settle();
+    store.change("conv", "w1", { values: { who: "An" } });
+    await time.pass();
+    node.held.set("w1", { version: 2, draft: { values: { who: "An" }, awaitingApproval: "appr_1" } });
+    await expect(store.recheckForm("conv", "w1")).resolves.toBe(true);
+    expect(store.snapshot("conv", "w1")).toMatchObject({ draft: { values: { who: "An" }, awaitingApproval: "appr_1" }, sentElsewhere: "waiting" });
+    expect(store.snapshot("conv", "w1").conflict).toBeUndefined();
+
+    // Other values written elsewhere are the person's to choose between, before these are sent.
+    node.held.set("w1", { version: 3, draft: { values: { who: "Chi" } } });
+    await expect(store.recheckForm("conv", "w1")).resolves.toBe(true);
+    expect(store.snapshot("conv", "w1").conflict).toMatchObject({ draft: { values: { who: "Chi" } } });
   });
 });

@@ -165,6 +165,18 @@ describe("placing a chart", () => {
     );
   });
 
+  it.each(["canvas.line@1", "canvas.bar@1", "canvas.donut@1", "canvas.table@1"])("refuses a %s over a dataset that is not there, or is someone else's", async (definitionId) => {
+    dataset("ds_theirs", USAGE, "prin_someone_else");
+    const before = instanceRows();
+    for (const datasetRef of ["ds_missing", "ds_theirs"]) {
+      await expect(place(definitionId, { datasetRef })).rejects.toThrow(
+        new Error(`${definitionId} cannot be shown: dataset "${datasetRef}" is not on this node, or is not yours to read`),
+      );
+    }
+    expect(instanceRows()).toBe(before);
+    await expect(place(definitionId, { datasetRef: "ds_usage" })).resolves.toBeDefined();
+  });
+
   it("does not read another principal's dataset", async () => {
     dataset("ds_theirs", USAGE, "prin_someone_else");
     await expect(place(AREA_CHART.id, { ...AREA_PROPS, datasetRef: "ds_theirs" })).rejects.toThrow("is not yours to read");

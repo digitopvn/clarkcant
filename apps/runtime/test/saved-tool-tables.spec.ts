@@ -391,6 +391,9 @@ describe("a tool made from tables a person changed", () => {
     const draft = await first.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId });
     expect(draft.body.leftOut).toEqual([{ what: "Still", reason: "pictures" }]);
     expect(draft.body.words.map((word) => word.text)).toEqual(expect.arrayContaining(["Shorten every scene by 10%", "recorded for the scene as it was", "Export the shot plan and cut the film in your editor", "How should it move?", "Slow pan"]));
+    // Example rows carry what the tool asks for, so the column it leaves out is not in them either.
+    const sampled = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Shot plan with an example", sampleInputs: ["data-1"] });
+    expect(sampled.status, JSON.stringify(sampled.body)).toBe(201);
     const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Shot plan" });
     expect(saved.status, JSON.stringify(saved.body)).toBe(201);
     expect(JSON.stringify(await exported(first, saved.body.toolId))).not.toMatch(/Opening|Welcome|"s1"|your message/u);

@@ -117,3 +117,46 @@ test("a Save typed over an older note is held for the person, and neither window
   await expect(note.locator("[data-note-status]")).toHaveAttribute("data-note-status", "saved");
   await expect(area).toHaveValue("Bản nháp chung");
 });
+
+test("a form sent from one window is not sent again from another that still shows its values", async ({ page, context }) => {
+  await openApp(page);
+  await say(page, "đặt biểu mẫu");
+  const form = page.locator("[data-widget-role='form']").last();
+  const topic = form.getByLabel(/^Chủ đề/u);
+  await expect(topic).toBeVisible({ timeout: 20_000 });
+  // The write that carries both fields, whichever one the node happens to take first.
+  const kept = page.waitForResponse(
+    (response) => response.url().endsWith("/draft") && response.ok() && (response.request().postData() ?? "").includes("2026-10-05"),
+  );
+  await topic.fill("Rà soát quý");
+  await form.getByLabel(/^Ngày họp/u).fill("2026-10-05");
+  await kept;
+
+  // Two more windows read the same values before they are sent.
+  const [pressing, returning] = [await context.newPage(), await context.newPage()];
+  for (const window of [pressing, returning]) {
+    await openApp(window);
+    await window.getByRole("button", { name: /Mở lại cuộc trò chuyện gần nhất/u }).click();
+    await expect(window.locator("[data-widget-role='form']").last().getByLabel(/^Chủ đề/u)).toHaveValue("Rà soát quý", { timeout: 20_000 });
+  }
+
+  await form.locator("[data-form-submit]").click();
+  await expect(form.locator("[data-form-result='done']")).toBeVisible({ timeout: 30_000 });
+
+  // Pressing Send where the old values still show sends nothing, and says why.
+  let sentAgain = 0;
+  pressing.on("request", (request) => {
+    if (request.method() === "POST" && /\/widgets\/[^/]+\/actions$/u.test(request.url())) sentAgain += 1;
+  });
+  const pressed = pressing.locator("[data-widget-role='form']").last();
+  await pressed.locator("[data-form-submit]").click();
+  await expect(pressed.locator("..").locator("[data-draft-sent-elsewhere='done']")).toBeVisible();
+  await expect(pressed.getByLabel(/^Chủ đề/u)).toHaveValue("");
+  expect(sentAgain).toBe(0);
+
+  // A window that is only returned to reads again too.
+  await returning.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const back = returning.locator("[data-widget-role='form']").last();
+  await expect(back.locator("..").locator("[data-draft-sent-elsewhere='done']")).toBeVisible();
+  await expect(back.getByLabel(/^Chủ đề/u)).toHaveValue("");
+});

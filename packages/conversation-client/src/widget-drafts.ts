@@ -31,6 +31,8 @@ export interface HeldDraft {
   save: "idle" | "saving" | "kept" | "failed" | "refused" | "gone";
   /** Another window's draft, waiting for the person to choose between it and theirs. */
   conflict: WidgetDraftRead | undefined;
+  /** A form's values were sent from another window: `done` once nothing is left to send, `waiting` while on an approval. */
+  sentElsewhere?: "done" | "waiting" | undefined;
 }
 
 export interface DraftStore {
@@ -53,6 +55,11 @@ export interface DraftStore {
    * says something else is written back, so its words are not lost.
    */
   recheck(conversationId: string, instanceId: string, saved?: Record<string, unknown>): void;
+  /**
+   * Reads a form's draft again, when the page is returned to and before the form is sent: another window may have sent
+   * the same values. True when what was drawn no longer stands, so it is not to be sent as it was.
+   */
+  recheckForm(conversationId: string, instanceId: string): Promise<boolean>;
   keepMine(conversationId: string, instanceId: string): void;
   takeTheirs(conversationId: string, instanceId: string): void;
   flushAll(options?: { keepalive?: true }): void;
@@ -71,6 +78,13 @@ function refusedForGood(cause: unknown): "gone" | "refused" | undefined {
   if (!(cause instanceof GatewayError) || cause.status < 400 || cause.status >= 500 || PASSING_STATUS.has(cause.status)) return undefined;
   return cause.status === 404 ? "gone" : "refused";
 }
+
+/**
+ * A browser refuses to send a `keepalive` body that would put more than 64 KiB in flight, so a draft near that size
+ * cannot be left for the write a page makes as it goes. The margin is for the page's other leaving requests.
+ */
+const LEAVING_BODY_MAX = 60 * 1024;
+const fitsLeaving = (request: unknown): boolean => new TextEncoder().encode(JSON.stringify(request)).byteLength <= LEAVING_BODY_MAX;
 
 const sameDraft = (one: Record<string, unknown>, other: Record<string, unknown>): boolean => JSON.stringify(one) === JSON.stringify(other);
 
@@ -124,13 +138,10 @@ export function createDraftStore(
     entry.dirty = false;
     entry.writing = true;
     hold(entry, { save: "saving" });
+    const request = { expectedVersion, draft: sending ?? null, ...(sending === undefined || baseRevision === undefined ? {} : { baseRevision }) };
+    // Sent as an ordinary request when too large to outlive the page: it may still arrive, and `keepalive` cannot.
     void node
-      .write(
-        entry.conversationId,
-        entry.instanceId,
-        { expectedVersion, draft: sending ?? null, ...(sending === undefined || baseRevision === undefined ? {} : { baseRevision }) },
-        how,
-      )
+      .write(entry.conversationId, entry.instanceId, request, how.keepalive === true && !fitsLeaving(request) ? {} : how)
       .then(({ version }) => {
         entry.writing = false;
         entry.version = version;
@@ -156,6 +167,35 @@ export function createDraftStore(
         hold(entry, { save: forGood ?? "failed" });
         if (forGood === undefined) wait(entry, RETRY_DELAY_MS);
       });
+  };
+
+  /** Reads a draft again, and hands it on when it changed and nothing here is still to be written. */
+  const reread = (conversationId: string, instanceId: string, apply: (entry: Entry, read: WidgetDraftRead) => boolean): Promise<boolean> => {
+    const entry = entries.get(keyOf(conversationId, instanceId));
+    // Words still to be written find out what changed when they are written.
+    const busy = (held: Entry): boolean => held.dirty || held.writing || held.held.conflict !== undefined;
+    if (entry === undefined || entry.held.status !== "ready" || busy(entry)) return Promise.resolve(false);
+    return node.read(conversationId, instanceId).then(
+      (read) => {
+        if (busy(entry) || read.version === entry.version) return false;
+        entry.version = read.version;
+        return apply(entry, read);
+      },
+      // Not readable now: the next write is checked against the node's count anyway.
+      () => false,
+    );
+  };
+
+  /** Another window's draft differs from what is here: the person chooses. One that only this page lacks is taken. */
+  const takeOrAsk = (entry: Entry, read: WidgetDraftRead & { draft: Record<string, unknown> }): boolean => {
+    const mine = entry.held.draft;
+    if (mine !== undefined && !sameDraft(mine, read.draft)) {
+      hold(entry, { conflict: read, save: "idle" });
+      return true;
+    }
+    const generation = entry.held.generation + (mine === undefined ? 1 : 0);
+    hold(entry, { draft: read.draft, baseRevision: read.baseRevision, save: "kept", generation });
+    return mine === undefined;
   };
 
   return {
@@ -184,8 +224,16 @@ export function createDraftStore(
       const entry = entries.get(keyOf(conversationId, instanceId));
       if (entry === undefined) return;
       entry.dirty = true;
-      hold(entry, { draft, baseRevision: draft === undefined ? undefined : baseRevision });
-      wait(entry, WRITE_DELAY_MS);
+      hold(entry, { draft, baseRevision: draft === undefined ? undefined : baseRevision, sentElsewhere: undefined });
+      if (draft === undefined || entry.held.save === "failed" || fitsLeaving({ draft })) {
+        wait(entry, WRITE_DELAY_MS);
+        return;
+      }
+      // Too large for the leaving write, so it is not left waiting for a pause: it goes now, or as soon as the write in
+      // flight is answered.
+      entry.cancel?.();
+      entry.cancel = undefined;
+      write(entry, {});
     },
     settle(conversationId, instanceId, sent, baseRevision) {
       const entry = entries.get(keyOf(conversationId, instanceId));
@@ -212,35 +260,39 @@ export function createDraftStore(
       write(entry, {});
     },
     recheck(conversationId, instanceId, saved) {
-      const entry = entries.get(keyOf(conversationId, instanceId));
-      // Words still to be written find out what changed when they are written.
-      const busy = (): boolean => entry === undefined || entry.dirty || entry.writing || entry.held.conflict !== undefined;
-      if (entry === undefined || entry.held.status !== "ready" || busy()) return;
-      void node.read(conversationId, instanceId).then(
-        (read) => {
-          if (busy() || read.version === entry.version) return;
-          entry.version = read.version;
-          const mine = entry.held.draft;
-          if (read.draft === undefined) {
-            if (mine === undefined) return;
-            if (saved !== undefined && sameDraft(mine, saved)) {
-              hold(entry, { draft: undefined, baseRevision: undefined, save: "idle" });
-              return;
-            }
-            entry.dirty = true;
-            write(entry, {});
-            return;
-          }
-          if (mine !== undefined && !sameDraft(mine, read.draft)) {
-            hold(entry, { conflict: read, save: "idle" });
-            return;
-          }
-          const generation = entry.held.generation + (mine === undefined ? 1 : 0);
-          hold(entry, { draft: read.draft, baseRevision: read.baseRevision, save: "kept", generation });
-        },
-        // Not readable now: the next write is checked against the node's count anyway.
-        () => undefined,
-      );
+      void reread(conversationId, instanceId, (entry, read) => {
+        if (read.draft !== undefined) return takeOrAsk(entry, { ...read, draft: read.draft });
+        const mine = entry.held.draft;
+        if (mine === undefined) return false;
+        if (saved !== undefined && sameDraft(mine, saved)) {
+          hold(entry, { draft: undefined, baseRevision: undefined, save: "idle" });
+          return true;
+        }
+        entry.dirty = true;
+        write(entry, {});
+        return false;
+      });
+    },
+    recheckForm(conversationId, instanceId) {
+      const redrawn = (): number | undefined => entries.get(keyOf(conversationId, instanceId))?.held.generation;
+      const drawn = redrawn();
+      // Another read, begun as the page was returned to, may be the one that found out, and have redrawn the form.
+      return reread(conversationId, instanceId, (entry, read) => {
+        const mine = entry.held.draft;
+        // The node drops a form's draft only once its values were sent.
+        if (read.draft === undefined) {
+          if (mine === undefined) return false;
+          const generation = entry.held.generation + 1;
+          hold(entry, { draft: undefined, baseRevision: undefined, save: "idle", sentElsewhere: "done", generation });
+          return true;
+        }
+        const { awaitingApproval, ...theirs } = read.draft;
+        if (typeof awaitingApproval === "string" && mine !== undefined && sameDraft(mine, theirs)) {
+          hold(entry, { draft: read.draft, save: "kept", sentElsewhere: "waiting" });
+          return true;
+        }
+        return takeOrAsk(entry, { ...read, draft: read.draft });
+      }).then((changed) => changed || redrawn() !== drawn);
     },
     keepMine(conversationId, instanceId) {
       const entry = entries.get(keyOf(conversationId, instanceId));

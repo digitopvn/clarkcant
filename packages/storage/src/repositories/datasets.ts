@@ -155,6 +155,11 @@ export function upsertDataset(
   );
 }
 
+/** Remove one person's dataset. For rows kept for a view that was then not made, which nothing names. */
+export function deleteDatasetForPrincipal(db: Database, datasetId: string, principalId: string): void {
+  db.prepare("DELETE FROM datasets WHERE dataset_id = ? AND owner_principal_id = ?").run(datasetId, principalId);
+}
+
 const DATASET_COLUMNS = "dataset_id, origin_node_id, row_count, freshness, updated_at, document";
 
 interface DatasetRow {

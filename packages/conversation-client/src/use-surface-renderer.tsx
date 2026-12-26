@@ -986,13 +986,31 @@ export function useSurfaceRenderer({
                     if (isForm && action === "submit") {
                       const values = payload.values;
                       if (typeof values === "object" && values !== null && !Array.isArray(values)) {
-                        const sent = drafts?.snapshot(conversationId, instance.instanceId).draft;
-                        runAction(conversationId, instance, boundAction, values as Record<string, unknown>, (result) => {
-                          if (result === undefined) return;
-                          // Sent and waiting on nobody: nothing is left to bring back. One waiting on a "yes" keeps it,
-                          // marked, until what was approved has run; a "no" leaves it.
-                          if (result.approvalRequired === undefined) drafts?.settle(conversationId, instance.instanceId, sent);
-                          else drafts?.awaitApproval(conversationId, instance.instanceId, sent, result.approvalRequired.approvalId);
+                        const id = instance.instanceId;
+                        const sent = drafts?.snapshot(conversationId, id).draft;
+                        const send = (): void => {
+                          runAction(conversationId, instance, boundAction, values as Record<string, unknown>, (result) => {
+                            if (result === undefined) return;
+                            // Sent and waiting on nobody: nothing is left to bring back. One waiting on a "yes" keeps
+                            // it, marked, until what was approved has run; a "no" leaves it.
+                            if (result.approvalRequired === undefined) drafts?.settle(conversationId, id, sent);
+                            else drafts?.awaitApproval(conversationId, id, sent, result.approvalRequired.approvalId);
+                          });
+                        };
+                        if (drafts === undefined) {
+                          send();
+                          return;
+                        }
+                        // Another window may have sent these values since they were drawn, so the node is asked before
+                        // they go again. Pending from the press, so a second one meanwhile sends nothing.
+                        setActionRuns((current) => ({ ...current, [id]: { pending: true } }));
+                        void drafts.recheckForm(conversationId, id).then((changed) => {
+                          if (!changed) {
+                            send();
+                            return;
+                          }
+                          setActionRuns((current) => ({ ...current, [id]: { pending: false } }));
+                          void readInstanceAgain(conversationId, id);
                         });
                       }
                       return;
@@ -1028,14 +1046,17 @@ export function useSurfaceRenderer({
               store={drafts}
               conversationId={conversationId}
               instanceId={instance.instanceId}
-              onReturn={
-                isNote
-                  ? () => {
-                      // With nothing typed there is nothing whose standing could have changed.
-                      if (drafts.snapshot(conversationId, instance.instanceId).draft !== undefined) rereadNote(conversationId, instance.instanceId);
-                    }
-                  : undefined
-              }
+              onReturn={() => {
+                // With nothing typed there is nothing whose standing could have changed.
+                if (drafts.snapshot(conversationId, instance.instanceId).draft === undefined) return;
+                if (isNote) {
+                  rereadNote(conversationId, instance.instanceId);
+                  return;
+                }
+                void drafts.recheckForm(conversationId, instance.instanceId).then((changed) => {
+                  if (changed) void readInstanceAgain(conversationId, instance.instanceId);
+                });
+              }}
             >
               {(held) => drawRenderer(Renderer, held)}
             </DraftedWidget>

@@ -31,6 +31,8 @@ export const MAX_SAVED_TOOL_NAME = 120;
 export const MAX_SAVED_TOOL_FALLBACK = 6_000;
 /** Example rows a person may choose to keep with a tool, per input. */
 export const MAX_SAVED_TOOL_SAMPLE_ROWS = 5;
+/** The longest text one example value may hold. */
+export const MAX_SAVED_TOOL_CELL_TEXT = 500;
 /** Data offered to a tool in one go. */
 export const MAX_SAVED_TOOL_SOURCES = 4;
 export const MAX_SAVED_TOOL_SOURCE_CHARS = 512 * 1024;
@@ -130,7 +132,7 @@ export const savedToolComponentSchema = z.strictObject({
 });
 export type SavedToolComponent = z.infer<typeof savedToolComponentSchema>;
 
-export const savedToolCellSchema = z.union([z.string().max(500), z.number(), z.boolean(), z.null()]);
+export const savedToolCellSchema = z.union([z.string().max(MAX_SAVED_TOOL_CELL_TEXT), z.number(), z.boolean(), z.null()]);
 export type SavedToolCell = z.infer<typeof savedToolCellSchema>;
 export type SavedToolRow = Record<string, SavedToolCell>;
 

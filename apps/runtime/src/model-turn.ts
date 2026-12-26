@@ -1332,6 +1332,8 @@ export async function createModelTurn(options: {
    * Absent, `show_view` takes no `data`.
    */
   keepStatedDataset?: (input: StatedDatasetInput) => string;
+  /** Remove rows that were kept for a view that then could not be made. */
+  discardStatedDataset?: (input: { principalId: string; datasetId: string }) => void;
   /**
    * Where a worker transcript is written.
    *
@@ -2062,11 +2064,16 @@ export async function createModelTurn(options: {
         // Standalone views read by stored id during build. A layout resolves names only against this
         // call, then captures its datasets and presentation together in the same transaction.
         const kept = new Map<string, string>();
+        // Nothing names rows kept for a view that was then not made, so they do not stay.
+        const discardKept = (): void => {
+          for (const datasetId of kept.values()) options.discardStatedDataset?.({ principalId: principal.principalId, datasetId });
+        };
         try {
           if (!overview && keepDataset !== undefined) {
             for (const dataset of stated.datasets) kept.set(dataset.name, keepDataset({ principalId: principal.principalId, dataset }));
           }
         } catch (cause) {
+          discardKept();
           return {
             text: `The view "${requested}" was not shown: the rows could not be kept: ${cause instanceof Error ? cause.message : String(cause)}.`,
           };
@@ -2089,6 +2096,7 @@ export async function createModelTurn(options: {
           flushText(turn);
           turn.segments.push({ kind: "block", block });
         } catch (cause) {
+          discardKept();
           return {
             text: `The view "${requested}" could not be built: ${cause instanceof Error ? cause.message : String(cause)}.`,
           };

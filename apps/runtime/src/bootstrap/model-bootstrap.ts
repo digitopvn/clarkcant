@@ -53,7 +53,7 @@ import { ownedResources } from "../preflight.ts";
 import type { RequestSecretDeps } from "../request-secret.ts";
 import type { SessionSearchDeps } from "../session-search.ts";
 import { registerSessionFile } from "../session-store.ts";
-import { keepStatedDataset } from "../stated-data.ts";
+import { discardStatedDataset, keepStatedDataset } from "../stated-data.ts";
 import { type NodeServices } from "../services.ts";
 import { registerNodeTools } from "../tool-catalogue.ts";
 import { conversationUiContext } from "../widget-semantic.ts";
@@ -467,6 +467,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
         },
         input,
       ),
+    discardStatedDataset: (input) => discardStatedDataset({ db: deps.services().runtime.db }, input),
     // Project guidance whose condition the conversation's work meets (#433): what its tool calls touched and what the
     // message points at. Off with `CLARKCANT_CONDITIONAL_INSTRUCTIONS=off`.
     ...(conditionalInstructionsFromEnv(deps.env) === "off"
