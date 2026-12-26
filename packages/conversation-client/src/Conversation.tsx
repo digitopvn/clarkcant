@@ -956,8 +956,9 @@ export function Conversation({
   // read that brings nothing still moves the page under the person; a reply being written is left to bring its own.
   const cardReads = useRef(new Map<string, number>());
   const showWaiting = (waiting: readonly WaitingItem[]): void => {
-    if (busy || conversationId === undefined || timeline?.conversationId !== conversationId) return;
-    const missing = waitingWithoutCard(waiting, conversationId, timeline.messages)
+    // No timeline at all is a conversation not read yet, such as one an attachment or Voice has just opened.
+    if (busy || conversationId === undefined || (timeline !== undefined && timeline.conversationId !== conversationId)) return;
+    const missing = waitingWithoutCard(waiting, conversationId, timeline?.messages ?? [])
       // A card further back than the pages held would otherwise be asked for on every poll.
       .filter((key) => (cardReads.current.get(key) ?? 0) < CARD_READS_MAX);
     if (missing.length === 0) return;
