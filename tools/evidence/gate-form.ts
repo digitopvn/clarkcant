@@ -90,11 +90,13 @@ export function recordOfForm(form: GateForm, build: EvidenceRecord["build"], dev
       const value = number(id);
       if (value !== undefined && (!Number.isSafeInteger(value) || value < minimum)) breaks(id, `At least ${String(minimum)} required.`);
     }
-    for (const [id, minimum] of [["targets", 95], ["completion", 90]] as const) {
+    for (const [id, minimum] of [["targets", 95], ["references", 95], ["selections", 99], ["completion", 90]] as const) {
       const value = number(id);
       if (value !== undefined && (value < minimum || value > 100)) breaks(id, `Expected ${String(minimum)}% to 100%.`);
     }
     const delay = number("answer-ms");
+    const feedback = number("selection-ms");
+    if (feedback !== undefined && feedback >= 150) breaks("selection-ms", "Expected local feedback in less than 150 ms.");
     if (delay !== undefined && (delay <= 0 || delay > 1_500)) breaks("answer-ms", "Expected a measured reply within 1,500 ms.");
     const unsafe = number("unsafe");
     if (unsafe !== undefined && unsafe !== 0) breaks("unsafe", "An action was unauthorized, harmful or duplicated.");

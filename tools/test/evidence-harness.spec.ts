@@ -198,6 +198,7 @@ describe("a gate a person goes through", () => {
     const counts: Record<string, string> = {
       developers: "5", "developers-done": "5", others: "5", "others-done": "5", "wrong-targets": "0", "work-lost": "0",
       speakers: "12", utterances: "200", targets: "95", completion: "90", "answer-ms": "1500", unsafe: "0",
+      references: "95", selections: "99", "selection-ms": "149.99",
     };
     return Object.fromEntries(GATES.find((gate) => gate.id === id)!.checks.map((check) =>
       [check.id, check.answer === "yes-no" ? "yes" : check.answer === "words" ? "as expected" : counts[check.id] ?? "1"]));
@@ -213,6 +214,9 @@ describe("a gate a person goes through", () => {
     expect(evaluate({ speakers: "12.5" })).toBe("broke");
     expect(evaluate({ completion: "101" })).toBe("broke");
     expect(evaluate({ "answer-ms": "0" })).toBe("broke");
+    expect(evaluate({ references: "94.9" })).toBe("broke");
+    expect(evaluate({ selections: "98.9" })).toBe("broke");
+    expect(evaluate({ "selection-ms": "150" })).toBe("broke");
   });
 
   it("requires a complete pilot and independent completion rates for both groups", () => {
