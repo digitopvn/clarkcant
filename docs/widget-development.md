@@ -3527,6 +3527,11 @@ A local isolated host with:
 `clark widget dev [dir] [--port N] [--builtin <id>]`: without `[dir]` it uses the current directory, and
 `--builtin <id>` views a catalog widget in the **same** host instead of a package on disk — details in 23.5.
 
+The viewport selector sets the width inside the frame. If space runs out, the preview shrinks to fit.
+Isolated widgets receive the selected scheme and motion tokens through `api.appearance`. System mode
+follows the browser. Reduced motion applies when either the browser or the preview requests it.
+Changing the preview leaves the system preferences and CSS media queries alone.
+
 The dev host listens only on `127.0.0.1` and has no flag to expose it on the network. It answers only requests
 addressed to `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>`, and refuses any other `Host` with `403`. That
 blocks a website that points its own name at your machine (DNS rebinding) from reading the shell's state or driving
@@ -3815,7 +3820,8 @@ A widget is not publish-ready if any of the following tests are missing:
 - error;
 - cached;
 - read-only;
-- blocked service;
+- blocked service when the package declares a service capability or the package or widget requests a capability.
+  The suite omits this check for a self-contained widget with no such capability. Offline rendering is still required.
 - offline;
 - reduced motion;
 - text fallback.
