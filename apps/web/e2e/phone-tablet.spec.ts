@@ -65,7 +65,6 @@ const lookedAt = (page: Page): Promise<unknown> =>
   }));
 
 test("work given out on the desktop is followed on the phone, noted on the tablet and taken up again as it was left", async ({ browser }) => {
-  test.skip(process.platform === "win32", "the stand-in coding agents are shell scripts, which Windows does not start");
   const bench = await openBench(browser, "chat", true);
   const { page: desktop, agents } = bench;
   try {
