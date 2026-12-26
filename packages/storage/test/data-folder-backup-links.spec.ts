@@ -248,9 +248,11 @@ describe.skipIf(process.platform === "win32")("a copy somebody wrote by hand", (
 
   /** A Mac's disk takes `A` and `a` for one name, which the list in a copy does not. */
   it.runIf(process.platform === "darwin")("writes nothing through a link whose name differs only in case", () => {
-    const folder = copyWithLinks([{ path: "Door", to: outside }, { path: "door/planted", to: "/etc/hostname" }]);
+    // The first leads within the data folder, so it is made, and the second would then be written through it.
+    mkdirSync(join(data, "sessions"), { recursive: true });
+    const folder = copyWithLinks([{ path: "Door", to: "sessions" }, { path: "door/planted", to: "kept" }]);
 
     expect(() => putBack(folder)).toThrow(DataFolderError);
-    expect(readdirSync(outside).sort()).toEqual(["inner.txt", "note.txt"]);
+    expect(readdirSync(join(data, "sessions"))).toEqual([]);
   });
 });

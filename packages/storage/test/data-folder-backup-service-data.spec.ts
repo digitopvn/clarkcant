@@ -86,7 +86,9 @@ function copiedAllButNamed(): string[] {
 
 describe.skipIf(!posix)("what a service keeps and a copy cannot hold", () => {
   it("names a folder nested too deep, and copies the rest", () => {
-    nest(held, "d", 5_000);
+    // Thousands deep is what runs out of call stack. macOS takes minutes to make and remove such a tree, and there a few
+    // hundred already pass both the depth followed and the longest path.
+    nest(held, "d", process.platform === "darwin" ? 600 : 5_000);
 
     const unread = copiedAllButNamed();
 
