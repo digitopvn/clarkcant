@@ -475,7 +475,7 @@ export const MESSAGES_TIMELINE_VI = {
   "widgets.draft.keepMine": "Giữ bản ở đây",
   "widgets.draft.takeTheirs": "Lấy bản kia",
   "widgets.draft.sentElsewhere": "Nội dung này đã được gửi từ một cửa sổ khác, nên không còn điền sẵn ở đây.",
-  "widgets.draft.sentElsewhereWaiting": "Nội dung này đã được gửi từ một cửa sổ khác và đang chờ duyệt.",
+  "widgets.draft.sentElsewhereWaiting": "Nội dung này đã được gửi từ một cửa sổ khác để chờ bạn duyệt.",
   "widgets.draft.failed": "Chưa giữ được bản nháp. Nội dung vẫn còn trên màn hình và sẽ được giữ khi Clark phản hồi lại.",
   "widgets.draft.refused":
     "Clark không nhận bản nháp này nên không giữ được. Nội dung chỉ còn trên màn hình cho tới khi bạn tải lại hoặc đóng trang: hãy rút ngắn hoặc chép lại.",
@@ -1770,7 +1770,7 @@ export const MESSAGES_TIMELINE_EN = {
   "widgets.draft.keepMine": "Keep this one",
   "widgets.draft.takeTheirs": "Use the other one",
   "widgets.draft.sentElsewhere": "This was already sent from another window, so it is no longer filled in here.",
-  "widgets.draft.sentElsewhereWaiting": "This was already sent from another window and is waiting for approval.",
+  "widgets.draft.sentElsewhereWaiting": "This was already sent from another window, to wait for your approval.",
   "widgets.draft.failed": "Your draft is not kept yet. It stays on screen and will be kept when Clark answers again.",
   "widgets.draft.refused":
     "Clark does not accept this draft, so it is not kept. It stays on screen only until you reload or close the page: shorten it or copy it.",
