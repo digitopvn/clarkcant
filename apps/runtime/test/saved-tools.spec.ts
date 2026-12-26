@@ -273,6 +273,21 @@ describe("saving a mini-app as a tool", () => {
     expect(await open("request-given", { sources: [{ sourceId: "file", name: "next.csv", text: "label,detail,value,max\nFailing,Two checks red,44,90" }] })).toEqual(["given", "given"]);
     expect(await open("request-example", { sources: [], sample: true })).toEqual(["sample", "sample"]);
   });
+
+  it("keeps example rows of cards drawn without their optional lines, and of text longer than an example holds", async () => {
+    const instanceId = compose(first, { title: "Build", layout: { kind: "stack", children: [
+      { kind: "widget", widget: "canvas.status@1", props: { title: "Build", label: "Passing", tone: "success" } },
+      { kind: "widget", widget: "canvas.progress@1", props: { title: "Coverage", value: 61, max: 100 } },
+      { kind: "widget", widget: "canvas.timeline@1", props: { title: "History", entries: [{ id: "a", at: "2026-11-03", title: "Merged", description: "long ".repeat(160).trim() }] } },
+    ] } });
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Build", sampleInputs: ["data-1", "data-2", "data-3"] });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const { recipe } = (await first.call<SavedToolDetail>("GET", `/saved-tools/${saved.body.toolId}`)).body;
+    expect(recipe?.sample?.inputs.map(({ rows }) => Object.keys(rows[0] ?? {}).sort())).toEqual([["label"], ["max", "value"], ["at", "description", "title"]]);
+    expect(recipe?.sample?.inputs[2]?.rows[0]?.description).toHaveLength(500);
+    const opened = await first.call<SavedToolOpened>("POST", `/saved-tools/${saved.body.toolId}/open`, { conversationId: "conv_first", requestId: "request-bare", sources: [], sample: true });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+  });
 });
 
 describe("the same tool in a second project on another device", () => {
