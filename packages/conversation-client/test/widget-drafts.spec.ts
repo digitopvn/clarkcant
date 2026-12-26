@@ -267,4 +267,46 @@ describe("the draft store", () => {
     await time.pass();
     expect(node.held.get("w1")?.draft).toEqual({ values: { who: "Binh" } });
   });
+
+  it("drops a form's values that another window sent, so they are not sent again", async () => {
+    const node = fakeNode();
+    const time = clock();
+    const store = createDraftStore(node.node, { schedule: time.schedule });
+    store.load("conv", "w1");
+    await settle();
+    store.change("conv", "w1", { values: { who: "An" } });
+    await time.pass();
+    await expect(store.recheckForm("conv", "w1")).resolves.toBe(false);
+
+    // The other window sent these values, so the node dropped the draft.
+    node.held.set("w1", { version: 2, draft: null });
+    const before = store.snapshot("conv", "w1").generation;
+    await expect(store.recheckForm("conv", "w1")).resolves.toBe(true);
+    expect(store.snapshot("conv", "w1")).toMatchObject({ draft: undefined, sentElsewhere: "done", generation: before + 1 });
+    await time.pass();
+    expect(node.held.get("w1")).toEqual({ version: 2, draft: null });
+
+    // New words are a new send, and nothing is said about the old one.
+    store.change("conv", "w1", { values: { who: "Binh" } });
+    expect(store.snapshot("conv", "w1").sentElsewhere).toBeUndefined();
+  });
+
+  it("says a form's values are waiting on an approval another window asked for, and keeps them", async () => {
+    const node = fakeNode();
+    const time = clock();
+    const store = createDraftStore(node.node, { schedule: time.schedule });
+    store.load("conv", "w1");
+    await settle();
+    store.change("conv", "w1", { values: { who: "An" } });
+    await time.pass();
+    node.held.set("w1", { version: 2, draft: { values: { who: "An" }, awaitingApproval: "appr_1" } });
+    await expect(store.recheckForm("conv", "w1")).resolves.toBe(true);
+    expect(store.snapshot("conv", "w1")).toMatchObject({ draft: { values: { who: "An" }, awaitingApproval: "appr_1" }, sentElsewhere: "waiting" });
+    expect(store.snapshot("conv", "w1").conflict).toBeUndefined();
+
+    // Other values written elsewhere are the person's to choose between, before these are sent.
+    node.held.set("w1", { version: 3, draft: { values: { who: "Chi" } } });
+    await expect(store.recheckForm("conv", "w1")).resolves.toBe(true);
+    expect(store.snapshot("conv", "w1").conflict).toMatchObject({ draft: { values: { who: "Chi" } } });
+  });
 });
