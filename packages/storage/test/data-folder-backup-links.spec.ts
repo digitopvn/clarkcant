@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -140,5 +140,27 @@ describe.skipIf(process.platform === "win32")("a copy of what a running service 
 
     expect(() => restoreDataFolder({ backup: backup.folder, dataDir: data, now: () => AT })).toThrow(DataFolderError);
     expect(readFileSync(join(held, "note.txt"), "utf8")).toBe("written since");
+  });
+
+  it("is not walked through its links when it is put back", () => {
+    symlinkSync(outside, join(held, "up"));
+    // Two links to their own folder: a walk that follows them has twice as far to go at every step.
+    symlinkSync(".", join(held, "a"));
+    symlinkSync(".", join(held, "b"));
+    const backup = backUp();
+    const beyond = realpathSync(outside);
+    const reached: string[] = [];
+    meanwhile.before = (path) => {
+      try {
+        if (realpathSync(path).startsWith(beyond)) reached.push(path);
+      } catch {
+        // Not there yet: a file about to be made.
+      }
+    };
+
+    restoreDataFolder({ backup: backup.folder, dataDir: data, now: () => AT });
+
+    expect(reached).toEqual([]);
+    expect(readlinkSync(join(held, "up"))).toBe(outside);
   });
 });

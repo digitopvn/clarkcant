@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createBackup, digestOfFile, digestOfOpened, verifyBackup, type BackupManifest } from "./backup.ts";
 import { openDatabase } from "./db.ts";
 import { MIGRATIONS, recordedOldestBuild } from "./migrate.ts";
-import { ChangedMeanwhile, holdFolder, openFile, openFileBelow, readLink, type HeldFolder } from "./read-without-links.ts";
+import { ChangedMeanwhile, everythingBelow, holdFolder, openFile, openFileBelow, readLink, type HeldFolder } from "./read-without-links.ts";
 
 /**
  * A copy of everything a node keeps, and the way back from one.
@@ -422,8 +422,8 @@ export function backUpDataFolder({ dataDir, into, now, beforeUpdate = false, not
     writeFileSync(join(partial, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
     const folder = join(parent, name);
     if (beforeUpdate) {
-      const below = readdirSync(partial, { recursive: true, withFileTypes: true }).filter((entry) => !entry.isSymbolicLink());
-      for (const path of [...below.map((entry) => join(entry.parentPath, entry.name)), partial]) flushToDisk(path);
+      for (const path of everythingBelow(partial)) flushToDisk(path);
+      flushToDisk(partial);
     }
     renameSync(partial, folder);
     if (beforeUpdate) flushToDisk(parent);
@@ -824,9 +824,7 @@ function moveIn({ folder, manifest, dataDir, now, refuseInUse }: {
       symlinkSync(to, link);
     }
 
-    for (const entry of readdirSync(staged, { recursive: true, withFileTypes: true })) {
-      if (!entry.isSymbolicLink()) flushToDisk(join(entry.parentPath, entry.name));
-    }
+    for (const path of everythingBelow(staged)) flushToDisk(path);
 
     const beside = dirname(staged);
     // Their names are on the disk too before the mark says to go by them.

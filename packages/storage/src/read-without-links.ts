@@ -82,6 +82,22 @@ export function openFile(path: string): number {
   }
 }
 
+/**
+ * Every file and folder below a folder, by its path, with no link among them or on the way to one. `readdirSync` with
+ * `recursive` goes through links to folders, so a few of them make it walk the whole disk, or never end.
+ */
+export function* everythingBelow(folder: string): Generator<string> {
+  const toRead = [folder];
+  for (let next = toRead.pop(); next !== undefined; next = toRead.pop()) {
+    for (const entry of readdirSync(next, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue;
+      const path = join(next, entry.name);
+      if (entry.isDirectory()) toRead.push(path);
+      yield path;
+    }
+  }
+}
+
 /** Where a link leads. */
 export function readLink(path: string): string {
   return unlessChanged(path, () => readlinkSync(path));
