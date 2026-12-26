@@ -327,6 +327,22 @@ describe("the draft store", () => {
     expect(store.snapshot("conv", "w1").sentElsewhere).toBeUndefined();
   });
 
+  it("answers every read begun before another window's send was seen that the form no longer stands", async () => {
+    const node = fakeNode();
+    const time = clock();
+    const store = createDraftStore(node.node, { schedule: time.schedule });
+    store.load("conv", "w1");
+    await settle();
+    store.change("conv", "w1", { values: { who: "An" } });
+    await time.pass();
+    node.held.set("w1", { version: 2, draft: null });
+    // One as the window is returned to, and one as Send is pressed in the same moment.
+    const onReturn = store.recheckForm("conv", "w1");
+    const onPress = store.recheckForm("conv", "w1");
+    await expect(onReturn).resolves.toBe(true);
+    await expect(onPress).resolves.toBe(true);
+  });
+
   it("says a form's values are waiting on an approval another window asked for, and keeps them", async () => {
     const node = fakeNode();
     const time = clock();

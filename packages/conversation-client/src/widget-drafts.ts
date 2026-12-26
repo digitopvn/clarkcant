@@ -274,6 +274,9 @@ export function createDraftStore(
       });
     },
     recheckForm(conversationId, instanceId) {
+      const redrawn = (): number | undefined => entries.get(keyOf(conversationId, instanceId))?.held.generation;
+      const drawn = redrawn();
+      // Another read, begun as the page was returned to, may be the one that found out, and have redrawn the form.
       return reread(conversationId, instanceId, (entry, read) => {
         const mine = entry.held.draft;
         // The node drops a form's draft only once its values were sent.
@@ -289,7 +292,7 @@ export function createDraftStore(
           return true;
         }
         return takeOrAsk(entry, { ...read, draft: read.draft });
-      });
+      }).then((changed) => changed || redrawn() !== drawn);
     },
     keepMine(conversationId, instanceId) {
       const entry = entries.get(keyOf(conversationId, instanceId));
