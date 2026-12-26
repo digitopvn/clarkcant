@@ -505,11 +505,14 @@ Release chứng minh custom editor và một conformance media fixture, không c
     { "kind": "skills", "id": "example.calendar-pack.skills", "entry": "skills/", "isolation": "declarative" },
     { "kind": "setup", "id": "example.calendar-pack.setup", "entry": "setup/calendar.json", "isolation": "declarative" }
   ],
-  "requestedCapabilities": ["widget.state.write@1"],
+  "requestedCapabilities": [],
   "permissions": { "networkOrigins": [], "filesystem": [], "microphone": false, "camera": false, "lifecycleScripts": [] },
   "platforms": ["linux-x64", "linux-arm64", "darwin-arm64"]
 }
 ```
+Widget có thể đọc và cập nhật trạng thái riêng qua `api.state`. Chỉ khai báo các quyền
+mà widget cần nhờ host gọi. Nếu khai báo một quyền trạng thái không tồn tại, Clark sẽ báo tính năng chưa sẵn sàng.
+
 Dạng của manifest là `packageManifestSchema` (`packages/contracts/src/install.ts`). [Widget development §4](widget-development.vi.md#4-package-manifest) liệt kê lane mà mỗi loại facet chạy trong đó và các quy tắc reader áp dụng. Capability của service facet được khai báo ngay trong manifest, nhờ vậy màn hình đồng ý hiển thị được chúng trước khi bất kỳ đoạn code nào chạy. Việc cài package chính là sự đồng ý với các capability đó, và mỗi lời gọi vẫn do execution policy quyết định. Node chạy service facet của mỗi generation đang active trong một container Docker hoặc Podman, đăng ký các capability đã khai báo với readiness mà nó quan sát được, và gọi chúng qua một đường host duy nhất dùng chung cho widget, agent và voice. Node không có engine thì không chạy service. Không có fallback chỉ chạy process. [Widget development §4](widget-development.vi.md#4-package-manifest) là nơi mô tả ranh giới và những gì chưa xây.
 
 Một facet `instructions` (khai báo, `"schemaVersion": 3`, tối đa một facet mỗi package) mang các quy tắc hướng dẫn có điều kiện theo hợp đồng hướng dẫn của dự án. Việc cài package không áp dụng quy tắc nào: người dùng bật hướng dẫn của một package theo từng dự án, bên trong một root đã được cấp, và Clark chỉ có thể đề nghị việc đó qua `manage_package`, do execution policy quyết định. Quy tắc riêng của dự án được ưu tiên trước, các đoạn hướng dẫn của package dùng chung một phần ngân sách có giới hạn của mỗi lượt, và mỗi đoạn được bao như dữ liệu, bị giữ lại khi vượt quá các lớp dữ liệu của model, được gắn nhãn và ghi audit kèm id và phiên bản của package. Gỡ package sẽ tắt hướng dẫn của nó ở mọi nơi ([open interfaces: package instructions](open-interfaces.vi.md#package-instructions)).

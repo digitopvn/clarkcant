@@ -2893,6 +2893,11 @@ và dạng không chuẩn (`https://API.example.com`, `https://example.com:443`)
 đọc manifest, vì giá trị này được đưa nguyên văn vào `connect-src` của tài liệu widget. Danh
 sách rỗng nghĩa là `connect-src 'none'`.
 
+Sandbox chặn việc gửi biểu mẫu gốc của trình duyệt nên trình xử lý `submit` có thể không chạy.
+Với thao tác trong widget, dùng `button` có `type="button"` và xử lý sự kiện nhấp. Nếu muốn lưu khi
+nhấn Enter trong ô một dòng, gọi cùng hàm xử lý và bỏ qua phím lặp hoặc lúc bộ gõ đang ghép chữ.
+Thử cả hai thao tác trong host.
+
 Tài liệu widget được phục vụ với `sandbox allow-scripts` trong CSP, ngoài thuộc tính sandbox
 trên frame, nên nó vẫn ở origin mờ (opaque) kể cả khi được mở trực tiếp. Chỉ node phục vụ nó mới
 được nhúng nó (`frame-ancestors 'self'`), cộng thêm origin của giao diện khi giao diện chạy ở nơi

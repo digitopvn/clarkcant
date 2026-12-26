@@ -2893,6 +2893,10 @@ non-canonical forms (`https://API.example.com`, `https://example.com:443`) are r
 manifest is read, because the value becomes the widget document's `connect-src` verbatim. An
 empty list means `connect-src 'none'`.
 
+The sandbox blocks native form submission. A submit listener may never run. For an in-widget action,
+use a `button` with `type="button"` and a click handler. If Enter in a single-line field should also
+save, call the same handler and ignore key repeats and IME composition. Test both gestures in the host.
+
 The widget document is served with `sandbox allow-scripts` in its CSP as well as on the frame,
 so it stays on an opaque origin even when opened directly. Only the node that serves it may frame
 it (`frame-ancestors 'self'`), plus the interface's origin when that is somewhere else:

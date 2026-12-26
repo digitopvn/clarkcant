@@ -14,8 +14,8 @@
   "files": [
     {
       "path": "CHANGELOG.md",
-      "bytes": 7698,
-      "sha256": "840669300aa3a33cd8ec47d5c87723319b0fc4c2f8c03cf2200939e88b2098a1",
+      "bytes": 9319,
+      "sha256": "e3570f8430d4a097f8fb9db60b0b8133d410d727ea4c43470508391da34e4449",
       "reconstructed": "Reconstructed from research-and-decisions.md §2 and scope-lock.md §3; the original file was absent from the delivered document set. Its manifest entry was updated to match the reconstructed content."
     },
     {
@@ -65,8 +65,8 @@
     },
     {
       "path": "examples/note-pack.json",
-      "bytes": 1067,
-      "sha256": "a7a49665abb91c5de747e1b2cb7fbfdfd4bbc1c25e2c203415e7de06d2da090a"
+      "bytes": 1014,
+      "sha256": "e1c7d5f2df7cd720029888ae66cf98d2d66adbf782fa1b93a241bcd8f0857175"
     },
     {
       "path": "examples/onboarding-recipe.json",
@@ -140,23 +140,23 @@
     },
     {
       "path": "widget-development.md",
-      "bytes": 378275,
-      "sha256": "8b3eefc3508fd27fae7f87d2e89d25788329f23ad53c54957b661014dba28555"
+      "bytes": 378582,
+      "sha256": "1cd6ec6b020454e60bb846767f907c43ae1d8301d6e830062f1fb8d67582ef0a"
     },
     {
       "path": "widget-development.vi.md",
-      "bytes": 460550,
-      "sha256": "1d8d5fdb90c9cdd9ff0293b455ed4b48a52f7538d0afa3e2d869ca28fde06324"
+      "bytes": 460957,
+      "sha256": "f0601ee351a4d3127d49a409526051142e4f5fc9a45e6dbd0ae47a4ff4813b1f"
     },
     {
       "path": "widgets-and-extensions.md",
-      "bytes": 102286,
-      "sha256": "0fee7f4da99ac9b5e4d636a5cbc9efaecc2f2bd8266f684bccbf2d8ca226c227"
+      "bytes": 102458,
+      "sha256": "fbc24d5c50f01de31a9caef1e2bcd4f262d9d1569c447e3f1a0ab4d8db6a5aea"
     },
     {
       "path": "widgets-and-extensions.vi.md",
-      "bytes": 118033,
-      "sha256": "3f4b263a04fe4e1d8c1adf67412ecfe12867024a8d5c0ec84bd8f53ce2f5eb93"
+      "bytes": 118266,
+      "sha256": "424ead826dfa09b7a1cc540b800252f1ad2789bdc8491a0dbb31b852e15fd3b6"
     },
     {
       "path": "mini-app/jev-configuration.md",
