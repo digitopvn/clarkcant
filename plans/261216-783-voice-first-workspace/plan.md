@@ -6,6 +6,8 @@ title: ClarkCant qua giọng nói
 
 Cập nhật ngày 26/12/2026. Đang thực hiện [#783](https://github.com/digitopvn/clarkcant/issues/783).
 
+[Kết quả dùng thử mini-app và Marketplace](reports/mini-app-acceptance-dec26.md) ghi lại hai phiên bản Sổ chỗ, lượt tạo giao diện bằng model thật và giới hạn phát hành.
+
 **Ổn định sau Beta 15.** Bốn nhóm sửa có thể kiểm tra độc lập trên `dev`. Mỗi PR cần tái hiện lỗi, kiểm tra hồi quy, người rà soát độc lập và chạy lại sau khi gộp. Giữ nguyên [các phép thử cần người và thiết bị thật](gates.md).
 
 | Phạm vi | Điều kiện kiểm tra |

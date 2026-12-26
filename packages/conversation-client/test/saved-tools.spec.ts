@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 
 import { type AppIntent, type SavedToolFieldPreview, type SavedToolInputPreview, type SavedToolPreview, type SavedToolRecipe, type SavedToolSummary, writeAmount } from "@clarkcant/contracts";
 
@@ -6,7 +6,7 @@ import { runAppIntent, type AppIntentHost } from "../src/app-intents.ts";
 import { CATALOGS } from "../src/i18n/messages.ts";
 import { standInName } from "../src/saved-tools/saved-tool-text.ts";
 import { moveWordEdits } from "../src/saved-tools/move-word-edits.ts";
-import { NO_CHOICES, dataBlockers, fitOf, openQuestions, readRate, reasonTexts, toolDataRequest, withField, withInput, withShownTable } from "../src/saved-tools/tool-data-request.ts";
+import { NO_CHOICES, choicesForSources, dataBlockers, fitOf, openQuestions, readRate, reasonTexts, toolDataRequest, withField, withInput, withShownTable } from "../src/saved-tools/tool-data-request.ts";
 import { toolsToShow } from "../src/saved-tools/tools-to-show.ts";
 
 /** What the page does with a person's saved tools before anything is drawn. How it looks is for the browser journeys. */
@@ -151,17 +151,54 @@ describe("what is asked of the node about several tables", () => {
   const shown = { inputId: "one", sourceId: "b" };
 
   it("sends a column the person chose, with the table it was chosen from", () => {
-    const chosen = withField(withShownTable(NO_CHOICES, shown), "one", "fee", { column: "x" });
+    const editing = withShownTable(NO_CHOICES, shown);
+    assert.isDefined(editing);
+    const chosen = withField(editing, "one", "fee", { column: "x" });
     expect(toolDataRequest(1, sources, chosen).bindings).toEqual([{ inputId: "one", sourceId: "b", fields: { fee: { column: "x" } } }]);
-    // What the person chose stands, and a table that is not decided yet is not decided here.
-    expect(withShownTable(withInput(NO_CHOICES, "one", { sourceId: "a" }), shown).inputs.one?.sourceId).toBe("a");
-    expect(withShownTable(NO_CHOICES, { inputId: "one", sourceId: null })).toBe(NO_CHOICES);
+    expect(withShownTable(chosen, shown)).toBe(chosen);
+  });
+
+  it("offers no field or blank-row edits from an earlier table after switching or leaving it out", () => {
+    const switched = withInput(NO_CHOICES, "one", { sourceId: "a" });
+    expect(withShownTable(switched, shown)).toBeUndefined();
+    expect(withShownTable(withInput(switched, "one", { sourceId: null }), shown)).toBeUndefined();
+    expect(withShownTable(NO_CHOICES, { inputId: "one", sourceId: null })).toBeUndefined();
+    expect(toolDataRequest(1, sources, switched).bindings).toEqual([{ inputId: "one", sourceId: "a" }]);
   });
 
   it("forgets a table that was taken away", () => {
     const chosen = withInput(NO_CHOICES, "one", { sourceId: "b" });
     expect(toolDataRequest(1, sources.slice(0, 1), chosen).bindings).toEqual([{ inputId: "one", sourceId: "a" }]);
     expect(toolDataRequest(1, [...sources.slice(0, 1), { sourceId: "c", name: "c.csv", text: "x\n1" }], chosen).bindings).toBeUndefined();
+  });
+
+  it("never applies a removed table's exchange rate or missing-row choice to the last table left", () => {
+    const chosen = withField(withInput(NO_CHOICES, "one", { sourceId: "b", skipBlank: true }), "one", "fee", { column: "x", convert: { how: "rate", rate: 27000 } });
+    const remaining = sources.slice(0, 1);
+    expect(choicesForSources(chosen, sources, remaining).inputs).toEqual({});
+    // An edit on the old mapping can still arrive while its replacement is being read.
+    expect(toolDataRequest(1, remaining, chosen).bindings).toEqual([{ inputId: "one", sourceId: "a" }]);
+  });
+
+  it("asks again how to read changed values even when the file and columns have the same names", () => {
+    const first = [...sources.slice(0, 1), { sourceId: "b", name: "fees.csv", text: "Amount,Day\n€12,03/04/2027\n,04/05/2027" }];
+    const next = [...sources.slice(0, 1), { sourceId: "b", name: "fees.csv", text: "Amount,Day\n$12,03/04/2027\n,04/05/2027" }];
+    const chosen = withInput(withInput(NO_CHOICES, "other", { sourceId: "a", skipBlank: true }), "one", {
+      sourceId: "b", skipBlank: true, fields: {
+        fee: { column: "Amount", convert: { how: "rate", rate: 27000 }, unit: { kind: "currency", code: "EUR" }, decimal: "comma" },
+        day: { column: "Day", dateOrder: "day-first" },
+      },
+    });
+    const edited = { ...chosen, words: { "/title": "This week" } };
+    const kept = choicesForSources(edited, first, next);
+    expect(toolDataRequest(1, next, kept)).toEqual({
+      version: 1, sources: next, words: [{ path: "/title", text: "This week" }],
+      bindings: [
+        { inputId: "other", sourceId: "a", skipBlank: true },
+        { inputId: "one", sourceId: "b", fields: { fee: { column: "Amount" }, day: { column: "Day" } } },
+      ],
+    });
+    expect(choicesForSources(edited, first, first.map((source) => ({ ...source })))).toBe(edited);
   });
 });
 

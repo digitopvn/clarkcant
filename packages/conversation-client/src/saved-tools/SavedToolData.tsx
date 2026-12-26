@@ -17,6 +17,7 @@ import {
   type ToolDataChoices,
   toolDataRequest,
   choiceFor,
+  choicesForSources,
   withField,
   withInput,
   withShownTable,
@@ -67,6 +68,8 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
   /** The data the shown mapping was read from. Text typed since then is not in it, and the page says so. */
   const [matched, setMatched] = useState<readonly SavedToolSource[]>([]);
   const [choices, setChoices] = useState<ToolDataChoices>(NO_CHOICES);
+  // Switching back before a reply still needs a fresh mapping, even if the old table id matches again.
+  const [switching, setSwitching] = useState<ReadonlySet<string>>(() => new Set());
   const [preview, setPreview] = useState<SavedToolPreview>();
   const [variantName, setVariantName] = useState<string>();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -85,11 +88,12 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
   const count = (value: number): string => new Intl.NumberFormat(locale).format(value);
   const changedSince = preview !== undefined && JSON.stringify(given) !== JSON.stringify(matched);
   const busy = reading.busy || acting.busy || tables.some((table) => table.pending !== undefined);
-  const ready = preview?.ready === true && !changedSince;
+  const ready = preview?.ready === true && !changedSince && switching.size === 0;
   const needsData = detail.recipe === undefined || detail.recipe.inputs.length > 0;
 
   const read = async (sources: readonly SavedToolSource[], wanted: ToolDataChoices): Promise<boolean> => {
-    let asked = wanted;
+    let asked = choicesForSources(wanted, wantedSources.current, sources);
+    if (asked !== wanted) setChoices(asked);
     wantedSources.current = sources;
     const answer = await reading.run(async () => {
       const first = await api.preview(toolId, toolDataRequest(detail.version, sources, asked));
@@ -103,6 +107,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
     setChoices((current) => withoutLostColumns(current, answer));
     setPreview(answer);
     setMatched(sources);
+    setSwitching(new Set());
     return true;
   };
   const match = async (): Promise<void> => {
@@ -224,7 +229,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
             {changedSince
               ? <p className="cc-field-error" role="status">{t("savedTools.data.changed")}</p>
               : <p className="cc-panel-note">{t("savedTools.map.note")}</p>}
-            {!changedSince && <Fit preview={preview} />}
+            {!changedSince && switching.size === 0 && <Fit preview={preview} />}
             <ul className="cc-saved-tool-sources">
               {preview.sources.map((source) => (
                 <li key={source.sourceId} data-saved-tool-source-problem={source.problem}>
@@ -235,9 +240,13 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
               ))}
             </ul>
             {preview.inputs.map((input) => {
+              const selected = choiceFor(choices, input.inputId);
+              const waiting = switching.has(input.inputId);
+              const editing = waiting ? undefined : withShownTable(choices, input);
               const source = preview.sources.find((candidate) => candidate.sourceId === input.sourceId);
+              const changedRows = matched.find((table) => table.sourceId === input.sourceId)?.text !== given.find((table) => table.sourceId === input.sourceId)?.text;
               return (
-                <div key={input.inputId} className="cc-saved-tool-input" data-saved-tool-input={input.inputId} data-saved-tool-ready={input.ready}>
+                <div key={input.inputId} className="cc-saved-tool-input" data-saved-tool-input={input.inputId} data-saved-tool-ready={!waiting && input.ready}>
                   <h5 id={`${id}-${input.inputId}`}>{input.label}</h5>
                   <p className="cc-panel-note">{fillMessage(t("savedTools.map.usedBy"), { parts: input.parts.join(", ") })}</p>
                   <div className="cc-field cc-saved-tool-source-choice">
@@ -245,9 +254,11 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
                     <select
                       id={`${id}-${input.inputId}-source`}
                       className="cc-field-input"
-                      value={input.leftOut ? "-" : input.sourceId ?? ""}
+                      value={selected.sourceId === undefined ? (input.leftOut ? "-" : input.sourceId ?? "") : selected.sourceId ?? "-"}
                       onChange={(event) => {
-                        if (event.target.value !== "") change(withInput(choices, input.inputId, { sourceId: event.target.value === "-" ? null : event.target.value, fields: {}, skipBlank: false }));
+                        if (event.target.value === "") return;
+                        setSwitching((current) => new Set(current).add(input.inputId));
+                        change(withInput(choices, input.inputId, { sourceId: event.target.value === "-" ? null : event.target.value, fields: {}, skipBlank: false }));
                       }}
                     >
                       {input.sourceId === null && !input.leftOut && <option value="">{t("savedTools.map.chooseSource")}</option>}
@@ -255,7 +266,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
                       <option value="-">{t("savedTools.map.leaveOut")}</option>
                     </select>
                   </div>
-                  {source !== undefined && source.problem === undefined && (
+                  {editing !== undefined && source !== undefined && source.problem === undefined && (
                     <table className="cc-saved-tool-map" aria-labelledby={`${id}-${input.inputId}`}>
                       <thead>
                         <tr><th scope="col">{t("savedTools.map.field")}</th><th scope="col">{t("savedTools.map.column")}</th><th scope="col">{t("savedTools.map.examples")}</th></tr>
@@ -263,24 +274,25 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
                       <tbody>
                         {input.fields.map((field) => (
                           <ToolFieldRow
-                            key={field.key}
+                            key={`${source.sourceId}:${field.key}`}
                             inputId={input.inputId}
+                            changedRows={changedRows}
                             field={field}
-                            own={choiceFor(choices, input.inputId).fields[field.key]}
+                            own={selected.fields[field.key]}
                             columns={source.columns}
-                            onChange={(choice) => change(withField(withShownTable(choices, input), input.inputId, field.key, choice))}
+                            onChange={(choice) => change(withField(editing, input.inputId, field.key, choice))}
                           />
                         ))}
                       </tbody>
                     </table>
                   )}
-                  {input.blankRows > 0 && (
+                  {editing !== undefined && !changedRows && input.blankRows > 0 && (
                     <label className="cc-field-check">
-                      <input type="checkbox" checked={choiceFor(choices, input.inputId).skipBlank} onChange={(event) => change(withInput(withShownTable(choices, input), input.inputId, { skipBlank: event.target.checked }))} />
+                      <input type="checkbox" checked={selected.skipBlank} onChange={(event) => change(withInput(editing, input.inputId, { skipBlank: event.target.checked }))} />
                       {fillMessage(t("savedTools.fix.skipBlank"), { count: input.blankRows, label: input.label })}
                     </label>
                   )}
-                  {blockers.filter((blocker) => blocker.inputId === input.inputId).map((blocker) => blockerText(blocker) !== undefined && <p key={blocker.kind} className="cc-panel-note" role="note">{blockerText(blocker)}</p>)}
+                  {!waiting && blockers.filter((blocker) => blocker.inputId === input.inputId).map((blocker) => blockerText(blocker) !== undefined && <p key={blocker.kind} className="cc-panel-note" role="note">{blockerText(blocker)}</p>)}
                 </div>
               );
             })}
@@ -325,7 +337,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
 
           <section className="cc-saved-tool-part cc-saved-tool-finish">
             <p role="status" data-saved-tool-readiness={ready ? "ready" : "open"}>
-              {ready ? t("savedTools.open.ready") : changedSince ? t("savedTools.data.changed")
+              {ready ? t("savedTools.open.ready") : switching.size > 0 && reading.busy ? t("savedTools.working") : changedSince || switching.size > 0 ? t("savedTools.data.changed")
                 : preview.problems.length > 0 ? t("savedTools.open.problems")
                 : questions > 0 ? fillMessage(t("savedTools.open.notReady"), { count: questions })
                 : blockers.map((blocker) => blockerText(blocker) ?? t("savedTools.open.fixData")).join(" ")}

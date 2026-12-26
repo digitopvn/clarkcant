@@ -750,6 +750,13 @@ function readsCurrentRecords(part: CompositionSection): boolean {
 /** How a region resolved for a live read. Mirrors what the client draws. */
 export type RegionAvailabilityKind = "live" | "cached" | "missing" | "denied";
 
+/** The live view and the model's description must read the same days after a filter change. */
+export function livePeriodOf(initial: SurfaceCompositionSpec["initialState"], state: Record<string, unknown>): { period: CompositionPeriod; timezone: string } {
+  const period = state.period === "week" || state.period === "month" ? state.period : initial.period;
+  const timezone = typeof state.timezone === "string" && state.timezone !== "" ? state.timezone : initial.timezone;
+  return { period, timezone };
+}
+
 /**
  * Resolve the rows a live composed surface shows right now.
  *
@@ -770,11 +777,7 @@ export function resolveLiveSections(
     locale?: AppIntentLocale;
   },
 ): LiveSectionResolution {
-  const period: CompositionPeriod = input.state.period === "month" ? "month" : input.composition.initialState.period;
-  const timezone =
-    typeof input.state.timezone === "string" && input.state.timezone.length > 0
-      ? input.state.timezone
-      : input.composition.initialState.timezone;
+  const { period, timezone } = livePeriodOf(input.composition.initialState, input.state);
 
   const published = publishMiniAppData(deps, {
     principalId: input.principalId,

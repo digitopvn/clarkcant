@@ -803,6 +803,40 @@ describe("saving a view with parts that carry their own content", () => {
     expect(tracesOfContent(stored(first, "saved_tools") + stored(first, "saved_tool_versions"))).toEqual([]);
   });
 
+  it("checks the title and layout label selected in the draft even after an earlier part is left out", async () => {
+    const instanceId = compose(first, {
+      title: "Reports",
+      data: { builds: { rows: [{ build: "First client", minutes: 4 }, { build: "Second client", minutes: 6 }] } },
+      layout: { kind: "stack", children: [
+        { kind: "widget", widget: "canvas.table@1", props: { title: "Builds", datasetRef: "builds" } },
+        { kind: "widget", widget: "canvas.code@1", label: "First client", props: { title: "First client", language: "sh", code: "echo start" } },
+        { kind: "widget", widget: "canvas.bar@1", label: "Second client", props: { title: "Second client", datasetRef: "builds", series: ["minutes"] } },
+      ] },
+    });
+    const draft = (await first.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId })).body;
+    const paths = (text: string) => draft.words.filter((word) => word.trace !== undefined && word.text === text).map((word) => word.path);
+    const omitted = paths("First client");
+    const chart = paths("Second client");
+    expect(omitted).toHaveLength(2);
+    expect(chart).toHaveLength(2);
+    const refused = await first.call<{ code: string; words: SavedToolDraft["words"] }>("POST", "/saved-tools", { instanceId, name: "Builds", keepWords: omitted });
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe("SAVED_TOOL_WORDS_REPEAT_DATA");
+    expect(refused.body.words.map((word) => word.path)).toEqual(chart);
+    expect((await first.call<{ tools: unknown[] }>("GET", "/saved-tools")).body.tools).toEqual([]);
+
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Builds", keepWords: chart });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    expect((await recipeOf(saved.body.toolId)).composition.sections[1]?.props.title).toBe("Second client");
+    const exported = await first.call<{ file: SavedToolFile }>("GET", `/saved-tools/${saved.body.toolId}/export`);
+    expect(exported.status).toBe(200);
+    expect(JSON.stringify(exported.body.file)).not.toContain("First client");
+    expect(JSON.stringify(exported.body.file)).toContain("Second client");
+    const opened = await open(saved.body.toolId);
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    expect(openedParts(opened.body.instanceId)[1]?.props.title).toBe("Second client");
+  });
+
   it("keeps them on this node when asked, and draws them again beside the new data", async () => {
     const tool = await saveRelease(true);
     const recipe = await recipeOf(tool.toolId);

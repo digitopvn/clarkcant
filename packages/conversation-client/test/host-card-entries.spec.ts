@@ -1,7 +1,11 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { MESSAGES_EN, MESSAGES_VI, type MessageKey } from "../src/i18n/messages.ts";
 import { HOST_CARD_ENTRIES, visibleHostCards } from "../src/widget-library/host-card-entries.ts";
+import { WidgetLibrarySurface } from "../src/widget-library/WidgetLibrarySurface.tsx";
+import { CLOSED_LIBRARY } from "../src/widget-library/widget-library-state.ts";
 
 /**
  * Which host-owned cards the Widget Library lists for a filter.
@@ -31,5 +35,16 @@ describe("host cards in the widget library", () => {
   it("hides it for a query it does not match and for a family it has none of", () => {
     expect(visibleHostCards(HOST_CARD_ENTRIES, { family: "all", query: "biểu đồ" }, vi)).toEqual([]);
     expect(visibleHostCards(HOST_CARD_ENTRIES, { family: "chart", query: "" }, vi)).toEqual([]);
+  });
+
+  it("announces no matches only when the host cards and the catalog are both empty", () => {
+    const search = (query: string) => renderToStaticMarkup(createElement(WidgetLibrarySurface, {
+      state: { ...CLOSED_LIBRARY, open: true, query },
+      onAction: () => {},
+    }));
+    const terminal = search("terminal");
+    expect(terminal).toContain('data-host-card-entry="terminal-session-card"');
+    expect(terminal).not.toContain("data-widget-library-empty");
+    expect(search("no-such-widget-anywhere")).toContain('data-widget-library-empty="true"');
   });
 });

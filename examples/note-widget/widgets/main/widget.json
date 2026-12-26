@@ -1,6 +1,6 @@
 {
   "id": "com.clarkcant.example.note.main@1",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "renderer": "isolated-app",
   "propsSchema": {
     "type": "object",
@@ -23,7 +23,7 @@
   },
   "stateVersion": 0,
   "semanticDescription": "A personal note with a preserved draft",
-  "requestedCapabilities": ["widget.state.read@1", "widget.state.write@1"],
+  "requestedCapabilities": [],
   "sizing": { "compact": true, "expanded": true, "minHeight": 160 },
   "textFallback": "Personal note. The note text is shown as plain text when the editor cannot be mounted.",
   "effectCategories": ["read"],

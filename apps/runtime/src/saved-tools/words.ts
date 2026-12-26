@@ -1,4 +1,4 @@
-import { ROW_ID_FIELD, type SavedToolRecipe, type SavedToolRow, type SavedToolWord, type SavedToolWordEdit } from "@clarkcant/contracts";
+import { ROW_ID_FIELD, type LayoutNode, type SavedToolRecipe, type SavedToolRow, type SavedToolWord, type SavedToolWordEdit, layoutSectionIds } from "@clarkcant/contracts";
 
 import { NamedInRows, labelSays, renameColumn, renameNamed, saysMore } from "./column-names.ts";
 import { sectionsReading } from "./prune.ts";
@@ -169,6 +169,26 @@ export function toolWords(recipe: SavedToolRecipe, values?: RowValues, headings 
     if (!action.returns) add(["actions", String(index), "label"], "label", action.label);
   });
   return words;
+}
+
+/** Keep the draft's paths for both the person's decisions and any words they still need to review. */
+export function wordsToSave(draft: SavedToolRecipe, saved: SavedToolRecipe, values: RowValues): SavedToolWord[] {
+  const words = toolWords(draft, values);
+  if (draft === saved) return words;
+  const present = new Set(saved.composition.sections.map((section) => section.sectionId));
+  const omitted: string[] = [];
+  draft.composition.sections.forEach(({ sectionId }, index) => {
+    if (!present.has(sectionId)) omitted.push(`/composition/sections/${String(index)}/`);
+  });
+  draft.actions.forEach(({ sectionId }, index) => {
+    if (!present.has(sectionId)) omitted.push(`/actions/${String(index)}/`);
+  });
+  const visit = (node: LayoutNode, path: string): void => {
+    if (!layoutSectionIds(node).some((id) => present.has(id))) omitted.push(`${path}/`);
+    else if ("children" in node) node.children.forEach((child, index) => visit(child, `${path}/children/${String(index)}`));
+  };
+  if (draft.composition.layout !== undefined) visit(draft.composition.layout, "/composition/layout");
+  return words.filter((word) => !omitted.some((prefix) => word.path.startsWith(prefix)));
 }
 
 /**

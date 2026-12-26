@@ -75,7 +75,7 @@ import { SOURCE_LIMITS, readSource } from "./sources.ts";
 import { tablesInUnits } from "./tables.ts";
 import { savedToolText } from "./text.ts";
 import { mentionsUnit, sameUnit, unitLabel, unitNamed } from "./values.ts";
-import { editWords, renameHeadings, toolWords } from "./words.ts";
+import { editWords, renameHeadings, toolWords, wordsToSave } from "./words.ts";
 
 /**
  * Everything a person can do with a saved tool.
@@ -283,25 +283,26 @@ export function createTool(deps: SavedToolDeps, request: SavedToolCreateRequest)
   if (!edited.ok) return refuse(400, "SAVED_TOOL_WORD_UNKNOWN", "one of the words is empty or is not on this tool", { path: edited.path });
   // A part that carries its own content stays only when the person asked to keep what it shows.
   const asked = new Set(request.keepContent ?? []);
-  const chosen = withoutParts(edited.recipe, new Set(contents.map((part) => part.sectionId).filter((sectionId) => !asked.has(sectionId))));
-  if (chosen === undefined) return refuse(409, "SAVED_TOOL_NO_PART_LEFT", "every part of this mini-app shows its own content; choose one to keep");
-  const content = chosen.composition.sections.flatMap(({ sectionId }) => {
+  const omitted = new Set(contents.map((part) => part.sectionId).filter((sectionId) => !asked.has(sectionId)));
+  const content = edited.recipe.composition.sections.flatMap(({ sectionId }) => {
     const part = shown.get(sectionId);
-    return part === undefined ? [] : [{ sectionId, ...part }];
+    return part === undefined || !asked.has(sectionId) ? [] : [{ sectionId, ...part }];
   });
   const keep = new Set(request.keepWords ?? []);
-  const sampled = chosen.inputs.flatMap(({ inputId }) => {
+  const sampled = edited.recipe.inputs.flatMap(({ inputId }) => {
     const first = (request.sampleInputs ?? []).includes(inputId) ? rows.get(inputId)?.slice(0, MAX_SAVED_TOOL_SAMPLE_ROWS) ?? [] : [];
     return first.length === 0 ? [] : [{ inputId, rows: first }];
   });
   // Renamed before the words are read again, or a column's old name would still be there to repeat the data.
   const named = renameHeadings({
-    ...chosen, name: request.name,
+    ...edited.recipe, name: request.name,
     ...(request.description === undefined || request.description === "" ? {} : { description: request.description }),
     ...(sampled.length === 0 ? {} : { sample: { inputs: sampled } }),
     ...(content.length === 0 ? {} : { kept: content }),
   }, recipe, request.words ?? []);
-  const traces = toolWords(named, values).filter((word) => word.trace !== undefined && !keep.has(word.path));
+  const chosen = withoutParts(named, omitted);
+  if (chosen === undefined) return refuse(409, "SAVED_TOOL_NO_PART_LEFT", "every part of this mini-app shows its own content; choose one to keep");
+  const traces = wordsToSave(named, chosen, values).filter((word) => word.trace !== undefined && !keep.has(word.path));
   for (const [path, text] of [["name", named.name], ["description", named.description ?? ""]] as const) {
     const trace = values.trace(text);
     if (trace !== undefined && !keep.has(path)) traces.push({ path, text, role: path, trace });
@@ -309,7 +310,7 @@ export function createTool(deps: SavedToolDeps, request: SavedToolCreateRequest)
   if (traces.length > 0) {
     return refuse(409, "SAVED_TOOL_WORDS_REPEAT_DATA", "some words on the tool repeat its data; change them or keep them on purpose", { words: traces });
   }
-  return insertTool(deps, named, "saved");
+  return insertTool(deps, chosen, "saved");
 }
 
 /* ------------------------------------------------------------------ *

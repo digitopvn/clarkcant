@@ -19,7 +19,6 @@ import type {
   PackageResourcesView,
   ResourceProfileName,
   PendingCapabilityApprovalView,
-  RestorablePackageView,
 } from "../api.ts";
 import { openInSystemBrowser } from "../desktop-compact.ts";
 import { laneLabel } from "../package-provenance.ts";
@@ -510,6 +509,27 @@ function PackageConnection({
 /** What `GET /packages` also says of each installed package: the kind of place its files were taken from. */
 type FetchedInstalledPackage = InstalledPackageView & { fetchedFrom?: { kind: string } };
 
+type InstalledPackagesRead = "loading" | "unread" | Awaited<ReturnType<GatewayClient["packages"]>>;
+
+export function InstalledPackagesNotice({ read, retry }: {
+  read: InstalledPackagesRead;
+  retry: () => void;
+}): ReactElement | null {
+  const t = useT();
+  if (read === "loading") return <p className="cc-panel-note">{t("settings.common.loading")}</p>;
+  if (read === "unread") {
+    return (
+      <div className="cc-provenance-retry" data-installed-packages-state="unread">
+        <p className="cc-panel-note" role="alert">{t("widgets.provenance.unread")}</p>
+        <button type="button" onClick={retry}>{t("widgets.provenance.retry")}</button>
+      </div>
+    );
+  }
+  return read.packages.length === 0
+    ? <p className="cc-panel-note" data-installed-packages-state="empty">{t("settings.extensions.installed.none")}</p>
+    : null;
+}
+
 /**
  * What is installed, and where each package came from.
  *
@@ -532,8 +552,11 @@ function InstalledPackagesSection({
 }): ReactElement {
   const t = useT();
   const locale = useLocale();
-  const [packages, setPackages] = useState<InstalledPackageView[] | undefined>(undefined);
-  const [restorable, setRestorable] = useState<RestorablePackageView[]>([]);
+  const [read, setRead] = useState<InstalledPackagesRead>("loading");
+  const [attempt, setAttempt] = useState(0);
+  const packages = typeof read === "string" ? [] : read.packages;
+  const restorable = typeof read === "string" ? [] : read.restorable ?? [];
+  const heading = useRef<HTMLHeadingElement>(null);
   /*
    * One change at a time, and the buttons say so: a second click while the first is on its way would ask the node to
    * undo what it has not finished doing. The outcome stays in one status line for the section, because the row it
@@ -574,33 +597,26 @@ function InstalledPackagesSection({
     }
   }, [client]);
 
-  const load = useCallback(async (): Promise<void> => {
-    try {
-      const answer = await client.packages();
-      setPackages(answer.packages);
-      setRestorable(answer.restorable ?? []);
-    } catch {
-      // Named as unread rather than shown as empty: an empty list would say "nothing is installed", which is a
-      // different claim from "this node could not say".
-      setPackages([]);
-      setRestorable([]);
-    }
-    setWidgets(await readWidgets());
-    setInstructions(await readInstructions());
-  }, [client, readInstructions, readWidgets]);
+  const reload = (): void => {
+    setRead("loading");
+    setAttempt((current) => current + 1);
+  };
 
+  // Opening the tab, retrying and refreshing after a change all replace the same read. A late answer from
+  // the previous one must not bring back a package or offer a widget that was just removed.
   useEffect(() => {
     let cancelled = false;
-    void client
-      .packages()
-      .then((answer) => {
-        if (cancelled) return;
-        setPackages(answer.packages);
-        setRestorable(answer.restorable ?? []);
-      })
-      .catch(() => {
-        if (!cancelled) setPackages([]);
-      });
+    setRead("loading");
+    setWidgets(new Map());
+    setInstructions([]);
+    void client.packages().then(
+      (answer) => {
+        if (!cancelled) setRead(answer);
+      },
+      () => {
+        if (!cancelled) setRead("unread");
+      },
+    );
     void readInstructions().then((entries) => {
       if (!cancelled) setInstructions(entries);
     });
@@ -610,11 +626,16 @@ function InstalledPackagesSection({
     return () => {
       cancelled = true;
     };
-  }, [client, readInstructions, readWidgets]);
+  }, [client, attempt, readInstructions, readWidgets]);
+
+  useEffect(() => {
+    // The button that was pressed may no longer exist. Focus the outcome once it is visible.
+    if (busy === undefined && status !== undefined) statusLine.current?.focus();
+  }, [busy, status]);
 
   /** What the person calls a package, for a sentence about it: its name when the node knows one. */
   const nameOf = (packageId: string): string =>
-    packages?.find((entry) => entry.packageId === packageId)?.listing?.displayName ??
+    packages.find((entry) => entry.packageId === packageId)?.listing?.displayName ??
     restorable.find((entry) => entry.packageId === packageId)?.displayName ??
     packageId;
 
@@ -641,9 +662,7 @@ function InstalledPackagesSection({
       })
       .finally(() => {
         setBusy(undefined);
-        void load().then(() => {
-          statusLine.current?.focus();
-        });
+        reload();
       });
   };
 
@@ -682,21 +701,18 @@ function InstalledPackagesSection({
       .finally(() => {
         setBusy(undefined);
         onChanged();
-        void load().then(() => {
-          // The button that was pressed may no longer exist, so focus lands on what it did rather than on the page.
-          statusLine.current?.focus();
-        });
+        reload();
       });
   };
 
   return (
     <section className="cc-panel-section">
-      <h3>{t("settings.extensions.installed.heading")}</h3>
-      {packages === undefined ? (
-        <p className="cc-panel-note">{t("settings.common.loading")}</p>
-      ) : packages.length === 0 ? (
-        <p className="cc-panel-note">{t("settings.extensions.installed.none")}</p>
-      ) : (
+      <h3 ref={heading} tabIndex={-1}>{t("settings.extensions.installed.heading")}</h3>
+      <InstalledPackagesNotice read={read} retry={() => {
+        heading.current?.focus();
+        reload();
+      }} />
+      {packages.length > 0 && (
         // `LANE_LABELS` (package-provenance.ts) is outside this file's ownership and reports the node's own
         // data anyway; marked so an i18n-coverage check treats it as node-reported content, not untranslated UI.
         <ul className="cc-installed-list" data-out-of-scope-i18n="package-provenance">

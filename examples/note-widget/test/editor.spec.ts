@@ -1,9 +1,17 @@
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { WidgetDefinition } from "@clarkcant/contracts";
-import { createInstance, initialiseState, type WidgetDeps } from "@clarkcant/core";
+import {
+  applyWidgetStatePatch,
+  createInstance,
+  initialiseState,
+  prepareFrameState,
+  readPackage,
+  type WidgetDeps,
+} from "@clarkcant/core";
 import { migrate, openDatabase } from "@clarkcant/storage";
 import { NOTE_DEFINITION, PERMISSIONS } from "../src/index.ts";
 import { abandonNote, approveNote, openNote, previewNote, typeNote } from "../src/editor.ts";
@@ -40,7 +48,7 @@ function makeNote(deps: WidgetDeps, body = "") {
     ownerPrincipalId: "prin_owner" as never,
     props: { title: "Shopping" },
   });
-  initialiseState(deps, { instanceId: instance.instanceId, body: { body } });
+  initialiseState(deps, { instanceId: instance.instanceId, stateVersion: definition.stateVersion ?? 0, body: { body } });
   return instance;
 }
 
@@ -57,11 +65,26 @@ describe("the note keeps no permissions it does not need", () => {
     expect(PERMISSIONS.filesystem).toEqual([]);
   });
 
-  it("requests only state read and write", () => {
-    expect(NOTE_DEFINITION.requestedCapabilities).toEqual([
-      "widget.state.read@1",
-      "widget.state.write@1",
-    ]);
+  it("saves and reopens its own frame state without requesting brokered capabilities", () => {
+    const note = readPackage(join(import.meta.dirname, ".."));
+    expect(note.problems).toEqual([]);
+    expect(note.manifest.requestedCapabilities).toEqual([]);
+    expect(NOTE_DEFINITION.requestedCapabilities).toEqual([]);
+
+    const { instanceId } = makeNote(deps);
+    const frame = { instanceId, definition: NOTE_DEFINITION };
+    const opened = prepareFrameState(deps, frame);
+    const saved = applyWidgetStatePatch(deps, {
+      ...frame,
+      principalId: "prin_owner",
+      expectedRevision: opened.stateRevision,
+      patch: { body: "Mua sữa" },
+    });
+    expect(saved.ok).toBe(true);
+    expect(prepareFrameState(deps, frame)).toMatchObject({
+      stateRevision: opened.stateRevision + 1,
+      state: { body: "Mua sữa" },
+    });
   });
 });
 

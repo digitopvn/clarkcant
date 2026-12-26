@@ -44,6 +44,10 @@ import {
   type WidgetLibraryState,
 } from "./widget-library-state.ts";
 
+// libraryEntries() filters the static catalog. Keep its identity across renders so the installed
+// widgets read does not trigger another read each time it updates the gallery.
+const BUILT_IN_ENTRIES = libraryEntries();
+
 /**
  * The Widget Library, as a full-screen utility surface over the conversation.
  *
@@ -85,7 +89,7 @@ export interface WidgetLibrarySurfaceProps {
 
 export function WidgetLibrarySurface({
   state,
-  entries = libraryEntries(),
+  entries = BUILT_IN_ENTRIES,
   client,
   savedTools,
   placing,
@@ -110,7 +114,11 @@ export function WidgetLibrarySurface({
   const [installed, setInstalled] = useState<InstalledEntriesRead>(EMPTY_INSTALLED);
 
   useEffect(() => {
-    if (!open || client === undefined) return;
+    if (!open || client === undefined) {
+      // A package can disappear while the library is closed. Never offer its old placement on reopening.
+      setInstalled(EMPTY_INSTALLED);
+      return;
+    }
     let cancelled = false;
     void client
       .packageWidgets()
@@ -192,6 +200,7 @@ export function WidgetLibrarySurface({
   const installedIds = new Set(installed.entries.map((entry) => entry.cardId));
   const visibleInstalled = visible.filter((entry) => installedIds.has(entry.cardId));
   const visibleBuiltIn = visible.filter((entry) => !installedIds.has(entry.cardId));
+  const hostCards = visibleHostCards(HOST_CARD_ENTRIES, state, t);
   const framed = selected?.definition.renderer === "isolated-app";
   const facets = familyFacets(allEntries);
   const sample = selected === undefined ? undefined : fixtureById(selected, preview.fixture) ?? selected.fixtures[0];
@@ -347,7 +356,7 @@ export function WidgetLibrarySurface({
                 its own namespaced identity, so the two are never the same card and the source line on each says
                 which is which.
               */}
-              {(visibleBuiltIn.length > 0 || visibleInstalled.length === 0) && (
+              {(visibleBuiltIn.length > 0 || (visibleInstalled.length === 0 && hostCards.length === 0)) && (
                 <section className="cc-library-builtin" data-widget-provenance="built-in">
                   <h3>{builtInLabel(t)}</h3>
                   <WidgetGallery
@@ -361,7 +370,7 @@ export function WidgetLibrarySurface({
                 Host-owned cards are described here, never previewed: they are bound to live host state, and they
                 are created from the conversation rather than from this surface.
               */}
-              <HostCardShowcase entries={visibleHostCards(HOST_CARD_ENTRIES, state, t)} />
+              <HostCardShowcase entries={hostCards} />
               {/*
                 What could not be shown, and why. A shorter list would say "this package declares no widgets" when
                 the truth is that this node cannot read it, or that nothing here can draw it.

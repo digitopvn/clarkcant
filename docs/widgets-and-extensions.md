@@ -506,11 +506,14 @@ The release proves a custom editor and one conformance media fixture; it does no
     { "kind": "skills", "id": "example.calendar-pack.skills", "entry": "skills/", "isolation": "declarative" },
     { "kind": "setup", "id": "example.calendar-pack.setup", "entry": "setup/calendar.json", "isolation": "declarative" }
   ],
-  "requestedCapabilities": ["widget.state.write@1"],
+  "requestedCapabilities": [],
   "permissions": { "networkOrigins": [], "filesystem": [], "microphone": false, "camera": false, "lifecycleScripts": [] },
   "platforms": ["linux-x64", "linux-arm64", "darwin-arm64"]
 }
 ```
+The frame can read and update its own instance through `api.state`. Only list capabilities
+that the widget asks the host to invoke. A made-up state capability produces an availability warning.
+
 The shape is `packageManifestSchema` (`packages/contracts/src/install.ts`); [widget development §4](widget-development.md#4-package-manifest) lists the lane each facet kind runs in and the rules the reader enforces. A service facet's capabilities are declared in the manifest, so consent can show them before any code runs. Installing the package is the consent to them, and each call is still decided by the execution policy. The node runs the service facet of each active generation in a Docker or Podman container, registers the declared capabilities with the readiness it observes, and reaches them through one host path shared by widgets, the agent and voice. A node without an engine does not run the service. There is no process-only fallback. [Widget development §4](widget-development.md#4-package-manifest) owns the boundary and what is not built yet.
 
 An `instructions` facet (declarative, `"schemaVersion": 3`, at most one per package) carries conditional instruction rules in the project-instructions contract. Installing the package applies none of them: the person turns a package's instructions on per project, inside a root already granted, and Clark can ask for that only through `manage_package`, which the execution policy decides. The project's own rules come first, package snippets share a capped slice of each turn's budget, and each snippet is framed as data, withheld above the model's data classes, labelled and audited with the package id and version. Uninstalling the package turns its instructions off everywhere ([open interfaces: package instructions](open-interfaces.md#package-instructions)).

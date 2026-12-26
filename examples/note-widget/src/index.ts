@@ -13,8 +13,8 @@
  * label; the frame runs the same lifecycle over widget state. The registry entry names what is still missing.
  *
  * Two properties the fixture exists to demonstrate:
- *   - it requests only `widget.state.read` and `widget.state.write`, so the sandbox
- *     policy grants it no origin, no microphone, no camera and no filesystem path;
+ *   - the frame API keeps this instance's state without requesting any brokered capabilities,
+ *     network origins, microphone, camera or filesystem access.
  *   - a save is revision-checked, so a stale save loses and the draft survives
  *     rather than silently overwriting newer content.
  */
@@ -23,7 +23,7 @@ import type { WidgetDefinition } from "@clarkcant/contracts";
 
 export const NOTE_DEFINITION: WidgetDefinition = {
   id: "com.clarkcant.example.note.main@1",
-  version: "0.3.0",
+  version: "0.3.1",
   renderer: "isolated-app",
   propsSchema: {
     type: "object",
@@ -46,7 +46,7 @@ export const NOTE_DEFINITION: WidgetDefinition = {
   },
   stateVersion: 0,
   semanticDescription: "A personal note with a preserved draft",
-  requestedCapabilities: ["widget.state.read@1", "widget.state.write@1"],
+  requestedCapabilities: [],
   sizing: { compact: true, expanded: true, minHeight: 160 },
   textFallback: "Personal note. The note text is shown as plain text when the editor cannot be mounted.",
   effectCategories: ["read"],

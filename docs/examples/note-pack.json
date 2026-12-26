@@ -14,10 +14,7 @@
     ],
     "setup": "setup/notes.json"
   },
-  "requestedCapabilities": [
-    "widget.state.read",
-    "widget.state.write"
-  ],
+  "requestedCapabilities": [],
   "permissions": {
     "networkOrigins": [],
     "microphone": false,

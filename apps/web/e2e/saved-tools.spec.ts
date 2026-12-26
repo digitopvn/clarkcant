@@ -122,6 +122,92 @@ async function pressKey(page: Page, target: Locator, key = "Enter"): Promise<voi
   await page.keyboard.press(key);
 }
 
+test("a replacement currency needs its own conversion even with the same column names", async ({ page }) => {
+  const node = await start("rates", "en");
+  await open(page, node, "en");
+  await saveSurvey(page);
+  await button(page, "use").click();
+  const box = page.locator("[data-saved-tool-data] textarea");
+  const csv = "Date,Amount,Site code,Expense item,Site name,Longitude,Latitude\n2027-02-10,€12,porto,Hotel,Porto depot,-8.611,41.149";
+  await box.fill(csv);
+  await button(page, "match").click();
+  const place = field(page, "data-2", "place");
+  await place.getByRole("combobox").selectOption("Site code");
+  await expect(place.locator("[data-saved-tool-issue]")).toHaveCount(0);
+  const cost = field(page, "data-2", "cost");
+  const unit = cost.locator('[data-saved-tool-unit-choice="cost"]');
+  await unit.locator("select").selectOption("rate");
+  await unit.locator("input").fill("27000");
+  await button(page, "rate").click();
+  await expect(cost).toContainText("324,000");
+  await expect(page.locator('[data-saved-tool-readiness="ready"]')).toBeVisible();
+  await expect(button(page, "open")).toBeEnabled();
+  await box.fill(csv.replace("€12", "$12"));
+  await button(page, "match").click();
+  await expect(cost.locator('[data-saved-tool-issue="unit-conflict"]')).toContainText("USD");
+  await expect(unit.locator("select")).toHaveValue("");
+  await expect(cost).not.toContainText("324,000");
+  await expect(button(page, "open")).toHaveAttribute("aria-disabled", "true");
+});
+
+test("switching tables retires the old conversion and blank-row controls until the latest preview arrives", async ({ page }) => {
+  const node = await start("switch rates", "en");
+  await open(page, node, "en");
+  await saveSurvey(page);
+  await button(page, "use").click();
+  await button(page, "add-table").click();
+  const boxes = page.locator("[data-saved-tool-data] textarea");
+  const csv = [
+    "Date,Amount,Site code,Expense item,Site name,Longitude,Latitude",
+    "2027-02-10,€12,porto,Hotel,Porto depot,-8.611,41.149",
+    "2027-02-11,,braga,Train,Braga plant,-8.429,41.545",
+  ].join("\n");
+  await boxes.first().fill(csv);
+  await boxes.last().fill(csv.replace("€12", "$12"));
+  await button(page, "match").click();
+  const expenses = page.locator('[data-saved-tool-input="data-2"]');
+  const source = expenses.locator(".cc-saved-tool-source-choice select");
+  if (await source.inputValue() !== "data-1") await source.selectOption("data-1");
+  const cost = field(page, "data-2", "cost");
+  const conflict = cost.locator('[data-saved-tool-issue="unit-conflict"]');
+  const unit = cost.locator('[data-saved-tool-unit-choice="cost"]');
+  const skip = expenses.getByRole("checkbox");
+  await expect(conflict).toContainText("EUR");
+  await expect(skip).toBeVisible();
+  await unit.locator("select").selectOption("rate");
+  await unit.locator("input").fill("27000");
+  await expect(button(page, "rate")).toBeEnabled();
+
+  // Keep all three real requests in flight, including a return to the previously displayed table.
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  const previews = "**/saved-tools/*/preview";
+  await page.route(previews, async (route) => {
+    await pending;
+    await route.continue();
+  });
+  try {
+    for (const sourceId of ["data-2", "data-1", "data-2"]) {
+      const sent = page.waitForRequest(previews);
+      await source.selectOption(sourceId);
+      await sent;
+      await expect(source).toHaveValue(sourceId);
+      await expect(button(page, "rate")).toHaveCount(0);
+      await expect(skip).toHaveCount(0);
+      await expect(expenses.locator("[data-saved-tool-field]")).toHaveCount(0);
+      await expect(button(page, "open")).toHaveAttribute("aria-disabled", "true");
+    }
+  } finally {
+    release();
+  }
+  await expect(conflict).toContainText("USD");
+  await expect(unit.locator("select")).toHaveValue("");
+  await expect(skip).not.toBeChecked();
+  await expect(cost).not.toContainText("324,000");
+  await expect(button(page, "open")).toHaveAttribute("aria-disabled", "true");
+  await page.unroute(previews);
+});
+
 test("a survey made for one client is opened for another by keyboard, with its columns matched, its currency asked about and nothing of the first client carried over", async ({ page, browser }, testInfo) => {
   const first = await start("first client", "vi");
   await open(page, first, "vi");
