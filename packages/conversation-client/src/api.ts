@@ -651,6 +651,7 @@ export interface CompositionResponse {
       rowsFrom?: PartRows;
       textAlternative: string;
       statedAt?: string;
+      valuesFrom?: "given" | "sample";
     }[];
     initialState: { period: "week" | "month"; selectedDate?: string; timezone: string };
     actions: { actionBindingId: string; sectionId: string; label: string; kind: string; effectCategory: string; operation?: string }[];
@@ -673,6 +674,7 @@ export interface CompositionResponse {
     rows?: Record<string, unknown>[];
     textAlternative: string;
     statedAt?: string;
+    valuesFrom?: "given" | "sample";
   }[];
   capturedAt: string | null;
   byteSize: number;

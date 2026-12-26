@@ -300,7 +300,9 @@ export function assembleTool(input: AssembleInput): Assembled {
     let stated: StatedLayoutDataset | undefined;
     // What the person asked the tool to keep goes back into the part that showed it.
     const shown = recipe.kept?.find((candidate) => candidate.sectionId === section.sectionId);
+    let valuesFrom: CompiledSection["valuesFrom"];
     if (fill !== undefined && data !== undefined) {
+      valuesFrom = data.example === true ? "sample" : "given";
       const items = fillContent(section, fill, fill.part === "map" ? differentPlaces(fill, data.rows) : data.rows);
       const fields = recipe.inputs.find((candidate) => candidate.inputId === fill.inputId)?.fields ?? [];
       props = leafProps(section.slot, "unit" in items.props ? { ...items.props, unit: relabel(items.props.unit, fields, data.units) } : items.props, { initialState: state, locale });
@@ -346,6 +348,7 @@ export function assembleTool(input: AssembleInput): Assembled {
       sectionId: section.sectionId, slot: section.slot, definitionRef: section.definitionRef, props, dataRefs,
       ...(rows === undefined ? {} : { rows }),
       ...(shown === undefined ? {} : { statedAt: shown.statedAt }),
+      ...(valuesFrom === undefined ? {} : { valuesFrom }),
       textAlternative: section.slot === "document"
         ? documentAlternative({ props, fallback: sectionText(entry.definition, section.slot, props, rows, locale) })
         : stated === undefined || XY_CHART_KIND[entry.definition.id] !== undefined

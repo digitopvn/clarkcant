@@ -201,6 +201,8 @@ This records which parts of §4 are already in the repo and which are still desi
   - A code, diff, tree, diagram or document part has no new data to take, so it goes with the tool only when the person
     ticks it, with what it shows now. That content follows the rule for sample rows: it stays on this node and is in no
     file or variant. An opened tool shows it beside the new data, and goes on saying when it was first stated.
+  - A status, progress or timeline card filled with new data says it is from your data rather than something Clark
+    stated, and one filled from the kept sample rows says it is a sample.
   - Opening it on other data shows which column fills which place, with example values, before anything opens. A column in
     another currency or unit, two columns that fit equally well, an ambiguous date or decimal mark and blank required cells
     are questions; none has a default answer. A number with more digits than one can hold, such as an account number, stays

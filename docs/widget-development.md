@@ -1071,7 +1071,8 @@ What the page does:
   09:30", and a status card does when it has no `asOf`. The time is when the message was kept, in the reader's locale,
   with the date when it was not today. A model is told not to use a status or progress card for the node's own tasks
   and runs, which already have live cards. In the Widget Library a fixture says "Sample" there instead, since nobody
-  stated it.
+  stated it. In an opened saved tool, a status, progress or timeline card filled from the data the tool was given says
+  "From your data", and one filled from the tool's kept sample rows says "Sample".
 - The card shows no freshness badge, since what it shows is what the model wrote. It has no control, and it adds no
   motion of its own.
 - Details line up as two columns, the labels taking at most 40% of the card. When the card itself is narrower than

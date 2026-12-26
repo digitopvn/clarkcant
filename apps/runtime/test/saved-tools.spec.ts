@@ -252,6 +252,27 @@ describe("saving a mini-app as a tool", () => {
     expect(tracesIn(JSON.stringify(plain.body))).toEqual([]);
     expect((await first.call<SavedToolSummary>("POST", `/saved-tools/${tool.toolId}/versions`, { expectedVersion: 1, dropSample: true })).body.hasSample).toBe(false);
   });
+
+  it("says of a card it filled whether the values are the person's or the kept example's", async () => {
+    const instanceId = compose(first, { title: "Build", layout: { kind: "stack", children: [
+      { kind: "widget", widget: "canvas.status@1", props: { title: "Build", label: "Passing", detail: "All checks green", tone: "success" } },
+      { kind: "widget", widget: "canvas.progress@1", props: { title: "Coverage", label: "Lines", value: 61, max: 100 } },
+    ] } });
+    const filledFrom = (view: string): unknown[] =>
+      findCompositionByInstance(first.services.runtime.db, view, owner(first) as never)?.sections.map((section) => section.valuesFrom) ?? [];
+    // What Clark drew carries neither.
+    expect(filledFrom(instanceId)).toEqual([undefined, undefined]);
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Build", sampleInputs: ["data-1", "data-2"] });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const tool = saved.body;
+    const open = async (requestId: string, body: Record<string, unknown>): Promise<unknown[]> => {
+      const opened = await first.call<SavedToolOpened>("POST", `/saved-tools/${tool.toolId}/open`, { conversationId: "conv_first", requestId, ...body });
+      expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+      return filledFrom(opened.body.instanceId);
+    };
+    expect(await open("request-given", { sources: [{ sourceId: "file", name: "next.csv", text: "label,detail,value,max\nFailing,Two checks red,44,90" }] })).toEqual(["given", "given"]);
+    expect(await open("request-example", { sources: [], sample: true })).toEqual(["sample", "sample"]);
+  });
 });
 
 describe("the same tool in a second project on another device", () => {

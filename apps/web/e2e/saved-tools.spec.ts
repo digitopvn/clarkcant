@@ -667,3 +667,47 @@ test("a part with its own content goes with a tool only when the person keeps it
   await expect(opened).not.toContainText("Unkept step");
   await page.screenshot({ path: testInfo.outputPath("opened.png"), fullPage: true });
 });
+
+/** A view whose cards carry what they show, so a tool made from it fills them from the data it is given. */
+const statusMiniApp = {
+  title: "Build report",
+  layout: { kind: "stack", children: [
+    { kind: "widget", widget: "canvas.status@1", props: { title: "Build", label: "Passing", tone: "success", detail: "All checks green" } },
+    { kind: "widget", widget: "canvas.details@1", props: { title: "Owner", items: [{ label: "Lead", value: "Ann" }] } },
+    { kind: "widget", widget: "canvas.progress@1", props: { title: "Coverage", label: "Lines", value: 61, max: 100 } },
+    { kind: "widget", widget: "canvas.timeline@1", props: { title: "Events", entries: [{ id: "a", at: "2026-12-01", title: "Kickoff" }] } },
+  ] },
+};
+
+test("cards filled from the person's data say so, not that Clark stated them", async ({ page }, testInfo) => {
+  const node = await start("own data", "en");
+  await open(page, node, "en");
+  await say(page, `bố cục JSON ${JSON.stringify(statusMiniApp)}`);
+  await page.locator("[data-save-as-tool]").last().click({ timeout: 40_000 });
+  await button(page, "save").click();
+  await expect(note(page)).toBeVisible();
+  // What Clark drew is still said to be Clark's.
+  const drawn = page.locator("[data-surface-composition]").first();
+  await expect(drawn.locator("[data-status-stated-at]").first()).toContainText("As Clark stated");
+
+  await button(page, "use").click();
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button(page, "data").click()]);
+  const next = "label,detail,value,max,at,title\nFailing,Two checks red,44,90,2026-12-20,Release";
+  await chooser.setFiles({ name: "next.csv", mimeType: "text/csv", buffer: Buffer.from(next) });
+  await expect(page.locator("[data-saved-tool-data] textarea")).toHaveValue(next);
+  await button(page, "match").click();
+  await page.screenshot({ path: testInfo.outputPath("match.png"), fullPage: true });
+  await expect(page.locator('[data-saved-tool-readiness="ready"]')).toBeVisible();
+  await button(page, "open").click();
+  await page.locator("[data-widget-library-close]").click({ timeout: 2_000 }).catch(() => undefined);
+  const opened = page.locator("[data-surface-composition]").last();
+  await expect(opened).toContainText("Two checks red", { timeout: 30_000 });
+  await expect(opened).toContainText("Release");
+  // The status, the progress and the timeline are the person's file now; only the details never named a source.
+  await expect(opened.locator("[data-status-given]")).toHaveText(["From your data", "From your data", "From your data"]);
+  await expect(opened).not.toContainText("As Clark stated");
+  await opened.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath("opened.png") });
+  await page.reload();
+  await expect(page.locator("[data-surface-composition]").last().locator("[data-status-given]")).toHaveCount(3, { timeout: 30_000 });
+});

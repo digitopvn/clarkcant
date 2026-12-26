@@ -328,8 +328,10 @@ export interface RendererProps {
    * Absent where there is no such message (a preview in the library).
    */
   statedAt?: string | undefined;
+  /** The values are the data a saved tool was given: a card says so where it would say "As Clark stated". */
+  fromGivenData?: boolean | undefined;
   /**
-   * The props are a fixture shown in the widget library, not anything Clark said.
+   * The props are a fixture shown in the widget library, or a saved tool's kept example rows: not anything Clark said.
    *
    * A card that would say "As Clark stated" in a conversation says "Sample" instead, so a preview never claims words
    * nobody wrote.
@@ -5666,17 +5668,20 @@ function statedTime(locale: string, at: Date): string {
  * day the model named; an instant carries its offset and is shown in the reader's own timezone, which is the moment it
  * names. "As Clark stated at 09:30" when `stated` is asked for: the time the message was kept, so a card that looks
  * like a reading says it is what Clark wrote then. A progress card always says it; a status card says it when it has no
- * "as of". A fixture in the library says "Sample" there instead: nobody stated it.
+ * "as of". A fixture in the library or a saved tool's kept example says "Sample" there instead: nobody stated it. A
+ * card a saved tool filled from the data it was given says the values are from that data.
  */
 function Provenance({
   asOf,
   stated,
   statedAt,
+  fromGivenData,
   sample,
 }: {
   asOf: string | undefined;
   stated: boolean;
   statedAt: string | undefined;
+  fromGivenData?: boolean | undefined;
   sample: boolean | undefined;
 }): ReactElement | null {
   const t = useT();
@@ -5698,7 +5703,9 @@ function Provenance({
       {asOfText !== undefined && <time dateTime={asOf}>{asOfText}</time>}
       {asOfText !== undefined && stated && " · "}
       {stated &&
-        (sample === true ? (
+        (fromGivenData === true ? (
+          <span data-status-given="">{t("widgets.status.fromYourData")}</span>
+        ) : sample === true ? (
           <span data-status-sample="">{t("widgets.status.sample")}</span>
         ) : statedText !== undefined ? (
           <time dateTime={statedAt} data-status-stated-at={statedAt}>
@@ -5711,7 +5718,7 @@ function Provenance({
   );
 }
 
-function StatusCardView({ props, statedAt, sample }: RendererProps): ReactElement {
+function StatusCardView({ props, statedAt, fromGivenData, sample }: RendererProps): ReactElement {
   const t = useT();
   const content = useMemo(() => readStatusCard("status", props), [props]);
   const title = typeof props.title === "string" && props.title !== "" ? props.title : t("widgets.status.title");
@@ -5742,12 +5749,12 @@ function StatusCardView({ props, statedAt, sample }: RendererProps): ReactElemen
           {detail !== undefined && detail !== "" && <p className="cc-status-card-detail">{detail}</p>}
         </div>
       </div>
-      <Provenance asOf={asOf} stated={asOf === undefined} statedAt={statedAt} sample={sample} />
+      <Provenance asOf={asOf} stated={asOf === undefined} statedAt={statedAt} fromGivenData={fromGivenData} sample={sample} />
     </Frame>
   );
 }
 
-function ProgressCardView({ props, statedAt, sample }: RendererProps): ReactElement {
+function ProgressCardView({ props, statedAt, fromGivenData, sample }: RendererProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   const content = useMemo(() => readStatusCard("progress", props), [props]);
@@ -5796,7 +5803,7 @@ function ProgressCardView({ props, statedAt, sample }: RendererProps): ReactElem
             {figure}
           </span>
         </div>
-        <Provenance asOf={card.asOf} stated statedAt={statedAt} sample={sample} />
+        <Provenance asOf={card.asOf} stated statedAt={statedAt} fromGivenData={fromGivenData} sample={sample} />
       </Frame>
     );
   }
@@ -5830,7 +5837,7 @@ function ProgressCardView({ props, statedAt, sample }: RendererProps): ReactElem
           </li>
         ))}
       </ol>
-      <Provenance asOf={card.asOf} stated statedAt={statedAt} sample={sample} />
+      <Provenance asOf={card.asOf} stated statedAt={statedAt} fromGivenData={fromGivenData} sample={sample} />
     </Frame>
   );
 }
@@ -5906,7 +5913,7 @@ function timelineDayLabel(locale: string, day: string): string {
  * Text that holds a hidden character is drawn with each one as a marker instead of applied: the node refuses them when
  * the timeline is placed, and a timeline stored before a rule tightened still reads the way it is stored.
  */
-function ActivityTimeline({ props, state, onAction, onStateChange, statedAt, sample }: RendererProps): ReactElement {
+function ActivityTimeline({ props, state, onAction, onStateChange, statedAt, fromGivenData, sample }: RendererProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   const namedZone = typeof props.timezone === "string" && props.timezone !== "" ? props.timezone : undefined;
@@ -6165,7 +6172,7 @@ function ActivityTimeline({ props, state, onAction, onStateChange, statedAt, sam
           </details>
         )}
       </div>
-      <Provenance asOf={undefined} stated statedAt={statedAt} sample={sample} />
+      <Provenance asOf={undefined} stated statedAt={statedAt} fromGivenData={fromGivenData} sample={sample} />
     </Frame>
   );
 }

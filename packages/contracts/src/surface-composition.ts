@@ -129,6 +129,8 @@ export const compiledSectionSchema = z.strictObject({
   textAlternative: z.string().min(1).max(SECTION_TEXT_LIMIT),
   /** When what it shows was stated, where that is earlier than the view it is in: content a saved tool kept. */
   statedAt: instantSchema.optional(),
+  /** Where a saved tool got what this part shows, when nobody stated it: the data it was given, or its kept example rows. */
+  valuesFrom: z.enum(["given", "sample"]).optional(),
 });
 export type CompiledSection = z.infer<typeof compiledSectionSchema>;
 
@@ -142,6 +144,7 @@ export const compositionSectionSchema = z.strictObject({
   rowsFrom: compiledSectionSchema.shape.rowsFrom,
   textAlternative: compiledSectionSchema.shape.textAlternative,
   statedAt: compiledSectionSchema.shape.statedAt,
+  valuesFrom: compiledSectionSchema.shape.valuesFrom,
 });
 export type CompositionSection = z.infer<typeof compositionSectionSchema>;
 
@@ -626,6 +629,7 @@ export function toCompositionSection(section: CompiledSection): CompositionSecti
     ...(section.rowsFrom === undefined ? {} : { rowsFrom: section.rowsFrom }),
     textAlternative: section.textAlternative,
     ...(section.statedAt === undefined ? {} : { statedAt: section.statedAt }),
+    ...(section.valuesFrom === undefined ? {} : { valuesFrom: section.valuesFrom }),
   };
 }
 

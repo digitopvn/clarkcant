@@ -75,6 +75,8 @@ export interface CompositeSurfaceSection {
   textAlternative: string;
   /** When what it shows was stated, where that is earlier than the view it is in. */
   statedAt?: string | undefined;
+  /** Where a saved tool got what it shows: the data it was given, or its kept example rows. */
+  valuesFrom?: "given" | "sample" | undefined;
 }
 
 export interface CompositeSurfaceAction {
@@ -551,6 +553,8 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
                 feed, value: Number(values[feed.key]),
               }))}
               statedAt={section.statedAt ?? view.capturedAt}
+              {...(section.valuesFrom === "given" ? { fromGivenData: true } : {})}
+              {...(section.valuesFrom === "sample" ? { sample: true } : {})}
               {...(props.imageUrl === undefined ? {} : { imageUrl: props.imageUrl })}
               {...(props.onTableView === undefined
                 ? {}
