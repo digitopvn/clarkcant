@@ -393,7 +393,8 @@ export function useTurnSend({
       // Drawn from here rather than from the node's answer: the user's own message is not in
       // doubt, and waiting for the round trip to show it makes the interface feel slower than it
       // is.
-      setPendingUser({ text: trimmed, after: timeline?.window?.toSequence ?? -1 });
+      // In a conversation not read yet, an older message with the same words cannot be told from this one.
+      setPendingUser({ text: trimmed, after: timeline?.window?.toSequence ?? (conversationId === undefined ? -1 : Number.POSITIVE_INFINITY) });
       // Sending is a decision to be at the newest turn, whatever the view was doing before it.
       followBottom.current = true;
       if (scroller.current !== null) reported.current = reportScroll(scroller.current);
