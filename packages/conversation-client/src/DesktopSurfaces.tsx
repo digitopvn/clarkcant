@@ -911,7 +911,7 @@ export function PinnedLiveSurface({
                   expectedBindingDigest: binding.bindingDigest,
                   input: args,
                   invocationId: randomUuid(),
-                  framePress,
+                  ...(framePress === undefined ? {} : { framePress }),
                 }),
               t,
               onTimeline,
@@ -1116,7 +1116,7 @@ export function PinnedLiveSurface({
                     expectedBindingDigest: binding.bindingDigest,
                     input: press.input,
                     invocationId: press.invocationId,
-                    framePress: press.framePress,
+                    ...(press.framePress === undefined ? {} : { framePress: press.framePress }),
                   }),
               },
               bindings: live.bindings,
@@ -1129,6 +1129,7 @@ export function PinnedLiveSurface({
             contextBindings={live.bindings.flatMap((entry) =>
               entry.contextRefs !== undefined && entry.contextRefs.length > 0 ? [entry.actionBindingId] : [],
             )}
+            pressFreeBindings={live.bindings.flatMap((entry) => (entry.usesPress === false ? [entry.actionBindingId] : []))}
             brokeredCapabilities={frame.grantedCapabilities}
             allowedOrigins={frame.allowedOrigins}
             knownActionBindings={live.bindings.map((entry) => entry.actionBindingId)}

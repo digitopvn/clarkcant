@@ -1126,7 +1126,7 @@ Effect actions đi qua host:
 
 UI phải nhìn khác nhau đủ để user hiểu “đang xem” vs “đang làm”.
 
-Lần bấm của người dùng và lời gọi của frame không giống nhau. Nút do host vẽ, yêu cầu nói và yêu cầu gõ là yêu cầu của người dùng. Widget của package hoặc MCP app chạy script riêng, nên lời gọi của nó chỉ được tính là của người dùng khi là thao tác đọc, hoặc thao tác ghi ngay sau một lần bấm bên trong frame đó. Mọi thứ khác, và mọi thao tác phá hủy, tài chính, liên lạc hoặc thu âm/ghi hình, đều hỏi trên thẻ của host; thẻ nêu widget và có lần bấm hay không. Frame không bao giờ tự báo được lần bấm. Chi tiết: [widgets and extensions §8.2](docs/widgets-and-extensions.vi.md#82-lời-gọi-từ-script-của-frame).
+Lần bấm của người dùng và lời gọi của frame không giống nhau. Nút do host vẽ, yêu cầu nói và yêu cầu gõ là yêu cầu của người dùng. Widget của package hoặc MCP app chạy script riêng, nên lời gọi của nó chỉ được tính là của người dùng khi là thao tác đọc, hoặc một thao tác ghi ngay sau một lần bấm bên trong frame đó. Mọi thứ khác, và mọi thao tác phá hủy, tài chính, liên lạc hoặc thu âm/ghi hình, đều hỏi trên thẻ của host; thẻ nêu widget và có lần bấm hay không. Frame không bao giờ tự báo được lần bấm. Chi tiết: [widgets and extensions §8.2](docs/widgets-and-extensions.vi.md#82-lời-gọi-từ-script-của-frame).
 
 ---
 

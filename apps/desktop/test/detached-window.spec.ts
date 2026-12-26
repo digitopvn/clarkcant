@@ -583,9 +583,10 @@ describe("the relayed intent", () => {
 
   it("carries what the window's page saw of a press inside the frame, only as true or false", () => {
     const intent = { instanceRef: "widget_1", actionBindingId: "bind_1", expectedRevision: 4, input: {} };
-    expect(reviewDetachedIntent({ ...intent, framePress: true }).ok).toBe(true);
-    expect(reviewDetachedIntent({ ...intent, framePress: "true" }).ok).toBe(false);
-    expect(reviewDetachedIntent({ ...intent, framePress: 1 }).ok).toBe(false);
+    expect(reviewDetachedIntent({ ...intent, framePress: "press-1" }).ok).toBe(true);
+    expect(reviewDetachedIntent({ ...intent, framePress: true }).ok).toBe(false);
+    expect(reviewDetachedIntent({ ...intent, framePress: "" }).ok).toBe(false);
+    expect(reviewDetachedIntent({ ...intent, framePress: "p".repeat(65) }).ok).toBe(false);
   });
 
   it("refuses an intent that tries to act as the host", () => {

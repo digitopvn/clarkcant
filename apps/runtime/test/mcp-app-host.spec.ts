@@ -150,7 +150,7 @@ interface LiveApp {
   textFallback: string;
   frame: { url: string; document: string } | null;
   app: { tool: { name: string }; result: { structuredContent?: unknown }; csp: { connectDomains: string[] } };
-  tools: { name: string; actionBindingId: string; bindingDigest: string }[];
+  tools: { name: string; actionBindingId: string; bindingDigest: string; usesPress: boolean }[];
 }
 
 async function placedView(): Promise<{ instanceId: string; live: LiveApp }> {
@@ -168,7 +168,7 @@ function press(
   live: LiveApp,
   tool: string,
   input: Record<string, unknown>,
-  options: { digest?: string; pressed?: boolean; headers?: Record<string, string> } = {},
+  options: { digest?: string; pressed?: boolean; press?: string; headers?: Record<string, string> } = {},
 ): Promise<GatewayResponse> {
   const binding = live.tools.find((entry) => entry.name === tool);
   if (binding === undefined) throw new Error(`no binding for ${tool}`);
@@ -183,7 +183,8 @@ function press(
       expectedBindingDigest: options.digest ?? binding.bindingDigest,
       input,
       invocationId: `invocation-${String(invocation).padStart(8, "0")}`,
-      ...(options.pressed === false ? {} : { framePress: true }),
+      // Each call stands for a press of its own unless the test says which press it came from.
+      ...(options.pressed === false ? {} : { framePress: options.press ?? `press-${String(invocation)}` }),
     },
     options.headers ?? FROM_PAGE,
   );
@@ -287,6 +288,8 @@ describe("a package service with an MCP app", () => {
     });
     // Only the tools the app may call have a binding; the model-only reset has none.
     expect(live.tools.map((entry) => entry.name).sort()).toEqual(["add_to_tally", "show_tally", "wipe_tally"]);
+    // The page is told which calls use a press up: the ones that change something.
+    expect(Object.fromEntries(live.tools.map((entry) => [entry.name, entry.usesPress]))).toEqual({ add_to_tally: true, show_tally: false, wipe_tally: true });
 
     const added = await press(instanceId, live, "add_to_tally", { amount: 2 });
     expect(added.status).toBe(200);
@@ -369,6 +372,21 @@ describe("a package service with an MCP app", () => {
       if (JSON.stringify(response.body).includes("RATE_LIMITED")) refused = response;
     }
     expect(JSON.stringify(refused?.body)).toContain("this widget already made 60 calls");
+  });
+
+  it("lets one press run one write, and asks about the rest made on it", async () => {
+    const { instanceId, live } = await placedView();
+    const one = { press: "press-one" };
+    // A read does not use the press.
+    expect((await press(instanceId, live, "show_tally", {}, one)).status).toBe(200);
+    expect((await press(instanceId, live, "add_to_tally", { amount: 1 }, one)).body).toMatchObject({ outcome: "done" });
+    const second = await press(instanceId, live, "add_to_tally", { amount: 2 }, one);
+    expect(second.status).toBe(202);
+    expect(cards().at(-1)?.operationDescription).toContain("đã dùng");
+    expect((await press(instanceId, live, "add_to_tally", { amount: 2 }, one)).body).toMatchObject({ alreadyWaiting: true });
+    expect(tallyIn(await press(instanceId, live, "show_tally", {}, one))).toBe(1);
+    // Another press runs one again.
+    expect((await press(instanceId, live, "add_to_tally", { amount: 1 }, { press: "press-two" })).body).toMatchObject({ outcome: "done" });
   });
 
   it("takes a press only from the node's own page", async () => {

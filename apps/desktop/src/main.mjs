@@ -1072,7 +1072,7 @@ function registerHandlers() {
           input: intent.input ?? {},
           // The frame's own key when it sent one, so its retry of a press is one effect; a fresh one per attempt otherwise.
           invocationId: intent.invocationId ?? randomUUID(),
-          ...(intent.framePress === true ? { framePress: true } : {}),
+          ...(typeof intent.framePress === "string" ? { framePress: intent.framePress } : {}),
         },
       });
       if (open.bootstrap.live?.kind === "composition") {

@@ -381,6 +381,15 @@ export type BindingAvailability =
   | { available: false; code: string; reason: string; capabilityRef?: string };
 
 /**
+ * Whether a frame's call to this binding uses up the press it was made on: asking Clark, and anything that changes
+ * something. A read and a change to the widget's own view use none.
+ */
+export function bindingUsesPress(binding: ActionBinding): boolean {
+  const { kind } = binding.proposal;
+  return kind === "agent" || ((kind === "invoke" || kind === "workflow") && binding.effectCategory !== "read");
+}
+
+/**
  * Whether a binding can run right now, and if not, the reason a click would be refused with.
  *
  * Read at the same moment the surface is drawn, so a button shows the node's real answer: a service that crashed or a

@@ -380,7 +380,7 @@ export function decideExecution(question: ExecutionQuestion): PolicyDecision {
       action,
       pressed
         ? `a widget asked for a ${action.category} effect`
-        : `a widget asked for a ${action.category} effect with no press inside it`,
+        : `a widget asked for a ${action.category} effect with no press of its own`,
       "what a widget's own script asks for is approved by the person unless it is a read, or a write straight after a press",
     );
   }

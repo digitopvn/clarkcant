@@ -2250,7 +2250,7 @@ write) with the state and revision the node holds now. A `sequence` without the 
 `400 INVALID_SCHEMA`; any other binding is `400 UNSUPPORTED_ACTION`, and any other `variant` value is
 `400 INVALID_SCHEMA`. See [widget development §8.11](widget-development.md#811-media-widgets-and-semantic-state).
 
-An optional `framePress` says the node's own page saw the person press inside the frame that draws the widget. It is read only from a request with the page's composer mark; from any other caller, and when it is absent, a call to a binding a frame draws is decided as made with no press ([widgets and extensions §8.2](widgets-and-extensions.md#82-a-call-from-a-frames-script)). It has no effect on a widget the host draws.
+An optional `framePress` (a string of at most 64 characters) names the press the node's own page saw the person make inside the frame that draws the widget. Calls sent with the same name stand on one press, and one press lets one call that changes something run without asking. It is read only from a request with the page's composer mark; from any other caller, and when it is absent, a call to a binding a frame draws is decided as made with no press ([widgets and extensions §8.2](widgets-and-extensions.md#82-a-call-from-a-frames-script)). It has no effect on a widget the host draws.
 
 A note's Save is the `note.save` view operation with input `{ body, baseRevision }`, where `baseRevision` is the saved
 revision the words were typed over. One older than the note's own answers `409 NOTE_CHANGED` and saves nothing.

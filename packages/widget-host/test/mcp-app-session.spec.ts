@@ -88,7 +88,7 @@ describe("an MCP app's host session", () => {
   });
 
   it("passes on the page's press for that message only, never one the app claims", async () => {
-    const presses: boolean[] = [];
+    const presses: (string | undefined)[] = [];
     const host = session({
       callTool: async (_name, _args, framePress) => {
         presses.push(framePress);
@@ -96,12 +96,12 @@ describe("an MCP app's host session", () => {
       },
     });
     host.start();
-    host.live.accept({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "add_to_tally" }, framePress: true });
-    host.live.accept({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "add_to_tally", framePress: true } }, false);
-    host.live.accept({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "add_to_tally" } }, true);
+    host.live.accept({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "add_to_tally" }, framePress: "mine" });
+    host.live.accept({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "add_to_tally", framePress: "mine" } });
+    host.live.accept({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "add_to_tally" } }, "press-1");
     host.request(5, "tools/call", { name: "add_to_tally" });
     await settle();
-    expect(presses).toEqual([false, false, true, false]);
+    expect(presses).toEqual([undefined, undefined, "press-1", undefined]);
   });
 
   it("refuses binary data and anything else JSON would write as nothing", async () => {

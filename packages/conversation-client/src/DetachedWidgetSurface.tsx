@@ -57,7 +57,7 @@ export interface DetachedBridge {
     expectedRevision: number;
     input: Record<string, unknown>;
     invocationId?: string;
-    framePress?: boolean;
+    framePress?: string;
   }): Promise<{ ok: boolean; result?: unknown; refused?: string; code?: string; details?: Record<string, unknown> }>;
   release(): Promise<{ ok: boolean }>;
   onAppearance?(listener: (snapshot: unknown) => void): () => void;
@@ -364,6 +364,7 @@ function DetachedWidgetFrame({
         contextBindings={live.bindings.flatMap((entry) =>
           entry.contextRefs !== undefined && entry.contextRefs.length > 0 ? [entry.actionBindingId] : [],
         )}
+        pressFreeBindings={live.bindings.flatMap((entry) => (entry.usesPress === false ? [entry.actionBindingId] : []))}
         brokeredCapabilities={frame.grantedCapabilities}
         allowedOrigins={frame.allowedOrigins}
         knownActionBindings={live.bindings.map((entry) => entry.actionBindingId)}

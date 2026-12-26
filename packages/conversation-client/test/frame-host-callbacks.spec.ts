@@ -109,7 +109,7 @@ function conversationTransport(answer: { saveState?: () => Promise<never>; invok
   };
 }
 
-const press = { actionBindingId: "refresh", input: {}, expectedRevision: 4, invocationId: "inv_1", framePress: false };
+const press = { actionBindingId: "refresh", input: {}, expectedRevision: 4, invocationId: "inv_1", framePress: undefined };
 
 describe("a state write refused in either window", () => {
   it("tells the widget the same thing, with the state the node holds", async () => {
@@ -225,9 +225,9 @@ describe("a press in either window", () => {
   it("tells the desktop host when the page saw a press inside the frame", async () => {
     const relays = bridge({ intent: async () => ({ ok: true, result: { output: "done" } }) });
     const detached = frameHostCallbacks({ transport: detachedFrameTransport(relays, "widget_frame_1"), bindings: LIVE.bindings, t });
-    await detached.invokeAction({ ...press, framePress: true });
+    await detached.invokeAction({ ...press, framePress: "press-1" });
     expect(relays.asked).toEqual([
-      { intent: { instanceRef: "widget_frame_1", actionBindingId: "refresh", expectedRevision: 4, input: {}, invocationId: "inv_1", framePress: true } },
+      { intent: { instanceRef: "widget_frame_1", actionBindingId: "refresh", expectedRevision: 4, input: {}, invocationId: "inv_1", framePress: "press-1" } },
     ]);
   });
 

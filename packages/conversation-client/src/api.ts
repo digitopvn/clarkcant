@@ -283,7 +283,8 @@ export interface McpAppLiveResponse {
     csp: { connectDomains: string[]; resourceDomains: string[] };
     prefersBorder?: boolean;
   };
-  tools?: { name: string; actionBindingId: string; bindingDigest: string }[];
+  /** `usesPress`: a call to it uses up the press it was made on (asking Clark, or a change to something). */
+  tools?: { name: string; actionBindingId: string; bindingDigest: string; usesPress?: boolean }[];
 }
 
 /** What a live composed surface resolves to right now. */
@@ -351,6 +352,8 @@ export interface IsolatedFrameLiveResponse {
     label: string;
     effectCategory: string;
     bindingDigest: string;
+    /** A call to it uses up the press it was made on (asking Clark, or a change to something). */
+    usesPress?: boolean;
     /**
      * Present only on a binding that calls a service capability: the capability, and whether the registry says it can
      * run right now — false with the registry's own reason when the service is down, starting, or has no engine.
@@ -2466,8 +2469,8 @@ export class GatewayClient {
       expectedBindingDigest: string;
       input: Record<string, unknown>;
       invocationId: string;
-      /** Set for a frame's press the page saw the person make inside it. */
-      framePress?: boolean;
+      /** The name of the press the page saw the person make inside a frame, for that frame's call. */
+      framePress?: string;
     },
     options: { keepalive?: boolean } = {},
   ): Promise<ActionInvocationResult> {

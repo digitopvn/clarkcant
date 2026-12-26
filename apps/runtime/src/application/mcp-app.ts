@@ -15,7 +15,7 @@ import { z } from "zod";
 import type { GatewayResponse } from "../routes/http.ts";
 import type { NodeServices } from "../services.ts";
 import type { ServiceApp } from "../service-host.ts";
-import { compileWidgetAction } from "./action-bindings.ts";
+import { bindingUsesPress, compileWidgetAction } from "./action-bindings.ts";
 
 /**
  * MCP Apps: a package service's tool result, drawn by the UI its MCP server names.
@@ -228,7 +228,8 @@ export function resolveLiveMcpApp(
   if (data === undefined || app === undefined) return { ...base, frame: null };
   const tools = data.tools.flatMap((tool) => {
     const binding = getActionBinding(services.conductor, tool.actionBindingId);
-    return binding === undefined ? [] : [{ name: tool.name, actionBindingId: tool.actionBindingId, bindingDigest: binding.bindingDigest }];
+    if (binding === undefined) return [];
+    return [{ name: tool.name, actionBindingId: tool.actionBindingId, bindingDigest: binding.bindingDigest, usesPress: bindingUsesPress(binding) }];
   });
   return {
     ...base,

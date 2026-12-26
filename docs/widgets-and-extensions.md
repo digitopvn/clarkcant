@@ -436,15 +436,16 @@ Tests: `packages/mcp-adapters/test/apps.spec.ts`, `packages/core/test/mcp-app-do
 
 An isolated widget and an MCP app run their own script, which can call a bound action with no click. So the node does not take such a call as the person's instruction. The same rules apply to both.
 
-- The node's own page reports whether it saw a fresh press inside that frame: focus is in the frame and the browser counts a user activation that the page's own input cannot account for. When only the page's recent input stands in the way (a Tab into the frame, for example), the page waits for that activation to lapse and asks the browser again, so such a call takes a few seconds. Nothing the frame sends is read. A caller without that report, such as a program using the action route, counts as no press.
+- The node's own page reports whether it saw a fresh press inside that frame: focus is in the frame and the browser counts a user activation that the page's own input cannot account for, or the person moved into the frame by pointer right after pressing on the page. That move counts at once only in a Chromium browser and only when no frame had focus in the few seconds before the press on the page, because a frame can take focus back by script for a few seconds after a press inside it. When only the page's recent input stands in the way (a Tab into the frame, for example), the page waits for that activation to lapse and asks the browser again, so such a call takes a few seconds. Nothing the frame sends is read. A caller without that report, such as a program using the action route, counts as no press.
 - Without a press, a read runs as before and anything else asks on the host card. The card names the widget and its package and says whether there was a press.
 - With a press, local and external writes run as before. Destructive, financial, communication and media-capture actions still ask.
-- A button that asks Clark has no card to wait on, so a frame's request without a press is refused. With a press, the turn is marked as asked by a widget and asks for the same actions.
+- One press lets one call that changes something run without asking. The page names each press, and the node lets the first such call use it; further ones ask on the card, which says the press was already used. A read does not use a press, and a workflow runs its steps on the press that started it. The page cannot see presses inside a frame, so a second writing call made while the same press is still counted waits for that count to lapse: if the browser still counts one then, the person pressed again and the call runs. A second press made soon after the first therefore takes up to about five seconds, and more than two writes within a few seconds ask.
+- A button that asks Clark has no card to wait on, so a frame's request without an unused press is refused. With one, the turn is marked as asked by a widget and asks for the same actions.
 - A rule that allows an action does not remove these questions. Prohibitions and deny rules refuse as before.
 - One view may have three questions waiting (an identical call reuses its card) and make 60 calls a minute across its bindings. Past either limit nothing runs.
 - Host-drawn buttons, voice and typed requests are decided as before. Changes to a widget's own view (filter, sort, zoom) do not ask.
 
-A press is a signal, not proof. The page cannot see inside the frame, and one press covers the calls made in the few seconds the browser counts it.
+A press is a signal, not proof. The page cannot see inside the frame, so it cannot know what was pressed there: a press is good for one write, whatever the button said. A press in one frame can also be taken by another frame the person used in the last few seconds.
 
 ## 9. Frontend credentials: an exception that must be designed correctly
 

@@ -2908,7 +2908,8 @@ The policy cannot limit WebRTC, which browsers apply no content security policy 
 script before a widget's code. It removes the WebRTC constructors and any nested frame (`iframe`, `object`, `embed`),
 because each would have its own constructors, and with them `document.write`, `setHTMLUnsafe` and declarative shadow
 roots, so build the widget's content with the ordinary DOM. This is best effort, not a boundary. A widget's calls from
-its own script are also not the person's instruction:
+its own script are also not the person's instruction, and one press by the person lets one call that changes something
+run without asking, so do not write twice for one press:
 [widgets and extensions §8.2](widgets-and-extensions.md#82-a-call-from-a-frames-script).
 
 A short-lived, scoped browser token is the one exception to "a widget never holds a provider credential", and only

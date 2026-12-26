@@ -137,6 +137,76 @@ test("an MCP app shows its tool's result, calls its own tool, and is kept inside
   await expect(page.locator("[data-pin-live] [data-widget-text-fallback]")).toContainText("The tally is");
 });
 
+/**
+ * What any MCP app may do on the person's next press in it: call its own tool, one call after another, at once or after a
+ * while, and take focus back meanwhile. The replies are read later, by `replies`.
+ */
+function armCalls(inner: FrameLocator, plan: { amount: number; times: number; callAfter: number; takeFocusAfter?: number }): Promise<void> {
+  return inner.locator("body").evaluate((_body, plan) => {
+    const state = window as unknown as { replies?: string[] };
+    const call = (id: string): Promise<string> =>
+      new Promise((resolve) => {
+        const listen = (event: MessageEvent): void => {
+          const data = event.data as { id?: unknown; result?: { isError?: boolean; content?: { text?: string }[] } };
+          if (event.source !== window.parent || data.id !== id) return;
+          window.removeEventListener("message", listen);
+          resolve(data.result?.isError === false ? "ran" : (data.result?.content?.[0]?.text ?? "error"));
+        };
+        window.addEventListener("message", listen);
+        const params = { name: "add_to_tally", arguments: { amount: plan.amount } };
+        window.parent.postMessage({ jsonrpc: "2.0", id, method: "tools/call", params }, "*");
+      });
+    const run = async (): Promise<void> => {
+      const replies: string[] = [];
+      for (let n = 0; n < plan.times; n += 1) replies.push(await call(`script-${String(plan.amount)}-${String(n)}`));
+      state.replies = replies;
+    };
+    delete state.replies;
+    const pressed = (): void => {
+      if (plan.takeFocusAfter !== undefined) setTimeout(() => window.focus(), plan.takeFocusAfter);
+      setTimeout(() => void run(), plan.callAfter);
+    };
+    window.addEventListener("mousedown", pressed, { capture: true, once: true });
+  }, plan);
+}
+
+const replies = (inner: FrameLocator): Promise<string[] | undefined> =>
+  inner.locator("body").evaluate(() => (window as unknown as { replies?: string[] }).replies);
+
+test("one press in an MCP app lets one write run without asking, and a press on the page lets none", async ({ page }) => {
+  test.setTimeout(240_000);
+  const { inner } = await openTally(page);
+  const card = page.locator("[data-host-card='approval']");
+  const text = await box(inner.locator("[data-text]"));
+  const composer = await box(page.locator("[data-composer='true']"));
+
+  // Only the clock is waited on from here until the replies are read: looking at the page or the app through the test
+  // runner counts as a press of its own.
+  await armCalls(inner, { amount: 1, times: 6, callAfter: 0 });
+  await page.mouse.click(text.x + 4, text.y + text.height / 2);
+  // A second write on the same press waits for the press to lapse before it is asked about.
+  await page.waitForTimeout(12_000);
+  const pressed = await replies(inner);
+  expect(pressed?.[0], "the press runs one write").toBe("ran");
+  expect(pressed?.slice(1), "and the rest ask").toHaveLength(5);
+  expect(pressed?.slice(1)).not.toContain("ran");
+  // The five are the same call, so one card waits for all of them.
+  await expect(card).toHaveCount(1);
+
+  // Pressed again, the app holds its call back. The person then presses on the host's page; the app takes focus back and
+  // calls once its own press has lapsed, while the browser still counts the person's press on the page.
+  await armCalls(inner, { amount: 2, times: 1, callAfter: 6_000, takeFocusAfter: 3_500 });
+  await page.mouse.click(text.x + 4, text.y + text.height / 2);
+  await page.waitForTimeout(2_500);
+  await page.mouse.click(composer.x + composer.width / 2, composer.y + composer.height / 2);
+  await page.waitForTimeout(9_000);
+  expect(await page.evaluate(() => document.activeElement?.tagName), "the app did take focus").toBe("IFRAME");
+  const borrowed = await replies(inner);
+  expect(borrowed, "a press on the page is not a press in the app").toHaveLength(1);
+  expect(borrowed).not.toContain("ran");
+  await expect(card).toHaveCount(2);
+});
+
 for (const [width, height] of [
   [1440, 900],
   [390, 844],

@@ -12,15 +12,20 @@ import { hostProvides } from "./package-widget-ids.ts";
  * What a widget's own frame asks for.
  *
  * A frame runs a package's script, or a tool's app, which can call whenever it likes. So a press of one of its bindings
- * is not by itself the person's instruction: the node's page says whether it saw a fresh press inside that frame, the
- * policy decides with that (`ExecutionIntent` kind `frame`), and what one view can put in front of the person is bounded
- * here.
+ * is not by itself the person's instruction: the node's page says whether it saw a fresh press inside that frame, one
+ * press lets one call that changes something run without asking, the policy decides with that (`ExecutionIntent` kind
+ * `frame`), and what one view can put in front of the person is bounded here.
  */
 
 /** How many of one view's questions may wait on the person at once. */
 export const FRAME_CARDS_WAITING_MAX = 3;
 /** How many calls one view may make in a minute, across all its bindings. */
 export const FRAME_VIEW_CALLS_PER_MINUTE = 60;
+/** Presses remembered as used. A press is good for a few seconds, so this is far more than can still be live. */
+const SPENT_PRESSES_KEPT = 512;
+
+/** What stands behind a frame's call: a press nothing else has run on, one another call ran on, or none. */
+export type FramePress = "fresh" | "used" | "none";
 
 type ApprovalCard = Extract<MessageBlock, { type: "approval-card" }>;
 
@@ -37,8 +42,10 @@ export interface FrameWidgetName {
 }
 
 export interface FrameCall {
-  /** Whether the node's own page saw a fresh press inside this frame. Nothing a frame sends can say so. */
-  pressed: boolean;
+  /** What the node's own page saw, read at the decision. Nothing a frame sends can say a press happened. */
+  press(): FramePress;
+  /** This call runs on its press, so no other call does. Does nothing when there is no unused press. */
+  spendPress(): void;
   instanceId: string;
   widget: FrameWidgetName;
   /**
@@ -72,6 +79,8 @@ export function widgetFrameOf(services: FrameServices, instanceId: string): Fram
 
 /** Cards this process put up, so two calls in flight count each other before either card is written. */
 const asked = new WeakMap<Database, Map<string, ApprovalAsked & { instanceId: string }>>();
+/** The call each press was used by, so the same call keeps counting it and no other does. */
+const spentPresses = new WeakMap<Database, Map<string, FrameCall>>();
 
 /** The instance a card's payload says it was asked for, when it names one. */
 function askedFor(payload: string): string | undefined {
@@ -83,11 +92,8 @@ function askedFor(payload: string): string | undefined {
   }
 }
 
-/**
- * This view's cards that still wait on the person: those this process made and those already in the conversation (made
- * before a restart), while their approval is pending and unexpired.
- */
-function waitingCards(services: FrameServices, conversationId: string, instanceId: string, at: Instant): ApprovalAsked[] {
+/** This view's cards: those this process made and those already in the conversation (made before a restart). */
+function viewCards(services: FrameServices, conversationId: string, instanceId: string): Map<string, ApprovalAsked> {
   const minted = asked.get(services.runtime.db) ?? new Map<string, ApprovalAsked & { instanceId: string }>();
   asked.set(services.runtime.db, minted);
   const cards = new Map<string, ApprovalAsked>();
@@ -97,22 +103,40 @@ function waitingCards(services: FrameServices, conversationId: string, instanceI
     const card = block as ApprovalCard;
     if (card.payload !== undefined && askedFor(card.payload) === instanceId) cards.set(card.approvalId, { approval: { approvalId: card.approvalId as ApprovalRecord["approvalId"] }, card });
   }
+  return cards;
+}
+
+/** This view's cards that still wait on the person, while their approval is pending and unexpired. */
+function waitingCards(services: FrameServices, conversationId: string, instanceId: string, at: Instant): ApprovalAsked[] {
   const read = services.runtime.db.prepare("SELECT decision, expires_at FROM approvals WHERE approval_id = ?");
   const waiting: ApprovalAsked[] = [];
-  for (const [approvalId, entry] of cards) {
+  for (const [approvalId, entry] of viewCards(services, conversationId, instanceId)) {
     const row = read.get(approvalId) as { decision: string; expires_at: string } | undefined;
     if (row !== undefined && row.decision === "pending" && row.expires_at > at) waiting.push(entry);
-    else minted.delete(approvalId);
+    else asked.get(services.runtime.db)?.delete(approvalId);
   }
   return waiting;
 }
 
 export function frameCall(
   services: FrameServices,
-  input: { conversationId: string; instanceId: string; widget: FrameWidgetName; pressed: boolean },
+  input: { conversationId: string; instanceId: string; widget: FrameWidgetName; pressId?: string },
 ): FrameCall {
-  return {
-    pressed: input.pressed,
+  const spent = spentPresses.get(services.runtime.db) ?? new Map<string, FrameCall>();
+  spentPresses.set(services.runtime.db, spent);
+  const { pressId } = input;
+  const call: FrameCall = {
+    press: () => {
+      if (pressId === undefined) return "none";
+      const by = spent.get(pressId);
+      return by === undefined || by === call ? "fresh" : "used";
+    },
+    spendPress: () => {
+      if (pressId === undefined || spent.has(pressId)) return;
+      spent.set(pressId, call);
+      const oldest = spent.keys().next().value;
+      if (spent.size > SPENT_PRESSES_KEPT && oldest !== undefined) spent.delete(oldest);
+    },
     instanceId: input.instanceId,
     widget: input.widget,
     ask: (operationDigest, mint) => {
@@ -126,4 +150,5 @@ export function frameCall(
       return made;
     },
   };
+  return call;
 }

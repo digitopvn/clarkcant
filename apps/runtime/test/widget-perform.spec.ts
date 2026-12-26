@@ -1656,7 +1656,8 @@ describe("placing a widget with place_widget", () => {
     const binding = getActionBinding(services.conductor, bindingId);
     // The turn that placed it puts its block in the conversation.
     for (const card of placed.hostBlocks ?? []) showCard(card as Record<string, unknown>);
-    const press = (framePress: boolean) =>
+    let presses = 0;
+    const press = (framePress: string | undefined) =>
       invokeWidgetAction(
         services,
         {
@@ -1667,21 +1668,27 @@ describe("placing a widget with place_widget", () => {
           expectedRevision: instance?.revision ?? 0,
           expectedBindingDigest: binding?.bindingDigest ?? "",
           input: {},
-          invocationId: `inv_frame_${String(framePress)}`,
+          invocationId: `inv_frame_${String((presses += 1))}`,
         },
         "click",
         "person",
-        { framePress },
+        framePress === undefined ? {} : { framePress },
       );
     const sent = () => latestMessages(services.runtime.db, conversationId, 50).filter((message) => message.role === "user");
 
-    const alone = await press(false);
+    const alone = await press(undefined);
     expect(alone).toMatchObject({ ok: false, code: "NOT_AUTHORIZED" });
     expect(sent()).toEqual([]);
 
-    const pressed = await press(true);
+    const pressed = await press("press-ask-1");
     expect(pressed.ok).toBe(true);
     expect(sent().map((message) => message.origin)).toEqual(["widget"]);
+
+    // One press sends one request: the widget asking again on it is refused, and another press sends again.
+    expect(await press("press-ask-1")).toMatchObject({ ok: false, code: "NOT_AUTHORIZED" });
+    expect(sent()).toHaveLength(1);
+    expect((await press("press-ask-2")).ok).toBe(true);
+    expect(sent()).toHaveLength(2);
   });
 
   it("refuses the whole placement, creating nothing, when any button cannot be bound", () => {

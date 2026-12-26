@@ -111,7 +111,7 @@ import { readThemeRegistry, themeRegistryDeps } from "../application/themes.ts";
 import { themeTargets } from "../application/appearance-intents.ts";
 import { activeGenerationWithResolvedGrants } from "../application/package-install.ts";
 import { NOTHING_TO_STOP_SAY, type StopTurnSource, stopTurnOnNode } from "../application/stop-turn.ts";
-import { bindingAvailability } from "../application/action-bindings.ts";
+import { bindingAvailability, bindingUsesPress } from "../application/action-bindings.ts";
 import { settleActionEffect } from "../application/action-effects.ts";
 import {
   type WidgetPerformer,
@@ -419,6 +419,7 @@ interface FrameBindingRow {
   label: string;
   effectCategory: string;
   bindingDigest: string;
+  usesPress: boolean;
   capabilityRef?: string;
   available?: boolean;
   unavailableReason?: string;
@@ -516,6 +517,7 @@ function resolveLiveWidget(
         label: binding.label,
         effectCategory: binding.effectCategory,
         bindingDigest: binding.bindingDigest,
+        usesPress: bindingUsesPress(binding),
       };
       const ref = binding.proposal.kind === "invoke" ? binding.proposal.capabilityRef : undefined;
       const checked = bindingAvailability(
@@ -2226,7 +2228,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
         ? writeWidgetViewState(services, invocation)
         : await invokeWidgetAction(services, invocation, "click", asked.origin, {
             // Only the node's own page can say a press stood behind a frame's call (`WidgetActionOptions.framePress`).
-            framePress: asked.surface === "composer" && framePress === true,
+            ...(asked.surface === "composer" && framePress !== undefined ? { framePress } : {}),
           });
 
     if (result.ok) {

@@ -23,7 +23,7 @@ import {
   type FrameStateOutcome,
 } from "@clarkcant/widget-host/session";
 
-import { freshFramePress } from "./frame-press.ts";
+import { freshFramePress, takePress } from "./frame-press.ts";
 import { registerMountedFrame } from "./frame-performs.ts";
 import { keepFootprint, noteFootprint } from "./host-question-place.ts";
 import { useLocale, useT } from "./i18n/locale-context.tsx";
@@ -90,6 +90,8 @@ export interface WidgetFrameProps {
   publishSemantic?: (proposal: SemanticProposal, signal: AbortSignal) => Promise<void> | void;
   /** The bindings whose press reads what the widget says it shows (`contextRefs`), so a pending publish is waited for. */
   contextBindings?: readonly string[];
+  /** The bindings whose call uses up no press, such as a read. Every other binding's call does. */
+  pressFreeBindings?: readonly string[];
   /** Capabilities the host will broker for this frame. Empty unless something granted them. */
   brokeredCapabilities: readonly string[];
   /** Origins the document may reach. Enforced by its policy; declared here because the protocol says so. */
@@ -108,8 +110,8 @@ export interface WidgetFrameProps {
     input: Record<string, unknown>;
     expectedRevision: number;
     invocationId: string;
-    /** Whether the page saw a fresh press inside this frame as the frame asked (`freshFramePress`). */
-    framePress: boolean;
+    /** The name of the fresh press the page saw inside this frame as the frame asked (`freshFramePress`), if it saw one. */
+    framePress: string | undefined;
   }) => Promise<FrameActionOutcome>;
   chrome: {
     focus: () => void;
@@ -356,7 +358,10 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
         return gatePress(
           semantic,
           latest.current.contextBindings?.includes(intent.actionBindingId) === true,
-          async () => latest.current.invokeAction({ ...intent, framePress: await press }),
+          async () => {
+            const free = latest.current.pressFreeBindings?.includes(intent.actionBindingId) === true;
+            return latest.current.invokeAction({ ...intent, framePress: free ? await press : await takePress(frame, await press) });
+          },
           (): FrameActionOutcome => ({ status: "refused", message: translate.current("widgets.frame.semanticNotSent") }),
         );
       },

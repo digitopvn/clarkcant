@@ -455,10 +455,10 @@ export async function invokeCapability(
     action: { kind: "effect", category: descriptor.effectCategory, operationDigest },
     // A click, a sentence or a spoken command is the person asking; the policy still decides whether that is
     // enough, and a prohibition or a hard boundary is read before the intent matters. A frame's own call is not the
-    // person asking unless they pressed inside it.
+    // person asking unless they pressed inside it, and one press stands behind one call that changes something.
     intent:
       request.frame !== undefined
-        ? { kind: "frame", pressed: request.frame.pressed }
+        ? { kind: "frame", pressed: request.frame.press() === "fresh" }
         : request.origin === undefined
           ? { kind: "interactive" }
           : { kind: "interactive", origin: request.origin },
@@ -474,6 +474,8 @@ export async function invokeCapability(
         } as const);
 
   if (decided.kind === "deny") return refused(403, "POLICY_REFUSED", decided.reason);
+  // Claimed as the call is decided, before anything is awaited, so no other call runs on the same press.
+  if (decided.kind === "execute" && descriptor.effectCategory !== "read") request.frame?.spendPress();
 
   if (decided.kind === "ask") {
     // `source` is for the receipt only; the digest covers the ref and the arguments, which are what would run.
@@ -503,7 +505,7 @@ export async function invokeCapability(
           operationDescription:
             request.frame === undefined
               ? words.capabilityCall(descriptor.summary, request.ref)
-              : words.widgetCapabilityCall(descriptor.summary, request.ref, request.frame.widget, request.frame.pressed),
+              : words.widgetCapabilityCall(descriptor.summary, request.ref, request.frame.widget, request.frame.press()),
           effectCategory: descriptor.effectCategory,
           ttlMs: APPROVAL_TTL_MS,
         },

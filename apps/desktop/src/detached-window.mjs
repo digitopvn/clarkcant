@@ -290,8 +290,8 @@ export function reviewDetachedIntent(payload) {
     return { ok: false, reason: "an intent's invocation id must be a short string" };
   }
   // What the window's page saw, not what its frame said; the node honours it only from a press.
-  if (payload.framePress !== undefined && typeof payload.framePress !== "boolean") {
-    return { ok: false, reason: "an intent's frame press must be true or false" };
+  if (payload.framePress !== undefined && (typeof payload.framePress !== "string" || payload.framePress === "" || payload.framePress.length > 64)) {
+    return { ok: false, reason: "an intent's frame press must be a short string" };
   }
   const bytes = jsonBytes(payload);
   if (bytes === undefined || bytes > RELAY_LIMITS.intent.maxBytes) {

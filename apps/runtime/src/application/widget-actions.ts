@@ -735,6 +735,14 @@ async function invokeAgentAction(
   const checked = checkBoundAction(services.conductor, request, "agent");
   if (!checked.ok) return gateRefusal(checked);
   if (checked.duplicate !== undefined) return replay(services, checked, request, checked.duplicate);
+  // There is no card for starting a turn, so a frame's request to Clark needs a press that nothing else has run on.
+  const press = frame?.press();
+  if (press === "none") {
+    return refusal("NOT_AUTHORIZED", "this widget asked Clark on its own. Only a press inside the widget sends that request; nothing was sent.");
+  }
+  if (press === "used") {
+    return refusal("NOT_AUTHORIZED", "this widget already ran something on that press. Press it again to send this request; nothing was sent.");
+  }
   const problem = actionInputProblem(checked.instance, checked.binding, request.input);
   if (problem !== undefined) return refusal("INVALID_INPUT", problem);
 
@@ -789,6 +797,7 @@ async function invokeAgentAction(
     ...(frame === undefined ? {} : { frame }),
   });
   if (!admitted.ok) return admitted.result;
+  frame?.spendPress();
   const resolved = context.items.map((item) => ({ ref: item.ref, kind: item.kind, instanceId: item.instanceId }));
   const at = new Date().toISOString() as Instant;
   const principal = { principalId: request.principalId as never, kind: "user" as const, nodeId: services.runtime.identity.nodeId as never };
@@ -977,10 +986,10 @@ export interface WidgetActionOptions {
   /** Who asked for a perform. Absent is Clark. */
   askedBy?: PerformAsker;
   /**
-   * The node's own page saw a fresh press inside the widget's frame before this press. Only the route sets it, only for
-   * the page's own surface mark, and never from anything the frame sent.
+   * The press the node's own page saw inside the widget's frame before this call, by the name it gave it. Only the route
+   * sets it, only for the page's own surface mark, and never from anything the frame sent.
    */
-  framePress?: boolean;
+  framePress?: string;
 }
 
 /** How long a person has to answer the card a perform's policy asked for: as long as any other host card. */
@@ -1731,7 +1740,7 @@ export async function invokeWidgetAction(
           conversationId: request.conversationId,
           instanceId: request.instanceId,
           widget,
-          pressed: options.framePress === true,
+          ...(options.framePress === undefined ? {} : { pressId: options.framePress }),
         });
   // Recorded as the widget's when the page sent it; a program that called the route keeps its own name.
   const asker: TurnOrigin | undefined = frame !== undefined && (origin ?? "person") === "person" ? "widget" : origin;
@@ -1741,13 +1750,6 @@ export async function invokeWidgetAction(
     // person's mouth and record Clark's choice as their click, so it is refused rather than relabelled.
     if (source === "agent") {
       return refusal("NOT_AUTHORIZED", "Clark cannot press a button that asks Clark: it would be sent as the person's own message. Nothing was sent.");
-    }
-    // There is no card for starting a turn, so a frame's request to Clark without a press inside it is not sent.
-    if (frame !== undefined && !frame.pressed) {
-      return refusal(
-        "NOT_AUTHORIZED",
-        "this widget asked Clark on its own. Only a press inside the widget sends that request; nothing was sent.",
-      );
     }
     return invokeAgentAction(services, request, source, asker, frame);
   }

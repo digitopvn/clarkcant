@@ -2908,7 +2908,8 @@ Chính sách không giới hạn được WebRTC, vì trình duyệt không áp 
 của mình trước mã của widget. Script này bỏ các constructor của WebRTC và mọi khung lồng bên trong (`iframe`, `object`,
 `embed`), vì mỗi khung lại có constructor riêng, đồng thời bỏ `document.write`, `setHTMLUnsafe` và declarative shadow
 root, nên hãy dựng nội dung widget bằng DOM thông thường. Đây là biện pháp cố gắng tối đa, không phải ranh giới bảo mật.
-Lời gọi do script của widget tự phát ra cũng không phải là yêu cầu của người dùng:
+Lời gọi do script của widget tự phát ra cũng không phải là yêu cầu của người dùng, và một lần bấm chỉ cho một lời gọi
+có thay đổi dữ liệu chạy mà không hỏi, nên đừng ghi hai lần cho một lần bấm:
 [widgets and extensions §8.2](widgets-and-extensions.vi.md#82-lời-gọi-từ-script-của-frame).
 
 Token trình duyệt ngắn hạn, có phạm vi, là ngoại lệ duy nhất của quy tắc "widget không bao giờ giữ credential của nhà

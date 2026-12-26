@@ -435,15 +435,16 @@ Kiểm thử: `packages/mcp-adapters/test/apps.spec.ts`, `packages/core/test/mcp
 
 Widget cách ly và MCP app chạy script của riêng chúng, và script đó có thể gọi một action đã gắn mà không cần ai bấm. Vì vậy node không coi lời gọi như thế là yêu cầu của người dùng. Hai loại theo cùng quy tắc.
 
-- Chính trang của node báo có thấy một lần bấm mới bên trong frame đó hay không: focus đang ở frame và trình duyệt ghi nhận một thao tác người dùng mà thao tác trên chính trang không giải thích được. Khi chỉ có thao tác gần đây trên trang là còn vướng (ví dụ vừa Tab vào frame), trang chờ thao tác đó hết hiệu lực rồi hỏi lại trình duyệt, nên lời gọi mất vài giây. Không đọc bất cứ thứ gì frame gửi lên. Bên gọi không có báo cáo này, như một chương trình dùng route action, được tính là không có lần bấm.
+- Chính trang của node báo có thấy một lần bấm mới bên trong frame đó hay không: focus đang ở frame và trình duyệt ghi nhận một thao tác người dùng mà thao tác trên chính trang không giải thích được, hoặc người dùng đưa con trỏ vào frame và bấm ngay sau khi bấm trên trang. Trường hợp sau chỉ được tính ngay trên trình duyệt Chromium và chỉ khi không frame nào giữ focus trong vài giây trước lần bấm trên trang, vì một frame có thể tự lấy lại focus bằng script trong vài giây sau một lần bấm bên trong nó. Khi chỉ có thao tác gần đây trên trang là còn vướng (ví dụ vừa Tab vào frame), trang chờ thao tác đó hết hiệu lực rồi hỏi lại trình duyệt, nên lời gọi mất vài giây. Không đọc bất cứ thứ gì frame gửi lên. Bên gọi không có báo cáo này, như một chương trình dùng route action, được tính là không có lần bấm.
 - Không có lần bấm thì thao tác đọc chạy như trước, còn mọi thứ khác sẽ hỏi trên thẻ của host. Thẻ nêu widget, package và có lần bấm hay không.
 - Có lần bấm thì ghi cục bộ và ghi ra bên ngoài chạy như trước. Thao tác phá hủy, tài chính, liên lạc và thu âm/ghi hình vẫn phải hỏi.
-- Nút nhờ Clark không có thẻ để chờ, nên yêu cầu của frame khi không có lần bấm bị từ chối. Khi có lần bấm, lượt đó được ghi là do widget yêu cầu và phải hỏi cho cùng những thao tác trên.
+- Một lần bấm chỉ cho một lời gọi có thay đổi dữ liệu chạy mà không hỏi. Trang đặt tên cho từng lần bấm, và node cho lời gọi đầu tiên như vậy dùng nó; các lời gọi sau hỏi trên thẻ, thẻ nói lần bấm đã được dùng. Thao tác đọc không dùng mất lần bấm, và một workflow chạy các bước của nó bằng lần bấm đã khởi chạy nó. Trang không thấy được lần bấm bên trong frame, nên lời gọi ghi thứ hai trong lúc lần bấm đó còn được ghi nhận sẽ chờ nó hết hiệu lực: nếu khi đó trình duyệt vẫn còn ghi nhận một thao tác thì người dùng đã bấm thêm lần nữa và lời gọi được chạy. Vì vậy lần bấm thứ hai ngay sau lần đầu mất tới khoảng năm giây, và từ thao tác ghi thứ ba trong vài giây sẽ hỏi.
+- Nút nhờ Clark không có thẻ để chờ, nên yêu cầu của frame khi không có lần bấm chưa dùng bị từ chối. Khi có, lượt đó được ghi là do widget yêu cầu và phải hỏi cho cùng những thao tác trên.
 - Rule cho phép một thao tác không bỏ được các câu hỏi này. Lệnh cấm và rule từ chối vẫn từ chối như trước.
 - Một khung được có tối đa ba câu hỏi đang chờ (lời gọi giống hệt dùng lại thẻ cũ) và 60 lời gọi mỗi phút tính trên mọi binding. Vượt giới hạn nào thì không chạy gì.
 - Nút do host vẽ, giọng nói và yêu cầu gõ được quyết định như trước. Thay đổi cách xem của chính widget (lọc, sắp xếp, phóng to) không hỏi.
 
-Lần bấm là một tín hiệu, không phải bằng chứng. Trang không nhìn được vào trong frame, và một lần bấm bao cả các lời gọi trong vài giây trình duyệt còn ghi nhận nó.
+Lần bấm là một tín hiệu, không phải bằng chứng. Trang không nhìn được vào trong frame nên không biết người dùng đã bấm gì: một lần bấm chỉ đáng một thao tác ghi, dù nút đó ghi chữ gì. Lần bấm trong một frame cũng có thể bị frame khác mà người dùng vừa dùng vài giây trước lấy mất.
 
 ## 9. Frontend credentials: ngoại lệ phải thiết kế đúng
 
