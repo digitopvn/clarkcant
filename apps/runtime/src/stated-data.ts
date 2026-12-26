@@ -1,5 +1,5 @@
 import { type Instant, type SurfaceCompositionSpec, MAX_CHART_POINTS } from "@clarkcant/contracts";
-import { type Database, getDatasetForPrincipal, payloadDigest, upsertDataset } from "@clarkcant/storage";
+import { type Database, deleteDatasetForPrincipal, getDatasetForPrincipal, payloadDigest, upsertDataset } from "@clarkcant/storage";
 
 /**
  * Rows a model states for a view, kept as a dataset the person owns.
@@ -224,6 +224,11 @@ export function keepStatedDataset(
     ownerPrincipalId: input.principalId,
   });
   return datasetId;
+}
+
+/** Take back rows kept for a view that was then not made. */
+export function discardStatedDataset(deps: { db: Database }, input: { principalId: string; datasetId: string }): void {
+  deleteDatasetForPrincipal(deps.db, input.datasetId, input.principalId);
 }
 
 /**
