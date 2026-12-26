@@ -72,6 +72,17 @@ describe("an undo asked for in words", () => {
     expect(await typed.undo()).toMatchObject({ ok: true });
   });
 
+  it("leaves a change made by hand in another conversation alone unless its view is on the canvas", async () => {
+    const { view, typed, canvas } = screen();
+    view.byHand(7);
+    view.leave();
+    expect(await typed.undo()).toBeUndefined();
+    expect(view.lengthOfSecondScene()).toBe(7);
+    canvas.views = [{ conversationId: VIEW_CONVERSATION, instanceId: VIEW_INSTANCE }];
+    expect(await typed.undo()).toMatchObject({ ok: true });
+    expect(view.lengthOfSecondScene()).toBe(10);
+  });
+
   it("keeps the place of a change when a read sent before it arrives after it", async () => {
     const { view, changes, typed, onCanvas } = screen();
     await view.node.read([]);

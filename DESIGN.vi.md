@@ -230,7 +230,8 @@ canvas đều phải giữ các quy tắc sau:
   trang. Chỉ trả lại thay đổi của chính màn hình này, và không bao giờ ghi đè lên điều người khác đã đổi từ lúc đó.
 - Hoàn tác bằng lời là trả lại điều người dùng vừa đổi gần nhất, trên canvas hay bên trong một bản xem ghép (một ô của
   bảng), kể cả khi bản xem đó đã bị cuộn hay kéo khuất: điều đó được trả lại bằng chính thao tác Hoàn tác của bản xem, và
-  chỉ được nói là xong khi node đã làm xong. Một bản xem chỉ rời khỏi canvas khi việc thêm hay dời nó đúng là việc làm
+  chỉ được nói là xong khi node đã làm xong. Bản xem thuộc cuộc trò chuyện khác và không nằm trên canvas thì được để
+  yên. Một bản xem chỉ rời khỏi canvas khi việc thêm hay dời nó đúng là việc làm
   sau cùng. Nút của canvas và Ctrl hoặc Cmd+Z vẫn chỉ dành cho canvas.
 - Bỏ một thứ khỏi canvas thì không hỏi trước, kể cả khi bỏ tất cả: hoàn tác một lần là lấy lại hết, và thứ được lấy lại
   vẫn là chính nó, nên những gì đang chỉ tới nó vẫn chỉ đúng. Thứ nào nằm trên thứ nào cũng hoàn tác

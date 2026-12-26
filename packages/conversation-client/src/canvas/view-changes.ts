@@ -201,10 +201,13 @@ export function createViewChanges(storage: () => TextStorage | undefined) {
     began,
     /** The next number in the order of what was done here; the canvas numbers its own steps with it. */
     next: (): number => update(next),
-    /** The newest change made inside a view. One that was there before anything done here counts only where `here` says. */
+    /**
+     * The newest change made inside a view that `here` lets through: one the person can see the result of being taken
+     * back. A view of another conversation that is on no screen is left as it is.
+     */
     latest: (here: (change: ViewChange) => boolean = () => true): ViewChange | undefined =>
       read().changes.reduce<ViewChange | undefined>(
-        (newest, change) => (change.order === 0 && !here(change) ? newest : newest === undefined || oldestFirst(newest, change) <= 0 ? change : newest),
+        (newest, change) => (!here(change) ? newest : newest === undefined || oldestFirst(newest, change) <= 0 ? change : newest),
         undefined,
       ),
     instancesOf: (conversationId: string): string[] => [...new Set(read().changes.filter((change) => change.conversationId === conversationId).map((change) => change.instanceId))],

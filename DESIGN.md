@@ -231,7 +231,7 @@ rules hold for anything added to it:
   It takes back this screen's own changes only, and never writes over what somebody else changed since.
 - Undo asked for in words means the newest thing the person changed, on the canvas or inside a composed view (a cell of
   a table), also when that view is scrolled or panned out of sight: it is taken back with the view's own Undo, and is
-  said to be done only once the node has done it. A view leaves the canvas only when adding or moving it was the last
+  said to be done only once the node has done it. A view of another conversation that is not on the canvas is left alone. A view leaves the canvas only when adding or moving it was the last
   thing done. The canvas's button and Ctrl or Cmd+Z stay with the canvas.
 - Taking things off asks nothing first, also when it is everything: one step brings all of it back, and what comes back is
   the same thing, so whatever pointed at it still does. Which thing lies on top can be taken back too: sending one behind,

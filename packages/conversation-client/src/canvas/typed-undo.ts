@@ -117,7 +117,7 @@ export function createTypedUndo(deps: {
       await changes.settled(deps.sendsMs ?? SENDS_MS);
       // What cannot be read now keeps the order it had; taking it back will say that the node cannot be reached.
       await node.read(canvas.views()).catch(() => undefined);
-      // What was in a view before this tab did anything is taken back only where the person is looking.
+      // Only where the person is looking: this conversation, or a view on the canvas.
       const on = node.conversationId();
       const shown = new Set(canvas.views().map((view) => view.instanceId));
       const change = changes.latest((entry) => entry.conversationId === on || shown.has(entry.instanceId));
