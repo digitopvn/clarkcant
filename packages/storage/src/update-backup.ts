@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import {
-  BEFORE_UPDATE, backUpDataFolder, backupsFolder, dataFolderInUse, DataFolderError, listDataFolderBackups, namesInBackups,
+  BEFORE_UPDATE, backUpDataFolder, backupsFolder, checkDataFolderBackup, dataFolderInUse, DataFolderError, listDataFolderBackups, namesInBackups,
   type DataFolderBackup,
 } from "./data-folder-backup.ts";
 import { openDatabase } from "./db.ts";
@@ -22,6 +22,8 @@ import { currentSchemaVersion, irreversibleUpgradeSteps, MIGRATIONS, type Migrat
 const MARK = "update-not-finished.json";
 
 interface Mark {
+  /** Also available when an interrupted copy has lost its manifest. Absent on older copies. */
+  from?: number;
   /** The database version the update ends at. */
   to: number;
   /** The database file as the copy left it (`stateOf`). */
@@ -47,10 +49,10 @@ function stateOf(dataDir: string): string {
     .join(" ");
 }
 
-function markOf({ folder }: DataFolderBackup): Mark | undefined {
+function markOf({ folder }: Pick<DataFolderBackup, "folder">): Mark | undefined {
   try {
-    const { to, state } = JSON.parse(readFileSync(join(folder, MARK), "utf8")) as Partial<Mark>;
-    return typeof to === "number" && typeof state === "string" ? { to, state } : undefined;
+    const { from, to, state } = JSON.parse(readFileSync(join(folder, MARK), "utf8")) as Partial<Mark>;
+    return typeof to === "number" && typeof state === "string" ? { to, state, ...(typeof from === "number" ? { from } : {}) } : undefined;
   } catch {
     return undefined;
   }
@@ -85,9 +87,11 @@ export interface UpdateBackupOptions {
 export function backUpBeforeUpdate({ dataDir, now, migrations = MIGRATIONS, without = false, copying }: UpdateBackupOptions): DataFolderBackup | undefined {
   if (!existsSync(databaseOf(dataDir))) return undefined;
   const version = versionOf(dataDir);
-  if (version === 0 || irreversibleUpgradeSteps(version, migrations).length === 0) return undefined;
+  const to = migrations.at(-1)?.version ?? version;
+  if (version === 0 || version >= to) return undefined;
+  const needsCopy = irreversibleUpgradeSteps(version, migrations).length > 0;
   // What another Clark writes from here on would be in neither the copy nor the shape it expects.
-  if (dataFolderInUse(dataDir)) throw new DataFolderError({ why: "in-use", dataDir: resolve(dataDir) });
+  if (needsCopy && dataFolderInUse(dataDir)) throw new DataFolderError({ why: "in-use", dataDir: resolve(dataDir) });
 
   const earlier = listDataFolderBackups(dataDir, BEFORE_UPDATE);
   const state = stateOf(dataDir);
@@ -96,22 +100,39 @@ export function backUpBeforeUpdate({ dataDir, now, migrations = MIGRATIONS, with
    * before cannot follow, so that version cannot have been used since. Steps that only add something leave it able to,
    * for weeks maybe, and then the copy is of an earlier day.
    */
-  const usable = earlier.find((copy) => {
-    const mark = markOf(copy);
-    if (mark === undefined) return false;
-    if (mark.state === state) return true;
-    return version < mark.to && irreversibleUpgradeSteps(copy.schemaVersion, migrations).some((step) => step.version <= version);
-  });
-  if (usable !== undefined) return usable;
+  const names = namesInBackups(dataDir, BEFORE_UPDATE);
+  const listed = new Map(earlier.map((copy) => [copy.name, copy]));
+  // A broken manifest hides a copy from the normal listing. Its independent marker still matters.
+  for (const name of new Set([...listed.keys(), ...names])) {
+    if (name.endsWith(".partial")) continue;
+    const folder = join(backupsFolder(dataDir), name);
+    const mark = markOf({ folder });
+    if (mark === undefined || version >= mark.to) continue;
+    const from = mark.from ?? listed.get(name)?.schemaVersion;
+    const crossed = from === undefined ? mark.state !== state
+      : irreversibleUpgradeSteps(from, migrations).some((step) => step.version <= version);
+    if (!crossed && (!needsCopy || mark.state !== state)) continue;
+    try {
+      return checkDataFolderBackup(folder);
+    } catch (cause) {
+      if (!(cause instanceof DataFolderError) || (cause.problem.why !== "damaged" && cause.problem.why !== "not-found")) throw cause;
+      // A fresh copy of a partly upgraded database would no longer lead back to the original version.
+      if (crossed && !without) {
+        if (cause.problem.why === "damaged") throw cause;
+        throw new DataFolderError({ why: "damaged", folder, problems: ["Cannot read the backup manifest."] });
+      }
+    }
+  }
   if (without) {
     for (const copy of earlier) settleUpdateBackup(copy);
     return undefined;
   }
+  if (!needsCopy) return undefined;
 
-  for (const name of namesInBackups(dataDir, BEFORE_UPDATE)) if (name.endsWith(".partial")) remove(join(backupsFolder(dataDir), name));
+  for (const name of names) if (name.endsWith(".partial")) remove(join(backupsFolder(dataDir), name));
   copying?.();
-  const to = migrations.at(-1)?.version ?? version;
-  const made = backUpDataFolder({ dataDir, now, beforeUpdate: true, note: { file: MARK, words: () => JSON.stringify({ to, state: stateOf(dataDir) } satisfies Mark) } });
+  const made = backUpDataFolder({ dataDir, now, beforeUpdate: true, note: { file: MARK, words: () => JSON.stringify({ from: version, to, state: stateOf(dataDir) } satisfies Mark) } });
+  checkDataFolderBackup(made.folder);
   // One that started while the files were copied may have written what the copy does not have.
   if (dataFolderInUse(dataDir)) throw new DataFolderError({ why: "in-use", dataDir: resolve(dataDir) });
   for (const copy of earlier) remove(copy.folder);

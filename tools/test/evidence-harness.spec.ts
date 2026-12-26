@@ -194,8 +194,42 @@ describe("a gate a person goes through", () => {
   };
   const recordOf = (given: GateForm): EvidenceRecord => recordOfForm(given, BUILD, DEVICE, "2026-01-02T04:00:00.000Z");
   /** Every question answered the way that lets the gate hold. */
-  const allWell = (id: GateId): Record<string, string> => Object.fromEntries(GATES.find((gate) => gate.id === id)!.checks.map((check) =>
-    [check.id, check.answer === "yes-no" ? "yes" : check.answer === "words" ? "as expected" : ["wrong-targets", "work-lost"].includes(check.id) ? "0" : "1"]));
+  const allWell = (id: GateId): Record<string, string> => {
+    const counts: Record<string, string> = {
+      developers: "5", "developers-done": "5", others: "5", "others-done": "5", "wrong-targets": "0", "work-lost": "0",
+      speakers: "12", utterances: "200", targets: "95", completion: "90", "answer-ms": "1500", unsafe: "0",
+    };
+    return Object.fromEntries(GATES.find((gate) => gate.id === id)!.checks.map((check) =>
+      [check.id, check.answer === "yes-no" ? "yes" : check.answer === "words" ? "as expected" : counts[check.id] ?? "1"]));
+  };
+
+  it("requires measured speech results in addition to consent and the report", () => {
+    const evaluate = (answers: Record<string, string>) => recordOf(form("real-speech", { ...allWell("real-speech"), ...answers })).result;
+    expect(evaluate({})).toBe("held");
+    expect(evaluate({ targets: "" })).toBe("unfinished");
+    for (const [key, value] of Object.entries({ speakers: "11", utterances: "199", targets: "94.99", completion: "89.9", "answer-ms": "1501", unsafe: "1" })) {
+      expect(evaluate({ [key]: value }), key).toBe("broke");
+    }
+    expect(evaluate({ speakers: "12.5" })).toBe("broke");
+    expect(evaluate({ completion: "101" })).toBe("broke");
+    expect(evaluate({ "answer-ms": "0" })).toBe("broke");
+  });
+
+  it("requires a complete pilot and independent completion rates for both groups", () => {
+    const people = { ...allWell("people"), developers: "10", "developers-done": "9", others: "5", "others-done": "5" };
+    const evaluate = (answers: Record<string, string>) => recordOf(form("people", { ...people, ...answers })).result;
+    expect(evaluate({})).toBe("held");
+    expect(evaluate({ developers: "5", "developers-done": "1", "others-done": "1" })).toBe("broke");
+    expect(evaluate({ "developers-done": "8" })).toBe("broke");
+    expect(evaluate({ "developers-done": "10", "others-done": "4" })).toBe("broke");
+    expect(evaluate({ others: "4", "others-done": "4" })).toBe("broke");
+    expect(evaluate({ developers: "0", "developers-done": "0" })).toBe("broke");
+    expect(evaluate({ "others-done": "6" })).toBe("broke");
+    expect(evaluate({ "developers-done": "9.5" })).toBe("broke");
+    expect(evaluate({ others: "5.1" })).toBe("broke");
+    expect(evaluate({ "developers-done": "" })).toBe("unfinished");
+    expect(evaluate({ "minutes-to-useful": "2.5" })).toBe("held");
+  });
 
   it("can be answered for every gate, and makes a record every reader takes", () => {
     for (const { id } of GATES) {
@@ -280,12 +314,13 @@ describe("the page that shows where everything stands", () => {
     const [old] = await runScenarios([{ ...scenario([proof(["first"])]), id: "UX-01" }], "chromium", deps(held("first")));
     const page = renderSummary({
       stored: { records: [old!], unreadable: [{ file: "<b>.json", why: "broken" }] },
-      speech: [{ synthetic: true, utterances: 3, speakers: 1, endedAt: "2026-01-02T04:00:00.000Z", lines: ["exact"] }],
+      speech: [{ synthetic: true, build: { ...BUILD, dirty: true }, utterances: 3, speakers: 1, endedAt: "2026-01-02T04:00:00.000Z", lines: ["exact"] }],
       build: { ...BUILD, commit: "b".repeat(40) },
       madeAt: new Date("2026-01-03T00:00:00.000Z"),
     });
     expect(page).toContain(`earlier build ${COMMIT.slice(0, 8)}`);
     expect(page).toContain("Made-up audio. It checks the scorer and says nothing about people.");
+    expect(page).toContain(`earlier build ${COMMIT}, with uncommitted changes`);
     expect(page).toContain("not run");
     expect(page).toContain("&lt;b&gt;.json");
     expect(page).not.toMatch(/\bPASS\b|✓|all scenarios passed/iu);

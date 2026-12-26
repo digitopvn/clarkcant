@@ -222,6 +222,43 @@ describe("an update that is cut off", () => {
     expect(start(CHANGES)).toEqual({ copy, copied: false });
   });
 
+  it("replaces a damaged interrupted copy while the original data is still available", () => {
+    expect(() => start(breaksAt(3))).toThrow("does not work here");
+    const [old] = names();
+    writeFileSync(join(backupsFolder(data), old!, "files", "blobs", "a.png"), "changed");
+    const { copy, copied } = start(CHANGES);
+    expect(copied).toBe(true);
+    expect(copy).not.toBe(old);
+    const folder = join(backupsFolder(data), copy!);
+    expect(checkDataFolderBackup(folder).schemaVersion).toBe(2);
+    restoreDataFolder({ backup: folder, dataDir: data, now });
+    expect(look()).toEqual({ version: 2, said: ["before"] });
+    expect(readFileSync(join(data, "blobs", "a.png"), "utf8")).toBe("picture");
+  });
+
+  it.each(["backup.sqlite", "manifest.json", "files/blobs/a.png"])("preserves the only way back after an irreversible step when %s is damaged", (file) => {
+    expect(() => start(breaksAt(5))).toThrow("does not work here");
+    const [copy] = names();
+    const folder = join(backupsFolder(data), copy!);
+    writeFileSync(join(folder, file), "damaged");
+    const steps = [...CHANGES, step(5, false)];
+    expect(problemOf(() => start(steps))).toMatchObject({ why: "damaged", folder });
+    expect(look()).toEqual({ version: 4, said: ["before"] });
+    expect(names()).toEqual([copy]);
+    expect(readFileSync(join(folder, file), "utf8")).toBe("damaged");
+  });
+
+  it("checks a damaged original even when only additive steps remain and honors an explicit opt-out", () => {
+    const steps = [...CHANGES, step(5, true)];
+    expect(() => start(breaksAt(5, steps))).toThrow("does not work here");
+    const folder = join(backupsFolder(data), names()[0]!);
+    writeFileSync(join(folder, "files", "blobs", "a.png"), "damaged");
+    expect(problemOf(() => start(steps))).toMatchObject({ why: "damaged", folder });
+    expect(start(steps, { without: true })).toEqual({ copy: undefined, copied: false });
+    expect(untoldUpdateBackup(data, 5)).toBeUndefined();
+    expect(look().version).toBe(5);
+  });
+
   it("keeps the copy from before the update when some of its steps were taken", () => {
     expect(() => start(breaksAt(5))).toThrow("does not work here");
     const [copy] = names();
