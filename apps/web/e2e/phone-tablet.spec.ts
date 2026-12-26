@@ -130,6 +130,22 @@ test("work given out on the desktop is followed on the phone, noted on the table
   }
 });
 
+test("the phone shows a reply even when reading the list takes longer than a refresh", async ({ browser }) => {
+  const home = await ownNode("slow lists");
+  const { page } = await open(browser, home, "phone");
+  let reads = 0;
+  await page.route("**/work?includeFinished=1", async (route) => {
+    reads += 1;
+    const response = await route.fetch();
+    await new Promise((resolve) => setTimeout(resolve, 5_500));
+    await route.fulfill({ response });
+  });
+  await canvasMark(page).tap();
+  await expect(page.locator("[data-phone-empty]")).toBeVisible({ timeout: 12_000 });
+  expect(reads).toBeGreaterThan(0);
+  await expect(page.locator("[data-phone-away]")).toHaveCount(0);
+});
+
 test("a running task opened on the phone starts neither microphone nor speech, and taking the talk over is asked for and told", async ({ browser }) => {
   const home = await ownNode("talking");
   const desktop = await open(browser, home, "desktop");

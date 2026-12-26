@@ -601,6 +601,46 @@ test("files that were changed, are too large or come from a newer version import
   expect(overflow).toEqual([0, 0]);
 });
 
+test("the file that finishes reading last cannot replace a later paste or file choice", async ({ page }) => {
+  const node = await start("slow files", "vi");
+  await open(page, node, "vi");
+  await saveSurvey(page);
+  await page.locator("[data-widget-library-close]").click();
+  await say(page, "/tools khảo sát");
+  await button(page, "use").click();
+  const file = page.locator("[data-saved-tool-file='data']");
+  const box = page.locator("[data-saved-tool-data] textarea");
+  // Delay the bytes of the first file until after the next edit. Both files use the browser's own reader.
+  const pickSlow = () => file.evaluate((input: HTMLInputElement) => {
+    const slow = new File(["name,note\nOld,First"], "first.csv");
+    const release = new Promise<void>((resolve) => window.addEventListener("finish-file", () => resolve(), { once: true }));
+    const read = slow.arrayBuffer.bind(slow);
+    slow.arrayBuffer = async () => {
+      const contents = await read();
+      await release;
+      return contents;
+    };
+    const files = new DataTransfer();
+    files.items.add(slow);
+    input.files = files.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const finish = () => page.evaluate(async () => {
+    window.dispatchEvent(new Event("finish-file"));
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  await pickSlow();
+  await box.fill(SECOND_PROJECT_CSV);
+  await finish();
+  await expect(box).toHaveValue(SECOND_PROJECT_CSV);
+  await pickSlow();
+  await file.setInputFiles({ name: "second.csv", mimeType: "text/csv", buffer: Buffer.from("name,note\nNew,Second") });
+  await expect(box).toHaveValue("name,note\nNew,Second");
+  await finish();
+  await expect(box).toHaveValue("name,note\nNew,Second");
+  await expect(page.locator("[data-saved-tool-source] label").first()).toContainText("second.csv");
+});
+
 test("data pasted past what a tool reads at once is all kept, and is not read until it fits", async ({ page }) => {
   const node = await start("one client", "vi");
   await open(page, node, "vi");
