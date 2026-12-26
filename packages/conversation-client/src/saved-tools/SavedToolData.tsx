@@ -36,6 +36,8 @@ interface Table {
   /** Absent for text the person typed or pasted. */
   fileName?: string;
   text: string;
+  pending?: File;
+  problem?: string;
 }
 
 const MAX_KB = Math.round(MAX_SAVED_TOOL_SOURCE_CHARS / 1024);
@@ -67,7 +69,6 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
   const [choices, setChoices] = useState<ToolDataChoices>(NO_CHOICES);
   const [preview, setPreview] = useState<SavedToolPreview>();
   const [variantName, setVariantName] = useState<string>();
-  const [fileProblem, setFileProblem] = useState<string>();
   const heading = useRef<HTMLHeadingElement>(null);
   /** The data of the newest reading asked for, which may still be on its way. A choice made meanwhile is about it. */
   const wantedSources = useRef<readonly SavedToolSource[]>([]);
@@ -83,7 +84,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
   const tooLong = tables.some((table) => table.text.length > MAX_SAVED_TOOL_SOURCE_CHARS);
   const count = (value: number): string => new Intl.NumberFormat(locale).format(value);
   const changedSince = preview !== undefined && JSON.stringify(given) !== JSON.stringify(matched);
-  const busy = reading.busy || acting.busy;
+  const busy = reading.busy || acting.busy || tables.some((table) => table.pending !== undefined);
   const ready = preview?.ready === true && !changedSince;
   const needsData = detail.recipe === undefined || detail.recipe.inputs.length > 0;
 
@@ -114,15 +115,20 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
     void read(wantedSources.current, next);
   };
 
-  const setTable = (sourceId: string, text: string, fileName?: string): void => {
-    setFileProblem(undefined);
-    setTables((current) => current.map((table) => table.sourceId === sourceId ? { sourceId, text, ...(fileName === undefined ? {} : { fileName }) } : table));
+  const setTable = (sourceId: string, edit: (table: Table) => Table): void => {
+    setTables((current) => current.map((table) => table.sourceId === sourceId ? edit(table) : table));
   };
   const pick = async (sourceId: string, file: File | undefined): Promise<void> => {
     if (file === undefined) return;
+    setTable(sourceId, ({ problem: _problem, ...table }) => ({ ...table, pending: file }));
     const answer = await readDataFile(file);
-    if (answer.ok) setTable(sourceId, answer.text, file.name);
-    else setFileProblem(fillMessage(t(answer.why === "tooLarge" ? "savedTools.data.tooLarge" : "savedTools.data.notText"), { limit: MAX_KB }));
+    setTable(sourceId, (table) => {
+      // A later edit or another file in this box supersedes this read, including any error.
+      if (table.pending !== file) return table;
+      if (answer.ok) return { sourceId, text: answer.text, fileName: file.name };
+      const { pending: _pending, ...kept } = table;
+      return { ...kept, problem: fillMessage(t(answer.why === "tooLarge" ? "savedTools.data.tooLarge" : "savedTools.data.notText"), { limit: MAX_KB }) };
+    });
   };
 
   const refusedPreview = (cause: unknown): boolean => {
@@ -173,7 +179,10 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
                 rows={6}
                 spellCheck={false}
                 value={table.text}
-                onChange={(event) => setTable(table.sourceId, event.target.value, table.fileName)}
+                onChange={(event) => {
+                  const text = event.target.value;
+                  setTable(table.sourceId, () => ({ sourceId: table.sourceId, text }));
+                }}
               />
               {table.text.length > MAX_SAVED_TOOL_SOURCE_CHARS && (
                 <p className="cc-field-error" id={`${id}-${table.sourceId}-too-long`} role="status" data-saved-tool-too-long="true">
@@ -183,14 +192,14 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
               <div className="cc-saved-tool-inline">
                 <FileButton name="data" accept=".csv,.tsv,.txt,.md,.json,text/*,application/json" onPick={(file) => void pick(table.sourceId, file)}>{t("savedTools.data.file")}</FileButton>
                 {tables.length > 1 && (
-                  <ToolButton name="remove-table" onPress={() => setTables((current) => current.filter((other) => other !== table))}>
+                  <ToolButton name="remove-table" onPress={() => setTables((current) => current.filter((other) => other.sourceId !== table.sourceId))}>
                     {fillMessage(t("savedTools.data.removeSource"), { name: tableName(table) })}
                   </ToolButton>
                 )}
               </div>
+              {table.problem !== undefined && <p className="cc-field-error" role="alert">{table.problem}</p>}
             </div>
           ))}
-          {fileProblem !== undefined && <p className="cc-field-error" role="alert">{fileProblem}</p>}
           <div className="cc-saved-tool-actions">
             <ToolButton submit primary={preview === undefined || changedSince} name="match" blocked={busy || tooLong || given.length === 0}>
               {t(reading.busy ? "savedTools.working" : "savedTools.data.match")}

@@ -2,7 +2,7 @@ import type { AppIntentLocale } from "@clarkcant/contracts";
 import { releaseLease, type CoordinationDeps } from "@clarkcant/core";
 import { abandonCodingAgentRuns, allRows, codingAgentRunForTask, getTask, unfinishedWorkRuns, type WorkRunRecord } from "@clarkcant/storage";
 
-import { processStartedAt, readProcesses, signalGroups, treeOf } from "../process-table.ts";
+import { endRecoveredGroups, processStartedAt, readProcesses, treeOf } from "../process-table.ts";
 import { codingAgentOf } from "./task-scope.ts";
 import { agentTexts } from "./texts.ts";
 
@@ -46,11 +46,10 @@ export function endLeftover(run: WorkRunRecord, machineBootId: string | undefine
   if (machineBootId !== undefined && run.machineBootId !== undefined && run.machineBootId !== machineBootId) return true;
   const comparable = platform === "linux" ? machineBootId !== undefined && run.machineBootId === machineBootId : platform !== "win32";
   if (comparable && procStartTime !== undefined && pgid === pid) {
-    const left = treeOf(readProcesses(platform), [{ pid, startedAt: procStartTime }]);
-    if (left.length > 0) {
-      signalGroups(left, "SIGKILL");
-      return true;
-    }
+    const rows = readProcesses(platform, true);
+    if (!rows.some((row) => row.pid === process.pid)) return false;
+    const left = treeOf(rows, [{ pid, startedAt: procStartTime }]);
+    if (left.length > 0) return endRecoveredGroups(left, platform);
     // Its id has gone to another process, which the system allows only once nothing is left of its group.
     const now = processStartedAt(pid, platform);
     if (now !== undefined && now !== procStartTime) return true;

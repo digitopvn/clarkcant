@@ -97,6 +97,16 @@ describe("what a sentence points at", () => {
     expect(say("xóa dòng này", seen(PHOTOS, {}, ["item:sitem_sea"]))).toEqual({ kind: "none" });
   });
 
+  it("asks about a lost row press but accepts a keyboard selection when no press was lost", () => {
+    const row = "widget:winst_1/row:r1";
+    const second = "widget:winst_1/row:r2";
+    const table = { things: [row, second].map((ref, index) => ({ ...thing(PHOTOS[0]!), ref, kind: "row", label: `Tháng ${String(index + 1)}` })), selection: [row] };
+    widgets = { winst_1: 1 };
+    expect(say("xóa dòng này", seen(PHOTOS, table))).toMatchObject({ kind: "data", targets: [{ ref: row, why: "selected" }] });
+    expect(say("xóa dòng này", seen(PHOTOS, table, [], true))).toMatchObject({ kind: "say", marks: { state: "asking", targets: [{ ref: row }, { ref: second }] } });
+    expect(say("số 2")).toMatchObject({ kind: "data", request: "xóa dòng này", targets: [{ ref: second, why: "answered" }] });
+  });
+
   it("leaves a sentence alone when nothing on the screen can be what it means", () => {
     expect(say("cái này là gì?", seen())).toEqual({ kind: "none" });
     expect(say("dọn cái bên trái", seen())).toEqual({ kind: "none" });
@@ -323,6 +333,88 @@ describe("talk in the conversation", () => {
 });
 
 describe("a screen that changed while they spoke", () => {
+  const numbered = (id: string, pressed: string[] = []): TurnEvidence => seen(PHOTOS, {
+    lens: { lensId: `lens_${id.padStart(10, "0")}`, undoable: false, chosen: [], entries: [{ number: 1, ref: `item:sitem_${id}`, stands: true }] },
+  }, pressed);
+  const reassigned = (): TurnEvidence => ({ ...numbered("sea"), alternatives: [numbered("hill")] });
+
+  it("retains the verb when a number changed owners and takes a named answer only once", () => {
+    expect(say("xóa số 1", reassigned())).toMatchObject({ kind: "say", marks: { state: "asking" } });
+    expect(targetAsked(TALK, clock)).toBe(true);
+    expect(did(say("Ảnh biển", numbered("hill")))).toEqual(["canvas.remove", ["sitem_sea"]]);
+    expect(targetAsked(TALK, clock)).toBe(false);
+    expect(say("Ảnh biển", numbered("hill"))).toEqual({ kind: "none" });
+  });
+
+  it("accepts a fresh press on either possible numbered target", () => {
+    say("xóa số 1", reassigned());
+    expect(did(say("cái này", numbered("hill", ["item:sitem_hill"])))).toEqual(["canvas.remove", ["sitem_hill"]]);
+  });
+
+  it.each(["số 1", "xóa số 1", "ảnh số 1"])("does not silently reuse a reassigned number in “%s”", (answer) => {
+    say("xóa số 1", reassigned());
+    expect(say(answer, numbered("hill")).kind).toBe("say");
+    expect(did(say("Ảnh biển", seen()))).toEqual(["canvas.remove", ["sitem_sea"]]);
+  });
+
+  it("checks the numbered item's live revision again before accepting its name", () => {
+    say("xóa số 1", reassigned());
+    now = [{ ...PHOTOS[0]!, revision: 9 }, ...PHOTOS.slice(1)];
+    expect(say("Ảnh biển", numbered("hill"))).toMatchObject({ kind: "say", say: expect.stringContaining("vừa thay đổi") });
+    expect(did(say("đúng"))).toEqual(["canvas.remove", ["sitem_sea"]]);
+    expect(say("đúng")).toEqual({ kind: "none" });
+  });
+
+  it("never substitutes another item when the named answer vanished", () => {
+    say("xóa số 1", reassigned());
+    now = PHOTOS.slice(1);
+    expect(say("Ảnh biển", numbered("hill"))).toMatchObject({ kind: "say", marks: { state: "gone" } });
+    expect(targetAsked(TALK, clock)).toBe(false);
+  });
+
+  it("checks the later snapshot when that was the only one showing the named item", () => {
+    const turn = reassigned();
+    turn.snapshot.things = [thing(PHOTOS[0]!)];
+    say("xóa số 1", turn);
+    now = [PHOTOS[0]!, { ...PHOTOS[1]!, revision: 9 }];
+    expect(say("Ảnh núi", numbered("hill"))).toMatchObject({ kind: "say", say: expect.stringContaining("vừa thay đổi") });
+  });
+
+  it("keeps both numbered starts when the first screen had no numbers", () => {
+    const sea = numbered("sea");
+    sea.snapshot.things = [thing(PHOTOS[0]!)];
+    const hill = numbered("hill");
+    hill.snapshot.things = [thing(PHOTOS[1]!)];
+    const turn = { ...seen([]), alternatives: [sea, hill] };
+    expect(say("xóa số 1", turn)).toMatchObject({ kind: "say", marks: { state: "asking" } });
+    expect(targetAsked(TALK, clock)).toBe(true);
+    now = [PHOTOS[0]!, { ...PHOTOS[1]!, revision: 9 }];
+    expect(say("Ảnh núi", numbered("hill"))).toMatchObject({ kind: "say", say: expect.stringContaining("vừa thay đổi") });
+    expect(did(say("đúng"))).toEqual(["canvas.remove", ["sitem_hill"]]);
+    expect(targetAsked(TALK, clock)).toBe(false);
+  });
+
+  it("keeps asking for a name if the first screen had no numbers and the user repeats the number", () => {
+    say("xóa số 1", { ...seen([]), alternatives: [numbered("sea"), numbered("hill")] });
+    expect(say("số 1", numbered("hill"))).toMatchObject({ kind: "say", marks: { state: "asking" } });
+    expect(did(say("Ảnh núi", numbered("hill")))).toEqual(["canvas.remove", ["sitem_hill"]]);
+    expect(say("Ảnh núi", numbered("hill"))).toEqual({ kind: "none" });
+  });
+
+  it("checks every numbered start for a changed revision of the same candidate", () => {
+    const fresh = numbered("hill");
+    now = [PHOTOS[0]!, { ...PHOTOS[1]!, revision: 9 }];
+    fresh.snapshot.things = now.map(thing);
+    say("xóa số 1", { ...fresh, alternatives: [numbered("sea"), numbered("hill")] });
+    expect(say("Ảnh núi", fresh)).toMatchObject({ kind: "say", say: expect.stringContaining("vừa thay đổi") });
+  });
+
+  it("does not carry a numbered removal to another screen", () => {
+    say("xóa số 1", reassigned());
+    expect(say("Ảnh biển", seen(PHOTOS, { clientId: "page_2" }))).toMatchObject({ kind: "say", marks: { state: "none" } });
+    expect(targetAsked(TALK, clock)).toBe(false);
+  });
+
   it("keeps the same thing after everything moved", () => {
     now = [{ ...PHOTOS[2]!, x: 0 }, { ...PHOTOS[1]!, x: 400 }, { ...PHOTOS[0]!, x: 800 }];
     expect(did(say("xóa cái bên trái", seen()))).toEqual(["canvas.remove", ["sitem_sea"]]);

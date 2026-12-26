@@ -441,6 +441,10 @@ thể chưa có lệnh này. Khi lệnh chứa đường dẫn trong thư mục 
 bạn tới Cài đặt → Trải nghiệm → Sao lưu để lấy lệnh. Clark chỉ giữ bản mới nhất trong số các bản sao này. Các bản bạn tự tạo thì vẫn còn, và một bản bạn đã
 đổi tên cũng vậy. Bản cập nhật chỉ thêm thứ mới thì không tạo bản sao.
 
+Khi cập nhật bị gián đoạn, Clark kiểm tra toàn bộ bản sao trước khi dùng lại. Nếu bản sao hỏng và bản cũ vẫn
+mở được dữ liệu gốc, Clark tạo lại bản sao. Nếu đã qua bước không thể đảo ngược mà bản sao bị hỏng, Clark
+dừng cập nhật. Hãy giữ cả hai thư mục và khôi phục bản sao ban đầu trước khi thử lại.
+
 Khi không tạo được bản sao, vì ổ đĩa quá đầy hoặc một Clark khác vẫn đang dùng dữ liệu, Clark dừng lại, không thay đổi gì và
 nói rõ lý do. Trong container, nơi Clark được khởi động lại ngay khi tắt, nếu sao lưu hỏng giữa chừng thì Clark đợi 15 phút
 rồi mới tắt, để không chép lại toàn bộ liên tục; sửa xong nguyên nhân thì khởi động lại. Nếu bạn muốn cập nhật mà không

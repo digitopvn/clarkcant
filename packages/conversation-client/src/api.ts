@@ -2594,7 +2594,7 @@ export class GatewayClient {
 
   /** What a coding agent changed, against the project folder as it is now. */
   async readAgentChanges(taskId: string, binding: GitObservationBinding, signal: AbortSignal): Promise<CodingAgentChangesResponse> {
-    return codingAgentChangesResponseSchema.parse(await this.#agentChanges(taskId, "", codingAgentChangesRequestSchema.parse({ version: 1, binding }), signal));
+    return codingAgentChangesResponseSchema.parse(await this.#agentChanges(taskId, "", codingAgentChangesRequestSchema.parse({ version: 2, binding }), signal));
   }
 
   /** Put the revision that was shown into the project folder, all of it or the files named. */

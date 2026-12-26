@@ -88,7 +88,7 @@ export function AgentChanges({ taskId, binding, actions, t }: {
     setOutcome(undefined);
     // Not given up when the card goes away: the node does it either way, and says so in the conversation.
     const answer = await (did === "bring"
-      ? actions.bring(taskId, { version: 1, binding, headSha: shown.headSha, digest: shown.digest, files: chosen })
+      ? actions.bring(taskId, { version: 2, binding, headSha: shown.headSha, digest: shown.digest, destination: shown.destination, files: chosen })
       : actions.takeOut(taskId, binding)).catch(() => ({ status: "unknown" } as const));
     setOutcome({ did, answer });
     setMoving(undefined);
@@ -146,8 +146,8 @@ export function AgentChangesList({ view, left, moving, outcome, opener, t, onTog
   const shown = view.status === "available" ? view : undefined;
   const able = shown?.files.filter(canGoIn) ?? [];
   const chosen = able.filter(({ path }) => !left.has(path)).length;
-  const folder = shown && fillMessage(t(shown.branch === undefined ? "blocks.agentChanges.folder" : "blocks.agentChanges.folderBranch"), {
-    project: shown.project, branch: shown.branch ?? "",
+  const folder = shown && fillMessage(t(shown.destination.ref === null ? "blocks.agentChanges.folder" : "blocks.agentChanges.folderBranch"), {
+    project: shown.project, branch: shown.destination.ref?.slice("refs/heads/".length) ?? "", head: shown.destination.headSha.slice(0, 12),
   });
   const phase: SurfacePhase | undefined = moving !== undefined || view.status === "pending" ? "pending"
     : outcome !== undefined ? PHASE[outcome.answer.status] : open && shown === undefined ? "unavailable" : undefined;

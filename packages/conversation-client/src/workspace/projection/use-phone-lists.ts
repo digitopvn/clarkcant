@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { WaitingItem, WorkEntry } from "@clarkcant/contracts";
 
@@ -16,34 +16,38 @@ export interface PhoneLists {
 
 /** What the node is working on and what waits for the person, read again while the page can be seen and when it comes back. */
 export function usePhoneLists(client: GatewayClient): PhoneLists {
-  const [lists, setLists] = useState<PhoneLists>({ read: undefined, away: false });
-  const latest = useRef(client);
-  latest.current = client;
-  const turn = useRef(0);
-  const look = useCallback((): void => {
-    if (document.visibilityState !== "visible") return;
-    const mine = ++turn.current;
-    Promise.all([latest.current.work(), latest.current.inbox()]).then(
-      ([work, { waiting }]) => {
-        if (mine === turn.current) setLists({ read: { work, waiting, at: new Date().toISOString() }, away: false });
-      },
-      () => {
-        if (mine === turn.current) setLists((current) => ({ ...current, away: true }));
-      },
-    );
-  }, []);
+  const [lists, setLists] = useState<PhoneLists & { client: GatewayClient }>();
   useEffect(() => {
+    let started = 0;
+    let finished = 0;
+    const look = (): void => {
+      if (document.visibilityState !== "visible") return;
+      const mine = ++started;
+      // A newer request may still be in flight when a slow one returns. Only a newer answer supersedes it.
+      Promise.all([client.work(), client.inbox()]).then(
+        ([work, { waiting }]) => {
+          if (mine <= finished) return;
+          finished = mine;
+          setLists({ client, read: { work, waiting, at: new Date().toISOString() }, away: false });
+        },
+        () => {
+          if (mine <= finished) return;
+          finished = mine;
+          setLists((current) => ({ client, read: current?.client === client ? current.read : undefined, away: true }));
+        },
+      );
+    };
     look();
     const timer = setInterval(look, READ_MS);
     const again = ["focus", "online", "offline"] as const;
     for (const name of again) window.addEventListener(name, look);
     document.addEventListener("visibilitychange", look);
     return () => {
-      turn.current += 1;
+      finished = started;
       clearInterval(timer);
       for (const name of again) window.removeEventListener(name, look);
       document.removeEventListener("visibilitychange", look);
     };
-  }, [client, look]);
-  return lists;
+  }, [client]);
+  return lists?.client === client ? lists : { read: undefined, away: false };
 }

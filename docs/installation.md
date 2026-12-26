@@ -452,6 +452,10 @@ have it. Where the command holds a path under your home folder, which the inbox 
 Settings → Experience → Backups for it instead. Only the newest of these copies is kept. The ones you made yourself stay, and so does one you give another name.
 An update that only adds something makes no copy.
 
+When an update is interrupted, Clark checks the entire backup before reusing it. If the copy is damaged and
+the original data is still compatible with the older version, Clark makes a new copy. Once an irreversible step
+has run, Clark stops on a damaged copy. Keep both folders and recover the original backup before retrying.
+
 When the copy cannot be made, because the disk is too full or another Clark still uses the data, the start stops, changes
 nothing and says why. In a container, where Clark is started again the moment it stops, a backup that failed part way
 keeps it waiting 15 minutes before it stops, so that it does not copy everything over and over; restart it once you have

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -31,7 +31,18 @@ export function installFakeAgents(dir: string, which: readonly ("claude" | "code
   for (const folder of [bin, ...Object.values(homes).map((home) => join(home, "cache"))]) mkdirSync(folder, { recursive: true });
   // Installed whole, because an agent that is held sees its own program and none of this repository.
   copyFileSync(join(here, "script.mjs"), join(bin, "script.mjs"));
-  if (process.platform === "win32") writeFileSync(join(bin, "shell.json"), JSON.stringify(windowsShell()));
+  const shell = process.platform === "win32" ? windowsShell() : undefined;
+  if (shell !== undefined) {
+    writeFileSync(join(bin, "shell.json"), JSON.stringify(shell));
+    // Keep real agents installed alongside Node off this PATH. npm's shim prefers a sibling node.exe.
+    const executable = join(bin, "node.exe");
+    try {
+      symlinkSync(process.execPath, executable, "file");
+    } catch {
+      // Some Windows installations require elevated rights to create symbolic links.
+      copyFileSync(process.execPath, executable, constants.COPYFILE_EXCL);
+    }
+  }
   for (const name of which) {
     copyFileSync(join(here, `fake-${name}.mjs`), join(bin, `fake-${name}.mjs`));
     // Installed the way each system installs a program that is a script.
@@ -41,13 +52,14 @@ export function installFakeAgents(dir: string, which: readonly ("claude" | "code
       : `#!/bin/sh\nexec '${process.execPath}' '${join(bin, `fake-${name}.mjs`)}' "$@"\n`);
     chmodSync(program, 0o755);
   }
-  // npm's command file runs the Node on the path, where a shell script names its own.
-  const path = process.platform === "win32" ? [bin, dirname(process.execPath)].join(delimiter) : bin;
   return {
     homes,
+    /** A separate node that runs the real Git commands itself also needs the system tools. */
+    systemPath: shell === undefined ? ["/usr/bin", "/bin"].join(delimiter)
+      : [shell.path, ...(process.env.SystemRoot ? [join(process.env.SystemRoot, "System32")] : [])].join(delimiter),
     /** What the node was started with, holding something of the node's own that must not travel to an agent. */
     source: (): NodeJS.ProcessEnv => ({
-      PATH: path, HOME: dir, CLAUDE_CONFIG_DIR: homes.claude, CODEX_HOME: homes.codex, NODE_OWN_SETTING: "not-for-agents",
+      PATH: bin, HOME: dir, CLAUDE_CONFIG_DIR: homes.claude, CODEX_HOME: homes.codex, NODE_OWN_SETTING: "not-for-agents",
     }),
     /** What an agent wrote down about how it was started, told or answered. */
     notes(agent: Agent, name: string): Record<string, unknown>[] {

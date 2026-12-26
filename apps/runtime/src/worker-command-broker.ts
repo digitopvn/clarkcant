@@ -1,4 +1,4 @@
-import { advanceEffect, type CapabilityRef, type EffectCategory, type EffectRecord } from "@clarkcant/contracts";
+import { advanceEffect, isTerminal, type CapabilityRef, type EffectCategory, type EffectRecord } from "@clarkcant/contracts";
 import {
   type ExecutionIntent,
   type ExecutionQuestion,
@@ -10,7 +10,7 @@ import {
   prepareEffect,
   recordEffectExecution,
 } from "@clarkcant/core";
-import { effectsForTask, transaction, upsertEffect } from "@clarkcant/storage";
+import { effectsForTask, getTask, transaction, upsertEffect } from "@clarkcant/storage";
 
 import { COMMAND_STOPPED_ON_REQUEST } from "./effect-notices.ts";
 import { asksOnlyForIsolation } from "./isolation-question.ts";
@@ -253,6 +253,8 @@ export function createWorkerCommandBroker(input: {
    * which is only right for a caller with no task row to write against.
    */
   ledger?: CommandLedger;
+  /** A stop or expired budget can end this run before its task record is settled. */
+  stopRequested?: () => boolean;
   /**
    * The question of a computer that cannot isolate this task's commands: whether the person already allowed the task to
    * run them anyway, and how to stop the task until they answer. Absent refuses, like every other question here.
@@ -282,7 +284,16 @@ export function createWorkerCommandBroker(input: {
     await Promise.allSettled([...answering]);
   };
 
+  const stopped = (): boolean => {
+    if (input.stopRequested?.()) return true;
+    if (!input.ledger) return false;
+    const { db } = input.ledger.deps;
+    const task = db.isOpen ? getTask(db, input.taskId) : undefined;
+    return !task || task.state === "cancel_requested" || isTerminal(task.state);
+  };
+
   async function answerRequest(request: WorkerCommandRequest): Promise<WorkerCommandReply> {
+    if (stopped()) return refuse("refused: this task is stopping or has ended; nothing was run");
     const first = input.roots[0];
     if (first === undefined) return refuse("refused: this task has no folder it may run commands in");
 
@@ -322,6 +333,9 @@ export function createWorkerCommandBroker(input: {
     let guarded = envelope;
     if (guardrailCovers(policy, envelope)) {
       const judgment = await decideGuardrailForCommand(deps, { policy, envelope, why, reach });
+      // Stop only reaches processes that already exist. Recheck after the last await before opening the
+      // effect and starting its process, while neither the ledger nor the command list contains this request.
+      if (stopped()) return refuse("refused: this task is stopping or has ended; nothing was run");
       if (judgment.kind === "refuse") return refuse(judgment.text);
       if (judgment.kind === "ask") {
         return refuse(

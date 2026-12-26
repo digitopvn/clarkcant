@@ -163,6 +163,19 @@ function Adjustments({
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+
+  useLayoutEffect(() => {
+    const node = canvas.current;
+    if (!node) return;
+    // The preview owns the selection drag. Chromium can otherwise consume the next button tap as a
+    // fling stop even with touch-action: none. Keep native clicks on the controls, including keyboard clicks.
+    const select = (event: TouchEvent) => {
+      if (event.cancelable && event.touches.length === 1) event.preventDefault();
+    };
+    node.addEventListener("touchstart", select, { passive: false });
+    return () => node.removeEventListener("touchstart", select);
+  }, []);
+
   useLayoutEffect(() => {
     histories.set(chip, history);
     if (!chip.attachmentId) histories.set(chip.localImage, history);

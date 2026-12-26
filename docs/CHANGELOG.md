@@ -9,6 +9,23 @@ bắt buộc hiển thị hội thoại. Giọng nói, vùng thao tác trực ti
 với đầy đủ chức năng cùng dùng một không gian làm việc. Các yêu cầu về vòng đời và
 sự đồng ý ở B09 bên dưới vẫn áp dụng cho mọi chế độ xem.
 
+## Unreleased
+
+- On a tablet, the first tap after dragging a crop now attaches the selected region. The original picture stays on the device until you choose to upload it.
+- Trên máy tính bảng, bạn chỉ cần chạm một lần sau khi kéo chọn để đính kèm vùng ảnh. Ảnh gốc vẫn ở trên máy cho đến khi bạn chọn tải lên.
+
+- Clark checks which coding agent you named and binds applying or undoing a change to its reviewed Git checkout. Recovery keeps a copy reserved until its old processes are confirmed stopped.
+- Clark kiểm tra đúng coding agent bạn gọi và chỉ áp dụng hoặc hoàn tác thay đổi tại đúng thư mục, nhánh và commit đã xem. Khi khôi phục, Clark giữ riêng bản làm việc đến khi xác nhận các tiến trình cũ đã dừng.
+
+- Clark checks outstanding image requests across the entire history. After Stop, a missing reply from a paired computer keeps work blocked until Clark can verify what happened.
+- Clark kiểm tra yêu cầu chỉnh ảnh chưa rõ kết quả trong toàn bộ lịch sử. Sau khi bạn yêu cầu dừng, nếu máy đã ghép cặp mất liên lạc, Clark chờ xác minh kết quả trước khi cho chạy lại.
+
+- Clark checks ambiguous spoken references and the current workspace before editing. Slow phone replies can update the screen, and late file reads keep newer edits intact.
+- Clark kiểm tra lại đích khi lời nói mơ hồ và kiểm tra không gian hiện tại trước khi sửa. Điện thoại nhận được phản hồi chậm, còn tệp đọc xong muộn không ghi đè nội dung vừa nhập.
+
+- Interrupted upgrades verify the backup before proceeding. Pilot reports check completion by group and show the build used for speech measurements.
+- Khi cập nhật bị gián đoạn, Clark kiểm tra bản sao trước khi tiếp tục. Báo cáo thử nghiệm kiểm tra tỷ lệ hoàn thành của từng nhóm và ghi bản dựng dùng để đo giọng nói.
+
 ## Historical record of v1 constraints superseded in v2
 
 > **Note on provenance.** This file is listed in `docs/manifest.json` and linked from

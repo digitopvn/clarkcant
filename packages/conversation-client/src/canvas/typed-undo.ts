@@ -70,6 +70,8 @@ export function createTypedUndo(deps: {
   const { changes, node, canvas } = deps;
   /** The changes taken back inside views, with where the canvas's history stood then. */
   const undone: { change: ViewChange; version: number }[] = [];
+  const inScope = (change: ViewChange): boolean => change.conversationId === node.conversationId()
+    || canvas.views().some((view) => view.conversationId === change.conversationId && view.instanceId === change.instanceId);
 
   async function take(way: Way, change: ViewChange): Promise<TypedOutcome> {
     const why = WHY[way];
@@ -92,7 +94,8 @@ export function createTypedUndo(deps: {
       const operation = way === "undo" ? "data.undo" : "data.redo";
       const actionBindingId = live.spec.actions.find((action) => action.operation === operation)?.actionBindingId;
       const binding = live.bindings.find((entry) => entry.actionBindingId === actionBindingId);
-      if (binding === undefined || live.readOnly) return { ok: false, why: why.refused };
+      // The person may have left this conversation or taken the view off the canvas while the read was in flight.
+      if (binding === undefined || live.readOnly || !inScope(change)) return { ok: false, why: why.refused };
       try {
         const result = await node.invoke(change.conversationId, change.instanceId, {
           actionBindingId: binding.actionBindingId,
@@ -118,9 +121,7 @@ export function createTypedUndo(deps: {
       // What cannot be read now keeps the order it had; taking it back will say that the node cannot be reached.
       await node.read(canvas.views()).catch(() => undefined);
       // Only where the person is looking: this conversation, or a view on the canvas.
-      const on = node.conversationId();
-      const shown = new Set(canvas.views().map((view) => view.instanceId));
-      const change = changes.latest((entry) => entry.conversationId === on || shown.has(entry.instanceId));
+      const change = changes.latest(inScope);
       if (change === undefined || (canvas.latestOrder() ?? -1) > change.order) return undefined;
       if (change.open !== undefined) return { ok: false, why: "composition.undo.stillSaving" };
       const outcome = await take("undo", change);
@@ -131,16 +132,17 @@ export function createTypedUndo(deps: {
       return outcome;
     },
     async redo(): Promise<TypedOutcome | undefined> {
-      const last = undone.at(-1);
+      const index = undone.findLastIndex(({ change }) => inScope(change));
+      const last = undone[index];
       // Something the canvas took back after this one comes first.
       if (last === undefined || (last.version !== canvas.version() && canvas.redoable())) return undefined;
-      undone.pop();
+      undone.splice(index, 1);
       // It was the node's to have when it was taken back.
       const change: ViewChange = { ...last.change };
       delete change.unsure;
       const outcome = await take("redo", change);
       if (outcome.ok) changes.doneAgain(change);
-      else if (outcome.why === WHY.redo.unreachable || outcome.why === WHY.redo.unconfirmed) undone.push(last);
+      else if (outcome.why === WHY.redo.unreachable || outcome.why === WHY.redo.unconfirmed || !inScope(change)) undone.splice(index, 0, last);
       return outcome;
     },
   };

@@ -872,15 +872,21 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
 - Với lượt chạy thành công của một coding agent đã cài, `diff-status?includeChanges=1` có thể trả `canBringIn: true`. Bỏ
   tùy chọn này để giữ phản hồi cũ. Khi đó có ba API dành riêng cho người dùng, nhận [chính mốc Git đó](../packages/contracts/src/coding-agent-changes.ts)
   làm `binding`; yêu cầu mang dấu `cli-api`, `mcp` hoặc `relay` nhận `403 PERSON_ONLY`, còn trường thừa trả `400`.
-  - `POST /tasks/{taskId}/changes` với `{version: 1, binding}` không ghi gì. `available` liệt kê mọi tệp đã đổi và mức khớp
+  - `POST /tasks/{taskId}/changes` với `{version: 2, binding}` không ghi gì. `available` liệt kê mọi tệp đã đổi và mức khớp
     với thư mục dự án lúc này (`ready`, `merged`, `same`, `conflict` hoặc `unsupported`), kèm dự án, nhánh đang checkout,
     `headSha`, `digest` và số tệp đã đưa vào trước đó (`brought`). Tệp `unsupported` kèm `why` (`repository`, `link`,
     `too-large`, `name` hoặc `in-the-way`), và tệp chỉ đổi tên kèm `renamedFrom` ở đường dẫn mới, `renamedTo` ở đường dẫn cũ.
-  - `POST /tasks/{taskId}/changes/bring` với `{version: 1, binding, headSha, digest, files?}` đưa đúng phiên bản đó vào thư mục
+    Phiên bản 2 còn trả về `destination` gồm mã kho `repositoryId`, `ref` đầy đủ của nhánh (null nếu HEAD tách rời)
+    và `headSha` của đích. Gửi lại nguyên giá trị này. Phiên bản 1 vẫn đọc được như trước. Yêu cầu áp dụng phiên bản 1
+    thiếu thông tin đích sẽ trả `changed` và không ghi gì. Xem lại bằng phiên bản 2 trước khi áp dụng.
+  - `POST /tasks/{taskId}/changes/bring` với `{version: 2, binding, headSha, digest, destination, files?}` đưa đúng phiên bản đó vào thư mục
     làm việc của dự án, hoặc chỉ các `files` được nêu, chưa commit. `conflict` nêu các tệp bị vướng và nghĩa là chưa ghi gì,
     cũng như mọi trả lời khác ngoài `done`. Hãy lấy lại danh sách khi nhận `changed`.
   - `POST /tasks/{taskId}/changes/take-out` với `{version: 1, binding}` lấy ra những gì đã đưa vào từ bản sao đó. `left` nêu các
     tệp mà người dùng đã sửa tiếp, được giữ nguyên.
+    Máy chủ kiểm tra lại đích đã lưu trước khi hoàn tác. Nếu nơi nhận đã đổi hoặc bản ghi cũ thiếu đích, máy chủ
+    trả `changed` và giữ nguyên tệp. Hãy trở về nhánh và commit ban đầu trước khi thử lại. Với bản ghi cũ thiếu
+    đích, hãy kiểm tra rồi hoàn tác thủ công.
   Mất phản hồi không cho biết đã ghi hay chưa: hãy đọc lại `changes`.
 - Thêm `?includeReview=1` vào yêu cầu xem bản vá. Nếu máy chủ hỗ trợ rà soát, phản hồi `available`
   sẽ kèm `canReview: true`.

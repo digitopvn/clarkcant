@@ -148,12 +148,12 @@ describe("asking which machine is doing the work", { timeout: 60_000 }, () => {
 });
 
 describe("asking Clark to stop work on another machine", { timeout: 60_000 }, () => {
-  const running = async () => {
-    const machines = await twoMachines(nodes, { other: { hang: true } });
+  const running = async (options: { hang: boolean } = { hang: true }) => {
+    const machines = await twoMachines(nodes, { other: options });
     const { home, gpu, onHome, onGpu } = machines;
     await allow(gpu, onGpu, home);
     const taskId = taskIn(await useTool(home, onHome, says(home, onHome, "Chạy trên máy GPU"), "run_on_machine", { ...logs(gpu), machine: "máy GPU" }));
-    await waitUntil(() => tasksOn(gpu)[0]?.state === "running", "the task to run there");
+    await waitUntil(() => tasksOn(gpu)[0]?.state === "running" && gpu.runs() === 1, "the task to run there");
     return { ...machines, taskId };
   };
 
@@ -206,8 +206,25 @@ describe("asking Clark to stop work on another machine", { timeout: 60_000 }, ()
     expect(tasksOn(gpu)).toEqual([]);
   });
 
-  it("is not the model's way to run the same work a second time", async () => {
+  it("blocks a repeat while the executor is still stopping even when it reports zero effects", async () => {
     const { home, gpu, onHome, taskId } = await running();
+    const { db, identity } = home.services.runtime;
+    setPreference(home.services.conductor, { principalId: identity.ownerPrincipalId, key: "workspace.roots", scope: "global", value: [home.root, gpu.root], source: "user" });
+    const messageId = says(home, onHome, "Dừng việc đó rồi chạy lại trên máy này", "voice");
+    await useTool(home, onHome, messageId, "where_is_work", { task: taskId, stop: true });
+    await waitUntil(() => getTask(gpu.services.runtime.db, taskId)?.state === "cancel_requested", "the executor to receive Stop");
+    expect((await home.ask("POST", `/mesh/tasks/${taskId}/reconcile`)).body).toMatchObject({
+      answered: true, placement: { lastKnown: { state: "cancel_requested", effects: { submitted: 0, confirmed: 0, unknown: 0 } } },
+    });
+    const again = await useTool(home, onHome, messageId, "run_on_machine", { ...logs(gpu), machine: "máy này" });
+    expect(again).toContain("Nothing was started");
+    expect(getTask(db, taskId)?.state).toBe("cancel_requested");
+    expect(tasksOn(home)).toHaveLength(1);
+    expect(home.runs()).toBe(0);
+  });
+
+  it("is not the model's way to run the same work a second time", async () => {
+    const { home, gpu, onHome, taskId } = await running({ hang: false });
     const { identity } = home.services.runtime;
     // A folder both machines reach, so the second run could start here at once.
     setPreference(home.services.conductor, { principalId: identity.ownerPrincipalId, key: "workspace.roots", scope: "global", value: [home.root, gpu.root], source: "user" });
@@ -217,18 +234,24 @@ describe("asking Clark to stop work on another machine", { timeout: 60_000 }, ()
     expect(await useTool(home, onHome, asksAgain, "run_on_machine", logs(gpu))).toContain("Nothing was started");
     expect(tasksOn(home)).toHaveLength(1);
 
-    // Told that it is stopped and may still be finishing, the person asks once more: that is their word for it.
+    // The worker exits and confirms the stop before the person asks once more.
+    await waitUntil(() => getTask(home.services.runtime.db, taskId)?.state === "cancelled", "the worker to confirm the stop");
     const again = taskIn(await useTool(home, onHome, says(home, onHome, "Ừ, cứ chạy lại trên máy này"), "run_on_machine", { ...logs(gpu), machine: "máy này" }));
     expect(getTaskRoute(home.services.runtime.db, again)).toMatchObject({ role: "home", nodeId: identityOf(home).nodeId });
   });
 
-  it("lets the person ask for both in one message", async () => {
-    const { home, gpu, onHome, taskId } = await running();
+  it.each(["delivered", "lost"])("lets the person ask for both in one message after the worker exits (stop report %s)", async (report) => {
+    const { home, gpu, onHome, taskId } = await running({ hang: false });
     const { identity } = home.services.runtime;
     setPreference(home.services.conductor, { principalId: identity.ownerPrincipalId, key: "workspace.roots", scope: "global", value: [home.root, gpu.root], source: "user" });
+    if (report === "lost") gpu.services.runtime.db.prepare("UPDATE peers SET endpoint = 'http://127.0.0.1:9'").run();
     const messageId = says(home, onHome, "Dừng việc đó rồi chạy lại trên máy này", "voice");
     await useTool(home, onHome, messageId, "where_is_work", { task: taskId, stop: true });
-    expect(taskIn(await useTool(home, onHome, messageId, "run_on_machine", { ...logs(gpu), machine: "máy này" }))).not.toBe("");
+    const receiver = report === "lost" ? gpu : home;
+    await waitUntil(() => getTask(receiver.services.runtime.db, taskId)?.state === "cancelled", "the worker to confirm the stop");
+    expect(getTask(home.services.runtime.db, taskId)?.state).toBe(report === "lost" ? "cancel_requested" : "cancelled");
+    const again = taskIn(await useTool(home, onHome, messageId, "run_on_machine", { ...logs(gpu), machine: "máy này" }));
+    expect(getTaskRoute(home.services.runtime.db, again)).toMatchObject({ role: "home", nodeId: identityOf(home).nodeId });
   });
 
   it("says that nothing on another machine is running when there is nothing to stop", async () => {

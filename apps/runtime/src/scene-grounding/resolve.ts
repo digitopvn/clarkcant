@@ -14,6 +14,8 @@ export interface TurnEvidence {
   pressed: readonly { ref: string; label: string }[];
   /** A press was lost, came out of order or could not be timed, so `pressed` may not be all of it. */
   lost: boolean;
+  /** Other possible speech starts. A missing answer cannot establish the same target. */
+  alternatives?: readonly (TurnEvidence | undefined)[];
 }
 
 export interface TurnTarget {
@@ -28,7 +30,7 @@ export interface TurnTarget {
 export type ReferenceOutcome =
   | { found: TurnTarget[] }
   /** Several answer equally well, or none does and these are what there is. */
-  | { options: TurnTarget[] }
+  | { options: TurnTarget[]; uncertain?: true }
   /** It named something that is not on the screen: "dòng này" with no row there. The words are about something else. */
   | { unknown: true };
 
@@ -64,8 +66,37 @@ export function callsIt(named: string, { title, name }: RecallCandidate): boolea
   return ofAKind || own.some((words) => words.length > 0 && (words[0] === first?.words[0] || answered.size >= (2 / 3) * words.length));
 }
 
-/** `beyond` are the things of the canvas that are out of sight. They are found by name, and by nothing else. */
+/** A row can keep its own id while the widget or canvas item it belongs to changes. */
+export function sameTarget(a: TurnSnapshot, b: TurnSnapshot, target: TurnTarget, other: TurnTarget | undefined): boolean {
+  if (other === undefined || a.clientId !== b.clientId || a.surface !== b.surface || a.sceneId !== b.sceneId || target.ref !== other.ref || target.itemId !== other.itemId) return false;
+  if (!b.settled && (other.why === "place" || other.why === "before")) return false;
+  const refs = new Set([target.ref, target.ref.split("/")[0] ?? target.ref]);
+  if (target.itemId !== null) refs.add(`item:${target.itemId}`);
+  const revision = (snapshot: TurnSnapshot, ref: string) => snapshot.things.find((thing) => thing.ref === ref)?.revision;
+  return [...refs].every((ref) => revision(a, ref) === revision(b, ref));
+}
+
+/** Decide each reference only when every possible start resolves it to the same things, in the same order. */
 export function resolveReferences(references: readonly TurnReference[], evidence: TurnEvidence, describe: Describe, beyond: readonly string[] = []): ReferenceOutcome[] {
+  const primary = resolveAt(references, evidence, describe, beyond);
+  if (evidence.alternatives === undefined) return primary;
+  const others = evidence.alternatives.map((start) => start === undefined ? undefined : { snapshot: start.snapshot, outcomes: resolveAt(references, start, describe, beyond) });
+  return primary.map((outcome, index) => {
+    const readings = [outcome, ...others.map((other) => other?.outcomes[index])];
+    if (!readings.some((reading) => reading !== undefined && "found" in reading)) return outcome;
+    if ("found" in outcome && others.every((other) => {
+      const result = other?.outcomes[index];
+      return other !== undefined && result !== undefined && "found" in result && result.found.length === outcome.found.length
+        && outcome.found.every((target, at) => sameTarget(evidence.snapshot, other.snapshot, target, result.found[at]));
+    })) return outcome;
+    const possible = readings.flatMap((reading) => reading === undefined || "unknown" in reading ? [] : "found" in reading ? reading.found : reading.options);
+    const options = [...new Map(possible.map((target) => [target.ref, target])).values()];
+    return { uncertain: true, options: options.length > OPTIONS_MAX ? [] : options };
+  });
+}
+
+/** `beyond` are the things of the canvas that are out of sight. They are found by name, and by nothing else. */
+function resolveAt(references: readonly TurnReference[], evidence: TurnEvidence, describe: Describe, beyond: readonly string[]): ReferenceOutcome[] {
   const { snapshot, lost } = evidence;
   const things = new Map(snapshot.things.map((thing) => [thing.ref as string, thing]));
   const candidates = new Map<string, RecallCandidate>();
@@ -94,8 +125,8 @@ export function resolveReferences(references: readonly TurnReference[], evidence
   const presses = [...new Set(evidence.pressed.map((press) => press.ref))];
   const pointing = references.filter((reference) => reference.by === "this");
   const asked = pointing.some((reference) => reference.count === null) ? Infinity : pointing.reduce((sum, reference) => sum + (reference.count ?? 0), 0);
-  /** More was pressed than was spoken of, or a press may be missing: which one was meant is the person's to say. */
-  const unclear = presses.length > 0 && (lost || presses.length > asked);
+  /** More was pressed than was spoken of: which one was meant is the person's to say. */
+  const unclear = presses.length > asked;
   const used = new Set<string>();
   const strength: readonly (readonly [TurnTargetReason, readonly string[]])[] = [
     ["pinned", snapshot.pinned],
@@ -105,6 +136,10 @@ export function resolveReferences(references: readonly TurnReference[], evidence
 
   function pointedAt({ count, named, part }: TurnReference): ReferenceOutcome {
     if (part !== null) {
+      if (lost) {
+        const visible = snapshot.things.filter((thing) => thing.kind === part && !used.has(thing.ref)).map((thing) => thing.ref);
+        return { uncertain: true, options: visible.length > OPTIONS_MAX ? [] : targets(visible, "place") };
+      }
       // "Dòng này" is the row that was pressed or is chosen, or else it is not about the screen.
       const [why, refs] = ([["pressed", presses], ...strength] as const).map(([reason, held]) => [reason, held.filter((ref) => !used.has(ref) && kindOf(ref) === part)] as const).find(([, held]) => held.length > 0) ?? (["pressed", []] as const);
       if (refs.length === 0) return { unknown: true };
@@ -124,12 +159,12 @@ export function resolveReferences(references: readonly TurnReference[], evidence
     }
     const free = (refs: readonly string[]): string[] => refs.filter((ref) => !used.has(ref) && (fits === undefined || fits.includes(ref)));
     const pressed = free(presses);
+    if (lost) return { uncertain: true, options: targets(pressed.slice(0, OPTIONS_MAX), "pressed") };
     if (pressed.length > 0) {
       if (unclear && !(fits !== undefined && pressed.length === count)) return { options: targets(pressed, "pressed") };
       if (count === null) return { found: targets(pressed, "pressed") };
       if (pressed.length >= count) return { found: targets(pressed.slice(0, count), "pressed") };
     }
-    if (lost && pressed.length === 0 && presses.length === 0) return { options: [] };
     for (const [why, refs] of strength) {
       const held = free(refs);
       if (held.length === 0) continue;
@@ -228,7 +263,8 @@ export function resolveReferences(references: readonly TurnReference[], evidence
     if (count === null || refs.length === count) return { found: targets(refs, "place") };
     if (refs.length > count) {
       // Two stand on the left. What was pressed, chosen or open says which, when it says exactly as many as were asked for.
-      for (const [why, held] of [["pressed", lost ? [] : presses] as const, ...strength]) {
+      if (lost) return { uncertain: true, options: targets(refs.slice(0, OPTIONS_MAX), "place") };
+      for (const [why, held] of [["pressed", presses] as const, ...strength]) {
         const both = refs.filter((ref) => held.includes(ref));
         if (both.length === count) return { found: targets(both, why) };
       }
