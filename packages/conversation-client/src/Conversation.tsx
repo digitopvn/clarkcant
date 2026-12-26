@@ -5,6 +5,7 @@ import {
   type NoticeOperationId,
   type NoticeOperationSource,
   type OrbProfileName,
+  type WaitingItem,
   attachmentRefSchema,
   nodeIdSchema,
   readNodeView,
@@ -38,7 +39,7 @@ import { DotGrid } from "./dot-grid.tsx";
 import { returnFocusTarget } from "./Modal.tsx";
 import { ConversationHeader, SettingsButton } from "./ConversationHeader.tsx";
 import { InboxPanel } from "./inbox/inbox-panel.tsx";
-import { canOpenOtherConversation, reconcileAlreadyRecorded, sanitizeReason } from "./inbox/inbox-model.ts";
+import { canOpenOtherConversation, reconcileAlreadyRecorded, sanitizeReason, waitingWithoutCard } from "./inbox/inbox-model.ts";
 import { useInboxNoticeActions } from "./inbox/use-inbox-notice-actions.ts";
 import { useInboxNotifications } from "./inbox/use-inbox-notifications.ts";
 import { ConversationHeroEmptyState } from "./ConversationHeroEmptyState.tsx";
@@ -184,6 +185,8 @@ export interface ConversationProps {
  * say and a list of instructions reads as a menu of the only four things that work.
  */
 const PLACEHOLDER_PHRASE_KEYS = ["composer.placeholder.1", "composer.placeholder.2", "composer.placeholder.3"] as const;
+/** How often one waiting card that is missing is read for. */
+const CARD_READS_MAX = 3;
 
 const NO_MESSAGES: Timeline["messages"] = [];
 
@@ -949,6 +952,18 @@ export function Conversation({
   const readAgainIn = (conversationIds: readonly string[]): void => {
     if (conversationId !== undefined && conversationIds.includes(conversationId)) refreshTimeline();
   };
+  // What waits for the person here can be newer than the last read. Read again only while its card is missing, since a
+  // read that brings nothing still moves the page under the person; a reply being written is left to bring its own.
+  const cardReads = useRef(new Map<string, number>());
+  const showWaiting = (waiting: readonly WaitingItem[]): void => {
+    if (busy || conversationId === undefined || timeline?.conversationId !== conversationId) return;
+    const missing = waitingWithoutCard(waiting, conversationId, timeline.messages)
+      // A card further back than the pages held would otherwise be asked for on every poll.
+      .filter((key) => (cardReads.current.get(key) ?? 0) < CARD_READS_MAX);
+    if (missing.length === 0) return;
+    for (const key of missing) cardReads.current.set(key, (cardReads.current.get(key) ?? 0) + 1);
+    refreshTimeline();
+  };
   useInboxNotifications({
     client,
     t: localeState.t,
@@ -956,7 +971,8 @@ export function Conversation({
     screens: { tells: screens.tells, canNotify },
     // A notification leads to what it was about: the inbox opens on that notice or waiting item.
     onOpenInbox: (target) => appIntents.clickIntent("inbox.open", target === undefined ? undefined : { inboxTarget: target }),
-    onArrivedIn: readAgainIn,
+    onNoticesArrived: readAgainIn,
+    onWaiting: showWaiting,
   });
   // Re-derived from the current locale on every render rather than memoized: a language switch mid-typewriter
   // must show the new language's phrases, not finish the cycle in the one that was active when it started.

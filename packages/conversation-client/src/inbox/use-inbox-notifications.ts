@@ -1,6 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
 
-import { inboxTargetSchema, parseInboxNotificationsPreference, type InboxNotificationsPreference } from "@clarkcant/contracts";
+import { inboxTargetSchema, parseInboxNotificationsPreference, type InboxNotificationsPreference, type WaitingItem } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "../api.ts";
 import { desktopBridge, hasDesktopChrome } from "../desktop-compact.ts";
@@ -8,7 +8,7 @@ import type { WindowModeAttribute } from "../input-modality.ts";
 import type { MessageKey } from "../i18n/messages.ts";
 import { classifyDesktopNotifyResult, recordDesktopNotifyStatus } from "./desktop-notify-status.ts";
 import { decideInboxNotifications, notificationName, stillToTell, type InboxNotifyCandidate } from "./inbox-notify-decide.ts";
-import { conversationsWithArrivals, waitingKey } from "./inbox-model.ts";
+import { waitingKey } from "./inbox-model.ts";
 
 /**
  * The OS/web notification for #171.
@@ -90,12 +90,16 @@ export interface UseInboxNotificationsInput {
    */
   onOpenInbox: (target?: string) => void;
   /**
-   * The conversations that new notices or waiting items belong to, once per poll that found any. Something the node
-   * said on its own — a reminder, work an automation started, a question asked after the person stopped talking —
-   * lands in its conversation and in the inbox together; this is how a conversation that is open reads itself again
-   * rather than waiting for a reload.
+   * The conversations that new notices belong to, once per poll that found any. Something the node said on its own —
+   * a reminder, work an automation started — lands in its conversation and in the inbox together; this is how a
+   * conversation that is open reads itself again rather than waiting for a reload.
    */
-  onArrivedIn?: (conversationIds: readonly string[]) => void;
+  onNoticesArrived?: (conversationIds: readonly string[]) => void;
+  /**
+   * Everything waiting for the person, on every poll. A state rather than an arrival, so a conversation that could not
+   * show a card yet (a reply being written, a read that failed) is told again by the next poll.
+   */
+  onWaiting?: (waiting: readonly WaitingItem[]) => void;
   /** The person's other screens: which of the notices that arrived are this one's to show, and whether it could. */
   screens?: { tells: (notices: readonly string[]) => Promise<readonly string[]>; canNotify: RefObject<boolean> };
 }
@@ -113,14 +117,17 @@ export function useInboxNotifications({
   t,
   windowMode,
   onOpenInbox,
-  onArrivedIn,
+  onNoticesArrived,
+  onWaiting,
   screens,
 }: UseInboxNotificationsInput): void {
   const stateRef = useRef<NotifyState>({ initialized: false, knownIds: new Set(), remindedNearExpiryIds: new Set() });
   const onOpenInboxRef = useRef(onOpenInbox);
   onOpenInboxRef.current = onOpenInbox;
-  const onArrivedInRef = useRef(onArrivedIn);
-  onArrivedInRef.current = onArrivedIn;
+  const onNoticesArrivedRef = useRef(onNoticesArrived);
+  onNoticesArrivedRef.current = onNoticesArrived;
+  const onWaitingRef = useRef(onWaiting);
+  onWaitingRef.current = onWaiting;
   const screensRef = useRef(screens);
   screensRef.current = screens;
   const windowModeRef = useRef(windowMode);
@@ -201,6 +208,7 @@ export function useInboxNotifications({
           const among = screensRef.current;
           if (among !== undefined) among.canNotify.current = channelOpen(preference);
           const state = stateRef.current;
+          onWaitingRef.current?.(inboxAnswer.waiting);
 
           if (!state.initialized) {
             for (const notice of inboxAnswer.notices) state.knownIds.add(`notice:${notice.noticeId}`);
@@ -209,8 +217,12 @@ export function useInboxNotifications({
             return;
           }
 
-          // Read before `knownIds` moves on below.
-          const arrivedIn = conversationsWithArrivals(inboxAnswer, state.knownIds);
+          const arrivedIn = new Set<string>();
+          for (const notice of inboxAnswer.notices) {
+            if (notice.conversationId !== undefined && !state.knownIds.has(`notice:${notice.noticeId}`)) {
+              arrivedIn.add(notice.conversationId);
+            }
+          }
 
           const now = new Date();
           const decided = decideInboxNotifications({
@@ -237,7 +249,7 @@ export function useInboxNotifications({
               if (!cancelled) for (const candidate of stillToTell(mine, inbox)) deliver(candidate, preference);
             });
           }
-          if (arrivedIn.length > 0) onArrivedInRef.current?.(arrivedIn);
+          if (arrivedIn.size > 0) onNoticesArrivedRef.current?.([...arrivedIn]);
         })
         .catch(() => {
           // A node that cannot answer this poll is not a reason to notify about nothing, or to crash the

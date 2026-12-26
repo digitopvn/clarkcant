@@ -549,20 +549,42 @@ test("an approval from another conversation is decided from the inbox without le
 
 // The node can ask after the page last read the conversation: a spoken task whose question is posted once the
 // person has ended Voice, or anything started from somewhere else. The inbox poll is what tells the open page.
-test("a question the node asks by itself appears in the open conversation", async ({ page }) => {
+test("a question the node asks by itself appears in the open conversation, and is read for only there", async ({ page }) => {
   await openApp(page);
   await drainWaiting(page);
   const headers = { authorization: `Bearer ${token()}` };
-  const created = await page.request.post(`${GATEWAY}/conversations`, { headers, data: { title: "Câu hỏi đến sau" } });
-  const { conversationId } = (await created.json()) as { conversationId: string };
-  await page.evaluate((id) => window.sessionStorage.setItem("cc_conversation", id), conversationId);
+  const create = async (title: string): Promise<string> =>
+    ((await (await page.request.post(`${GATEWAY}/conversations`, { headers, data: { title } })).json()) as { conversationId: string }).conversationId;
+  const elsewhere = await create("Câu hỏi ở nơi khác");
+  const here = await create("Câu hỏi đến sau");
+  const ask = async (conversationId: string): Promise<void> => {
+    const asked = await page.request.post(`${GATEWAY}/conversations/${conversationId}/messages`, { headers, data: { text: "hỏi tôi" } });
+    expect(asked.ok()).toBe(true);
+  };
+  const polls = async (count: number): Promise<void> => {
+    for (let seen = 0; seen < count; seen += 1) await page.waitForResponse((response) => response.url().endsWith("/inbox"));
+  };
+  const reads: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/timeline?")) reads.push(request.url());
+  });
+  await page.evaluate((id) => window.sessionStorage.setItem("cc_conversation", id), here);
   await openApp(page);
-  await expect(page.locator("[data-host-card]")).toHaveCount(0);
+  const card = page.locator('[data-host-card="question"]');
+  await expect(card).toHaveCount(0);
 
-  const asked = await page.request.post(`${GATEWAY}/conversations/${conversationId}/messages`, { headers, data: { text: "hỏi tôi" } });
-  expect(asked.ok()).toBe(true);
+  await ask(elsewhere);
+  await polls(2);
+  expect(reads.filter((url) => url.includes(elsewhere))).toEqual([]);
+  await expect(card).toHaveCount(0);
 
-  await expect(page.getByText("Bạn muốn tôi mở dự án nào?").first()).toBeVisible({ timeout: 20_000 });
+  // The first read for it fails; a later poll asks again.
+  await page.route(/\/timeline\?/u, (route) => route.abort(), { times: 1 });
+  await ask(here);
+  await expect(card).toContainText("Bạn muốn tôi mở dự án nào?", { timeout: 30_000 });
+  const readsOnceShown = reads.length;
+  await polls(2);
+  expect(reads.length, "a card on screen is not read for again, which would move the page").toBe(readsOnceShown);
 });
 
 /**

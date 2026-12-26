@@ -126,22 +126,26 @@ export function waitingKey(item: WaitingItem): string {
 }
 
 /**
- * The conversations something arrived in since the last read: a notice, or something that now waits for the person (a
- * question, an approval). `knownIds` holds `notice:<id>` and `waitingKey` values, so each is reported once.
+ * The keys of what waits for the person in this conversation and has no card in the messages held of it, such as a
+ * question asked once Voice had ended. A task approval has no card, and an approval for a package belongs to no
+ * conversation.
  */
-export function conversationsWithArrivals(
-  inbox: { notices: readonly { noticeId: string; conversationId?: string | undefined }[]; waiting: readonly WaitingItem[] },
-  knownIds: ReadonlySet<string>,
+export function waitingWithoutCard(
+  waiting: readonly WaitingItem[],
+  conversationId: string,
+  messages: readonly { blocks: readonly Record<string, unknown>[] }[],
 ): string[] {
-  const found = new Set<string>();
-  for (const notice of inbox.notices) {
-    if (notice.conversationId !== undefined && !knownIds.has(`notice:${notice.noticeId}`)) found.add(notice.conversationId);
+  const held = new Set<string>();
+  for (const message of messages) {
+    for (const block of message.blocks) {
+      if (block.type === "question-card") held.add(`question:${String(block.questionId)}`);
+      else if (block.type === "approval-card") held.add(`command-approval:${String(block.approvalId)}`);
+    }
   }
-  for (const item of inbox.waiting) {
-    // An approval for a package or an install belongs to no conversation.
-    if ("conversationId" in item && item.conversationId !== undefined && !knownIds.has(waitingKey(item))) found.add(item.conversationId);
-  }
-  return [...found];
+  return waiting
+    .filter((item) => (item.kind === "question" || item.kind === "command-approval") && item.conversationId === conversationId)
+    .map(waitingKey)
+    .filter((key) => !held.has(key));
 }
 
 /**

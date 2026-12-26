@@ -6,7 +6,6 @@ import { GatewayError } from "../src/api.ts";
 import { MESSAGES_EN, MESSAGES_VI, type MessageKey } from "../src/i18n/messages.ts";
 import {
   canOpenOtherConversation,
-  conversationsWithArrivals,
   decideFailureCategory,
   decideFailureMessageKey,
   inboxMarkState,
@@ -33,6 +32,7 @@ import {
   timeLeft,
   updateFailureReason,
   waitingKey,
+  waitingWithoutCard,
 } from "../src/inbox/inbox-model.ts";
 
 /** A refusal from the node as the client throws it: the code apart from the sentence. */
@@ -467,23 +467,27 @@ describe("a notice's details, as Copy details writes them", () => {
     );
   });
 });
-describe("the conversations something arrived in", () => {
+describe("what waits here without a card", () => {
   const instant = "2026-10-01T00:00:00.000Z" as Instant;
   const question = (questionId: string, conversationId: string): WaitingItem =>
     ({ kind: "question", questionId, conversationId, prompt: "?", requestedAt: instant });
+  const command = { kind: "command-approval", approvalId: "appr_1", conversationId: "conv_a" } as unknown as WaitingItem;
 
-  it("counts a newly waiting question or approval, once", () => {
-    const waiting = [question("q_1", "conv_a")];
-    expect(conversationsWithArrivals({ notices: [], waiting }, new Set())).toEqual(["conv_a"]);
-    expect(conversationsWithArrivals({ notices: [], waiting }, new Set(waiting.map(waitingKey)))).toEqual([]);
+  it("names a question or a command approval of this conversation that no held message carries", () => {
+    expect(waitingWithoutCard([question("q_1", "conv_a"), command], "conv_a", [])).toEqual(["question:q_1", "command-approval:appr_1"]);
   });
 
-  it("names each conversation once across notices and waiting items, and none for what belongs to none", () => {
-    const install = { kind: "install-approval", approvalId: "appr_1" } as unknown as WaitingItem;
-    const inbox = {
-      notices: [{ noticeId: "n_1", conversationId: "conv_a" }, { noticeId: "n_2" }],
-      waiting: [question("q_2", "conv_a"), question("q_3", "conv_b"), install],
-    };
-    expect(conversationsWithArrivals(inbox, new Set())).toEqual(["conv_a", "conv_b"]);
+  it("names nothing once the card is held, or for another conversation", () => {
+    const messages = [{ blocks: [{ type: "question-card", questionId: "q_1" }, { type: "approval-card", approvalId: "appr_1" }] }];
+    expect(waitingWithoutCard([question("q_1", "conv_a"), command], "conv_a", messages)).toEqual([]);
+    expect(waitingWithoutCard([question("q_2", "conv_b")], "conv_a", [])).toEqual([]);
+  });
+
+  it("names nothing for what has no card in a conversation", () => {
+    const others = [
+      { kind: "task-approval", approvalId: "appr_2", conversationId: "conv_a" },
+      { kind: "install-approval", approvalId: "appr_3" },
+    ] as unknown as WaitingItem[];
+    expect(waitingWithoutCard(others, "conv_a", [])).toEqual([]);
   });
 });
