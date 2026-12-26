@@ -17,6 +17,7 @@ import {
   type ToolDataChoices,
   toolDataRequest,
   choiceFor,
+  choicesForSources,
   withField,
   withInput,
   withShownTable,
@@ -89,7 +90,8 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
   const needsData = detail.recipe === undefined || detail.recipe.inputs.length > 0;
 
   const read = async (sources: readonly SavedToolSource[], wanted: ToolDataChoices): Promise<boolean> => {
-    let asked = wanted;
+    let asked = choicesForSources(wanted, wantedSources.current, sources);
+    if (asked !== wanted) setChoices(asked);
     wantedSources.current = sources;
     const answer = await reading.run(async () => {
       const first = await api.preview(toolId, toolDataRequest(detail.version, sources, asked));
@@ -236,6 +238,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
             </ul>
             {preview.inputs.map((input) => {
               const source = preview.sources.find((candidate) => candidate.sourceId === input.sourceId);
+              const changedRows = matched.find((table) => table.sourceId === input.sourceId)?.text !== given.find((table) => table.sourceId === input.sourceId)?.text;
               return (
                 <div key={input.inputId} className="cc-saved-tool-input" data-saved-tool-input={input.inputId} data-saved-tool-ready={input.ready}>
                   <h5 id={`${id}-${input.inputId}`}>{input.label}</h5>
@@ -263,8 +266,9 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
                       <tbody>
                         {input.fields.map((field) => (
                           <ToolFieldRow
-                            key={field.key}
+                            key={`${source.sourceId}:${field.key}`}
                             inputId={input.inputId}
+                            changedRows={changedRows}
                             field={field}
                             own={choiceFor(choices, input.inputId).fields[field.key]}
                             columns={source.columns}
@@ -274,7 +278,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
                       </tbody>
                     </table>
                   )}
-                  {input.blankRows > 0 && (
+                  {!changedRows && input.blankRows > 0 && (
                     <label className="cc-field-check">
                       <input type="checkbox" checked={choiceFor(choices, input.inputId).skipBlank} onChange={(event) => change(withInput(withShownTable(choices, input), input.inputId, { skipBlank: event.target.checked }))} />
                       {fillMessage(t("savedTools.fix.skipBlank"), { count: input.blankRows, label: input.label })}

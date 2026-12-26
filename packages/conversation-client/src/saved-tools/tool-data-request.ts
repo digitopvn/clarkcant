@@ -54,6 +54,23 @@ export function withShownTable(choices: ToolDataChoices, { inputId, sourceId }: 
   return sourceId === null || choiceFor(choices, inputId).sourceId !== undefined ? choices : withInput(choices, inputId, { sourceId });
 }
 
+/** A column mapping can survive new rows. How to interpret those rows, and which to omit, is a fresh question. */
+export function choicesForSources(choices: ToolDataChoices, before: readonly SavedToolSource[], after: readonly SavedToolSource[]): ToolDataChoices {
+  let next = choices;
+  for (const [inputId, choice] of Object.entries(choices.inputs)) {
+    if (choice.sourceId === undefined || choice.sourceId === null) continue;
+    const source = after.find(({ sourceId }) => sourceId === choice.sourceId);
+    if (source === undefined) {
+      const { [inputId]: _removed, ...inputs } = next.inputs;
+      next = { ...next, inputs };
+    } else if (before.find(({ sourceId }) => sourceId === choice.sourceId)?.text !== source.text) {
+      const fields = Object.fromEntries(Object.entries(choice.fields).map(([key, { column }]) => [key, { column }]));
+      next = withInput(next, inputId, { fields, skipBlank: false });
+    }
+  }
+  return next;
+}
+
 export function toolDataRequest(version: number, sources: readonly SavedToolSource[], choices: ToolDataChoices): SavedToolPreviewRequest {
   const [only, ...more] = sources;
   const bindings = Object.entries(choices.inputs).flatMap(([inputId, choice]): SavedToolBinding[] => {
@@ -61,6 +78,7 @@ export function toolDataRequest(version: number, sources: readonly SavedToolSour
     const chosen = choice.sourceId === null || sources.some((source) => source.sourceId === choice.sourceId) ? choice.sourceId : undefined;
     const sourceId = chosen === undefined && more.length === 0 ? only?.sourceId : chosen;
     if (sourceId === undefined) return [];
+    if (choice.sourceId !== undefined && choice.sourceId !== sourceId) return [{ inputId, sourceId }];
     return [{
       inputId, sourceId,
       ...(Object.keys(choice.fields).length === 0 ? {} : { fields: { ...choice.fields } }),

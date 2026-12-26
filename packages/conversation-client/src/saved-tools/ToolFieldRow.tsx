@@ -18,12 +18,14 @@ export const fieldRowId = (inputId: string, key: string): string => `saved-tool-
  * What cannot be settled by itself is asked here, beside the values it is about. A number in another unit has two answers,
  * both the person's: keep it under its own unit, or multiply it by a rate they write. Neither is chosen for them.
  */
-export function ToolFieldRow({ inputId, field, own, columns, onChange }: {
+export function ToolFieldRow({ inputId, field, own, columns, changedRows, onChange }: {
   inputId: string;
   field: SavedToolFieldPreview;
   /** What the person chose, shown at once while the node reads the data again. */
   own: SavedToolFieldChoice | undefined;
   columns: readonly SavedToolColumnView[];
+  /** New rows can need a different unit, rate or date order even under the same heading. */
+  changedRows: boolean;
   onChange: (choice: SavedToolFieldChoice) => void;
 }): ReactElement {
   const t = useT();
@@ -72,9 +74,9 @@ export function ToolFieldRow({ inputId, field, own, columns, onChange }: {
             {field.issues.map((issue) => <li key={issue.code} data-saved-tool-issue={issue.code}>{issueText(t, issue)}</li>)}
           </ul>
         )}
-        {converts && <UnitConflict key={`rate:${field.column ?? ""}`} field={field} choice={choice} onChange={onChange} />}
-        {(asked("unit-unknown") || (choice.unit !== undefined && !converts)) && <UnitOf key={`unit:${field.column ?? ""}`} choice={choice} name={field.key} onChange={onChange} />}
-        {(asked("decimal") || choice.decimal !== undefined) && (
+        {!changedRows && converts && <UnitConflict key={`rate:${field.column ?? ""}`} field={field} choice={choice} onChange={onChange} />}
+        {!changedRows && (asked("unit-unknown") || (choice.unit !== undefined && !converts)) && <UnitOf key={`unit:${field.column ?? ""}`} choice={choice} name={field.key} onChange={onChange} />}
+        {!changedRows && (asked("decimal") || choice.decimal !== undefined) && (
           <Choice
             label={fillMessage(t("savedTools.fix.decimal"), { field: field.label })}
             value={choice.decimal ?? ""}
@@ -82,7 +84,7 @@ export function ToolFieldRow({ inputId, field, own, columns, onChange }: {
             onChoose={(decimal) => onChange({ ...choice, decimal: decimal === "comma" ? "comma" : "dot" })}
           />
         )}
-        {(asked("date-order") || choice.dateOrder !== undefined) && (
+        {!changedRows && (asked("date-order") || choice.dateOrder !== undefined) && (
           <Choice
             label={fillMessage(t("savedTools.fix.dateOrder"), { field: field.label })}
             value={choice.dateOrder ?? ""}
