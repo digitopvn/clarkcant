@@ -11,6 +11,9 @@ sự đồng ý ở B09 bên dưới vẫn áp dụng cho mọi chế độ xem.
 
 ## Unreleased
 
+- On a tablet, the first tap after dragging a crop now attaches the selected region. The original picture stays on the device until you choose to upload it.
+- Trên máy tính bảng, bạn chỉ cần chạm một lần sau khi kéo chọn để đính kèm vùng ảnh. Ảnh gốc vẫn ở trên máy cho đến khi bạn chọn tải lên.
+
 - Clark checks which coding agent you named and binds applying or undoing a change to its reviewed Git checkout. Recovery keeps a copy reserved until its old processes are confirmed stopped.
 - Clark kiểm tra đúng coding agent bạn gọi và chỉ áp dụng hoặc hoàn tác thay đổi tại đúng thư mục, nhánh và commit đã xem. Khi khôi phục, Clark giữ riêng bản làm việc đến khi xác nhận các tiến trình cũ đã dừng.
 
