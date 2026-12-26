@@ -100,6 +100,42 @@ describe("the draft store", () => {
     expect(node.writes).toEqual([{ instanceId: "w1", draft: { body: "half a sent" }, keepalive: true }]);
   });
 
+  it("does not leave a draft too large to be sent on leaving waiting for a pause", async () => {
+    // A browser refuses a `keepalive` body over 64 KiB, so what waits for the page to go would be lost with it.
+    const node = fakeNode();
+    const time = clock();
+    const store = createDraftStore(node.node, { schedule: time.schedule });
+    store.load("conv", "w1");
+    await settle();
+    // Under the limit in characters and over it in bytes: what is counted is what is sent.
+    const long = { values: Object.fromEntries(Array.from({ length: 8 }, (_, at) => [`part${String(at)}`, "ệ".repeat(3_000)])) };
+    store.change("conv", "w1", long);
+    expect(node.writes.map((write) => write.draft)).toEqual([long]);
+    await settle();
+
+    const longer = { values: { ...long.values, part0: `${"ệ".repeat(3_000)}a` } };
+    store.change("conv", "w1", longer);
+    expect(node.writes.map((write) => write.draft)).toEqual([long, longer]);
+  });
+
+  it("sends a last write the browser would refuse without keepalive", async () => {
+    const node = fakeNode();
+    const time = clock();
+    const store = createDraftStore(node.node, { schedule: time.schedule });
+    store.load("conv", "w1");
+    await settle();
+    const long = { values: { notes: "a".repeat(70_000) } };
+    store.change("conv", "w1", { values: { notes: "a" } });
+    // Typed while the node is away, so it is still unwritten when the page goes.
+    node.offline(true);
+    await time.pass();
+    store.change("conv", "w1", long);
+    await time.pass();
+    node.offline(false);
+    store.flushAll({ keepalive: true });
+    expect(node.writes.at(-1)).toEqual({ instanceId: "w1", draft: long, keepalive: false });
+  });
+
   it("asks the person which words to keep when another window wrote different ones", async () => {
     const node = fakeNode();
     const time = clock();

@@ -79,6 +79,13 @@ function refusedForGood(cause: unknown): "gone" | "refused" | undefined {
   return cause.status === 404 ? "gone" : "refused";
 }
 
+/**
+ * A browser refuses to send a `keepalive` body that would put more than 64 KiB in flight, so a draft near that size
+ * cannot be left for the write a page makes as it goes. The margin is for the page's other leaving requests.
+ */
+const LEAVING_BODY_MAX = 60 * 1024;
+const fitsLeaving = (request: unknown): boolean => new TextEncoder().encode(JSON.stringify(request)).byteLength <= LEAVING_BODY_MAX;
+
 const sameDraft = (one: Record<string, unknown>, other: Record<string, unknown>): boolean => JSON.stringify(one) === JSON.stringify(other);
 
 const LOADING: HeldDraft = { status: "loading", draft: undefined, baseRevision: undefined, generation: 0, save: "idle", conflict: undefined };
@@ -131,13 +138,10 @@ export function createDraftStore(
     entry.dirty = false;
     entry.writing = true;
     hold(entry, { save: "saving" });
+    const request = { expectedVersion, draft: sending ?? null, ...(sending === undefined || baseRevision === undefined ? {} : { baseRevision }) };
+    // Sent as an ordinary request when too large to outlive the page: it may still arrive, and `keepalive` cannot.
     void node
-      .write(
-        entry.conversationId,
-        entry.instanceId,
-        { expectedVersion, draft: sending ?? null, ...(sending === undefined || baseRevision === undefined ? {} : { baseRevision }) },
-        how,
-      )
+      .write(entry.conversationId, entry.instanceId, request, how.keepalive === true && !fitsLeaving(request) ? {} : how)
       .then(({ version }) => {
         entry.writing = false;
         entry.version = version;
@@ -221,7 +225,15 @@ export function createDraftStore(
       if (entry === undefined) return;
       entry.dirty = true;
       hold(entry, { draft, baseRevision: draft === undefined ? undefined : baseRevision, sentElsewhere: undefined });
-      wait(entry, WRITE_DELAY_MS);
+      if (draft === undefined || entry.held.save === "failed" || fitsLeaving({ draft })) {
+        wait(entry, WRITE_DELAY_MS);
+        return;
+      }
+      // Too large for the leaving write, so it is not left waiting for a pause: it goes now, or as soon as the write in
+      // flight is answered.
+      entry.cancel?.();
+      entry.cancel = undefined;
+      write(entry, {});
     },
     settle(conversationId, instanceId, sent, baseRevision) {
       const entry = entries.get(keyOf(conversationId, instanceId));
