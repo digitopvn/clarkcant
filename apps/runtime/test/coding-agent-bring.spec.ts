@@ -36,13 +36,16 @@ describe("putting an agent's work into the project", () => {
     return binding;
   };
   const shown = async (taskId: string): Promise<Extract<CodingAgentChangesResponse, { status: "available" }>> => {
-    const answer = codingAgentChangesResponseSchema.parse((await node.request("POST", `/tasks/${taskId}/changes`, { version: 1, binding: bindingOf(taskId) })).body);
+    const answer = codingAgentChangesResponseSchema.parse((await node.request("POST", `/tasks/${taskId}/changes`, { version: 2, binding: bindingOf(taskId) })).body);
     if (answer.status !== "available") throw new Error(`The changes are ${answer.status}.`);
     return answer;
   };
+  const reviewed = async (taskId: string) => {
+    const { headSha, digest, destination } = await shown(taskId);
+    return { version: 2, binding: bindingOf(taskId), headSha, digest, destination };
+  };
   const press = async (taskId: string, files?: string[]): Promise<MovedCodingAgentChanges> => {
-    const { headSha, digest } = await shown(taskId);
-    const answer = await node.request("POST", `/tasks/${taskId}/changes/bring`, { version: 1, binding: bindingOf(taskId), headSha, digest, ...(files === undefined ? {} : { files }) });
+    const answer = await node.request("POST", `/tasks/${taskId}/changes/bring`, { ...await reviewed(taskId), files });
     expect(answer.status).toBe(200);
     return movedCodingAgentChangesSchema.parse(answer.body);
   };
@@ -101,11 +104,124 @@ describe("putting an agent's work into the project", () => {
 
   it("refuses a revision that is no longer the one that was shown", async () => {
     const taskId = await worked(TWO_FILES);
-    const { headSha, digest } = await shown(taskId);
+    const request = await reviewed(taskId);
     writeFileSync(join(node.worktree(taskId) ?? "", "account.ts"), "written since\n");
-    const answer = await node.request("POST", `/tasks/${taskId}/changes/bring`, { version: 1, binding: bindingOf(taskId), headSha, digest });
+    const answer = await node.request("POST", `/tasks/${taskId}/changes/bring`, request);
     expect(answer.body).toEqual({ status: "changed" });
     expect(await node.ask("Dùng thay đổi của Claude đi", { action: "apply" })).toMatch(/changed after it finished/u);
+    expect(git(node.project, "status", "--porcelain")).toBe("");
+  });
+
+  it("leaves both copies alone on another branch, a detached HEAD or a new commit after preview", async () => {
+    const taskId = await worked(TWO_FILES);
+    const request = await reviewed(taskId);
+    const { binding, destination } = request;
+    expect(destination).toEqual({ repositoryId: binding.repositoryId, ref: "refs/heads/main", headSha: binding.baseSha });
+    const copy = node.worktree(taskId) ?? "";
+    const before = git(copy, "diff");
+    const unchanged = async () => {
+      expect((await node.request("POST", `/tasks/${taskId}/changes/bring`, request)).body).toEqual({ status: "changed" });
+      expect(git(node.project, "status", "--porcelain")).toBe("");
+      expect(git(copy, "diff")).toBe(before);
+      expect(readFileSync(join(copy, "notes.md"), "utf8")).toContain("Ghi chú");
+    };
+    git(node.project, "switch", "-q", "-c", "alt-preview");
+    await unchanged();
+    git(node.project, "switch", "-q", "--detach");
+    await unchanged();
+    expect((await shown(taskId)).destination).toEqual({ ...destination, ref: null });
+    git(node.project, "switch", "-q", "main");
+    git(node.project, "commit", "--allow-empty", "-m", "moved on");
+    await unchanged();
+    expect(await press(taskId)).toMatchObject({ status: "done", branch: "main" });
+  });
+
+  it("cannot use a fresh conversation call to put a reviewed change on a different branch", async () => {
+    await worked(TWO_FILES);
+    expect(await node.ask("What did Claude change?", { action: "changes" })).toContain("modified account.ts");
+    git(node.project, "switch", "-q", "-c", "dev");
+    expect(await node.ask("Apply Claude's changes", { action: "apply" })).toContain("Compare the destination");
+    expect(git(node.project, "status", "--porcelain")).toBe("");
+    git(node.project, "switch", "-q", "main");
+    expect(await node.ask("Apply Claude's changes on branch dev", { action: "apply" })).toContain("branch request does not match");
+    expect(git(node.project, "status", "--porcelain")).toBe("");
+    expect(await node.ask("Apply Claude's changes on branch main", { action: "apply" })).toContain("Put into");
+  });
+
+  it("lets the person compare and put work based on dev into main on the card", async () => {
+    git(node.project, "branch", "dev");
+    const taskId = await node.started("Have Claude work on Atlas on branch dev", {
+      action: "start", agent: "claude", project: "Atlas", branch: "dev", instructions: TWO_FILES,
+    });
+    expect((await node.settled(taskId)).state).toBe("succeeded");
+    expect(await node.ask("Apply Claude's changes", { action: "apply" })).toContain("Compare the destination");
+    expect(git(node.project, "status", "--porcelain")).toBe("");
+    expect((await shown(taskId)).destination.ref).toBe("refs/heads/main");
+    expect(await press(taskId)).toMatchObject({ status: "done", branch: "main" });
+    expect(inProject("account.ts")).toContain("return 2;");
+  });
+
+  it("checks the person's target when undoing a card apply to a different branch from the agent's", async () => {
+    git(node.project, "branch", "dev");
+    const run = await node.started("Have Claude work on Atlas on branch dev", {
+      action: "start", agent: "claude", project: "Atlas", branch: "dev", instructions: TWO_FILES,
+    });
+    expect((await node.settled(run)).state).toBe("succeeded");
+    git(node.project, "commit", "--allow-empty", "-m", "review on a newer main");
+    expect(await press(run)).toMatchObject({ status: "done", branch: "main" });
+    const undo = { action: "undo", agent: "Claude", run };
+    for (const request of ["Undo Claude's changes on dev", "Hoàn tác thay đổi của Claude trên nhánh dev", "Undo Claude's changes from dev"]) {
+      const said = node.say(request, { surface: "voice", origin: "person" });
+      expect(await node.call(said, undo)).toContain("Nothing was started or changed");
+      expect(inProject("account.ts")).toContain("return 2;");
+    }
+    expect(await node.ask("Undo Claude's changes on main", undo)).toContain("Taken out");
+    expect(git(node.project, "status", "--porcelain")).toBe("");
+  });
+
+  it("checks the person's target when they explicitly keep changes off a branch", async () => {
+    const run = await worked(TWO_FILES);
+    git(node.project, "branch", "dev");
+    const apply = { action: "apply", agent: "Claude", run };
+    for (const request of ["Apply Claude changes but keep them off main", "Apply Claude's changes to main but keep them off the main branch"]) {
+      expect(await node.ask(request, apply)).toContain("Nothing was started or changed");
+      expect(git(node.project, "status", "--porcelain")).toBe("");
+    }
+    expect(await node.ask("Apply Claude's changes to main, keep them off dev", apply)).toContain("Put into");
+    expect(inProject("account.ts")).toContain("return 2;");
+  });
+
+  it("checks spoken destinations and refuses an incomplete branch reading before applying", async () => {
+    const run = await worked(TWO_FILES);
+    git(node.project, "branch", "dev");
+    const apply = { action: "apply", agent: "Claude", run };
+    for (const request of ["Apply Claude’s changes to dev", "Apply Claude's changes into dev", "Áp dụng thay đổi của Claude vào dev", "Apply Claude's changes to staging"]) {
+      const said = node.say(request, { surface: "voice", origin: "person" });
+      expect(await node.call(said, apply)).toContain("branch request does not match");
+      expect(git(node.project, "status", "--porcelain")).toBe("");
+    }
+    // The project now has two different refs called main, so the branch observation omits it.
+    git(node.project, "tag", "main");
+    expect(await node.ask("Apply Claude's changes", apply)).toContain("Compare the destination");
+    expect(git(node.project, "status", "--porcelain")).toBe("");
+    git(node.project, "tag", "-d", "main");
+    expect(await node.ask("Áp dụng thay đổi của Claude vào dev, à không, main", apply)).toContain("Put into");
+  });
+
+  it("never treats a refused or ambiguous agent as the owner of an apply or undo", async () => {
+    const run = await worked(TWO_FILES);
+    const apply = { action: "apply", agent: "Claude", run };
+    const undo = { ...apply, action: "undo" };
+    for (const request of ["Don't use Claude's changes", "Đừng áp dụng các thay đổi của Claude", "Apply Claude's or Codex's changes", "Do not apply those changes"]) {
+      expect(await node.ask(request, apply)).toContain("Nothing was started or changed");
+      expect(git(node.project, "status", "--porcelain")).toBe("");
+    }
+    expect(await node.ask("Apply Claude's changes to main", apply)).toContain("Put into");
+    for (const request of ["Don't undo Claude's changes", "Đừng hoàn tác các thay đổi của Claude", "Undo Claude's or Codex's changes", "Do not undo that"]) {
+      expect(await node.ask(request, undo)).toContain("Nothing was started or changed");
+      expect(inProject("account.ts")).toContain("return 2;");
+    }
+    expect(await node.ask("Undo Claude's changes", undo)).toContain("Taken out");
     expect(git(node.project, "status", "--porcelain")).toBe("");
   });
 
@@ -213,13 +329,20 @@ describe("putting an agent's work into the project", () => {
     const look = async (query: string) => gitObservationResponseSchema.parse((await node.request("POST", `/tasks/${taskId}/diff-status${query}`, binding)).body);
     expect(await look("")).not.toHaveProperty("canBringIn");
     expect(await look("?includeChanges=1")).toMatchObject({ canBringIn: true });
-    const { headSha, digest } = await shown(taskId);
-    for (const [path, body] of [["", {}], ["/bring", { headSha, digest }], ["/take-out", {}]] as const) {
+    const request = await reviewed(taskId);
+    for (const [path, body] of [["", {}], ["/bring", request], ["/take-out", {}]] as const) {
       const answer = await node.request("POST", `/tasks/${taskId}/changes${path}`, { version: 1, binding, ...body }, { "x-clarkcant-surface": "mcp" });
       expect(answer.status, path).toBe(403);
     }
-    expect((await node.request("POST", `/tasks/${taskId}/changes/bring`, { version: 1, binding, headSha, digest, files: [] })).status).toBe(400);
-    expect((await node.request("POST", `/tasks/${taskId}/changes/bring`, { version: 1, binding, headSha, digest, files: ["../outside"] })).body).toEqual({ status: "changed" });
+    const bring = (body: unknown) => node.request("POST", `/tasks/${taskId}/changes/bring`, body);
+    const previous = await node.request("POST", `/tasks/${taskId}/changes`, { version: 1, binding });
+    expect(previous.body).toMatchObject({ status: "available", branch: "main", headSha: request.headSha, digest: request.digest });
+    expect(previous.body).not.toHaveProperty("destination");
+    expect((await bring({ version: 1, binding, headSha: request.headSha, digest: request.digest })).body).toEqual({ status: "changed" });
+    expect((await bring({ ...request, destination: undefined })).status).toBe(400);
+    expect((await bring({ ...request, destination: { ...request.destination, repositoryId: "0".repeat(64) } })).body).toEqual({ status: "changed" });
+    expect((await bring({ ...request, files: [] })).status).toBe(400);
+    expect((await bring({ ...request, files: ["../outside"] })).body).toEqual({ status: "changed" });
     expect(git(node.project, "status", "--porcelain")).toBe("");
   });
 
@@ -246,8 +369,7 @@ describe("putting an agent's work into the project", () => {
 
   it("moves both sides of a new name when only one of them is named", async () => {
     const taskId = await worked("[[run mv account.ts renamed.ts]]");
-    const { headSha, digest } = await shown(taskId);
-    const answer = await node.request("POST", `/tasks/${taskId}/changes/bring`, { version: 1, binding: bindingOf(taskId), headSha, digest, files: ["renamed.ts"] });
+    const answer = await node.request("POST", `/tasks/${taskId}/changes/bring`, { ...await reviewed(taskId), files: ["renamed.ts"] });
     expect(answer.body).toMatchObject({ status: "done", files: [{ path: "account.ts" }, { path: "renamed.ts" }] });
     expect([existsSync(join(node.project, "account.ts")), existsSync(join(node.project, "renamed.ts"))]).toEqual([false, true]);
   });
@@ -270,9 +392,9 @@ describe("putting an agent's work into the project", () => {
 
   it("writes nothing while something else is where one of the files has to go", async () => {
     const taskId = await worked("[[write a.md|one]] [[write sub/b.md|two]]");
-    const { headSha, digest } = await shown(taskId);
+    const request = await reviewed(taskId);
     writeFileSync(join(node.project, "sub"), "a file\n");
-    const answer = await node.request("POST", `/tasks/${taskId}/changes/bring`, { version: 1, binding: bindingOf(taskId), headSha, digest });
+    const answer = await node.request("POST", `/tasks/${taskId}/changes/bring`, request);
     expect(answer.body).toMatchObject({ status: "conflict", files: [{ path: "sub/b.md", state: "unsupported", why: "in-the-way" }] });
     expect(existsSync(join(node.project, "a.md"))).toBe(false);
     rmSync(join(node.project, "sub"));

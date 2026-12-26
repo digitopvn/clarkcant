@@ -678,9 +678,25 @@ describe("why a change cannot be opened or written", () => {
   const vi_ = (key: MessageKey) => CATALOGS.vi[key];
   const nothing = () => {};
 
+  it("requests and sends the reviewed checkout separately from the source revision", async () => {
+    const destination = { repositoryId: binding.repositoryId, ref: "refs/heads/main", headSha: binding.baseSha };
+    const read = session({
+      status: "available", project: "Atlas", branch: "main", destination, headSha: binding.headSha, digest: binding.digest,
+      files: [{ path: "index.ts", change: "modified", state: "ready" }], brought: 0,
+    });
+    const shown = await read.client.readAgentChanges(summary.taskId, binding, new AbortController().signal);
+    expect(await read.requests[0]?.json()).toEqual({ version: 2, binding });
+    if (shown.status !== "available") throw new Error("Expected a preview.");
+    const write = session({ status: "changed" });
+    const request = { version: 2 as const, binding, destination: shown.destination, headSha: shown.headSha, digest: shown.digest, files: ["index.ts"] };
+    expect(await write.client.bringAgentChanges(summary.taskId, request)).toEqual({ status: "changed" });
+    expect(await write.requests[0]?.json()).toEqual({ ...request, destination });
+  });
+
   it("says of each file why it cannot be written, and that one only got a new name", () => {
     const view = {
-      status: "available" as const, project: "Atlas", headSha: binding.headSha, digest: binding.digest, brought: 0, files: [
+      status: "available" as const, project: "Atlas", headSha: binding.headSha, digest: binding.digest,
+      destination: { repositoryId: binding.repositoryId, ref: null, headSha: binding.baseSha }, brought: 0, files: [
         { path: "old.ts", change: "deleted" as const, state: "ready" as const, renamedTo: "new.ts" },
         { path: "new.ts", change: "added" as const, state: "ready" as const, renamedFrom: "old.ts" },
         { path: "vendor/x.txt", change: "added" as const, state: "unsupported" as const, why: "repository" as const },
@@ -692,6 +708,7 @@ describe("why a change cannot be opened or written", () => {
     expect(html).toContain("chỉ đổi tên, nay là new.ts");
     expect(html).toContain("chỉ đổi tên, trước đây là old.ts");
     expect(html).toContain("Thêm mới · nằm trong một kho Git khác bên trong dự án");
+    expect(html).toContain("commit aaaaaaaaaaaa, hiện không ở nhánh nào");
   });
 
   it("says why the comparison is unavailable when another repository lies in the copy", () => {

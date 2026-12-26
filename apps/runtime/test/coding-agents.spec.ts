@@ -11,8 +11,7 @@ import { agentNode, conversationId, git, until, type AgentNode } from "./fixture
 /**
  * Work handed to an installed coding agent, end to end on a real node: the person's message, the tool, the dispatcher,
  * a Git worktree of a real repository and the real adapters. Only the agents' own programs are stand-ins, which speak
- * the protocol their documentation describes; no model is ever asked anything. The stand-ins are shell scripts, so
- * this does not run on Windows.
+ * the protocol their documentation describes. The fixtures install platform-specific launchers and contact no model.
  */
 const { it, settled } = trackedTests(60_000);
 let node: AgentNode;
@@ -228,6 +227,26 @@ describe("two agents at once", () => {
 });
 
 describe("telling a running agent something", () => {
+  it("checks the named agent against the person's own words before trusting a matching agent and id", async () => {
+    const first = await claude("[[wait one]]");
+    const second = await codex("[[wait two]]");
+    await until("both agents work", () => node.fake.reached("claude", "one") && node.fake.reached("codex", "two"));
+    const wrong = { action: "steer", agent: "codex", run: second, instructions: "Add tests." };
+    expect(await node.ask("Tell Claude to add tests", wrong)).toContain("Nothing was started or changed");
+    const corrected = node.say("Nói Codex, à không, Claude viết thêm test", { surface: "voice", origin: "person" });
+    expect(await node.call(corrected, wrong)).toContain("Nothing was started or changed");
+    expect(await node.ask("Don't tell Codex to add tests", wrong)).toContain("Nothing was started or changed");
+    expect(node.fake.notes("codex", "heard")).toEqual([]);
+    expect(node.fake.notes("claude", "heard")).toHaveLength(1);
+    expect(await node.call(corrected, { ...wrong, agent: "claude", run: first })).toContain("Claude Code has it");
+    node.fake.release("claude", "one");
+    await node.settled(first);
+    expect(await node.ask("Add tests too", { action: "steer", instructions: "Add tests." })).toContain("Codex has it");
+    expect(node.fake.notes("codex", "heard")).toMatchObject([{ words: "Add tests." }]);
+    node.fake.release("codex", "two");
+    await node.settled(second);
+  });
+
   it("reaches the run it names and confirms it from the agent, for both agents", async () => {
     const first = await claude("[[wait one]]");
     const second = await codex("[[wait two]]");
@@ -299,6 +318,28 @@ describe("telling a running agent something", () => {
 });
 
 describe("going on from an earlier run", () => {
+  it("checks the person's target before resuming or handing files to another agent", async () => {
+    const a = await claude("[[write a.txt|one]]");
+    await node.settled(a);
+    const b = await codex("[[write b.txt|two]]");
+    await node.settled(b);
+    const resume = { action: "continue", agent: "codex", run: b, instructions: "[[write next.txt|three]]" };
+    const handoff = { ...resume, from: "files", run: a };
+    const spoken = node.say("Have Claude carry on", { origin: "person", surface: "voice" });
+    expect(await node.call(spoken, resume)).toContain("Nothing was started or changed");
+    expect(await node.ask("Cho Codex, à không, Claude làm tiếp", resume)).toContain("Nothing was started or changed");
+    expect(await node.ask("Don't ask Codex to carry on", resume)).toContain("Nothing was started or changed");
+    expect(await node.ask("Have Codex carry on", { ...resume, agent: "Claude", run: a })).toContain("Nothing was started or changed");
+    expect(await node.ask("Have Claude continue from Codex's files", handoff)).toContain("Nothing was started or changed");
+    expect(node.fake.notes("claude", "launches")).toHaveLength(1);
+    expect(node.fake.notes("codex", "launches")).toHaveLength(1);
+    const next = await node.started("Have Codex continue from Claude's files", handoff);
+    expect((await node.settled(next)).state).toBe("succeeded");
+    expect(node.run(next)).toMatchObject({ runtimeName: "Codex", checkoutTaskId: a });
+    expect(existsSync(join(node.worktree(a) ?? "", "next.txt"))).toBe(true);
+    expect(existsSync(join(node.worktree(b) ?? "", "next.txt"))).toBe(false);
+  });
+
   it("hands the persisted session back to the agent that had it, in the same copy", async () => {
     const first = await claude("[[write a.txt|one]]");
     await node.settled(first);
@@ -346,6 +387,38 @@ describe("going on from an earlier run", () => {
 });
 
 describe("one agent reviewing another's changes", () => {
+  it("distinguishes the addressee from the reviewer when both running agents have reviews", async () => {
+    const one = await claude("[[write account.ts|export const user = 42;]]");
+    await node.settled(one);
+    const two = await codex("[[write account.ts|export const user = 14;]]");
+    await node.settled(two);
+    for (const [reviewer, author, run] of [["Codex", "Claude", one], ["Claude", "Codex", two]] as const) {
+      const review = await node.started(`Have ${reviewer} review ${author}'s changes`, { action: "review", agent: reviewer, run });
+      expect((await node.settled(review)).state).toBe("succeeded");
+    }
+    const resume = (agent: string) => node.started(`Have ${agent} continue`, { action: "continue", agent, instructions: "[[wait more]]" });
+    const a = { action: "steer", agent: "Claude", run: await resume("Claude"), with_review: true, instructions: "Check the findings." };
+    const b = { ...a, agent: "Codex", run: await resume("Codex") };
+    await until("both work again", () => node.fake.reached("claude", "more") && node.fake.reached("codex", "more"));
+    const first = "Tell Claude to follow Codex’s review";
+    const second = "Bảo Codex sửa theo góp ý của Claude";
+    const counts = () => (["claude", "codex"] as const).map((agent) => node.fake.notes(agent, "heard").length);
+    const before = counts();
+    expect(await node.ask(first, b)).toContain("Nothing was started or changed");
+    expect(await node.ask(second, a)).toContain("Nothing was started or changed");
+    expect(await node.ask("Tell Claude to follow Antigravity's review", a)).toContain("Nothing was started or changed");
+    expect(await node.ask("Tell Claude and Codex to follow the review", a)).toContain("Nothing was started or changed");
+    expect(await node.ask("Compare Claude's work with Codex's review", a)).toContain("Nothing was started or changed");
+    expect(counts()).toEqual(before);
+    expect(await node.ask(first, a)).toContain("Claude Code has it");
+    expect(await node.ask(second, b)).toContain("Codex has it");
+    expect(node.fake.notes("claude", "heard").at(-1)?.words).toContain("review by Codex");
+    expect(node.fake.notes("codex", "heard").at(-1)?.words).toContain("review by Claude Code");
+    node.fake.release("claude", "more");
+    node.fake.release("codex", "more");
+    await Promise.all([node.settled(a.run), node.settled(b.run)]);
+  });
+
   it("reviews exactly the diff it was given, and the review stays with that diff when the work changes", async () => {
     const author = await claude("[[write account.ts|export const getUserId = () => 1;]]");
     await node.settled(author);

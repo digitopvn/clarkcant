@@ -4,12 +4,12 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import {
-  runIdSchema, taskIdSchema,
-  type CodingAgentChange, type CodingAgentChangesResponse, type GitObservationBinding, type MovedCodingAgentChanges,
+  bringCodingAgentChangesSchema, runIdSchema, taskIdSchema,
+  type BringCodingAgentChanges, type CodingAgentChange, type CodingAgentChangesResponse, type GitObservationBinding, type MovedCodingAgentChanges,
 } from "@clarkcant/contracts";
 import { acquireLease, decideExecution, readExecutionPolicy, releaseLease } from "@clarkcant/core";
 import {
-  inspectionGit, pinnedCheckoutLocation, planBringing, planTakingOut, settleBrought, writeBrought,
+  inspectionGit, managedRepositoryId, pinnedCheckoutLocation, planBringing, planTakingOut, settleBrought, writeBrought,
   type BroughtFile, type FileState, type PlannedFile,
 } from "@clarkcant/project-work";
 import { appendAuditEvent, codingAgentRunForTask, getTask } from "@clarkcant/storage";
@@ -98,8 +98,10 @@ const kept = (files: readonly BroughtFile[]): KeptFile[] =>
 const read = (files: readonly KeptFile[]): BroughtFile[] =>
   files.map(({ path, before, after, given }) => ({ path, before: restored(before), after: restored(after), given: restored(given) }));
 
+type Destination = BringCodingAgentChanges["destination"];
+
 /** The record of what was put in, and of what that was to replace. Throws when it was kept and cannot be read: then nobody can say. */
-function recordOf(services: Services, target: Target): { files: BroughtFile[]; replaced: BroughtFile[] } {
+function recordOf(services: Services, target: Target): { files: BroughtFile[]; replaced: BroughtFile[]; destination?: Destination } {
   let text: string;
   try {
     text = readFileSync(recordFile(services, target), "utf8");
@@ -107,19 +109,26 @@ function recordOf(services: Services, target: Target): { files: BroughtFile[]; r
     if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return { files: [], replaced: [] };
     throw cause;
   }
-  const { version, repoPath, files, replaced = [] } = JSON.parse(text) as { version: unknown; repoPath: unknown; files: KeptFile[]; replaced?: KeptFile[] };
-  if (version !== 1 || repoPath !== target.repoPath) throw new Error("Unreadable record");
-  return { files: read(files), replaced: read(replaced) };
+  const { version, repoPath, files, replaced = [], destination } = JSON.parse(text) as {
+    version: unknown; repoPath: unknown; files: KeptFile[]; replaced?: KeptFile[]; destination?: unknown;
+  };
+  if ((version !== 1 && version !== 2) || repoPath !== target.repoPath) throw new Error("Unreadable record");
+  return {
+    files: read(files), replaced: read(replaced),
+    ...(version === 2 ? { destination: bringCodingAgentChangesSchema.shape.destination.parse(destination) } : {}),
+  };
 }
 
 /** What was put into this project from this copy, also when this node stopped while it was putting in a later version. */
-async function broughtBefore(services: Services, target: Target): Promise<BroughtFile[]> {
-  const { files, replaced } = recordOf(services, target);
+async function broughtBefore(services: Services, target: Target, destination: Destination): Promise<BroughtFile[] | undefined> {
+  const { files, replaced, destination: saved } = recordOf(services, target);
+  // Older receipts do not identify the checkout. Matching bytes alone cannot authorize an inverse edit.
+  if ((files.length > 0 || replaced.length > 0) && !isDeepStrictEqual(destination, saved)) return undefined;
   return settleBrought(target.repoPath, files, replaced);
 }
 
 /** `replaced`: what `files` are about to take the place of, until they are written. */
-function keep(services: Services, target: Target, files: readonly BroughtFile[], replaced: readonly BroughtFile[] = []): void {
+function keep(services: Services, target: Target, destination: Destination, files: readonly BroughtFile[], replaced: readonly BroughtFile[] = []): void {
   const file = recordFile(services, target);
   if (files.length === 0) {
     rmSync(file, { force: true });
@@ -128,7 +137,7 @@ function keep(services: Services, target: Target, files: readonly BroughtFile[],
   mkdirSync(recordsOf(services), { recursive: true, mode: 0o700 });
   const draft = `${file}.tmp`;
   writeFileSync(draft, JSON.stringify({
-    version: 1, repoPath: target.repoPath, files: kept(files), ...(replaced.length === 0 ? {} : { replaced: kept(replaced) }),
+    version: 2, repoPath: target.repoPath, destination, files: kept(files), ...(replaced.length === 0 ? {} : { replaced: kept(replaced) }),
   }), { mode: 0o600 });
   renameSync(draft, file);
 }
@@ -141,13 +150,15 @@ async function dropOldRecords(services: Services): Promise<void> {
   }
 }
 
-/** Whether anything from this run's copy is in the project now, as far as this node put it there. */
-export function isBroughtIn(services: Services, taskId: string, binding: GitObservationBinding): boolean {
+/** An undo belongs to the reviewed destination, even if the work started on a different branch. */
+export function undoReceipt(services: Services, taskId: string, binding: GitObservationBinding): { destination: Destination | undefined } | undefined {
   try {
     const target = targetOf(services, taskId, binding);
-    return target !== undefined && recordOf(services, target).files.length > 0;
+    if (!target) return undefined;
+    const { files, destination } = recordOf(services, target);
+    return files.length > 0 ? { destination } : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -161,6 +172,18 @@ async function folderOf({ project, repoPath }: Target, signal: AbortSignal): Pro
   return { project, ...(branch === undefined || branch === "" ? {} : { branch }) };
 }
 
+/** Read the commit and the full ref together. Only a literal HEAD means detached. A failed read proves nothing. */
+async function destinationOf({ repoPath, checkoutTaskId }: Target, signal: AbortSignal): Promise<BringCodingAgentChanges["destination"] | undefined> {
+  try {
+    const [headSha, ref] = (await inspectionGit(["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"], repoPath, signal)).split(/\r?\n/u);
+    return bringCodingAgentChangesSchema.shape.destination.parse({
+      repositoryId: managedRepositoryId(checkoutTaskId, repoPath), ref: ref === "HEAD" ? null : ref, headSha,
+    });
+  } catch {
+    return undefined;
+  }
+}
+
 /** The changes of one finished run, each against the project folder as it is now. Writes nothing. */
 export async function readAgentChanges(services: Services, taskId: string, binding: GitObservationBinding): Promise<CodingAgentChangesResponse> {
   const signal = AbortSignal.timeout(MOVE_MS);
@@ -170,11 +193,16 @@ export async function readAgentChanges(services: Services, taskId: string, bindi
     if (isInUse(services, target.checkoutTaskId)) return { status: "busy" };
     const seen = await checkGitObservation(services, taskId, binding);
     if (seen.status === "unavailable") return { status: "unavailable" };
-    const earlier = await broughtBefore(services, target);
+    const destination = await destinationOf(target, signal);
+    if (destination?.repositoryId !== binding.repositoryId) return { status: "unavailable" };
+    const earlier = await broughtBefore(services, target, destination);
+    if (earlier === undefined) return { status: "unavailable" };
     const plan = await planBringing({ repoPath: target.repoPath, copy: target.copy, baseSha: target.baseSha, earlier, signal });
     if (plan === undefined) return { status: "too-large" };
+    if (!isDeepStrictEqual(destination, await destinationOf(target, signal))) return { status: "unavailable" };
     return {
-      status: "available", ...await folderOf(target, signal), headSha: seen.headSha, digest: seen.digest, files: listed(plan), brought: earlier.length,
+      status: "available", project: target.project, ...(destination.ref === null ? {} : { branch: destination.ref.slice("refs/heads/".length) }),
+      destination, headSha: seen.headSha, digest: seen.digest, files: listed(plan), brought: earlier.length,
     };
   } catch {
     return { status: "unavailable" };
@@ -184,7 +212,7 @@ export async function readAgentChanges(services: Services, taskId: string, bindi
 /** Put exactly that revision into the project folder, all of it or the files named. */
 export async function bringAgentChanges(
   services: Services, taskId: string,
-  { binding, headSha, digest, files }: { binding: GitObservationBinding; headSha: string; digest: string; files?: readonly string[] | undefined }, by: BroughtBy,
+  { binding, headSha, digest, destination, files }: Omit<BringCodingAgentChanges, "version">, by: BroughtBy,
 ): Promise<MovedCodingAgentChanges> {
   return oneAtATime(services, taskId, binding, by, async (target, signal) => {
     const { copy, checkoutTaskId, repoPath, baseSha } = target;
@@ -201,13 +229,15 @@ export async function bringAgentChanges(
       if (isInUse(services, checkoutTaskId, lease.lease.leaseId)) return { status: "busy" };
       const asked = async (): Promise<boolean> => {
         const now = await checkGitObservation(services, taskId, binding);
-        return now.status !== "unavailable" && now.headSha === headSha && now.digest === digest;
+        return now.status !== "unavailable" && now.headSha === headSha && now.digest === digest &&
+          destination.repositoryId === binding.repositoryId && isDeepStrictEqual(destination, await destinationOf(target, signal));
       };
       if (!await asked()) return { status: "changed" };
-      const earlier = await broughtBefore(services, target);
+      const earlier = await broughtBefore(services, target, destination);
+      if (earlier === undefined) return { status: "changed" };
       const plan = await planBringing({ repoPath, copy, baseSha, earlier, signal });
       if (plan === undefined) return { status: "too-large" };
-      // What was read is what was shown, and not something written into the copy while it was being read.
+      // Neither the source nor the receiving checkout may change while the files are being compared.
       if (!await asked()) return { status: "changed" };
       if (files !== undefined && files.some((file) => !plan.some(({ path }) => path === file))) return { status: "changed" };
       // A new name is one change: asked for by either side of it, both go in, never leaving two copies or none.
@@ -220,14 +250,14 @@ export async function bringAgentChanges(
       const put = new Map(earlier.map((file) => [file.path, file]));
       for (const { brought } of written) if (brought !== undefined) put.set(brought.path, brought);
       // Kept before anything is written: a node that stops in between still knows what it was putting in.
-      keep(services, target, [...put.values()], earlier);
+      keep(services, target, destination, [...put.values()], earlier);
       const outcome = await writeBrought(repoPath, written);
       if (outcome !== "written") {
-        keep(services, target, earlier);
+        keep(services, target, destination, earlier);
         return { status: outcome };
       }
       try {
-        keep(services, target, await settleBrought(repoPath, [...put.values()], []));
+        keep(services, target, destination, await settleBrought(repoPath, [...put.values()], []));
       } catch {
         // The record made before the writing says the same, and is settled whenever it is read.
       }
@@ -240,17 +270,23 @@ export async function bringAgentChanges(
 }
 
 /** Take out what was put in from this copy. What the person changed since so that it no longer fits stays, and is named. */
-export async function takeOutAgentChanges(services: Services, taskId: string, binding: GitObservationBinding, by: BroughtBy): Promise<MovedCodingAgentChanges> {
-  return oneAtATime(services, taskId, binding, by, async (target, signal) => {
-    const earlier = await broughtBefore(services, target);
+export async function takeOutAgentChanges(services: Services, taskId: string, binding: GitObservationBinding, by: "person" | { destination: Destination }): Promise<MovedCodingAgentChanges> {
+  return oneAtATime(services, taskId, binding, by === "person" ? "person" : "conversation", async (target, signal) => {
+    const destination = await destinationOf(target, signal);
+    if (destination === undefined) return { status: "unavailable" };
+    // Another apply can replace the receipt while a conversational undo waits for the project.
+    if (by !== "person" && !isDeepStrictEqual(destination, by.destination)) return { status: "changed" };
+    const earlier = await broughtBefore(services, target, destination);
+    if (earlier === undefined) return { status: "changed" };
     if (earlier.length === 0) return { status: "nothing" };
     const plan = await planTakingOut(target.repoPath, earlier, signal);
     const left = plan.filter(inTheWay);
     const going = plan.filter((file) => !inTheWay(file));
     if (going.length === 0) return { status: "conflict", ...await folderOf(target, signal), files: listed(left) };
+    if (!isDeepStrictEqual(destination, await destinationOf(target, signal))) return { status: "changed" };
     const outcome = await writeBrought(target.repoPath, going);
     if (outcome !== "written") return { status: outcome };
-    keep(services, target, earlier.filter(({ path }) => left.some((file) => file.path === path)));
+    keep(services, target, destination, earlier.filter(({ path }) => left.some((file) => file.path === path)));
     const written = going.filter(({ state }) => state !== "same");
     if (written.length === 0 && left.length === 0) return { status: "nothing" };
     return { status: "done", ...await folderOf(target, signal), files: listed(written), left: listed(left) };

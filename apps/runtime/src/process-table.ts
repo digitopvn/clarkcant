@@ -27,29 +27,36 @@ export type ProcessIdentity = Pick<ProcessRow, "pid" | "startedAt">;
 
 const PS_MS = 1_000;
 
-export function readProcesses(platform: NodeJS.Platform = process.platform): ProcessRow[] {
+export function readProcesses(platform: NodeJS.Platform = process.platform, requireComplete = false): ProcessRow[] {
   if (platform === "win32") return [];
-  if (platform !== "linux") return processRows(ps(["-ax"]));
+  if (platform !== "linux") return processRows(ps(["-ax"]), requireComplete);
   let names: string[];
   try {
     names = readdirSync("/proc");
   } catch {
     return [];
   }
-  return names.flatMap((name) => {
+  let complete = true;
+  const rows = names.flatMap((name) => {
     if (!/^\d+$/u.test(name)) return [];
     try {
       const stat = readFileSync(`/proc/${name}/stat`, "utf8");
       const startedAt = readProcStartTime(Number(name), () => stat);
       const [state, ppid, pgid] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
       // One that has ended and is waiting to be collected is not running.
-      if (startedAt === undefined || state === "Z" || state === "X") return [];
+      if (startedAt === undefined || !ppid || !pgid) {
+        complete = false;
+        return [];
+      }
+      if (state === "Z" || state === "X") return [];
       return [{ pid: Number(name), ppid: Number(ppid), pgid: Number(pgid), startedAt }];
-    } catch {
-      // It ended while the table was being read.
+    } catch (cause) {
+      // A process can end while the table is being read. Other errors leave its state unknown.
+      if ((cause as NodeJS.ErrnoException).code !== "ENOENT") complete = false;
       return [];
     }
   });
+  return requireComplete && !complete ? [] : rows;
 }
 
 /** When a process started, in the words `readProcesses` uses here. Undefined when it is not running. */
@@ -64,18 +71,21 @@ export function processStartedAt(pid: number, platform: NodeJS.Platform = proces
  * machine. Asked for in one language and one time zone, or the same moment would read differently the next time.
  */
 function ps(which: readonly string[]): string {
-  const { stdout } = spawnSync("/bin/ps", [...which, "-o", "pid=,ppid=,pgid=,stat=,lstart="], {
+  const { stdout, status, error } = spawnSync("/bin/ps", [...which, "-o", "pid=,ppid=,pgid=,stat=,lstart="], {
     encoding: "utf8", timeout: PS_MS, maxBuffer: 8 * 1024 * 1024, env: { LC_ALL: "C", TZ: "UTC0" },
   });
-  return typeof stdout === "string" ? stdout : "";
+  return status === 0 && error === undefined && typeof stdout === "string" ? stdout : "";
 }
 
-export function processRows(output: string): ProcessRow[] {
-  return output.split("\n").flatMap((line) => {
+export function processRows(output: string, requireComplete = false): ProcessRow[] {
+  let complete = true;
+  const rows = output.split("\n").flatMap((line) => {
     const [, pid, ppid, pgid, state = "", started = ""] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S.*?)\s*$/u.exec(line) ?? [];
+    if (pid === undefined && line.trim() !== "") complete = false;
     if (pid === undefined || state.startsWith("Z")) return [];
     return [{ pid: Number(pid), ppid: Number(ppid), pgid: Number(pgid), startedAt: started.replace(/\s+/gu, " ") }];
   });
+  return requireComplete && !complete ? [] : rows;
 }
 
 /**
@@ -104,12 +114,34 @@ export function treeOf(rows: readonly ProcessRow[], roots: readonly ProcessIdent
 }
 
 /** Signal each group these processes are in, once. Only for what `treeOf` has just found. */
-export function signalGroups(rows: readonly ProcessRow[], signal: NodeJS.Signals): void {
+export function signalGroups(rows: readonly ProcessRow[], signal: NodeJS.Signals, send = process.kill): boolean {
+  let sent = true;
   for (const pgid of new Set(rows.map((row) => row.pgid))) {
     try {
-      process.kill(-pgid, signal);
-    } catch {
-      // It ended first.
+      if (!send(-pgid, signal)) sent = false;
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== "ESRCH") sent = false;
     }
   }
+  return sent;
+}
+
+/** Only startup recovery needs a synchronous answer. A sent signal alone never frees a working copy. */
+export function endRecoveredGroups(
+  rows: readonly ProcessRow[], platform: NodeJS.Platform,
+  send = process.kill, read = () => readProcesses(platform, true),
+): boolean {
+  if (!signalGroups(rows, "SIGKILL", send)) return false;
+  const groups = new Set(rows.map(({ pgid }) => pgid));
+  // Check all groups we traced before the kill, even when a child's parent has already gone. An empty or
+  // incomplete table cannot prove anything. A zombie can have a pid until it is reaped but can no longer write.
+  // The node can still be in the kernel's exit path for several reads. Boot is synchronous, so cap the wait.
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (const delay of [0, 10, 40, 100]) {
+    if (delay > 0) Atomics.wait(pause, 0, 0, delay);
+    const now = read();
+    if (!now.some(({ pid }) => pid === process.pid)) return false;
+    if (!now.some(({ pgid }) => groups.has(pgid))) return true;
+  }
+  return false;
 }

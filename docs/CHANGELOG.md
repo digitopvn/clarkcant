@@ -11,6 +11,9 @@ sự đồng ý ở B09 bên dưới vẫn áp dụng cho mọi chế độ xem.
 
 ## Unreleased
 
+- Clark checks which coding agent you named and binds applying or undoing a change to its reviewed Git checkout. Recovery keeps a copy reserved until its old processes are confirmed stopped.
+- Clark kiểm tra đúng coding agent bạn gọi và chỉ áp dụng hoặc hoàn tác thay đổi tại đúng thư mục, nhánh và commit đã xem. Khi khôi phục, Clark giữ riêng bản làm việc đến khi xác nhận các tiến trình cũ đã dừng.
+
 - Clark checks outstanding image requests across the entire history. After Stop, a missing reply from a paired computer keeps work blocked until Clark can verify what happened.
 - Clark kiểm tra yêu cầu chỉnh ảnh chưa rõ kết quả trong toàn bộ lịch sử. Sau khi bạn yêu cầu dừng, nếu máy đã ghép cặp mất liên lạc, Clark chờ xác minh kết quả trước khi cho chạy lại.
 

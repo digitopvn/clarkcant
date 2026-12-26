@@ -38,6 +38,13 @@ interface Mention {
 const LONGEST_NAME = 6;
 const BRANCH = new Set(["branch", "nhánh", "nhanh"]);
 const ON = new Set(["on", "onto", "trên", "tren", "sang"]);
+type BranchContext = "work" | "apply" | "undo";
+// A destination for finished changes is not the base of a task like “merge dev into main”.
+const INTO = new Set(["to", "into", "vào", "vao", "lên", "len", "tới"]);
+// “Apply from dev to main” names a source. “Undo the change from dev” names the folder to edit.
+const FROM = new Set(["from", "từ", "tu", "khỏi", "khoi"]);
+const EXCLUDED = /(?:^| )(?:off|away from|except|excluding|avoid|tránh|tranh|ngoại trừ|ngoai tru|trừ|tru)(?: the)?$/u;
+const PROJECT = new Set(["project", "folder", "repo", "repository", "workspace", "dự", "du", "thư", "thu"]);
 const FILLER = new Set(["the", "a", "called", "named", "tên", "là"]);
 /** How a person says the marks in a name. */
 const SPOKEN_MARK = new Set(["slash", "dash", "hyphen", "underscore", "dot", "gạch", "ngang", "chéo", "dưới", "chấm", "xuyệt"]);
@@ -118,8 +125,9 @@ function clauseBefore(words: readonly Word[], at: number, stop: number): string 
   return words.slice(from, at).map(({ text }) => text).join(" ");
 }
 
-function mentionsIn(words: readonly Word[], heads: readonly string[]): Mention[] {
+function mentionsIn(words: readonly Word[], heads: readonly string[], context: BranchContext = "work"): Mention[] {
   const mentions: Mention[] = [];
+  const alone = (after: Word | undefined) => after === undefined || after.opens || GOES_ON.has(after.text) || TAKES_BACK.has(after.text) || BRANCH.has(after.text);
   for (let at = 0; at < words.length;) {
     const word = words[at];
     if (word === undefined) break;
@@ -127,7 +135,8 @@ function mentionsIn(words: readonly Word[], heads: readonly string[]): Mention[]
     let on = false;
     let called = false;
     // “on the branch called X”, “trên nhánh X”, “nhánh X”, “on X”.
-    if (ON.has(word.text)) {
+    const destination = context !== "work" && (ON.has(word.text) || INTO.has(word.text) || (context === "undo" && FROM.has(word.text)));
+    if (ON.has(word.text) || destination) {
       on = true;
       name += 1;
       while (FILLER.has(words[name]?.text ?? "") && words[name]?.opens !== true) name += 1;
@@ -142,18 +151,19 @@ function mentionsIn(words: readonly Word[], heads: readonly string[]): Mention[]
     const found = introduced || name === at ? nameAt(words, name, heads) : undefined;
     if (found !== undefined) {
       const after = words[found.to];
-      const alone = after === undefined || after.opens || GOES_ON.has(after.text) || TAKES_BACK.has(after.text) || BRANCH.has(after.text);
       // “the dev branch”
       const branchAfter = after?.opens === false && after.text === "branch";
       mentions.push({
         from: at, to: found.to + (branchAfter ? 1 : 0), branch: found.branch, name: found.branch,
-        meant: called || branchAfter || (on && introduced && alone),
+        meant: called || branchAfter || (on && introduced && (alone(after) || destination)),
       });
       at = found.to + (branchAfter ? 1 : 0);
       continue;
     }
     const named = words[name];
-    if (called && introduced && named !== undefined && /^[\w./-]+$/u.test(named.written) &&
+    // “To staging” can name an absent branch. “I want to apply Claude's changes” does not name one.
+    const absent = destination && alone(words[name + 1]) && !PROJECT.has(named?.text ?? "");
+    if (introduced && named !== undefined && (called || absent) && /^[\w./-]+$/u.test(named.written) &&
         (/[0-9_./-]/u.test(named.written) || !NOT_A_NAME.has(named.text))) {
       mentions.push({ from: at, to: name + 1, branch: undefined, name: named.written, meant: true });
       at = name + 1;
@@ -164,9 +174,9 @@ function mentionsIn(words: readonly Word[], heads: readonly string[]): Mention[]
   return mentions;
 }
 
-export function branchNamedIn(said: string, heads: readonly string[]): NamedBranch {
+export function branchNamedIn(said: string, heads: readonly string[], context: BranchContext = "work"): NamedBranch {
   const words = wordsOf(said);
-  const all = mentionsIn(words, heads);
+  const all = mentionsIn(words, heads, context);
   const targets: Mention[] = [];
   /** Where something is broken. That is where the work is, unless they also say where to do it. */
   const broken: Mention[] = [];
@@ -181,6 +191,7 @@ export function branchNamedIn(said: string, heads: readonly string[]): NamedBran
     const wasTarget = previous !== undefined && targets.at(-1) === previous;
     const change = previous === undefined ? undefined : correctionIn(between, words[mention.from]?.opens === true);
     last = mention;
+    if (context !== "work" && EXCLUDED.test(before)) continue;
     if (wasTarget && mention.branch === previous.branch && NOT_THIS.test(between.join(" "))) {
       targets.pop();
       vacant = true;
@@ -237,16 +248,16 @@ export function saysBranch(said: string, branch: string, heads: readonly string[
 }
 
 /** Whether the person said not to work on this branch. “Don't push to main” does not say that: a copy of main never does. */
-export function rulesOutBranch(said: string, branch: string, heads: readonly string[]): boolean {
-  const last = saidOf(said, branch, heads).at(-1);
+export function rulesOutBranch(said: string, branch: string, heads: readonly string[], context: BranchContext = "work"): boolean {
+  const last = saidOf(said, branch, heads, context).at(-1);
   if (last === undefined) return false;
   const { before, meant } = last;
-  return NOT_THIS.test(before) || (meant && !SENT_TO.test(before) && saysNotThere(before));
+  return (context !== "work" && EXCLUDED.test(before)) || NOT_THIS.test(before) || (meant && !SENT_TO.test(before) && saysNotThere(before));
 }
 
-function saidOf(said: string, branch: string, heads: readonly string[]): { before: string; meant: boolean }[] {
+function saidOf(said: string, branch: string, heads: readonly string[], context: BranchContext = "work"): { before: string; meant: boolean }[] {
   const words = wordsOf(said);
-  const all = mentionsIn(words, heads);
+  const all = mentionsIn(words, heads, context);
   return all.flatMap((mention, index) =>
     (mention.branch === branch ? [{ before: clauseBefore(words, mention.from, all[index - 1]?.to ?? 0), meant: mention.meant }] : []));
 }
