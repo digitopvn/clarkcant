@@ -49,9 +49,12 @@ export function withField(choices: ToolDataChoices, inputId: string, key: string
   return withInput(choices, inputId, { fields: { ...choiceFor(choices, inputId).fields, [key]: choice } });
 }
 
-/** The choices with the table the node read for an input, so that what is chosen in it is sent as being about that table. */
-export function withShownTable(choices: ToolDataChoices, { inputId, sourceId }: Pick<SavedToolInputPreview, "inputId" | "sourceId">): ToolDataChoices {
-  return sourceId === null || choiceFor(choices, inputId).sourceId !== undefined ? choices : withInput(choices, inputId, { sourceId });
+/** A field edit belongs to the table it was shown for. A previous preview cannot supply choices for a new table. */
+export function withShownTable(choices: ToolDataChoices, { inputId, sourceId }: Pick<SavedToolInputPreview, "inputId" | "sourceId">): ToolDataChoices | undefined {
+  if (sourceId === null) return undefined;
+  const selected = choiceFor(choices, inputId).sourceId;
+  if (selected === undefined) return withInput(choices, inputId, { sourceId });
+  return selected === sourceId ? choices : undefined;
 }
 
 /** A column mapping can survive new rows. How to interpret those rows, and which to omit, is a fresh question. */

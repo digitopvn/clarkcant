@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 
 import { type AppIntent, type SavedToolFieldPreview, type SavedToolInputPreview, type SavedToolPreview, type SavedToolRecipe, type SavedToolSummary, writeAmount } from "@clarkcant/contracts";
 
@@ -151,11 +151,19 @@ describe("what is asked of the node about several tables", () => {
   const shown = { inputId: "one", sourceId: "b" };
 
   it("sends a column the person chose, with the table it was chosen from", () => {
-    const chosen = withField(withShownTable(NO_CHOICES, shown), "one", "fee", { column: "x" });
+    const editing = withShownTable(NO_CHOICES, shown);
+    assert.isDefined(editing);
+    const chosen = withField(editing, "one", "fee", { column: "x" });
     expect(toolDataRequest(1, sources, chosen).bindings).toEqual([{ inputId: "one", sourceId: "b", fields: { fee: { column: "x" } } }]);
-    // What the person chose stands, and a table that is not decided yet is not decided here.
-    expect(withShownTable(withInput(NO_CHOICES, "one", { sourceId: "a" }), shown).inputs.one?.sourceId).toBe("a");
-    expect(withShownTable(NO_CHOICES, { inputId: "one", sourceId: null })).toBe(NO_CHOICES);
+    expect(withShownTable(chosen, shown)).toBe(chosen);
+  });
+
+  it("offers no field or blank-row edits from an earlier table after switching or leaving it out", () => {
+    const switched = withInput(NO_CHOICES, "one", { sourceId: "a" });
+    expect(withShownTable(switched, shown)).toBeUndefined();
+    expect(withShownTable(withInput(switched, "one", { sourceId: null }), shown)).toBeUndefined();
+    expect(withShownTable(NO_CHOICES, { inputId: "one", sourceId: null })).toBeUndefined();
+    expect(toolDataRequest(1, sources, switched).bindings).toEqual([{ inputId: "one", sourceId: "a" }]);
   });
 
   it("forgets a table that was taken away", () => {

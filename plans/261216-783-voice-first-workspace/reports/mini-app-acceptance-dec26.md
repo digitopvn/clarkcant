@@ -16,6 +16,7 @@
 
 - #1229, #1232 kiểm tra số lần đọc thư viện, tìm thẻ của ứng dụng và thử lại khi không đọc được danh sách gói.
 - #1230, #1234 kiểm tra tỷ giá sau khi đổi nguồn và quyền xuất tiêu đề khi bỏ một thẻ. Node từ chối lựa chọn cũ với HTTP 409. Lựa chọn đúng xuất và nhập lại được.
+- Review #1240 phát hiện thêm khoảng thời gian áp dụng nhầm tỷ giá trong lúc đổi bảng. Chromium đã giữ ba lượt xem trước liên tiếp, đổi qua lại giữa hai nguồn có cùng tên cột rồi cho trả kết quả. Các nút quy đổi và bỏ dòng trống của bảng cũ biến mất ngay. Nguồn USD vẫn yêu cầu tỷ giá riêng khi tải xong.
 - #1231, #1233 kiểm tra dữ liệu cùng phần mô tả khi đổi kỳ 31, 7, 31, 7 ngày và bảo toàn văn bản gốc của cột dùng chung. Không khôi phục được chuỗi đã bị chuẩn hóa trước bản sửa.
 - #1238 kiểm tra tiện ích ghi chú mẫu 0.3.1 lưu và mở lại mà không có cảnh báo quyền ảo.
 - ClarkCant có 238 ca kiểm thử tập trung cho sáu lỗi đầu, 22 ca cho ghi chú mẫu và 148 ca Chromium thuộc 23 tệp đều đạt. Lượt Chromium dùng bản web đã build, máy chủ kiểm thử của dự án và một worker. Kết quả này tách riêng khỏi lượt dùng model thật.
