@@ -998,6 +998,11 @@ widget, áp dụng cho các nút không thể đặt tránh ra ngoài widget. M�
 giờ phải chờ. Host không nghe được cú bấm bên trong frame, nên người bấm ở đó cách nhau từ một giây trở lên không được
 phân biệt với người đã dừng lại để đọc.
 
+Một nút không bao giờ trông như bấm được trong lúc nó sẽ từ chối cú bấm. Theo quy tắc này và trong các câu hỏi của host,
+nút hiện là chưa dùng được cho tới khi đã ngừng bấm một giây, nên người cứ bấm tiếp sẽ thấy nó đang bị giữ, và một chuỗi
+bấm kéo dài quá mười giây vẫn bị từ chối. Lựa chọn trong một ghi chú đã bị đổi ở chỗ khác (Lưu bản của tôi, Dùng bản mới
+hơn) cũng chờ như vậy dù thẻ đứng ở đâu, vì Lưu bản của tôi chính là nút Lưu mang tên mới.
+
 ### 8.2 Widget chrome
 
 Widget chrome tối giản:

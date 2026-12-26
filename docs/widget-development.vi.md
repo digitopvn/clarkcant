@@ -2275,8 +2275,8 @@ Widget không vẽ đè được lên câu hỏi và không bấm được nó.
 
 Các nút của host nằm trong trang, như nút trên thẻ duyệt, không thể được vẽ tránh ra ngoài frame, và widget đổi chiều
 cao thì làm chúng xê dịch. Khi một nút như vậy đứng ở chỗ frame của bạn đã đứng trong mười giây qua, hoặc ở chỗ người
-dùng vừa bấm trên widget của bạn, nó chỉ nhận một cú bấm đứng riêng, sau khi đã đứng ở đó một giây. Nút lưu tệp về máy
-cũng theo quy tắc này, kể cả Lưu thành của một tệp do widget của bạn tạo ra. Stop không bao giờ bị giữ.
+dùng vừa bấm trên widget của bạn, nó chỉ nhận một cú bấm đứng riêng, sau khi đã đứng ở đó một giây. Cho tới lúc đó, và
+chừng nào còn đang bấm liên tiếp, nút hiện là chưa dùng được, giống nút của câu hỏi. Nút lưu tệp về máy cũng theo quy tắc này, kể cả Lưu thành của một tệp do widget của bạn tạo ra. Stop không bao giờ bị giữ.
 
 ### Khi script của widget bị lỗi (`failures@1`)
 

@@ -2279,7 +2279,7 @@ The widget cannot draw over the question or press it.
 The host's buttons that stand in the page, such as an approval card's, cannot be drawn clear of the frame, and a widget
 that changes its height moves them. While one stands where your frame has been in the last ten seconds, or where the
 person has just pressed on your widget, it takes only a press that stands alone, after it has been there for a second.
-The same holds for a button that saves a file to the computer, including the Save as of a file your widget made. Stop is
+It shows as unavailable until then, and for as long as presses go on, as a question's buttons do. The same holds for a button that saves a file to the computer, including the Save as of a file your widget made. Stop is
 never held.
 
 ### When a widget's script fails (`failures@1`)

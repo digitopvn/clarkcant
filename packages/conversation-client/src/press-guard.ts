@@ -1,4 +1,4 @@
-import { pressAnswers, QUESTION_READING_MS, watchPresses, windowIsAttended } from "./host-question.tsx";
+import { pressAnswers, pressesSettled, QUESTION_READING_MS, watchPresses, windowIsAttended } from "./host-question.tsx";
 import { recentGround, REMEMBERED_MS, visibleArea, type Area } from "./host-question-place.ts";
 
 /**
@@ -12,11 +12,16 @@ import { recentGround, REMEMBERED_MS, visibleArea, type Area } from "./host-ques
  * button anywhere else answers at once.
  *
  * What a person presses inside a frame is never heard by the host, so a frame's whole ground counts as the spot.
+ *
+ * A button that would refuse a press says so: it is marked while it has not stood long enough and while presses are still
+ * going on. A button that replaces or throws away somebody's words (`data-press-deliberate`) follows the rule wherever
+ * it stands, since a second press meant for the button it took the place of would otherwise do it.
  */
 
 /** A host card, and the host's other places for a decision or a download that stand outside a card. */
 const HOSTS = '[data-owner="host"], [data-press-guard]';
 const GUARDED = '[data-owner="host"] button, [data-press-guard] button, button[data-press-guard]';
+const DELIBERATE = "button[data-press-deliberate]";
 /** Stopping is never made to wait. */
 const STOPS =
   "[data-stop-work], [data-panel-stop], [data-task-stop], [data-control-stop], [data-control-takeover], " +
@@ -37,7 +42,7 @@ interface Standing {
 }
 
 const guarded = (button: Element): boolean =>
-  button.matches(GUARDED) && !button.matches(STOPS) && button.closest(EXEMPT) === null;
+  button.matches(DELIBERATE) || (button.matches(GUARDED) && !button.matches(STOPS) && button.closest(EXEMPT) === null);
 
 const overlaps = (a: Area, b: Area): boolean => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 const moved = (a: Area, b: Area): boolean => Math.abs(a.left - b.left) > STILL_PX || Math.abs(a.top - b.top) > STILL_PX;
@@ -47,7 +52,7 @@ const moved = (a: Area, b: Area): boolean => Math.abs(a.left - b.left) > STILL_P
  * question's does) and keeps its place in the tab order. Returns what stops the watch.
  */
 export function guardPresses(): () => void {
-  const standing = new WeakMap<Element, Standing>();
+  const standing = new Map<Element, Standing>();
   /** The buttons held back, each with what `aria-disabled` said before. */
   const held = new Map<HTMLElement, string | null>();
   let pressed: { area: Area; at: number }[] = [];
@@ -58,23 +63,27 @@ export function guardPresses(): () => void {
     return [...recentGround(), ...pressed.map((press) => press.area)];
   };
 
-  /** Where the button stands, when that is on such a place; nothing for a button that answers at once. */
+  /** Where the button stands, when its presses have to be judged; nothing for a button that answers at once. */
   const look = (button: HTMLElement, spots: readonly Area[], now: number): Standing | undefined => {
     const onSpot = (area: Area): boolean => spots.some((spot) => overlaps(spot, area));
+    const always = button.matches(DELIBERATE);
     // The box first: it is cheap, and with no widget about it is all that is ever asked.
-    const area = onSpot(button.getBoundingClientRect()) ? visibleArea(button) : undefined;
-    if (area === undefined || !onSpot(area) || button.checkVisibility?.({ visibilityProperty: true }) === false) {
+    const box = button.getBoundingClientRect();
+    const area = always || onSpot(box) ? visibleArea(button) : undefined;
+    const seen = area !== undefined && button.checkVisibility?.({ visibilityProperty: true }) !== false ? area : undefined;
+    if (!always && (seen === undefined || !onSpot(seen))) {
       standing.delete(button);
       return undefined;
     }
     // Listened for from the first button that has to judge a press: a press that could spoil a later one comes after.
     watchPresses();
     const before = standing.get(button);
-    const stayed = before !== undefined && !moved(before.area, area);
+    const stayed = seen !== undefined && before !== undefined && !moved(before.area, seen);
     const next = {
       // The first place is kept while it stays, so a slow creep adds up to a move.
-      area: stayed ? before.area : area,
-      since: !windowIsAttended() ? undefined : stayed ? (before.since ?? now) : now,
+      area: stayed ? before.area : (seen ?? box),
+      // Nothing is being read of a button out of sight, nor by somebody who is not at the window.
+      since: seen === undefined || !windowIsAttended() ? undefined : stayed ? (before.since ?? now) : now,
     };
     standing.set(button, next);
     return next;
@@ -96,21 +105,30 @@ export function guardPresses(): () => void {
   const scan = (): void => {
     const now = Date.now();
     const spots = ground(now);
-    const shown = new Set<HTMLElement>();
-    for (const button of spots.length === 0 ? [] : document.querySelectorAll<HTMLElement>(GUARDED)) {
+    const settled = pressesSettled();
+    const looked = new Set<Element>();
+    const waiting = new Set<HTMLElement>();
+    // With no widget about and nothing held, only the buttons that always wait need a look.
+    const asked = spots.length === 0 && held.size === 0 ? DELIBERATE : `${GUARDED}, ${DELIBERATE}`;
+    for (const button of document.querySelectorAll<HTMLElement>(asked)) {
       if (!guarded(button)) continue;
-      shown.add(button);
+      looked.add(button);
       const stands = look(button, spots, now);
-      if (stands === undefined || readyAt(stands, now) !== undefined) release(button);
+      // One held when a run of presses reached it waits for the run to end, however long ago the widget left: forgetting
+      // the ground must not hand the button to the rest of the run.
+      const wait = stands === undefined ? !settled && held.has(button) : !settled || readyAt(stands, now) === undefined;
+      if (!wait) continue;
+      waiting.add(button);
       // A button its card has already turned off keeps the card's own word for it. One held here is marked again if a
       // redraw wrote over the mark.
-      else if (button.getAttribute("aria-disabled") !== "true") {
-        if (!held.has(button)) held.set(button, button.getAttribute("aria-disabled"));
-        button.setAttribute("aria-disabled", "true");
-        button.setAttribute("data-press-held", "true");
-      }
+      if (button.getAttribute("aria-disabled") === "true") continue;
+      if (!held.has(button)) held.set(button, button.getAttribute("aria-disabled"));
+      button.setAttribute("aria-disabled", "true");
+      button.setAttribute("data-press-held", "true");
     }
-    for (const button of held.keys()) if (!shown.has(button)) release(button);
+    for (const button of held.keys()) if (!waiting.has(button)) release(button);
+    // A button no longer asked about starts its reading time again if it comes back, and is not kept from being freed.
+    for (const button of standing.keys()) if (!looked.has(button)) standing.delete(button);
   };
 
   const onPointerDown = (event: PointerEvent): void => {
@@ -130,7 +148,9 @@ export function guardPresses(): () => void {
     const now = Date.now();
     // Looked at again at the press: a button that has just moved is not the one the person read.
     const stands = look(button, ground(now), now);
-    if (stands === undefined || pressAnswers(button, readyAt(stands, now))) return;
+    // Nowhere a widget has been and not held: it answers at once. One still held from a run waits for the run to end.
+    if (stands === undefined && !held.has(button)) return;
+    if (pressAnswers(button, stands === undefined ? 0 : readyAt(stands, now))) return;
     event.preventDefault();
     event.stopPropagation();
   };

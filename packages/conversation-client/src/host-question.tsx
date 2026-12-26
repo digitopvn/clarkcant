@@ -73,6 +73,12 @@ export function watchPresses(): void {
   window.addEventListener("keydown", notePress, true);
 }
 
+/**
+ * Whether a press made now would stand alone. A button says it is waiting until this holds, so it never looks ready to a
+ * person who is still pressing and then does nothing.
+ */
+export const pressesSettled = (): boolean => latest === undefined || Date.now() - latest.at >= QUESTION_READING_MS;
+
 /** Whether a click on this button answers a question that has been ready since `readyAt`. */
 export function pressAnswers(button: Pick<Node, "contains">, readyAt: number | undefined): boolean {
   if (readyAt === undefined) return false;
@@ -266,7 +272,7 @@ export function dockQuestion(section: HTMLElement): Docked {
 export interface HostQuestion<E extends HTMLElement> {
   /** The question's own section: it is what goes in the top layer. */
   ref: RefObject<E | null>;
-  /** It has been in front of the person, where it is now, for the reading time. */
+  /** It has been in front of the person, where it is now, for the reading time, and no press would be part of a run. */
   ready: boolean;
   /** It has had its turn on screen: one still waiting takes no keyboard and is not read out. */
   shown: boolean;
@@ -298,7 +304,8 @@ export function useHostQuestion<E extends HTMLElement>(asked: unknown): HostQues
           readyAt.current ??= Date.now();
           stoodAt.current = dock.stand();
         } else readyAt.current = undefined;
-        setRead(ready ? asked : NOT_READ);
+        // Shown apart from `readyAt`: the press being judged must not undo the wait it is judged against.
+        setRead(ready && pressesSettled() ? asked : NOT_READ);
       },
       windowIsAttended,
       () => {

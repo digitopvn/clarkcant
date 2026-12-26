@@ -1015,6 +1015,11 @@ This is the rule of the host's own questions about a widget, for buttons that ca
 host button answers at once, and Stop never waits. The host does not hear presses inside a frame, so a person who presses
 there a second apart or slower is not told apart from one who has stopped to read.
 
+A button never looks ready while it would refuse a press. Under this rule and in the host's questions it shows as
+unavailable until presses have stopped for a second, so somebody who keeps pressing sees it held, and a run that goes on
+past the ten seconds is still refused. The choice in a saved note that changed elsewhere (Save my text, Use the newer
+note) waits the same way wherever the card stands, because Save my text is the Save button under a new name.
+
 ### 8.2 Widget chrome
 
 Widget chrome stays minimal:

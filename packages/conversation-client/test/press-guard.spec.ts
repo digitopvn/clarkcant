@@ -16,7 +16,7 @@ class FakeElement {
   parentElement = null;
   readonly attributes = new Map<string, string>();
   area: Area;
-  readonly is: readonly string[];
+  is: readonly string[];
   constructor(...args: [Area, ...string[]]) {
     const [area, ...is] = args;
     this.area = area;
@@ -127,10 +127,27 @@ describe("a host button standing where a widget frame has been", () => {
       expect(click(button)).toBe(false);
       wait(180);
     }
-    // Read long enough by now, and still not answering while the presses go on.
-    expect(held(button)).toBe(false);
+    // Read long enough by now, and still marked, because a press would still be refused.
+    expect(held(button)).toBe(true);
     expect(click(button)).toBe(false);
     wait(1_100);
+    expect(held(button)).toBe(false);
+    expect(click(button)).toBe(true);
+  });
+
+  it("never looks ready to somebody tapping steadily, and takes nothing from a run that outlasts the ground", () => {
+    frameStands();
+    const button = hostButton(box(400));
+    wait(100);
+    for (let tap = 0; tap < 20; tap += 1) {
+      expect(held(button)).toBe(true);
+      expect(click(button)).toBe(false);
+      wait(700);
+    }
+    // Fourteen seconds on: where the frame stood is forgotten, and the run has not ended.
+    expect(held(button)).toBe(true);
+    wait(400);
+    expect(held(button)).toBe(false);
     expect(click(button)).toBe(true);
   });
 
@@ -198,6 +215,49 @@ describe("a host button standing where a widget frame has been", () => {
     button.setAttribute("aria-disabled", "true");
     wait(2_000);
     expect(button.getAttribute("aria-disabled")).toBe("true");
+  });
+});
+
+describe("a button that replaces or throws away somebody's words", () => {
+  const CHOICE = "button[data-press-deliberate]";
+  const choice = (): FakeElement => {
+    const button = new FakeElement(box(400), CHOICE);
+    buttons.push(button);
+    return button;
+  };
+
+  it("waits with no widget anywhere, refuses a second press meant for what it replaced, and takes a deliberate one", () => {
+    const button = choice();
+    wait(400);
+    expect(held(button)).toBe(true);
+    expect(click(button)).toBe(false);
+    wait(400);
+    expect(click(button)).toBe(false);
+    wait(1_100);
+    expect(held(button)).toBe(false);
+    expect(click(button)).toBe(true);
+  });
+
+  it("starts its reading time again each time the button becomes this choice", () => {
+    const button = choice();
+    wait(1_500);
+    expect(held(button)).toBe(false);
+    button.is = [];
+    wait(1_500);
+    button.is = [CHOICE];
+    expect(click(button)).toBe(false);
+    wait(100);
+    expect(held(button)).toBe(true);
+  });
+
+  it("is let go as soon as the button stops being this choice", () => {
+    const button = choice();
+    wait(100);
+    expect(held(button)).toBe(true);
+    button.is = [];
+    wait(100);
+    expect(held(button)).toBe(false);
+    expect(click(button)).toBe(true);
   });
 });
 

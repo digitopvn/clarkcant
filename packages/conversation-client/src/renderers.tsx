@@ -1234,6 +1234,8 @@ function Note({ props, state, onStateChange, onAction }: RendererProps): ReactEl
             type="button"
             className="cc-action"
             data-emphasis="primary"
+            // In a conflict this same button replaces the newer words, so a press meant for Save must not reach it.
+            data-press-deliberate={conflicted ? "true" : undefined}
             // Saved only by the node: a copy with nowhere to save offers no working button.
             disabled={!dirty || pending || onAction === undefined || unavailableReason !== undefined}
             // In a conflict the newer note has been shown, so saving over it is the person's own choice.
@@ -1244,6 +1246,8 @@ function Note({ props, state, onStateChange, onAction }: RendererProps): ReactEl
           <button
             type="button"
             className="cc-action"
+            // In a conflict this throws the person's own words away.
+            data-press-deliberate={conflicted ? "true" : undefined}
             // Nothing to discard until there is a draft; an enabled button that changes nothing is a control that looks
             // usable before its action exists.
             disabled={!dirty || pending}
