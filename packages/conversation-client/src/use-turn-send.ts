@@ -15,6 +15,7 @@ import type { ChosenReference } from "./use-composer-references.ts";
 import { applyLiveEvent, type LiveSegment } from "./live-reply.ts";
 import { followsAfterScroll, reportScroll, stillFollowsBottom, type ScrollReport } from "./follow-bottom.ts";
 import { answerWidgetPerform } from "./frame-performs.ts";
+import { holdsSent } from "./timeline-window.ts";
 import { runAppIntentAtOnce, typedCommandRunAtOnce } from "./app-intents.ts";
 import { ATTACHMENT_LIMITS, TURN_SCENE_VERSION, WEB_SESSION_ERRORS, type AppIntentDecision, type ComposerReference, type TurnSceneSent, type WebsiteReview, parseSlashCommand, websiteReviewIntent, websiteShotEditIntent } from "@clarkcant/contracts";
 import type { MessageKey } from "./i18n/messages.ts";
@@ -200,7 +201,7 @@ export function useTurnSend({
   useEffect(() => {
     if (!chips.some((chip) => chip.state === "ready")) setChipsKept(false);
   }, [chips]);
-  const [pendingUser, setPendingUser] = useState<{ text: string } | undefined>(undefined);
+  const [pendingUser, setPendingUser] = useState<{ text: string; after: number } | undefined>(undefined);
   const [live, setLive] = useState<LiveSegment[]>([]);
   /** Set by a reply that was cut off, until the node's record of its message has been read again. */
   const cutOff = useRef(false);
@@ -392,7 +393,8 @@ export function useTurnSend({
       // Drawn from here rather than from the node's answer: the user's own message is not in
       // doubt, and waiting for the round trip to show it makes the interface feel slower than it
       // is.
-      setPendingUser({ text: trimmed });
+      // In a conversation not read yet, an older message with the same words cannot be told from this one.
+      setPendingUser({ text: trimmed, after: timeline?.window?.toSequence ?? (conversationId === undefined ? -1 : Number.POSITIVE_INFINITY) });
       // Sending is a decision to be at the newest turn, whatever the view was doing before it.
       followBottom.current = true;
       if (scroller.current !== null) reported.current = reportScroll(scroller.current);
@@ -578,5 +580,8 @@ export function useTurnSend({
     }
   }, [busy, client, conversationId, t]);
 
-  return { busy, error, setError, chipsKept, pendingUser, live, send, stop, restartSession, watchNewStart, scroller, followsBottomNow };
+  // Once a read has brought the stored message, that one is the message on screen.
+  const shownPending = pendingUser !== undefined && !holdsSent(timeline, pendingUser) ? pendingUser : undefined;
+
+  return { busy, error, setError, chipsKept, pendingUser: shownPending, live, send, stop, restartSession, watchNewStart, scroller, followsBottomNow };
 }

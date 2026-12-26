@@ -126,6 +126,29 @@ export function waitingKey(item: WaitingItem): string {
 }
 
 /**
+ * The keys of what waits for the person in this conversation and has no card in the messages held of it, such as a
+ * question asked once Voice had ended. A task approval has no card, and an approval for a package belongs to no
+ * conversation.
+ */
+export function waitingWithoutCard(
+  waiting: readonly WaitingItem[],
+  conversationId: string,
+  messages: readonly { blocks: readonly Record<string, unknown>[] }[],
+): string[] {
+  const held = new Set<string>();
+  for (const message of messages) {
+    for (const block of message.blocks) {
+      if (block.type === "question-card") held.add(`question:${String(block.questionId)}`);
+      else if (block.type === "approval-card") held.add(`command-approval:${String(block.approvalId)}`);
+    }
+  }
+  return waiting
+    .filter((item) => (item.kind === "question" || item.kind === "command-approval") && item.conversationId === conversationId)
+    .map(waitingKey)
+    .filter((key) => !held.has(key));
+}
+
+/**
  * How long ago something happened, as a person says it.
  *
  * Coarse on purpose: "3 minutes ago" is what a glance needs, and a precise timestamp is one hover away in the
