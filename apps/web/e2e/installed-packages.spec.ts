@@ -38,6 +38,19 @@ async function openExtensions(page: Page): Promise<void> {
   await page.locator("#cc-tab-extensions").click();
 }
 
+test("an unreadable package list offers a retry and recovers without reopening Settings", async ({ page }) => {
+  const packages = (url: URL) => url.pathname === "/packages";
+  await page.route(packages, (route) => route.abort("connectionfailed"));
+  await openExtensions(page);
+  const unread = page.locator('[data-installed-packages-state="unread"]');
+  await expect(unread).toBeVisible();
+  await expect(page.getByText("Chưa cài gói nào.")).toHaveCount(0);
+  await page.unroute(packages);
+  await unread.getByRole("button").click();
+  await expect(page.locator('[data-installed-package], [data-installed-packages-state="empty"]').first()).toBeVisible();
+  await expect(unread).toHaveCount(0);
+});
+
 test("the installed list says it is empty rather than showing a placeholder", async ({ page }) => {
   await openExtensions(page);
 
