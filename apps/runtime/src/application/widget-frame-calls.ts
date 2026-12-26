@@ -56,10 +56,10 @@ export interface FrameCall {
   instanceId: string;
   widget: FrameWidgetName;
   /**
-   * Whether the person refused this same call from this view within `FRAME_REFUSAL_HOLD_MS`, or refused this view
-   * `FRAME_REFUSALS_BEFORE_HOLD` times in it and no press stands behind this one.
+   * Whether the person refused this same call from this view within `FRAME_REFUSAL_HOLD_MS`. A call that would ask them
+   * is also refused when they refused this view `FRAME_REFUSALS_BEFORE_HOLD` times in it and no press stands behind it.
    */
-  refusedRecently(operationDigest: string): boolean;
+  refusedRecently(operationDigest: string, wouldAsk: boolean): boolean;
   /**
    * Ask the person about this operation: the view's card already waiting on it, else a new one from `mint`, or
    * undefined when the view has as many questions waiting as it may.
@@ -130,7 +130,7 @@ function waitingCards(services: FrameServices, conversationId: string, instanceI
   return waiting;
 }
 
-function refused(services: FrameServices, conversationId: string, instanceId: string, operationDigest: string, pressed: boolean): boolean {
+function refused(services: FrameServices, conversationId: string, instanceId: string, operationDigest: string, unprompted: boolean): boolean {
   const since = new Date(Date.now() - FRAME_REFUSAL_HOLD_MS).toISOString();
   const denied = services.runtime.db
     .prepare("SELECT approval_id, operation_digest FROM approvals WHERE decision = 'denied' AND decided_at > ?")
@@ -139,7 +139,7 @@ function refused(services: FrameServices, conversationId: string, instanceId: st
   const cards = viewCards(services, conversationId, instanceId);
   const here = denied.filter((row) => cards.has(row.approval_id));
   if (here.some((row) => row.operation_digest === operationDigest)) return true;
-  return !pressed && here.length >= FRAME_REFUSALS_BEFORE_HOLD;
+  return unprompted && here.length >= FRAME_REFUSALS_BEFORE_HOLD;
 }
 
 export function frameCall(
@@ -163,7 +163,8 @@ export function frameCall(
     },
     instanceId: input.instanceId,
     widget: input.widget,
-    refusedRecently: (operationDigest) => refused(services, input.conversationId, input.instanceId, operationDigest, call.press() === "fresh"),
+    refusedRecently: (operationDigest, wouldAsk) =>
+      refused(services, input.conversationId, input.instanceId, operationDigest, wouldAsk && call.press() !== "fresh"),
     ask: (operationDigest, mint) => {
       const at = new Date().toISOString() as Instant;
       const waiting = waitingCards(services, input.conversationId, input.instanceId, at);

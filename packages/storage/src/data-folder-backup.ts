@@ -621,9 +621,13 @@ function isServiceFolder(path: string): boolean {
   return parts.length <= 3 && parts[0]?.toUpperCase().toLowerCase() === SERVICES;
 }
 
+/** One spelling for the names some disks take for one another: of another case, or with accents written apart. */
+const asTheDiskMayTakeIt = (path: string): string => path.normalize("NFD").toLowerCase();
+
 /**
  * Whether a link listed at `path` leads to somewhere below the data folder by its words alone: relative, never above the
- * data folder, and through no other listed link, which could lead anywhere from there.
+ * data folder, and through no other link. So not through a listed one, and not into what a restore does not itself put
+ * there (`services`, which its own service writes, the lock folder, and what no copy holds), where one could be waiting.
  */
 function leadsWithin(path: string, to: string, links: ReadonlySet<string>): boolean {
   if (isAbsolute(to) || (process.platform === "win32" && to.includes("\\"))) return false;
@@ -635,7 +639,9 @@ function leadsWithin(path: string, to: string, links: ReadonlySet<string>): bool
       continue;
     }
     at.push(part);
-    if (links.has(at.join("/").toLowerCase())) return false;
+    const reached = asTheDiskMayTakeIt(at.join("/"));
+    const top = reached.split("/")[0];
+    if (links.has(reached) || top === SERVICES || top === LOCKS || isLeftOutOrBelow(reached)) return false;
   }
   return true;
 }
@@ -1003,7 +1009,7 @@ function moveIn({ folder, manifest, dataDir, now, refuseInUse }: {
     }
     // Only lock files go back into the lock folder. A link there would need the folder moved aside.
     const notLinked: string[] = [];
-    const listed = new Set(manifest.links.map(({ path }) => path.toLowerCase()));
+    const listed = new Set(manifest.links.map(({ path }) => asTheDiskMayTakeIt(path)));
     for (const { path, to } of manifest.links.filter((link) => link.path !== LOCKS && !isLock(link.path))) {
       const parts = path.split("/");
       // A copy chooses neither what a service is given nor where the node's own writes end up: such a link stays only

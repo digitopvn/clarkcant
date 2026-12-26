@@ -424,6 +424,8 @@ describe("a package service with an MCP app", () => {
     const changed = await press(instanceId, live, "add_to_tally", { amount: 4 }, { pressed: false });
     expect(changed.status).toBe(403);
     expect(cards()).toHaveLength(3);
+    // What runs without asking still does, so a view goes on showing what it reads.
+    expect((await press(instanceId, live, "show_tally", {}, { pressed: false })).status).toBe(200);
     // The person pressing in the widget is not the script asking: that runs, and what always asks still does.
     expect((await press(instanceId, live, "add_to_tally", { amount: 4 })).body).toMatchObject({ outcome: "done" });
     expect((await press(instanceId, live, "wipe_tally", {})).status).toBe(202);

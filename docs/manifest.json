@@ -150,13 +150,13 @@
     },
     {
       "path": "widgets-and-extensions.md",
-      "bytes": 101765,
-      "sha256": "d5beb492f6de1578d5685ce09811189db8ee251b6ca97cc69676f16f21686e35"
+      "bytes": 101823,
+      "sha256": "9db74c83ae832622d0d612664aae69e15f8674815f5e1b05061fdfd672a669da"
     },
     {
       "path": "widgets-and-extensions.vi.md",
-      "bytes": 117345,
-      "sha256": "bad2e68eed76fcc9a0ad810fc523d3e866296445aa72f90c0fa33da92d235971"
+      "bytes": 117417,
+      "sha256": "a50867dfe65d2a0506cea7192305de59372bd30766fd082115ba95a4d19ed624"
     },
     {
       "path": "mini-app/jev-configuration.md",

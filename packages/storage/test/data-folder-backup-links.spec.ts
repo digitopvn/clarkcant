@@ -203,10 +203,14 @@ describe.skipIf(process.platform === "win32")("a copy somebody wrote by hand", (
       // Within by its words, and outside once the first of the two is gone through.
       { path: "one/up", to: ".." },
       { path: "one/two", to: "up/.." },
+      // Where a link may already be waiting, or be made later: in the copies themselves, and where a service writes.
+      { path: "into-copies", to: "backups/evil/hop" },
+      { path: "into-service", to: "services/pkg/facet/hop" },
+      { path: "into-locks", to: "Locks/hop" },
     ];
     const restored = putBack(copyWithLinks(planted));
 
-    expect(restored.notLinked).toEqual(["logs", "sessions-out", "one/two"]);
+    expect(restored.notLinked).toEqual(["logs", "sessions-out", "one/two", "into-copies", "into-service", "into-locks"]);
     expect(planted.map(({ path }) => path).filter(linkAt)).toEqual(["one/up"]);
   });
 

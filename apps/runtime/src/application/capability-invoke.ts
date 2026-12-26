@@ -475,8 +475,8 @@ export async function invokeCapability(
         } as const);
 
   if (decided.kind === "deny") return refused(403, "POLICY_REFUSED", decided.reason);
-  if (request.frame !== undefined && request.frame.refusedRecently(operationDigest)) {
-    return refused(403, "APPROVAL_DENIED", "you refused this widget's requests a few minutes ago, so this one was not asked; nothing was run");
+  if (request.frame !== undefined && request.frame.refusedRecently(operationDigest, decided.kind !== "execute")) {
+    return refused(403, "APPROVAL_DENIED", "you refused what this widget asked a few minutes ago, so this was not asked; nothing was run");
   }
   // Claimed as the call is decided, before anything is awaited, so no other call runs on the same press.
   if (decided.kind === "execute" && descriptor.effectCategory !== "read") request.frame?.spendPress();
