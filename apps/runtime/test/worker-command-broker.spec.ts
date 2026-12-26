@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { DEFAULT_EXECUTION_POLICY_CONFIG, type ExecutionPolicyConfig, type Instant } from "@clarkcant/contracts";
-import { advanceResolving, applyTaskEvent, createTask, type ExecutionIntent, type TaskServiceDeps } from "@clarkcant/core";
+import { advanceResolving, applyTaskEvent, cancelTask, createTask, type ExecutionIntent, type TaskServiceDeps } from "@clarkcant/core";
 import { effectsForTask, getTask, migrate, openDatabase, type Database } from "@clarkcant/storage";
 
 import { COMMAND_STOPPED_ON_REQUEST } from "../src/effect-notices.ts";
@@ -56,6 +56,7 @@ function makeBroker(options: {
   intent?: ExecutionIntent;
   roots?: readonly string[];
   run?: CommandToolDeps["run"] | "real";
+  guardrails?: CommandToolDeps["guardrails"];
   ledger?: CommandLedger;
   language?: "vi" | "en";
 } = {}): {
@@ -80,7 +81,7 @@ function makeBroker(options: {
     // The node's own roots include a folder the task was not given: the broker must not fall back to them.
     resources: () => ownedResources([taskRoot, elsewhere]),
     fallbackCwd: () => elsewhere,
-    guardrails: async () => ({ status: "allow" }),
+    guardrails: options.guardrails ?? (async () => ({ status: "allow" })),
     newId: () => `op_${runs.length + audited.length}`,
     audit: (event) => audited.push(event),
     effectAudit: () => ({
@@ -274,6 +275,32 @@ describe("a command that reaches outside the node is written into the effect led
 
   const outcome = (overrides: Partial<CommandOutcome>): CommandToolDeps["run"] =>
     async () => ({ exitCode: 0, stdout: "", stderr: "", durationMs: 5, timedOut: false, ...overrides });
+
+  it.each(["git push origin HEAD", "git commit -m wip"])("refuses %s if Stop arrived during guardrail review", async (command) => {
+    const ledger = runningTask();
+    let reviewing = false;
+    let release!: () => void;
+    const review = new Promise<void>((resolve) => { release = resolve; });
+    const { broker, runs, effects } = makeBroker({
+      intent: pushing, ledger,
+      guardrails: async () => {
+        reviewing = true;
+        await review;
+        return { status: "allow" };
+      },
+    });
+    const pending = broker({ command });
+    expect(reviewing).toBe(true);
+    expect(cancelTask(ledger.deps, "task_broker", { executingHere: true })).toMatchObject({ ok: true, confirmed: false });
+    expect(stopCommandsForTask("task_broker")).toBe(0);
+    release();
+    expect(await pending).toMatchObject({ kind: "refused" });
+    await broker.idle();
+    expect(runs).toEqual([]);
+    expect(effects()).toBe(0);
+    expect(effectsForTask(database, "task_broker")).toEqual([]);
+    expect(getTask(database, "task_broker")?.state).toBe("cancel_requested");
+  });
 
   it("confirms a push that exited 0, against the task and its run", async () => {
     const ledger = runningTask();

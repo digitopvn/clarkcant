@@ -1451,6 +1451,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         ? undefined
         : createWorkerCommandBroker({
             command: commandDeps,
+            stopRequested: () => stopped.aborted || wallClockExceeded || isolation.stoppedAt !== undefined,
             taskId: job.taskId,
             conversationId: task.conversationId,
             roots: write,

@@ -404,13 +404,13 @@ function earlierRun(services: MeshServices, request: WorkToPlace, checkedStop?: 
     const overlaps = unknown && task.conversationId === request.conversationId && placesKey(earlier.resources) === places;
     if (!overlaps && workKey(earlier.goal, earlier.resources) !== wanted) return false;
     const checked = checkedStop?.taskId === task.taskId && checkedStop.lastKnown?.observation === route.lastKnown?.observation;
-    return !checked || task.state !== "cancel_requested" || !canRepeatAfterStop(route) || !askedToStop(db, task, request.stoppedBefore);
+    return !checked || !canCheckStop(route, task.state) || !askedToStop(db, task, request.stoppedBefore);
   });
 }
 
 /** A local-only worker may still have asked for something paid. Check the executor before honouring Stop and repeat. */
 async function checkStoppedWork(services: MeshServices, route: HomeTaskRoute | undefined, client: MeshClient): Promise<HomeTaskRoute | undefined> {
-  if (!route || !canRepeatAfterStop(route) || getTask(services.runtime.db, route.taskId)?.state !== "cancel_requested") return undefined;
+  if (!route || !canCheckStop(route, getTask(services.runtime.db, route.taskId)?.state)) return undefined;
   // Stop and repeat can be one utterance. Delivery starts on the next turn, and a read can overtake it once.
   await new Promise<void>((resolve) => setImmediate(resolve));
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -418,7 +418,8 @@ async function checkStoppedWork(services: MeshServices, route: HomeTaskRoute | u
     if (!reply.ok || !reply.answer.known || !reply.answer.effects) return undefined;
     const { submitted, unknown, confirmed } = reply.answer.effects;
     if (submitted + unknown + confirmed > 0) return undefined;
-    if (reply.answer.state === "cancel_requested" || reply.answer.state === "cancelled") return route;
+    // A request to stop may still have a command awaiting review. Only the final stop follows worker and broker exit.
+    if (reply.answer.state === "cancelled") return route;
   }
   return undefined;
 }
@@ -431,13 +432,17 @@ function askedToStop(db: MeshServices["runtime"]["db"], task: TaskRecord, before
   });
 }
 
-/** An explicit stop may release only unmetered local work with no evidence of an external effect. */
-function canRepeatAfterStop(route: HomeTaskRoute): boolean {
+/** A cancelled result envelope has no final effect counts. A live check can supply them even after it arrived. */
+function canCheckStop(route: HomeTaskRoute, state: TaskRecord["state"] | undefined): boolean {
+  return (state === "cancel_requested" || state === "cancelled") && unmeteredLocalWork(route);
+}
+
+function unmeteredLocalWork(route: HomeTaskRoute): boolean {
   const { decision, request } = route.document;
   const effects = route.lastKnown?.effects;
   return decision.cost === "none" && (request.acceptedCost ?? "none") === "none" &&
     request.allowedCategories.every((category) => category === "read" || category === "local-write") &&
-    route.lastKnown?.checkEffects !== true && (effects === undefined || effects.submitted + effects.unknown + effects.confirmed === 0);
+    (effects === undefined || effects.submitted + effects.unknown + effects.confirmed === 0);
 }
 
 function refusedEarlier(services: MeshServices, route: HomeTaskRoute): Refused {
@@ -445,7 +450,7 @@ function refusedEarlier(services: MeshServices, route: HomeTaskRoute): Refused {
   const label = labelOf(services, route.nodeId).label;
   const refused = say.rejected("EARLIER_RUN_UNSETTLED", label, false);
   const state = getTask(services.runtime.db, route.taskId)?.state;
-  const offerRepeat = state === "running" && route.silentSince === undefined && canRepeatAfterStop(route);
+  const offerRepeat = state === "running" && route.silentSince === undefined && unmeteredLocalWork(route);
   const text = `${refused} ${offerRepeat ? say.stopToRepeat : say.checkBeforeRepeating(label)}`;
   return { kind: "refused", code: "EARLIER_RUN_UNSETTLED", text, taskId: route.taskId };
 }
