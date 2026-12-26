@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync,
-  readSync, readdirSync, realpathSync, renameSync, rmSync, statfsSync, statSync, symlinkSync, writeFileSync, writeSync, type Dirent,
+  readSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statfsSync, statSync, symlinkSync, writeFileSync, writeSync, type Dirent,
 } from "node:fs";
 import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -34,6 +34,8 @@ const LOCKS = "locks";
 /** Held by a start or a restore (`holdDataFolderStart`). It never moves: a lock file that moved would no longer be one. */
 const START_LOCK = "start.lock";
 const FILES = "files";
+/** Where package services keep their data: `services/<package>/<facet>`. */
+const SERVICES = "services";
 const MANIFEST = "manifest.json";
 const LAYOUT = 1;
 /** What the names of the copies an update made start with. One a person made is named by its time alone. */
@@ -491,6 +493,44 @@ export function findDataFolderBackup(dataDir: string, named: string): string {
 const staysInside = (path: unknown): path is string =>
   typeof path === "string" && path !== "" && !isAbsolute(path) && (process.platform !== "win32" || !path.includes("\\")) && !path.split("/").some((part) => part === "" || part === "." || part === "..");
 
+/** Half of a surrogate pair is written to disk as another character, so two names that differ here can be one there. */
+const isWellFormed = (text: string): boolean => Buffer.from(text, "utf8").toString("utf8") === text;
+
+/**
+ * The folder of all services, of one package's, or of one facet's: what a node gives a service as its private folder.
+ * The name is compared as a disk that takes two spellings for one would.
+ */
+function isServiceFolder(path: string): boolean {
+  const parts = path.split("/");
+  return parts.length <= 3 && parts[0]?.toUpperCase().toLowerCase() === SERVICES;
+}
+
+/** Where the link at this path leads, or undefined when there is no link there. */
+function linkedTo(path: string): string | undefined {
+  try {
+    return readlinkSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Make the folders down to where a link goes, going through no link. A disk that takes two names for one, as a Mac's
+ * does, may have a link made before standing where a folder is wanted.
+ */
+function makeFoldersBelow(root: string, names: readonly string[]): void {
+  let folder = root;
+  for (const name of names) {
+    folder = join(folder, name);
+    try {
+      mkdirSync(folder, { mode: 0o700 });
+    } catch (cause) {
+      if (codeOf(cause) !== "EEXIST") throw cause;
+      if (!lstatSync(folder).isDirectory()) throw new Error(`${names.join("/")} is listed below a link`, { cause });
+    }
+  }
+}
+
 function inspect(folder: string): { manifest: DataFolderManifest; problems: string[] } {
   const manifest = readManifest(folder);
   if (manifest === undefined) throw new DataFolderError({ why: "not-found", folder });
@@ -513,6 +553,9 @@ function inspect(folder: string): { manifest: DataFolderManifest; problems: stri
     }
   }
   problems.push(...manifest.links.filter(({ path }) => !staysInside(path)).map(({ path }) => `${String(path)} points outside the copy`));
+  for (const { path } of [...manifest.files, ...manifest.links]) {
+    if (typeof path === "string" && !isWellFormed(path)) problems.push(`${JSON.stringify(path)} is not a name a disk can hold`);
+  }
   // Anything listed below a link would be written through it, to wherever it leads. No copy of this node has that.
   const linked = new Set<unknown>(manifest.links.map(({ path }) => path));
   for (const { path } of [...manifest.files, ...manifest.links]) {
@@ -736,6 +779,8 @@ export interface RestoredDataFolder {
   dataDir: string;
   /** Where what was there before is kept: a whole data folder of its own. Absent when there was nothing. */
   before: string | undefined;
+  /** Links the copy lists where a service's folder goes, which were not made: see `isServiceFolder`. */
+  notLinked: string[];
 }
 
 const isLock = (path: string): boolean => path.startsWith(`${LOCKS}/`);
@@ -818,10 +863,16 @@ function moveIn({ folder, manifest, dataDir, now, refuseInUse }: {
       if (copied.digest !== file.digest) throw new Error(`${file.path} is not what was checked`);
     }
     // Only lock files go back into the lock folder. A link there would need the folder moved aside.
+    const notLinked: string[] = [];
     for (const { path, to } of manifest.links.filter((link) => link.path !== LOCKS && !isLock(link.path))) {
-      const link = join(staged, ...path.split("/"));
-      mkdirSync(dirname(link), { recursive: true, mode: 0o700 });
-      symlinkSync(to, link);
+      const parts = path.split("/");
+      // A link here decides what a service is given, so a copy cannot bring one: only one the person has stays.
+      if (isServiceFolder(path) && linkedTo(join(dataDir, ...parts)) !== to) {
+        notLinked.push(path);
+        continue;
+      }
+      makeFoldersBelow(staged, parts.slice(0, -1));
+      symlinkSync(to, join(staged, ...parts));
     }
 
     for (const path of everythingBelow(staged)) flushToDisk(path);
@@ -850,7 +901,7 @@ function moveIn({ folder, manifest, dataDir, now, refuseInUse }: {
     rmSync(staged, { recursive: true, force: true });
     flushToDisk(dataDir);
     rmSync(join(dataDir, RESTORE_MARK), { force: true });
-    return { backup: backupOf(folder, manifest), dataDir: resolve(dataDir), before: present.length > 0 ? before : undefined };
+    return { backup: backupOf(folder, manifest), dataDir: resolve(dataDir), before: present.length > 0 ? before : undefined, notLinked };
   } catch (cause) {
     // Taken back in the order it was done, and the mark keeps saying which way is whole should this be cut off too.
     try {

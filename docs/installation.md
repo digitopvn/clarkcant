@@ -531,7 +531,8 @@ Or press **Back up now** in Settings → Experience → Backups. Both write a fo
 - **Links:** a link right in the data directory, such as a `blobs` you keep on a larger disk, is followed and its files are
   copied. A link further down is copied as a link, never as what it leads to. That holds too when a package service puts
   one there while the copy is being made: what changed under the copy is named as not copied. A copy with a link where a
-  file should be is damaged, and is not restored. On Windows a file can only be checked after it is opened, so this guard
+  file should be is damaged, and is not restored. A restore does not make a link where a package service's folder goes
+  (`services/<package>/<facet>`) unless the data directory already has that very link, and says which it left out. On Windows a file can only be checked after it is opened, so this guard
   is weaker there than on Linux and macOS.
 - **Where the command looks:** in `~/.clarkcant` and in the checkout's `.data`, unless `--data-dir` names another folder.
   When both hold data it asks which one you mean. A folder it may not read is left out of the copy and named.

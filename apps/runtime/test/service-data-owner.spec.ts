@@ -78,14 +78,24 @@ describe.runIf(asRoot)("on a node run as root", () => {
     expect([owner(join(folder, "to-file")), owner(join(folder, "to-folder"))]).toEqual([SERVICE.uid, SERVICE.uid]);
   });
 
-  it("goes through a link that is the folder itself, as when a person keeps the data on another disk", async () => {
-    const kept = file(join(folder, "kept.json"));
-    const linked = join(dir, "linked");
-    symlinkSync(folder, linked);
+  it.each(["the folder itself", "the package's folder above it"])("hands over nothing that is behind a link: %s", async (where) => {
+    // What a restored copy could point anywhere on this machine.
+    const elsewhere = join(dir, "elsewhere");
+    const target = where === "the folder itself" ? elsewhere : join(elsewhere, "facet");
+    mkdirSync(target, { recursive: true, mode: 0o700 });
+    const theirs = file(join(target, "kept.json"));
+    const services = join(dir, "services");
+    mkdirSync(join(services), { mode: 0o700 });
+    const linked = where === "the folder itself" ? join(services, "facet") : join(services, "pkg", "facet");
+    symlinkSync(elsewhere, where === "the folder itself" ? linked : join(services, "pkg"));
 
+    expect(await giveServiceDataDir(linked, SERVICE)).toContain("behind a link");
+    expect([owner(target), owner(theirs)]).toEqual([0, 0]);
+
+    // Given to the service by the person, it needs nothing more and is not spoken of.
+    chownSync(target, SERVICE.uid, SERVICE.gid);
     expect(await giveServiceDataDir(linked, SERVICE)).toBeUndefined();
-
-    expect([owner(folder), owner(kept), owner(linked)]).toEqual([SERVICE.uid, SERVICE.uid, 0]);
+    expect(owner(theirs)).toBe(0);
   });
 
   it("leaves what another account owns, inside the folder and as the folder itself", async () => {

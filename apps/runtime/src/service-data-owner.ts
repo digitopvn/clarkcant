@@ -1,6 +1,6 @@
 import { constants, type Stats } from "node:fs";
-import { lchown, lstat, open, readdir, realpath, type FileHandle } from "node:fs/promises";
-import { isAbsolute, relative } from "node:path";
+import { lchown, lstat, open, readdir, realpath, stat, type FileHandle } from "node:fs/promises";
+import { dirname, isAbsolute, relative } from "node:path";
 
 /**
  * Giving a service what it is run with: the private folder it writes, and the package it reads.
@@ -13,8 +13,9 @@ import { isAbsolute, relative } from "node:path";
  * linked to their own files, or a data folder another account's node wrote, is not taken from them.
  *
  * A service wrote what is in its folder, so nothing in it is trusted. Each folder is held open and its entries are reached
- * through that handle (`/proc/self/fd`), and no link inside is followed: a link, also one swapped in while this runs, is
- * changed itself or left, never what it points to.
+ * through that handle (`/proc/self/fd`), and no link is followed: a link, also one swapped in while this runs, is changed
+ * itself or left, never what it points to. That holds for the service's folder itself and its package's folder too: a
+ * restored copy of a node's data could put a link there to anywhere on the machine.
  */
 
 /** Far deeper than a service's data or a package goes; each level holds one handle open while what is below it is read. */
@@ -46,6 +47,8 @@ interface Visit {
   entry: (path: string) => Promise<void>;
 }
 
+const isLink = async (path: string): Promise<boolean> => (await lstat(path)).isSymbolicLink();
+
 /** Visit a folder and everything below it, reaching each entry through the folder that holds it. */
 async function visitBelow(folder: string, visit: Visit, found: ReturnType<typeof problems>): Promise<void> {
   async function walk(path: string, flags: number, depth: number): Promise<void> {
@@ -68,8 +71,7 @@ async function visitBelow(folder: string, visit: Visit, found: ReturnType<typeof
     }
   }
 
-  // The folder itself may be a link: a person may keep a service's data on another disk, and only the node can make one.
-  await walk(folder, 0, 0).catch(found.note);
+  await walk(folder, constants.O_NOFOLLOW, 0).catch(found.note);
 }
 
 /**
@@ -84,6 +86,16 @@ async function visitBelow(folder: string, visit: Visit, found: ReturnType<typeof
 export async function giveServiceDataDir(folder: string, user: { uid: number }, earlier?: number): Promise<string | undefined> {
   if (!handsOver(user)) return undefined;
   const found = problems();
+  try {
+    // A service's folder is `<package>/<facet>`; a person may keep either on another disk, and gives it over themselves.
+    if ((await isLink(folder)) || (await isLink(dirname(folder)))) {
+      if ((await stat(folder)).uid === user.uid) return undefined;
+      return `${folder} is behind a link, and a node run as root does not hand over what a link leads to: give it to user ${String(user.uid)} yourself`;
+    }
+  } catch (cause) {
+    found.note(cause);
+    return found.first();
+  }
   const toHandOver = (uid: number): boolean => uid === 0 || uid === earlier;
   await visitBelow(folder, {
     folder: async (held, { uid }, depth) => {

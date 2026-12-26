@@ -328,7 +328,8 @@ service. There is no process-only fallback. The capabilities are still registere
 Linux is the exception, because a service is never root: it runs as uid 65534, and at each start the node gives it what
 root owns in its private folder, the folder included, such as the folder the node has just made or files a restore put
 back (`apps/runtime/src/service-data-owner.ts`). Only the owner changes. No mode or group changes, nothing outside the
-folder is touched, no link inside it is followed, and what another account owns is left as it is. When the folder itself
+folder is touched, no link is followed, and what another account owns is left as it is. A service folder, or a package's
+folder above it, that is a link, such as one kept on another disk, is not handed over: give it to uid 65534 yourself. When the folder itself
 belongs to another account, the node changes nothing in it and its log says the service may be unable to write there.
 Running that node as an ordinary account again needs the data folder given back to that account, the service folders
 with it.

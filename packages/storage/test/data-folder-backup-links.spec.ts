@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -162,5 +162,55 @@ describe.skipIf(process.platform === "win32")("a copy of what a running service 
 
     expect(reached).toEqual([]);
     expect(readlinkSync(join(held, "up"))).toBe(outside);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("a copy somebody wrote by hand", () => {
+  /** A whole copy of this node, with links put in its list. */
+  function copyWithLinks(links: { path: string; to: string }[]): string {
+    const backup = backUp();
+    const manifestPath = join(backup.folder, "manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { links: unknown[] };
+    writeFileSync(manifestPath, JSON.stringify({ ...manifest, links: [...manifest.links, ...links] }));
+    return backup.folder;
+  }
+  const putBack = (backup: string) => restoreDataFolder({ backup, dataDir: data, now: () => AT });
+  const linkAt = (path: string): boolean => lstatSync(join(data, path), { throwIfNoEntry: false })?.isSymbolicLink() === true;
+
+  it("puts no link where a service's folder goes, unless the data folder has that very link", () => {
+    const planted = ["services/pkg/other", "services/another", "Services/third/facet"];
+    const restored = putBack(copyWithLinks(planted.map((path) => ({ path, to: outside }))));
+
+    expect(restored.notLinked).toEqual(planted);
+    expect(planted.filter(linkAt)).toEqual([]);
+  });
+
+  it("makes again the link a person had in place of a service's folder", () => {
+    const disk = join(dir, "other-disk");
+    mkdirSync(disk);
+    symlinkSync(disk, join(data, "services", "pkg", "kept"));
+
+    const restored = putBack(backUp().folder);
+
+    expect(restored.notLinked).toEqual([]);
+    expect(readlinkSync(join(data, "services", "pkg", "kept"))).toBe(disk);
+  });
+
+  it.each([
+    ["two halves of a character", "x\ud800", "x\udfff/planted"],
+    ["half a character and the sign for one that was lost", "x\ud800", "x\ufffd/planted"],
+  ])("writes nothing through a link whose name the disk cannot tell from another: %s", (_what, link, below) => {
+    const folder = copyWithLinks([{ path: link, to: outside }, { path: below, to: "/etc/hostname" }]);
+
+    expect(() => putBack(folder)).toThrow(DataFolderError);
+    expect(readdirSync(outside).sort()).toEqual(["inner.txt", "note.txt"]);
+  });
+
+  /** A Mac's disk takes `A` and `a` for one name, which the list in a copy does not. */
+  it.runIf(process.platform === "darwin")("writes nothing through a link whose name differs only in case", () => {
+    const folder = copyWithLinks([{ path: "Door", to: outside }, { path: "door/planted", to: "/etc/hostname" }]);
+
+    expect(() => putBack(folder)).toThrow(DataFolderError);
+    expect(readdirSync(outside).sort()).toEqual(["inner.txt", "note.txt"]);
   });
 });
