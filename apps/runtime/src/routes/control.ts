@@ -1,7 +1,7 @@
 import {
   bringCodingAgentChangesSchema, codingAgentChangesRequestSchema, codingAgentChangesResponseSchema, gitObservationBindingSchema,
   type Principal, machineSurfaceOf, movedCodingAgentChangesSchema, nowInstant, personOnlyRefusal,
-  readmeReviewBindingSchema, selectedPatchRequestSchema,
+  legacyBringCodingAgentChangesSchema, readmeReviewBindingSchema, selectedPatchRequestSchema, takeOutCodingAgentChangesSchema,
 } from "@clarkcant/contracts";
 import { getWorkRun } from "@clarkcant/storage";
 
@@ -258,6 +258,7 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
     if (!body.ok) return body.response;
     if (action === "bring") {
       const asked = bringCodingAgentChangesSchema.safeParse(body.value);
+      if (!asked.success && legacyBringCodingAgentChangesSchema.safeParse(body.value).success) return json(200, { status: "changed" });
       if (!asked.success) return fail(400, "INVALID_SCHEMA", "Name the revision that was shown, and only files it changed.");
       const outcome = await bringAgentChanges(services, taskId, asked.data, "person");
       if (outcome.status === "done") {
@@ -266,11 +267,16 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       }
       return json(200, movedCodingAgentChangesSchema.parse(outcome));
     }
-    const asked = codingAgentChangesRequestSchema.safeParse(body.value);
+    const asked = (action === undefined ? codingAgentChangesRequestSchema : takeOutCodingAgentChangesSchema).safeParse(body.value);
     if (!asked.success) return fail(400, "INVALID_SCHEMA", "Use the Git reference on the task result.");
     const { binding } = asked.data;
     if (action === undefined) {
-      return { status: 200, cache: "no-store", body: codingAgentChangesResponseSchema.parse(await readAgentChanges(services, taskId, binding)) };
+      const changes = codingAgentChangesResponseSchema.parse(await readAgentChanges(services, taskId, binding));
+      if (asked.data.version === 1 && changes.status === "available") {
+        const { destination: _destination, ...legacy } = changes;
+        return { status: 200, cache: "no-store", body: legacy };
+      }
+      return { status: 200, cache: "no-store", body: changes };
     }
     const outcome = await takeOutAgentChanges(services, taskId, binding, "person");
     if (outcome.status === "done") {

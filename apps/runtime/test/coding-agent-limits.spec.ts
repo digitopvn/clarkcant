@@ -1,7 +1,7 @@
 import {
   CODING_AGENT_POSTURE_PREFERENCE, MACHINE_SURFACES, MACHINE_SURFACE_HEADER, codingAgentsResponseSchema,
 } from "@clarkcant/contracts";
-import { delimiter, dirname, join } from "node:path";
+import { join } from "node:path";
 import { setPreference, writeRegisteredPreference } from "@clarkcant/core";
 import { listAuditEvents } from "@clarkcant/storage";
 import { afterEach, describe, expect } from "vitest";
@@ -320,9 +320,10 @@ describe("which agents this machine has", () => {
   it("takes a program only from an absolute folder, and never through a shell shim", () => {
     const on = open();
     const { PATH } = on.fake.source();
-    const [bin = ""] = (PATH ?? "").split(delimiter);
+    const bin = join(on.dir, "agents", "bin");
+    expect(PATH).toBe(bin);
     expect(findExecutable("claude", PATH)).toEqual(process.platform === "win32"
-      ? { path: join(dirname(process.execPath), "node.exe"), args: [join(bin, "fake-claude.mjs")] }
+      ? { path: join(bin, "node.exe"), args: [join(bin, "fake-claude.mjs")] }
       : { path: join(bin, "claude") });
     expect(findExecutable("claude", "bin:.")).toBeUndefined();
     expect(findExecutable("claude", undefined)).toBeUndefined();
