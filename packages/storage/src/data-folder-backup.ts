@@ -172,6 +172,12 @@ type Found = {
 
 const isLeftOut = (path: string): boolean => LEFT_OUT.has(path) || isLeftByRestore(path);
 
+/** Lower case, because some disks take `Web-Sessions.seal` for `web-sessions.seal`. */
+const isLeftOutOrBelow = (path: string): boolean => {
+  const parts = path.toLowerCase().split("/");
+  return parts.some((_, at) => isLeftOut(parts.slice(0, at + 1).join("/")));
+};
+
 /** Where package services write. What is there can be anything at all, under any name. */
 const isServiceData = (path: string): boolean => path.startsWith(`${SERVICES}/`);
 
@@ -366,21 +372,55 @@ function freeAt(folder: string): number | undefined {
 /** Kept free beside what services keep, at most. */
 const SPARE_BYTES = 256 * 1024 * 1024;
 
+/** The service whose data a path is in: `services/<package>/<facet>`. */
+const serviceOf = (path: string): string => path.split("/").slice(0, 3).join("/");
+
+/**
+ * The room for service data, shared out so that one service cannot take what another needs: each gets what it keeps, or
+ * an equal share of what is left when that is less. What nobody was promised is for what grew since it was counted.
+ */
+function shareRoom(room: number, kept: ReadonlyMap<string, number>): { take: (path: string, size: number) => boolean } {
+  const promised = new Map<string, number>();
+  let left = room;
+  let waiting = kept.size;
+  for (const [service, bytes] of [...kept].sort((a, b) => a[1] - b[1])) {
+    const share = Math.min(bytes, left / waiting);
+    promised.set(service, share);
+    left -= share;
+    waiting -= 1;
+  }
+  return {
+    take: (path, size) => {
+      const service = serviceOf(path);
+      const own = promised.get(service) ?? 0;
+      if (size > own + left) return false;
+      promised.set(service, Math.max(0, own - size));
+      left -= Math.max(0, size - own);
+      return true;
+    },
+  };
+}
+
 /**
  * Asked before the first byte is written: a disk filled to the end is trouble for everything else on it too. It answers
  * how much is left for what package services keep. Theirs is copied only as far as it fits, so that one file made to
  * look enormous does not stand in the way of a copy of everything else.
  */
-function roomForServiceData(dataDir: string, parent: string, beforeUpdate: boolean): number {
+function roomForServiceData(dataDir: string, parent: string, beforeUpdate: boolean): ReturnType<typeof shareRoom> {
   const free = freeAt(parent);
-  if (free === undefined) return Number.POSITIVE_INFINITY;
+  if (free === undefined) return { take: () => true };
   const database = [DATABASE, `${DATABASE}-wal`].reduce((sum, name) => sum + sizeOf(join(dataDir, name)), 0);
   let files = 0;
-  for (const { path, kind, at } of walk(dataDir)) if (kind === "file" && !isServiceData(path)) files += sizeOf(at);
+  const kept = new Map<string, number>();
+  for (const { path, kind, at } of walk(dataDir)) {
+    if (kind !== "file") continue;
+    if (!isServiceData(path)) files += sizeOf(at);
+    else kept.set(serviceOf(path), (kept.get(serviceOf(path)) ?? 0) + sizeOf(at));
+  }
   // The step that follows may write every page of the database once more before the old ones are let go.
   const needs = files + database * (beforeUpdate ? 2 : 1);
   if (free < needs) throw new DataFolderError({ why: "no-space", folder: parent, needs, free });
-  return Math.max(0, free - needs - Math.min(SPARE_BYTES, free / 20));
+  return shareRoom(Math.max(0, free - needs - Math.min(SPARE_BYTES, free / 20)), kept);
 }
 
 /** The longest path the system takes. */
@@ -436,7 +476,7 @@ export function backUpDataFolder({ dataDir, into, now, beforeUpdate = false, not
   const createdAt = now();
   let partial: string | undefined;
   try {
-    let room = roomForServiceData(dataDir, parent, beforeUpdate);
+    const room = roomForServiceData(dataDir, parent, beforeUpdate);
     mkdirSync(parent, { recursive: true, mode: 0o700 });
     const name = freeName(parent, `${beforeUpdate ? BEFORE_UPDATE : ""}${stampOf(createdAt)}`);
     // Named as unfinished until everything is in it, so a copy that was cut off is never taken for one.
@@ -473,13 +513,10 @@ export function backUpDataFolder({ dataDir, into, now, beforeUpdate = false, not
         } else {
           const from = openFile(at);
           const { size } = fstatSync(from);
-          if (isServiceData(path)) {
-            if (size > room) {
-              closeSync(from);
-              unread.push(path);
-              continue;
-            }
-            room -= size;
+          if (isServiceData(path) && !room.take(path, size)) {
+            closeSync(from);
+            unread.push(path);
+            continue;
           }
           let copied = copyFile(from, target, size);
           if (path.startsWith("sessions/") && path.endsWith(".jsonl") && dropHalfLine(target)) {
@@ -584,6 +621,25 @@ function isServiceFolder(path: string): boolean {
   return parts.length <= 3 && parts[0]?.toUpperCase().toLowerCase() === SERVICES;
 }
 
+/**
+ * Whether a link listed at `path` leads to somewhere below the data folder by its words alone: relative, never above the
+ * data folder, and through no other listed link, which could lead anywhere from there.
+ */
+function leadsWithin(path: string, to: string, links: ReadonlySet<string>): boolean {
+  if (isAbsolute(to) || (process.platform === "win32" && to.includes("\\"))) return false;
+  const at = path.split("/").slice(0, -1);
+  for (const part of to.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      if (at.pop() === undefined) return false;
+      continue;
+    }
+    at.push(part);
+    if (links.has(at.join("/").toLowerCase())) return false;
+  }
+  return true;
+}
+
 /** Whether there is a link at this path that leads exactly there. */
 function isLinkTo(path: string, to: string): boolean {
   try {
@@ -634,6 +690,10 @@ function inspect(folder: string): { manifest: DataFolderManifest; problems: stri
   problems.push(...manifest.links.filter(({ path }) => !staysInside(path)).map(({ path }) => `${String(path)} points outside the copy`));
   for (const { path } of [...manifest.files, ...manifest.links]) {
     if (typeof path === "string" && !isWellFormed(path)) problems.push(`${JSON.stringify(path)} is not a name a disk can hold`);
+  }
+  // No copy this node makes holds these, and restoring one would put it where the node expects its own.
+  for (const { path } of [...manifest.files, ...manifest.links]) {
+    if (staysInside(path) && isLeftOutOrBelow(path)) problems.push(`${path} is listed, and no copy holds it`);
   }
   // Anything listed below a link would be written through it, to wherever it leads. No copy of this node has that.
   const linked = new Set<unknown>(manifest.links.map(({ path }) => path));
@@ -858,7 +918,7 @@ export interface RestoredDataFolder {
   dataDir: string;
   /** Where what was there before is kept: a whole data folder of its own. Absent when there was nothing. */
   before: string | undefined;
-  /** Links the copy lists where a service's folder goes, which were not made: see `isServiceFolder`. */
+  /** Links the copy lists that were not made: ones that choose what a service is given, or that lead out of the data folder. */
   notLinked: string[];
 }
 
@@ -943,10 +1003,13 @@ function moveIn({ folder, manifest, dataDir, now, refuseInUse }: {
     }
     // Only lock files go back into the lock folder. A link there would need the folder moved aside.
     const notLinked: string[] = [];
+    const listed = new Set(manifest.links.map(({ path }) => path.toLowerCase()));
     for (const { path, to } of manifest.links.filter((link) => link.path !== LOCKS && !isLock(link.path))) {
       const parts = path.split("/");
-      // A link here decides what a service is given, so a copy cannot bring one: only one the person has stays.
-      if (isServiceFolder(path) && !isLinkTo(join(dataDir, ...parts), to)) {
+      // A copy chooses neither what a service is given nor where the node's own writes end up: such a link stays only
+      // where the person already has that very one. What a service keeps inside its folder is its own.
+      const asked = isServiceFolder(path) || (!isServiceData(path) && !leadsWithin(path, to, listed));
+      if (asked && !isLinkTo(join(dataDir, ...parts), to)) {
         notLinked.push(path);
         continue;
       }

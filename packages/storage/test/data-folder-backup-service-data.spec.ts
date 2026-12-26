@@ -12,7 +12,11 @@ import { backUpDataFolder, checkDataFolderBackup, closeDatabase, migrate, openDa
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 
 /** Called after each piece of a file is read, which is when a running service gets to add to it. */
-const meanwhile = vi.hoisted(() => ({ afterRead: undefined as ((file: number) => void) | undefined }));
+const meanwhile = vi.hoisted(() => ({
+  afterRead: undefined as ((file: number) => void) | undefined,
+  /** What the disk says is free, instead of what it has. */
+  freeBytes: undefined as number | undefined,
+}));
 
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
@@ -21,7 +25,11 @@ vi.mock("node:fs", async (original) => {
     meanwhile.afterRead?.(file);
     return read;
   }) as typeof fs.readSync;
-  return { ...fs, readSync };
+  const statfsSync = ((path: string) => {
+    const found = fs.statfsSync(path);
+    return meanwhile.freeBytes === undefined ? found : { ...found, bsize: 1, bavail: meanwhile.freeBytes };
+  }) as typeof fs.statfsSync;
+  return { ...fs, readSync, statfsSync };
 });
 
 const AT = "2026-12-24T13:30:05.123Z";
@@ -47,6 +55,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   meanwhile.afterRead = undefined;
+  meanwhile.freeBytes = undefined;
   // What is nested deeper than a path can say is beyond Node's own removal.
   if (posix) execFileSync("rm", ["-rf", dir]);
   else await removeTestDirectory(dir);
@@ -112,6 +121,27 @@ describe.skipIf(!posix)("what a service keeps and a copy cannot hold", () => {
     expect(backup.unread).toEqual(["services/pkg/facet/holes"]);
     expect(existsSync(join(backup.folder, "files", "services", "pkg", "facet", "holes"))).toBe(false);
     expect(existsSync(join(backup.folder, "files", "services", "pkg", "facet", "kept.txt"))).toBe(true);
+  });
+
+  it("shares what room there is, so that one service cannot crowd out another", () => {
+    const megabyte = 1 << 20;
+    const hoard = join(data, "services", "hoard", "facet");
+    const honest = join(data, "services", "zoo", "facet");
+    mkdirSync(hoard, { recursive: true });
+    mkdirSync(honest, { recursive: true });
+    for (let index = 0; index < 40; index += 1) {
+      writeFileSync(join(hoard, `${String(index).padStart(2, "0")}.bin`), "");
+      truncateSync(join(hoard, `${String(index).padStart(2, "0")}.bin`), megabyte);
+    }
+    writeFileSync(join(honest, "diary.bin"), Buffer.alloc(4 * megabyte, "d"));
+    // Room for less than the two keep together; a twentieth of it is kept spare.
+    meanwhile.freeBytes = 24 * megabyte;
+
+    const { unread, folder } = backUp();
+
+    expect(existsSync(join(folder, "files", "services", "zoo", "facet", "diary.bin"))).toBe(true);
+    expect(unread.length).toBeGreaterThan(0);
+    expect(unread.every((path) => path.startsWith("services/hoard/"))).toBe(true);
   });
 
   it("copies a file that is being added to as far as it went when it was opened", () => {

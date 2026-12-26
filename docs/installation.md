@@ -535,15 +535,18 @@ Or press **Back up now** in Settings → Experience → Backups. Both write a fo
 - **Links:** a link right in the data directory, such as a `blobs` you keep on a larger disk, is followed and its files are
   copied. A link further down is copied as a link, never as what it leads to. That holds too when a package service puts
   one there while the copy is being made: what changed under the copy is named as not copied. A copy with a link where a
-  file should be is damaged, and is not restored. A restore does not make a link where a package service's folder goes
-  (`services/<package>/<facet>`) unless the data directory already has that very link, and says which it left out. On Windows a file can only be checked after it is opened, so this guard
+  file should be is damaged, and is not restored, and so is one that lists something no copy holds, such as the database
+  or `web-sessions.seal`. A restore does not make a link where a package service's folder goes
+  (`services/<package>/<facet>`), or one outside that folder that leads out of the data directory, unless the data
+  directory already has that very link, and says which it left out. On Windows a file can only be checked after it is opened, so this guard
   is weaker there than on Linux and macOS.
 - **Where the command looks:** in `~/.clarkcant` and in the checkout's `.data`, unless `--data-dir` names another folder.
   When both hold data it asks which one you mean.
 - **What cannot be copied** is left out and named, and the rest is copied: a file or folder the command may not read; a
   pipe or a socket; a name, or where a link leads, that is not text (UTF-8); a folder nested more than 256 deep; a path
   too long to be restored; and, in what package services keep (`services/`), a file larger than the free space left for
-  it. A file that is being added to is copied as far as it went when the copy reached it.
+  it. When the disk cannot hold everything services keep, each service gets an equal share of it, so that one cannot
+  crowd out the others. A file that is being added to is copied as far as it went when the copy reached it.
 - Do not copy the data directory by hand while Clark runs. A database copied while the node writes to it can open without
   an error and still be wrong.
 

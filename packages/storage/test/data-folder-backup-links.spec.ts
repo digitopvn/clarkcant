@@ -196,6 +196,42 @@ describe.skipIf(process.platform === "win32")("a copy somebody wrote by hand", (
     expect(readlinkSync(join(data, "services", "pkg", "kept"))).toBe(disk);
   });
 
+  it("makes no link that leads out of the data folder, unless the data folder has that very link", () => {
+    const planted = [
+      { path: "logs", to: outside },
+      { path: "sessions-out", to: "../outside" },
+      // Within by its words, and outside once the first of the two is gone through.
+      { path: "one/up", to: ".." },
+      { path: "one/two", to: "up/.." },
+    ];
+    const restored = putBack(copyWithLinks(planted));
+
+    expect(restored.notLinked).toEqual(["logs", "sessions-out", "one/two"]);
+    expect(planted.map(({ path }) => path).filter(linkAt)).toEqual(["one/up"]);
+  });
+
+  it("makes again a link further down that the person has themselves", () => {
+    mkdirSync(join(data, "sessions"), { recursive: true });
+    symlinkSync(outside, join(data, "sessions", "archive"));
+
+    const restored = putBack(backUp().folder);
+
+    expect(restored.notLinked).toEqual([]);
+    expect(readlinkSync(join(data, "sessions", "archive"))).toBe(outside);
+  });
+
+  it.each([
+    "web-sessions.seal",
+    "Web-Sessions.seal",
+    "node.sqlite-wal",
+    "browser-profiles/default",
+  ])("is refused when it lists what no copy holds: %s", (path) => {
+    const folder = copyWithLinks([{ path, to: join(outside, "note.txt") }]);
+
+    expect(() => putBack(folder)).toThrow(DataFolderError);
+    expect(readFileSync(join(outside, "note.txt"), "utf8")).toBe(SECRET);
+  });
+
   it.each([
     ["two halves of a character", "x\ud800", "x\udfff/planted"],
     ["half a character and the sign for one that was lost", "x\ud800", "x\ufffd/planted"],

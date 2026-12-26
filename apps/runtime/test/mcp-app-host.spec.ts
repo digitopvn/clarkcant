@@ -414,6 +414,21 @@ describe("a package service with an MCP app", () => {
     expect((await press(instanceId, live, "add_to_tally", { amount: 5 }, { pressed: false })).status).toBe(202);
   });
 
+  it("stops asking for what nobody pressed once the person refused this view three times", async () => {
+    const { instanceId, live } = await placedView();
+    for (let amount = 1; amount <= 3; amount += 1) {
+      expect((await press(instanceId, live, "add_to_tally", { amount }, { pressed: false })).status).toBe(202);
+      const card = cards().at(-1);
+      await send("POST", `/conversations/conv_1/approvals/${card?.approvalId}/decide`, { decision: "denied", digest: card?.operationDigest });
+    }
+    const changed = await press(instanceId, live, "add_to_tally", { amount: 4 }, { pressed: false });
+    expect(changed.status).toBe(403);
+    expect(cards()).toHaveLength(3);
+    // The person pressing in the widget is not the script asking: that runs, and what always asks still does.
+    expect((await press(instanceId, live, "add_to_tally", { amount: 4 })).body).toMatchObject({ outcome: "done" });
+    expect((await press(instanceId, live, "wipe_tally", {})).status).toBe(202);
+  });
+
   it("takes a press only from the node's own page", async () => {
     const { instanceId, live } = await placedView();
     for (const headers of [{}, { "x-clarkcant-surface": "mcp" }, { "x-clarkcant-surface": "relay" }]) {

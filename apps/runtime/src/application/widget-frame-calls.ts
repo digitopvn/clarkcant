@@ -23,6 +23,11 @@ export const FRAME_CARDS_WAITING_MAX = 3;
 export const FRAME_VIEW_CALLS_PER_MINUTE = 60;
 /** How long after the person refuses a view's question the same call from that view is refused without asking again. */
 export const FRAME_REFUSAL_HOLD_MS = 5 * 60_000;
+/**
+ * After this many refusals in that time, a view's calls with no press behind them are not asked at all: a script that
+ * changes what it asks for each time would otherwise put the same question up for as long as it likes.
+ */
+export const FRAME_REFUSALS_BEFORE_HOLD = 3;
 /** Presses remembered as used. A press is good for a few seconds, so this is far more than can still be live. */
 const SPENT_PRESSES_KEPT = 512;
 
@@ -50,7 +55,10 @@ export interface FrameCall {
   spendPress(): void;
   instanceId: string;
   widget: FrameWidgetName;
-  /** Whether the person refused this same call from this view within `FRAME_REFUSAL_HOLD_MS`. */
+  /**
+   * Whether the person refused this same call from this view within `FRAME_REFUSAL_HOLD_MS`, or refused this view
+   * `FRAME_REFUSALS_BEFORE_HOLD` times in it and no press stands behind this one.
+   */
   refusedRecently(operationDigest: string): boolean;
   /**
    * Ask the person about this operation: the view's card already waiting on it, else a new one from `mint`, or
@@ -122,14 +130,16 @@ function waitingCards(services: FrameServices, conversationId: string, instanceI
   return waiting;
 }
 
-function refused(services: FrameServices, conversationId: string, instanceId: string, operationDigest: string): boolean {
+function refused(services: FrameServices, conversationId: string, instanceId: string, operationDigest: string, pressed: boolean): boolean {
   const since = new Date(Date.now() - FRAME_REFUSAL_HOLD_MS).toISOString();
   const denied = services.runtime.db
-    .prepare("SELECT approval_id FROM approvals WHERE operation_digest = ? AND decision = 'denied' AND decided_at > ?")
-    .all(operationDigest, since) as { approval_id: string }[];
+    .prepare("SELECT approval_id, operation_digest FROM approvals WHERE decision = 'denied' AND decided_at > ?")
+    .all(since) as { approval_id: string; operation_digest: string }[];
   if (denied.length === 0) return false;
   const cards = viewCards(services, conversationId, instanceId);
-  return denied.some((row) => cards.has(row.approval_id));
+  const here = denied.filter((row) => cards.has(row.approval_id));
+  if (here.some((row) => row.operation_digest === operationDigest)) return true;
+  return !pressed && here.length >= FRAME_REFUSALS_BEFORE_HOLD;
 }
 
 export function frameCall(
@@ -153,7 +163,7 @@ export function frameCall(
     },
     instanceId: input.instanceId,
     widget: input.widget,
-    refusedRecently: (operationDigest) => refused(services, input.conversationId, input.instanceId, operationDigest),
+    refusedRecently: (operationDigest) => refused(services, input.conversationId, input.instanceId, operationDigest, call.press() === "fresh"),
     ask: (operationDigest, mint) => {
       const at = new Date().toISOString() as Instant;
       const waiting = waitingCards(services, input.conversationId, input.instanceId, at);
