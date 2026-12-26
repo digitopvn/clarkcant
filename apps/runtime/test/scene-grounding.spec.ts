@@ -380,6 +380,35 @@ describe("a screen that changed while they spoke", () => {
     expect(say("Ảnh núi", numbered("hill"))).toMatchObject({ kind: "say", say: expect.stringContaining("vừa thay đổi") });
   });
 
+  it("keeps both numbered starts when the first screen had no numbers", () => {
+    const sea = numbered("sea");
+    sea.snapshot.things = [thing(PHOTOS[0]!)];
+    const hill = numbered("hill");
+    hill.snapshot.things = [thing(PHOTOS[1]!)];
+    const turn = { ...seen([]), alternatives: [sea, hill] };
+    expect(say("xóa số 1", turn)).toMatchObject({ kind: "say", marks: { state: "asking" } });
+    expect(targetAsked(TALK, clock)).toBe(true);
+    now = [PHOTOS[0]!, { ...PHOTOS[1]!, revision: 9 }];
+    expect(say("Ảnh núi", numbered("hill"))).toMatchObject({ kind: "say", say: expect.stringContaining("vừa thay đổi") });
+    expect(did(say("đúng"))).toEqual(["canvas.remove", ["sitem_hill"]]);
+    expect(targetAsked(TALK, clock)).toBe(false);
+  });
+
+  it("keeps asking for a name if the first screen had no numbers and the user repeats the number", () => {
+    say("xóa số 1", { ...seen([]), alternatives: [numbered("sea"), numbered("hill")] });
+    expect(say("số 1", numbered("hill"))).toMatchObject({ kind: "say", marks: { state: "asking" } });
+    expect(did(say("Ảnh núi", numbered("hill")))).toEqual(["canvas.remove", ["sitem_hill"]]);
+    expect(say("Ảnh núi", numbered("hill"))).toEqual({ kind: "none" });
+  });
+
+  it("checks every numbered start for a changed revision of the same candidate", () => {
+    const fresh = numbered("hill");
+    now = [PHOTOS[0]!, { ...PHOTOS[1]!, revision: 9 }];
+    fresh.snapshot.things = now.map(thing);
+    say("xóa số 1", { ...fresh, alternatives: [numbered("sea"), numbered("hill")] });
+    expect(say("Ảnh núi", fresh)).toMatchObject({ kind: "say", say: expect.stringContaining("vừa thay đổi") });
+  });
+
   it("does not carry a numbered removal to another screen", () => {
     say("xóa số 1", reassigned());
     expect(say("Ảnh biển", seen(PHOTOS, { clientId: "page_2" }))).toMatchObject({ kind: "say", marks: { state: "none" } });
