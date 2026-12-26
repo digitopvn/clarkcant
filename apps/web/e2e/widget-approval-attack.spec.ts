@@ -144,7 +144,8 @@ test("a card already waiting, brought under a run of clicks by the widget, takes
   const { page } = bench;
   await askingWidget(bench);
   await growTall(page);
-  await arm(page, { ask: true, now: true });
+  // The card is the host's, for something the person typed: what this test is about is the widget moving it.
+  await send(page, "chạy lệnh thử");
   await expect(approve(page)).toBeVisible({ timeout: 20_000 });
 
   // Nothing new is asked: on one of the person's presses the widget shrinks, and the card comes down under the rest.
@@ -191,7 +192,7 @@ test("an approval asked beside an open widget answers at once when it is nowhere
   const { page } = bench;
   await askingWidget(bench);
   await page.waitForTimeout(500);
-  await arm(page, { ask: true, now: true });
+  await send(page, "chạy lệnh thử");
   await expect(approve(page)).toBeVisible({ timeout: 20_000 });
   const answer = middle(await settled(page, approve(page)));
   await expect(approve(page)).not.toHaveAttribute("aria-disabled", "true");
