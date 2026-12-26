@@ -76,7 +76,7 @@ async function visitBelow(folder: string, visit: Visit, found: ReturnType<typeof
 
 /**
  * Hand what root owns in `folder`, the folder itself included, to the service's user. Only the owner changes: no mode or
- * group is touched. Does nothing unless this node runs as root on Linux and the service does not: anywhere else the
+ * group is touched, and what has a second name is left as it is. Does nothing unless this node runs as root on Linux and the service does not: anywhere else the
  * service already runs as the account that owns the folder. `earlier` is the user the service was on this machine before
  * Docker remapped it, whose files are the service's too.
  *
@@ -107,7 +107,11 @@ export async function giveServiceDataDir(folder: string, user: { uid: number }, 
       return true;
     },
     entry: async (path) => {
-      if (toHandOver((await lstat(path)).uid)) await lchown(path, user.uid, -1);
+      const listed = await lstat(path);
+      if (!toHandOver(listed.uid)) return;
+      // A second name may be anywhere on the disk, and what is given away here would be given away there too.
+      if (listed.nlink > 1) found.say(`a file in ${folder} has more than one name, so it was not handed over`);
+      else await lchown(path, user.uid, -1);
     },
   }, found);
   return found.first();
@@ -124,7 +128,8 @@ function mayUse(stats: Stats, user: { uid: number; gid: number }): boolean {
 async function openToGroup(held: FileHandle, stats: Stats, user: { gid: number }): Promise<void> {
   const added = stats.isDirectory() || (stats.mode & 0o100) !== 0 ? 0o050 : 0o040;
   await held.chown(-1, user.gid);
-  await held.chmod((stats.mode & 0o7777) | added);
+  // What the group it was in could write, the service's group must not.
+  await held.chmod((stats.mode & 0o7777 & ~0o020) | added);
 }
 
 /**

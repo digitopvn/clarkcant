@@ -98,6 +98,16 @@ describe.runIf(asRoot)("on a node run as root", () => {
     expect(owner(theirs)).toBe(0);
   });
 
+  it("hands over nothing that has a second name, which may be anywhere on the disk", async () => {
+    const secret = file(join(dir, "secret"));
+    linkSync(secret, join(folder, "also-secret"));
+    const own = file(join(folder, "own"));
+
+    expect(await giveServiceDataDir(folder, SERVICE)).toContain("more than one name");
+
+    expect([owner(secret), owner(folder), owner(own)]).toEqual([0, SERVICE.uid, SERVICE.uid]);
+  });
+
   it("leaves what another account owns, inside the folder and as the folder itself", async () => {
     const theirs = file(join(folder, "theirs"));
     const theirLink = join(folder, "their-link");
@@ -161,6 +171,15 @@ describe.runIf(asRoot)("the node's own copy of a package, on a node run as root"
     expect(paths.map((path) => lstatSync(path).gid)).toEqual(paths.map(() => SERVICE.gid));
     expect(paths.map(owner)).toEqual(paths.map(() => 0));
     expect([cache, join(cache, "local")].map(modeAndGroup)).toEqual(around);
+  });
+
+  it("takes away what the group could write, which is the service's group from then on", async () => {
+    const paths = [pkg, join(pkg, "clarkcant.json"), join(pkg, "service"), join(pkg, "service", "run.sh")];
+    for (const path of paths) chmodSync(path, lstatSync(path).isDirectory() || path.endsWith(".sh") ? 0o770 : 0o660);
+
+    expect(await letServiceReadPackage(pkg, cache, SERVICE)).toBeUndefined();
+
+    expect(paths.map(permissions)).toEqual([0o750, 0o640, 0o750, 0o750]);
   });
 
   it("is left as it is where the service can read it already", async () => {
