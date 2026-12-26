@@ -14,8 +14,8 @@
   "files": [
     {
       "path": "CHANGELOG.md",
-      "bytes": 5383,
-      "sha256": "7e0991b85bf2369c2e4a65dc7d8501d5957cb7f0490902995066e6909a57f8af",
+      "bytes": 6183,
+      "sha256": "cec38542bd423b8d9e0dd8f10083235f15c64932a7c60fa438ddce0fda2c8ec4",
       "reconstructed": "Reconstructed from research-and-decisions.md §2 and scope-lock.md §3; the original file was absent from the delivered document set. Its manifest entry was updated to match the reconstructed content."
     },
     {

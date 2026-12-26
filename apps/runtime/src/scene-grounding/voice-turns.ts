@@ -34,6 +34,7 @@ const ANSWER_MS = 1_200;
 /** Reading and uploading pictures takes longer than looking something up. */
 const CAPTURES_MS = 20_000;
 const KEPT_MS = 60_000;
+const MAX_MOMENTS = 8;
 /** A finger often lands as the last word ends. */
 const GRACE = 600 * SAMPLES_PER_MS;
 /** A start older than this was counted from another beginning: the recognizer's stream was opened again. */
@@ -55,6 +56,8 @@ export interface SpokenMoment {
   snapshot: TurnSnapshot | null | undefined;
   /** Other possible starts before the first words arrived. Their snapshots can still be on the way. */
   earlier?: readonly SpokenMoment[];
+  /** An unclaimed start fell out of the buffer before the first words arrived. */
+  missingStart?: true;
 }
 interface Pressed {
   ref: string;
@@ -74,7 +77,7 @@ export class VoiceTurnScene {
   #moments: SpokenMoment[] = [];
   #pressed: Pressed[] = [];
   /** Where in the audio a press went missing, came out of order or could not be placed. */
-  #lost: number[] = [];
+  #lost: Pick<Pressed, "since" | "through">[] = [];
   #turn = 0;
   #marked = false;
 
@@ -120,10 +123,11 @@ export class VoiceTurnScene {
 
   #begin(start: number | null): SpokenMoment {
     const now = performance.now();
-    this.#moments = this.#moments.filter((moment) => now - moment.at <= KEPT_MS).slice(-7);
+    this.#moments = this.#moments.filter((moment) => now - moment.at <= KEPT_MS);
     this.#turn += 1;
     const moment: SpokenMoment = { turn: this.#turn, start, end: null, at: now, claimed: false, closed: false, continued: false, snapshot: undefined };
     this.#moments.push(moment);
+    if (this.#moments.length > MAX_MOMENTS && this.#moments.shift()?.claimed === false) moment.missingStart = true;
     return moment;
   }
 
@@ -188,20 +192,29 @@ export class VoiceTurnScene {
     const { sequence, since, through, ref, label } = press;
     const now = this.#timeline.through;
     if (since === null || through === null || !this.#timeline.follows({ sequence, since, through })) {
-      this.#lose(Math.min(since ?? now, now));
-      if (sequence > this.#timeline.sequence) this.#timeline.take({ sequence, since: Math.min(since ?? now, now) });
+      const from = Math.min(since ?? now, now);
+      this.#lose(from, through !== null && through >= from && through <= now ? through : now);
+      if (sequence > this.#timeline.sequence) this.#timeline.take({ sequence, since: from });
       return;
     }
     this.#timeline.take({ sequence, since });
     this.#pressed.push({ ref, label, since, through });
     if (this.#pressed.length > TURN_SCENE_LIMITS.presses) {
-      this.#pressed.shift();
-      this.#lose(this.#pressed[0]?.since ?? now);
+      const dropped = this.#pressed.shift();
+      if (dropped !== undefined) this.#lose(dropped.since, dropped.through);
     }
   }
 
-  #lose(sample: number): void {
-    this.#lost = [...this.#lost, sample].slice(-TURN_SCENE_LIMITS.presses);
+  #lose(since: number, through = since): void {
+    this.#lost.push({ since, through });
+    if (this.#lost.length <= TURN_SCENE_LIMITS.presses) return;
+    // Keep the uncertainty even if too many presses were lost to keep every interval.
+    const dropped = this.#lost.shift();
+    const first = this.#lost[0];
+    if (dropped !== undefined && first !== undefined) {
+      first.since = Math.min(first.since, dropped.since);
+      first.through = Math.max(first.through, dropped.through);
+    }
   }
 
   #answer(key: string, value: unknown): void {
@@ -245,7 +258,7 @@ export class VoiceTurnScene {
     const since = this.#pressed.filter((press) => press.through >= from);
     let joined = since.filter((press) => press.since <= to);
     const later = since.filter((press) => press.since > to);
-    let lost = sent !== this.#timeline.sequence || this.#lost.some((sample) => sample >= from && sample <= to);
+    let lost = sent !== this.#timeline.sequence || this.#lost.some((press) => press.through >= from && press.since <= to);
     if (moment.continued && later.length > 0 && asked > joined.length) {
       // They paused and went on, or finished and began something else. Only a count that comes out exactly says which.
       if (joined.length > 0 && joined.length + later.length === asked) joined = since;
@@ -253,12 +266,12 @@ export class VoiceTurnScene {
     }
     const used = new Set(joined);
     this.#pressed = this.#pressed.filter((press) => press.through >= from && !used.has(press));
-    this.#lost = this.#lost.filter((sample) => sample > to);
+    this.#lost = this.#lost.filter((press) => press.through > to);
     const pressesFor = (entry: SpokenMoment) => joined.filter((press) => press.through >= sinceStart(entry)).map(({ ref, label }) => ({ ref, label }));
     const evidence: TurnEvidence = { snapshot: first.snapshot, pressed: pressesFor(first), lost };
-    if (starts.length > 1) {
-      evidence.alternatives = starts.filter((entry) => entry !== first).map((entry) => entry.snapshot == null ? undefined : { snapshot: entry.snapshot, pressed: pressesFor(entry), lost });
-    }
+    const alternatives = starts.filter((entry) => entry !== first).map((entry) => entry.snapshot == null ? undefined : { snapshot: entry.snapshot, pressed: pressesFor(entry), lost });
+    if (starts.some((entry) => entry.missingStart)) alternatives.push(undefined);
+    if (alternatives.length > 0) evidence.alternatives = alternatives;
     return evidence;
   }
 

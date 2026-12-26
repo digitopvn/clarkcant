@@ -233,6 +233,25 @@ describe("a sentence spoken about what is on the screen", () => {
     expect(answered).toEqual([]);
   });
 
+  it("asks when a ninth start displaced a possible first screen, then clears the uncertainty on the next sentence", async () => {
+    const on = await open();
+    await begin(on);
+    on.shown = snapshot([["hill", "Ảnh núi", 0], ["sea", "Ảnh biển", 400], ["plan", "Kế hoạch", 800]]);
+    for (let count = 1; count < 9; count++) {
+      speech.edge("end");
+      await begin(on);
+    }
+    await finish(on, "Xóa cái bên trái");
+    await vi.waitFor(() => expect(on.marks()).toHaveLength(1));
+    expect(on.intents()).toEqual([]);
+    expect(on.marks()[0]?.state).toBe("asking");
+    expect(answered).toEqual([]);
+
+    await begin(on);
+    await finish(on, "Xóa cái bên phải");
+    await vi.waitFor(() => expect(on.intents()).toMatchObject([{ kind: "canvas.remove", canvasItemIds: ["sitem_plan"] }]));
+  });
+
   it("asks when an earlier start has no usable snapshot", async () => {
     const on = await open();
     on.holdScenes = true;
@@ -386,6 +405,22 @@ describe("a sentence spoken about what is on the screen", () => {
     await vi.waitFor(() => expect(on.said()).toHaveLength(1));
     expect(on.marks()).toMatchObject([{ state: "asking" }]);
     expect(on.intents()).toEqual([]);
+  });
+
+  it.each([1, 2])("checks the entire press interval crossing speech onset when the receipt says sequence %i", async (sequence) => {
+    const on = await open(snapshot(ITEMS, { selection: ["item:sitem_sea"] }));
+    await begin(on);
+    on.sequence = sequence - 1;
+    on.press("hill", { since: CHUNK - 1 });
+    await finish(on, "Xóa cái này");
+    await vi.waitFor(() => expect(on.marks()).toHaveLength(1));
+    if (sequence === 1) {
+      await vi.waitFor(() => expect(on.intents()).toMatchObject([{ kind: "canvas.remove", canvasItemIds: ["sitem_hill"] }]));
+    } else {
+      expect(on.intents()).toEqual([]);
+      expect(on.marks()[0]?.state).toBe("asking");
+    }
+    expect(answered).toEqual([]);
   });
 
   it("never joins a press or a screen that belongs to another window", async () => {
