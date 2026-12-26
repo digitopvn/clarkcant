@@ -11,29 +11,52 @@
 
 export const FRAME_EGRESS_GUARD = `(() => {
   "use strict";
+  // Everything used after this script has run is taken now: the frame's code runs later and may replace any of it.
+  const apply = Reflect.apply;
+  const getter = (prototype, name) => Object.getOwnPropertyDescriptor(prototype, name).get;
+  const nodeType = getter(Node.prototype, "nodeType");
+  const addedNodes = getter(MutationRecord.prototype, "addedNodes");
+  const listLength = getter(NodeList.prototype, "length");
+  const listItem = NodeList.prototype.item;
+  const matches = Element.prototype.matches;
+  const remove = Element.prototype.remove;
+  const findInElement = Element.prototype.querySelectorAll;
+  const findInDocument = Document.prototype.querySelectorAll;
+  const findInFragment = DocumentFragment.prototype.querySelectorAll;
+  const observe = MutationObserver.prototype.observe;
+  const attach = Element.prototype.attachShadow;
+  // Without a prototype, so nothing added to Object.prototype changes what is asked for.
+  const everything = { __proto__: null, childList: true, subtree: true };
+
   const take = (owner, name, value) => {
     if (name in owner) Object.defineProperty(owner, name, { value, writable: false, configurable: false });
   };
   for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection", "RTCIceTransport", "RTCIceGatherer"]) {
     take(window, name, undefined);
   }
+
   const nested = "iframe,frame,object,embed,fencedframe";
+  const each = (list, run) => {
+    for (let at = 0, end = apply(listLength, list, []); at < end; at += 1) run(apply(listItem, list, [at]));
+  };
+  const out = (element) => apply(remove, element, []);
   const drop = (node) => {
-    if (node.nodeType === 1 && node.matches(nested)) return node.remove();
-    if (node.querySelectorAll !== undefined) for (const found of node.querySelectorAll(nested)) found.remove();
+    const type = apply(nodeType, node, []);
+    if (type === 1 && apply(matches, node, [nested])) return out(node);
+    const find = type === 1 ? findInElement : type === 9 ? findInDocument : type === 11 ? findInFragment : undefined;
+    if (find !== undefined) each(apply(find, node, [nested]), out);
   };
   const observer = new MutationObserver((records) => {
-    for (const record of records) record.addedNodes.forEach(drop);
+    for (let at = 0; at < records.length; at += 1) each(apply(addedNodes, records[at], []), drop);
   });
   const watch = (root) => {
-    observer.observe(root, { childList: true, subtree: true });
+    apply(observe, observer, [root, everything]);
     drop(root);
   };
   watch(document);
-  const attach = Element.prototype.attachShadow;
   take(Element.prototype, "attachShadow", function (init) {
     // A clonable shadow tree would be copied without passing here.
-    const root = attach.call(this, { ...init, clonable: false });
+    const root = apply(attach, this, [{ __proto__: null, ...init, clonable: false }]);
     watch(root);
     return root;
   });

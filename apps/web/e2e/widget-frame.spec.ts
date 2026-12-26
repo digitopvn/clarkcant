@@ -87,6 +87,58 @@ test("an action the widget invokes reaches the host and comes back", async ({ pa
   expect(await document.locator("body").evaluate(() => typeof window.RTCPeerConnection)).toBe("undefined");
 });
 
+test("a widget that replaces the browser's own functions still gets no nested frame", async ({ page }) => {
+  await openFrame(page);
+  const document = page.frameLocator("[data-pin-live] [data-widget-frame] iframe");
+  await expect(document.locator("[data-widget-ready]")).toHaveCount(1, { timeout: 20_000 });
+  const kept = await document.locator("body").evaluate(async () => {
+    // Everything the guard could reach for once the widget runs, replaced with something that does nothing, and put
+    // back before the answer goes to the test.
+    const undo: (() => void)[] = [];
+    const replace = (owner: object, name: PropertyKey, value: PropertyDescriptor): void => {
+      const before = Object.getOwnPropertyDescriptor(owner, name);
+      Object.defineProperty(owner, name, { configurable: true, ...value });
+      undo.push(() => (before === undefined ? Reflect.deleteProperty(owner, name) : Object.defineProperty(owner, name, before)));
+    };
+    const none = { value: (): undefined => undefined, writable: true };
+    const empty = { value: (): unknown[] => [], writable: true };
+    const tamper = (): void => {
+      replace(NodeList.prototype, "forEach", none);
+      replace(NodeList.prototype, "item", none);
+      replace(NodeList.prototype, Symbol.iterator, { value: function* () {}, writable: true });
+      replace(Array.prototype, Symbol.iterator, { value: function* () {}, writable: true });
+      replace(Element.prototype, "matches", { value: () => false, writable: true });
+      replace(Element.prototype, "remove", none);
+      replace(Element.prototype, "querySelectorAll", empty);
+      replace(Document.prototype, "querySelectorAll", empty);
+      replace(DocumentFragment.prototype, "querySelectorAll", empty);
+      replace(MutationObserver.prototype, "observe", none);
+      replace(MutationRecord.prototype, "addedNodes", { get: () => [] });
+      replace(Node.prototype, "nodeType", { get: () => 0 });
+      replace(Function.prototype, "call", none);
+      replace(Function.prototype, "apply", none);
+      replace(Reflect, "apply", none);
+      replace(Object.prototype, "attributes", { value: false, writable: true });
+      replace(Object.prototype, "attributeFilter", { value: [], writable: true });
+    };
+    // Built before anything is replaced, since parsing and appending are what the widget does with them.
+    const direct = window.document.createElement("iframe");
+    const wrapper = window.document.createElement("div");
+    wrapper.innerHTML = "<p><iframe></iframe></p>";
+    const host = window.document.createElement("div");
+    window.document.body.append(host);
+    const hidden = window.document.createElement("iframe");
+    tamper();
+    window.document.body.append(direct);
+    window.document.body.append(wrapper);
+    host.attachShadow({ mode: "open" }).append(hidden);
+    await new Promise((done) => setTimeout(done, 0));
+    for (let step = undo.length - 1; step >= 0; step -= 1) undo[step]!();
+    return [direct.isConnected, wrapper.getElementsByTagName("iframe").length > 0, hidden.isConnected];
+  });
+  expect(kept).toEqual([false, false, false]);
+});
+
 /*
  * One load, one handshake. Counted on both sides of the bridge by listeners installed before any page script runs:
  * the frame counts `init` messages that came from its parent (not the bootstrap's own replay of a buffered one), and
