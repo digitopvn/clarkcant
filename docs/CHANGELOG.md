@@ -9,6 +9,11 @@ bắt buộc hiển thị hội thoại. Giọng nói, vùng thao tác trực ti
 với đầy đủ chức năng cùng dùng một không gian làm việc. Các yêu cầu về vòng đời và
 sự đồng ý ở B09 bên dưới vẫn áp dụng cho mọi chế độ xem.
 
+## Unreleased
+
+- Interrupted upgrades verify the backup before proceeding. Pilot reports check completion by group and show the build used for speech measurements.
+- Khi cập nhật bị gián đoạn, Clark kiểm tra bản sao trước khi tiếp tục. Báo cáo thử nghiệm kiểm tra tỷ lệ hoàn thành của từng nhóm và ghi bản dựng dùng để đo giọng nói.
+
 ## Historical record of v1 constraints superseded in v2
 
 > **Note on provenance.** This file is listed in `docs/manifest.json` and linked from

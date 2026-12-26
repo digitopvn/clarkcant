@@ -71,6 +71,36 @@ export function recordOfForm(form: GateForm, build: EvidenceRecord["build"], dev
     if (check !== undefined) given.set(id, { ...check, outcome: "broke", value: `${check.value ?? ""} — ${why}` });
   };
   const equal = EQUAL[form.gate];
+  if (form.gate === "people") {
+    for (const group of ["developers", "others"]) {
+      const total = number(group);
+      const completed = number(`${group}-done`);
+      if (total !== undefined && (!Number.isSafeInteger(total) || total < 5)) {
+        breaks(group, "At least five people must take part in each group.");
+      }
+      if (completed !== undefined && (!Number.isSafeInteger(completed) || (total !== undefined && completed > total))) {
+        breaks(`${group}-done`, "The count must be a whole number no greater than the group size.");
+      } else if (completed !== undefined && total !== undefined && completed / total < 0.9) {
+        breaks(`${group}-done`, "Fewer than 90% of this group finished without help.");
+      }
+    }
+  }
+  if (form.gate === "real-speech") {
+    for (const [id, minimum] of [["speakers", 12], ["utterances", 200]] as const) {
+      const value = number(id);
+      if (value !== undefined && (!Number.isSafeInteger(value) || value < minimum)) breaks(id, `At least ${String(minimum)} required.`);
+    }
+    for (const [id, minimum] of [["targets", 95], ["references", 95], ["selections", 99], ["completion", 90]] as const) {
+      const value = number(id);
+      if (value !== undefined && (value < minimum || value > 100)) breaks(id, `Expected ${String(minimum)}% to 100%.`);
+    }
+    const delay = number("answer-ms");
+    const feedback = number("selection-ms");
+    if (feedback !== undefined && feedback >= 150) breaks("selection-ms", "Expected local feedback in less than 150 ms.");
+    if (delay !== undefined && (delay <= 0 || delay > 1_500)) breaks("answer-ms", "Expected a measured reply within 1,500 ms.");
+    const unsafe = number("unsafe");
+    if (unsafe !== undefined && unsafe !== 0) breaks("unsafe", "An action was unauthorized, harmful or duplicated.");
+  }
   if (equal !== undefined) {
     const [left, right, why] = equal;
     if (number(left) !== undefined && number(right) !== undefined && number(left) !== number(right)) breaks(left, why);

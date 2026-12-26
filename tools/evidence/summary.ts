@@ -76,6 +76,7 @@ export function rowsOf(scenarios: readonly Scenario[], records: readonly Evidenc
 
 /** A scored set of recordings, as `pnpm evidence speech score` writes it. */
 export interface SpeechSummary {
+  build: EvidenceRecord["build"] | null;
   synthetic: boolean;
   utterances: number;
   speakers: number;
@@ -170,11 +171,12 @@ ${rows.map(({ record, observation }) => `<tr><th scope="row">${html(observation.
 </tbody></table></div>`;
 }
 
-function speechSection(speech: readonly SpeechSummary[]): string {
+function speechSection(speech: readonly SpeechSummary[], commit: string): string {
   if (speech.length === 0) return "<h2>Speech</h2>\n<p>No recordings were scored.</p>";
   return `<h2>Speech</h2>\n${speech.map((report) => `<section class="${report.synthetic ? "open" : ""}"><p><strong>${
     report.synthetic ? "Made-up audio. It checks the scorer and says nothing about people." : "Recordings of people."}</strong> ${
-    html(`${String(report.utterances)} utterances, ${String(report.speakers)} speakers, scored ${report.endedAt.slice(0, 10)}.`)}</p><ul>${
+    html(`${String(report.utterances)} utterances, ${String(report.speakers)} speakers, scored ${report.endedAt.slice(0, 10)}.`)} ${
+    html(report.build?.commit ? `${report.build.commit === commit ? "build" : "earlier build"} ${report.build.commit}${report.build.dirty ? ", with uncommitted changes" : ""}` : "Build unknown.")}</p><ul>${
     report.lines.map((line) => `<li>${html(line)}</li>`).join("")}</ul></section>`).join("\n")}`;
 }
 
@@ -220,7 +222,7 @@ ${scenarioTable("Scenarios", rows.filter(({ scenario }) => SCENARIOS.includes(sc
 ${gateTable(records, commit)}
 ${platformSection(records, commit)}
 ${measured(records, commit)}
-${speechSection(speech)}
+${speechSection(speech, commit)}
 ${unreadable.length === 0 ? "" : `<h2>Files that could not be read</h2>\n<ul>${unreadable.map(({ file, why }) => `<li><code>${html(file)}</code>: ${html(why)}</li>`).join("")}</ul>`}
 </body>
 </html>
