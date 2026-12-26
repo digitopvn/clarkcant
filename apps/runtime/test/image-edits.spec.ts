@@ -20,7 +20,7 @@ import {
   nowInstant,
 } from "@clarkcant/contracts";
 import { EXECUTION_POLICY_PREFERENCE_KEY, applyTaskEvent, createTask, writeRegisteredPreference } from "@clarkcant/core";
-import { getEffect, getImageEdit, getSecretMetadata, getTask, readCredential } from "@clarkcant/storage";
+import { getEffect, getImageEdit, getSecretMetadata, getTask, insertImageEdit, readCredential, transaction } from "@clarkcant/storage";
 
 import { attachNodeWork } from "../src/bootstrap/work-bootstrap.ts";
 import { imageEditsSettled, resumeImageEditsAtStart } from "../src/application/image-edits.ts";
@@ -134,6 +134,21 @@ async function outcome(requestId: string): Promise<ImageEditView> {
 }
 
 const effectOf = (requestId: string) => getEffect(services.runtime.db, getImageEdit(services.runtime.db, requestId)!.effectId)!;
+
+/** Grow the local history without making hundreds of additional HTTP calls. */
+function addHistory(requestId: string, count: number, state: "failed" | "unknown" = "failed"): void {
+  const { db } = services.runtime;
+  const record = getImageEdit(db, requestId)!;
+  const at = nowInstant();
+  transaction(db, () => {
+    for (let i = 0; i < count; i += 1) {
+      insertImageEdit(db, {
+        ...record, requestId: randomUUID(), effectId: randomUUID(), state, decision: "open", createdAt: at, updatedAt: at,
+        document: { ...record.document, region: { ...REGION, x: 0 } },
+      });
+    }
+  });
+}
 
 /** What the inbox tells the person, once everything that is still unknown has been swept into it. */
 async function notices() {
@@ -556,6 +571,36 @@ describe("an edit that did not end well", () => {
     expect(service.submissions).toHaveLength(2);
   });
 
+  it("checks a lost edit and its one deliberate retry beyond the visible page", async () => {
+    service.onSubmit = "drop";
+    const lost = await sent(request());
+    expect((await outcome(lost.requestId)).state).toBe("unknown");
+    addHistory(lost.requestId, 50);
+    const visible = imageEditListSchema.parse((await call("GET", `/image-edits?attachment=${attachmentId}`)).body);
+    expect(visible.edits).toHaveLength(50);
+    expect(visible.edits.some((edit) => edit.requestId === lost.requestId)).toBe(false);
+    expect(refusal(await call("POST", "/image-edits", request()))).toBe("IMAGE_EDIT_OUTCOME_UNKNOWN");
+    expect(refusal(await call("POST", "/image-edits", request({ retryOf: visible.edits[0]!.requestId })))).toBe("IMAGE_EDIT_OUTCOME_UNKNOWN");
+    service.onSubmit = "accept";
+    const retry = await sent(request({ retryOf: lost.requestId }));
+    expect((await outcome(retry.requestId)).state).toBe("ready");
+    addHistory(lost.requestId, 50);
+    expect(refusal(await call("POST", "/image-edits", request({ retryOf: lost.requestId })))).toBe("IMAGE_EDIT_RETRY_INVALID");
+    expect(service.submissions).toHaveLength(2);
+  });
+
+  it("checks for a running edit beyond the visible page before accepting another area", async () => {
+    service.outcome = "hold";
+    services.imageEditTiming = { ...services.imageEditTiming, giveUpMs: 10_000 };
+    const active = await sent(request());
+    await expect.poll(() => service.lookups.length).toBeGreaterThan(0);
+    addHistory(active.requestId, 50);
+    expect(refusal(await call("POST", "/image-edits", request({ region: { ...REGION, x: 0 } })))).toBe("IMAGE_EDIT_BUSY");
+    service.outcome = "ready";
+    expect((await outcome(active.requestId)).state).toBe("ready");
+    expect(service.submissions).toHaveLength(1);
+  });
+
   it("can be asked about again when the node could not keep a finished result", async () => {
     const blobs = join(dir, "blobs");
     // The original was already read. By the time the picture comes back there is nowhere to keep it.
@@ -620,6 +665,26 @@ describe("an edit that did not end well", () => {
 
 describe("across a restart", () => {
   beforeEach(allow);
+
+  it("recovers interrupted and accepted requests behind a hundred earlier unknowns without resubmitting", async () => {
+    service.onSubmit = "drop";
+    const lost = await sent(request({ region: { ...REGION, x: 0 } }));
+    await outcome(lost.requestId);
+    addHistory(lost.requestId, 100, "unknown");
+    const interrupted = await sent(request({ region: { ...REGION, x: 1 } }));
+    await outcome(interrupted.requestId);
+    service.onSubmit = "accept";
+    service.outcome = "hold";
+    const accepted = await sent(request());
+    await imageEditsSettled(services);
+    killedWhileOut(accepted.requestId);
+    services.runtime.db.prepare("UPDATE image_edits SET state = 'submitting' WHERE request_id = ?").run(interrupted.requestId);
+    service.outcome = "ready";
+    expect(await restart()).toEqual({ asked: 1, unknown: 1 });
+    expect(await outcome(interrupted.requestId)).toMatchObject({ state: "unknown", reason: "interrupted" });
+    expect((await outcome(accepted.requestId)).state).toBe("ready");
+    expect(service.submissions).toHaveLength(3);
+  });
 
   it("goes on with an accepted edit by the service's own id and never submits it again", async () => {
     service.outcome = "hold";
@@ -690,6 +755,7 @@ describe("what the person does with a result", () => {
     });
     await sent(second);
     await outcome(second.requestId);
+    addHistory(first.requestId, 500);
     expect(refusal(await decide(first.requestId, "discarded"))).toBe("IMAGE_EDIT_IN_USE");
     expect(existsSync(file)).toBe(true);
 

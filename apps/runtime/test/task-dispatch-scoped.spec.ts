@@ -525,6 +525,50 @@ describe("a repository is worked on in the task's own worktree", () => {
 });
 
 describe("stopping a task stops the commands its worker started on the host", () => {
+  it("closes admission while a real worker command is still under review", async () => {
+    const { runtime, conductor } = testNode();
+    const owned = tempDir("cc-scoped-owned-");
+    const task = dispatchedTask(conductor, runtime.identity.nodeId, {
+      origin: AUTOMATION, resources: [{ kind: "folder", path: owned, access: "write" }],
+    });
+    const scriptPath = join(tempDir("cc-scoped-script-"), "script.json");
+    writeFileSync(scriptPath, JSON.stringify([{
+      callTool: { name: "run_command", params: { command: "mkdir after-stop" } }, reply: "Finished.",
+    }]), "utf8");
+    let reviewing = false;
+    let release!: () => void;
+    const review = new Promise<void>((resolve) => { release = resolve; });
+    const audited: string[] = [];
+    const settled: string[] = [];
+    const dispatcher = dispatcherFor({
+      conductor, projectRoots: () => [owned], ownedRoots: () => [owned],
+      onSettled: (result) => settled.push(result.message),
+      commandDeps: () => ({
+        ...commandDeps(owned),
+        guardrails: async () => {
+          reviewing = true;
+          await review;
+          return { status: "allow" };
+        },
+        audit: (event) => audited.push(event.outcome),
+      }),
+      runWorker: (options) => runWorkerProcess({ ...options, scriptPath }),
+    });
+    dispatcher.dispatch({ taskId: task.taskId, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: runtime.identity.nodeId });
+    try {
+      await waitUntil(() => reviewing, 15_000);
+      // The dispatcher can also be stopped directly, without a prior cancellation in the database.
+      expect(dispatcher.stop(task.taskId)).toBe(true);
+      expect(getTask(conductor.db, task.taskId)?.state).toBe("running");
+    } finally {
+      release();
+    }
+    expect(await dispatcher.drain(15_000)).toBe(true);
+    expect(settled).toHaveLength(1);
+    expect(audited).toEqual(["refused"]);
+    expect(existsSync(join(owned, "after-stop"))).toBe(false);
+  }, 35_000);
+
   it("ends a long command when the task is stopped", async () => {
     const { runtime, conductor } = testNode();
     const owned = tempDir("cc-scoped-owned-");

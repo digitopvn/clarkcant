@@ -4,6 +4,7 @@ import type { Instant, PeerEnvelope } from "@clarkcant/contracts";
 import { sendEnvelope } from "@clarkcant/node-link";
 import { allRows, getTask, getTaskRoute, nextOutboundSequence, oneRow, pendingOutbox } from "@clarkcant/storage";
 
+import { reportTaskEffects } from "../src/delegation.ts";
 import { placeTask, resumeHandOvers } from "../src/mesh-tasks.ts";
 import { type LiveNode, identityOf, pair } from "./live-nodes.ts";
 import { type MeshNode, allow, answer, attach, conversation, meshNodes, networkBetween, said, showTask, tasksOn, twoMachines, waitUntil } from "./mesh-nodes.ts";
@@ -136,10 +137,15 @@ describe("a hand-over whose acknowledgement was lost", { timeout: 60_000 }, () =
     expect(gpu.runs()).toBe(1);
     expect(home.runs()).toBe(0);
 
-    // The person may still mean it: they stop that work first, which is their word that a second run is wanted.
-    expect(String(again.body["message"])).toContain("hãy bảo tôi dừng việc đó trước");
+    // Home has the same evidence as when a paid request went out and the notice was lost.
+    expect(getTaskRoute(home.services.runtime.db, taskId)?.lastKnown?.effects).toBeUndefined();
     expect((await home.ask("POST", `/tasks/${taskId}/cancel`)).status).toBe(200);
-    expect((await home.ask("POST", "/mesh/tasks", work(gpu, onHome, { node: "Laptop" }))).body["code"]).not.toBe("EARLIER_RUN_UNSETTLED");
+    expect(await home.ask("POST", "/mesh/tasks", work(gpu, onHome, { node: "Laptop" }))).toMatchObject({
+      status: 409, body: { code: "EARLIER_RUN_UNSETTLED", taskId },
+    });
+    expect(String(again.body["message"])).toContain("kiểm tra việc gốc");
+    expect(String(again.body["message"])).not.toContain("hãy bảo tôi dừng việc đó trước");
+    expect(tasksOn(home)).toHaveLength(1);
   });
 
   it("is known never to have run when the other machine has not heard of it", async () => {
@@ -178,6 +184,35 @@ describe("a hand-over whose acknowledgement was lost", { timeout: 60_000 }, () =
 
 describe("a machine that goes silent while it holds work", { timeout: 60_000 }, () => {
   const quiet = { askEveryMs: 0, silentAfterMs: 0 };
+
+  it.each(["status", "settlement"])("ignores a failed check overtaken by a fresh %s", async (change) => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { home: { watch: quiet }, other: { hang: change === "status" } });
+    await allow(gpu, onGpu, home);
+    const delivery = gpu.services.peerDelivery!;
+    gpu.services.peerDelivery = { kick: () => undefined, stop: () => delivery.stop() };
+    const taskId = await started(home, work(gpu, onHome));
+    await waitUntil(() => tasksOn(gpu)[0]?.state === (change === "status" ? "running" : "succeeded"), "the executor to reach its state");
+    const route = () => getTaskRoute(home.services.runtime.db, taskId);
+    const observed = route()?.lastKnown?.observation;
+    let dropped = false;
+    const network = await networkBetween(home, gpu, async (request) => {
+      if (request.path !== `/peers/tasks/${taskId}`) return;
+      if (change === "status") {
+        const { db, identity } = gpu.services.runtime;
+        reportTaskEffects({ db, identity, now, newId: gpu.services.conductor.newId }, taskId);
+      }
+      delivery.kick();
+      await waitUntil(() => change === "status" ? route()?.lastKnown?.observation !== observed :
+        getTask(home.services.runtime.db, taskId)?.state === "succeeded", "a newer report before losing the GET", 5_000);
+      dropped = true;
+      return "drop";
+    });
+    closing.push(network.close);
+    await home.watch.pass();
+    expect(dropped).toBe(true);
+    expect(route()?.silentSince).toBeUndefined();
+    expect(said(home, onHome).join("\n")).not.toContain("không còn trả lời");
+  });
 
   it("is told once with the last it said and how old that is, and nothing is sent again or to another machine", async () => {
     const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { home: { watch: quiet }, other: { hang: true } });

@@ -23,6 +23,8 @@ import {
   getEffect,
   getImageEdit,
   getSecretMetadata,
+  imageEditConflict,
+  imageEditInUse,
   insertImageEdit,
   listImageEdits,
   payloadDigest,
@@ -275,19 +277,21 @@ export function submitImageEdit(services: ImageEditServices, request: ImageEditR
     return refuse(409, "IMAGE_EDIT_TOO_LARGE", `the service returns pictures of at most ${String(offer.maxPixels)} pixels, so this one would come back another size`);
   }
 
-  const others = listImageEdits(db, { principalId: ownerOf(services), attachmentId: request.source.attachmentId });
-  if (others.some((other) => other.decision === "open" && (other.state === "submitting" || other.state === "running"))) {
+  const conflict = imageEditConflict(db, {
+    principalId: ownerOf(services), attachmentId: request.source.attachmentId, inputDigest: input.digest, region: request.region,
+    ...(request.retryOf === undefined ? {} : { retryOf: request.retryOf }),
+  });
+  if (conflict === "busy") {
     return refuse(409, "IMAGE_EDIT_BUSY", "an edit of this picture is already being made");
   }
-  const earlier = request.retryOf === undefined ? undefined : others.find((other) => other.requestId === request.retryOf);
+  const earlier = request.retryOf === undefined ? undefined : readImageEdit(services, request.retryOf);
   if (request.retryOf !== undefined) {
     // Once: another window can still show an edit that was already repeated here, and would pay for it a third time.
-    const repeated = others.some((other) => other.document.retryOf === request.retryOf);
-    if (earlier === undefined || repeated || (earlier.state !== "failed" && earlier.state !== "unknown")) {
+    if (earlier?.attachmentId !== request.source.attachmentId || conflict === "repeated" || (earlier.state !== "failed" && earlier.state !== "unknown")) {
       return refuse(409, "IMAGE_EDIT_RETRY_INVALID", "only an edit of this picture that failed or whose outcome is unknown can be sent again");
     }
-  } else if (others.some((other) => other.decision === "open" && other.state === "unknown" && other.inputDigest === input.digest &&
-    JSON.stringify(other.document.region) === JSON.stringify(request.region))) {
+  }
+  if (conflict === "unknown") {
     return refuse(409, "IMAGE_EDIT_OUTCOME_UNKNOWN", "this same edit was sent before and its outcome is unknown; check it, or send it again on purpose");
   }
 
@@ -541,9 +545,7 @@ export function decideOnImageEdit(
   if (decision !== "discarded" && record.result === undefined) {
     return refuse(409, "IMAGE_EDIT_NO_RESULT", "there is no result to use");
   }
-  const builtOn = decision === "discarded" && listImageEdits(db, { principalId: ownerOf(services), attachmentId: record.attachmentId, limit: 500 })
-    .some((other) => other.decision !== "discarded" && other.document.transformations.some((step) => step.kind === "provider-edit" && step.requestId === record.requestId));
-  if (builtOn) return refuse(409, "IMAGE_EDIT_IN_USE", "a later edit of this picture is built on this result");
+  if (decision === "discarded" && imageEditInUse(db, record)) return refuse(409, "IMAGE_EDIT_IN_USE", "a later edit of this picture is built on this result");
   const released = decideImageEdit(db, { requestId: record.requestId, decision, at: now() });
   if (released.blobPath !== undefined && !blobStillReferenced(db, released.blobPath)) removeBlob({ dataDir, blobPath: released.blobPath });
   if (decision === "discarded") letGo(services, record);
@@ -567,7 +569,7 @@ export function resumeImageEditsAtStart(services: ImageEditServices): { asked: n
   const provider = imageEditProviderOf(services);
   let asked = 0;
   let unknown = 0;
-  for (const record of unsettledImageEdits(services.runtime.db)) {
+  for (const record of unsettledImageEdits(services.runtime.db, "all")) {
     if (record.reason === "not-found") continue;
     if (record.providerRequestId !== undefined && record.provider === provider.offer.id && keySaved(services, record.provider)) {
       resume(services, record);

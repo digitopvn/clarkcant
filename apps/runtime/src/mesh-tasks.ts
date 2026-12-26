@@ -26,6 +26,7 @@ import {
   costExceeds,
   dataClassOfText,
   defaultCategoriesFor,
+  isTerminal,
   maxDataClass,
   nodeIdSchema,
   protocolsOverlap,
@@ -71,7 +72,7 @@ import { INPUTS_LIFETIME_MS, approvedInputs, readmeDraftResources } from "./dele
 import { type DelegationDeps, queueBrief, taskGrant, writeGrant } from "./delegation.ts";
 import { ownerHostText, ownerLocale } from "./host-text.ts";
 import { machineName, machineNameAt, peerName, quotedWork } from "./machine-names.ts";
-import { type PeerAnswer, type PeerClientDeps, askPeerReadiness } from "./mesh-peer-client.ts";
+import { type PeerAnswer, type PeerClientDeps, askPeerReadiness, askPeerTask } from "./mesh-peer-client.ts";
 import { taskCostHere } from "./mesh-readiness.ts";
 import { type MeshTexts, meshTexts } from "./mesh-texts.ts";
 import { type NamedMachine, carriesSource, foldWords, keepsFilesHere, machineNamed } from "./mesh-words.ts";
@@ -375,49 +376,82 @@ function placesKey(resources: readonly TaskResource[]): string {
   return JSON.stringify(resources.map((resource) => [resource.kind, resource.path, resource.kind === "folder" ? resource.access : "write"].join("\u0000")).sort());
 }
 
+interface WorkToPlace {
+  goal: string;
+  resources: readonly TaskResource[];
+  conversationId: string;
+  stoppedBefore?: Instant;
+}
+
 /**
  * Work already handed to another node that may have been done there, or may still be: asking for it again would do it
  * twice. The same request while it is open; or, in the same conversation, anything on the same folders while how the
- * earlier one ended is not known — however the request is worded this time. One the person stopped with nothing sent
- * out of that node is over as far as they are concerned; `stoppedBefore` leaves out a stop made since then. Without a
- * conversation only the same request counts.
+ * earlier one ended is not known — however the request is worded this time. A stop request alone cannot clear a
+ * possible charge: the executor's report may have been lost.
  */
-function earlierRun(services: MeshServices, request: { goal: string; resources: readonly TaskResource[]; conversationId?: string; stoppedBefore?: Instant }): HomeTaskRoute | undefined {
+function earlierRun(services: MeshServices, request: WorkToPlace, checkedStop?: HomeTaskRoute): HomeTaskRoute | undefined {
   const { db, identity } = services.runtime;
   const wanted = workKey(request.goal, request.resources);
   const places = placesKey(request.resources);
-  return listOpenHandOvers(db, identity.nodeId).find((route) => {
+  return listOpenHandOvers(db, identity.nodeId, { includeUnsettledEffects: true }).find((route) => {
     const task = getTask(db, route.taskId);
     // One still waiting for the person's answer has not left.
     if (task?.activeRunId === undefined) return false;
-    if (!wentOut(route) && askedToStop(db, task, request.stoppedBefore)) return false;
     const earlier = route.document.request;
-    if (workKey(earlier.goal, earlier.resources) === wanted) return true;
-    const unknown = task.state === "uncertain" || task.state === "reconciling" || route.silentSince !== undefined;
-    return unknown && task.conversationId === request.conversationId && placesKey(earlier.resources) === places;
+    // Ended tasks only appear here if one of their effects still needs reconciliation.
+    const unknown = task.state === "uncertain" || task.state === "reconciling" || task.state === "cancel_requested" ||
+      route.silentSince !== undefined || isTerminal(task.state);
+    const overlaps = unknown && task.conversationId === request.conversationId && placesKey(earlier.resources) === places;
+    if (!overlaps && workKey(earlier.goal, earlier.resources) !== wanted) return false;
+    const checked = checkedStop?.taskId === task.taskId && checkedStop.lastKnown?.observation === route.lastKnown?.observation;
+    return !checked || !canCheckStop(route, task.state) || !askedToStop(db, task, request.stoppedBefore);
   });
 }
 
-/** Whether the person said to stop it, also when nobody was left to answer that and how it ended stayed unknown. */
-function askedToStop(db: MeshServices["runtime"]["db"], task: TaskRecord, before?: Instant): boolean {
-  if (task.state === "cancel_requested" && before === undefined) return true;
-  return taskEventDocuments(db, { taskId: task.taskId, kind: "task.state_changed", limit: 50, ...(before === undefined ? {} : { before }) }).some(
-    (change) => (change as { state?: unknown } | null)?.state === "cancel_requested",
-  );
+/** A local-only worker may still have asked for something paid. Check the executor before honouring Stop and repeat. */
+async function checkStoppedWork(services: MeshServices, route: HomeTaskRoute | undefined, client: MeshClient): Promise<HomeTaskRoute | undefined> {
+  if (!route || !canCheckStop(route, getTask(services.runtime.db, route.taskId)?.state)) return undefined;
+  // Stop and repeat can be one utterance. Delivery starts on the next turn, and a read can overtake it once.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const reply = await askPeerTask(clientOf(services, client), route.nodeId, route.taskId);
+    if (!reply.ok || !reply.answer.known || !reply.answer.effects) return undefined;
+    const { submitted, unknown, confirmed } = reply.answer.effects;
+    if (submitted + unknown + confirmed > 0) return undefined;
+    // A request to stop may still have a command awaiting review. Only the final stop follows worker and broker exit.
+    if (reply.answer.state === "cancelled") return route;
+  }
+  return undefined;
 }
 
-/** Whether the machine that ran it reported anything sent out of it, whatever became of that. */
-function wentOut(route: HomeTaskRoute): boolean {
+/** A stop in this turn must be the person's own. An uncertain hand-over never proves nothing was sent. */
+function askedToStop(db: MeshServices["runtime"]["db"], task: TaskRecord, before?: Instant): boolean {
+  return taskEventDocuments(db, { taskId: task.taskId, kind: "task.state_changed", limit: 50, ...(before === undefined ? {} : { before }) }).some((change) => {
+    const event = change as { state?: unknown } | null;
+    return event?.state === "cancel_requested";
+  });
+}
+
+/** A cancelled result envelope has no final effect counts. A live check can supply them even after it arrived. */
+function canCheckStop(route: HomeTaskRoute, state: TaskRecord["state"] | undefined): boolean {
+  return (state === "cancel_requested" || state === "cancelled") && unmeteredLocalWork(route);
+}
+
+function unmeteredLocalWork(route: HomeTaskRoute): boolean {
+  const { decision, request } = route.document;
   const effects = route.lastKnown?.effects;
-  return effects !== undefined && effects.submitted + effects.unknown + effects.confirmed > 0;
+  return decision.cost === "none" && (request.acceptedCost ?? "none") === "none" &&
+    request.allowedCategories.every((category) => category === "read" || category === "local-write") &&
+    (effects === undefined || effects.submitted + effects.unknown + effects.confirmed === 0);
 }
 
 function refusedEarlier(services: MeshServices, route: HomeTaskRoute): Refused {
   const say = meshTexts(ownerLocale(services.runtime));
-  const refused = say.rejected("EARLIER_RUN_UNSETTLED", labelOf(services, route.nodeId).label, false);
-  // Stopping it is how the person says they mean a second run. Not offered once something went out of that machine:
-  // that would be done, or paid for, twice whatever they say here.
-  const text = wentOut(route) ? refused : `${refused} ${say.stopToRepeat}`;
+  const label = labelOf(services, route.nodeId).label;
+  const refused = say.rejected("EARLIER_RUN_UNSETTLED", label, false);
+  const state = getTask(services.runtime.db, route.taskId)?.state;
+  const offerRepeat = state === "running" && route.silentSince === undefined && unmeteredLocalWork(route);
+  const text = `${refused} ${offerRepeat ? say.stopToRepeat : say.checkBeforeRepeating(label)}`;
   return { kind: "refused", code: "EARLIER_RUN_UNSETTLED", text, taskId: route.taskId };
 }
 
@@ -445,7 +479,9 @@ function auditRefusal(services: MeshServices, at: Instant, refused: Refused): Re
 export async function previewPlacement(services: MeshServices, now: () => Instant, request: MeshTaskRequest, client: MeshClient = {}): Promise<{ ok: true; decision: RouteDecision } | { ok: false; refused: Refused }> {
   const read = await readRequest(services, request);
   if (!read.ok) return read;
-  const earlier = earlierRun(services, { ...read.shape, conversationId: request.conversationId });
+  const about = { ...read.shape, conversationId: request.conversationId };
+  const checkedStop = await checkStoppedWork(services, earlierRun(services, about), client);
+  const earlier = earlierRun(services, about, checkedStop);
   if (earlier !== undefined) return { ok: false, refused: refusedEarlier(services, earlier) };
   return { ok: true, decision: (await decide(services, now, read.shape, client)).decision };
 }
@@ -470,7 +506,8 @@ export async function placeTask(
   if (!read.ok) return auditRefusal(services, now(), read.refused);
   const { shape } = read;
   const about = { ...shape, conversationId: request.conversationId, ...(input.stoppedBefore === undefined ? {} : { stoppedBefore: input.stoppedBefore }) };
-  const before = earlierRun(services, about);
+  const checkedStop = await checkStoppedWork(services, earlierRun(services, about), client);
+  const before = earlierRun(services, about, checkedStop);
   if (before !== undefined) return auditRefusal(services, now(), refusedEarlier(services, before));
 
   const placed = await decide(services, now, shape, client);
@@ -483,7 +520,7 @@ export async function placeTask(
     });
   }
   // Asked for twice at once: the one that was written down while the nodes were answering is the one there is.
-  const meanwhile = earlierRun(services, about);
+  const meanwhile = earlierRun(services, about, checkedStop);
   if (meanwhile !== undefined) return auditRefusal(services, now(), refusedEarlier(services, meanwhile));
 
   const taskId = (input.taskId ?? services.conductor.newId("task")) as TaskRecord["taskId"];
@@ -591,12 +628,15 @@ async function goOn(services: MeshServices, now: () => Instant, taskId: string, 
   };
   const placed = decided ?? (await decide(services, now, shape, client));
   const wanted: MeshInput[] = route.document.inputs.map(({ artifactId, digest, placeIn }) => ({ artifactId, digest, ...(placeIn === undefined ? {} : { placeIn }) }));
-  const files = await approvedInputs({ db, dataDir, ownerPrincipalId: identity.ownerPrincipalId, say }, getTask(db, taskId)?.conversationId ?? "", wanted);
-  const state = getTask(db, taskId)?.state;
+  const conversationId = getTask(db, taskId)?.conversationId ?? "";
+  const files = await approvedInputs({ db, dataDir, ownerPrincipalId: identity.ownerPrincipalId, say }, conversationId, wanted);
+  const about = { goal: request.goal, resources: request.resources, conversationId };
+  const checkedStop = await checkStoppedWork(services, earlierRun(services, about), client);
+  const task = getTask(db, taskId);
   // Stopped, or gone on by another call, while the node was answering or the files were read.
-  if (state !== "resolving" && state !== "dispatched") return { kind: "refused", code: "NOT_STARTED", text: say.noLongerWaiting, taskId };
+  if (task?.state !== "resolving" && task?.state !== "dispatched") return { kind: "refused", code: "NOT_STARTED", text: say.noLongerWaiting, taskId };
   // The same work asked for twice waits on two questions. Once it left on the answer to one, the other starts nothing.
-  const earlier = decided === undefined ? earlierRun(services, { goal: request.goal, resources: request.resources }) : undefined;
+  const earlier = earlierRun(services, about, checkedStop);
   if (earlier !== undefined) return failBeforeLeaving(services, now, route, "EARLIER_RUN_UNSETTLED", refusedEarlier(services, earlier).text, route.document.decision);
   const decision: RouteDecision = decided === undefined && placed.outcome.ok ? { ...route.document.decision, cost: placed.decision.cost, decidedAt: placed.decision.decidedAt } : placed.decision;
   if (!placed.outcome.ok) return failBeforeLeaving(services, now, route, placed.outcome.code, decision.reason, decision);
@@ -607,7 +647,7 @@ async function goOn(services: MeshServices, now: () => Instant, taskId: string, 
   const { cost } = placed.readiness;
   const costRises = costExceeds(cost, request.acceptedCost ?? costWithoutAsking(services));
   if (costRises || (files.inputs.length > 0 && !request.filesApproved)) {
-    if (state === "dispatched") return failBeforeLeaving(services, now, route, "TERMS_CHANGED", say.rejected("TERMS_CHANGED", labelOf(services, route.nodeId).label, false), decision);
+    if (task.state === "dispatched") return failBeforeLeaving(services, now, route, "TERMS_CHANGED", say.rejected("TERMS_CHANGED", labelOf(services, route.nodeId).label, false), decision);
     return askTerms(services, now, route, { cost, costRises, decision });
   }
   return handOver(services, now, route, { ...route.document, decision }, placed.readiness);

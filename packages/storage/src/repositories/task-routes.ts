@@ -54,6 +54,10 @@ export interface TaskLastKnown {
   state: TaskState;
   ran?: boolean;
   effects?: TaskEffectCounts;
+  /** Local order of observations. A request in flight can see that another answer overtook it, regardless of clocks. */
+  observation?: number;
+  /** A worker stopped after starting, but the result envelope carried no final count of its external effects. */
+  checkEffects?: true;
   /** When it said so, by its own clock. */
   saidAt?: Instant;
 }
@@ -134,19 +138,31 @@ const sentOut = (effects: TaskEffectCounts | undefined): number => (effects === 
  * knows it, and is what is shown.
  *
  * Never moves back: a message that was queued before a newer answer and arrives after it says nothing new, except that
- * something was sent out, which is never missed. `asked` marks the answer to a question just put to it, which is its
- * newest word even after its clock was set back. What it said before about effects outside it stands until it says
- * otherwise. Answers whether any of it was kept.
+ * something was sent out, which is never missed. A direct answer may supersede the observation it was asked about
+ * even if the other machine set its clock back. It cannot erase a report received while the question was in flight.
+ * Answers whether any of it was kept.
  */
-export function recordTaskLastKnown(db: Database, input: { taskId: string; known: TaskLastKnown; saidAt: Instant; at: Instant; asked?: true }): boolean {
+export function recordTaskLastKnown(db: Database, input: {
+  taskId: string; known: TaskLastKnown; saidAt: Instant; at: Instant; asked?: true; afterObservation?: number;
+}): boolean {
   const route = getTaskRoute(db, input.taskId);
   if (route === undefined) return false;
   const { lastKnown: before, lastKnownAt: beforeAt } = route;
+  const observation = before?.observation ?? 0;
+  const overtaken = input.afterObservation !== undefined && input.afterObservation !== observation;
+  // A queued report may predate a direct answer even if its timestamp is later. Only a current check can
+  // establish that a request did not go through or clear a stopped worker's outstanding effect check.
+  const currentCheck = input.asked && input.afterObservation === observation;
+  if (!currentCheck && input.known.effects !== undefined && sentOut(input.known.effects) < sentOut(before?.effects)) return false;
   let known: TaskLastKnown = { ...(before?.effects === undefined ? {} : { effects: before.effects }), ...input.known, saidAt: input.saidAt };
-  if (input.asked !== true && before?.saidAt !== undefined && Date.parse(input.saidAt) < Date.parse(before.saidAt)) {
+  const stopped = known.state === "cancelled" && known.ran !== undefined;
+  if ((before?.checkEffects && (!currentCheck || !input.known.effects)) || (stopped && known.ran && !input.known.effects)) known.checkEffects = true;
+  const older = !input.asked && !stopped && before?.saidAt !== undefined && Date.parse(input.saidAt) < Date.parse(before.saidAt);
+  if (before && (overtaken || older)) {
     if (input.known.effects === undefined || sentOut(input.known.effects) <= sentOut(before.effects)) return false;
     known = { ...before, ran: true, effects: input.known.effects };
   }
+  known.observation = observation + 1;
   const at = beforeAt !== undefined && Date.parse(beforeAt) > Date.parse(input.at) ? beforeAt : input.at;
   db.prepare("UPDATE task_routes SET last_known = ?, last_known_at = ?, updated_at = ? WHERE task_id = ?").run(toJson(known), at, at, input.taskId);
   return true;
@@ -175,14 +191,22 @@ export function listExecutorTasksAwaitingInputs(db: Database): string[] {
   ).map((row) => row.task_id);
 }
 
-/** Every task placed on a node other than `hereNodeId` that has not ended here, newest first, however long ago it was placed. */
-export function listOpenHandOvers(db: Database, hereNodeId: string): HomeTaskRoute[] {
+/** A worker can finish before a request it sent has been reconciled. */
+export function awaitingTaskEffects(known: TaskLastKnown | undefined): boolean {
+  return known?.checkEffects === true || (known?.effects !== undefined && known.effects.submitted + known.effects.unknown > 0);
+}
+
+/** Every task placed elsewhere that is still open, optionally including ended runs with unresolved effects. */
+export function listOpenHandOvers(db: Database, hereNodeId: string, options: { includeUnsettledEffects?: boolean } = {}): HomeTaskRoute[] {
   return allRows<TaskRouteRow>(
     db,
     `SELECT r.* FROM task_routes r JOIN tasks t ON t.task_id = r.task_id
-      WHERE r.role = 'home' AND r.node_id <> ? AND t.state NOT IN ('succeeded','failed','cancelled')
+      WHERE r.role = 'home' AND r.node_id <> ? AND (t.state NOT IN ('succeeded','failed','cancelled')
+        OR (? AND (json_extract(r.last_known, '$.checkEffects') = 1
+          OR json_extract(r.last_known, '$.effects.submitted') > 0 OR json_extract(r.last_known, '$.effects.unknown') > 0)))
       ORDER BY r.created_at DESC, r.rowid DESC`,
     hereNodeId,
+    options.includeUnsettledEffects ? 1 : 0,
   ).map(fromRow).filter((route): route is HomeTaskRoute => route.role === "home");
 }
 

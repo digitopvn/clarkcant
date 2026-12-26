@@ -57,7 +57,51 @@ describe("the last another machine said about a task", () => {
     hears("10:05:00", "10:05:00", "running", sent(1));
     expect(hears("10:06:00", "10:06:00", "running")).toBe(true);
     expect(known()?.effects).toEqual(sent(1));
-    expect(hears("10:07:00", "10:07:00", "running", sent(0))).toBe(true);
+    expect(recordTaskLastKnown(db, {
+      taskId: TASK, known: { state: "running", effects: sent(0) }, saidAt: clock("10:07:00"), at: clock("10:07:00"),
+      asked: true, afterObservation: known()!.observation!,
+    })).toBe(true);
     expect(known()?.effects).toEqual(sent(0));
+  });
+
+  it("keeps a submission seen directly when a queued empty report arrives with a later clock reading", () => {
+    expect(recordTaskLastKnown(db, {
+      taskId: TASK, known: { state: "running", effects: sent(1) }, saidAt: clock("09:30:00"), at: clock("10:01:00"),
+      asked: true, afterObservation: 0,
+    })).toBe(true);
+    expect(hears("10:30:00", "10:02:00", "running", sent(0))).toBe(false);
+    expect(known()).toMatchObject({ effects: sent(1), observation: 1 });
+    expect(recordTaskLastKnown(db, {
+      taskId: TASK, known: { state: "running", effects: sent(0) }, saidAt: clock("09:32:00"), at: clock("10:03:00"),
+      asked: true, afterObservation: 1,
+    })).toBe(true);
+    expect(known()?.effects).toEqual(sent(0));
+  });
+
+  it("only lets a fresh check clear a submission, even when the peer changes its clock", () => {
+    hears("10:00:00", "10:00:00", "running", sent(0));
+    const before = known()!.observation!;
+    hears("10:00:00", "10:00:00", "running", sent(1));
+    const late = { taskId: TASK, known: { state: "running", effects: sent(0) }, saidAt: clock("10:03:00"), at: clock("10:03:00"), asked: true } as const;
+    expect(recordTaskLastKnown(db, late)).toBe(false);
+    expect(recordTaskLastKnown(db, { ...late, afterObservation: before })).toBe(false);
+    expect(known()?.effects).toEqual(sent(1));
+    const current = known()!.observation!;
+    expect(recordTaskLastKnown(db, { ...late, afterObservation: current, saidAt: clock("09:30:00") })).toBe(true);
+    expect(known()?.effects).toEqual(sent(0));
+  });
+
+  it("does not let a late pending report overwrite a confirmation or a stop after the worker ran", () => {
+    hears("10:30:00", "10:00:00", "running", sent(1));
+    const before = known()!.observation!;
+    hears("10:31:00", "10:01:00", "running", sent(0, 1));
+    expect(recordTaskLastKnown(db, {
+      taskId: TASK, known: { state: "cancelled", ran: true }, saidAt: clock("09:30:00"), at: clock("10:02:00"),
+    })).toBe(true);
+    expect(recordTaskLastKnown(db, {
+      taskId: TASK, known: { state: "running", effects: sent(1) }, saidAt: clock("10:32:00"), at: clock("10:03:00"),
+      asked: true, afterObservation: before,
+    })).toBe(false);
+    expect(known()).toMatchObject({ state: "cancelled", effects: sent(0, 1), checkEffects: true });
   });
 });
