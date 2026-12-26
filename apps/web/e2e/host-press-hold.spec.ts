@@ -9,8 +9,10 @@ import { box, composer, middle, send, test, type Bench } from "./canvas-bench.ts
  * Every press here is a real pointer or touch press on the real page.
  */
 
-/** Slower than a double press, quicker than the second of quiet a held button asks for. */
-const STEADY_MS = 700;
+/** From one tap to the next: well inside the second of quiet a held button asks for, on a slow machine too. */
+const STEADY_MS = 450;
+/** Longer than a widget's ground is remembered. */
+const TAPPING_MS = 12_000;
 /** Past the second of quiet. */
 const A_PAUSE_MS = 1_500;
 
@@ -39,6 +41,7 @@ test.describe("on a phone", () => {
   test.use({ hasTouch: true });
 
   test("steady taps on an approval the canvas was over never find it looking ready and doing nothing", async ({ bench }) => {
+    test.slow();
     const { page, api } = bench;
     await page.setViewportSize({ width: 390, height: 844 });
     await api("POST", "/packages/install", { packageId: "com.example.frame-widget", version: "1.0.0", localDigest: "sha256:frame-widget-digest" });
@@ -53,12 +56,16 @@ test.describe("on a phone", () => {
 
     await expect(approve).toHaveAttribute("aria-disabled", "true");
     const spot = middle(await box(approve));
-    // Longer than a widget's ground is remembered: the wait ends when the tapping does, not before.
-    for (let tap = 0; tap < 18; tap += 1) {
+    // Longer than the widget's ground is remembered: the wait ends when the tapping does, not before.
+    const began = Date.now();
+    for (let tap = 1; Date.now() - began < TAPPING_MS; tap += 1) {
+      const tapped = Date.now();
       await page.touchscreen.tap(spot.x, spot.y);
-      await page.waitForTimeout(STEADY_MS);
-      expect(await approve.getAttribute("aria-disabled"), `after tap ${String(tap + 1)}`).toBe("true");
-      expect(await opacity(approve), "and it looks held").toBeLessThan(1);
+      // Read in one go, so the look does not stretch the time to the next tap.
+      const seen = await approve.evaluate((element) => ({ held: element.getAttribute("aria-disabled"), opacity: Number(getComputedStyle(element).opacity) }));
+      expect(seen.held, `after tap ${String(tap)}`).toBe("true");
+      expect(seen.opacity, "and it looks held").toBeLessThan(1);
+      await page.waitForTimeout(Math.max(0, STEADY_MS - (Date.now() - tapped)));
     }
     await expect(page.locator("[data-tool-name='run_command']")).toHaveCount(0);
 
@@ -137,9 +144,9 @@ test("Save pressed twice does not carry on to save over a note that was saved el
   await page.waitForTimeout(400);
   const mine = note.getByRole("button", { name: "Lưu bản của tôi" });
   await expect(mine).toBeVisible();
-  const under = await box(mine);
-  expect(spot.x >= under.x && spot.x <= under.x + under.width && spot.y >= under.y && spot.y <= under.y + under.height, "the choice arrives under the pointer").toBe(true);
-  await page.mouse.click(spot.x, spot.y);
+  // Where the choice stands depends on the fonts of the machine; a second press reaching it too soon does nothing wherever it is.
+  const choice = middle(await box(mine));
+  await page.mouse.click(choice.x, choice.y);
   await page.waitForTimeout(1_000);
   await expect(note.locator("[data-note-status]")).toHaveAttribute("data-note-status", "conflict");
   await expect(note.locator("[data-note-newer]")).toContainText("Chữ mới hơn ở cửa sổ hai");
