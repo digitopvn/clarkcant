@@ -11,6 +11,9 @@ sự đồng ý ở B09 bên dưới vẫn áp dụng cho mọi chế độ xem.
 
 ## Unreleased
 
+- When you unpair a computer, Clark marks an unanswered handover as unknown even if its retry timer was just reset.
+- Khi bạn ngừng ghép cặp, Clark đánh dấu việc chưa có hồi đáp là chưa rõ kết quả, kể cả khi vừa đặt lại thời gian chờ gửi lại.
+
 - On a tablet, the first tap after dragging a crop now attaches the selected region. The original picture stays on the device until you choose to upload it.
 - Trên máy tính bảng, bạn chỉ cần chạm một lần sau khi kéo chọn để đính kèm vùng ảnh. Ảnh gốc vẫn ở trên máy cho đến khi bạn chọn tải lên.
 

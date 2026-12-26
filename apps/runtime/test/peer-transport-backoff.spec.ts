@@ -162,6 +162,23 @@ describe("deliverPending backoff", () => {
     expect(lastOutcome?.deadLettered).toEqual([{ messageId: "msg_1", peerNodeId: "node_b", kind: "cancel.request", refusedByPeer: true }]);
   });
 
+  it("settles revoked messages during backoff without retrying or exceeding the requested scope", async () => {
+    let calls = 0;
+    const transport = deps(async () => {
+      calls += 1;
+      throw new Error("reply lost");
+    });
+    for (let i = 1; i <= 3; i++) await sendToPeer(transport, envelope(`msg_${i}`, i));
+    expect(calls).toBe(3);
+    const revoked = { ...transport, peerFor: () => ({ ...PEER, revokedAt: now }) };
+    const one = await deliverPending(revoked, { only: "msg_2" });
+    expect(one.deadLettered).toEqual([{ messageId: "msg_2", peerNodeId: "node_b", kind: "cancel.request", refusedByPeer: false }]);
+    const batch = await deliverPending({ ...revoked, batchSize: 1 });
+    expect(batch.deadLettered?.map((entry) => entry.messageId)).toEqual(["msg_1"]);
+    expect((await deliverPending(revoked)).deadLettered?.map((entry) => entry.messageId)).toEqual(["msg_3"]);
+    expect(calls).toBe(3);
+  });
+
   it("gives up at once on a message to a peer whose pairing was revoked, without dialling it", async () => {
     let calls = 0;
     const counting = (async (): Promise<Response> => {
