@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync,
-  readSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statfsSync, statSync, symlinkSync, writeFileSync, writeSync, type Dirent,
+  readSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statfsSync, statSync, symlinkSync, writeFileSync, writeSync,
 } from "node:fs";
 import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -10,7 +10,9 @@ import { DatabaseSync } from "node:sqlite";
 import { createBackup, digestOfFile, digestOfOpened, verifyBackup, type BackupManifest } from "./backup.ts";
 import { openDatabase } from "./db.ts";
 import { MIGRATIONS, recordedOldestBuild } from "./migrate.ts";
-import { ChangedMeanwhile, everythingBelow, holdFolder, openFile, openFileBelow, readLink, type HeldFolder } from "./read-without-links.ts";
+import {
+  ChangedMeanwhile, entriesOf, everythingBelow, holdFolder, kindOf, openFile, openFileBelow, readLink, type Entry, type HeldFolder,
+} from "./read-without-links.ts";
 
 /**
  * A copy of everything a node keeps, and the way back from one.
@@ -79,7 +81,10 @@ export interface DataFolderManifest extends BackupManifest {
   label: string;
   files: CopiedFile[];
   links: { path: string; to: string }[];
-  /** What was there and could not be read, or changed into something else while it was being copied. */
+  /**
+   * What was there and is not in the copy: it could not be read, changed into something else while it was being copied,
+   * or is something a copy cannot hold.
+   */
   unread: string[];
 }
 
@@ -159,29 +164,40 @@ function setMode(path: string, mode: number): void {
 type Found = {
   /** Below the data folder, with forward slashes. */
   path: string;
-  kind: "file" | "link" | "closed" | "changed" | "other";
+  /** `skipped`: there, and not something that is copied. */
+  kind: "file" | "link" | "skipped";
   /** A path that reaches it without a link on the way, good until the next one is asked for. */
   at: string;
 };
 
-function kindOf(entry: Pick<Dirent, "isDirectory" | "isFile" | "isSymbolicLink">): "folder" | "file" | "link" | "other" {
-  return entry.isDirectory() ? "folder" : entry.isFile() ? "file" : entry.isSymbolicLink() ? "link" : "other";
-}
-
 const isLeftOut = (path: string): boolean => LEFT_OUT.has(path) || isLeftByRestore(path);
 
+/** Where package services write. What is there can be anything at all, under any name. */
+const isServiceData = (path: string): boolean => path.startsWith(`${SERVICES}/`);
+
+/** What is wrong with the disk or with the node itself, which no one file is the cause of. */
+const NODE_TROUBLE: ReadonlySet<string> = new Set(["ENOSPC", "EDQUOT", "EROFS", "EMFILE", "ENFILE", "ENOMEM"]);
+
+/** Whether what went wrong leaves out this one file or folder, rather than ending the whole copy. */
+function isItsOwnTrouble(path: string, cause: unknown): boolean {
+  if (path === IDENTITY) return false;
+  if (cause instanceof ChangedMeanwhile || isForbidden(cause)) return true;
+  const code = codeOf(cause);
+  return isServiceData(path) && code !== undefined && !NODE_TROUBLE.has(code);
+}
+
 /**
- * Everything below a data folder except what is left out. A folder that goes away meanwhile has nothing in it, and one
- * this account may not read is named instead of ending the whole copy.
+ * Everything below a data folder except what is left out. A folder that goes away meanwhile has nothing in it, and what
+ * cannot be copied is named instead of ending the whole copy.
  *
  * A link right in the data folder is followed: that is how a person keeps `blobs` on a larger disk, and it is the node's
  * all the same. One further down is part of what the node keeps, and stays a link: also one that a running service puts
  * there while the folder is walked.
  */
 function* walk(root: string): Generator<Found> {
-  let entries: Dirent[];
+  let entries: Entry[];
   try {
-    entries = readdirSync(root, { withFileTypes: true });
+    entries = entriesOf(root);
   } catch (cause) {
     if (isMissing(cause)) return;
     throw cause;
@@ -189,7 +205,11 @@ function* walk(root: string): Generator<Found> {
   for (const entry of entries) {
     const path = entry.name;
     if (isLeftOut(path)) continue;
-    let kind = kindOf(entry);
+    if (!entry.whole) {
+      yield { path, kind: "skipped", at: "" };
+      continue;
+    }
+    let { kind } = entry;
     if (kind === "link") {
       const leadsTo = statSync(join(root, path), { throwIfNoEntry: false });
       if (leadsTo !== undefined) kind = kindOf(leadsTo);
@@ -204,41 +224,64 @@ function* walk(root: string): Generator<Found> {
       }
     }
     if (kind === "folder") yield* walkBelow(path, at);
-    else yield { path, kind, at };
+    else yield { path, kind: kind === "other" ? "skipped" : kind, at };
   }
 }
 
-function* walkBelow(below: string, reached: string): Generator<Found> {
-  let folder: HeldFolder | undefined;
-  try {
-    let entries: Dirent[];
+/** How deep folders are followed. Each level on the way down is a folder held open, and a node nests only a few. */
+const DEEPEST = 256;
+
+/**
+ * A folder and all below it. It keeps its own list of the folders on the way down: calls inside calls run out of room
+ * in a folder that somebody nested a few thousand deep.
+ */
+function* walkBelow(top: string, reached: string): Generator<Found> {
+  const open: { path: string; folder: HeldFolder; entries: Iterator<Entry> }[] = [];
+  /** Go into a folder, or say that it is skipped. */
+  function* enter(path: string, at: string): Generator<Found> {
+    let folder: HeldFolder | undefined;
     try {
-      folder = holdFolder(reached);
-      entries = folder.entries();
+      if (open.length < DEEPEST) {
+        folder = holdFolder(at);
+        open.push({ path, folder, entries: folder.entries().values() });
+        return;
+      }
     } catch (cause) {
+      folder?.close();
       if (isMissing(cause)) return;
-      if (!(cause instanceof ChangedMeanwhile) && !isForbidden(cause)) throw cause;
-      yield { path: below, kind: cause instanceof ChangedMeanwhile ? "changed" : "closed", at: reached };
-      return;
+      if (!isItsOwnTrouble(path, cause)) throw cause;
     }
-    for (const entry of entries) {
-      const path = `${below}/${entry.name}`;
+    yield { path, kind: "skipped", at };
+  }
+  try {
+    yield* enter(top, reached);
+    for (let here = open.at(-1); here !== undefined; here = open.at(-1)) {
+      const next = here.entries.next();
+      if (next.done === true) {
+        open.pop();
+        here.folder.close();
+        continue;
+      }
+      const entry = next.value;
+      const path = `${here.path}/${entry.name}`;
       // Half of a lock that was being written as the copy was made is not a lock.
-      if (isLeftOut(path) || (below === LOCKS && path.endsWith(".partial"))) continue;
-      const kind = kindOf(entry);
-      if (kind === "folder") yield* walkBelow(path, folder.at(entry.name));
-      else yield { path, kind, at: folder.at(entry.name) };
+      if (isLeftOut(path) || (here.path === LOCKS && path.endsWith(".partial"))) continue;
+      const at = here.folder.at(entry.name);
+      if (!entry.whole || entry.kind === "other") yield { path, kind: "skipped", at };
+      else if (entry.kind === "folder") yield* enter(path, at);
+      else yield { path, kind: entry.kind, at };
     }
   } finally {
-    folder?.close();
+    for (const { folder } of open) folder.close();
   }
 }
 
 /**
  * Copy one open file, close it, and say what was copied. A copy is readable by its owner alone, whatever the original
- * was.
+ * was. No more than `size` is taken, which is how long the file was when it was opened: one that is being added to would
+ * otherwise never be done.
  */
-function copyFile(from: number, target: string): { bytes: number; digest: string } {
+function copyFile(from: number, target: string, size = fstatSync(from).size): { bytes: number; digest: string } {
   try {
     mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
     const to = openSync(target, "wx+", 0o600);
@@ -246,7 +289,9 @@ function copyFile(from: number, target: string): { bytes: number; digest: string
       const hash = createHash("sha256");
       const piece = Buffer.allocUnsafe(1 << 20);
       let bytes = 0;
-      for (let read = readSync(from, piece); read > 0; read = readSync(from, piece)) {
+      while (bytes < size) {
+        const read = readSync(from, piece, 0, Math.min(piece.length, size - bytes), null);
+        if (read === 0) break;
         const part = piece.subarray(0, read);
         for (let written = 0; written < read; ) written += writeSync(to, part, written);
         hash.update(part);
@@ -308,25 +353,45 @@ const sizeOf = (path: string): number => {
 
 /** What is free where a folder is or would be. Unknown on a disk that does not say. */
 function freeAt(folder: string): number | undefined {
+  let there = folder;
+  while (!existsSync(there) && dirname(there) !== there) there = dirname(there);
   try {
-    const { bavail, blocks, bsize } = statfsSync(existsSync(folder) ? folder : dirname(folder));
+    const { bavail, blocks, bsize } = statfsSync(there);
     return blocks > 0 ? bavail * bsize : undefined;
   } catch {
     return undefined;
   }
 }
 
-/** Asked before the first byte is written: a disk filled to the end is trouble for everything else on it too. */
-function refuseWithoutSpace(dataDir: string, parent: string, beforeUpdate: boolean): void {
+/** Kept free beside what services keep, at most. */
+const SPARE_BYTES = 256 * 1024 * 1024;
+
+/**
+ * Asked before the first byte is written: a disk filled to the end is trouble for everything else on it too. It answers
+ * how much is left for what package services keep. Theirs is copied only as far as it fits, so that one file made to
+ * look enormous does not stand in the way of a copy of everything else.
+ */
+function roomForServiceData(dataDir: string, parent: string, beforeUpdate: boolean): number {
   const free = freeAt(parent);
-  if (free === undefined) return;
+  if (free === undefined) return Number.POSITIVE_INFINITY;
   const database = [DATABASE, `${DATABASE}-wal`].reduce((sum, name) => sum + sizeOf(join(dataDir, name)), 0);
   let files = 0;
-  for (const { kind, at } of walk(dataDir)) if (kind === "file") files += sizeOf(at);
+  for (const { path, kind, at } of walk(dataDir)) if (kind === "file" && !isServiceData(path)) files += sizeOf(at);
   // The step that follows may write every page of the database once more before the old ones are let go.
   const needs = files + database * (beforeUpdate ? 2 : 1);
   if (free < needs) throw new DataFolderError({ why: "no-space", folder: parent, needs, free });
+  return Math.max(0, free - needs - Math.min(SPARE_BYTES, free / 20));
 }
+
+/** The longest path the system takes. */
+const LONGEST_PATH = process.platform === "win32" ? 32_000 : process.platform === "darwin" ? 1_023 : 4_095;
+
+/**
+ * Whether a restore can write this. It puts the copy together below `backups`, where every path is longer than it was,
+ * and one that is too long there would end the whole restore.
+ */
+const fitsARestore = (dataDir: string, path: string): boolean =>
+  Buffer.byteLength(join(resolve(dataDir), BACKUPS, `${RESTORING}0000-00-00T00-00-00Z-000.partial`, path)) <= LONGEST_PATH;
 
 /** Wait until a file or a folder is on the disk itself, where a power cut leaves it. */
 export function flushToDisk(path: string): void {
@@ -371,7 +436,7 @@ export function backUpDataFolder({ dataDir, into, now, beforeUpdate = false, not
   const createdAt = now();
   let partial: string | undefined;
   try {
-    refuseWithoutSpace(dataDir, parent, beforeUpdate);
+    let room = roomForServiceData(dataDir, parent, beforeUpdate);
     mkdirSync(parent, { recursive: true, mode: 0o700 });
     const name = freeName(parent, `${beforeUpdate ? BEFORE_UPDATE : ""}${stampOf(createdAt)}`);
     // Named as unfinished until everything is in it, so a copy that was cut off is never taken for one.
@@ -400,10 +465,23 @@ export function backUpDataFolder({ dataDir, into, now, beforeUpdate = false, not
     for (const { path, kind, at } of walk(dataDir)) {
       const target = join(partial, FILES, ...path.split("/"));
       try {
-        if (kind === "closed" || kind === "changed") unread.push(path);
-        else if (kind === "link") links.push({ path, to: readLink(at) });
-        else if (kind === "file") {
-          let copied = copyFile(openFile(at), target);
+        if (kind === "skipped" || !fitsARestore(dataDir, path)) unread.push(path);
+        else if (kind === "link") {
+          const to = readLink(at);
+          if (to === undefined) unread.push(path);
+          else links.push({ path, to });
+        } else {
+          const from = openFile(at);
+          const { size } = fstatSync(from);
+          if (isServiceData(path)) {
+            if (size > room) {
+              closeSync(from);
+              unread.push(path);
+              continue;
+            }
+            room -= size;
+          }
+          let copied = copyFile(from, target, size);
           if (path.startsWith("sessions/") && path.endsWith(".jsonl") && dropHalfLine(target)) {
             copied = { bytes: readFileSync(target).byteLength, digest: digestOfFile(target) };
           }
@@ -412,8 +490,9 @@ export function backUpDataFolder({ dataDir, into, now, beforeUpdate = false, not
       } catch (cause) {
         if (isMissing(cause)) continue;
         // What a service changed into something else meanwhile is named, not followed.
-        if (path === IDENTITY || !(isForbidden(cause) || cause instanceof ChangedMeanwhile)) throw cause;
-        rmSync(target, { force: true });
+        if (!isItsOwnTrouble(path, cause)) throw cause;
+        // What was half written is cleared away. Not under a name that is taken: some disks take two names for one.
+        if (codeOf(cause) !== "EEXIST" && existsSync(target)) rmSync(target, { force: true });
         unread.push(path);
       }
     }
@@ -505,12 +584,12 @@ function isServiceFolder(path: string): boolean {
   return parts.length <= 3 && parts[0]?.toUpperCase().toLowerCase() === SERVICES;
 }
 
-/** Where the link at this path leads, or undefined when there is no link there. */
-function linkedTo(path: string): string | undefined {
+/** Whether there is a link at this path that leads exactly there. */
+function isLinkTo(path: string, to: string): boolean {
   try {
-    return readlinkSync(path);
+    return readlinkSync(path, { encoding: "buffer" }).equals(Buffer.from(to));
   } catch {
-    return undefined;
+    return false;
   }
 }
 
@@ -867,7 +946,7 @@ function moveIn({ folder, manifest, dataDir, now, refuseInUse }: {
     for (const { path, to } of manifest.links.filter((link) => link.path !== LOCKS && !isLock(link.path))) {
       const parts = path.split("/");
       // A link here decides what a service is given, so a copy cannot bring one: only one the person has stays.
-      if (isServiceFolder(path) && linkedTo(join(dataDir, ...parts)) !== to) {
+      if (isServiceFolder(path) && !isLinkTo(join(dataDir, ...parts), to)) {
         notLinked.push(path);
         continue;
       }

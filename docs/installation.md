@@ -535,7 +535,11 @@ Or press **Back up now** in Settings → Experience → Backups. Both write a fo
   (`services/<package>/<facet>`) unless the data directory already has that very link, and says which it left out. On Windows a file can only be checked after it is opened, so this guard
   is weaker there than on Linux and macOS.
 - **Where the command looks:** in `~/.clarkcant` and in the checkout's `.data`, unless `--data-dir` names another folder.
-  When both hold data it asks which one you mean. A folder it may not read is left out of the copy and named.
+  When both hold data it asks which one you mean.
+- **What cannot be copied** is left out and named, and the rest is copied: a file or folder the command may not read; a
+  pipe or a socket; a name, or where a link leads, that is not text (UTF-8); a folder nested more than 256 deep; a path
+  too long to be restored; and, in what package services keep (`services/`), a file larger than the free space left for
+  it. A file that is being added to is copied as far as it went when the copy reached it.
 - Do not copy the data directory by hand while Clark runs. A database copied while the node writes to it can open without
   an error and still be wrong.
 

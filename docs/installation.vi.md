@@ -525,8 +525,11 @@ Hoặc bấm **Sao lưu ngay** ở Cài đặt → Trải nghiệm → Sao lưu.
   liên kết đó, và lệnh nêu những liên kết bị bỏ qua. Trên Windows chỉ kiểm
   tra được tệp sau khi đã mở, nên lớp chặn này ở đó yếu hơn trên Linux và macOS.
 - **Lệnh tìm dữ liệu ở đâu:** ở `~/.clarkcant` và ở `.data` của checkout, trừ khi `--data-dir` chỉ ra thư mục khác. Khi cả hai
-  đều có dữ liệu, lệnh hỏi bạn muốn thư mục nào. Thư mục mà lệnh không có quyền đọc thì không có trong bản sao, và được nêu
-  tên.
+  đều có dữ liệu, lệnh hỏi bạn muốn thư mục nào.
+- **Thứ không sao chép được** bị bỏ qua và được nêu tên, phần còn lại vẫn được sao chép: tệp hoặc thư mục mà lệnh không
+  có quyền đọc; pipe hoặc socket; tên, hoặc đích của liên kết, không phải là văn bản (UTF-8); thư mục lồng sâu quá 256
+  cấp; đường dẫn dài quá mức khôi phục được; và, trong phần dữ liệu của service của gói (`services/`), tệp lớn hơn chỗ
+  trống còn lại cho nó. Tệp đang được ghi thêm thì chỉ được chép đến độ dài nó có lúc bản sao đi tới.
 - Đừng tự chép thư mục dữ liệu trong lúc Clark đang chạy. Database được chép trong lúc node đang ghi có thể mở được bình
   thường mà nội dung vẫn sai.
 

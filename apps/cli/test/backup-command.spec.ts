@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -127,6 +128,17 @@ describe("clarkcant backup", () => {
   ])("says what the commands are for %j, and does nothing", async (argv) => {
     expect(await clarkcant(argv)).toMatchObject({ status: 1, out: "", err: expect.stringContaining("backup has four commands") });
     expect(existsSync(join(data, "backups"))).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")("prints the names a package service chose without letting them act on the terminal", async () => {
+    const held = join(data, "services", "pkg", "facet");
+    mkdirSync(held, { recursive: true });
+    execFileSync("mkfifo", [join(held, "\u001b[2Jgone\nBacked up")]);
+
+    const made = await clarkcant(["backup"]);
+
+    expect(made.err).toContain("not in the copy:\n  services/pkg/facet/\uFFFD[2Jgone\uFFFDBacked up");
+    expect(made.err).not.toContain("\u001b");
   });
 
   it("refuses a folder a script left empty, instead of taking another one", async () => {

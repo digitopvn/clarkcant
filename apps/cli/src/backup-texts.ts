@@ -35,6 +35,12 @@ const when = (instant: string, locale: string): string => {
   return Number.isNaN(at.getTime()) ? instant : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
 };
 
+/** A path on one line, with nothing in it that a terminal would act on. A package service chooses some of these names. */
+const onOneLine = (path: string): string => {
+  const plain = path.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "\uFFFD");
+  return plain.length > 200 ? `${plain.slice(0, 80)}…${plain.slice(-100)}` : plain;
+};
+
 const some = (lines: readonly string[]): string =>
   [...lines.slice(0, 10).map((line) => `  ${line}`), ...(lines.length > 10 ? [`  … +${String(lines.length - 10)}`] : [])].join("\n");
 
@@ -48,10 +54,10 @@ const EN: BackupTexts = {
       "",
       `To go back to it, stop Clark and run: ${command(`backup restore ${own ? backup.name : backup.folder}`)}`,
     ].join("\n"),
-  unread: (paths) => `These could not be read when the copy was made, so they are not in it:\n${some(paths)}`,
+  unread: (paths) => `These could not be copied, so they are not in the copy:\n${some(paths.map(onOneLine))}`,
   notLinked: (paths) =>
     `The copy lists these links where a package service's folder goes. They were not made, because a copy does not choose what a service is given. ` +
-    `If you made them yourself, make them again:\n${some(paths)}`,
+    `If you made them yourself, make them again:\n${some(paths.map(onOneLine))}`,
   whichFolder: (folders) => `Clark keeps data in more than one folder here. Say which one you mean with --data-dir. Nothing was changed.\n${some(folders)}`,
   noFolder: (places) => `Clark has no data here yet. Say which folder to put the copy in with --data-dir: the one Clark starts with. These are the usual ones:\n${some(places)}`,
   setupKeys: (file) => `The keys you gave during setup are in ${file}, which is not in the backup. Copy that file yourself.`,
@@ -117,10 +123,10 @@ const VI: BackupTexts = {
       "",
       `Để quay lại bản này, tắt Clark rồi chạy: ${command(`backup restore ${own ? backup.name : backup.folder}`)}`,
     ].join("\n"),
-  unread: (paths) => `Lúc sao lưu không đọc được những mục sau, nên chúng không có trong bản sao:\n${some(paths)}`,
+  unread: (paths) => `Những mục sau không sao chép được nên không có trong bản sao:\n${some(paths.map(onOneLine))}`,
   notLinked: (paths) =>
     `Bản sao liệt kê các liên kết sau ở chỗ thư mục của service của gói. Chúng không được tạo lại, vì bản sao không được chọn service nhận thứ gì. ` +
-    `Nếu chính bạn đã tạo chúng, hãy tạo lại:\n${some(paths)}`,
+    `Nếu chính bạn đã tạo chúng, hãy tạo lại:\n${some(paths.map(onOneLine))}`,
   whichFolder: (folders) => `Clark có dữ liệu ở nhiều thư mục trên máy này. Chỉ ra thư mục bạn muốn bằng --data-dir. Chưa có gì thay đổi.\n${some(folders)}`,
   noFolder: (places) => `Clark chưa có dữ liệu ở đây. Chỉ ra thư mục để đặt bản sao vào bằng --data-dir: thư mục Clark dùng khi khởi động. Thường là một trong các thư mục sau:\n${some(places)}`,
   setupKeys: (file) => `Khoá bạn nhập lúc cài đặt nằm trong ${file}, không có trong bản sao. Hãy tự chép tệp đó.`,

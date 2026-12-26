@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readlinkSync, realpathSync, type Dirent, type Stats } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readlinkSync, realpathSync, type Stats } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -38,8 +38,38 @@ function unlessChanged<T>(path: string, run: () => T): T {
   }
 }
 
+/** Something in a folder, under the name the disk has for it. */
+export interface Entry {
+  /** When the name is not `whole`, only a way to say which one it was: nothing can be opened by it. */
+  name: string;
+  /** Whether the name is text (UTF-8). Linux takes any bytes for a name. */
+  whole: boolean;
+  kind: "folder" | "file" | "link" | "other";
+}
+
+/** Bytes as text, and whether the text still says those bytes. */
+function textOf(bytes: Buffer): { text: string; whole: boolean } {
+  const text = bytes.toString("utf8");
+  return { text, whole: Buffer.from(text, "utf8").equals(bytes) };
+}
+
+export function kindOf(entry: Pick<Stats, "isDirectory" | "isFile" | "isSymbolicLink">): Entry["kind"] {
+  return entry.isDirectory() ? "folder" : entry.isFile() ? "file" : entry.isSymbolicLink() ? "link" : "other";
+}
+
+/**
+ * What is in a folder. Names are read as bytes: read as text, a name that is none turns into one that stands for nothing,
+ * or for another file beside it.
+ */
+export function entriesOf(path: string): Entry[] {
+  return readdirSync(path, { withFileTypes: true, encoding: "buffer" }).map((entry) => {
+    const { text, whole } = textOf(entry.name);
+    return { name: text, whole, kind: kindOf(entry) };
+  });
+}
+
 export interface HeldFolder {
-  entries(): Dirent[];
+  entries(): Entry[];
   /** A path that reaches this entry of the folder, good while the folder is held. */
   at(name: string): string;
   close(): void;
@@ -51,13 +81,13 @@ export function holdFolder(path: string): HeldFolder {
     const handle = unlessChanged(path, () => openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW));
     const inside = `/proc/self/fd/${String(handle)}`;
     return {
-      entries: () => readdirSync(inside, { withFileTypes: true }),
+      entries: () => entriesOf(inside),
       at: (name) => `${inside}/${name}`,
       close: () => closeSync(handle),
     };
   }
   if (!lstatSync(path).isDirectory()) throw new ChangedMeanwhile(path);
-  return { entries: () => readdirSync(path, { withFileTypes: true }), at: (name) => join(path, name), close: () => undefined };
+  return { entries: () => entriesOf(path), at: (name) => join(path, name), close: () => undefined };
 }
 
 /** Whether the path names the very file that was opened, with no link on the way. */
@@ -98,9 +128,10 @@ export function* everythingBelow(folder: string): Generator<string> {
   }
 }
 
-/** Where a link leads. */
-export function readLink(path: string): string {
-  return unlessChanged(path, () => readlinkSync(path));
+/** Where a link leads, or undefined when that is not text (UTF-8). */
+export function readLink(path: string): string | undefined {
+  const { text, whole } = textOf(unlessChanged(path, () => readlinkSync(path, { encoding: "buffer" })));
+  return whole ? text : undefined;
 }
 
 /**
