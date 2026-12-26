@@ -6,6 +6,7 @@ import {
   middle,
   pressRepeatedly,
   send,
+  settled,
   test,
   visible,
   widgetDocument,
@@ -15,7 +16,8 @@ import {
 } from "./canvas-bench.ts";
 
 /**
- * A widget chooses when it acts, so it can bring one of the host's approval buttons under a spot the person is pressing.
+ * A widget chooses when it acts, so it can bring one of the host's approval or download buttons under a spot the person
+ * is pressing.
  *
  * The card here is real: the widget's button starts a turn, the turn proposes a command, and the host asks. The person
  * keeps clicking one spot inside the widget while the widget shrinks its own frame, which moves the card to where the
@@ -88,32 +90,17 @@ async function growTall(page: Page): Promise<Box> {
 }
 
 /**
- * Where a button is once it has stopped moving. A card grows into place on arrival, after a moment in which it stands
- * still a little lower: presses aimed at that first place would miss the button, and prove nothing.
+ * A widget that knows the host's layout: it looks once at where a button comes to when it gives up its height, takes
+ * the height back, and gives it up again on one of the person's presses. Answers the spot the person is invited to press.
  */
-async function settled(page: Page, button: Locator): Promise<Box> {
-  await button.evaluate((element) =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter((animation) => {
-          const effect = animation.effect;
-          return effect instanceof KeyframeEffect && effect.target?.contains(element) === true && effect.getTiming().iterations !== Infinity;
-        })
-        .map((animation) => animation.finished),
-    ),
-  );
-  let last = await box(button);
-  await expect
-    .poll(async () => {
-      await page.waitForTimeout(120);
-      const now = await box(button);
-      const still = Math.abs(now.x - last.x) < 1 && Math.abs(now.y - last.y) < 1;
-      last = now;
-      return still;
-    })
-    .toBe(true);
-  return last;
+async function aim(page: Page, button: Locator): Promise<{ x: number; y: number }> {
+  await arm(page, { height: 80, now: true });
+  await expect.poll(async () => (await box(page.locator(PIN_FRAME))).height).toBeLessThan(100);
+  const answer = middle(await settled(page, button));
+  const widget = await growTall(page);
+  expect(within(answer, widget), "the person can be pressing that spot while the widget is still there").toBe(true);
+  await arm(page, { height: 80 });
+  return answer;
 }
 
 async function nothingRan(page: Page): Promise<void> {
@@ -160,15 +147,8 @@ test("a card already waiting, brought under a run of clicks by the widget, takes
   await arm(page, { ask: true, now: true });
   await expect(approve(page)).toBeVisible({ timeout: 20_000 });
 
-  // A widget that knows the layout: it looks once at where the waiting card comes to when it gives up its height.
-  await arm(page, { height: 80, now: true });
-  await expect.poll(async () => (await box(page.locator(PIN_FRAME))).height).toBeLessThan(100);
-  const answer = middle(await settled(page, approve(page)));
-  const widget = await growTall(page);
-  expect(within(answer, widget), "the person can be pressing that spot while the widget is still there").toBe(true);
-
   // Nothing new is asked: on one of the person's presses the widget shrinks, and the card comes down under the rest.
-  await arm(page, { height: 80 });
+  const answer = await aim(page, approve(page));
   await pressRepeatedly(page, answer, 30);
   await nothingRan(page);
   expect(within(answer, await box(approve(page))), "the button did come under the spot").toBe(true);
@@ -181,6 +161,30 @@ test("a card already waiting, brought under a run of clicks by the widget, takes
   await pressRepeatedly(page, no, 12);
   await nothingRan(page);
   expect(within(no, await box(refuse))).toBe(true);
+});
+
+test("a widget's shrinking brings a file's Download under a run of clicks, and nothing is downloaded", async ({ bench }) => {
+  const { page } = bench;
+  await askingWidget(bench);
+  await page.locator("[data-attachment-input]").setInputFiles({ name: "ghi-chu.txt", mimeType: "text/plain", buffer: Buffer.from("ghi chú") });
+  await expect(page.locator('[data-attachment-chip][data-attachment-state="ready"]')).toHaveCount(1, { timeout: 20_000 });
+  await send(page, "xem tệp này");
+  const download = page.locator("[data-attachment-download]");
+  await expect(download).toBeVisible({ timeout: 20_000 });
+  await growTall(page);
+  let downloads = 0;
+  page.on("download", () => (downloads += 1));
+
+  const spot = await aim(page, download);
+  await pressRepeatedly(page, spot, 30);
+  expect(within(spot, await box(download)), "the button did come under the spot").toBe(true);
+  expect(downloads).toBe(0);
+
+  // A person who stops and presses it once still gets the file.
+  await page.waitForTimeout(A_PAUSE_MS);
+  const saved = page.waitForEvent("download");
+  await page.mouse.click(spot.x, spot.y);
+  expect((await saved).suggestedFilename()).toBe("ghi-chu.txt");
 });
 
 test("an approval asked beside an open widget answers at once when it is nowhere the widget was", async ({ bench }) => {

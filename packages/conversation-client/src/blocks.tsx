@@ -2371,6 +2371,7 @@ function AttachmentDownload({
         type="button"
         className="cc-action cc-attachment-open"
         data-attachment-download="true"
+        data-press-guard="true"
         aria-disabled={state === "opening"}
         onClick={() => {
           if (state === "opening") return;

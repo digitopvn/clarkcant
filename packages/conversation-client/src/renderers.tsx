@@ -965,6 +965,7 @@ function DataTable({ props, dataset, state, onAction, onStateChange, onViewRepor
               type="button"
               className="cc-action cc-table-export"
               data-table-export="true"
+              data-press-guard="true"
               disabled={exportReason !== undefined || exporting}
               aria-describedby={exportReason === undefined ? undefined : exportReasonId}
               onClick={() => onAction?.("export.requested", { ...tableExportRequest(computed) })}
@@ -4525,7 +4526,7 @@ function FileArtifactControls({ artifactRef, name, host }: { artifactRef: Artifa
         >
           {preview.state === "opening" ? t("widgets.file.opening") : expanded ? t("widgets.file.closePreview") : t("widgets.file.open")}
         </button>
-        <button type="button" className="cc-viewer-file-button" data-file-save="true" disabled={saving} onClick={() => void save()}>
+        <button type="button" className="cc-viewer-file-button" data-file-save="true" data-press-guard="true" disabled={saving} onClick={() => void save()}>
           {saving ? t("widgets.file.saving") : t("widgets.file.saveAs")}
         </button>
       </div>

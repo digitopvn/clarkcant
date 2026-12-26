@@ -86,9 +86,10 @@ export function CanvasBody(props: CanvasBodyProps): ReactElement {
   );
 }
 
-function CardButton({ label, onClick }: { label: string; onClick: () => void }): ReactElement {
+/** `download`: the button hands a file to the computer, so the page's press guard covers it. */
+function CardButton({ label, onClick, download }: { label: string; onClick: () => void; download?: true }): ReactElement {
   return (
-    <button type="button" className="cc-action" onClick={onClick}>
+    <button type="button" className="cc-action" data-press-guard={download} onClick={onClick}>
       {label}
     </button>
   );
@@ -160,7 +161,7 @@ function CanvasFile({ artifactId, title, contents }: { artifactId: string; title
   return (
     <Card summary={source === undefined ? contents?.summary : undefined} {...(failed === undefined ? {} : { said: t(failed === "read" ? "canvas.file.unread" : "canvas.file.unsaved"), tone: "warning" as const })}>
       {source !== undefined && <img className="cc-canvas-picture" src={source} alt={title} draggable={false} />}
-      <CardButton label={t("canvas.file.save")} onClick={save} />
+      <CardButton download label={t("canvas.file.save")} onClick={save} />
     </Card>
   );
 }

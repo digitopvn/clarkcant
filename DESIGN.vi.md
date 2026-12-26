@@ -989,12 +989,14 @@ lại Clark làm, với những gì đang có trên canvas ở trước mặt.
 Tất cả lane dùng chung instance/state/action model ở host.
 
 Widget đổi chiều cao thì làm xê dịch những gì đứng quanh frame của nó, nên nó có thể đưa một nút của host vào đúng chỗ
-người dùng đang bấm. Nút của host nằm trong trang (nút trên thẻ duyệt, trên mọi thẻ khác của host, nút Cài đặt một gói)
-bị giữ lại khi nó đứng ở chỗ một frame widget đã đứng trong mười giây qua, hoặc ở chỗ người dùng vừa bấm trên một
-widget: nút hiện là chưa dùng được, và chỉ nhận cú bấm khi đã đứng yên ở đó một giây và trong một giây ngay trước đó
-không có cú bấm nào khác. Đây là quy tắc của những câu hỏi host đặt về widget, áp dụng cho các nút không thể đặt tránh
-ra ngoài widget. Mọi nút khác của host trả lời ngay, và Stop không bao giờ phải chờ. Host không nghe được cú bấm bên
-trong frame, nên người bấm ở đó cách nhau từ một giây trở lên không được phân biệt với người đã dừng lại để đọc.
+người dùng đang bấm. Nút của host nằm trong trang bị giữ lại khi nó đứng ở chỗ một frame widget đã đứng trong mười giây
+qua, hoặc ở chỗ người dùng vừa bấm trên một widget: nút hiện là chưa dùng được, và chỉ nhận cú bấm khi đã đứng yên ở đó
+một giây và trong một giây ngay trước đó không có cú bấm nào khác. Quy tắc này áp dụng cho nút trên thẻ duyệt và mọi thẻ
+khác của host, nút Cài đặt một gói, và mọi nút trong trang lưu tệp về máy (Tải về của tệp đính kèm, Lưu thành của thẻ
+tệp, nút xuất của bảng hay dashboard), vì tệp đó có thể do widget tạo ra. Đây là quy tắc của những câu hỏi host đặt về
+widget, áp dụng cho các nút không thể đặt tránh ra ngoài widget. Mọi nút khác của host trả lời ngay, và Stop không bao
+giờ phải chờ. Host không nghe được cú bấm bên trong frame, nên người bấm ở đó cách nhau từ một giây trở lên không được
+phân biệt với người đã dừng lại để đọc.
 
 ### 8.2 Widget chrome
 

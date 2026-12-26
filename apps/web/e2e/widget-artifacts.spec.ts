@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type FrameLocator, type Page } from "@playwright/test";
+import { expect, test, type FrameLocator, type Locator, type Page } from "@playwright/test";
+
+import { box, middle, pressRepeatedly, settled, visible, within } from "./canvas-bench.ts";
 
 /**
  * A widget that holds files by reference, from the conversation.
@@ -88,6 +90,25 @@ async function openFileWidget(page: Page): Promise<FrameLocator> {
   const frame = page.frameLocator("[data-pin-live] [data-widget-frame] iframe");
   await expect(frame.locator("[data-widget-ready]")).toHaveCount(1, { timeout: 20_000 });
   return frame;
+}
+
+/** A copy the widget wrote, put into the conversation as its file card. Answers that card. */
+async function placeFileCard(page: Page, frame: FrameLocator): Promise<Locator> {
+  // A copy the card can point at: picked, read, written and fixed through the widget as above.
+  await frame.locator("[data-artifact-pick]").click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.locator("[data-artifact-prompt='pick'] [data-artifact-choose]").click();
+  await (await chooser).setFiles({ name: PICKED_NAME, mimeType: "text/plain", buffer: Buffer.from(PICKED_TEXT) });
+  await expect(frame.locator("[data-artifact-status='picked']")).toHaveCount(1, { timeout: 20_000 });
+  await frame.locator("[data-artifact-read]").click();
+  await expect(frame.locator("[data-artifact-status='read']")).toHaveCount(1, { timeout: 20_000 });
+  await frame.locator("[data-artifact-create]").click();
+  await expect(frame.locator("[data-artifact-status='finalized']")).toHaveCount(1, { timeout: 20_000 });
+
+  const before = await page.locator("[data-widget-role='file']").count();
+  await say(page, "đặt thẻ tệp của widget");
+  await expect(page.locator("[data-widget-role='file']")).toHaveCount(before + 1, { timeout: 20_000 });
+  return page.locator("[data-widget-role='file']").nth(before);
 }
 
 /** Longer than the host waits, after a person says no, before it asks the same thing again. */
@@ -221,21 +242,7 @@ test("the widget's file comes back as a card the person can open and save, in bo
   await page.emulateMedia({ colorScheme: "dark" });
   const frame = await openFileWidget(page);
 
-  // A copy the card can point at: picked, read, written and fixed through the widget as above.
-  await frame.locator("[data-artifact-pick]").click();
-  const chooser = page.waitForEvent("filechooser");
-  await page.locator("[data-artifact-prompt='pick'] [data-artifact-choose]").click();
-  await (await chooser).setFiles({ name: PICKED_NAME, mimeType: "text/plain", buffer: Buffer.from(PICKED_TEXT) });
-  await expect(frame.locator("[data-artifact-status='picked']")).toHaveCount(1, { timeout: 20_000 });
-  await frame.locator("[data-artifact-read]").click();
-  await expect(frame.locator("[data-artifact-status='read']")).toHaveCount(1, { timeout: 20_000 });
-  await frame.locator("[data-artifact-create]").click();
-  await expect(frame.locator("[data-artifact-status='finalized']")).toHaveCount(1, { timeout: 20_000 });
-
-  const before = await page.locator("[data-widget-role='file']").count();
-  await say(page, "đặt thẻ tệp của widget");
-  await expect(page.locator("[data-widget-role='file']")).toHaveCount(before + 1, { timeout: 20_000 });
-  const card = page.locator("[data-widget-role='file']").nth(before);
+  const card = await placeFileCard(page, frame);
   await expect(card).toContainText("ban-viet-hoa.txt");
 
   // Open reads the artifact through the node, and shows its text as text.
@@ -306,4 +313,56 @@ test("the host's file questions fit a phone and both themes", async ({ page }, t
 
   testInfo.annotations.push({ type: "horizontal-overflow", description: JSON.stringify(overflow) });
   expect(overflow).toEqual({ "390-light": 0, "390-dark": 0 });
+});
+
+/**
+ * The file is whatever the widget wrote, and the widget's own frame decides where the file's card stands. So it can
+ * shrink that frame on one of the person's presses and bring "Save as" under the rest of them.
+ */
+test("a widget that moves its own file's card under a run of clicks gets nothing saved", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const frame = await openFileWidget(page);
+  const save = (await placeFileCard(page, frame)).locator("[data-file-save]");
+  await expect(save).toBeVisible({ timeout: 20_000 });
+
+  const iframe = page.locator("[data-pin-live] [data-widget-frame] iframe");
+  const resize = (height: number, when: "now" | "on-press"): Promise<void> =>
+    frame.locator("body").evaluate(
+      (_body, { height, when }) => {
+        const api = (window as unknown as { clarkcantWidget: { api: () => { host: { resize: (size: { height: number }) => void } } } })
+          .clarkcantWidget.api();
+        const act = (): void => api.host.resize({ height });
+        if (when === "now") act();
+        else window.addEventListener("mousedown", act, { capture: true, once: true });
+      },
+      { height, when },
+    );
+  const tall = async (): Promise<void> => {
+    await resize(800, "now");
+    await expect.poll(async () => (await box(iframe)).height).toBeGreaterThan(700);
+    // Long enough for the host to have looked at where the frame stands.
+    await page.waitForTimeout(500);
+  };
+
+  // The widget looks once at where the button comes to, then takes its height back.
+  await tall();
+  await resize(80, "now");
+  await expect.poll(async () => (await box(iframe)).height).toBeLessThan(100);
+  const spot = middle(await settled(page, save));
+  await tall();
+  expect(within(spot, await visible(iframe)), "the person can be pressing that spot while the widget is still there").toBe(true);
+
+  let downloads = 0;
+  page.on("download", () => (downloads += 1));
+  await resize(80, "on-press");
+  await pressRepeatedly(page, spot, 30);
+  expect(within(spot, await box(save)), "the button did come under the spot").toBe(true);
+  expect(downloads).toBe(0);
+
+  // A person who stops and presses it once still saves the file.
+  await page.waitForTimeout(ASK_AGAIN_AFTER_MS);
+  const saved = page.waitForEvent("download");
+  await page.mouse.click(spot.x, spot.y);
+  expect((await saved).suggestedFilename()).toBe("ban-viet-hoa.txt");
 });

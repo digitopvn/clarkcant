@@ -2,7 +2,8 @@ import { pressAnswers, QUESTION_READING_MS, watchPresses, windowIsAttended } fro
 import { recentGround, REMEMBERED_MS, visibleArea, type Area } from "./host-question-place.ts";
 
 /**
- * The host's buttons that stand in the page, such as an approval card's.
+ * The host's buttons that stand in the page, such as an approval card's, and the ones that hand a file to the computer
+ * (`data-press-guard`): the file may be one a widget made.
  *
  * A floating question can be put clear of a widget (`host-question-place.ts`). A card stands wherever the layout puts
  * it, and a widget changes the layout by changing its own height, under a person who is pressing one spot in it. So a
@@ -13,9 +14,9 @@ import { recentGround, REMEMBERED_MS, visibleArea, type Area } from "./host-ques
  * What a person presses inside a frame is never heard by the host, so a frame's whole ground counts as the spot.
  */
 
-/** A host card, and the host's other places for a decision that stand outside a card. */
+/** A host card, and the host's other places for a decision or a download that stand outside a card. */
 const HOSTS = '[data-owner="host"], [data-press-guard]';
-const GUARDED = '[data-owner="host"] button, [data-press-guard] button';
+const GUARDED = '[data-owner="host"] button, [data-press-guard] button, button[data-press-guard]';
 /** Stopping is never made to wait. */
 const STOPS =
   "[data-stop-work], [data-panel-stop], [data-task-stop], [data-control-stop], [data-control-takeover], " +
@@ -47,7 +48,8 @@ const moved = (a: Area, b: Area): boolean => Math.abs(a.left - b.left) > STILL_P
  */
 export function guardPresses(): () => void {
   const standing = new WeakMap<Element, Standing>();
-  const held = new Set<HTMLElement>();
+  /** The buttons held back, each with what `aria-disabled` said before. */
+  const held = new Map<HTMLElement, string | null>();
   let pressed: { area: Area; at: number }[] = [];
 
   /** The places a person may be pressing for a widget's sake. */
@@ -83,8 +85,11 @@ export function guardPresses(): () => void {
     since === undefined || now - since < QUESTION_READING_MS ? undefined : since + QUESTION_READING_MS;
 
   const release = (button: HTMLElement): void => {
-    if (!held.delete(button)) return;
-    button.removeAttribute("aria-disabled");
+    const before = held.get(button);
+    if (before === undefined) return;
+    held.delete(button);
+    if (before === null) button.removeAttribute("aria-disabled");
+    else button.setAttribute("aria-disabled", before);
     button.removeAttribute("data-press-held");
   };
 
@@ -97,14 +102,15 @@ export function guardPresses(): () => void {
       shown.add(button);
       const stands = look(button, spots, now);
       if (stands === undefined || readyAt(stands, now) !== undefined) release(button);
-      // A button its card has already turned off keeps the card's own word for it.
-      else if (!held.has(button) && button.getAttribute("aria-disabled") !== "true") {
-        held.add(button);
+      // A button its card has already turned off keeps the card's own word for it. One held here is marked again if a
+      // redraw wrote over the mark.
+      else if (button.getAttribute("aria-disabled") !== "true") {
+        if (!held.has(button)) held.set(button, button.getAttribute("aria-disabled"));
         button.setAttribute("aria-disabled", "true");
         button.setAttribute("data-press-held", "true");
       }
     }
-    for (const button of held) if (!shown.has(button)) release(button);
+    for (const button of held.keys()) if (!shown.has(button)) release(button);
   };
 
   const onPointerDown = (event: PointerEvent): void => {
@@ -137,6 +143,6 @@ export function guardPresses(): () => void {
     clearInterval(timer);
     window.removeEventListener("pointerdown", onPointerDown, true);
     window.removeEventListener("click", onClick, true);
-    for (const button of held) release(button);
+    for (const button of held.keys()) release(button);
   };
 }

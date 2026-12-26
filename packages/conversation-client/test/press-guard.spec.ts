@@ -169,6 +169,29 @@ describe("a host button standing where a widget frame has been", () => {
     expect(click(button)).toBe(true);
   });
 
+  it("holds a download that is marked on the button itself", () => {
+    frameStands();
+    const button = new FakeElement(box(400), "button[data-press-guard]");
+    buttons.push(button);
+    wait(100);
+    expect(held(button)).toBe(true);
+    expect(click(button)).toBe(false);
+    wait(1_200);
+    expect(click(button)).toBe(true);
+  });
+
+  it("marks a held button again when a redraw writes over the mark, and gives back what the card had said", () => {
+    frameStands();
+    const button = hostButton(box(400));
+    button.setAttribute("aria-disabled", "false");
+    wait(100);
+    button.setAttribute("aria-disabled", "false");
+    wait(100);
+    expect(held(button)).toBe(true);
+    wait(1_200);
+    expect(button.getAttribute("aria-disabled")).toBe("false");
+  });
+
   it("leaves a button the card itself has turned off as it is", () => {
     frameStands();
     const button = hostButton(box(400));

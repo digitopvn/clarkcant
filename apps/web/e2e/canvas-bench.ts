@@ -148,6 +148,35 @@ export async function widgetDocument(page: Page, selector: string): Promise<Fram
   return frame;
 }
 
+/**
+ * Where a button is once it has stopped moving. A card grows into place on arrival, after a moment in which it stands
+ * still a little lower: presses aimed at that first place would miss the button, and prove nothing.
+ */
+export async function settled(page: Page, button: Locator): Promise<Box> {
+  await button.evaluate((element) =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((animation) => {
+          const effect = animation.effect;
+          return effect instanceof KeyframeEffect && effect.target?.contains(element) === true && effect.getTiming().iterations !== Infinity;
+        })
+        .map((animation) => animation.finished),
+    ),
+  );
+  let last = await box(button);
+  await expect
+    .poll(async () => {
+      await page.waitForTimeout(120);
+      const now = await box(button);
+      const still = Math.abs(now.x - last.x) < 1 && Math.abs(now.y - last.y) < 1;
+      last = now;
+      return still;
+    })
+    .toBe(true);
+  return last;
+}
+
 /** A person pressing one spot over and over. */
 export async function pressRepeatedly(page: Page, point: { x: number; y: number }, times: number): Promise<void> {
   for (let press = 0; press < times; press += 1) {

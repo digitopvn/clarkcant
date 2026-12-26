@@ -1006,12 +1006,14 @@ once; Clark does the rest, with what is on the canvas in front of it.
 All lanes share the same instance/state/action model at the host.
 
 A widget that changes its height moves what stands around its frame, so it could bring a host button under a spot the
-person is pressing. A host button in the page (an approval card's, any other host card's, a package's Install) is held
-while it stands where a widget frame has been in the last ten seconds, or where the person has just pressed on a widget:
-it shows as unavailable, and takes only a press made after it has been there for one second with nothing else pressed in
-the second before. This is the rule of the host's own questions about a widget, for buttons that cannot be placed clear
-of it. Every other host button answers at once, and Stop never waits. The host does not hear presses inside a frame, so
-a person who presses there a second apart or slower is not told apart from one who has stopped to read.
+person is pressing. A host button in the page is held while it stands where a widget frame has been in the last ten
+seconds, or where the person has just pressed on a widget: it shows as unavailable, and takes only a press made after it
+has been there for one second with nothing else pressed in the second before. That covers the buttons of an approval card
+and of any other host card, a package's Install, and every button in the page that saves a file to the computer (an
+attachment's Download, a file card's Save as, a table's or dashboard's export), since a widget may have made the file.
+This is the rule of the host's own questions about a widget, for buttons that cannot be placed clear of it. Every other
+host button answers at once, and Stop never waits. The host does not hear presses inside a frame, so a person who presses
+there a second apart or slower is not told apart from one who has stopped to read.
 
 ### 8.2 Widget chrome
 
