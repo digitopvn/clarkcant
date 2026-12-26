@@ -333,6 +333,59 @@ describe("talk in the conversation", () => {
 });
 
 describe("a screen that changed while they spoke", () => {
+  const numbered = (id: string, pressed: string[] = []): TurnEvidence => seen(PHOTOS, {
+    lens: { lensId: `lens_${id.padStart(10, "0")}`, undoable: false, chosen: [], entries: [{ number: 1, ref: `item:sitem_${id}`, stands: true }] },
+  }, pressed);
+  const reassigned = (): TurnEvidence => ({ ...numbered("sea"), alternatives: [numbered("hill")] });
+
+  it("retains the verb when a number changed owners and takes a named answer only once", () => {
+    expect(say("xóa số 1", reassigned())).toMatchObject({ kind: "say", marks: { state: "asking" } });
+    expect(targetAsked(TALK, clock)).toBe(true);
+    expect(did(say("Ảnh biển", numbered("hill")))).toEqual(["canvas.remove", ["sitem_sea"]]);
+    expect(targetAsked(TALK, clock)).toBe(false);
+    expect(say("Ảnh biển", numbered("hill"))).toEqual({ kind: "none" });
+  });
+
+  it("accepts a fresh press on either possible numbered target", () => {
+    say("xóa số 1", reassigned());
+    expect(did(say("cái này", numbered("hill", ["item:sitem_hill"])))).toEqual(["canvas.remove", ["sitem_hill"]]);
+  });
+
+  it.each(["số 1", "xóa số 1", "ảnh số 1"])("does not silently reuse a reassigned number in “%s”", (answer) => {
+    say("xóa số 1", reassigned());
+    expect(say(answer, numbered("hill")).kind).toBe("say");
+    expect(did(say("Ảnh biển", seen()))).toEqual(["canvas.remove", ["sitem_sea"]]);
+  });
+
+  it("checks the numbered item's live revision again before accepting its name", () => {
+    say("xóa số 1", reassigned());
+    now = [{ ...PHOTOS[0]!, revision: 9 }, ...PHOTOS.slice(1)];
+    expect(say("Ảnh biển", numbered("hill"))).toMatchObject({ kind: "say", say: expect.stringContaining("vừa thay đổi") });
+    expect(did(say("đúng"))).toEqual(["canvas.remove", ["sitem_sea"]]);
+    expect(say("đúng")).toEqual({ kind: "none" });
+  });
+
+  it("never substitutes another item when the named answer vanished", () => {
+    say("xóa số 1", reassigned());
+    now = PHOTOS.slice(1);
+    expect(say("Ảnh biển", numbered("hill"))).toMatchObject({ kind: "say", marks: { state: "gone" } });
+    expect(targetAsked(TALK, clock)).toBe(false);
+  });
+
+  it("checks the later snapshot when that was the only one showing the named item", () => {
+    const turn = reassigned();
+    turn.snapshot.things = [thing(PHOTOS[0]!)];
+    say("xóa số 1", turn);
+    now = [PHOTOS[0]!, { ...PHOTOS[1]!, revision: 9 }];
+    expect(say("Ảnh núi", numbered("hill"))).toMatchObject({ kind: "say", say: expect.stringContaining("vừa thay đổi") });
+  });
+
+  it("does not carry a numbered removal to another screen", () => {
+    say("xóa số 1", reassigned());
+    expect(say("Ảnh biển", seen(PHOTOS, { clientId: "page_2" }))).toMatchObject({ kind: "say", marks: { state: "none" } });
+    expect(targetAsked(TALK, clock)).toBe(false);
+  });
+
   it("keeps the same thing after everything moved", () => {
     now = [{ ...PHOTOS[2]!, x: 0 }, { ...PHOTOS[1]!, x: 400 }, { ...PHOTOS[0]!, x: 800 }];
     expect(did(say("xóa cái bên trái", seen()))).toEqual(["canvas.remove", ["sitem_sea"]]);

@@ -575,6 +575,10 @@ describe("a sentence spoken while there are numbers on the screen", () => {
     await vi.waitFor(() => expect(on.marks()).toMatchObject([{ state: "asking" }]));
     expect(on.intents()).toEqual([]);
     expect(answered).toEqual([]);
+    await begin(on);
+    await finish(on, "Ảnh biển");
+    await vi.waitFor(() => expect(on.intents()).toMatchObject([{ kind: "canvas.remove", canvasItemIds: ["sitem_sea"] }]));
+    expect(answered).toEqual([]);
   });
 
   it("chooses by the numbers that were up when it began", async () => {
