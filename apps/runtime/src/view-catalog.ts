@@ -341,11 +341,16 @@ export function buildViewCatalog(
      * A snapshot is captured at the same time so the transcript keeps what the user actually saw
      * even after the widget's revision moves on.
      *
-     * Invalid props throw, and the tool turns that into a refusal the model reads in the same turn.
+     * Invalid props throw, and the tool turns that into a refusal the model reads in the same turn. So does a
+     * `datasetRef` that names no rows this person can read: a chart or a table over them would be drawn empty.
      * Storing props no renderer can use is how a timeline becomes unrenderable, so the failure is
      * better raised here than discovered by a user staring at a broken card.
      */
     build: ({ props, caption, principal, messageId }) => {
+      const { datasetRef } = props;
+      if (typeof datasetRef === "string" && getDatasetForPrincipal(deps.db, datasetRef, principal.principalId) === undefined) {
+        throw new Error(`${definition.id} cannot be shown: dataset "${datasetRef}" is not on this node, or is not yours to read`);
+      }
       // The caption is what a reader sees if the renderer is gone, so it wins over the
       // definition's generic fallback whenever the model supplied one.
       const textAlternative = keptText(definition.id, caption, definition.textFallback);
