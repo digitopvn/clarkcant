@@ -166,8 +166,18 @@ describe("paid work on private footage whose machine goes away", { timeout: 60_0
     await allow(gpu, onGpu, home);
     const { db, identity } = home.services.runtime;
     setPreference(home.services.conductor, { principalId: identity.ownerPrincipalId, key: "workspace.roots", scope: "global", value: [home.root, gpu.root], source: "user" });
-    const network = await networkBetween(home, gpu, (request) => request.body.toString("utf8").includes('"kind":"delegate"') ? "drop" : undefined);
-    closing.push(network.close);
+    // Let revocation make the queue due before the lost reply writes its retry delay.
+    let release!: () => void;
+    const revoked = new Promise<void>((resolve) => { release = resolve; });
+    const network = await networkBetween(home, gpu, async (request) => {
+      if (!request.body.toString("utf8").includes('"kind":"delegate"')) return;
+      if (phase === "unpaired") await revoked;
+      return "drop";
+    });
+    closing.push(() => {
+      release();
+      return network.close();
+    });
     const work = { conversationId: onHome, goal: "Render the scene.", node: "máy GPU", resources: [{ kind: "folder", path: gpu.root, access: "write" }] };
     const placed = await home.ask("POST", "/mesh/tasks", work);
     expect(placed.status).toBe(201);
@@ -177,6 +187,7 @@ describe("paid work on private footage whose machine goes away", { timeout: 60_0
     submitPaidRender(gpu, taskId);
     if (phase === "unpaired") {
       expect((await home.ask("POST", `/peers/${identityOf(gpu).nodeId}/revoke`)).status).toBe(200);
+      release();
       await waitUntil(() => getTask(db, taskId)?.state === "uncertain", "the lost pairing to leave the result uncertain");
     } else {
       expect(applyTaskEvent(home.services.conductor, taskId, "effect.unknown").ok).toBe(true);

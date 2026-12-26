@@ -792,11 +792,14 @@ export async function deliverPending(
   const { owed, due } = owedNow();
   for (const [peerNodeId, messages] of owed) {
     if (handled >= limit) break;
-    const dueHere = messages.filter(
-      (envelope) => due.has(envelope.messageId) && (options.only === undefined || envelope.messageId === options.only),
-    );
     let peer = deps.peerFor(peerNodeId);
-    if (peer !== undefined && peer.revokedAt !== null) {
+    // A lost reply can write a new retry delay after revocation made the queue due.
+    // Backoff postpones sending, but never local settlement of a revoked pairing.
+    const revoked = peer !== undefined && peer.revokedAt !== null;
+    const dueHere = messages.filter(
+      (envelope) => (revoked || due.has(envelope.messageId)) && (options.only === undefined || envelope.messageId === options.only),
+    );
+    if (revoked) {
       for (const envelope of dueHere) {
         if (handled >= limit) break;
         handled += 1;
