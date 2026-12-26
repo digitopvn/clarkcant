@@ -52,10 +52,15 @@ function stateOf(dataDir: string): string {
 function markOf({ folder }: Pick<DataFolderBackup, "folder">): Mark | undefined {
   try {
     const { from, to, state } = JSON.parse(readFileSync(join(folder, MARK), "utf8")) as Partial<Mark>;
-    return typeof to === "number" && typeof state === "string" ? { to, state, ...(typeof from === "number" ? { from } : {}) } : undefined;
-  } catch {
-    return undefined;
+    if (typeof to === "number" && Number.isSafeInteger(to) && to > 0 && typeof state === "string" && state.length > 0 &&
+        (from === undefined || (typeof from === "number" && Number.isSafeInteger(from) && from > 0 && from < to))) {
+      return { to, state, ...(from === undefined ? {} : { from }) };
+    }
+  } catch (cause) {
+    // Only an absent marker means this update was settled. A torn marker can still guard the only original.
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return undefined;
   }
+  throw new DataFolderError({ why: "damaged", folder, problems: ["Cannot read the unfinished update marker."] });
 }
 
 /** Take something away that nobody needs. What cannot go now goes at the next update. */
@@ -106,7 +111,13 @@ export function backUpBeforeUpdate({ dataDir, now, migrations = MIGRATIONS, with
   for (const name of new Set([...listed.keys(), ...names])) {
     if (name.endsWith(".partial")) continue;
     const folder = join(backupsFolder(dataDir), name);
-    const mark = markOf({ folder });
+    let mark: Mark | undefined;
+    try {
+      mark = markOf({ folder });
+    } catch (cause) {
+      if (without && cause instanceof DataFolderError) continue;
+      throw cause;
+    }
     if (mark === undefined || version >= mark.to) continue;
     const from = mark.from ?? listed.get(name)?.schemaVersion;
     const crossed = from === undefined ? mark.state !== state
@@ -156,7 +167,8 @@ export function forgetUnfinishedUpdate(dataDir: string, migrations: readonly Mig
 
 /** The copy made for the update a database at `version` has been through, until `settleUpdateBackup` says its owner knows of it. */
 export function untoldUpdateBackup(dataDir: string, version: number): DataFolderBackup | undefined {
-  return listDataFolderBackups(dataDir, BEFORE_UPDATE).find((copy) => (markOf(copy)?.to ?? Number.POSITIVE_INFINITY) <= version);
+  const copy = listDataFolderBackups(dataDir, BEFORE_UPDATE).find((item) => (markOf(item)?.to ?? Number.POSITIVE_INFINITY) <= version);
+  return copy === undefined ? undefined : checkDataFolderBackup(copy.folder);
 }
 
 export function settleUpdateBackup({ folder }: DataFolderBackup): void {

@@ -92,6 +92,23 @@ describe("two starts on a folder a restore left half way", () => {
 });
 
 describe("starting on data the version before could not open afterwards", () => {
+  it("keeps an interrupted update notice pending when its restore files have since been damaged", async () => {
+    leftBy(BEFORE);
+    mkdirSync(join(data, "blobs"));
+    writeFileSync(join(data, "blobs", "one"), "original");
+    bootRuntime({ dataDir: data, label: "before notice" }).close();
+    const [name] = readdirSync(backupsFolder(data));
+    const blob = join(backupsFolder(data), name!, "files", "blobs", "one");
+    writeFileSync(blob, "changed");
+    const restart = await start();
+    expect(restart.said).toContain("could not record what there is to say about the data folder");
+    expect(restart.said).toContain("damaged");
+    expect(inbox()).toEqual([]);
+    writeFileSync(blob, "original");
+    await start();
+    expect(inbox().map(({ title }) => title)).toEqual(["Đã sao lưu dữ liệu trước khi cập nhật"]);
+  }, 120_000);
+
   it("backs it up, says so in the log and once to the person, and names the command that leads back", async () => {
     leftBy(BEFORE);
     const { said } = await start();

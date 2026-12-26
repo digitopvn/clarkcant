@@ -236,7 +236,7 @@ describe("an update that is cut off", () => {
     expect(readFileSync(join(data, "blobs", "a.png"), "utf8")).toBe("picture");
   });
 
-  it.each(["backup.sqlite", "manifest.json", "files/blobs/a.png"])("preserves the only way back after an irreversible step when %s is damaged", (file) => {
+  it.each(["backup.sqlite", "manifest.json", "files/blobs/a.png", "update-not-finished.json"])("preserves the only way back after an irreversible step when %s is damaged", (file) => {
     expect(() => start(breaksAt(5))).toThrow("does not work here");
     const [copy] = names();
     const folder = join(backupsFolder(data), copy!);
@@ -246,6 +246,16 @@ describe("an update that is cut off", () => {
     expect(look()).toEqual({ version: 4, said: ["before"] });
     expect(names()).toEqual([copy]);
     expect(readFileSync(join(folder, file), "utf8")).toBe("damaged");
+  });
+
+  it("does not advertise a copy damaged between finishing migrations and notifying its owner", () => {
+    const { copy } = start(CHANGES);
+    const folder = join(backupsFolder(data), copy!);
+    const file = join(folder, "files", "blobs", "a.png");
+    writeFileSync(file, "damaged");
+    expect(problemOf(() => untoldUpdateBackup(data, 4))).toMatchObject({ why: "damaged", folder });
+    writeFileSync(file, "picture");
+    expect(untoldUpdateBackup(data, 4)?.name).toBe(copy);
   });
 
   it("checks a damaged original even when only additive steps remain and honors an explicit opt-out", () => {
