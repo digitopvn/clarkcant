@@ -14,8 +14,8 @@
   "files": [
     {
       "path": "CHANGELOG.md",
-      "bytes": 6183,
-      "sha256": "cec38542bd423b8d9e0dd8f10083235f15c64932a7c60fa438ddce0fda2c8ec4",
+      "bytes": 6602,
+      "sha256": "b4c80ffbb571e1af2f5ebdb70f9c4781c7f6689497e404857209a57376c1c83f",
       "reconstructed": "Reconstructed from research-and-decisions.md §2 and scope-lock.md §3; the original file was absent from the delivered document set. Its manifest entry was updated to match the reconstructed content."
     },
     {
@@ -40,13 +40,13 @@
     },
     {
       "path": "distributed-runtime.md",
-      "bytes": 50973,
-      "sha256": "d08f5d3cec3510d1f888da00d593f4872ad9afb14b191d2b96b304b12a00a90c"
+      "bytes": 51270,
+      "sha256": "134359f099aad99763ae11e47aadc7f517e3ab59e3b98b785b03c2f22f389329"
     },
     {
       "path": "distributed-runtime.vi.md",
-      "bytes": 61522,
-      "sha256": "3dfe8e2495540e03e41379ae6afd81f4b5035703df65c2a041eae03e61f4bc55"
+      "bytes": 61987,
+      "sha256": "7b92ab75bc77b00f74fa488131b2ac456631a88666460c37013a1f9e9424cd83"
     },
     {
       "path": "examples/README.md",

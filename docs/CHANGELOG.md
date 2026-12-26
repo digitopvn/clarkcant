@@ -11,6 +11,9 @@ sự đồng ý ở B09 bên dưới vẫn áp dụng cho mọi chế độ xem.
 
 ## Unreleased
 
+- Clark checks outstanding image requests across the entire history. After Stop, a missing reply from a paired computer keeps work blocked until Clark can verify what happened.
+- Clark kiểm tra yêu cầu chỉnh ảnh chưa rõ kết quả trong toàn bộ lịch sử. Sau khi bạn yêu cầu dừng, nếu máy đã ghép cặp mất liên lạc, Clark chờ xác minh kết quả trước khi cho chạy lại.
+
 - Clark checks ambiguous spoken references and the current workspace before editing. Slow phone replies can update the screen, and late file reads keep newer edits intact.
 - Clark kiểm tra lại đích khi lời nói mơ hồ và kiểm tra không gian hiện tại trước khi sửa. Điện thoại nhận được phản hồi chậm, còn tệp đọc xong muộn không ghi đè nội dung vừa nhập.
 

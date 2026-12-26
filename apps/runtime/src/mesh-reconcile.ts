@@ -13,6 +13,7 @@ import {
 import { applyTaskEvent } from "@clarkcant/core";
 import {
   type HomeTaskRoute,
+  awaitingTaskEffects,
   delegateDelivery,
   getGrant,
   getTask,
@@ -135,14 +136,15 @@ export function placementOf(services: Pick<MeshServices, "runtime">, now: () => 
     return { ...base, runsOn: node(identity.nodeId), sentence: say.runsHere(say.state(task.state)), files: filesOf(services, task, undefined), options: [] };
   }
   const there = node(executor);
-  const ended = isTerminal(task.state);
+  const pendingEffects = awaitingTaskEffects(route?.lastKnown);
+  const ended = isTerminal(task.state) && !pendingEffects;
   const files = filesOf(services, task, executor);
   if (task.activeRunId === undefined && !ended) {
     const waits = task.state === "waiting_approval";
     return { ...base, runsOn: there, sentence: waits ? say.waitsForTerms(there.label) : say.runsThere(there.label, say.state(task.state)), files, options: waits ? ["stop"] : [] };
   }
   const answering = route?.silentSince === undefined && peerDeliveryState(db, executor).failingSince === null;
-  const unsettled = task.state === "uncertain" || task.state === "reconciling";
+  const unsettled = task.state === "uncertain" || task.state === "reconciling" || (isTerminal(task.state) && pendingEffects);
   const open = !ended && (!answering || unsettled);
   const silent = route?.silentSince !== undefined && !ended;
   return {
@@ -201,12 +203,13 @@ export interface Reconciled {
   silenceChanged: boolean;
 }
 
-/** The route of a task that left this node and has not ended here. */
+/** A hand-over stays open for inspection until both the task and its external effects have settled. */
 function openRemote(services: Pick<MeshServices, "runtime">, taskId: string): { route: HomeTaskRoute; task: TaskRecord } | undefined {
   const { db, identity } = services.runtime;
   const route = getTaskRoute(db, taskId);
   const task = getTask(db, taskId);
-  if (route?.role !== "home" || route.nodeId === identity.nodeId || task === undefined || isTerminal(task.state) || task.activeRunId === undefined) return undefined;
+  if (route?.role !== "home" || route.nodeId === identity.nodeId || task === undefined || task.activeRunId === undefined) return undefined;
+  if (isTerminal(task.state) && !awaitingTaskEffects(route.lastKnown)) return undefined;
   return { route, task };
 }
 
@@ -233,6 +236,12 @@ function takeAnswer(services: MeshServices, now: () => Instant, open: { route: H
   const { taskId } = open.route;
   const label = labelFor(services, open.route.nodeId);
   const at = now();
+  const current = getTaskRoute(db, taskId);
+  const afterObservation = open.route.lastKnown?.observation ?? 0;
+  const overtaken = (current?.lastKnown?.observation ?? 0) !== afterObservation;
+  if (overtaken && !answer.ok) {
+    return { text: lastWord(services, current ?? open.route, at), answered: false, silenceChanged: false };
+  }
   if (!answer.ok) {
     const silenceChanged = markTaskSilence(db, { taskId, silent: true, at });
     // The other machine turns this one away, or this one ended the pairing: nothing more will be heard of the task. One
@@ -244,18 +253,21 @@ function takeAnswer(services: MeshServices, now: () => Instant, open: { route: H
   }
   const silenceChanged = markTaskSilence(db, { taskId, silent: false, at });
   const report = answer.answer;
-  if (report.known && report.state !== undefined) {
+  // A terminal worker's effect counts are conclusive only in a report about the terminal state itself.
+  if (report.known && report.state !== undefined && (!isTerminal(open.task.state) || isTerminal(report.state))) {
     recordTaskLastKnown(db, {
       taskId,
       known: { state: report.state, ...(report.ran === undefined ? {} : { ran: report.ran }), ...(report.effects === undefined ? {} : { effects: report.effects }) },
       saidAt: report.answeredAt,
       asked: true,
+      afterObservation,
       at,
     });
   }
   // Read again: the machine's own answer may have arrived and settled it while this question was on its way.
   const still = openRemote(services, taskId);
   if (still === undefined) return { text: say.alreadyEnded, answered: true, silenceChanged };
+  if (overtaken || isTerminal(still.task.state)) return { text: lastWord(services, still.route, at), answered: true, silenceChanged };
   return { ...learnFrom(services, now, still, report, label), answered: true, silenceChanged };
 }
 
@@ -279,6 +291,7 @@ function learnFrom(
   const unknownHere = task.state === "uncertain" || task.state === "reconciling";
 
   if (!report.known) {
+    if (awaitingTaskEffects(route.lastKnown)) return { text: say.stillUnknownThere(label) };
     const delivery = delegateDelivery(db, route.nodeId, taskId);
     if (delivery === "pending") return { text: say.stillWaitsToSend(label) };
     // Given up on before it was ever taken, and that machine has never heard of it: there is no run to wait for.
@@ -294,6 +307,7 @@ function learnFrom(
     case "succeeded":
     case "failed":
     case "cancelled":
+      if (awaitingTaskEffects(route.lastKnown)) return { text: say.stillUnknownThere(label) };
       // While the task is open here that machine's own report settles it, with the files it names. Only once this node
       // had stopped expecting one does the answer to this question stand in for it.
       if (!unknownHere) return { text: say.reportComing(label, last) };
@@ -362,12 +376,19 @@ export function watchMeshTasks(services: MeshServices, now: () => Instant, timin
     const answer = await askPeerTask({ db, identity: services.runtime.identity, ...client }, open.route.nodeId, taskId);
     // This node closed while the other one was answering: the next start asks again.
     if (!db.isOpen) return;
-    // Said with the task's outcome, once, and not as a machine that may come back on its own.
-    if (!answer.ok && answer.code === "NODE_UNKNOWN") {
-      takeAnswer(services, now, open, answer);
-      return;
-    }
     if (!answer.ok) {
+      // The peer may have reported progress or settled the task while this check was in flight.
+      const current = openRemote(services, taskId);
+      if (!current || current.route.lastKnown?.observation !== open.route.lastKnown?.observation) {
+        failingSince.delete(taskId);
+        if (!current) askedAt.delete(taskId);
+        return;
+      }
+      // Said with the task's outcome, once, and not as a machine that may come back on its own.
+      if (answer.code === "NODE_UNKNOWN") {
+        takeAnswer(services, now, open, answer);
+        return;
+      }
       const since = failingSince.get(taskId) ?? nowMs;
       failingSince.set(taskId, since);
       if (wasSilent || Date.parse(now()) - since < silentAfterMs) return;
@@ -390,7 +411,7 @@ export function watchMeshTasks(services: MeshServices, now: () => Instant, timin
       if (running) return;
       running = true;
       try {
-        for (const route of listOpenHandOvers(services.runtime.db, services.runtime.identity.nodeId)) await look(route);
+        for (const route of listOpenHandOvers(services.runtime.db, services.runtime.identity.nodeId, { includeUnsettledEffects: true })) await look(route);
       } finally {
         running = false;
       }
