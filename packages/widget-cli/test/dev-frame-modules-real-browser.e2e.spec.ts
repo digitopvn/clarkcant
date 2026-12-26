@@ -12,6 +12,7 @@ import { chromiumTestArgs } from "../../../tools/chromium-test-args.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { runCli } from "../src/cli.ts";
 import { startDevHost, type DevHost } from "../src/dev-host.ts";
+import { DEV_VIEWPORTS, VIEWPORT_WIDTHS } from "../src/dev-shell.ts";
 
 /**
  * The sandboxed frame's modules, loaded by a real browser.
@@ -226,6 +227,33 @@ async function formPackage(): Promise<string> {
 }
 
 describe("the dev host's windows over the frame", () => {
+  it("gives the widget each selected viewport width when space permits", async () => {
+    host = await startDevHost({ root: await formPackage(), port: 0, watchFiles: false });
+    const { page } = await watchedPage();
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.goto(host.url);
+    const ready = page.locator('body[data-dev-shell-ready="true"]');
+    const body = page.frameLocator("iframe[data-dev-frame]").locator("body");
+    const frameWidth = (): Promise<number> => body.evaluate(() => window.innerWidth);
+    await ready.waitFor();
+    for (const preset of DEV_VIEWPORTS) {
+      const reloaded = page.waitForEvent("framenavigated", (frame) => frame === page.mainFrame());
+      await page.locator(`[data-dev-action="viewport"][data-dev-value="${preset}"]`).click();
+      await reloaded;
+      await ready.waitFor();
+      expect.soft(await frameWidth(), preset).toBe(VIEWPORT_WIDTHS[preset]);
+    }
+
+    // The expanded preview still has to fit beside the inspector and on a narrow screen.
+    for (const width of [960, 640]) {
+      await page.setViewportSize({ width, height: 900 });
+      const available = await page.locator("aside").evaluate((aside) => aside.getBoundingClientRect().left || window.innerWidth);
+      const measured = await frameWidth();
+      expect(measured).toBeGreaterThan(0);
+      expect(measured).toBeLessThan(available);
+    }
+  }, 60_000);
+
   it("draws a widget that imports the node's runtime, and starts it in the detached window too", async () => {
     const root = await formPackage();
     const main = join(root, "widgets", "main", "main.js");

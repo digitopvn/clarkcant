@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { chromium, type Browser, type FrameLocator, type Page } from "playwright";
 
+import { compileAppearance } from "@clarkcant/design-tokens";
 import { chromiumTestArgs } from "../../../tools/chromium-test-args.ts";
 import { startDevHost, type DevHost } from "../src/dev-host.ts";
 
@@ -40,6 +41,7 @@ async function openNote(): Promise<{ page: Page; frame: FrameLocator }> {
 }
 
 type NoteApi = {
+  appearance: { current: () => { revision: string } | undefined };
   state: { get: () => Record<string, unknown>; revision: () => number; update: (revision: number, patch: Record<string, unknown>) => Promise<void> };
 };
 
@@ -69,6 +71,25 @@ async function writeAtNode(patch: Record<string, unknown>): Promise<void> {
 const status = (frame: FrameLocator, name: string) => frame.locator(`[data-note-status='${name}']`).waitFor({ timeout: 10_000 });
 
 describe("the note example in Chromium", () => {
+  it("previews appearance in the isolated frame and follows system changes without restarting the widget", async () => {
+    const { page, frame } = await openNote();
+    const revision = () => frame.locator("body").evaluate(() =>
+      (window as unknown as { clarkcantWidget: { api: () => NoteApi } }).clarkcantWidget.api().appearance.current()?.revision);
+    await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
+    await expect.poll(revision).toBe(compileAppearance({ scheme: "light" }).revision);
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+    await expect.poll(revision).toBe(compileAppearance({ scheme: "dark", reducedMotion: true }).revision);
+    const change = async (selector: string) => {
+      await Promise.all([page.waitForEvent("load"), page.locator(selector).click()]);
+      await page.locator("[data-dev-findings] li").first().waitFor();
+    };
+    await change('[data-dev-action="theme"][data-dev-value="light"]');
+    await expect.poll(revision).toBe(compileAppearance({ scheme: "light", reducedMotion: true }).revision);
+    await change('[data-dev-action="reduced-motion"]');
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "no-preference" });
+    await expect.poll(revision).toBe(compileAppearance({ scheme: "light", reducedMotion: true }).revision);
+  }, 60_000);
+
   it("keeps every keystroke typed as soon as the widget is drawn", async () => {
     const { page, frame } = await openFrame();
     const text = frame.locator("textarea");

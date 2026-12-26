@@ -3518,6 +3518,11 @@ Local isolated host có:
 `clark widget dev [dir] [--port N] [--builtin <id>]`: không có `[dir]` thì lấy thư mục hiện tại, và
 `--builtin <id>` xem một widget của catalog trong **cùng** host đó thay vì một package trên đĩa — chi tiết ở 23.5.
 
+Bộ chọn kích thước đặt chiều rộng bên trong khung. Nếu không đủ chỗ, bản xem trước thu hẹp cho vừa.
+Widget cách ly nhận bảng màu và thông số chuyển động qua `api.appearance`. Chế độ hệ thống theo
+trình duyệt. Chuyển động được giảm khi trình duyệt hoặc bản xem trước yêu cầu. Đổi bản xem trước
+giữ nguyên tùy chọn hệ thống và kết quả truy vấn media của CSS.
+
 Dev host chỉ lắng nghe trên `127.0.0.1` và không có cờ nào để mở nó ra mạng. Nó chỉ trả lời các yêu cầu gửi tới
 `127.0.0.1:<port>`, `localhost:<port>` hoặc `[::1]:<port>`, và từ chối mọi `Host` khác bằng `403`. Nhờ vậy, một trang
 web trỏ tên miền của chính nó về máy bạn (DNS rebinding) không thể đọc trạng thái của shell hay điều khiển nó. Mọi yêu
@@ -3806,7 +3811,8 @@ Widget không publish-ready nếu thiếu các test sau:
 - error;
 - cached;
 - read-only;
-- blocked service;
+- trạng thái dịch vụ bị chặn khi gói khai báo khả năng của dịch vụ hoặc gói hay widget yêu cầu quyền.
+  Bộ kiểm tra bỏ qua mục này với widget độc lập không có các khai báo trên. Vẫn phải kiểm tra khi mất mạng.
 - offline;
 - reduced motion;
 - text fallback.

@@ -13,9 +13,8 @@ import { readPackage } from "@clarkcant/core";
 /**
  * The author's three commands, run for real.
  *
- * Every test here scaffolds into a temporary directory and then runs the suite against it, rather than asserting
- * against a checked-in fixture package. That matters for one reason above the others: the suite's job is to refuse
- * a package, and a suite only ever pointed at a good package has never been asked to.
+ * The tests scaffold into temporary directories so they can also exercise invalid edits. Service checks use the
+ * dev host's notes fixture and a reference package with its own service.
  *
  * The status split is the other thing worth testing. A widget is a browser artifact and this runs in Node, so the
  * checks that need a rendered frame are reported as `requires-dev-host`. A suite that marked them passing because a
@@ -24,6 +23,7 @@ import { readPackage } from "@clarkcant/core";
  */
 
 const created: string[] = [];
+const notesService = join(import.meta.dirname, "../../../apps/web/e2e/fixtures/notes-service");
 
 async function tempPackage(template: "blank" | "form" | "dashboard" = "blank"): Promise<string> {
   const root = mkdtempSync(join(tmpdir(), "clark-widget-"));
@@ -108,7 +108,8 @@ describe("the conformance status split", () => {
     expect(unverified).toContain("interaction.voiceClickParity");
     expect(unverified).toContain("rendering.reducedMotion");
     expect(unverified).toContain("rendering.narrow");
-    expect(unverified).toContain("rendering.serviceBlocked");
+    expect(result.checks.some((check) => check.id === "rendering.serviceBlocked")).toBe(false);
+    expect(runConformance(notesService).checks.find((check) => check.id === "rendering.serviceBlocked")?.status).toBe("requires-dev-host");
     expect(unverified).toContain("rendering.offline");
     expect(result.summary["requires-dev-host"]).toBe(unverified.length);
   });
@@ -133,7 +134,7 @@ describe("the conformance status split", () => {
 });
 
 describe("the frame checks, when a frame was measured", () => {
-  /** Facts a dev host collected from a real frame, with nothing wrong with it. */
+  /** Example frame facts for the standalone form. */
   const clean: FrameFacts = {
     tabbable: [{ name: "Nút", focusVisible: true }],
     targets: [{ name: "Nút", width: 40, height: 32 }],
@@ -150,7 +151,6 @@ describe("the frame checks, when a frame was measured", () => {
     states: [
       { name: "loading", rendered: true },
       { name: "readOnly", rendered: true },
-      { name: "serviceBlocked", rendered: true },
       { name: "offline", rendered: true },
     ],
   };
@@ -167,12 +167,14 @@ describe("the frame checks, when a frame was measured", () => {
       "rendering.expanded",
       "rendering.loading",
       "rendering.readOnly",
-      "rendering.serviceBlocked",
       "rendering.offline",
       "rendering.reducedMotion",
     ]) {
       expect(byId.get(id), id).toBe("pass");
     }
+
+    expect(byId.has("rendering.serviceBlocked")).toBe(false);
+    expect(result.ok).toBe(true);
 
     /*
      * And two stay unverified: detach needs a window that can be detached and re-attached, and this command drives a
@@ -214,8 +216,39 @@ describe("the frame checks, when a frame was measured", () => {
     expect(result.checks.find((check) => check.id === "rendering.narrow")?.status).toBe("requires-dev-host");
   });
 
-  it("fails blocked and offline rendering when the frame collected a blank state", async () => {
-    const result = runConformance(await tempPackage("form"), {
+  it("still requires an offline state for a standalone widget", async () => {
+    const root = await tempPackage("form");
+    for (const states of [[], [{ name: "offline", rendered: false }]] as const) {
+      const report = runConformance(root, { frames: { ...clean, states } });
+      expect(report.checks.find((check) => check.id === "rendering.offline")?.status).toBe("fail");
+      expect(report.ok).toBe(false);
+    }
+  });
+
+  it("requires blocked-state evidence for a widget that requests a host capability", async () => {
+    const root = await tempPackage("form");
+    for (const file of ["clarkcant.json", "widgets/main/widget.json"]) {
+      const path = join(root, file);
+      const source = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+      writeFileSync(path, JSON.stringify({ ...source, requestedCapabilities: ["dataset.read@1"] }));
+    }
+    const report = runConformance(root, { frames: clean });
+    expect(report.checks.filter((check) => check.status === "fail").map((check) => check.id)).toEqual(["rendering.serviceBlocked"]);
+  });
+
+  it("requires evidence for a service even without host capability requests or a simulator fixture", () => {
+    const connected = join(import.meta.dirname, "../../../examples/reference-apps/connected-app");
+    const missing = runConformance(connected, { frames: clean });
+    expect(missing.checks.filter((check) => check.status === "fail").map((check) => check.id)).toEqual(["rendering.serviceBlocked"]);
+    const observed = runConformance(connected, {
+      frames: { ...clean, states: [...(clean.states ?? []), { name: "serviceBlocked", rendered: true }] },
+    });
+    expect(observed.checks.find((check) => check.id === "rendering.serviceBlocked")?.status).toBe("pass");
+    expect(observed.ok).toBe(true);
+  });
+
+  it("fails blocked and offline rendering when the frame collected a blank state", () => {
+    const result = runConformance(notesService, {
       frames: {
         ...clean,
         states: [
@@ -228,9 +261,9 @@ describe("the frame checks, when a frame was measured", () => {
     expect(result.checks.find((check) => check.id === "rendering.offline")?.status).toBe("fail");
   });
 
-  it("fails blocked and offline rendering when the frame omits either state", async () => {
+  it("fails blocked and offline rendering when the frame omits either state", () => {
     const { states: _states, ...withoutStates } = clean;
-    const result = runConformance(await tempPackage("form"), { frames: withoutStates });
+    const result = runConformance(notesService, { frames: withoutStates });
     expect(result.checks.find((check) => check.id === "rendering.serviceBlocked")?.status).toBe("fail");
     expect(result.checks.find((check) => check.id === "rendering.offline")?.status).toBe("fail");
   });

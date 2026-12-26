@@ -11,6 +11,9 @@ sự đồng ý ở B09 bên dưới vẫn áp dụng cho mọi chế độ xem.
 
 ## Unreleased
 
+- Widget previews use the selected width inside the frame and pass theme and motion settings to the widget. Self-contained widgets no longer need to demonstrate a blocked service they do not use.
+- Khung xem trước widget dùng đúng chiều rộng đã chọn và chuyển tùy chọn giao diện, chuyển động cho widget. Widget độc lập không còn phải mô phỏng tình huống một dịch vụ mà nó không dùng bị chặn.
+
 - The note example saves and restores its own state without asking for extra permissions. The widget guide explains how to handle Enter and button clicks in an isolated frame.
 - Tiện ích ghi chú mẫu lưu và khôi phục trạng thái riêng mà không yêu cầu thêm quyền. Hướng dẫn tạo widget giải thích cách xử lý phím Enter và thao tác bấm nút trong khung cách ly.
 

@@ -9,7 +9,8 @@ import { browserRuntime, sendPrebundledRuntime } from "./package-assets.ts";
 
 import { randomUuid, type BrowserTokenDeclaration, type ResourceRequest, type WidgetDevBuild } from "@clarkcant/contracts";
 import { guardedDocument, readPackage, startDevEngine, widgetDocumentPolicy, widgetFailureScript, type DevEngine } from "@clarkcant/core";
-import { widgetToHostSchema } from "@clarkcant/widget-sdk";
+import { compileAppearance } from "@clarkcant/design-tokens";
+import { APPEARANCE_EXTENSION, widgetToHostSchema } from "@clarkcant/widget-sdk";
 import { catalogFrameHtml, catalogTarget } from "./catalog-target.ts";
 import {
   applyShellAction,
@@ -250,6 +251,26 @@ window.addEventListener("message", (event) => {
  */
 const frameElement = document.querySelector("[data-dev-frame]");
 const bridgeNonce = state.bridgeNonce;
+// Use the same immutable snapshots as the app. The browser resolves system preferences in this window.
+const previews = ${JSON.stringify({
+  light: { normal: compileAppearance({ scheme: "light" }), reduced: compileAppearance({ scheme: "light", reducedMotion: true }) },
+  dark: { normal: compileAppearance({ scheme: "dark" }), reduced: compileAppearance({ scheme: "dark", reducedMotion: true }) },
+})};
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+const systemReduced = matchMedia("(prefers-reduced-motion: reduce)");
+function previewAppearance() {
+  const scheme = state.theme === "system" ? (systemDark.matches ? "dark" : "light") : state.theme;
+  return previews[scheme][state.reducedMotion || systemReduced.matches ? "reduced" : "normal"];
+}
+function updateAppearance() {
+  if (!state.bridge) return;
+  const appearance = previewAppearance();
+  frameElement.contentWindow?.postMessage({
+    kind: "appearance.changed", nonce: bridgeNonce, revision: appearance.revision, appearance,
+  }, "*");
+}
+systemDark.addEventListener("change", updateAppearance);
+systemReduced.addEventListener("change", updateAppearance);
 function sendInit() {
   if (state.bridge !== true) return;
   // Before init, as the app sends it, so the widget mounts in the browser's language.
@@ -266,7 +287,8 @@ function sendInit() {
     stateRevision: state.widgetState?.revision ?? 0,
     brokeredCapabilities: Object.entries(state.capabilities).filter(([, decision]) => decision === "granted").map(([ref]) => ref),
     allowedOrigins: [],
-    extensions: ["artifacts@1", "jobs@1", "jobs.list@1", "failures@1", "pin.request@1", ...(state.browserTokens.length > 0 ? ["tokens@1"] : [])],
+    appearance: previewAppearance(),
+    extensions: ["${APPEARANCE_EXTENSION}", "artifacts@1", "jobs@1", "jobs.list@1", "failures@1", "pin.request@1", ...(state.browserTokens.length > 0 ? ["tokens@1"] : [])],
   }, "*");
 }
 frameElement?.addEventListener("load", sendInit);

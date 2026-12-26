@@ -224,8 +224,8 @@ export function runConformance(root: string, options: { frames?: FrameFacts } = 
    * The dev host's service fixture, read the way `clark widget dev` reads it: a binding to an undeclared capability, or a
    * job fixture that does not match the manifest's `execution`, would simulate something no node would ever answer.
    */
+  const tools = pkg.manifest.facets.flatMap((item) => (item.kind === "tools" ? item.capabilities : []));
   if (existsSync(join(root, "fixtures", "dev-host-services.json"))) {
-    const tools = pkg.manifest.facets.flatMap((item) => (item.kind === "tools" ? item.capabilities : []));
     let problem: string | undefined;
     try {
       readServiceSimulator(
@@ -751,12 +751,15 @@ export function runConformance(root: string, options: { frames?: FrameFacts } = 
     );
   }
 
+  // A package can provide its own service without requesting any host capability.
+  const canBlockService = tools.length > 0 || pkg.manifest.requestedCapabilities.length > 0 || definition.requestedCapabilities.length > 0;
   for (const [id, name, state] of [
     ["rendering.loading", "the loading state", "loading"],
     ["rendering.readOnly", "the read-only state", "readOnly"],
     ["rendering.serviceBlocked", "a blocked service state", "serviceBlocked"],
     ["rendering.offline", "the offline state", "offline"],
   ] as const) {
+    if (state === "serviceBlocked" && !canBlockService) continue;
     const fact = frames?.states?.find((entry) => entry.name === state);
     const mustReportState = state === "serviceBlocked" || state === "offline";
     add(
