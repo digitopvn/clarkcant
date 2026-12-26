@@ -39,6 +39,8 @@ export * from "./widgets.ts";
 export * from "./widget-state.ts";
 export * from "./widget-perform.ts";
 export * from "./table-view.ts";
+export * from "./chart-series.ts";
+export * from "./data-semantic.ts";
 export * from "./composition-graph.ts";
 export * from "./units.ts";
 export * from "./written-dates.ts";

@@ -351,6 +351,49 @@ test("an undo waiting behind a change that never reached the node takes back not
   await expect(item(live, "s1")).toHaveAttribute("data-duration", "8");
 });
 
+test("a value changed and then changed back while the node cannot be reached stays the person's last one", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openApp(page);
+  const { live } = await composed(page, FILM);
+  const cell = live.locator('[data-cell="s1.duration"]');
+  await expect(cell.locator(".cc-cell-value")).toContainText("8");
+
+  let drop!: () => void;
+  const held = new Promise<void>((resolve) => { drop = resolve; });
+  let sent = 0;
+  const node = /\/widgets\/[^/]+\/(?:actions|live)$/u;
+  await page.route(node, async (route) => {
+    if (route.request().method() === "GET") return route.abort("connectionfailed");
+    sent += 1;
+    if (sent === 1) await held;
+    return route.abort("connectionfailed");
+  });
+  const write = async (value: string): Promise<void> => {
+    await cell.locator(".cc-cell-value").press("Enter");
+    await cell.locator("input").fill(value);
+    await cell.locator("input").press("Enter");
+    await expect(cell.locator(".cc-cell-value")).toContainText(value);
+  };
+  await write("7");
+  await expect.poll(() => sent).toBe(1);
+  await write("8");
+  drop();
+  await expect.poll(() => sent).toBe(2);
+
+  const unkept = page.locator("[data-pin-live]").last().locator("[data-composition-unkept]");
+  await expect(unkept.locator("[data-unkept-value]")).toHaveText(/^Độ dài: “8\D*”$/u);
+
+  // Reachable again, after a reload: the node holds what the person last wrote, so nothing older is offered.
+  await page.unroute(node);
+  await page.reload();
+  await page.locator("[data-open-live]").last().click();
+  await expect(liveSurface(page)).toBeVisible({ timeout: 30_000 });
+  await page.waitForLoadState("networkidle");
+  await expect(liveSurface(page).locator('[data-cell="s1.duration"] .cc-cell-value')).toContainText("8");
+  await expect(liveSurface(page).locator("[data-composition-unkept]")).toHaveCount(0);
+});
+
 test("in its own window, an undo waiting behind a refused change does not take back what somebody else changed meanwhile", async ({ page, request, context }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1280, height: 900 });

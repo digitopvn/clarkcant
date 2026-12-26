@@ -9,6 +9,8 @@ import {
   TOKENS_EXTENSION,
   APPEARANCE_EXTENSION,
   FAILURE_REPORT_EXTENSION,
+  PIN_REQUEST_EXTENSION,
+  SUSPEND_EXTENSION,
   localeTagSchema,
   BRIDGE_PROTOCOL,
   BRIDGE_VERSION,
@@ -51,7 +53,7 @@ export type FrameRefusal =
   | "JSON_INVALID"
   | "NONCE_MISMATCH"
   | "TOO_LARGE"
-  | "MESSAGE_BUDGET_EXCEEDED"
+  | "MESSAGE_RATE_LIMITED"
   | "NOT_INITIALISED"
   | "STALE_REVISION"
   | "CAPABILITY_NOT_BROKERED"
@@ -107,6 +109,14 @@ export const FRAME_BROKER_LIMITS = {
   jobs: { burst: 60, refillPerSecond: 5 },
   tokens: { burst: 10, refillPerSecond: 0.2, inFlight: 2 },
 } as const;
+
+/**
+ * How often a frame may post everything else (state writes, presses, publishes, events, host requests): a burst, then a
+ * rate. A rate rather than a count for the frame's whole life, so a widget used all day keeps saving while a runaway one
+ * is slowed to the refill. The refill covers somebody typing fast into a widget that sends a write, a publish and a size
+ * for each key.
+ */
+export const FRAME_MESSAGE_LIMITS = { burst: 200, refillPerSecond: 30 } as const;
 
 /**
  * The limits a desktop host applies when a frame runs in a detached window and every request it makes is relayed
@@ -266,12 +276,17 @@ export interface FrameSessionInput {
   chrome: {
     focus: () => void;
     resize: (height: number) => void;
-    requestPin: () => void;
+    /** Ask the person whether to pin. It never pins by itself. */
+    requestPin?: (() => void) | undefined;
     openExternal: (url: string) => void;
     /** Given, the frame is offered `failures@1`; called at most once per load when the frame's own script fails. */
     scriptFailed?: (reason: string) => void;
   };
   post: (message: HostToWidgetMessage) => void;
+  /** This host asks the person when the frame asks to be pinned (`chrome.requestPin`). Advertised as `pin.request@1`. */
+  pinRequests?: boolean | undefined;
+  /** This host suspends the frames it keeps loaded and resumes them (`session.suspend`). Advertised as `suspend@1`. */
+  suspends?: boolean | undefined;
   /**
    * The `artifacts@1` extension. Given, it is advertised in `init` and each request is handed here; absent (a host
    * that has no broker, an older dev host), it is not advertised and a request is refused with an answer, so the
@@ -294,14 +309,16 @@ export interface FrameSessionInput {
   performTimeoutMs?: number;
   /** Overridable so a test can drive the budget without sending thousands of messages. */
   maxMessageBytes?: number;
-  maxMessages?: number;
+  /** The rate of messages that have no rate of their own: a bucket of `messageBurst` refilled at `messageRefillPerSecond`. */
+  messageBurst?: number;
+  messageRefillPerSecond?: number;
   /**
    * The ceiling for one artifact request, which carries up to one 256 KiB chunk as base64 and is therefore larger
    * than every other message. Applied only to a message that says it is one, and the schema still bounds the chunk.
    */
   maxArtifactMessageBytes?: number;
   /**
-   * The rate of artifact requests, counted apart from `maxMessages` because a 25 MiB file is a hundred chunks: a bucket
+   * The rate of artifact requests, counted apart from other messages because a 25 MiB file is a hundred chunks: a bucket
    * of `artifactBurst` requests that refills at `artifactRefillPerSecond`. A rate rather than a lifetime budget, so a
    * widget that autosaves for hours keeps working while one that floods the host is slowed to the refill.
    */
@@ -311,7 +328,7 @@ export interface FrameSessionInput {
   maxArtifactInFlight?: number;
   maxJobInFlight?: number;
   /**
-   * The rate of job requests, counted apart from `maxMessages` for the same reason as artifacts: a widget that watches a
+   * The rate of job requests, counted apart from other messages for the same reason as artifacts: a widget that watches a
    * job for half an hour reads it many times. A bucket of `jobBurst` requests refilled at `jobRefillPerSecond`.
    */
   jobBurst?: number;
@@ -362,6 +379,23 @@ export interface FrameSession {
   refused(): readonly FrameRefusal[];
 }
 
+/** A message the frame waits on an answer to: a state write, or a press. */
+type AwaitedMessage = { kind: "write" } | { kind: "press"; actionBindingId: string; invocationId: string };
+
+/**
+ * Which answer a turned-away message is owed, read without parsing the rest of it: only under this frame's own nonce,
+ * and for a press only with ids in the answer's bounds.
+ */
+function awaitedMessage(raw: unknown, nonce: string): AwaitedMessage | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const said = raw as { kind?: unknown; nonce?: unknown; actionBindingId?: unknown; invocationId?: unknown };
+  if (said.nonce !== nonce) return undefined;
+  if (said.kind === "state.update") return { kind: "write" };
+  const id = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 128;
+  if (said.kind !== "action.invoke" || !id(said.actionBindingId) || !id(said.invocationId)) return undefined;
+  return { kind: "press", actionBindingId: said.actionBindingId, invocationId: said.invocationId };
+}
+
 /**
  * The request id to answer a rate-limited artifact request under, read without parsing the rest of it: only under this
  * frame's own nonce, and in the id's own bounds. Anything else is refused without an answer. (A message from another
@@ -380,7 +414,8 @@ function pickEphemeral(patch: Record<string, unknown>, keys: ReadonlySet<string>
 
 export function createFrameSession(input: FrameSessionInput): FrameSession {
   const maxMessageBytes = input.maxMessageBytes ?? FRAME_MESSAGE_MAX_BYTES;
-  const maxMessages = input.maxMessages ?? 200;
+  const messageBurst = input.messageBurst ?? FRAME_MESSAGE_LIMITS.burst;
+  const messageRefillPerSecond = input.messageRefillPerSecond ?? FRAME_MESSAGE_LIMITS.refillPerSecond;
   const maxArtifactMessageBytes = input.maxArtifactMessageBytes ?? 512 * 1024;
   const artifactBurst = input.artifactBurst ?? FRAME_BROKER_LIMITS.artifacts.burst;
   const artifactRefillPerSecond = input.artifactRefillPerSecond ?? FRAME_BROKER_LIMITS.artifacts.refillPerSecond;
@@ -403,6 +438,7 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
       return true;
     };
   };
+  const takeMessageToken = bucket(messageBurst, messageRefillPerSecond);
   const takeArtifactToken = bucket(artifactBurst, artifactRefillPerSecond);
   const takeJobToken = bucket(jobBurst, jobRefillPerSecond);
   const tokenBurst = input.tokenBurst ?? FRAME_BROKER_LIMITS.tokens.burst;
@@ -462,7 +498,6 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
   /** The frame's view-state keys, which the node's answer has no copy of. */
   const viewState = (): Record<string, unknown> =>
     Object.fromEntries(Object.entries(state).filter(([key]) => ephemeral.has(key)));
-  let messages = 0;
   let status: "awaiting-init" | "ready" | "suspended" | "disposed" = "awaiting-init";
   let availability: readonly FrameActionAvailability[] = [];
   let announced = "";
@@ -494,6 +529,8 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
     ...(input.tokens === undefined ? [] : [TOKENS_EXTENSION]),
     ...(appearance === undefined ? [] : [APPEARANCE_EXTENSION]),
     ...(input.chrome.scriptFailed === undefined ? [] : [FAILURE_REPORT_EXTENSION]),
+    ...(input.pinRequests === true ? [PIN_REQUEST_EXTENSION] : []),
+    ...(input.suspends === true ? [SUSPEND_EXTENSION] : []),
   ];
   let scriptFailureReported = false;
   const postActions = (): void => {
@@ -535,6 +572,31 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
   const refuseAnswered = (code: FrameRefusal, message: string): FrameAcceptance => {
     refuse(code, message);
     return { ok: false, code, message, answered: true };
+  };
+
+  /** A state write that was not applied, answered with the committed state so the widget's write settles. */
+  const postRefusedWrite = (code: string, message: string): void => {
+    input.post({
+      kind: "state",
+      nonce: input.nonce,
+      state,
+      revision: stateRevision,
+      refused: { code: code.slice(0, 60), message: message.slice(0, 600) },
+    });
+  };
+  /**
+   * Turn a message away before it is dispatched, answering one the widget is waiting on: a write or a press left
+   * unanswered never settles, and the widget can neither say it was not saved nor write again.
+   */
+  const answerTurnedAway = (raw: unknown, code: FrameRefusal, reason: string): boolean => {
+    const awaited = awaitedMessage(raw, input.nonce);
+    if (awaited === undefined) return false;
+    if (awaited.kind === "write") postRefusedWrite(code, reason);
+    // A press already running or answered keeps the answer that one gets.
+    else if (!invocations.has(awaited.invocationId)) {
+      postResult(awaited.actionBindingId, awaited.invocationId, { status: "refused", message: `${code}: ${reason}` });
+    }
+    return true;
   };
 
   /** Answer one artifact request, bounded as the bridge bounds it so the frame's schema accepts the answer. */
@@ -680,13 +742,7 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
       case "state.update": {
         if (carriesToken(message.patch)) {
           // Answered with the committed state, so the widget is not left waiting, and nothing of the patch is kept.
-          input.post({
-            kind: "state",
-            nonce: input.nonce,
-            state,
-            revision: stateRevision,
-            refused: { code: "STATE_HOLDS_TOKEN", message: TOKEN_LEAK },
-          });
+          postRefusedWrite("STATE_HOLDS_TOKEN", TOKEN_LEAK);
           return refuse("TOKEN_NOT_ALLOWED", TOKEN_LEAK);
         }
         if (writeInFlight || message.expectedRevision !== stateRevision) {
@@ -698,13 +754,7 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
           const reason = writeInFlight
             ? "an earlier write has not been committed yet"
             : `write planned at revision ${String(message.expectedRevision)}; state is at ${String(stateRevision)}`;
-          input.post({
-            kind: "state",
-            nonce: input.nonce,
-            state,
-            revision: stateRevision,
-            refused: { code: "STATE_REVISION_STALE", message: reason },
-          });
+          postRefusedWrite("STATE_REVISION_STALE", reason);
           return refuse("STALE_REVISION", reason);
         }
 
@@ -742,13 +792,7 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
           }
           if (outcome.state !== undefined) state = { ...outcome.state, ...viewState() };
           if (outcome.stateRevision !== undefined) stateRevision = outcome.stateRevision;
-          input.post({
-            kind: "state",
-            nonce: input.nonce,
-            state,
-            revision: stateRevision,
-            refused: { code: outcome.code.slice(0, 60), message: outcome.message.slice(0, 600) },
-          });
+          postRefusedWrite(outcome.code, outcome.message);
           record({ kind: "state.refused", detail: outcome.code });
         };
         void input
@@ -788,7 +832,9 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
         }
         if (!input.knownActionBindings.includes(message.actionBindingId)) {
           // An id the host never accepted is refused before anything runs: there is no generic invoke to fall into.
-          return refuse("ACTION_UNKNOWN", `no accepted binding ${message.actionBindingId} for this instance`);
+          const reason = `no accepted binding ${message.actionBindingId} for this instance`;
+          postResult(message.actionBindingId, message.invocationId, { status: "refused", message: `ACTION_UNKNOWN: ${reason}` });
+          return refuse("ACTION_UNKNOWN", reason);
         }
         invocations.set(message.invocationId, "pending");
         void input
@@ -834,7 +880,7 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
         }
         if (message.request === "focus") input.chrome.focus();
         else if (message.request === "resize") input.chrome.resize(Number(message.argument ?? "0"));
-        else if (message.request === "request-pin") input.chrome.requestPin();
+        else if (message.request === "request-pin") input.chrome.requestPin?.();
         else input.chrome.openExternal(message.argument ?? "");
         record({ kind: "host.request", detail: message.request });
         return { ok: true, kind: "host.request", detail: message.request };
@@ -970,23 +1016,12 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
       }
 
       /*
-       * Bounded before parsed. A frame that can send an arbitrarily large object can spend the host's memory on
-       * validation, so the size check comes first and does not trust the payload to be small.
-       */
-      let bytes: number;
-      try {
-        bytes = JSON.stringify(event.data)?.length ?? 0;
-      } catch {
-        return refuse("SCHEMA_INVALID", "the message could not be serialised");
-      }
-      /*
        * An artifact request may carry one chunk, so it has its own, larger ceiling and its own count. Which ceiling
        * applies is read from the message's own `kind` before it is parsed — a claim, but a harmless one: a message that
        * says it is an artifact request and is not fails the schema below, and the larger ceiling is still a bound.
        */
       const claimsArtifact =
         typeof event.data === "object" && event.data !== null && (event.data as { kind?: unknown }).kind === "artifact.request";
-      const ceiling = claimsArtifact ? maxArtifactMessageBytes : maxMessageBytes;
       /*
        * Counted before anything else is looked at, so every message from this frame's window that says it is an artifact
        * request spends from the rate — including one that is too large or malformed. Checking first and counting after
@@ -1017,21 +1052,37 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
         postTokenResult(requestId, { status: "refused", code: "TOKEN_RATE_LIMITED", message: reason });
         return refuseAnswered("TOKEN_RATE_LIMITED", reason);
       }
-      if (bytes > ceiling) {
-        return refuse("TOO_LARGE", `message of ${String(bytes)} bytes exceeds ${String(ceiling)}`);
-      }
       // An answer to a perform the host asked for is the host's request coming back, not the frame talking; it is bounded
-      // by how often the host asks, so it does not spend the frame's own message budget.
+      // by how often the host asks, so it does not spend the frame's own message rate.
       const answersPerform =
         performs.size > 0 &&
         typeof event.data === "object" &&
         event.data !== null &&
         (event.data as { kind?: unknown }).kind === "action.performed";
-      if (!claimsArtifact && !claimsJob && !claimsToken && !answersPerform) {
-        messages += 1;
-        if (messages > maxMessages) {
-          return refuse("MESSAGE_BUDGET_EXCEEDED", `frame sent more than ${String(maxMessages)} messages`);
-        }
+      if (!claimsArtifact && !claimsJob && !claimsToken && !answersPerform && !takeMessageToken()) {
+        const reason = `at most ${String(messageRefillPerSecond)} messages a second, after a burst of ${String(messageBurst)}`;
+        // Told to the widget, which can wait and write again; anything it is not waiting on is the host's to show.
+        return answerTurnedAway(event.data, "MESSAGE_RATE_LIMITED", reason)
+          ? refuseAnswered("MESSAGE_RATE_LIMITED", reason)
+          : refuse("MESSAGE_RATE_LIMITED", reason);
+      }
+      /*
+       * Bounded before parsed. A frame that can send an arbitrarily large object can spend the host's memory on
+       * validation, so the size check comes first and does not trust the payload to be small.
+       */
+      const unreadable = (code: FrameRefusal, reason: string): FrameAcceptance => {
+        answerTurnedAway(event.data, code, reason);
+        return refuse(code, reason);
+      };
+      let bytes: number;
+      try {
+        bytes = JSON.stringify(event.data)?.length ?? 0;
+      } catch {
+        return unreadable("SCHEMA_INVALID", "the message could not be serialised");
+      }
+      const ceiling = claimsArtifact ? maxArtifactMessageBytes : maxMessageBytes;
+      if (bytes > ceiling) {
+        return unreadable("TOO_LARGE", `message of ${String(bytes)} bytes exceeds ${String(ceiling)}`);
       }
 
       const accepted = acceptBridgeMessage({
@@ -1040,7 +1091,7 @@ export function createFrameSession(input: FrameSessionInput): FrameSession {
         sourceMatchesExpectedWindow: event.sourceMatchesExpectedWindow,
       });
       if (!accepted.ok) {
-        return refuse(accepted.code, accepted.message);
+        return unreadable(accepted.code, accepted.message);
       }
       return dispatch(accepted.message);
     },

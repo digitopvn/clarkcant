@@ -189,6 +189,9 @@ test("state the widget saves is stored by the node and is there when the frame i
   await expect(reopened.locator("[data-widget-count]")).toHaveText("2", { timeout: 20_000 });
 });
 
+/** Longer than the host waits, after a person says no, before it asks the same thing again. */
+const ASK_AGAIN_AFTER_MS = 3_200;
+
 test("a link the widget asks for opens only when the person presses the host's button", async ({ page, context }) => {
   // The address answers here, so the suite never leaves the machine.
   await context.route("https://docs.example.test/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>Docs</title>" }));
@@ -217,6 +220,8 @@ test("a link the widget asks for opens only when the person presses the host's b
   await question.locator("[data-widget-link-close]").click();
   await expect(question).toHaveCount(0);
   expect(context.pages()).toHaveLength(1);
+  // A "no" holds for a moment, so the widget cannot put the question straight back.
+  await page.waitForTimeout(ASK_AGAIN_AFTER_MS);
 
   // A press already on its way as the question appears, the second of a double press for one, is not an answer to it.
   await page.evaluate(() => {

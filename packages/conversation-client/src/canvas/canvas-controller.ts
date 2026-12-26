@@ -44,6 +44,9 @@ import { firstWords, groupTitle, itemTitle, recallCandidates } from "./item-name
 import { chooseLive } from "./live-budget.ts";
 import { inOrder, selectFromWords } from "./selection.ts";
 import { movedBy } from "./spoken-moves.ts";
+import { describeSummary } from "../composition/describe-summary.ts";
+import { createTypedUndo, type ViewNode, type ViewRef } from "./typed-undo.ts";
+import { createViewChanges, type ViewChanges } from "./view-changes.ts";
 
 const KEY = {
   open: "clarkcant.canvas.open",
@@ -90,6 +93,8 @@ export interface CanvasControllerDeps {
   latestResult: () => CanvasResult | undefined;
   /** The item whose widget the keyboard is in now. */
   held?: () => string | undefined;
+  /** The changes made inside views, numbered with the canvas's own, and the node that takes them back. */
+  views?: { changes: ViewChanges; node: ViewNode };
   /** Whether chat and canvas share this screen until the person says otherwise, where there is room for both. */
   sideBySide?: boolean;
   now?: () => Date;
@@ -382,9 +387,11 @@ export function createCanvasController(deps: CanvasControllerDeps) {
 
   /* ---------------------------------- undo ---------------------------------- */
 
+  const changes = deps.views?.changes ?? createViewChanges(() => tab);
   const history = createCanvasHistory({
     storage: tab,
     key: KEY.history,
+    order: changes.next,
     scene,
     edit: (change) => edit(change),
     select: (selection) => store?.setView({ selection: [...selection] }),
@@ -393,6 +400,13 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     },
   });
   state = { ...state, ...history.can() };
+  const viewsOnCanvas = (): ViewRef[] =>
+    (scene()?.items ?? []).flatMap((item) => (item.target.kind === "widget" ? [{ conversationId: item.target.conversationId, instanceId: item.target.instanceId }] : []));
+  const typed = deps.views === undefined ? undefined : createTypedUndo({
+    changes,
+    node: deps.views.node,
+    canvas: { latestOrder: () => history.latest()?.order, redoable: () => history.can().redoable, version: history.version, views: viewsOnCanvas },
+  });
 
   /** What happened, in words. A change that could not be sent has said so already, and is still there to be taken back. */
   function told(result: HistoryResult, said: { done: MessageKey; nothing: MessageKey; changed: MessageKey }): boolean {
@@ -848,6 +862,13 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const nothing = (key: MessageKey): never => {
       throw new Error(t(key));
     };
+    if ((intent.kind === "canvas.undo" || intent.kind === "canvas.redo") && intent.canvasRemoval !== true && intent.canvasInstead !== true) {
+      const inView = await takenInView(intent.kind === "canvas.redo" ? "redo" : "undo");
+      if (inView !== undefined) {
+        history.setAsked(undefined);
+        return inView;
+      }
+    }
     const spoken = history.asked();
     history.setAsked(undefined);
     // The person meant something else than what they had just asked for, so that goes back before this is done.
@@ -859,6 +880,14 @@ export function createCanvasController(deps: CanvasControllerDeps) {
       const latest = history.latest();
       if (latest !== before && intent.kind !== "canvas.undo") history.setAsked(latest);
     }
+  }
+
+  /** The person's newest change may be one made inside a view, drawn or not. Nothing when the canvas's own is meant. */
+  async function takenInView(way: "undo" | "redo"): Promise<string | undefined> {
+    const outcome = await (way === "redo" ? typed?.redo() : typed?.undo());
+    if (outcome === undefined) return undefined;
+    if (!outcome.ok) throw new Error(say(outcome.why, {}, false, true));
+    return say(way === "redo" ? "composition.said.redone" : "composition.said.undone", { what: describeSummary(t, outcome.summary, outcome.spec) });
   }
 
   function done(intent: CanvasIntent, result: CanvasResult | undefined, nothing: (key: MessageKey) => never): string | void {
@@ -912,9 +941,10 @@ export function createCanvasController(deps: CanvasControllerDeps) {
         return state.said?.text;
       }
       case "canvas.undo":
-      case "canvas.redo":
+      case "canvas.redo": {
         if (!(intent.kind === "canvas.redo" ? redo() : intent.canvasRemoval === true ? restore() : undo())) throw new Error(state.said?.text ?? t("canvas.said.nothingToUndo"));
         return state.said?.text;
+      }
       case "canvas.view":
         return changeView(intent.canvasView ?? "in");
       case "canvas.change":

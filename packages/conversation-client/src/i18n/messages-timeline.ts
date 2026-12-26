@@ -919,6 +919,7 @@ export const MESSAGES_TIMELINE_VI = {
   "widgets.frame.scriptFailed":
     "Một phần của widget này đã dừng vì lỗi, nên nó có thể trống hoặc không phản hồi. Những gì bạn đã lưu vẫn còn. Nếu vẫn vậy, hãy nhờ Clark sửa.",
   "widgets.frame.loadAgain": "Tải lại",
+  "widgets.frame.tooFast": "Widget này gửi quá nhiều cùng lúc nên một phần đã bị bỏ qua.",
   "widgets.frame.semanticNotSent": "Chưa gửi kịp cho Clark điều widget đang hiển thị, nên hành động này chưa chạy. Nội dung trong widget vẫn giữ nguyên. Hãy thử lại sau giây lát.",
 
   // widget-artifacts.tsx — host chrome for a widget's file request
@@ -1009,6 +1010,10 @@ export const MESSAGES_TIMELINE_VI = {
   "widgets.snapshot.unreadable":
     "Không đọc lại được phần này của cuộc trò chuyện nên nó không được hiển thị. Phần còn lại vẫn được giữ nguyên. Nếu cần, hãy nhờ Clark hiển thị lại.",
   "widgets.surface.pin": "Ghim lại",
+  "widgets.pinRequest.title": "Widget này muốn được ghim trong cuộc trò chuyện của nó",
+  "widgets.pinRequest.titleNamed": "“{widget}” muốn được ghim trong cuộc trò chuyện của nó",
+  "widgets.pinRequest.notNow": "Để sau",
+  "widgets.pinRequest.failed": "Chưa ghim được. Không có gì thay đổi, bạn thử lại nhé.",
 
   // DetachedWidgetSurface.tsx
   "widgets.detached.cannotOpen": "Không mở được widget này",
@@ -2174,6 +2179,7 @@ export const MESSAGES_TIMELINE_EN = {
   "widgets.frame.scriptFailed":
     "Part of this widget stopped with an error, so it may look empty or not respond. What you saved is kept. If it stays this way, ask Clark to fix it.",
   "widgets.frame.loadAgain": "Load again",
+  "widgets.frame.tooFast": "This widget sent too much at once, so some of it was skipped.",
   "widgets.frame.semanticNotSent": "What the widget shows did not reach Clark in time, so this action did not run. Everything in the widget is kept as it was. Try again in a moment.",
 
   "widgets.artifacts.pickTitle": "This widget asks for a file",
@@ -2260,6 +2266,10 @@ export const MESSAGES_TIMELINE_EN = {
   "widgets.snapshot.unreadable":
     "This part of the conversation could not be read back, so it is not shown. The rest is kept as it was. Ask Clark to show it again if you need it.",
   "widgets.surface.pin": "Pin",
+  "widgets.pinRequest.title": "This widget asks to be pinned in its conversation",
+  "widgets.pinRequest.titleNamed": "“{widget}” asks to be pinned in its conversation",
+  "widgets.pinRequest.notNow": "Not now",
+  "widgets.pinRequest.failed": "It could not be pinned. Nothing changed; try again.",
 
   "widgets.detached.cannotOpen": "Could not open this widget",
   "widgets.detached.opening": "Opening widget…",

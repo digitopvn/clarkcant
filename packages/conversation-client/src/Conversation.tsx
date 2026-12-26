@@ -264,7 +264,7 @@ export function Conversation({
   const expandedMiniApp = !chatCovered && canvas.presented === undefined && focusedInstanceId !== undefined && instanceById.get(focusedInstanceId)?.definitionId === COMPOSED ? focusedInstanceId : undefined;
   const miniAppNow = useRef<string | undefined>(undefined);
   miniAppNow.current = expandedMiniApp ?? canvas.miniApp;
-  const openMiniApp = useCallback(() => miniAppNow.current, []);
+  const openMiniApp = useCallback(() => canvas.workingView() ?? miniAppNow.current, [canvas.workingView]);
 
   const { heroPhase, shell, heroOrb, composerWrap, orbPlacement, beginHeroExit, resetHero } = useHeroOrbLayout(
     blocks.length,

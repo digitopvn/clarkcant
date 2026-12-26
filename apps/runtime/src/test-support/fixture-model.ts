@@ -414,6 +414,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     dataAtStart?: () => string | undefined;
     pointedAt?: ModelTurnInput["pointedAt"];
     widgetTarget?: ModelTurnInput["widgetTarget"];
+    viewInFront?: string;
     origin?: TurnOrigin;
     personAsked?: true;
     /** The turn's interface language; the host-written parts of a scripted reply follow it. Vietnamese when absent. */
@@ -3280,7 +3281,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     // An edit said in the conversation: the call is scripted, the tool that runs it is the one a model is given.
     const viewEdit = /^sửa bản xem JSON (\{.*\})$/iu.exec(input.text.trim())?.[1];
     if (viewEdit !== undefined) {
-      const tool = createEditViewTool({ services: deps.services, conversationId: input.conversationId, widgetTarget: () => input.widgetTarget, origin: () => input.origin });
+      const tool = createEditViewTool({ services: deps.services, conversationId: input.conversationId, widgetTarget: () => input.widgetTarget, viewInFront: () => input.viewInFront, origin: () => input.origin });
       const answer = await tool.execute(JSON.parse(viewEdit) as Record<string, unknown>);
       const text = `Fixture: tui gọi edit_view (không phải model thật). ${answer.text}`;
       return { text, block: { type: "text", format: "plain", content: text, streaming: false } };

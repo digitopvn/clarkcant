@@ -54,6 +54,7 @@ import { StandingAnswerButton, StandingAnswerNote } from "./approval-standing.ts
 import { PackageReach, readReach } from "./package-reach.tsx";
 import { askedByKey } from "./turn-origin-words.ts";
 import { effectCategoryLabels } from "./inbox/inbox-model.ts";
+import { UnloadedPartsNote } from "./unloaded-parts.tsx";
 import { UnreadListingFieldsNote, readUnreadFields } from "./unread-listing-fields.tsx";
 import { groupListings, listingState, splitListing, type ListingState } from "./marketplace-groups.ts";
 import { WebsitePreview, type WebsitePreviewActions } from "./website-preview.tsx";
@@ -3021,6 +3022,8 @@ function ListingClaims({ raw }: { raw: Record<string, unknown> }): ReactElement 
       )}
       {/* What installing lets it reach, before the Install press: the install refuses an artifact that differs. */}
       <PackageReach reach={readReach(raw.declaredReach)} />
+      {/* Before the press too: what installing would not give Clark. */}
+      <UnloadedPartsNote kinds={raw.facets} />
       {/* What the listing says that this node does not read, so the row does not pass for all of it. */}
       <UnreadListingFieldsNote fields={readUnreadFields(raw.unreadFields)} />
     </>

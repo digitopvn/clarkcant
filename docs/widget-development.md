@@ -144,10 +144,17 @@ Each facet kind runs in exactly one lane, and the schema refuses any other pairi
 |---|---|---|
 | `ui` | `isolated-ui` | A widget drawn in its own frame. `id` must equal the id inside `definition`. |
 | `tools` | `service` | A service the node runs in a container, speaking MCP over stdio, that declares every capability it provides. |
-| `skills`, `prompts`, `themes`, `setup` | `declarative` | Data a host reads and never runs. |
+| `themes` | `declarative` | Data a host reads and never runs. |
+| `skills`, `prompts`, `setup` | `declarative` | Data that is installed with the package and not loaded yet. |
 | `artifact-kinds` | `declarative` | A kind of thing the library lists, as data ([library kinds](widgets-and-extensions.md#library-kinds)). |
 | `instructions` | `declarative` | Conditional project instructions, stated as data only in projects the person enabled them for. Needs `schemaVersion` 3. |
 | `driver`, `voice` | `service` or `trusted-native` | Part of the vocabulary, so a listing can show the lane. No host runs one from a package yet. |
+
+**Parts that do not load yet.** A node loads `ui`, `tools`, `themes`, `artifact-kinds` and `instructions` facets. A
+`skills`, `prompts`, `setup`, `driver` or `voice` facet is accepted and installed, and then nothing reads it: Clark does
+not get the skill or the prompt, and no setup step runs. The node says so wherever it describes the package, on the
+listing, the install question, **Settings ▸ Extensions** and the agent's package tools. Do not ship a package whose
+only use depends on one of these parts.
 
 The reader also refuses a manifest when:
 
@@ -323,7 +330,8 @@ where the service cannot write, the npm name, git repository or folder the data 
 the same source only. Another source's package under the same ids starts with a new, empty folder, and the earlier data
 stays for the source that wrote it. A folder on this machine, including a widget dev session, continues whatever was
 used last and does not change whose it is; data that only folder installs have used goes to the first npm package or
-repository installed over it. Uninstalling removes none of it, and a data-folder backup carries both the data and the
+repository installed over it, from that install on, even if its service never runs. What a folder install keeps while
+it carries on a published package is that package's. Uninstalling removes none of it, and a data-folder backup carries both the data and the
 record. For data written before the record was kept, the node works the source out from its install history when it
 starts; data it cannot place is given to folder installs only.
 
@@ -890,6 +898,13 @@ exist for them:
 | `canvas.picks@1` | Up to 60 candidates to choose, leave out, put in order and crop. Emits `picks.select`. |
 | `canvas.sketch@1` | An optional drawing, example and note from the person. |
 
+A table with `rowId` names each row by that column, and other tables follow a row by that name. An `add` may give the
+name and is refused when it is taken. A row added without one can be given it once in its cell, and the rows that
+followed it keep following it; after that the name stays.
+
+A table may start with no rows for the person to fill in: give its dataset `columns` and `"rows": []`. Charts and other
+views need rows.
+
 A feed can also narrow rows with `{ "op": "filter-range", "field", "key", "side": "from" | "to" }`. On such rows
 `filter-equals` also takes a `string-list` key and keeps the rows that hold any of its values, so chips, a multiselect or
 the rows selected in one part narrow another. A key at `""` or an empty list filters nothing, and an emptied control sets
@@ -916,13 +931,19 @@ than a page can redo while a person drags.
 - **One kind of edit.** A drag, an arrow key, a typed value, a control and a sentence all become the same typed edit,
   sent through the surface's own view bindings (`data.edit`, `data.propose`, `data.apply`, `data.discard`, `data.undo`,
   `data.redo`). Clark changes a surface that is already shown with the `edit_view` tool, which presses the same
-  bindings, so nothing is drawn again and the rest of the person's changes stay.
+  bindings, so nothing is drawn again and the rest of the person's changes stay. When a sentence names no view, it means
+  the one the person is working in (last pressed or typed in, and still on screen), or else the newest one.
 - **Shown at once, kept by the node.** The page applies an edit with the functions the node uses, then sends it under
   the surface's revision. The node applies it again to the rows it stored. Moves of one gesture are one step; the last
   50 steps can be undone, also after a restart.
 - **An edit on older rows is refused, and its words are kept.** When something else changed the surface first, the node
   answers `REVISION_MISMATCH`. The page then shows the newest rows, says beside them what the person had changed, and
   makes the change again only when they ask.
+- **An edit the node never got is said at once.** When the request cannot reach the node, the page checks the connection,
+  keeps the change on screen, says it is not confirmed as saved, and keeps the words in the tab, so a reload does not lose
+  them. Once the node answers again the change is compared with what the node holds: already there, nothing more is said;
+  otherwise it is offered as above. What the person writes over it in the meantime replaces it, so an older value of
+  theirs is never offered back.
 - **A change to many rows can wait.** A proposed one lists each row and total before and after, moves nothing, and is
   applied or dropped.
 - **Where a value came from is said.** Each value is from the person, from a file, said by Clark to be from a file (`stated`),
@@ -1961,13 +1982,14 @@ keyboard and keeps the page over a reload, and covers both themes, 390 px, reduc
 What a widget shows now reaches Clark in two ways, both built from one document per widget:
 
 - **Voice** reads the focused widget's summary, selection and values before it decides what a sentence means.
-- **The next typed or spoken turn** ends with a short note about the widgets the person changed in this conversation.
-  A person picking, searching or saving on a widget starts no turn and writes no message: the node only records that
-  the widget was touched, and works out what the change meant when the next turn starts.
+- **The next typed or spoken turn** ends with a short note about the widgets the person changed in this conversation,
+  and about the newest table or chart the conversation shows. A person picking, searching or saving on a widget starts
+  no turn and writes no message: the node only records that the widget was touched, and works out what the change meant
+  when the next turn starts.
 
 The document holds a summary, a few named values (a period, a chosen series, a query, a page), the selected IDs and the
 actions the widget offers. It is canonical and bounded: at most 16 values, lists of 12 short entries, 20 selected IDs,
-12 actions and 4 KB in all. Control and direction-changing characters are removed and anything secret-shaped is
+12 actions, 24 lines of table or chart data and 4 KB in all. Control and direction-changing characters are removed and anything secret-shaped is
 redacted. Its revision moves only when the document changes, so saving the same value, a view-only save or ten edits
 between two turns count as one change or none.
 
@@ -1984,6 +2006,15 @@ Who writes the document:
   declared graph values. Media widgets are described from validated props and their bounded view state only: an
   image's alt text and known dimensions, a gallery's or carousel's selected item (`selectedNumber`, counted from
   1), a local video's playback status and position (a "playing" the player stopped renewing is read as paused), and a YouTube video's validated id and title ([§8.11](#811-media-widgets-and-semantic-state)).
+- **Tables and charts**, on their own or as parts of a composed surface, are described by the host from the node's
+  own rows, never from anything a page sends. A table gives its row count, how many rows match and how many are not
+  listed, the person's sort, search, filters and selection, its column labels, its totals, figures (min, max, sum) over
+  every matching row when rows are left out, and the first rows in the person's order (at most 8; fewer per part when a
+  surface has several). A bar, line or donut chart gives its series and its points, or the first and last of them with
+  figures over all. The page reports a table's view through the same route (`tableView`: sort, search, filters, page and
+  selected row IDs). The node keeps that view in memory only: after a restart the table is described in its default
+  order until the view changes again, and a detached window does not report its view. The sample travels to the model
+  provider with the turn, quoted as data.
 - **A widget in its own frame** proposes a summary, selected IDs and values with
   `semantic.publish(summary, selectedIds, values?)`. The host sends the last of a burst after 250 ms, validates it
   against a strict schema (`POST …/widgets/{instanceId}/semantic`), cleans it and marks it as the widget's own words. A
@@ -2017,7 +2048,8 @@ Example, from a frame:
     )
 
 Tests: [widget-semantic.spec.ts](../packages/contracts/test/widget-semantic.spec.ts) for the document and the note,
-[widget-semantic.spec.ts](../apps/runtime/test/widget-semantic.spec.ts) for the prompt, the routes and `inspect_ui`, and
+[widget-semantic.spec.ts](../apps/runtime/test/widget-semantic.spec.ts) for the prompt, the routes and `inspect_ui`,
+[widget-data-semantic.spec.ts](../apps/runtime/test/widget-data-semantic.spec.ts) for tables and charts, and
 the browser journey [widget-semantic.spec.ts](../apps/web/e2e/widget-semantic.spec.ts).
 
 ---
@@ -2063,6 +2095,7 @@ Author-facing target:
     artifacts.discard(ref)
 
     lifecycle.onMount()
+    lifecycle.canSuspend()
     lifecycle.onSuspend()
     lifecycle.onResume()
     lifecycle.onDispose()
@@ -2085,8 +2118,27 @@ The shipped types are `WidgetAuthorApi` in `packages/widget-sdk/src/index.ts`. W
   `init` and again on each change; a runtime older than this refuses only that message and works as before.
 - `host.resize({ height })` is honoured: the host sizes the frame to the request, clamped to 80–1200 px. A frame opens
   at 200 px until the widget asks.
+- `host.requestPin()` pins nothing. ClarkCant [asks the person](#questions-the-host-asks-about-a-widget), and only their
+  press pins; "Not now"
+  holds while the widget stays there, and the widget is not told the answer. It returns `{ status: "sent" }`, or
+  `{ status: "unsupported", code: "PIN_REQUEST_UNSUPPORTED" }` where the host has nowhere to pin, such as a detached
+  window. A widget already standing in its pin gets no question.
+- `events.emit(name, payload)` returns `{ status: "unsupported", code: "EVENTS_UNSUPPORTED" }` in ClarkCant: the host
+  records a frame's events and delivers them nowhere. Do not build behaviour on another part receiving them. A host
+  that does deliver them offers `events@1` and the call returns `{ status: "sent" }`.
+- `capabilities.request(ref, justification)` resolves for a capability already granted to the widget. Anything else
+  rejects with `CAPABILITY_NOT_BROKERED` first. It opens no consent prompt and grants nothing.
+- `lifecycle.canSuspend()` is false in ClarkCant, so `onSuspend` and `onResume` handlers never run. An off-screen frame
+  is removed and mounted again later from saved state: keep what must survive with `state.update`. A host that
+  suspends frames offers `suspend@1`.
 - Messages the host sends before the SDK runtime has loaded are buffered and replayed in order, so an early
   availability message is not lost.
+- What a frame sends shares one rate (state writes, action presses, publishes, events and host requests; files, jobs and
+  tokens have their own): a burst of 200, then 30 a second. It is a rate, not a total, so a widget left open all day
+  keeps saving. Past it, `state.update` rejects with `MESSAGE_RATE_LIMITED` and the state goes back to what is saved, so
+  tell the person and write again later. A press rejects the same way. Anything else is dropped, and ClarkCant says so
+  under the frame. A write or press that is over 64 KiB or cannot be read is also answered, with `TOO_LARGE` or
+  `SCHEMA_INVALID`, so none is left waiting.
 
 Do not expose:
 
@@ -2144,12 +2196,34 @@ app's language, ready to edit. The frame's policy (§14) also sets what the file
 - Scripts, styles, images and fonts come from the package only. A request reaches only an origin declared in
   `permissions.networkOrigins`.
 - A frame cannot open a website itself. Ask the host with `api.host.openExternal(url)`. Asking opens nothing: the host
-  shows the person the address beside the frame, and the page opens in their browser only when they press the host's
-  button. That button answers only once the question has been in front of them for a second, and the wait starts over
-  when they leave the window, so a double press or the press that brings the window back opens nothing. Only `http:` and
+  shows the person the address in [a question of its own](#questions-the-host-asks-about-a-widget), and the page opens in
+  their browser only when they press the host's button. Only `http:` and
   `https:` addresses without a user name or password are offered, up to 600 characters. The
   desktop app opens only `https:`, and a detached widget window opens nothing; in both cases the person can copy the
   address. While a question is open, further requests are ignored. The widget is not told what the person chose.
+
+### Questions the host asks about a widget
+
+Pinning, opening a link and choosing or saving a file are for the person to decide, but the widget chooses when to ask.
+So the host does not let a question turn a press into an answer the person did not mean:
+
+- The question takes no room beside the frame. It is drawn over the window, off the place where the frame is and where
+  it has just been, so resizing the frame around a request brings no button under the pointer. The host cannot see
+  presses made inside the frame, so it treats the whole frame as the place being pressed.
+- A widget takes no press while a question lies over its frame, and the frame is dimmed meanwhile. That happens when no
+  room is left, such as a frame grown over a whole detached window, or when a frame grows or scrolls under a question
+  that is already there.
+- One question is on screen at a time, whichever widget asks. The next one waits its turn and is then read on its own,
+  and `pick` and `export` stay pending meanwhile.
+- Its buttons answer only a press that stands alone: the question has been in front of the person for a second, and they
+  pressed nothing else on the host in the second before. A run of quick clicks, Enter or Space answers nothing. The wait
+  starts over when they leave the window or the question moves.
+- After the person closes or declines a link or file question, the next one of that kind waits three seconds: meanwhile
+  `openExternal` does nothing, and `pick` and `export` resolve as declined. "Not now" to a pin holds for as long as the
+  widget stays there.
+- While Settings or another dialog is in front, the question waits, and it returns afterwards.
+
+The widget cannot draw over the question or press it.
 
 ### When a widget's script fails (`failures@1`)
 
@@ -2369,7 +2443,7 @@ that never existed.
 What a job reports is the service's own: progress comes only from MCP `notifications/progress` the service sends for
 the call, and files it returns become `ArtifactRef`s the widget can read through `artifacts@1`. Job reads have their
 own budget per frame session (a burst of 60, then 5 a second, at most 4 waiting at once), separate from the message
-budget, so a widget following a job does not starve its other bridge calls.
+rate, so a widget following a job does not starve its other bridge calls.
 
 A job may run for up to 30 minutes instead of the 60-second press deadline; past that it ends as failed. While it
 runs it is listed with the node's running work (`GET /work`), and stopping it there (`POST /work/{id}/cancel`),

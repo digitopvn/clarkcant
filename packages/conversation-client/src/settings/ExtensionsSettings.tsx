@@ -24,6 +24,7 @@ import type {
 import { openInSystemBrowser } from "../desktop-compact.ts";
 import { laneLabel } from "../package-provenance.ts";
 import { PackageReach, readReach } from "../package-reach.tsx";
+import { UnloadedPartsNote } from "../unloaded-parts.tsx";
 import { resolveRenderer } from "../renderers.tsx";
 import { widgetsByInstalledPackage } from "../widget-library/installed-entries.ts";
 import { SettingsRow, ToolRow } from "./controls/SettingsRow.tsx";
@@ -711,6 +712,7 @@ function InstalledPackagesSection({
               <span className="cc-badge" data-lane={entry.lane}>
                 {laneLabel(entry.lane, t)}
               </span>
+              <UnloadedPartsNote kinds={entry.notLoaded} />
               <dl className="cc-fields">
                 {widgets.get(entry.packageId) !== undefined && onOpenWidget !== undefined && (
                   <>

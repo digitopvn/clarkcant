@@ -306,6 +306,12 @@ test("tables a person changed are kept as a tool, and opened on another client's
   await other.screenshot({ path: testInfo.outputPath("cannot-open.png") });
   await pick(source.last().locator('[data-saved-tool-button="data"]'), "phi-giao.csv", SECOND_ZONES_CSV);
   await expect(source.last().locator("textarea")).toHaveValue(SECOND_ZONES_CSV);
+  // The answer is slow, so the choices below are made on the mapping of the files before this one. They are about the
+  // new files all the same, and the tool still opens.
+  await other.route("**/saved-tools/*/preview", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    await route.continue();
+  });
   await button(other, "match").click();
   await expect(field(other, "data-1", "item")).toHaveAttribute("data-saved-tool-column", "Món hàng");
   await expect(field(other, "data-1", "quantity")).toHaveAttribute("data-saved-tool-column", "SL");
@@ -316,6 +322,8 @@ test("tables a person changed are kept as a tool, and opened on another client's
   await expect(field(other, "data-2", "name")).toContainText("bạn chọn");
   await field(other, "data-2", "name").getByRole("combobox").selectOption("Tên kho");
   await expect(field(other, "data-2", "name")).toHaveAttribute("data-saved-tool-column", "Tên kho");
+  await expect(other.locator('[data-saved-tool-readiness="ready"]')).toBeVisible();
+  await other.unroute("**/saved-tools/*/preview");
   await other.screenshot({ path: testInfo.outputPath("match-tables.png"), fullPage: true });
   await button(other, "open").click();
   await expect(other.locator("[data-saved-tool-data]")).toHaveCount(0);

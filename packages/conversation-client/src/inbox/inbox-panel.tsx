@@ -18,6 +18,7 @@ import { riskLaneLabel } from "../blocks.tsx";
 import { Modal } from "../Modal.tsx";
 import { PackageReach } from "../package-reach.tsx";
 import { PackageReachChange } from "../package-reach-change.tsx";
+import { UnloadedPartsNote } from "../unloaded-parts.tsx";
 import { UnreadListingFieldsNote } from "../unread-listing-fields.tsx";
 import { useLocaleState, useT } from "../i18n/locale-context.tsx";
 import { nodeViewRefusalText } from "../node-view-refusal.ts";
@@ -1338,6 +1339,7 @@ export function InboxPanel({
                               <PackageReach reach={item.reach} />
                               {/* For an update: what this version adds to or drops from what the installed one reaches. */}
                               <PackageReachChange change={item.reachChange} />
+                              <UnloadedPartsNote kinds={item.notLoaded} />
                               {/* What the listing says that this node does not read, so the question does not pass for all of it. */}
                               <UnreadListingFieldsNote fields={item.unreadFields} />
                               <p style={{ margin: 0 }}>{t("inbox.install.lane").replace("{lane}", riskLaneLabel(t, item.riskTier))}</p>

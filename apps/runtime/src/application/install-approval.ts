@@ -2,6 +2,7 @@ import {
   canonicalReach,
   declaredReachIsEmpty,
   nowInstant,
+  unloadedFacetKinds,
   type DirectoryEntry,
   type Principal,
   type WaitingItem,
@@ -102,6 +103,7 @@ export function listPendingInstallApprovals(
     const reachChange = reachChangeAgainstInstalled(runtime, entry, index);
     // What the listing says that this node does not read, so the question does not claim to show all of it.
     const unreadFields = unreadFieldsOf(index, entry);
+    const notLoaded = unloadedFacetKinds(entry.facets);
     return [
       {
         kind: "install-approval",
@@ -116,6 +118,7 @@ export function listPendingInstallApprovals(
           : { reach: canonicalReach(entry.declaredReach) }),
         ...(reachChange === undefined ? {} : { reachChange }),
         ...(unreadFields === undefined ? {} : { unreadFields }),
+        ...(notLoaded.length === 0 ? {} : { notLoaded }),
         description: row.operation_description,
         operationDigest: row.operation_digest,
         requestedAt: row.requested_at as InstallApprovalItem["requestedAt"],

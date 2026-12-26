@@ -5,6 +5,9 @@ import {
   ACTIONS_PERFORM_EXTENSION,
   PERFORM_OUTPUT_MAX_CHARS,
   APPEARANCE_EXTENSION,
+  EVENTS_EXTENSION,
+  PIN_REQUEST_EXTENSION,
+  SUSPEND_EXTENSION,
   ARTIFACT_BRIDGE_LIMITS,
   ARTIFACTS_EXTENSION,
   JOBS_EXTENSION,
@@ -656,7 +659,11 @@ export function createWidgetRuntime(deps: RuntimeDeps): WidgetRuntime {
     events: {
       emit: (name, payload) => {
         requireReady("phát event");
+        // Sent either way, so the host has it on record; what differs is whether anything acts on it.
         send({ kind: "event", nonce: speakingNonce(), name, payload });
+        return extensions.has(EVENTS_EXTENSION)
+          ? { status: "sent" }
+          : { status: "unsupported", code: "EVENTS_UNSUPPORTED", message: "this host records a frame's events and delivers them nowhere" };
       },
     },
     actions: {
@@ -709,7 +716,9 @@ export function createWidgetRuntime(deps: RuntimeDeps): WidgetRuntime {
          */
         if (!brokered.has(capabilityRef)) {
           return Promise.reject(
-            new Error(`widget runtime: host không broker capability ${capabilityRef} cho frame này`),
+            new Error(
+              `CAPABILITY_NOT_BROKERED: widget runtime: host không broker capability ${capabilityRef} cho frame này; asking opens no consent prompt`,
+            ),
           );
         }
         send({ kind: "capability.request", nonce: speakingNonce(), capabilityRef, justification });
@@ -728,6 +737,9 @@ export function createWidgetRuntime(deps: RuntimeDeps): WidgetRuntime {
       requestPin: () => {
         requireReady("xin pin");
         send({ kind: "host.request", nonce: speakingNonce(), request: "request-pin" });
+        return extensions.has(PIN_REQUEST_EXTENSION)
+          ? { status: "sent" }
+          : { status: "unsupported", code: "PIN_REQUEST_UNSUPPORTED", message: "this host has nowhere to pin this widget" };
       },
       openExternal: (approvedUrl) => {
         requireReady("mở link");
@@ -862,6 +874,7 @@ export function createWidgetRuntime(deps: RuntimeDeps): WidgetRuntime {
     },
     lifecycle: {
       onMount: (handler) => mountHandlers.add(handler),
+      canSuspend: () => extensions.has(SUSPEND_EXTENSION),
       onSuspend: (handler) => suspendHandlers.add(handler),
       onResume: (handler) => resumeHandlers.add(handler),
       onDispose: (handler) => disposeHandlers.add(handler),

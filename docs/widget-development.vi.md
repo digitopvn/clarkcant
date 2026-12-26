@@ -145,10 +145,16 @@ Mỗi loại facet chỉ chạy trong đúng một lane, và schema từ chối 
 |---|---|---|
 | `ui` | `isolated-ui` | Widget vẽ trong frame riêng. `id` phải trùng với id nằm trong `definition`. |
 | `tools` | `service` | Một service mà node chạy trong container, nói MCP qua stdio và khai báo mọi capability nó cung cấp. |
-| `skills`, `prompts`, `themes`, `setup` | `declarative` | Dữ liệu mà host đọc, không bao giờ chạy. |
+| `themes` | `declarative` | Dữ liệu mà host đọc, không bao giờ chạy. |
+| `skills`, `prompts`, `setup` | `declarative` | Dữ liệu được cài cùng gói và chưa được nạp. |
 | `artifact-kinds` | `declarative` | Một loại mục mà thư viện liệt kê, khai báo bằng dữ liệu ([loại trong thư viện](widgets-and-extensions.vi.md#library-kinds)). |
 | `instructions` | `declarative` | Hướng dẫn dự án có điều kiện, chỉ được nêu như dữ liệu trong những dự án mà người dùng đã bật. Cần `schemaVersion` 3. |
 | `driver`, `voice` | `service` hoặc `trusted-native` | Có trong bộ từ vựng để listing hiển thị được lane. Hiện chưa host nào chạy loại này từ package. |
+
+**Những phần chưa được nạp.** Node nạp các facet `ui`, `tools`, `themes`, `artifact-kinds` và `instructions`. Facet
+`skills`, `prompts`, `setup`, `driver` hay `voice` được chấp nhận và cài đặt, rồi không có gì đọc nó: Clark không nhận được
+skill hay prompt, và không bước thiết lập nào chạy. Node nói rõ điều đó ở mọi nơi nó mô tả gói: listing, câu hỏi cài đặt,
+**Cài đặt ▸ Tiện ích** và các tool về gói của agent. Đừng phát hành một gói mà công dụng chỉ dựa vào các phần này.
 
 Reader cũng từ chối manifest khi:
 
@@ -326,7 +332,8 @@ trên node (`apps/runtime/src/service-data.ts`). Node ghi bên cạnh nó, ở c
 thư mục mà dữ liệu đến từ đó. Service chỉ nhận thư mục của đúng nguồn đó. Gói từ nguồn khác dùng cùng id sẽ bắt đầu với
 một thư mục mới, rỗng, còn dữ liệu trước đó được giữ cho nguồn đã ghi nó. Một thư mục trên máy này, kể cả phiên widget
 dev, tiếp tục thư mục được dùng gần nhất và không đổi chủ của nó; dữ liệu mới chỉ được các lần cài từ thư mục dùng sẽ
-thuộc về gói npm hoặc kho git đầu tiên được cài tiếp theo. Gỡ gói không xoá dữ liệu nào, và bản sao lưu thư mục dữ liệu
+thuộc về gói npm hoặc kho git đầu tiên được cài tiếp theo, kể từ lần cài đó, dù service của gói ấy chưa từng chạy. Những
+gì lần cài từ thư mục giữ lại khi nó đang tiếp nối một gói đã phát hành thì thuộc về gói đó. Gỡ gói không xoá dữ liệu nào, và bản sao lưu thư mục dữ liệu
 mang theo cả dữ liệu lẫn bản ghi. Với dữ liệu được ghi trước khi có bản ghi này, node suy ra nguồn từ lịch sử cài đặt
 lúc khởi động; dữ liệu không xác định được chủ thì chỉ lần cài từ thư mục mới nhận.
 
@@ -892,6 +899,13 @@ dành riêng:
 | `canvas.picks@1` | Nhiều nhất 60 ứng viên để chọn, loại, xếp thứ tự và cắt khung. Phát `picks.select`. |
 | `canvas.sketch@1` | Một nét vẽ, một ví dụ và một ghi chú của người dùng, đều không bắt buộc. |
 
+Bảng có `rowId` gọi tên mỗi dòng theo cột đó, và các bảng khác bám theo một dòng bằng tên ấy. Lệnh `add` có thể cho sẵn
+tên, và bị từ chối nếu tên đã có. Dòng được thêm mà chưa có tên thì được điền một lần ngay trong ô, các dòng đang bám
+theo nó vẫn bám theo; sau đó tên giữ nguyên.
+
+Bảng có thể bắt đầu chưa có dòng nào để người dùng tự điền: cho dataset của nó `columns` và `"rows": []`. Biểu đồ và các
+kiểu hiển thị khác vẫn cần có dòng.
+
 Feed còn lọc được các dòng bằng `{ "op": "filter-range", "field", "key", "side": "from" | "to" }`. Trên các dòng này,
 `filter-equals` còn nhận khoá kiểu `string-list` và giữ những dòng có một trong các giá trị đó, nên chip, ô chọn nhiều hay
 các dòng được chọn ở một phần lọc được phần khác. Khoá bằng `""` hoặc danh sách rỗng thì không lọc gì, và ô điều khiển bị
@@ -918,12 +932,18 @@ dùng đang kéo.
 - **Một loại chỉnh sửa duy nhất.** Kéo, phím mũi tên, giá trị gõ vào, nút điều khiển và một câu nói đều thành cùng một
   chỉnh sửa có kiểu, gửi qua các view binding của chính bề mặt (`data.edit`, `data.propose`, `data.apply`,
   `data.discard`, `data.undo`, `data.redo`). Clark sửa một bề mặt đang hiện bằng tool `edit_view`, tool này bấm đúng các
-  binding đó, nên không có gì phải vẽ lại và những thay đổi khác của người dùng vẫn còn.
+  binding đó, nên không có gì phải vẽ lại và những thay đổi khác của người dùng vẫn còn. Khi câu nói không nêu bản xem
+  nào, đó là bản người dùng đang làm việc (vừa bấm hoặc gõ vào, và còn trên màn hình), nếu không có thì là bản mới nhất.
 - **Thấy ngay, node giữ.** Trang áp dụng chỉnh sửa bằng đúng các hàm mà node dùng, rồi gửi đi theo revision của bề mặt.
   Node áp lại lên các dòng nó đã lưu. Các lần dời trong một cử chỉ là một bước; hoàn tác được 50 bước gần nhất, kể cả
   sau khi khởi động lại.
 - **Chỉnh sửa trên các dòng cũ bị từ chối, và lời của nó được giữ.** Khi có nơi khác đổi bề mặt trước, node trả
   `REVISION_MISMATCH`. Trang hiện các dòng mới nhất, nói bên cạnh điều người dùng vừa sửa, và chỉ sửa lại khi họ yêu cầu.
+- **Chỉnh sửa không tới được node được báo ngay.** Khi yêu cầu không tới được node, trang kiểm tra kết nối, giữ thay đổi
+  trên màn hình, nói rằng chưa xác nhận đã lưu, và giữ lời của nó trong tab, nên tải lại trang không làm mất. Khi node trả
+  lời lại, thay đổi được đối chiếu với bản node đang giữ: nếu node đã có thì không nói gì thêm, nếu chưa thì được đề nghị
+  sửa lại như ở trên. Điều người dùng viết đè lên trong lúc đó thay cho thay đổi ấy, nên giá trị cũ của chính họ không bao
+  giờ được đề nghị lại.
 - **Thay đổi trên nhiều dòng có thể chờ.** Một đề xuất liệt kê từng dòng và tổng trước và sau, chưa dời gì, rồi được áp
   dụng hoặc bỏ đi.
 - **Nói rõ giá trị từ đâu ra.** Mỗi giá trị là do người dùng cho, từ tệp, do Clark nói là từ tệp (`stated`), được tính,
@@ -1957,12 +1977,13 @@ Những gì widget đang hiển thị đến được với Clark theo hai đư�
 
 - **Voice** đọc summary, lựa chọn và các giá trị của widget đang được focus trước khi quyết định một câu nói có nghĩa gì.
 - **Lượt gõ hoặc nói kế tiếp** kết thúc bằng một ghi chú ngắn về các widget mà người dùng đã thay đổi trong cuộc trò
-  chuyện này. Khi người dùng chọn, tìm hay lưu trên một widget, không có lượt nào được bắt đầu và không có tin nhắn nào
-  được ghi: node chỉ ghi nhận widget đã được chạm vào, rồi tính xem thay đổi đó có nghĩa gì khi lượt kế tiếp bắt đầu.
+  chuyện này, và về bảng hoặc biểu đồ mới nhất mà cuộc trò chuyện đang hiển thị. Khi người dùng chọn, tìm hay lưu trên
+  một widget, không có lượt nào được bắt đầu và không có tin nhắn nào được ghi: node chỉ ghi nhận widget đã được chạm
+  vào, rồi tính xem thay đổi đó có nghĩa gì khi lượt kế tiếp bắt đầu.
 
 Tài liệu gồm một summary, vài giá trị có tên (khoảng thời gian, chuỗi số liệu được chọn, từ khóa tìm, trang), các
 selected ID và những action widget đang cung cấp. Tài liệu ở dạng chuẩn tắc và có giới hạn: tối đa 16 giá trị, danh
-sách 12 mục ngắn, 20 selected ID, 12 action và tổng cộng 4 KB. Ký tự điều khiển và ký tự đổi chiều văn bản bị loại bỏ,
+sách 12 mục ngắn, 20 selected ID, 12 action, 24 dòng dữ liệu của bảng hoặc biểu đồ và tổng cộng 4 KB. Ký tự điều khiển và ký tự đổi chiều văn bản bị loại bỏ,
 mọi thứ trông giống secret đều bị che. Revision chỉ tăng khi tài liệu thay đổi, nên lưu lại cùng một giá trị, một lần
 lưu chỉ thuộc view hay mười lần sửa giữa hai lượt đều được tính là một thay đổi hoặc không thay đổi nào.
 
@@ -1980,6 +2001,15 @@ Ai viết tài liệu:
   kích thước đã biết của ảnh, mục đang chọn của gallery hoặc carousel (`selectedNumber`, đếm từ 1), trạng thái phát và
   vị trí của video cục bộ (một "playing" mà player không còn ghi mới được đọc là đang dừng), cùng
   id đã kiểm tra và title của video YouTube ([§8.11](#811-widget-media-và-trạng-thái-semantic)).
+- **Bảng và biểu đồ**, đứng riêng hay là một phần của surface ghép, được host mô tả từ chính các dòng node đang giữ,
+  không bao giờ từ thứ trang gửi lên. Một bảng cho biết số dòng, bao nhiêu dòng khớp và bao nhiêu dòng không được liệt
+  kê, cách người dùng đang sắp xếp, tìm, lọc và chọn, nhãn các cột, các dòng tổng, số liệu (nhỏ nhất, lớn nhất, tổng)
+  trên mọi dòng khớp khi có dòng bị bỏ lại, và các dòng đầu theo thứ tự của người dùng (tối đa 8; ít hơn cho mỗi phần
+  khi surface có nhiều phần). Biểu đồ cột, đường hoặc vành khuyên cho biết các chuỗi và các điểm, hoặc những điểm đầu
+  và cuối kèm số liệu trên toàn bộ. Trang báo khung nhìn của bảng qua cùng route đó (`tableView`: sắp xếp, từ khoá tìm,
+  bộ lọc, trang và ID các dòng đã chọn). Node chỉ giữ khung nhìn đó trong bộ nhớ: sau khi khởi động lại, bảng được mô
+  tả theo thứ tự mặc định cho đến khi khung nhìn đổi lần nữa, và cửa sổ tách rời không báo khung nhìn của nó. Mẫu dữ
+  liệu đi cùng lượt đến nhà cung cấp model, được trích dẫn như dữ liệu.
 - **Widget chạy trong frame riêng** đề xuất summary, selected ID và giá trị bằng
   `semantic.publish(summary, selectedIds, values?)`. Host gửi lần publish cuối của một loạt sau 250 ms, kiểm tra theo
   schema chặt (`POST …/widgets/{instanceId}/semantic`), làm sạch và đánh dấu đó là lời của chính widget. Frame không
@@ -2013,7 +2043,8 @@ Ví dụ, từ một frame:
     )
 
 Test: [widget-semantic.spec.ts](../packages/contracts/test/widget-semantic.spec.ts) cho tài liệu và ghi chú,
-[widget-semantic.spec.ts](../apps/runtime/test/widget-semantic.spec.ts) cho prompt, các route và `inspect_ui`, và
+[widget-semantic.spec.ts](../apps/runtime/test/widget-semantic.spec.ts) cho prompt, các route và `inspect_ui`,
+[widget-data-semantic.spec.ts](../apps/runtime/test/widget-data-semantic.spec.ts) cho bảng và biểu đồ, và
 journey trình duyệt [widget-semantic.spec.ts](../apps/web/e2e/widget-semantic.spec.ts).
 
 ---
@@ -2059,6 +2090,7 @@ Author-facing target:
     artifacts.discard(ref)
 
     lifecycle.onMount()
+    lifecycle.canSuspend()
     lifecycle.onSuspend()
     lifecycle.onResume()
     lifecycle.onDispose()
@@ -2081,8 +2113,27 @@ Kiểu đã ship là `WidgetAuthorApi` trong `packages/widget-sdk/src/index.ts`.
   mỗi lần đổi; runtime cũ hơn chỉ từ chối đúng message đó và vẫn chạy như trước.
 - `host.resize({ height })` được host tôn trọng: host đặt chiều cao frame theo yêu cầu, giới hạn trong 80–1200 px.
   Frame mở ở 200 px cho tới khi widget yêu cầu.
+- `host.requestPin()` không tự ghim gì. ClarkCant [hỏi người dùng](#câu-hỏi-host-đặt-ra-về-một-widget), và chỉ khi họ
+  bấm mới ghim; bấm
+  "Để sau" thì không hỏi lại chừng nào widget còn ở đó, và widget không được biết câu trả lời. Lệnh trả về
+  `{ status: "sent" }`, hoặc `{ status: "unsupported", code: "PIN_REQUEST_UNSUPPORTED" }` ở host không có chỗ để ghim,
+  ví dụ cửa sổ tách rời. Widget đang đứng sẵn trong ghim của nó thì không có câu hỏi nào.
+- `events.emit(name, payload)` trong ClarkCant trả về `{ status: "unsupported", code: "EVENTS_UNSUPPORTED" }`: host ghi
+  lại event của frame và không chuyển đi đâu. Đừng xây hành vi dựa trên việc nơi khác sẽ nhận được. Host nào có chuyển
+  event thì cung cấp `events@1` và lệnh trả về `{ status: "sent" }`.
+- `capabilities.request(ref, justification)` resolve với capability widget đã được cấp. Mọi trường hợp khác bị từ chối
+  với mã `CAPABILITY_NOT_BROKERED` đứng đầu. Lệnh này không mở hộp xin quyền và không cấp quyền gì.
+- `lifecycle.canSuspend()` là false trong ClarkCant, nên handler `onSuspend` và `onResume` không bao giờ chạy. Frame
+  ra khỏi màn hình bị gỡ và sau đó mount lại từ state đã lưu: cái gì cần giữ thì lưu bằng `state.update`. Host nào có
+  tạm dừng frame thì cung cấp `suspend@1`.
 - Các message host gửi trước khi runtime của SDK load xong được đệm lại và phát lại đúng thứ tự, nên message
   availability đến sớm không bị mất.
+- Những gì frame gửi đi dùng chung một tốc độ giới hạn (ghi state, bấm action, publish, event và yêu cầu tới host; tệp,
+  job và token có giới hạn riêng): một đợt 200, sau đó 30 mỗi giây. Đây là tốc độ chứ không phải tổng số, nên widget mở
+  cả ngày vẫn lưu được. Vượt tốc độ đó, `state.update` bị reject với `MESSAGE_RATE_LIMITED` và state quay về bản đã lưu,
+  nên hãy báo cho người dùng và ghi lại sau. Lần bấm action cũng bị reject như vậy. Những thứ khác bị bỏ qua, và
+  ClarkCant nói điều đó dưới frame. Lần ghi hoặc bấm lớn hơn 64 KiB hay không đọc được cũng được trả lời, bằng
+  `TOO_LARGE` hoặc `SCHEMA_INVALID`, nên không lời gọi nào bị treo.
 
 Không expose:
 
@@ -2141,12 +2192,34 @@ ngôn ngữ của app, sẵn để sửa. Policy của frame (§14) cũng quyế
 - Script, style, ảnh và font chỉ đến từ package. Request chỉ tới được origin đã khai báo trong
   `permissions.networkOrigins`.
 - Frame không tự mở được website. Hãy nhờ host bằng `api.host.openExternal(url)`. Việc nhờ chưa mở gì cả: host hiện
-  địa chỉ cho người dùng ngay cạnh frame, và trang chỉ mở trong trình duyệt của họ khi họ bấm nút của host. Nút đó chỉ
-  nhận bấm sau khi câu hỏi đã hiện trước mặt họ một giây, và họ rời cửa sổ thì tính lại từ đầu, nên bấm đúp hay cú bấm
-  đưa cửa sổ trở lại đều không mở gì. Chỉ địa chỉ `http:` và `https:` không kèm tên đăng nhập hay mật khẩu mới được đề
+  địa chỉ cho người dùng trong [một câu hỏi của riêng host](#câu-hỏi-host-đặt-ra-về-một-widget), và trang chỉ mở trong
+  trình duyệt của họ khi họ bấm nút của host. Chỉ địa chỉ `http:` và `https:` không kèm tên đăng nhập hay mật khẩu mới được đề
   nghị mở, tối đa 600 ký tự. Ứng dụng máy tính chỉ
   mở `https:`, còn cửa sổ widget tách rời không mở gì; trong cả hai trường hợp người dùng chép được địa chỉ. Khi một câu
   hỏi đang mở, các yêu cầu tiếp theo bị bỏ qua. Widget không được cho biết người dùng đã chọn gì.
+
+### Câu hỏi host đặt ra về một widget
+
+Ghim, mở liên kết và chọn hay lưu tệp là việc người dùng quyết, còn widget thì chọn lúc hỏi. Vì vậy host không để một
+câu hỏi biến một cú bấm thành câu trả lời người dùng không chủ ý:
+
+- Câu hỏi không chiếm chỗ cạnh frame. Nó được vẽ đè lên cửa sổ, tránh chỗ frame đang đứng và chỗ frame vừa đứng, nên
+  widget đổi kích thước frame quanh lúc hỏi cũng không đưa được nút nào vào dưới con trỏ. Host không thấy được các cú
+  bấm bên trong frame, nên coi cả frame là chỗ đang được bấm.
+- Khi một câu hỏi nằm đè lên frame của widget nào, widget đó không nhận cú bấm nào và frame bị làm mờ trong lúc đó.
+  Chuyện này xảy ra khi không còn chỗ trống, ví dụ frame phình ra chiếm hết một cửa sổ tách rời, hoặc khi frame phình
+  ra hay cuộn vào dưới một câu hỏi đã đứng sẵn.
+- Mỗi lúc chỉ có một câu hỏi trên màn hình, bất kể widget nào hỏi. Câu tiếp theo chờ tới lượt rồi mới được đọc riêng,
+  và trong lúc chờ thì `pick` và `export` chưa trả về.
+- Nút của câu hỏi chỉ nhận một cú bấm đứng riêng: câu hỏi đã hiện trước mặt người dùng một giây, và trong một giây ngay
+  trước đó họ không bấm gì khác trên host. Một chuỗi cú bấm chuột, phím Enter hay Space liên tiếp không trả lời được gì.
+  Họ rời cửa sổ hoặc câu hỏi đổi chỗ thì tính lại từ đầu.
+- Sau khi người dùng đóng hoặc từ chối câu hỏi về liên kết hay về tệp, câu hỏi cùng loại tiếp theo phải chờ ba giây:
+  trong lúc đó `openExternal` không làm gì, còn `pick` và `export` trả về như khi bị từ chối. Bấm "Để sau" cho việc ghim
+  thì giữ chừng nào widget còn ở đó.
+- Khi Cài đặt hay một hộp thoại khác đang ở phía trước, câu hỏi chờ và hiện lại sau đó.
+
+Widget không vẽ đè được lên câu hỏi và không bấm được nó.
 
 ### Khi script của widget bị lỗi (`failures@1`)
 
@@ -2371,8 +2444,8 @@ nào, kể cả một ref bị chép sang widget khác, đều nhận `JOB_NOT_F
 
 Những gì job báo cáo là của chính service: tiến độ chỉ đến từ `notifications/progress` của MCP mà service gửi cho lời
 gọi đó, và các tệp nó trả về trở thành `ArtifactRef` mà widget đọc được qua `artifacts@1`. Việc đọc job có ngân sách
-riêng cho mỗi phiên frame (tối đa 60 lần dồn, sau đó 5 lần mỗi giây, tối đa 4 lần chờ cùng lúc), tách khỏi ngân sách
-message, nên widget đang theo dõi job không làm nghẽn các lời gọi bridge khác.
+riêng cho mỗi phiên frame (tối đa 60 lần dồn, sau đó 5 lần mỗi giây, tối đa 4 lần chờ cùng lúc), tách khỏi tốc độ giới hạn
+của message, nên widget đang theo dõi job không làm nghẽn các lời gọi bridge khác.
 
 Một job được chạy tối đa 30 phút thay vì hạn 60 giây của một lần bấm; quá thời hạn đó nó kết thúc ở trạng thái thất
 bại. Trong lúc chạy, nó nằm trong danh sách công việc đang chạy của node (`GET /work`), và việc dừng nó ở đó

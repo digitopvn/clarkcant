@@ -336,7 +336,7 @@ Mọi cách yêu cầu đều đi tới cùng một nhóm app intent, qua `POST 
 | `canvas.select` | Chọn những gì `canvasQuery` nói: tên, số thứ tự đọc, một khoảng, một ngoại lệ ("2 đến 5 trừ 3") |
 | `canvas.back` | Quay lại mục đã xem trước đó |
 | `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Xem toàn bộ, sắp gọn, nhóm các mục đang chọn, trả lại cách sắp xếp trước. `canvasItemIds` có thể nói rõ các mục cần nhóm hoặc chọn, thay cho lựa chọn hiện tại hay lời nói. |
-| `canvas.undo`, `canvas.redo` | Trả lại thay đổi gần nhất mà màn hình này đã làm trên canvas, và làm lại thay đổi đó. Những gì trả lại được giữ theo tab, nên tải lại trang vẫn còn. Thứ đã đổi kể từ đó thì để nguyên và có lời báo. |
+| `canvas.undo`, `canvas.redo` | Trả lại thay đổi gần nhất mà màn hình này đã làm trên canvas, hoặc thay đổi mới hơn bên trong một bản xem ghép (qua `data.undo` của bản xem đó), và làm lại thay đổi đó. Những gì trả lại được giữ theo tab, nên tải lại trang vẫn còn. Thứ đã đổi kể từ đó thì để nguyên và có lời báo. |
 | `canvas.ungroup` | Tách nhóm đang được chọn |
 | `canvas.view` | Nhìn gần hơn (`canvasView` là `in`), nhìn từ xa hơn (`out`), hoặc dời góc nhìn sang `left`, `right`, `up`, `down`; chỉ trên màn hình này |
 | `canvas.remove` | Lấy các mục trong `canvasItemIds` ra khỏi canvas. Nội dung của chúng vẫn còn ở nơi nó được lưu. |
@@ -1970,10 +1970,14 @@ Cài lại cùng version đang chạy sẽ nhập vào lần cài đó, còn kh�
 nó không bao gồm node này, và thông báo `409 DECLARED_REACH_MISMATCH` nói rõ khi phạm vi tiếp cận trong listing có thể
 tính cả những facet node không đọc được.
 
+Facet `skills`, `prompts`, `setup`, `driver` và `voice` được cài rồi không được nạp. `GET /packages` nêu những phần
+như vậy của một gói trong `notLoaded` (ví dụ `["skills", "prompts"]`), và mục `install-approval` trong inbox mang
+cùng trường đó; cả hai bỏ trường này khi mọi phần đều được nạp.
+
 Khi chế độ thực thi của người dùng yêu cầu hỏi trước khi cài, route trả `202` với
 `{ "code": "APPROVAL_REQUIRED", "approvalId" }` và không cài gì. Câu hỏi đó chờ trong `GET /inbox`, ở `waiting`, dưới
 dạng `{ "kind": "install-approval", approvalId, packageId, version, displayName, riskTier, permissions, description,
-operationDigest, requestedAt, expiresAt, reach?, reachChange?, unreadFields? }`: `permissions` là những quyền mà listing nói gói xin,
+operationDigest, requestedAt, expiresAt, reach?, reachChange?, unreadFields?, notLoaded? }`: `permissions` là những quyền mà listing nói gói xin,
 `reach` là những gì gói tiếp cận ngoài vùng cách ly, `reachChange` (với bản cập nhật của gói đã cài) là những gì phiên
 bản đó thêm hoặc bỏ so với bản đang cài, cùng dạng như trên thông báo cập nhật, `unreadFields` (`{ count, names }`) là
 các trường listing mang mà node này không đọc được và đã bỏ đi, được đếm đủ và chỉ nêu tên khi là đường dẫn định danh thuần, tối đa 8 tên (cùng trường này có trên mỗi dòng

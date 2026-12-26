@@ -61,6 +61,18 @@ describe("the marketplace card search_directory builds", () => {
     expect(row?.["declaredReach"]).toMatchObject({ secrets: [{ name: expect.any(String) as unknown }] });
   });
 
+  it("says in its text which parts installing will not load, on a search and on a lookup", async () => {
+    const base = lookupListing();
+    const listing = {
+      ...base,
+      facets: [...(base["facets"] as string[]), "skills"],
+      isolations: [...(base["isolations"] as unknown[]), { facetKind: "skills", isolation: "declarative" }],
+    };
+
+    expect((await search([listing])).text).toContain(`ClarkCant chưa nạp skills của ${String(base["packageId"])}`);
+    expect((await search([base])).text).not.toContain("chưa nạp");
+  });
+
   it("parses for every listing in the directory fixture", async () => {
     // One search per listing, because a browse lists only the first few.
     for (const listing of FIXTURE) {

@@ -32,6 +32,8 @@ export interface EditViewToolDeps {
   services: () => WidgetActionServices;
   conversationId: string;
   widgetTarget?: () => ModelTurnInput["widgetTarget"];
+  /** The view the person was working in when they typed their message (`ModelTurnInput.viewInFront`). */
+  viewInFront?: (() => string | undefined) | undefined;
   origin?: () => TurnOrigin | undefined;
 }
 
@@ -95,7 +97,7 @@ export function createEditViewTool(deps: EditViewToolDeps): ToolDefinition {
       const services = deps.services();
       const owner = services.runtime.identity.ownerPrincipalId;
       const held = conversationComposedViews(services.conductor, owner, deps.conversationId);
-      const focused = deps.widgetTarget?.()?.instanceId;
+      const focused = deps.widgetTarget?.()?.instanceId ?? deps.viewInFront?.();
       const named = typeof params.instanceId === "string" && params.instanceId.trim() !== "" ? params.instanceId.trim() : undefined;
       const instanceId = named ?? (focused !== undefined && held.includes(focused) ? focused : held[0]);
       if (instanceId === undefined || !held.includes(instanceId)) {

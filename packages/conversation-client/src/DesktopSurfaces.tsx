@@ -19,10 +19,12 @@ import {
 } from "./api.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import { DashboardTools } from "./dashboard/dashboard-tools.tsx";
-import { liveActionRefusal, nodeDecidedRefusal } from "./node-view-refusal.ts";
+import { liveActionRefusal, nodeDecidedRefusal, retryableFailure } from "./node-view-refusal.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS, type MessageKey } from "./i18n/messages.ts";
 import { compositionPictures, liveCompositionData } from "./composition/composition-view.ts";
+import { tableViewReporterFor } from "./table-view-reports.ts";
+import { viewChanges } from "./canvas/view-changes.ts";
 import { MiniAppSurface, type CompositeSurfaceView, actionForIntent, actsOnWhatIsShown, composedImageRefs, isQueuedIntent } from "./mini-app-surface.tsx";
 import { type FrameSource, WidgetFrame } from "./WidgetFrame.tsx";
 import {
@@ -36,6 +38,7 @@ import {
 import { type DetachedPerformHandoff, markFrameDetached } from "./frame-performs.ts";
 import { shellArtifactFiles, useWidgetArtifactHost } from "./widget-artifacts.tsx";
 import { useWidgetLinkHost } from "./widget-links.tsx";
+import { useWidgetPinHost } from "./widget-pin-request.tsx";
 import { WidgetDevStatus } from "./widget-dev-status.tsx";
 import { type AppearanceSnapshot, type AttachmentRef, type WidgetPerformRequest, isCompositionOperation, randomUuid } from "@clarkcant/contracts";
 import { readAppearanceSnapshot } from "./appearance.ts";
@@ -298,6 +301,19 @@ export function PinnedLiveSurface({
   const artifactHost = useWidgetArtifactHost({ files: artifactFiles, widgetTitle: title, onAttach: onAttachArtifact });
   // A link the frame asks to open waits for the person here, beside the frame.
   const linkHost = useWidgetLinkHost({ instanceId, widgetTitle: title });
+  const pinHost = useWidgetPinHost({
+    instanceId,
+    widgetTitle: title,
+    // The chat's expanded pin is the view with a way to close it: what stands there is pinned already.
+    pinned: onClose !== undefined,
+    pin: async () => {
+      try {
+        onTimeline((await client.pin(conversationId, instanceId, "expanded")).timeline);
+      } catch (cause) {
+        if (!(cause instanceof GatewayError) || cause.code !== "ALREADY_PINNED") throw cause;
+      }
+    },
+  });
   const panel = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const [live, setLive] = useState<LiveWidgetResponse | IsolatedFrameLiveResponse | undefined>(undefined);
@@ -354,6 +370,16 @@ export function PinnedLiveSurface({
    */
   const graphQueue = useRef({ chain: Promise.resolve(), pending: 0, revision: -1, submitted: 0, lost: false });
   const [graphReadThrough, setGraphReadThrough] = useState(0);
+  /*
+   * A frame is started from the state in `live`, and afterwards keeps its own. So a read taken before the frame was
+   * removed (out of view, or handed to its own window) is older than what it saved, and must not start the next one.
+   */
+  const frameReads = useRef(0);
+  const frameWrite = useRef<Promise<unknown> | undefined>(undefined);
+  const forgetFrameRead = useCallback((): void => {
+    frameReads.current += 1;
+    setLive((previous) => (previous?.kind === "isolated-frame" ? undefined : previous));
+  }, []);
   const latestRevision = useRef(-1);
   if (live !== undefined && "revision" in live) latestRevision.current = live.revision;
 
@@ -377,6 +403,9 @@ export function PinnedLiveSurface({
 
   /** Re-reads the surface; answers whether the read succeeded, so a caller recovering from `error` knows it may. */
   const load = useCallback(async (): Promise<boolean> => {
+    // A frame's write still on its way is part of what this read has to answer with.
+    if (frameWrite.current !== undefined) await frameWrite.current;
+    const reads = frameReads.current;
     const queue = graphQueue.current;
     const submitted = queue.pending === 0 ? queue.submitted : undefined;
     try {
@@ -384,17 +413,20 @@ export function PinnedLiveSurface({
       // A pick can arrive during the previous pick's refresh. The queue reads again after the last write,
       // so an earlier read must leave the newer choice and everything it filters on screen.
       if (submitted !== queue.submitted) return true;
+      // Overtaken: the frame was removed while this was read, and what it saved last may be missing from it.
+      if (reads !== frameReads.current && resolved.kind === "isolated-frame") return true;
+      viewChanges.observeLive(conversationId, resolved);
       setLive((previous) => keepMountedFrame(previous, resolved));
       setGraphReadThrough(submitted);
       queue.lost = false;
       return true;
     } catch (cause) {
       if (submitted !== queue.submitted) return false;
-      setNotice(cause instanceof Error ? cause.message : String(cause));
+      setNotice(liveActionRefusal(cause, t));
       setOwnership("error");
       return false;
     }
-  }, [client, conversationId, instanceId]);
+  }, [client, conversationId, instanceId, t]);
 
   /*
    * A fresh URL for the mounted frame, when it has to load its document after the old URL's grant lapsed.
@@ -409,6 +441,9 @@ export function PinnedLiveSurface({
     if (fresh.kind !== "isolated-frame" || fresh.frame === null) throw new Error("");
     return { url: client.nodeUrl(fresh.frame.url), urlExpiresAt: fresh.frame.urlExpiresAt };
   }, [client, conversationId, instanceId]);
+
+  // Taken back by words rather than by a press here: read what the node holds now.
+  useEffect(() => viewChanges.watch(instanceId, () => void load()), [instanceId, load]);
 
   // Skipped on the first render on purpose: the claim effect already reads the surface, and a second read of the
   // same revision would be noise. Only a change means a spoken action landed.
@@ -443,6 +478,7 @@ export function PinnedLiveSurface({
       // The cleanup below released the lease, so the surface must stop saying it holds the live view. Saying
       // "owner" while holding nothing is the exact claim this component exists to avoid making.
       setOwnership("claiming");
+      forgetFrameRead();
       return;
     }
     let cancelled = false;
@@ -461,9 +497,7 @@ export function PinnedLiveSurface({
         setNotice(
           cause instanceof GatewayError && cause.code === "ALREADY_OWNED"
             ? t("shell.live.ownedElsewhere")
-            : cause instanceof Error
-              ? cause.message
-              : String(cause),
+            : liveActionRefusal(cause, t),
         );
       }
       await load();
@@ -521,7 +555,13 @@ export function PinnedLiveSurface({
       // Best effort: the lease is what makes a failed release recoverable.
       void client.releaseLiveOwner(conversationId, instanceId, ownerToken.current).catch(() => undefined);
     };
-  }, [client, conversationId, instanceId, active, load]);
+  }, [client, conversationId, instanceId, active, load, forgetFrameRead]);
+
+  // A surface that could not be read while the node was away is read as soon as it answers, not at the next re-claim.
+  useEffect(
+    () => client.onReconnect(() => { if (ownershipNow.current === "error") leaseRefresh.current?.now(); }),
+    [client],
+  );
 
   const watchesServices =
     active && live?.kind === "isolated-frame" && live.bindings.some((entry) => entry.available !== undefined);
@@ -658,6 +698,8 @@ export function PinnedLiveSurface({
     // A shell older than the unsubscribe returns nothing; there is nothing to remove then.
     const unsubscribe = bridge.onWidgetReattached(() => {
       detachedHere.current = false;
+      // The window's frame saved its own state: this one starts from a read taken after it.
+      forgetFrameRead();
       setDetachedOpen(false);
       void client
         .claimLiveOwner(conversationId, instanceId, {
@@ -672,10 +714,11 @@ export function PinnedLiveSurface({
         })
         .catch(() => {
           setOwnership("elsewhere");
+          return load();
         });
     });
     return typeof unsubscribe === "function" ? unsubscribe : undefined;
-  }, [client, conversationId, instanceId, load]);
+  }, [client, conversationId, instanceId, load, forgetFrameRead]);
 
   /*
    * Leaving with the widget still detached closes its window.
@@ -867,6 +910,13 @@ export function PinnedLiveSurface({
           </div>
         )}
         {/*
+          The host's questions about this widget. They take no room here and are drawn in the window's top layer, clear
+          of the frame (`host-question.tsx`); standing before the frame keeps them before it for the keyboard.
+        */}
+        {frame !== null && !detachedOpen && pinHost.chrome}
+        {frame !== null && !detachedOpen && artifactHost.chrome}
+        {frame !== null && !detachedOpen && linkHost.chrome}
+        {/*
           No frame means the package is gone: what the widget said about itself is what is left to show, and it is
           shown as text rather than as an empty box or a frame that would fail to load.
         */}
@@ -900,7 +950,11 @@ export function PinnedLiveSurface({
            */
           {...frameHostCallbacks({
             transport: {
-              saveState: (write) => client.saveWidgetState(conversationId, instanceId, write),
+              saveState: (write) => {
+                const saved = client.saveWidgetState(conversationId, instanceId, write);
+                frameWrite.current = saved.catch(() => undefined);
+                return saved;
+              },
               publishSemantic: async (proposal, signal) => {
                 await client.publishWidgetSemantic(conversationId, instanceId, proposal, signal);
               },
@@ -941,7 +995,7 @@ export function PinnedLiveSurface({
           chrome={{
             focus: () => panel.current?.focus(),
             resize: () => undefined,
-            requestPin: () => undefined,
+            requestPin: pinHost.request,
             openExternal: linkHost.open,
           }}
           artifacts={artifactHost.broker}
@@ -949,8 +1003,6 @@ export function PinnedLiveSurface({
           tokens={offersBrowserTokens(frame) ? frameTokenBroker(shellTokenTransport(client, conversationId, instanceId)) : undefined}
         />
         )}
-        {frame !== null && !detachedOpen && artifactHost.chrome}
-        {frame !== null && !detachedOpen && linkHost.chrome}
       </div>
     );
   }
@@ -981,12 +1033,14 @@ export function PinnedLiveSurface({
         title={title}
         busy={busy}
         imageUrl={imageUrl}
+        onTableView={(sectionId, tableView, cause) => tableViewReporterFor(client)({ conversationId, instanceId, sectionId }, tableView, cause)}
         onIntent={
           readOnly
             ? undefined
             : (intent, onSettled) => {
                 const action = actionForIntent(live.spec.actions, intent);
                 if (action === undefined) return onSettled?.("refused");
+                onSettled = viewChanges.noting(conversationId, instanceId, intent, onSettled);
                 if (isQueuedIntent(intent.action)) {
                   const queue = graphQueue.current;
                   queue.pending += 1;
@@ -1018,9 +1072,10 @@ export function PinnedLiveSurface({
                     } catch (cause: unknown) {
                       queue.lost ||= isCompositionOperation(intent.action);
                       const outdated = cause instanceof GatewayError && cause.code === "REVISION_MISMATCH";
-                      onSettled?.(outdated ? "outdated" : nodeDecidedRefusal(cause) ? "refused" : "unknown");
+                      const lost = retryableFailure(cause);
+                      onSettled?.(outdated ? "outdated" : nodeDecidedRefusal(cause) ? "refused" : lost ? "unreachable" : "unknown");
                       // An edit of the tables says so itself, with what the person had written (`unkept-edits.ts`).
-                      if (!outdated || !("edit" in intent.input)) setNotice(liveActionRefusal(cause, t));
+                      if (!(outdated || lost) || !("edit" in intent.input)) setNotice(liveActionRefusal(cause, t));
                     } finally {
                       queue.pending -= 1;
                       if (queue.pending === 0) await load();

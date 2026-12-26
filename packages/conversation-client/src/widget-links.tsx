@@ -3,6 +3,7 @@ import { type ReactElement, useCallback, useEffect, useId, useRef, useState } fr
 import { stripBidiControls } from "@clarkcant/contracts";
 
 import { desktopBridge, openInSystemBrowser } from "./desktop-compact.ts";
+import { QuestionButton, useHostQuestion, useRefusalPause } from "./host-question.tsx";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
@@ -13,8 +14,8 @@ import { keyboardIsBesideFrame } from "./widget-artifacts.tsx";
  *
  * A widget asks whenever it likes, with or without a press, so asking opens nothing. The host draws a question outside
  * the frame that shows where the address leads, and the page opens only when the person presses the host's button. The
- * widget cannot draw there, press it, or learn the answer. The widget chooses when to ask, so the button answers only
- * once the question has been in front of the person for a moment.
+ * widget cannot draw there, press it, or learn the answer. The widget chooses when to ask: what keeps that from being
+ * turned against the person is `host-question.tsx`.
  */
 
 export interface WebAddress {
@@ -49,28 +50,6 @@ export function shellLinkOpener(url: string, scope: unknown = globalThis): (() =
 /** A window with no way out of the app: the detached one, whose bridge has no external link on purpose. */
 export const noLinkOpener = (): undefined => undefined;
 
-/** How long the question is in front of the person before Open answers: long enough that a press is about this question. */
-export const LINK_READING_MS = 1_000;
-
-/**
- * Says `true` once `attended` has held for the whole reading time, and `false` again as soon as it does not, so a second
- * press of a double press, or the press that brings the window back, is not taken for an answer. Returns what stops it.
- */
-export function watchReadingPause(say: (ready: boolean) => void, attended: () => boolean): () => void {
-  let since: number | undefined;
-  const look = (): void => {
-    if (!attended()) since = undefined;
-    else since ??= Date.now();
-    say(since !== undefined && Date.now() - since >= LINK_READING_MS);
-  };
-  look();
-  // Asked again and again rather than by events: a window that had the keyboard inside a frame hears none of its own.
-  const timer = setInterval(look, 100);
-  return () => clearInterval(timer);
-}
-
-const windowIsAttended = (): boolean => document.visibilityState === "visible" && document.hasFocus();
-
 type Request = { kind: "ask"; address: WebAddress } | { kind: "refused" };
 
 export function useWidgetLinkHost(input: {
@@ -82,6 +61,7 @@ export function useWidgetLinkHost(input: {
   /** The question on screen. It stays until answered, so a widget cannot swap the address under a press. */
   const asking = useRef(false);
   const [announcement, setAnnouncement] = useState("");
+  const refused = useRefusalPause();
 
   const clear = useCallback(() => {
     asking.current = false;
@@ -91,12 +71,15 @@ export function useWidgetLinkHost(input: {
   // A question belongs to the widget that asked it.
   useEffect(() => clear, [input.instanceId, clear]);
 
-  const open = useCallback((raw: string) => {
-    if (asking.current) return;
-    const address = webAddress(raw);
-    asking.current = address !== undefined;
-    setRequest(address === undefined ? { kind: "refused" } : { kind: "ask", address });
-  }, []);
+  const open = useCallback(
+    (raw: string) => {
+      if (asking.current || refused.holds()) return;
+      const address = webAddress(raw);
+      asking.current = address !== undefined;
+      setRequest(address === undefined ? { kind: "refused" } : { kind: "ask", address });
+    },
+    [refused],
+  );
 
   const chrome = (
     <>
@@ -109,6 +92,7 @@ export function useWidgetLinkHost(input: {
           widgetTitle={input.widgetTitle}
           opener={input.opener ?? shellLinkOpener}
           onDone={clear}
+          onTurnedDown={refused.turnedDown}
           onAnnounce={setAnnouncement}
         />
       )}
@@ -130,38 +114,47 @@ function LinkQuestion({
   widgetTitle,
   opener,
   onDone,
+  onTurnedDown,
   onAnnounce,
 }: {
   request: Request;
   widgetTitle: string | undefined;
   opener: (url: string) => (() => void) | undefined;
   onDone: () => void;
+  onTurnedDown: () => void;
   onAnnounce: (text: string) => void;
 }): ReactElement {
   const t = useT();
   const titleId = useId();
-  const section = useRef<HTMLElement>(null);
+  const question = useHostQuestion<HTMLElement>(request);
+  const section = question.ref;
   const title = useRef<HTMLParagraphElement>(null);
   const [copied, setCopied] = useState<"copied" | "failed" | undefined>(undefined);
   const address = request.kind === "ask" ? request.address : undefined;
   const openHere = address === undefined ? undefined : opener(address.url);
-  /** Which question has been in front of the person long enough: each one is waited for on its own. */
-  const [read, setRead] = useState<Request | undefined>(undefined);
-  const ready = read === request;
-  useEffect(() => watchReadingPause((value) => setRead(value ? request : undefined), windowIsAttended), [request]);
 
-  // The question takes the keyboard only from beside the frame, and at its title: the widget chose when to ask, and a
-  // key pressed for the widget a moment earlier must not land on Open.
+  useEffect(() => setCopied(undefined), [address?.url]);
+
+  // Once it is on screen, the question takes the keyboard only from beside the frame, and at its title: the widget chose
+  // when to ask, and a key pressed for the widget a moment earlier must not land on Open.
   useEffect(() => {
-    setCopied(undefined);
-    if (keyboardIsBesideFrame(section.current)) title.current?.focus();
+    if (!question.shown) return;
+    if (keyboardIsBesideFrame(section.current)) title.current?.focus({ preventScroll: true });
     else onAnnounce(title.current?.textContent ?? "");
-  }, [address?.url, onAnnounce]);
+  }, [question.shown, address?.url, onAnnounce, section]);
 
   /** Put the keyboard back in the widget when it was here, rather than at the start of the page. */
   const done = (): void => {
-    if (section.current?.contains(document.activeElement) === true) section.current.parentElement?.querySelector("iframe")?.focus();
+    if (section.current?.contains(document.activeElement) === true) {
+      const frame = section.current.parentElement?.querySelector("iframe");
+      // Once the question is gone: a frame it lay over takes no focus until then.
+      setTimeout(() => frame?.focus({ preventScroll: true }), 0);
+    }
     onDone();
+  };
+  const turnDown = (): void => {
+    onTurnedDown();
+    done();
   };
 
   const copy = (url: string): void => {
@@ -181,9 +174,11 @@ function LinkQuestion({
       data-widget-link={request.kind}
       aria-labelledby={titleId}
       onKeyDown={(event) => {
+        // A space meant for the widget a moment ago must not scroll the page, and the frame with it.
+        if (event.key === " " && event.target === title.current) event.preventDefault();
         if (event.key !== "Escape") return;
         event.stopPropagation();
-        done();
+        turnDown();
       }}
     >
       <p ref={title} tabIndex={-1} className={address === undefined ? undefined : "cc-artifact-prompt-title"} id={titleId}>
@@ -199,30 +194,26 @@ function LinkQuestion({
       )}
       <div className="cc-artifact-prompt-actions">
         {openHere !== undefined && (
-          <button
-            type="button"
-            className="cc-artifact-button"
+          <QuestionButton
+            question={question}
             data-primary="true"
             data-widget-link-open="true"
-            // Not `disabled`: it keeps its place in the tab order while the question is being read.
-            aria-disabled={ready ? undefined : true}
-            onClick={() => {
-              if (!ready) return;
+            onAnswer={() => {
               openHere();
               done();
             }}
           >
             {t("widgets.link.open")}
-          </button>
+          </QuestionButton>
         )}
         {address !== undefined && (
-          <button type="button" className="cc-artifact-button" data-widget-link-copy="true" onClick={() => copy(address.url)}>
+          <QuestionButton question={question} data-widget-link-copy="true" onAnswer={() => copy(address.url)}>
             {t("widgets.link.copy")}
-          </button>
+          </QuestionButton>
         )}
-        <button type="button" className="cc-artifact-button" data-widget-link-close="true" onClick={done}>
+        <QuestionButton question={question} data-widget-link-close="true" onAnswer={turnDown}>
           {t(openHere === undefined ? "widgets.artifacts.dismiss" : "widgets.artifacts.cancel")}
-        </button>
+        </QuestionButton>
       </div>
       {copied !== undefined && (
         <p className="cc-artifact-prompt-detail" role="status">

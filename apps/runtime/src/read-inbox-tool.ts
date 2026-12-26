@@ -142,7 +142,8 @@ function describeWaiting(item: WaitingItem): string {
       // Only the person approves it, in their inbox: said here so the model points there instead of trying.
       return (
         `install approval for ${oneLine(item.displayName, BODY_REPORTED)} (${item.packageId}@${item.version}, ${item.riskTier})` +
-        ` - only the user can approve or deny it, in the inbox (expires ${item.expiresAt})`
+        ` - only the user can approve or deny it, in the inbox (expires ${item.expiresAt})` +
+        (item.notLoaded === undefined ? "" : `; installing it will not load its ${item.notLoaded.join(", ")}`)
       );
     case "question":
       return (

@@ -24,6 +24,7 @@ import {
 } from "@clarkcant/widget-host/session";
 
 import { registerMountedFrame } from "./frame-performs.ts";
+import { keepFootprint, noteFootprint } from "./host-question-place.ts";
 import { useLocale, useT } from "./i18n/locale-context.tsx";
 import { useWidgetAppearance } from "./use-widget-appearance.ts";
 import { createSemanticSettler, gatePress } from "./semantic-settle.ts";
@@ -108,7 +109,8 @@ export interface WidgetFrameProps {
   chrome: {
     focus: () => void;
     resize: (height: number) => void;
-    requestPin: () => void;
+    /** Asks the person to pin. Absent where there is nowhere to pin, and the widget is then told so. */
+    requestPin?: (() => void) | undefined;
     openExternal: (url: string) => void;
   };
   revision: number;
@@ -328,6 +330,7 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
       // Settled here rather than sent per publish: the node only needs what the widget says once it stops changing.
       publishSemantic: (proposal) => semantic.publish(proposal),
       brokeredCapabilities: latest.current.brokeredCapabilities,
+      pinRequests: latest.current.chrome.requestPin !== undefined,
       allowedOrigins: latest.current.allowedOrigins,
       knownActionBindings: latest.current.knownActionBindings,
       ...((latest.current.offeredActions ?? []).length === 0 ? {} : { offeredActions: latest.current.offeredActions }),
@@ -354,10 +357,12 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
         // The frame is sized here, within bounds, because the widget cannot see its own box from inside an opaque
         // origin and a request nobody acts on leaves its content cut off at the browser's default iframe height.
         resize: (requested) => {
+          // Where it stood is remembered first: a person may be pressing there, and a question stays off it.
+          noteFootprint(frame);
           setHeight(frameHeight(requested));
           latest.current.chrome.resize(requested);
         },
-        requestPin: () => latest.current.chrome.requestPin(),
+        requestPin: () => latest.current.chrome.requestPin?.(),
         openExternal: (url) => latest.current.chrome.openExternal(url),
         scriptFailed: () => setFailedScriptSource(currentMount.current.source),
       },
@@ -422,7 +427,7 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
        * messages are being dropped, and only one of those is worth a person's time.
        */
       setStatus("refused");
-      setNotice(accepted.message);
+      setNotice(accepted.code === "MESSAGE_RATE_LIMITED" ? translate.current("widgets.frame.tooFast") : accepted.message);
     };
 
     window.addEventListener("message", onMessage);
@@ -444,6 +449,8 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
      * are read from the ref above at the moment they are needed, so a busy parent can re-render all it likes.
      */
   }, [input.instanceId, input.url]);
+
+  useEffect(() => (element.current === null ? undefined : keepFootprint(element.current)), []);
 
   useEffect(() => {
     if (appearance !== undefined) session.current?.announceAppearance(appearance);

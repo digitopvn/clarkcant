@@ -12,6 +12,7 @@ import {
 import { createPortal } from "react-dom";
 
 import { PinnedLiveSurface, type PinnedLiveSurfaceProps } from "../DesktopSurfaces.tsx";
+import { WidgetBoundary, WidgetFailed } from "../widget-boundary.tsx";
 
 /**
  * One mounted copy of each live widget, whichever view shows it.
@@ -152,13 +153,22 @@ export function LiveSurfacesProvider({ children }: { children: ReactNode }): Rea
 
 function LiveSurfacesOutlet({ surfaces }: { surfaces: LiveSurfaces }): ReactElement {
   const entries = useSyncExternalStore(surfaces.subscribe, surfaces.entries, surfaces.entries);
-  return <>{entries.map((entry) => createPortal(<PinnedLiveSurface {...entry.props} displayMode="expanded" />, entry.host, entry.key))}</>;
+  return <>{entries.map((entry) => createPortal(<GuardedLiveSurface {...entry.props} />, entry.host, entry.key))}</>;
+}
+
+/** The mounted live widget, kept to its own place if it throws. Trying again mounts it anew, which reads it again. */
+function GuardedLiveSurface(props: SurfaceProps): ReactElement {
+  return (
+    <WidgetBoundary fallback={(again) => <WidgetFailed instanceId={props.instanceId} onRetry={again} onRemove={props.onClose} />}>
+      <PinnedLiveSurface {...props} displayMode="expanded" />
+    </WidgetBoundary>
+  );
 }
 
 /** Where a view shows a live widget. Outside a `LiveSurfacesProvider` the widget is simply mounted here. */
 export function LiveSlot({ view, ...props }: SurfaceProps & { view: LiveView }): ReactElement {
   const surfaces = useContext(LiveSurfacesContext);
-  return surfaces === undefined ? <PinnedLiveSurface {...props} displayMode="expanded" /> : <SharedSlot surfaces={surfaces} view={view} props={props} />;
+  return surfaces === undefined ? <GuardedLiveSurface {...props} /> : <SharedSlot surfaces={surfaces} view={view} props={props} />;
 }
 
 function SharedSlot({ surfaces, view, props }: { surfaces: LiveSurfaces; view: LiveView; props: SurfaceProps }): ReactElement {

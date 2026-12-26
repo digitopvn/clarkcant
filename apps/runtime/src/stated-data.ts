@@ -76,14 +76,14 @@ export const STATED_DATA_SCHEMA: Record<string, unknown> = {
     `Rows you gathered, under a name of your choosing ({"<name>":{"rows":[{...}],"columns"?:[...]}}). Each name is kept ` +
     `as a dataset. Put its name in props.datasetRef on a standalone chart, table or calendar, or on table, bar, line or donut leaves of props.layout, or make it a table the person can change with props.tables. Up to ` +
     `${String(MAX_STATED_DATASETS)} names, ${String(MAX_STATED_ROWS)} rows and ${String(MAX_STATED_COLUMNS)} fields each; ` +
-    `a value is text, a number, true/false or null. Numbers must be JSON numbers, never text like "12%"; one of more than 15 digits, such as an account number, is text.`,
+    `a value is text, a number, true/false or null. For a table in props.tables that the person fills in from nothing, give "columns" and an empty "rows"; do not invent sample rows. Numbers must be JSON numbers, never text like "12%"; one of more than 15 digits, such as an account number, is text.`,
   maxProperties: MAX_STATED_DATASETS,
   additionalProperties: {
     type: "object",
     required: ["rows"],
     properties: {
       columns: { type: "array", items: { type: "string" }, maxItems: MAX_STATED_COLUMNS },
-      rows: { type: "array", items: { type: "object" }, minItems: 1, maxItems: MAX_STATED_ROWS },
+      rows: { type: "array", items: { type: "object" }, maxItems: MAX_STATED_ROWS },
     },
   },
 };
@@ -119,11 +119,23 @@ export function readStatedData(raw: unknown): StatedDataOutcome {
   return { ok: true, datasets };
 }
 
+/** A dataset with no rows is the start of a table the person fills in; nothing else has anything to draw from it. */
+export function blankOutsideTables(datasets: readonly StatedDataset[], tables: unknown): string | undefined {
+  const filled = new Set((Array.isArray(tables) ? tables : []).map((table: unknown) => {
+    const { data, key } = (typeof table === "object" && table !== null ? table : {}) as { data?: unknown; key?: unknown };
+    return data ?? key;
+  }));
+  return datasets.find((dataset) => dataset.rows.length === 0 && !filled.has(dataset.name))?.name;
+}
+
 function readOne(name: string, value: unknown): StatedDataset | string {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return `data.${name} must be {"rows":[...]}`;
   const record = value as Record<string, unknown>;
   const rows = record.rows;
-  if (!Array.isArray(rows) || rows.length === 0) return `data.${name}.rows must be a non-empty list of rows`;
+  const fields = Array.isArray(record.columns) ? (record.columns as unknown[]) : [];
+  if (!Array.isArray(rows) || (rows.length === 0 && fields.length === 0)) {
+    return `data.${name}.rows must be a non-empty list of rows, or empty with "columns" for a table the person fills in`;
+  }
   if (rows.length > MAX_STATED_ROWS) {
     return `data.${name} has ${String(rows.length)} rows; at most ${String(MAX_STATED_ROWS)}`;
   }
@@ -153,6 +165,12 @@ function readOne(name: string, value: unknown): StatedDataset | string {
       return `data.${name}.columns must be a list of field names`;
     }
     if (declared.length > MAX_STATED_COLUMNS) return `data.${name}.columns has more than ${String(MAX_STATED_COLUMNS)} fields`;
+    if (rows.length === 0) {
+      // With no rows these names are all the data has, so they are checked as a row's own fields are.
+      const usable = (column: string, index: number) => column !== "" && column.length <= COLUMN_LIMIT && column !== "__proto__" && (declared as string[]).indexOf(column) === index;
+      if (!(declared as string[]).every(usable)) return `data.${name}.columns has a name that is empty, repeated, too long or __proto__`;
+      return { name, columns: declared as string[], rows: [] };
+    }
     const missing = (declared as string[]).filter((column) => !seen.includes(column));
     if (missing.length > 0) return `data.${name}.columns names ${missing.join(", ")}, which no row has`;
     // The declared order first, then any field the rows have that the list left out: nothing a row holds is hidden.

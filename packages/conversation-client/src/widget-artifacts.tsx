@@ -7,6 +7,7 @@ import { type GatewayClient, GatewayError } from "./api.ts";
 import { artifactReason, artifactTypesLabel, DesktopFileError, desktopDialogLabels } from "./artifact-messages.ts";
 import { formatFileSize, toBase64 } from "./attachments.ts";
 import { type DesktopDialogLabels, desktopFileBridge, type SaveOutcome, saveForPerson } from "./download.ts";
+import { QuestionButton, useHostQuestion, useRefusalPause } from "./host-question.tsx";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
@@ -148,6 +149,7 @@ export function useWidgetArtifactHost(input: WidgetArtifactHostInput): { broker:
   const original = useRef<PickedOriginal | undefined>(undefined);
   /** What the polite live region beside the frame says: a question asked while the keyboard was somewhere else. */
   const [announcement, setAnnouncement] = useState("");
+  const refused = useRefusalPause();
 
   const settle = useCallback((outcome: FrameArtifactOutcome) => {
     const current = pending.current;
@@ -167,17 +169,22 @@ export function useWidgetArtifactHost(input: WidgetArtifactHostInput): { broker:
     [],
   );
 
-  const ask = useCallback((next: PromptRequest): Promise<FrameArtifactOutcome> => {
-    if (pending.current !== undefined) {
-      return Promise.resolve({ status: "refused", code: "ARTIFACT_BUSY", message: "the person is already answering a file request" });
-    }
-    return new Promise<FrameArtifactOutcome>((resolve) => {
-      const full: Prompt = { ...next, settle: resolve };
-      pending.current = full;
-      setNotice(undefined);
-      setPrompt(full);
-    });
-  }, []);
+  const ask = useCallback(
+    (next: PromptRequest): Promise<FrameArtifactOutcome> => {
+      if (pending.current !== undefined) {
+        return Promise.resolve({ status: "refused", code: "ARTIFACT_BUSY", message: "the person is already answering a file request" });
+      }
+      // The person has just said no, and a widget that asks again at once gets the same answer without a question.
+      if (refused.holds()) return Promise.resolve({ status: "cancelled" });
+      return new Promise<FrameArtifactOutcome>((resolve) => {
+        const full: Prompt = { ...next, settle: resolve };
+        pending.current = full;
+        setNotice(undefined);
+        setPrompt(full);
+      });
+    },
+    [refused],
+  );
 
   const broker = useCallback<FrameArtifactBroker>(
     async (request) => {
@@ -284,6 +291,7 @@ export function useWidgetArtifactHost(input: WidgetArtifactHostInput): { broker:
         filterName: t("widgets.artifacts.dialog.filterName"),
       });
       if (picked.canceled) {
+        refused.turnedDown();
         settle({ status: "cancelled" });
         return;
       }
@@ -293,7 +301,7 @@ export function useWidgetArtifactHost(input: WidgetArtifactHostInput): { broker:
       setNotice({ tone: "error", text: t("widgets.artifacts.pickFailed").replace("{reason}", artifactReason(cause, t)) });
       settle(artifactRefusal(cause, "pick"));
     }
-  }, [settle, t]);
+  }, [refused, settle, t]);
   const save = useCallback(
     async (replace: boolean) => {
       const current = pending.current;
@@ -307,6 +315,7 @@ export function useWidgetArtifactHost(input: WidgetArtifactHostInput): { broker:
           labels: desktopDialogLabels(t),
         });
         if (saved.outcome === "cancelled") {
+          refused.turnedDown();
           settle({ status: "cancelled" });
           return;
         }
@@ -319,7 +328,7 @@ export function useWidgetArtifactHost(input: WidgetArtifactHostInput): { broker:
         settle(artifactRefusal(cause, "save"));
       }
     },
-    [settle, t],
+    [refused, settle, t],
   );
 
   /*
@@ -342,7 +351,10 @@ export function useWidgetArtifactHost(input: WidgetArtifactHostInput): { broker:
           onPickFile={(file) => void pickInBrowser(file)}
           onPickDesktop={() => void pickOnDesktop()}
           onSave={(replace) => void save(replace)}
-          onCancel={() => settle({ status: "cancelled" })}
+          onCancel={() => {
+            refused.turnedDown();
+            settle({ status: "cancelled" });
+          }}
           onDismiss={() => setNotice(undefined)}
           onAnnounce={setAnnouncement}
         />
@@ -455,7 +467,8 @@ function ArtifactChrome({
   const input = useRef<HTMLInputElement>(null);
   const title = useRef<HTMLParagraphElement>(null);
   const noticeLine = useRef<HTMLParagraphElement>(null);
-  const section = useRef<HTMLElement>(null);
+  const question = useHostQuestion<HTMLElement>(prompt ?? notice);
+  const section = question.ref;
 
   /*
    * A new question takes the keyboard, so a person who did not click in the frame can still answer it — at its title,
@@ -466,16 +479,20 @@ function ArtifactChrome({
    */
   const promptKind = prompt?.kind;
   const askedBefore = useRef(false);
+  const { shown: onScreen } = question;
   useEffect(() => {
+    if (promptKind === undefined && notice === undefined) askedBefore.current = false;
+    // One waiting for its turn is not on screen yet: it takes no keyboard and is not read out.
+    if (!onScreen) return;
     if (promptKind !== undefined) {
       askedBefore.current = true;
-      if (keyboardIsBesideFrame(section.current)) title.current?.focus();
+      if (keyboardIsBesideFrame(section.current)) title.current?.focus({ preventScroll: true });
       else onAnnounce(title.current?.textContent ?? "");
       return;
     }
-    if (askedBefore.current && notice !== undefined && keyboardIsBesideFrame(section.current)) noticeLine.current?.focus();
+    if (askedBefore.current && notice !== undefined && keyboardIsBesideFrame(section.current)) noticeLine.current?.focus({ preventScroll: true });
     askedBefore.current = false;
-  }, [promptKind, notice, onAnnounce]);
+  }, [onScreen, promptKind, notice, onAnnounce, section]);
 
   const types = artifactTypesLabel(prompt?.kind === "pick" ? prompt.accept : [], t);
 
@@ -487,6 +504,8 @@ function ArtifactChrome({
       aria-labelledby={prompt === undefined ? undefined : titleId}
       aria-busy={busy}
       onKeyDown={(event) => {
+        // A space meant for the widget a moment ago must not scroll the page, and the frame with it.
+        if (event.key === " " && event.target === title.current) event.preventDefault();
         if (event.key !== "Escape" || prompt === undefined || busy) return;
         event.stopPropagation();
         onCancel();
@@ -518,19 +537,18 @@ function ArtifactChrome({
             />
           )}
           <div className="cc-artifact-prompt-actions">
-            <button
-              type="button"
-              className="cc-artifact-button"
+            <QuestionButton
+              question={question}
               data-primary="true"
               data-artifact-choose="true"
               disabled={busy}
-              onClick={() => (desktop ? onPickDesktop() : input.current?.click())}
+              onAnswer={() => (desktop ? onPickDesktop() : input.current?.click())}
             >
               {t("widgets.artifacts.choose")}
-            </button>
-            <button type="button" className="cc-artifact-button" data-artifact-cancel="true" disabled={busy} onClick={onCancel}>
+            </QuestionButton>
+            <QuestionButton question={question} data-artifact-cancel="true" disabled={busy} onAnswer={onCancel}>
               {t("widgets.artifacts.cancel")}
-            </button>
+            </QuestionButton>
           </div>
         </>
       )}
@@ -548,24 +566,23 @@ function ArtifactChrome({
             </p>
           )}
           <div className="cc-artifact-prompt-actions">
-            <button
-              type="button"
-              className="cc-artifact-button"
+            <QuestionButton
+              question={question}
               data-primary="true"
               data-artifact-save="true"
               disabled={busy}
-              onClick={() => onSave(false)}
+              onAnswer={() => onSave(false)}
             >
               {t("widgets.artifacts.saveAs")}
-            </button>
+            </QuestionButton>
             {desktop && replaceLabel !== undefined && (
-              <button type="button" className="cc-artifact-button" data-artifact-replace="true" disabled={busy} onClick={() => onSave(true)}>
+              <QuestionButton question={question} data-artifact-replace="true" disabled={busy} onAnswer={() => onSave(true)}>
                 {replaceLabel}
-              </button>
+              </QuestionButton>
             )}
-            <button type="button" className="cc-artifact-button" data-artifact-cancel="true" disabled={busy} onClick={onCancel}>
+            <QuestionButton question={question} data-artifact-cancel="true" disabled={busy} onAnswer={onCancel}>
               {t("widgets.artifacts.cancel")}
-            </button>
+            </QuestionButton>
           </div>
         </>
       )}
@@ -579,9 +596,9 @@ function ArtifactChrome({
           <p ref={noticeLine} tabIndex={-1} role={notice.tone === "error" ? "alert" : "status"}>
             {notice.text}
           </p>
-          <button type="button" className="cc-artifact-button" data-artifact-dismiss="true" onClick={onDismiss}>
+          <QuestionButton question={question} data-artifact-dismiss="true" onAnswer={onDismiss}>
             {t("widgets.artifacts.dismiss")}
-          </button>
+          </QuestionButton>
         </div>
       )}
     </section>

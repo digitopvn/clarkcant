@@ -9,6 +9,8 @@
  */
 
 export const MESSAGES_SHELL_VI = {
+  "shell.appFailed.body": "Clark không hiển thị được màn hình này. Cuộc trò chuyện và công việc đang chạy vẫn còn nguyên. Tải lại trang để tiếp tục.",
+  "shell.appFailed.reload": "Tải lại trang",
   "shell.header.restartTitle": "Bắt đầu lại",
   "shell.header.restartAria": "Bắt đầu lại: về màn hình đầu và mở một cuộc trò chuyện mới",
   "shell.status.ready": "Sẵn sàng",
@@ -507,6 +509,8 @@ export const MESSAGES_SHELL_VI = {
 export type ShellMessageKey = keyof typeof MESSAGES_SHELL_VI;
 
 export const MESSAGES_SHELL_EN = {
+  "shell.appFailed.body": "Clark could not draw this screen. Your conversation and any running work are kept. Reload the page to go on.",
+  "shell.appFailed.reload": "Reload the page",
   "shell.header.restartTitle": "Start over",
   "shell.header.restartAria": "Start over: return to the start screen and open a new conversation",
   "shell.status.ready": "Ready",

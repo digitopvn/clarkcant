@@ -40,9 +40,10 @@ export function followedTable(table: CompositionTable, column: CompositionColumn
 }
 
 /** What a value typed for this column has to be, in the person's language. */
-export function wantedText(t: (key: MessageKey) => string, column: CompositionColumn, format: (value: number) => string): string {
+export function wantedText(t: (key: MessageKey) => string, column: CompositionColumn, format: (value: number) => string, typed?: CellValue): string {
   if (column.type === "date") return t("composition.value.date");
   if (column.type !== "number") return t("composition.value.notAccepted");
+  if (typeof typed === "number" && Math.abs(typed) > Number.MAX_SAFE_INTEGER) return fillMessage(t("composition.value.tooLarge"), { max: format(Number.MAX_SAFE_INTEGER) });
   if (column.min !== undefined && column.max !== undefined) return fillMessage(t("composition.value.between"), { min: format(column.min), max: format(column.max) });
   if (column.min !== undefined) return fillMessage(t("composition.value.atLeast"), { min: format(column.min) });
   if (column.max !== undefined) return fillMessage(t("composition.value.atMost"), { max: format(column.max) });
@@ -80,4 +81,13 @@ export const typedText = (value: CellValue | undefined, locale: PartLocale, type
 export function focusUndo(from: Element): void {
   const surface = from.closest(".cc-surface");
   requestAnimationFrame(() => surface?.querySelector<HTMLElement>("[data-composition-undo]")?.focus());
+}
+
+/** Puts focus in the row that now holds a cell, unless the person has already moved it somewhere that still exists. */
+export function focusRow(surface: Element | null, cell: string): void {
+  requestAnimationFrame(() => {
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    const found = [...surface?.querySelectorAll<HTMLElement>("[data-cell]") ?? []].find((element) => element.dataset.cell === cell);
+    (found?.closest("tr") ?? found)?.querySelector<HTMLElement>("button, input, select")?.focus();
+  });
 }

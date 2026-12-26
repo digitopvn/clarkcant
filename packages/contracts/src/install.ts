@@ -1154,6 +1154,19 @@ export const packageGenerationSchema = z.strictObject({
 export type PackageGeneration = z.infer<typeof packageGenerationSchema>;
 
 /**
+ * Facet kinds a package may declare and install that no host loads yet, so installing them does nothing and every place
+ * that shows a package says so. Loading a package's skills or prompts into the agent changes what the agent is told, so
+ * it waits for consent rules of its own rather than following the install.
+ */
+export const UNLOADED_FACET_KINDS = ["skills", "prompts", "setup", "driver", "voice"] as const;
+export type UnloadedFacetKind = (typeof UNLOADED_FACET_KINDS)[number];
+
+/** Which of the given facet kinds will not be loaded, each once, in the order above. */
+export function unloadedFacetKinds(kinds: readonly unknown[]): UnloadedFacetKind[] {
+  return UNLOADED_FACET_KINDS.filter((kind) => kinds.includes(kind));
+}
+
+/**
  * What must be refreshed for a given change, derived from the facet classification
  * rather than from whichever reload path is most convenient.
  *

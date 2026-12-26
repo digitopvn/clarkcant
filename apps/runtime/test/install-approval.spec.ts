@@ -227,6 +227,14 @@ describe("an install the policy asks about waits in the inbox", () => {
     expect(Object.keys(item?.kind === "install-approval" ? (item.reach?.secrets[0] ?? {}) : {})).toEqual(["name", "purpose"]);
   });
 
+  it("says which parts of the listing installing will not load", async () => {
+    const facets = ["ui", "prompts", "skills"];
+    writeIndex([entry({ facets, isolations: facets.map((facetKind) => ({ facetKind, isolation: facetKind === "ui" ? "isolated-ui" : "declarative" })) })]);
+    await askToInstall();
+
+    expect((await waiting())[0]).toMatchObject({ notLoaded: ["skills", "prompts"] });
+  });
+
   it("installs from an index a newer directory wrote, and the question names what this node did not read", async () => {
     // Another listing carries a field this node does not know: the directory is still read, and this one installs.
     const newer = { ...entry({ packageId: "com.example.newer", displayName: "Newer" }), futureBinding: { gpu: "required" } };

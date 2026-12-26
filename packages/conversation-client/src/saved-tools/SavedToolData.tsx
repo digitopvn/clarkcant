@@ -9,9 +9,11 @@ import type { SavedToolsApi } from "./saved-tools-api.ts";
 import {
   NO_CHOICES,
   fitOf,
+  dataBlockers,
   openQuestions,
   reasonTexts,
   readDataFile,
+  type DataBlocker,
   type ToolDataChoices,
   toolDataRequest,
   choiceFor,
@@ -67,6 +69,8 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
   const [variantName, setVariantName] = useState<string>();
   const [fileProblem, setFileProblem] = useState<string>();
   const heading = useRef<HTMLHeadingElement>(null);
+  /** The data of the newest reading asked for, which may still be on its way. A choice made meanwhile is about it. */
+  const wantedSources = useRef<readonly SavedToolSource[]>([]);
   const opening = useRef<{ request: string; id: string }>(undefined);
   const { toolId, name } = detail.summary;
 
@@ -85,6 +89,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
 
   const read = async (sources: readonly SavedToolSource[], wanted: ToolDataChoices): Promise<boolean> => {
     let asked = wanted;
+    wantedSources.current = sources;
     const answer = await reading.run(async () => {
       const first = await api.preview(toolId, toolDataRequest(detail.version, sources, asked));
       const kept = withoutLostColumns(asked, first);
@@ -106,7 +111,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
   };
   const change = (next: ToolDataChoices): void => {
     setChoices(next);
-    void read(matched, next);
+    void read(wantedSources.current, next);
   };
 
   const setTable = (sourceId: string, text: string, fileName?: string): void => {
@@ -143,6 +148,11 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
   };
 
   const questions = preview === undefined ? 0 : openQuestions(preview);
+  const blockers = preview === undefined ? [] : dataBlockers(preview);
+  // Data that could not be read is already explained beside its source.
+  const blockerText = (blocker: DataBlocker): string | undefined => blocker.kind === "over-limit"
+    ? fillMessage(t("savedTools.map.overLimit"), { label: blocker.label, max: blocker.max, count: blocker.extra })
+    : blocker.kind === "no-rows" ? fillMessage(t("savedTools.map.noRows"), { label: blocker.label }) : undefined;
 
   return (
     <div className="cc-saved-tool" data-saved-tool-data="true">
@@ -261,7 +271,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
                       {fillMessage(t("savedTools.fix.skipBlank"), { count: input.blankRows, label: input.label })}
                     </label>
                   )}
-                  {input.overLimit > 0 && <p className="cc-panel-note" role="note">{fillMessage(t("savedTools.map.overLimit"), { shown: input.rowCount - input.overLimit, count: input.overLimit })}</p>}
+                  {blockers.filter((blocker) => blocker.inputId === input.inputId).map((blocker) => blockerText(blocker) !== undefined && <p key={blocker.kind} className="cc-panel-note" role="note">{blockerText(blocker)}</p>)}
                 </div>
               );
             })}
@@ -307,7 +317,9 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
           <section className="cc-saved-tool-part cc-saved-tool-finish">
             <p role="status" data-saved-tool-readiness={ready ? "ready" : "open"}>
               {ready ? t("savedTools.open.ready") : changedSince ? t("savedTools.data.changed")
-                : preview.problems.length > 0 ? t("savedTools.open.problems") : fillMessage(t("savedTools.open.notReady"), { count: questions })}
+                : preview.problems.length > 0 ? t("savedTools.open.problems")
+                : questions > 0 ? fillMessage(t("savedTools.open.notReady"), { count: questions })
+                : blockers.map((blocker) => blockerText(blocker) ?? t("savedTools.open.fixData")).join(" ")}
             </p>
             {reasonTexts(preview, t).length > 0 && (
               <ul data-saved-tool-reasons="true">{reasonTexts(preview, t).map((reason) => <li key={reason}>{reason}</li>)}</ul>

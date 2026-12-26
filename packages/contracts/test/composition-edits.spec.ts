@@ -629,3 +629,55 @@ describe("what a person reads about rows they added and rows a control hides", (
     expect(rowLabel(rooms.spec, rooms.rows[0], undefined, "en")).toBe("r7");
   });
 });
+
+describe("the key other rows know a row by", () => {
+  const stock: CompositionDataSpec = {
+    tables: [
+      { key: "items", label: "Items", origin: "user", rowId: "code", roles: { label: "name" }, columns: [{ key: "code", label: "Code", type: "text" }, { key: "name", label: "Name", type: "text" }, { key: "price", label: "Price", type: "number" }] },
+      { key: "orders", label: "Orders", origin: "user", columns: [{ key: "item", label: "Item", type: "text" }, { key: "count", label: "Count", type: "number" }], follows: [{ table: "items", by: "item", fields: ["price"], label: "Price changed" }] },
+    ],
+  };
+  const rows = { items: [{ code: "A1", name: "Tea", price: 2 }], orders: [{ item: "A1", count: 3 }] };
+  const context = editContext(stock);
+  const ids = (document: CompositionDocument, key: string) => (document.tables[key] ?? []).map((row) => row.id);
+
+  it("is the one a new row is given with", () => {
+    const added = edit(start(stock, rows), { kind: "add", table: "items", cells: { code: "B2", name: "Coffee" } }, context);
+    expect(ids(added, "items")).toEqual(["A1", "B2"]);
+    expect(added.tables.items?.[1]?.cells.code).toBe("B2");
+    const taken = applyCompositionEdit(added, { kind: "add", table: "items", cells: { code: "B2" } }, context);
+    expect(taken).toEqual({ ok: false, problem: '"Items" already has a row "B2"' });
+  });
+
+  it("can be given once to a row that has none, and what pointed at the row follows it", () => {
+    let document = edit(start(stock, rows), { kind: "add", table: "items", cells: {} }, context);
+    document = edit(document, { kind: "add", table: "orders", cells: { item: "n1", count: 1 } }, context);
+    const named = edit(document, { kind: "set", table: "items", row: "n1", cells: { code: "B2" } }, context);
+    expect(ids(named, "items")).toEqual(["A1", "B2"]);
+    expect(named.tables.orders?.map((row) => row.cells.item)).toEqual(["A1", "B2"]);
+    expect(table(named, "orders", stock).rows.flatMap((row) => row.stale)).toEqual([]);
+
+    const again = applyCompositionEdit(named, { kind: "set", table: "items", row: "B2", cells: { code: "C3" } }, context);
+    expect(again.ok ? "" : again.problem).toContain("so it stays");
+    const undone = applyCompositionOperation(named, "data.undo", {}, context);
+    if (!undone.ok) throw new Error(undone.problem);
+    expect(undone.document.tables).toEqual(document.tables);
+  });
+
+  it("is refused when another row already has it", () => {
+    const added = edit(start(stock, rows), { kind: "add", table: "items", cells: {} }, context);
+    const taken = applyCompositionEdit(added, { kind: "set", table: "items", row: "n1", cells: { code: "A1" } }, context);
+    expect(taken).toEqual({ ok: false, problem: '"Items" already has a row "A1"' });
+  });
+});
+
+describe("a number too large to hold digit for digit", () => {
+  it("is refused instead of being kept rounded, whoever writes it", () => {
+    for (const by of ["person", "agent"] as const) {
+      const outcome = applyCompositionEdit(start(), { kind: "set", table: "scenes", row: "s1", cells: { rate: Number("99999999999999999999") } }, editContext(FILM, { by }));
+      expect(outcome.ok ? "" : outcome.problem).toContain("too large to keep exactly");
+    }
+    const largest = edit(start(), { kind: "set", table: "scenes", row: "s1", cells: { rate: Number.MAX_SAFE_INTEGER } });
+    expect(largest.tables.scenes?.[0]?.cells.rate).toBe(Number.MAX_SAFE_INTEGER);
+  });
+});

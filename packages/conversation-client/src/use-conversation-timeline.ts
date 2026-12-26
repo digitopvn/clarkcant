@@ -3,6 +3,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { TIMELINE_PAGE_MAX_INSTANCES } from "@clarkcant/contracts";
 
 import { GatewayError, type GatewayClient, type ResolvedDataset, type SnapshotPresentationResponse, type Timeline } from "./api.ts";
+import { viewChanges } from "./canvas/view-changes.ts";
 import { capturedCompositionData, compositionPictures } from "./composition/composition-view.ts";
 import { composedImageRefs } from "./mini-app-surface.tsx";
 import { mergeTimeline, olderPageCursor } from "./timeline-window.ts";
@@ -122,6 +123,11 @@ export function useConversationTimeline(
   const [presentIds, setPresentIds] = useState<readonly string[] | undefined>(undefined);
   const [olderFailed, setOlderFailed] = useState(false);
   const olderInFlight = useRef(false);
+
+  /* Each view's history is read as it arrives, so a change nobody made by hand here still has its place in the order. */
+  useEffect(() => {
+    if (timeline !== undefined) viewChanges.observe(timeline.conversationId, timeline.instances, timeline.metadata?.updatedAt);
+  }, [timeline]);
 
   const replaceTimeline = useCallback((next: Timeline | undefined) => {
     held.current = next;

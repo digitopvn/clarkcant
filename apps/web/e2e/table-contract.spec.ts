@@ -210,4 +210,52 @@ test("the table stays usable on a phone-sized screen", async ({ page }) => {
     expect((cellBox?.x ?? 0) + (cellBox?.width ?? 0)).toBeLessThanOrEqual((regionBox?.x ?? 0) + (regionBox?.width ?? 0) + 1);
   }
   await page.screenshot({ path: join(EVIDENCE, "table-contract-05-mobile-scrolled.png"), fullPage: true });
+
+  // Walking backwards by keyboard brings each stop out from under the frozen column that names the rows.
+  await widget.locator("thead [data-sort-column]").last().focus();
+  const frozen = widget.locator("thead .cc-table-sticky");
+  let checked = 0;
+  for (let press = 0; press < 6; press += 1) {
+    await page.keyboard.press("Shift+Tab");
+    const covered = await page.evaluate(() => {
+      const active = document.activeElement;
+      const cell = active?.closest("th, td");
+      if (cell === null || cell === undefined || cell.matches(".cc-table-sticky, .cc-table-check-cell")) return undefined;
+      const sticky = cell.parentElement?.querySelector(".cc-table-sticky");
+      return sticky === null || sticky === undefined || active === null ? undefined : sticky.getBoundingClientRect().right - active.getBoundingClientRect().left;
+    });
+    if (covered === undefined) continue;
+    checked += 1;
+    await expect.poll(async () => (await page.evaluate(() => {
+      const active = document.activeElement as HTMLElement;
+      const sticky = active.closest("tr")?.querySelector(".cc-table-sticky");
+      return (sticky?.getBoundingClientRect().right ?? 0) - active.getBoundingClientRect().left;
+    }))).toBeLessThanOrEqual(1);
+  }
+  await expect(frozen).toBeVisible();
+  expect(checked).toBeGreaterThan(0);
+});
+
+test("Clark is told the rows in the order the person sees them", async ({ page }) => {
+  const widget = await openRevenueTable(page);
+  const reported = page.waitForResponse((response) => {
+    if (!/\/widgets\/[^/]+\/semantic$/u.test(response.url())) return false;
+    const body = response.request().postDataJSON() as { tableView?: { changed?: boolean; sort?: { direction?: string } | null } };
+    return body.tableView?.changed === true && body.tableView.sort?.direction === "desc";
+  });
+  await widget.locator("[data-sort-column='revenue']").click();
+  await widget.locator("[data-sort-column='revenue']").click();
+  await expect(revenueHeader(widget)).toHaveAttribute("aria-sort", "descending");
+  expect((await reported).status()).toBe(200);
+
+  // The fixture's model turn answers with the prompt it was given, so the reply shows what a model would read.
+  const question = "giao diện đang cho thấy gì";
+  await page.locator("[data-composer='true']").fill(question);
+  await page.locator("[data-composer='true']").press("Enter");
+  const reply = page.locator("[data-role='assistant']").filter({ hasText: `scripted reply to: ${question}` }).last();
+  await expect(reply).toContainText("60 rows", { timeout: 30_000 });
+  await expect(reply).toContainText("descending");
+  // Sixty rows, the largest revenue first: a sample, said to be one.
+  await expect(reply).toContainText("not listed");
+  await expect(reply).toContainText(/row 1: [^\n]*977/u);
 });

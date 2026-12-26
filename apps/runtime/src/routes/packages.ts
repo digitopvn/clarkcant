@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
-import { PERSON_ONLY_REFUSAL, machineSurfaceOf, nowInstant } from "@clarkcant/contracts";
+import { PERSON_ONLY_REFUSAL, machineSurfaceOf, nowInstant, unloadedFacetKinds } from "@clarkcant/contracts";
 import {
   INSTALL_VERIFICATION,
   activeGeneration,
@@ -103,9 +103,12 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
         // And its account connection's status, when it declares one: state and scopes, never a credential.
         const connection = installedConnection(manifest);
         const connectionStatus = connection === undefined ? undefined : services.connections?.status(installed.packageId, connection);
+        // Parts it installed that nothing loads, so the details do not read as if Clark had them.
+        const notLoaded = unloadedFacetKinds(manifest.facets.map((facet) => facet.kind));
         return {
           ...installed,
           listing,
+          ...(notLoaded.length === 0 ? {} : { notLoaded }),
           resources: packageResourcesView(grant),
           ...(reach === undefined ? {} : { reach }),
           ...(connectionStatus === undefined ? {} : { connection: connectionStatus }),

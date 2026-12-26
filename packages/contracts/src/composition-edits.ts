@@ -470,7 +470,8 @@ function editTables(document: CompositionDocument, edit: CompositionEdit, contex
       if (column === undefined) return refuse(`"${table.key}" has no field "${field}"; its fields are ${table.columns.map((entry) => entry.key).join(", ")}`);
       if (column.calculate !== undefined) return refuse(`"${column.label}" is calculated; change what it is calculated from`);
       if (!isEditable(table, column)) return refuse(table.roles?.interval?.start === field ? `"${column.label}" follows from the order and the lengths before it; move the row instead` : `"${column.label}" cannot be changed here`);
-      if (row !== undefined && field === table.rowId) return refuse(`"${column.label}" is what other rows know this one by, so it stays`);
+      // A key is given once: other rows know this one by it, so a row that has one keeps it.
+      if (row !== undefined && field === table.rowId && (row.cells[field] ?? null) !== null) return refuse(`"${column.label}" is what other rows know this one by, so it stays`);
       const read = columnValue(column, value);
       if (!read.ok) return refuse(read.problem);
       if (column.type === "picture" && typeof read.value === "string") {
@@ -490,6 +491,25 @@ function editTables(document: CompositionDocument, edit: CompositionEdit, contex
     return { ok: true, row: Object.keys(origins).length === 0 ? next : { ...next, origins } };
   };
   const ownOrigin = (given: ValueOrigin | undefined): ValueOrigin => given ?? (context.by === "person" ? "user" : "assumed");
+  /** A row is called by its key once it has one, so whatever points at it can be given the same words. */
+  const keyed = (table: CompositionTable, rows: readonly CompositionRow[], row: CompositionRow): { ok: true; row: CompositionRow } | { ok: false; problem: string } => {
+    const key = table.rowId === undefined ? null : row.cells[table.rowId] ?? null;
+    if (key === null || String(key) === row.id) return { ok: true, row };
+    const id = String(key);
+    if (id.length > 80) return refuse(`a row's name is at most 80 characters`);
+    return rows.some((entry) => entry.id === id) ? refuse(`"${table.label}" already has a row "${id}"`) : { ok: true, row: { ...row, id } };
+  };
+  /** Rows that follow a row by its name keep following it under the new one. */
+  const renamed = (draft: Draft, table: CompositionTable, from: string, to: string): Draft => {
+    if (!draft.ok || from === to) return draft;
+    const tables = { ...draft.content.tables };
+    for (const follower of spec.tables) {
+      for (const follows of (follower.follows ?? []).filter((entry) => entry.table === table.key)) {
+        tables[follower.key] = (tables[follower.key] ?? []).map((row) => (row.cells[follows.by] === from ? { ...row, cells: { ...row.cells, [follows.by]: to } } : row));
+      }
+    }
+    return { ...draft, content: { ...draft.content, tables } };
+  };
 
   switch (edit.kind) {
     case "set":
@@ -523,11 +543,14 @@ function editTables(document: CompositionDocument, edit: CompositionEdit, contex
         if (packed && edit.start !== undefined) order = insertAt(order, next.row, packedIndex(table, order, next.row, edit.start));
         return withRows(table, order, summary, row.id);
       }
-      const next = written(table, row, edit.cells, ownOrigin(edit.origin), edit.assumed);
+      const typed = written(table, row, edit.cells, ownOrigin(edit.origin), edit.assumed);
+      if (!typed.ok) return typed;
+      const next = keyed(table, rows, typed.row);
       if (!next.ok) return next;
+      const id = next.row.id;
       const repointed = (table.follows ?? []).filter((follows) => follows.by in edit.cells && next.row.cells[follows.by] !== row.cells[follows.by]).map(followKey);
-      const draft = withRows(table, rows.map((entry) => (entry.id === row.id ? next.row : entry)), { kind: edit.kind, table: table.key, row: row.id, name: rowName(table, row), fields: Object.keys(edit.cells) }, row.id);
-      return repointed.length === 0 || !draft.ok ? draft : rematched(draft, spec, table, (id, relation) => id === row.id && repointed.includes(relation), context);
+      const draft = renamed(withRows(table, rows.map((entry) => (entry.id === row.id ? next.row : entry)), { kind: edit.kind, table: table.key, row: id, name: rowName(table, row), fields: Object.keys(edit.cells) }, id), table, row.id, id);
+      return repointed.length === 0 || !draft.ok ? draft : rematched(draft, spec, table, (changed, relation) => changed === id && repointed.includes(relation), context);
     }
     case "place": {
       const table = tableOf(edit.table);
@@ -549,8 +572,9 @@ function editTables(document: CompositionDocument, edit: CompositionEdit, contex
       let number = document.next;
       while (rows.some((entry) => entry.id === `n${String(number)}`)) number += 1;
       const blank = Object.fromEntries(table.columns.filter((column) => column.calculate === undefined).map((column) => [column.key, null]));
-      const given = table.rowId === undefined ? edit.cells : { ...edit.cells, [table.rowId]: null };
-      const made = written(table, { id: `n${String(number)}`, cells: blank }, Object.fromEntries(Object.entries(given).filter(([, value]) => value !== null)), ownOrigin(edit.origin), edit.assumed);
+      const entered = written(table, { id: `n${String(number)}`, cells: blank }, Object.fromEntries(Object.entries(edit.cells).filter(([, value]) => value !== null)), ownOrigin(edit.origin), edit.assumed);
+      if (!entered.ok) return entered;
+      const made = keyed(table, rows, entered.row);
       if (!made.ok) return made;
       const at = edit.before === undefined || edit.before === null ? rows.length : rows.findIndex((entry) => entry.id === edit.before);
       if (at === -1) return refuse(`"${table.label}" has no row "${String(edit.before)}" to put it before`);

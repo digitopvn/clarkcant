@@ -242,6 +242,8 @@ export function columnValue(column: CompositionColumn, value: unknown): { ok: tr
   switch (column.type) {
     case "number": {
       if (typeof value !== "number" || !Number.isFinite(value)) return refuse("takes a number");
+      // Past this a number is a neighbouring one: what is shown, and every total over it, would no longer be what was written.
+      if (Math.abs(value) > Number.MAX_SAFE_INTEGER) return refuse(`is too large to keep exactly; the largest is ${String(Number.MAX_SAFE_INTEGER)}`);
       if (column.min !== undefined && value < column.min) return refuse(`cannot be less than ${String(column.min)}`);
       if (column.max !== undefined && value > column.max) return refuse(`cannot be more than ${String(column.max)}`);
       return { ok: true, value: tidyNumber(value) };

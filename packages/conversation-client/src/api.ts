@@ -180,6 +180,7 @@ import {
   type PairingList,
   type WebSessionView,
   type WebSignInCodeState,
+  type TableViewReport,
 } from "@clarkcant/contracts";
 import { JOB_LIST_LIMIT, browserTokenWireSchema, jobSnapshotWireSchema, type BrowserToken, type JobSnapshot, type TokenRequest } from "@clarkcant/widget-sdk";
 import { answerWidgetPerform } from "./frame-performs.ts";
@@ -741,6 +742,8 @@ export interface InstalledPackageView {
   source: { sourceTier: string; rationale: string; artifactUrl: string };
   /** The strongest lane among the package's facets: a package is as trusted as its least isolated part. */
   lane: "isolated-ui" | "service" | "declarative" | "trusted-native";
+  /** Parts it installed that the node does not load (skills, prompts, setup, drivers, voices). Absent when none. */
+  notLoaded?: readonly string[];
   consentedDigest?: string;
   /**
    * The frozen build input this generation was activated against, when there was one.
@@ -1205,6 +1208,8 @@ export class GatewayClient {
   readonly #packageListeners = new Set<() => void>();
   readonly #modelListeners = new Set<() => void>();
   readonly #credentialListeners = new Set<() => void>();
+  readonly #lostListeners = new Set<() => void>();
+  readonly #reconnectListeners = new Set<() => void>();
 
   /**
    * The workspace, its scenes and references to things on the node. Every write carries an id the node answers once, so
@@ -1235,7 +1240,18 @@ export class GatewayClient {
   constructor(options: GatewayClientOptions) {
     this.#baseUrl = options.baseUrl.replace(/\/$/, "");
     this.#token = options.token;
-    const send = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    const transport = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    const send: typeof fetch = async (input, init) => {
+      try {
+        return await transport(input, init);
+      } catch (cause) {
+        // A request the caller gave up on says nothing about the node; one that could not arrive may.
+        if (cause instanceof TypeError || (cause instanceof Error && cause.name === "TimeoutError")) {
+          for (const listener of this.#lostListeners) listener();
+        }
+        throw cause;
+      }
+    };
     const session = options.session;
     this.#session = session;
     this.#fetch =
@@ -1247,6 +1263,27 @@ export class GatewayClient {
             return response;
           };
     this.#appVersion = options.appVersion;
+  }
+
+  /** Told of every request that did not reach the node, whatever sent it, so the connection can be checked at once. */
+  onRequestLost(listener: () => void): () => void {
+    this.#lostListeners.add(listener);
+    return () => {
+      this.#lostListeners.delete(listener);
+    };
+  }
+
+  /** Told when the node answers again after it did not, so what could not be read then is read now. */
+  onReconnect(listener: () => void): () => void {
+    this.#reconnectListeners.add(listener);
+    return () => {
+      this.#reconnectListeners.delete(listener);
+    };
+  }
+
+  /** Called by whatever watches the connection (`useConnectionStatus`). */
+  noteReconnected(): void {
+    for (const listener of this.#reconnectListeners) listener();
   }
 
   /** The desktop bridge may still be handing over this window’s session. Only the node can authenticate it. */
@@ -2905,6 +2942,19 @@ export class GatewayClient {
     }
     const blob = await response.blob();
     return URL.createObjectURL(blob);
+  }
+
+  /** Tell the node how a table is being looked at: its order, search, filters, page and selected rows, never rows. */
+  async reportTableView(conversationId: string, instanceId: string, tableView: TableViewReport): Promise<void> {
+    const response = await this.#fetch(
+      `${this.#baseUrl}/conversations/${encodeURIComponent(conversationId)}/widgets/${encodeURIComponent(instanceId)}/semantic`,
+      {
+        method: "POST",
+        headers: { authorization: `Bearer ${this.#token}`, "content-type": "application/json" },
+        body: JSON.stringify({ tableView }),
+      },
+    );
+    if (!response.ok) throw new GatewayError(response.status, "TABLE_VIEW_REFUSED", "the table view could not be reported");
   }
 
   /**

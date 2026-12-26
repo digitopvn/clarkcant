@@ -90,6 +90,9 @@ async function openFileWidget(page: Page): Promise<FrameLocator> {
   return frame;
 }
 
+/** Longer than the host waits, after a person says no, before it asks the same thing again. */
+const ASK_AGAIN_AFTER_MS = 3_200;
+
 test("a widget picks through host chrome, reads in chunks, and saves and attaches a copy it wrote", async ({ page }, testInfo) => {
   test.setTimeout(180_000);
   await recordBridge(page);
@@ -137,6 +140,8 @@ test("a widget picks through host chrome, reads in chunks, and saves and attache
   await expect(frame.locator("[data-artifact-status='cancelled']")).toHaveCount(1);
   // Escape answered the question and did not also close the surface around it.
   await expect(page.locator("[data-pin-live] [data-widget-frame]")).toBeVisible();
+  // A "no" holds for a moment, so the widget cannot put the question straight back.
+  await page.waitForTimeout(ASK_AGAIN_AFTER_MS);
 
   /*
    * A widget that asks while the person is typing elsewhere does not take their keyboard: the question waits beside the
@@ -152,6 +157,7 @@ test("a widget picks through host chrome, reads in chunks, and saves and attache
   await expect(pickPrompt).toHaveCount(0);
   await expect(page.locator("[data-pin-live] [data-artifact-announce]")).toHaveText("");
 
+  await page.waitForTimeout(ASK_AGAIN_AFTER_MS);
   await frame.locator("[data-artifact-pick]").click();
   const chooser = page.waitForEvent("filechooser");
   await page.locator("[data-artifact-prompt='pick'] [data-artifact-choose]").click();

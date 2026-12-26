@@ -16,7 +16,7 @@ import {
 
 import type { CompositeSurfaceView, MiniAppSurfaceProps } from "../mini-app-surface.tsx";
 import { type DrawnComposition, drawComposition, openedDocument, pageEditContext } from "./composition-view.ts";
-import { type UnkeptEdit, stillUnkept, withUnkept, withoutGesture } from "./unkept-edits.ts";
+import { type UnkeptEdit, afterLater, readUnkept, rememberUnkept, reviseUnkept, stillUnkept, withUnkept, withoutGesture } from "./unkept-edits.ts";
 
 /**
  * The tables of one composed surface while a person works on them.
@@ -44,6 +44,8 @@ export interface CompositionHandle extends DrawnComposition {
   last?: { operation: CompositionOperation; summary?: EditSummary };
   /** What the person changed and the node did not keep, once the page shows what the node holds instead. */
   unkept: readonly UnkeptEdit[];
+  /** Some of those could not reach the node, so what it holds is not known yet and the change is still on screen. */
+  unreached: boolean;
   /** Make those changes again on the rows as they are now, or let them go. */
   settleUnkept: (again: boolean) => void;
   /** What the proposed change would do, or why it no longer fits. */
@@ -89,7 +91,12 @@ export function useComposition(input: {
   const [waiting, setWaiting] = useState(false);
   const [refusal, setRefusal] = useState<string | undefined>(undefined);
   const [last, setLast] = useState<CompositionHandle["last"]>(undefined);
-  const [unsettled, setUnsettled] = useState<readonly UnkeptEdit[]>([]);
+  // A live surface only: history is what was, and nothing typed there is waiting to be saved. What this tab had not
+  // managed to save comes back with the surface, so a reload does not lose it.
+  const keptAs = view.capturedAt === undefined ? view.instanceId : undefined;
+  const [unsettled, setUnsettled] = useState<readonly UnkeptEdit[]>(() => (keptAs === undefined ? [] : readUnkept(keptAs)));
+  /** Sent and not answered yet. A later edit can write over one of these before its answer comes. */
+  const sending = useRef(new Set<{ words: Omit<UnkeptEdit, "answer" | "base"> | undefined }>());
   const held = overlay !== undefined && overlay.base === base && overlay.read === readThrough ? overlay.document : base;
 
   // Two presses can land before the page is drawn again, so the next edit is built on the last one, not on the last draw.
@@ -116,14 +123,36 @@ export function useComposition(input: {
     () => (pending === undefined || held === undefined || pending.edit.kind === "part" ? undefined : previewCompositionEdit(held, pending.edit, context())),
     [pending, held, data?.spec, graph, values],
   );
+  // One that never reached the node is said at once; the others wait until the node has been read again.
+  const unsent = useMemo(() => unsettled.filter((entry) => entry.base === base && entry.answer === "unreachable"), [unsettled, base]);
   const unkept = useMemo(
-    () => (unsettled.length === 0 || base === undefined || held === undefined || data === undefined ? [] : stillUnkept(unsettled.filter((entry) => entry.base !== base), held, context())),
-    [unsettled, base, held, data?.spec, graph, values],
+    () => (unsettled.length === 0 || base === undefined || held === undefined || data === undefined ? [] : [...stillUnkept(unsettled.filter((entry) => entry.base !== base), held, context()), ...unsent]),
+    [unsettled, unsent, base, held, data?.spec, graph, values],
   );
+  // Once a read shows the node holds a change, it is finished with: a later Undo must not bring it back as unsaved.
+  useEffect(() => {
+    if (base === undefined || data === undefined) return;
+    const read = unsettled.filter((entry) => entry.base !== base);
+    const missing = stillUnkept(read, base, context());
+    const finished = read.filter((entry) => !missing.includes(entry));
+    if (finished.length === 0) return;
+    if (keptAs !== undefined) for (const entry of finished) rememberUnkept(keptAs, entry.gesture);
+    setUnsettled((entries) => entries.filter((entry) => !finished.includes(entry)));
+  }, [base, unsettled]);
   if (data === undefined || base === undefined || held === undefined || sections === undefined) return undefined;
 
   const bindings = new Map(view.actions.map((action) => [action.operation, action]));
   const editable = view.readOnly !== true && onIntent !== undefined && bindings.has("data.edit");
+
+  /** Takes what the person has since written over, or taken back, out of every change not yet kept. */
+  const revise = (change: <T extends Omit<UnkeptEdit, "answer" | "base">>(entry: T) => T | undefined): void => {
+    for (const flight of sending.current) if (flight.words !== undefined) flight.words = change(flight.words);
+    if (keptAs !== undefined) reviseUnkept(keptAs, change);
+    setUnsettled((entries) => {
+      const next = entries.flatMap((entry) => change(entry) ?? []);
+      return next.length === entries.length && next.every((entry, index) => entry === entries[index]) ? entries : next;
+    });
+  };
 
   const send = (operation: CompositionOperation, payload: Record<string, unknown>, gesture?: string): EditOutcome => {
     const current = latest.current ?? held;
@@ -133,6 +162,10 @@ export function useComposition(input: {
       setRefusal(outcome.problem);
       return outcome;
     }
+    // The person's last value wins, also when it is what the node holds already and nothing has to be sent.
+    if (operation === "data.edit" && gesture !== undefined) revise((entry) => afterLater(entry, payload.edit as CompositionEdit, gesture, data.spec));
+    const back = operation === "data.undo" ? current.past.at(-1)?.gesture : undefined;
+    if (back !== undefined) revise((entry) => (entry.gesture === back ? undefined : entry));
     if (outcome.ok && !outcome.changed) return outcome;
     setRefusal(undefined);
     setLast({ operation, ...(outcome.ok && outcome.summary !== undefined ? { summary: outcome.summary } : {}) });
@@ -141,17 +174,28 @@ export function useComposition(input: {
       setOverlay({ base, read: readThrough, document: outcome.document });
     } else setWaiting(true);
     const binding = bindings.get(operation);
+    // The person's words are written to the tab before they are sent: the page can be reloaded while they are on their way.
+    const words = (operation === "data.edit" || operation === "data.propose") && gesture !== undefined && onIntent !== undefined
+      ? { operation, edit: payload.edit as CompositionEdit, gesture, ...(outcome.ok && outcome.summary !== undefined ? { summary: outcome.summary } : {}) }
+      : undefined;
+    if (words !== undefined && keptAs !== undefined) rememberUnkept(keptAs, words.gesture, { ...words, answer: "unknown" });
+    const flight = { words };
+    if (words !== undefined) sending.current.add(flight);
     onIntent?.({ sectionId: binding?.sectionId ?? "", action: operation, input: payload }, (answer = "refused") => {
+      sending.current.delete(flight);
       if (answer !== "accepted") {
         setWaiting(false);
         // "Done" was said when it was sent.
         setLast(undefined);
       }
-      if ((operation !== "data.edit" && operation !== "data.propose") || gesture === undefined) return;
-      const edit = payload.edit as CompositionEdit;
-      setUnsettled((entries) => answer === "accepted"
-        ? withoutGesture(entries, gesture)
-        : withUnkept(entries, { operation, edit, gesture, answer, base, ...(outcome.ok && outcome.summary !== undefined ? { summary: outcome.summary } : {}) }));
+      if (words === undefined) return;
+      // What is left of it: all of it may have been written over while it was on its way.
+      const left = flight.words;
+      if (left === undefined && answer !== "accepted") return;
+      if (keptAs !== undefined) rememberUnkept(keptAs, words.gesture, answer === "accepted" || left === undefined ? undefined : { ...left, answer });
+      setUnsettled((entries) => answer === "accepted" || left === undefined
+        ? withoutGesture(entries, words.gesture)
+        : withUnkept(entries, { ...left, answer, base }));
     });
     return outcome;
   };
@@ -173,10 +217,13 @@ export function useComposition(input: {
     ...(last === undefined ? {} : { last }),
     ...(preview === undefined ? {} : { preview }),
     unkept,
+    unreached: unsent.length > 0,
     settleUnkept: (again) => {
       // One that no longer fits stays: its row may be gone, and the words are still the person's.
       const left = again && editable ? unkept.filter((entry) => { const outcome = sendEdit(entry.operation, entry.edit); return !outcome.ok && outcome.node !== true; }) : [];
-      setUnsettled((entries) => entries.filter((entry) => entry.base === base || left.includes(entry)));
+      const gone = unsettled.filter((entry) => entry.base !== base && !left.includes(entry));
+      if (keptAs !== undefined) for (const entry of gone) rememberUnkept(keptAs, entry.gesture);
+      setUnsettled((entries) => entries.filter((entry) => !gone.some((left) => left.gesture === entry.gesture)));
     },
     edit: (edit, gesture) => {
       dropDraft();

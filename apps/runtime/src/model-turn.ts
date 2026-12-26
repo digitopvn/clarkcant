@@ -83,7 +83,7 @@ import { COMMAND_LIMIT_REFUSAL, allowedWithoutCommands, commandLimitNote, forbid
 import { wordsBesideReferences } from "./composer-references.ts";
 import { canonicalJson, channelToolWords } from "./channels/channel-tool-gate.ts";
 import { hostText } from "./host-text.ts";
-import { type StatedDataset, type StatedDatasetInput, STATED_DATA_SCHEMA, bindStatedRefs, readStatedData } from "./stated-data.ts";
+import { type StatedDataset, type StatedDatasetInput, STATED_DATA_SCHEMA, bindStatedRefs, blankOutsideTables, readStatedData } from "./stated-data.ts";
 import { type ContextReader, type ContextSource, readContextTool } from "./context-bundle.ts";
 import {
   type InstructionTouch,
@@ -468,6 +468,8 @@ interface Turn {
   homepage?: HomepageLaunch | undefined;
   projectTimer: ModelTurnInput["projectTimer"];
   widgetTarget: ModelTurnInput["widgetTarget"];
+  /** The view the person was working in when they sent this turn's message. */
+  viewInFront?: string | undefined;
   /** What this turn's sentence points at, and gone with the turn. */
   pointedAt?: ModelTurnInput["pointedAt"];
   workStop?: ReturnType<typeof workStopTarget>;
@@ -1360,6 +1362,7 @@ export async function createModelTurn(options: {
     /** See `Turn.channel`; read the same way and for the same reason. */
     channel: () => "voice" | "chat";
     widgetTarget: () => ModelTurnInput["widgetTarget"];
+    viewInFront?: () => string | undefined;
     /** What this turn's sentence points at, as references this node issued. */
     pointedAt?: NonNullable<ModelTurnInput["pointedAt"]>;
     /** The message this turn's answer is being written as, read at call time: a widget placed now is captured against it. */
@@ -1591,6 +1594,7 @@ export async function createModelTurn(options: {
       onEvent: () => turn.onEvent,
       channel: () => turn.channel,
       widgetTarget: () => turn.widgetTarget,
+      viewInFront: () => turn.viewInFront,
       pointedAt: () => turn.pointedAt?.() ?? [],
       messageId: () => turn.messageId,
       userMessageId: () => turn.userMessageId,
@@ -2043,6 +2047,10 @@ export async function createModelTurn(options: {
           return {
             text: `The view "${requested}" was not shown: use this view on its own, not in a composed layout. To arrange several views use canvas.overview@1 with props.layout.`,
           };
+        }
+        const blank = blankOutsideTables(stated.datasets, overview ? given.tables : undefined);
+        if (blank !== undefined) {
+          return { text: `The view "${requested}" was not shown: data.${blank}.rows is empty, and only a table in props.tables can start empty.` };
         }
         // Standalone views read by stored id during build. A layout resolves names only against this
         // call, then captures its datasets and presentation together in the same transaction.
@@ -2697,6 +2705,7 @@ export async function createModelTurn(options: {
           turn.inFlight = false;
           turn.streaming = false;
           turn.widgetTarget = undefined;
+          turn.viewInFront = undefined;
           turn.pointedAt = undefined;
           turn.voiceAdditions = undefined;
           resolve();
@@ -2852,6 +2861,7 @@ export async function createModelTurn(options: {
       turn.projectLookups = projectLookups;
       turn.projectTimer = input.projectTimer;
       turn.widgetTarget = input.widgetTarget;
+      turn.viewInFront = input.viewInFront;
       turn.pointedAt = input.pointedAt;
       turn.homepage = undefined;
       turn.channelAuthority = input.channelAuthority;

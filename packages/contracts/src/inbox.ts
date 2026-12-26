@@ -3,6 +3,7 @@ import { z } from "zod";
 import { declaredReachSchema } from "./declared-reach.ts";
 import { reachChangeViewSchema } from "./reach-change.ts";
 import { riskLaneSchema, unreadListingFieldsSchema } from "./directory.ts";
+import { UNLOADED_FACET_KINDS } from "./install.ts";
 import { effectCategorySchema, instantSchema } from "./primitives.ts";
 
 /**
@@ -456,6 +457,8 @@ export const waitingItemSchema = z.discriminatedUnion("kind", [
      * less than the listing does. Absent when this node read all of it.
      */
     unreadFields: unreadListingFieldsSchema.optional(),
+    /** The parts the listing declares that installing will not load (`UNLOADED_FACET_KINDS`). Absent when none. */
+    notLoaded: z.array(z.enum(UNLOADED_FACET_KINDS)).min(1).optional(),
     description: z.string(),
     operationDigest: z.string().min(1),
     requestedAt: instantSchema,

@@ -15,6 +15,7 @@ import { APP_CSS } from "./styles.ts";
 export { APP_CSS } from "./styles.ts";
 export { ThemeLabPreview, type ThemeLabPreviewProps } from "./theme-lab-preview.tsx";
 export { DetachedWidgetSurface, type DetachedBridge } from "./DetachedWidgetSurface.tsx";
+export { AppBoundary } from "./widget-boundary.tsx";
 export { WidgetFrame, type WidgetFrameProps } from "./WidgetFrame.tsx";
 export {
   MiniAppSurface,

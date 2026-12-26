@@ -1,5 +1,6 @@
 import {
   type ReactElement,
+  type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -226,6 +227,7 @@ import {
   togglePageSelection,
   toggleTableSelection,
 } from "./table-model.ts";
+import type { TableViewCause } from "./table-view-reports.ts";
 import type { MessageKey } from "./i18n/messages.ts";
 
 /**
@@ -285,6 +287,8 @@ export interface RendererProps {
    */
   onAction?: ((action: string, payload: Record<string, unknown>, options?: { leaving?: boolean; stateOnly?: boolean }) => void) | undefined;
   onStateChange?: ((patch: Record<string, unknown>) => void) | undefined;
+  /** A table says how it is being looked at, when drawn and after each change, for the node to describe to Clark. */
+  onViewReport?: ((view: TableViewState, cause: TableViewCause) => void) | undefined;
   /**
    * Resolves an imported image to a fetchable URL, or `undefined` while it is not available.
    *
@@ -774,6 +778,25 @@ const TOTAL_LABEL_KEY: Record<TableTotalFn, MessageKey> = {
 const SORT_ICON = { ascending: "▲", descending: "▼", none: "↕" } as const;
 
 /**
+ * The frozen columns lie over whatever scrolls beneath them, which a browser's own scroll-into-view does not count: a
+ * control it brings to the start edge can end up wholly underneath. A focused one is moved out from under them.
+ */
+function clearFrozenColumns(event: ReactFocusEvent<HTMLElement>): void {
+  const scroller = event.currentTarget;
+  const target = event.target as HTMLElement;
+  const cell = target.closest("th, td");
+  // Only for keyboard focus: moving a control under a pointer that is pressing it would lose the press.
+  if (cell === null || cell.matches(".cc-table-sticky, .cc-table-check-cell") || !target.matches(":focus-visible")) return;
+  const frozen = cell.parentElement?.querySelector(":scope > .cc-table-sticky");
+  if (frozen === null || frozen === undefined) return;
+  // Measured once the browser has done its own scrolling.
+  requestAnimationFrame(() => {
+    const covered = frozen.getBoundingClientRect().right - target.getBoundingClientRect().left;
+    if (covered > 0) scroller.scrollLeft -= covered;
+  });
+}
+
+/**
  * A table over a dataset: sortable, searchable, paged, selectable, with totals and a CSV export.
  *
  * The view (sort, search, filters, page) comes from `tableView`, the same function the node runs
@@ -785,7 +808,7 @@ const SORT_ICON = { ascending: "▲", descending: "▼", none: "↕" } as const;
  * carry ids and view parameters only: `row.select` sends row ids, never row contents, and
  * `export.requested` asks the host for a file rather than building one in the page.
  */
-function DataTable({ props, dataset, state, onAction, onStateChange, canExport, composed, noMatch }: RendererProps): ReactElement {
+function DataTable({ props, dataset, state, onAction, onStateChange, onViewReport, canExport, composed, noMatch }: RendererProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   const title = typeof props.title === "string" && props.title.trim() !== "" ? props.title : t("widgets.table.title");
@@ -799,11 +822,26 @@ function DataTable({ props, dataset, state, onAction, onStateChange, canExport, 
   const externalKey = JSON.stringify(readTableViewState(state));
   const [view, setView] = useState<TableViewState>(() => readTableViewState(state));
   const adoptedKey = useRef(externalKey);
+  const viewCause = useRef<TableViewCause>("opened");
   useEffect(() => {
     if (adoptedKey.current === externalKey) return;
     adoptedKey.current = externalKey;
+    // The person's own change comes back through the host too; that one has been said already.
+    if (externalKey !== JSON.stringify(view)) viewCause.current = "followed";
     setView(JSON.parse(externalKey) as TableViewState);
-  }, [externalKey]);
+  }, [externalKey, view]);
+  const report = useRef(onViewReport);
+  useEffect(() => {
+    report.current = onViewReport;
+  });
+  const reported = useRef<TableViewState | undefined>(undefined);
+  useEffect(() => {
+    // The same view again, as when React runs effects twice, is nothing new to say.
+    if (reported.current === view) return;
+    reported.current = view;
+    report.current?.(view, viewCause.current);
+    viewCause.current = "followed";
+  }, [view]);
 
   // Typing stays immediate in the box; the view over every row follows when the browser has time, so a large dataset
   // never makes a keystroke wait for a full search.
@@ -860,6 +898,7 @@ function DataTable({ props, dataset, state, onAction, onStateChange, canExport, 
         : t("widgets.table.selectedCount").replace("{count}", count(selectedIds.length));
 
   const update = (patch: Partial<TableViewState>): void => {
+    viewCause.current = "changed";
     setView((current) => ({ ...current, ...patch }));
     onStateChange?.({ ...patch });
   };
@@ -949,7 +988,7 @@ function DataTable({ props, dataset, state, onAction, onStateChange, canExport, 
          * Scrolls on its own, sideways for wide data and down for a long page, with the header held in place, so a
          * table never pushes the conversation wider than the window. Focusable so the scroll is reachable by keyboard.
          */}
-        <div className="cc-table-scroll" role="region" aria-label={title} tabIndex={0}>
+        <div className="cc-table-scroll" role="region" aria-label={title} tabIndex={0} onFocus={clearFrozenColumns}>
           <table className="cc-table" data-multi={multi ? "true" : undefined}>
             <caption className="cc-sr-only">{title}</caption>
             <thead>

@@ -198,6 +198,21 @@ describe("composing a surface over tables the person can change", () => {
   });
 });
 
+describe("a table the person fills in from nothing", () => {
+  it("starts with its columns and no rows, and takes the first row", async () => {
+    const instanceId = place({
+      data: { items: { columns: ["code", "name", "price"], rows: [] } },
+      props: {
+        tables: [{ key: "items", label: "Hàng", origin: "user", rowId: "code", columns: [{ key: "code", label: "Mã", type: "text" }, { key: "name", label: "Tên", type: "text" }, { key: "price", label: "Giá", type: "number" }], roles: { label: "name" }, totals: [{ label: "Tổng", total: "sum", of: "price" }] }],
+        layout: { kind: "widget", widget: "canvas.table@1", rows: "items" },
+      },
+    });
+    expect((await documentOf(instanceId)).tables.items).toEqual([]);
+    await edit(instanceId, { kind: "add", table: "items", cells: { code: "A1", price: 20000 } });
+    expect((await documentOf(instanceId)).tables.items).toEqual([expect.objectContaining({ id: "A1" })]);
+  });
+});
+
 describe("refusing a surface that could not work or was not asked for", () => {
   const film = structuredClone(TABLE_EXAMPLE) as unknown as { data: Record<string, unknown>; props: Record<string, unknown> & { tables: Record<string, unknown>[]; layout: { children: Record<string, unknown>[] } } };
   const changed = (change: (proposal: typeof film) => void): Proposal => {
@@ -508,6 +523,18 @@ describe("changing a composed surface", () => {
     expect(await send({ name: "Harbour" })).toMatchObject({ ok: false });
     const kept = await documentOf(instanceId);
     expect([kept.tables.scenes?.length, kept.past.length]).toEqual([3, 1]);
+  });
+
+  it("changes the view the person is working in when the edit names none, not the newest one", async () => {
+    const older = place(TABLE_EXAMPLE);
+    const newer = place(TABLE_EXAMPLE, "msg_tables_later");
+    const change = (rate: number, viewInFront: string) => createEditViewTool({ services: () => services, conversationId: CONVERSATION, viewInFront: () => viewInFront })
+      .execute({ action: "edit", edit: { kind: "set", table: "scenes", row: "s1", cells: { rate } } });
+    await change(42, older);
+    expect([(await documentOf(older)).past.length, (await documentOf(newer)).past.length]).toEqual([1, 0]);
+    // A view of another conversation points nowhere here: the newest is meant.
+    await change(43, "wi_of_another_conversation");
+    expect([(await documentOf(older)).past.length, (await documentOf(newer)).past.length]).toEqual([1, 1]);
   });
 
   it("tells Clark whose change it took back", async () => {
@@ -846,5 +873,19 @@ describe("a missing ability", () => {
     expect(document.gaps).toEqual({ render: { choice: "manual" } });
     expect(packages()).toEqual(before);
     expect(await edit(instanceId, { kind: "gap", gap: "teleport", choice: "manual" })).toMatchObject({ ok: false });
+  });
+});
+
+describe("what a model reads of a surface's tables", () => {
+  it("follows the person's own edits and the order they chose", async () => {
+    const instanceId = place(TABLE_EXAMPLE);
+    await edit(instanceId, { kind: "set", table: "scenes", row: "s2", cells: { name: "Closing", rate: 70 } });
+    await edit(instanceId, { kind: "place", table: "scenes", row: "s2", before: "s1" });
+
+    const content = buildWidgetSemantic(services.conductor, instanceId)?.content ?? [];
+
+    expect(content.join("\n")).toMatch(/^Table[^\n]*2 rows/mu);
+    expect(content.find((line) => line.startsWith("row 1: "))).toContain("Closing");
+    expect(content.find((line) => line.startsWith("row 1: "))).toContain("840");
   });
 });
