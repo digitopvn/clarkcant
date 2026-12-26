@@ -389,6 +389,31 @@ describe("a package service with an MCP app", () => {
     expect((await press(instanceId, live, "add_to_tally", { amount: 1 }, { press: "press-two" })).body).toMatchObject({ outcome: "done" });
   });
 
+  it("keeps a call the person refused away for a while, a press or not", async () => {
+    const { instanceId, live } = await placedView();
+    expect((await press(instanceId, live, "add_to_tally", { amount: 5 }, { pressed: false })).status).toBe(202);
+    const card = cards().at(-1);
+    const decided = await send("POST", `/conversations/conv_1/approvals/${card?.approvalId}/decide`, {
+      decision: "denied",
+      digest: card?.operationDigest,
+    });
+    expect(decided.status).toBe(200);
+    for (const pressed of [false, true]) {
+      const again = await press(instanceId, live, "add_to_tally", { amount: 5 }, { pressed });
+      expect(again.status).toBe(403);
+      expect(JSON.stringify(again.body)).toContain("APPROVAL_DENIED");
+    }
+    expect(cards()).toHaveLength(1);
+    expect(tallyIn(await press(instanceId, live, "show_tally", {}))).toBe(0);
+    // A different call is still asked about.
+    expect((await press(instanceId, live, "add_to_tally", { amount: 6 }, { pressed: false })).status).toBe(202);
+    // Later the same call may be asked again.
+    services.runtime.db
+      .prepare("UPDATE approvals SET decided_at = ? WHERE approval_id = ?")
+      .run(new Date(Date.now() - 6 * 60_000).toISOString(), card?.approvalId ?? "");
+    expect((await press(instanceId, live, "add_to_tally", { amount: 5 }, { pressed: false })).status).toBe(202);
+  });
+
   it("takes a press only from the node's own page", async () => {
     const { instanceId, live } = await placedView();
     for (const headers of [{}, { "x-clarkcant-surface": "mcp" }, { "x-clarkcant-surface": "relay" }]) {

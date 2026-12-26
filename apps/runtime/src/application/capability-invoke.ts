@@ -68,6 +68,7 @@ export type CapabilityInvokeRefusal =
   | "POLICY_REFUSED"
   | "APPROVAL_UNAVAILABLE"
   | "APPROVALS_WAITING"
+  | "APPROVAL_DENIED"
   | "APPROVAL_STALE"
   | "SERVICE_NOT_RUNNING"
   | "SERVICE_TOOL_FAILED"
@@ -474,6 +475,9 @@ export async function invokeCapability(
         } as const);
 
   if (decided.kind === "deny") return refused(403, "POLICY_REFUSED", decided.reason);
+  if (request.frame !== undefined && request.frame.refusedRecently(operationDigest)) {
+    return refused(403, "APPROVAL_DENIED", "you refused this same request from this widget a few minutes ago, so it was not asked again; nothing was run");
+  }
   // Claimed as the call is decided, before anything is awaited, so no other call runs on the same press.
   if (decided.kind === "execute" && descriptor.effectCategory !== "read") request.frame?.spendPress();
 

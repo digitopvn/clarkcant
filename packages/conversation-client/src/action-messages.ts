@@ -35,6 +35,7 @@ const REFUSAL_KEYS: Record<string, MessageKey> = {
   NOT_AUTHORIZED: "widgets.action.refused.NOT_AUTHORIZED",
   INVOCATION_KEY_REUSED: "widgets.action.refused.INVOCATION_KEY_REUSED",
   APPROVAL_UNAVAILABLE: "widgets.action.refused.APPROVAL_UNAVAILABLE",
+  APPROVAL_DENIED: "widgets.action.refused.APPROVAL_DENIED",
   SERVICE_CANCELLED: "widgets.action.refused.SERVICE_CANCELLED",
   INVALID_INPUT: "widgets.action.refused.INVALID_INPUT",
   POLICY_REFUSED: "widgets.action.refused.POLICY_REFUSED",
@@ -73,6 +74,7 @@ const STEP_UNCERTAIN_KEYS: Record<string, MessageKey> = {
 /** Why a step was refused before it was sent, as a clause. */
 const STEP_REFUSED_KEYS: Record<string, MessageKey> = {
   POLICY_REFUSED: "widgets.workflow.refused.POLICY_REFUSED",
+  APPROVAL_DENIED: "widgets.workflow.refused.APPROVAL_DENIED",
   SERVICE_NOT_RUNNING: "widgets.workflow.refused.SERVICE_NOT_RUNNING",
   CAPABILITY_NOT_READY: "widgets.workflow.refused.SERVICE_NOT_RUNNING",
   BINDING_STALE: "widgets.workflow.refused.BINDING_STALE",

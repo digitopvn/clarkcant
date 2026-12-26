@@ -183,6 +183,7 @@ function statusOf(code: string): number {
     case "NOT_AUTHORIZED":
     case "CONTEXT_REF_FORBIDDEN":
     case "POLICY_REFUSED":
+    case "APPROVAL_DENIED":
     case "ARTIFACT_INPUT_REFUSED":
       return 403;
     case "REVISION_MISMATCH":

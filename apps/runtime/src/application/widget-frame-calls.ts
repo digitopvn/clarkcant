@@ -21,6 +21,8 @@ import { hostProvides } from "./package-widget-ids.ts";
 export const FRAME_CARDS_WAITING_MAX = 3;
 /** How many calls one view may make in a minute, across all its bindings. */
 export const FRAME_VIEW_CALLS_PER_MINUTE = 60;
+/** How long after the person refuses a view's question the same call from that view is refused without asking again. */
+export const FRAME_REFUSAL_HOLD_MS = 5 * 60_000;
 /** Presses remembered as used. A press is good for a few seconds, so this is far more than can still be live. */
 const SPENT_PRESSES_KEPT = 512;
 
@@ -48,6 +50,8 @@ export interface FrameCall {
   spendPress(): void;
   instanceId: string;
   widget: FrameWidgetName;
+  /** Whether the person refused this same call from this view within `FRAME_REFUSAL_HOLD_MS`. */
+  refusedRecently(operationDigest: string): boolean;
   /**
    * Ask the person about this operation: the view's card already waiting on it, else a new one from `mint`, or
    * undefined when the view has as many questions waiting as it may.
@@ -118,6 +122,16 @@ function waitingCards(services: FrameServices, conversationId: string, instanceI
   return waiting;
 }
 
+function refused(services: FrameServices, conversationId: string, instanceId: string, operationDigest: string): boolean {
+  const since = new Date(Date.now() - FRAME_REFUSAL_HOLD_MS).toISOString();
+  const denied = services.runtime.db
+    .prepare("SELECT approval_id FROM approvals WHERE operation_digest = ? AND decision = 'denied' AND decided_at > ?")
+    .all(operationDigest, since) as { approval_id: string }[];
+  if (denied.length === 0) return false;
+  const cards = viewCards(services, conversationId, instanceId);
+  return denied.some((row) => cards.has(row.approval_id));
+}
+
 export function frameCall(
   services: FrameServices,
   input: { conversationId: string; instanceId: string; widget: FrameWidgetName; pressId?: string },
@@ -139,6 +153,7 @@ export function frameCall(
     },
     instanceId: input.instanceId,
     widget: input.widget,
+    refusedRecently: (operationDigest) => refused(services, input.conversationId, input.instanceId, operationDigest),
     ask: (operationDigest, mint) => {
       const at = new Date().toISOString() as Instant;
       const waiting = waitingCards(services, input.conversationId, input.instanceId, at);
