@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { graphFeedState, type CompositionGraph } from "@clarkcant/contracts";
 
-import { CATALOG, type RendererProps } from "../src/renderers.tsx";
+import { CATALOG, videoTrouble, type RendererProps } from "../src/renderers.tsx";
 import type { ObjectUrlStatus, ObjectUrls } from "../src/use-object-urls.ts";
 
 function render(definitionId: string, props: Record<string, unknown>, state?: Record<string, unknown>): string {
@@ -36,6 +36,26 @@ function renderWith(definitionId: string, props: Record<string, unknown>, mediaU
 }
 
 const PICTURES = { imageRefs: ["one", "two", "three"], alts: ["First", "Second", "Third"] };
+
+describe("a video the browser cannot play", () => {
+  it("is told apart from one it can", () => {
+    expect(videoTrouble({ error: { code: 4 }, readyState: 0, videoWidth: 0 })).toBe("unplayable");
+    expect(videoTrouble({ error: null, readyState: 1, videoWidth: 0 })).toBe("noPicture");
+    expect(videoTrouble({ error: null, readyState: 1, videoWidth: 640 })).toBeUndefined();
+    expect(videoTrouble({ error: null, readyState: 0, videoWidth: 0 })).toBeUndefined();
+  });
+
+  it("has an empty status under the player from the start, so what is said later is announced", () => {
+    expect(render("canvas.video@1", { videoRef: "clip", alt: "A short clip" })).toMatch(/<video[^>]*><\/video><p[^>]*role="status"[^>]*><\/p>/u);
+  });
+});
+
+describe("an audio file the browser cannot play", () => {
+  it("has an empty status under the player from the start, so what is said later is announced", () => {
+    const props = { title: "Brief", audioRef: "artifact:art_1", mimeType: "audio/wav" };
+    expect(render("canvas.audio@1", props)).toMatch(/<audio[^>]*><\/audio><p[^>]*role="status"[^>]*><\/p>/u);
+  });
+});
 
 describe("media renderers", () => {
   it("draws a stored carousel or gallery that has no state at its first item", () => {

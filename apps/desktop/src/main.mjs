@@ -1061,7 +1061,8 @@ function registerHandlers() {
       if (binding === undefined) return { ok: false, refused: "that action is not bound on this instance", code: "ACTION_UNBOUND", details: {} };
       const result = await call(widgetPath(open, "/actions"), {
         method: "POST",
-        // A press in this window is the person's, as it is in the conversation.
+        // A press in this window is the person's, as it is in the conversation. Whether it was made inside a frame is
+        // what the window's page saw (`framePress`).
         headers: { [COMPOSER_SURFACE_HEADER]: "composer" },
         body: {
           instanceId: open.instanceId,
@@ -1071,6 +1072,7 @@ function registerHandlers() {
           input: intent.input ?? {},
           // The frame's own key when it sent one, so its retry of a press is one effect; a fresh one per attempt otherwise.
           invocationId: intent.invocationId ?? randomUUID(),
+          ...(typeof intent.framePress === "string" ? { framePress: intent.framePress } : {}),
         },
       });
       if (open.bootstrap.live?.kind === "composition") {

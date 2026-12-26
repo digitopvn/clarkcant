@@ -1803,20 +1803,19 @@ export const FAMILY_BY_DEFINITION: Record<string, string> = {
   "canvas.status@1": "status",
   "canvas.progress@1": "status",
   "canvas.details@1": "status",
-  // One family for the three: each shows a piece of work the model wrote out. No layout region reads this family, so
-  // none of them is a layout leaf; each is placed on its own.
+  // One family for the three: each shows a piece of work the model wrote out. A layout places code and a diff by their
+  // definition; a file card is placed on its own.
   "canvas.code@1": "artifact",
   "canvas.diff@1": "artifact",
   "canvas.file@1": "artifact",
   // Their own family rather than `trend`: a layout's trend region fills a chart with the surface's own rows and no named
-  // fields, which these two refuse. No layout region reads this family, so each is placed on its own.
+  // fields, which these two refuse. A layout places each by its definition, over rows the same call states.
   "canvas.area@1": "chart",
   "canvas.scatter@1": "chart",
   // A timeline reads nothing from the node; a layout places it in its own region, where its selection can feed the
   // surface's state.
   "canvas.timeline@1": "timeline",
   [TREE.id]: "hierarchy",
-  // No layout region reads this family yet, so a diagram is placed on its own.
   [DIAGRAM.id]: "diagram",
   [BOARD.id]: "board",
   // A map draws its own bounded features, including when placed in a layout.

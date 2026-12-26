@@ -75,6 +75,8 @@ export interface FramePress {
   input: Record<string, unknown>;
   expectedRevision: number;
   invocationId: string;
+  /** The name of the fresh press the page saw inside the frame (`freshFramePress`); never something the frame said. */
+  framePress: string | undefined;
 }
 
 /** How one host reaches the node for a frame. Each throws a `GatewayError` for a refusal. */
@@ -109,6 +111,7 @@ export interface DetachedFrameBridge {
     expectedRevision: number;
     input: Record<string, unknown>;
     invocationId?: string;
+    framePress?: string;
   }): Promise<RelayAnswer<{ result?: unknown }>>;
   devSession(): Promise<RelayAnswer<{ view?: unknown }>>;
   /** The frame's files, one verb each. A pick and an export open the OS dialog over the window; no path comes back. */
@@ -359,6 +362,7 @@ export function detachedFrameTransport(bridge: DetachedFrameBridge, instanceRef:
         expectedRevision: press.expectedRevision,
         input: press.input,
         invocationId: press.invocationId,
+        ...(press.framePress === undefined ? {} : { framePress: press.framePress }),
       });
       if (!answer.ok) {
         /*

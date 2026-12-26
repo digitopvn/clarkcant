@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -25,7 +25,10 @@ export function readWebSessionSeal(dataDir: string): string | undefined {
 /** Write a new one. A file that cannot be written gives a seal nothing matches, so the next start signs everyone out. */
 export function renewWebSessionSeal(dataDir: string): string {
   try {
-    writeFileSync(join(dataDir, SEAL_FILE), `${randomBytes(16).toString("hex")}\n`, { mode: 0o600 });
+    const path = join(dataDir, SEAL_FILE);
+    // Made new each time: writing into what is there would follow a link somebody put under this name.
+    rmSync(path, { force: true });
+    writeFileSync(path, `${randomBytes(16).toString("hex")}\n`, { mode: 0o600, flag: "wx" });
     return readWebSessionSeal(dataDir) ?? "unwritten";
   } catch {
     return "unwritten";

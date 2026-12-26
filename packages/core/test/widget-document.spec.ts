@@ -164,6 +164,21 @@ describe("the network origins a package may declare", () => {
   });
 });
 
+describe("what the policy cannot limit", () => {
+  it("is taken away before anything else in the document, after its doctype", () => {
+    const html = "<!-- a --><!DOCTYPE html><html><body><script src=\"./main.js\"></script></body></html>";
+    const document = widgetDocument({ html, nonce: "n" });
+    expect(document.startsWith('<!-- a --><!DOCTYPE html><script nonce="n" data-frame-guard>')).toBe(true);
+    expect(document).toContain("RTCPeerConnection");
+    expect(widgetDocument({ html: "<p>x</p>", nonce: "n" }).startsWith('<script nonce="n" data-frame-guard>')).toBe(true);
+  });
+
+  it("keeps a shadow tree the parser would build as plain markup, which the guard can see into", () => {
+    const document = widgetDocument({ html: '<div><template shadowrootmode="closed"><iframe></iframe></template></div>', nonce: "n" });
+    expect(document).toContain('<template data-shadowrootmode="closed">');
+  });
+});
+
 describe("the script that reports a widget's own failure", () => {
   const scripts = (document: string): string[] => [...document.matchAll(/<script[^>]*>/g)].map((match) => match[0]);
 
@@ -172,6 +187,7 @@ describe("the script that reports a widget's own failure", () => {
     const document = widgetDocument({ html, nonce: "n" });
     expect(document.indexOf("<!-- no <script> here -->")).toBeGreaterThan(-1);
     expect(scripts(document.replace("<!-- no <script> here -->", ""))).toEqual([
+      '<script nonce="n" data-frame-guard>',
       '<script nonce="n">',
       '<script src="./main.js">',
       '<script type="module" nonce="n">',
@@ -211,6 +227,7 @@ describe("the script that reports a widget's own failure", () => {
 
   it("is there for a document with no script of its own, which may still act through inline handlers", () => {
     expect(scripts(widgetDocument({ html: "<body><p>hi</p></body>", nonce: "n" }))).toEqual([
+      '<script nonce="n" data-frame-guard>',
       '<script nonce="n">',
       '<script type="module" nonce="n">',
     ]);

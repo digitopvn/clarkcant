@@ -11,38 +11,34 @@ import {
   clipWithMarker,
   parseMediaPolicy,
   hostFileRef,
-  isDocumentMimeType,
   markHiddenCharacters,
   mediaRefusal,
   normalizeAudioType,
-  paginateDocumentText,
+  parseHostFileRef,
   redactSecrets,
   stripBidiControls,
 } from "@clarkcant/contracts";
 import { type WidgetDeps, placeInstance } from "@clarkcant/core";
-import { AUDIO, DOCUMENT } from "@clarkcant/data-canvas";
+import { AUDIO, DOCUMENT, VIDEO } from "@clarkcant/data-canvas";
 import {
-  type Database,
   blobStillReferenced,
-  getAttachment,
-  getBrokerArtifact,
   insertBrokerArtifact,
   putArtifactGrant,
 } from "@clarkcant/storage";
 import { definitionDigest, validateProps } from "@clarkcant/widget-host";
 
 import { storedBytesForPrincipal } from "./artifact-broker.ts";
-import { attachmentRefFromRecord, readAttachmentBytes } from "./attachments.ts";
-import { readBlob, removeBlob, writeBlob } from "./blobs.ts";
+import { removeBlob, writeBlob } from "./blobs.ts";
+import { checkKeys, heldSource, oneSource, readDocumentProps, refuse } from "./held-sources.ts";
 import { type FetchedAudio, checkAudioBytes, fetchAudio } from "./media-fetch.ts";
 import type { ViewDescriptor, ViewRequest } from "./model-turn.ts";
-import { countPdfPages, extractPdfText } from "./pdf-text.ts";
+import { sniffVideo } from "./video-content.ts";
 import { keptText, mediaViewBinding } from "./view-catalog.ts";
 
 /**
- * The audio player and the document preview, as a model places them.
+ * The audio player, the video player and the document preview, as a model places them.
  *
- * Both take a source the node can vouch for and nothing the page would have to fetch: a model names an ArtifactRef or
+ * Each takes a source the node can vouch for and nothing the page would have to fetch: a model names an ArtifactRef or
  * an attachment from this conversation, or for audio an https URL the node's media policy allows. The node reads the
  * bytes, holds them to the media content policy, and stores what the renderer needs — a host reference, the type, the
  * duration, or a document's text already split into pages. Anything the node fills in is refused when a model supplies
@@ -73,85 +69,9 @@ export function mediaPolicyFromEnv(env: NodeJS.ProcessEnv, report: (line: string
   return parsed.policy;
 }
 
-/** A source this conversation holds: its bytes, the type the node recorded for it, and the name it goes by. */
-interface HeldSource {
-  ref: string;
-  name: string;
-  mimeType: string;
-  bytes: Uint8Array;
-}
-
-const AUDIO_INPUT_KEYS = new Set(["title", "artifactId", "attachmentId", "url", "transcript"]);
-const DOCUMENT_INPUT_KEYS = new Set(["title", "artifactId", "attachmentId"]);
-const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
-
-function refuse(definitionId: string, refusal: MediaRefusal | string): never {
-  throw new Error(`${definitionId} cannot be shown: ${typeof refusal === "string" ? refusal : refusal.message}`);
-}
-
-function checkKeys(definitionId: string, props: Record<string, unknown>, allowed: ReadonlySet<string>): void {
-  const unknown = Object.keys(props).filter((key) => !allowed.has(key));
-  if (unknown.length > 0) {
-    refuse(
-      definitionId,
-      `${unknown.join(", ")} ${unknown.length === 1 ? "is" : "are"} not something a model sets; name the source (${[...allowed].join(", ")}) and the node reads the type, size and length from the file`,
-    );
-  }
-}
-
-/** Exactly one of the sources, as a model named it. */
-function oneSource(definitionId: string, props: Record<string, unknown>, keys: readonly string[]): { key: string; value: string } {
-  const named = keys.filter((key) => props[key] !== undefined);
-  if (named.length !== 1) refuse(definitionId, mediaRefusal("source", `name exactly one source: ${keys.join(", ")}`));
-  const key = named[0] as string;
-  const value = props[key];
-  if (typeof value !== "string" || value.trim() === "") refuse(definitionId, mediaRefusal("source", `${key} must be a non-empty string`));
-  if (key !== "url" && !ID_PATTERN.test(value)) refuse(definitionId, mediaRefusal("source", `${key} is not an id this node issues`));
-  return { key, value };
-}
-
-/**
- * Read a file this conversation holds, for the person who placed the widget.
- *
- * One answer for absent, someone else's, another conversation's and unsealed, as the content routes give: the
- * difference would let a model ask which ids exist.
- */
-function heldSource(db: Database, dataDir: string, request: ViewRequest, source: { key: string; value: string }): HeldSource | MediaRefusal {
-  const missing = mediaRefusal("not-found", `there is no file with that ${source.key} in this conversation`);
-  if (source.key === "artifactId") {
-    const record = getBrokerArtifact(db, source.value);
-    if (
-      record === undefined ||
-      record.ownerPrincipalId !== request.principal.principalId ||
-      record.conversationId !== request.conversationId ||
-      record.state !== "sealed" ||
-      record.blobPath === undefined
-    ) {
-      return missing;
-    }
-    const blob = readBlob({ dataDir, blobPath: record.blobPath });
-    if (!blob.ok) return mediaRefusal("not-found", blob.message);
-    return { ref: hostFileRef("artifact", record.artifactId), name: record.name, mimeType: record.mimeType, bytes: blob.bytes };
-  }
-  const record = getAttachment(db, source.value, request.principal.principalId);
-  if (record === undefined || record.conversationId !== request.conversationId) return missing;
-  const blob = readAttachmentBytes(dataDir, attachmentRefFromRecord(record));
-  if (!blob.ok) return mediaRefusal("not-found", blob.message);
-  return { ref: hostFileRef("attachment", record.attachmentId), name: record.filename, mimeType: record.mime, bytes: blob.bytes };
-}
-
-/** Code points in UTF-8 bytes, counted without decoding: every byte that does not continue a sequence starts one. */
-function utf8CodePoints(bytes: Uint8Array): number {
-  let count = 0;
-  for (const byte of bytes) if ((byte & 0xc0) !== 0x80) count += 1;
-  const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 1 : 0;
-  return count - bom;
-}
-
 /** Bounds the media props schemas set, checked before work that would only be refused afterwards. */
 const MAX_AUDIO_TITLE = 200;
-const MAX_DOCUMENT_NAME = 255;
-const MAX_SOURCE_PAGES = 100_000;
+const AUDIO_INPUT_KEYS = new Set(["title", "artifactId", "attachmentId", "url", "transcript"]);
 
 function formatDuration(seconds: number): string {
   const whole = Math.max(0, Math.round(seconds));
@@ -205,7 +125,7 @@ export function audioView(deps: WidgetDeps, media: MediaViewDeps): ViewDescripto
         fetched = { artifactId: deps.newId("art"), blobPath: written.blobPath, digest: written.digest };
         audioRef = hostFileRef("artifact", fetched.artifactId);
       } else {
-        const held = heldSource(deps.db, media.dataDir, request, source);
+        const held = heldSource(deps.db, media.dataDir, { principalId: request.principal.principalId, conversationId: request.conversationId }, source);
         if (!("bytes" in held)) refuse(AUDIO.id, held);
         const declared = normalizeAudioType(held.mimeType);
         if (declared === undefined) {
@@ -316,50 +236,12 @@ export function documentView(deps: WidgetDeps, media: MediaViewDeps): ViewDescri
       `It is a text preview: pictures and layout are not shown.`,
     shownText: `Shown: ${DOCUMENT.id}. The person pages through the text; the host keeps the page they are on.`,
     build: (request) => {
-      const props = request.props;
-      checkKeys(DOCUMENT.id, props, DOCUMENT_INPUT_KEYS);
-      const title = props.title;
-      if (title !== undefined && typeof title !== "string") refuse(DOCUMENT.id, "props.title must be text");
-      const source = oneSource(DOCUMENT.id, props, ["artifactId", "attachmentId"]);
-      const held = heldSource(deps.db, media.dataDir, request, source);
-      if (!("bytes" in held)) refuse(DOCUMENT.id, held);
-      if (!isDocumentMimeType(held.mimeType)) {
-        refuse(DOCUMENT.id, mediaRefusal("type-not-allowed", `that file is ${held.mimeType}; a preview reads a PDF or a text file`));
-      }
-
-      let text: string;
-      let knownTotalChars: number | undefined;
-      let sourcePages: number | undefined;
-      if (held.mimeType === "application/pdf") {
-        const extracted = extractPdfText(held.bytes);
-        if (!extracted.ok) refuse(DOCUMENT.id, `its text could not be read: ${extracted.reason}`);
-        text = extracted.text;
-        const counted = countPdfPages(held.bytes);
-        sourcePages = counted === undefined || counted < 1 ? undefined : Math.min(counted, MAX_SOURCE_PAGES);
-      } else {
-        // Only the beginning a preview can show is decoded (a code point is at most four bytes); the rest is counted.
-        const head = held.bytes.subarray(0, MEDIA_CONTENT_LIMITS.maxDocumentChars * 4);
-        text = new TextDecoder("utf-8", { fatal: false }).decode(head, { stream: true });
-        if (head.byteLength < held.bytes.byteLength) knownTotalChars = utf8CodePoints(held.bytes);
-      }
-      const preview = paginateDocumentText(text, knownTotalChars);
-      const stored: Record<string, unknown> = {
-        ...(typeof title === "string" && title.trim() !== "" ? { title: title.trim() } : {}),
-        // A name a schema can hold: long names are clipped by code point, never mid-character.
-        name: Array.from(held.name).slice(0, MAX_DOCUMENT_NAME).join(""),
-        mimeType: held.mimeType,
-        documentRef: held.ref,
-        pages: preview.pages,
-        ...(sourcePages === undefined ? {} : { sourcePages }),
-        totalChars: preview.totalChars,
-        truncated: preview.truncated,
-      };
-      const schema = validateProps(DOCUMENT, stored);
-      if (!schema.ok) refuse(DOCUMENT.id, `its props do not fit its schema: ${schema.problems.join(", ")}`);
-      const pageWord = preview.pages.length === 1 ? "page" : "pages";
-      const fallback =
-        `Document: ${markHiddenCharacters(held.name).text} — a text preview in ${String(preview.pages.length)} ${pageWord}` +
-        `${sourcePages === undefined ? "" : ` of a ${String(sourcePages)}-page PDF`}${preview.truncated ? ", cut short" : ""}.`;
+      const { props: stored, fallback } = readDocumentProps(
+        deps.db,
+        media.dataDir,
+        { principalId: request.principal.principalId, conversationId: request.conversationId },
+        request.props,
+      );
       const packageDigest = definitionDigest(DOCUMENT);
       const { snapshot } = placeInstance(deps, {
         definition: DOCUMENT,
@@ -372,6 +254,60 @@ export function documentView(deps: WidgetDeps, media: MediaViewDeps): ViewDescri
         bind: (instanceId) => [mediaViewBinding(deps, DOCUMENT, packageDigest, instanceId)],
       });
       return surface(DOCUMENT, snapshot);
+    },
+  };
+}
+
+/** The file a video's props name, by either id or by a host reference written as `videoRef`; absent for any other ref. */
+function videoFileSource(props: Record<string, unknown>): { key: string; value: string } | undefined {
+  if (props.attachmentId !== undefined || props.artifactId !== undefined) {
+    if (props.videoRef !== undefined) refuse(VIDEO.id, mediaRefusal("source", "name exactly one source: attachmentId, artifactId or videoRef"));
+    return oneSource(VIDEO.id, props, ["artifactId", "attachmentId"]);
+  }
+  const file = typeof props.videoRef === "string" ? parseHostFileRef(props.videoRef) : undefined;
+  return file === undefined ? undefined : { key: `${file.kind}Id`, value: file.id };
+}
+
+export function videoView(deps: WidgetDeps, media: MediaViewDeps): ViewDescriptor {
+  return {
+    id: VIDEO.id,
+    label: VIDEO.semanticDescription,
+    notes:
+      `props.alt describes the video for someone who cannot see it and is required; props.title names it. ` +
+      `For a video file of this conversation, name it with props.attachmentId or props.artifactId: the node checks that it is an mp4 or webm video. ` +
+      `It never plays by itself. The host keeps where the person paused.`,
+    shownText: `Shown: ${VIDEO.id}. The person presses play; the host keeps where they paused.`,
+    build: (request) => {
+      let props = request.props;
+      let fallback = VIDEO.textFallback;
+      const source = videoFileSource(props);
+      if (source !== undefined) {
+        const held = heldSource(deps.db, media.dataDir, { principalId: request.principal.principalId, conversationId: request.conversationId }, source);
+        if (!("bytes" in held)) refuse(VIDEO.id, held);
+        // The page plays the bytes under the recorded type, so the two have to agree.
+        if (sniffVideo(held.bytes) !== held.mimeType) {
+          refuse(VIDEO.id, mediaRefusal("type-not-allowed", `that file is ${held.mimeType}, not a video this node plays (mp4 or webm)`));
+        }
+        const { attachmentId: _attachment, artifactId: _artifact, ...rest } = props;
+        props = { ...rest, videoRef: held.ref };
+        const named = typeof rest.title === "string" && rest.title.trim() !== "" ? rest.title.trim() : held.name;
+        const described = typeof rest.alt === "string" ? `. ${markHiddenCharacters(rest.alt).text}` : "";
+        fallback = clipWithMarker(`Video: ${markHiddenCharacters(named).text}${described}`, SNAPSHOT_TEXT_LIMIT);
+      }
+      const schema = validateProps(VIDEO, props);
+      if (!schema.ok) refuse(VIDEO.id, `its props do not fit its schema: ${schema.problems.join(", ")}`);
+      const packageDigest = definitionDigest(VIDEO);
+      const { snapshot } = placeInstance(deps, {
+        definition: VIDEO,
+        packageDigest,
+        ownerPrincipalId: request.principal.principalId,
+        props,
+        messageId: request.messageId,
+        textAlternative: keptText(VIDEO.id, request.caption, fallback),
+        presentationRef: `catalog:${VIDEO.id}`,
+        bind: (instanceId) => [mediaViewBinding(deps, VIDEO, packageDigest, instanceId)],
+      });
+      return surface(VIDEO, snapshot);
     },
   };
 }

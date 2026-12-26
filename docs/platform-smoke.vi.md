@@ -100,7 +100,8 @@ với macOS và Linux.
 
 Service của một package chỉ chạy bên trong một Linux container (`apps/runtime/src/service-container.ts`). CI kiểm
 ranh giới đó trong container thật trên Linux với ba engine: Docker rootful (job `verify`), Docker rootless
-(`service container (rootless docker)`) và Podman rootless (`service container (rootless podman)`). Cùng bộ test đó
+(`service container (rootless docker)`) và Podman rootless (`service container (rootless podman)`). Job `verify` chạy
+bộ test thêm một lần bằng root, cho node chạy bằng root, khi đó service là một user khác với node. Cùng bộ test đó
 cũng chạy trên runner macOS và Windows của CI, nhưng ở đó nó không tìm thấy engine nào nên skip các test chạy container
 thật. Vì vậy trên hai hệ điều hành này, các engine được **phủ bằng smoke nền tảng thủ công**, không phải bằng CI.
 

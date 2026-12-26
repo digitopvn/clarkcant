@@ -21,8 +21,8 @@ import { effectCategorySchema, instantSchema } from "./primitives.ts";
  * rather than merely intended:
  *
  * 1. **No recursion of content.** A section is a leaf. There is no `sections` field inside a
- *    section, and `props` is checked for a nested `sections` or `layout` key, so a composition
- *    cannot contain a composition. At most twelve sections. A version 2 spec arranges them with a
+ *    section, and `props` is checked for a nested `sections` key or a `layout` object, so a composition
+ *    cannot contain a composition. A `layout` that is a word, as a diagram's "layered" or "tree", is a setting. At most twelve sections. A version 2 spec arranges them with a
  *    bounded `layout` tree (`composition-layout.ts`), but the tree only points at sections by id:
  *    nesting is arrangement, never a second composition.
  * 2. **Nothing executable.** The spec carries definition ids, prop values, opaque data
@@ -74,6 +74,13 @@ export const compositionSlotSchema = z.enum([
   "track",
   "picks",
   "sketch",
+  "area",
+  "scatter",
+  "code",
+  "diff",
+  "tree",
+  "diagram",
+  "document",
 ]);
 export type CompositionSlot = z.infer<typeof compositionSlotSchema>;
 
@@ -120,6 +127,10 @@ export const compiledSectionSchema = z.strictObject({
   rowsFrom: partRowsSchema.optional(),
   /** Mandatory: history has to read when the renderer is gone (T44). */
   textAlternative: z.string().min(1).max(SECTION_TEXT_LIMIT),
+  /** When what it shows was stated, where that is earlier than the view it is in: content a saved tool kept. */
+  statedAt: instantSchema.optional(),
+  /** Where a saved tool got what this part shows, when nobody stated it: the data it was given, or its kept example rows. */
+  valuesFrom: z.enum(["given", "sample"]).optional(),
 });
 export type CompiledSection = z.infer<typeof compiledSectionSchema>;
 
@@ -132,6 +143,8 @@ export const compositionSectionSchema = z.strictObject({
   dataRefs: compiledSectionSchema.shape.dataRefs,
   rowsFrom: compiledSectionSchema.shape.rowsFrom,
   textAlternative: compiledSectionSchema.shape.textAlternative,
+  statedAt: compiledSectionSchema.shape.statedAt,
+  valuesFrom: compiledSectionSchema.shape.valuesFrom,
 });
 export type CompositionSection = z.infer<typeof compositionSectionSchema>;
 
@@ -443,7 +456,8 @@ export function checkSurfaceCompositionSpec(
     }
 
     for (const nested of ["sections", "layout"]) {
-      if (Object.hasOwn(section.props, nested)) {
+      // A layout tree is an object. A word under the same key is a setting of the widget, not a nested composition.
+      if (Object.hasOwn(section.props, nested) && (nested === "sections" || typeof section.props[nested] !== "string")) {
         problems.push(
           `section "${section.sectionId}" carries a nested "${nested}" prop; compositions are one level deep, and a layout only arranges them`,
         );
@@ -614,6 +628,8 @@ export function toCompositionSection(section: CompiledSection): CompositionSecti
     dataRefs: section.dataRefs,
     ...(section.rowsFrom === undefined ? {} : { rowsFrom: section.rowsFrom }),
     textAlternative: section.textAlternative,
+    ...(section.statedAt === undefined ? {} : { statedAt: section.statedAt }),
+    ...(section.valuesFrom === undefined ? {} : { valuesFrom: section.valuesFrom }),
   };
 }
 

@@ -15,7 +15,7 @@ import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from 
  * branches lived in the gateway.
  */
 export interface CredentialRouteDeps {
-  services: Pick<NodeServices, "runtime" | "conductor"> & Partial<Pick<NodeServices, "serviceHost">>;
+  services: Pick<NodeServices, "runtime" | "conductor" | "secretForms"> & Partial<Pick<NodeServices, "serviceHost">>;
   request: GatewayRequest;
   segments: string[];
 }
@@ -37,12 +37,17 @@ export function handleCredentialRoutes(deps: CredentialRouteDeps): GatewayRespon
   if (segments.length === 1 && segments[0] === "credentials" && request.method === "POST") {
     const parsed = readJson(request);
     if (!parsed.ok) return parsed.response;
+    // Sent by a form in the conversation. A value for a package is stored only while that form is still that source's.
+    const { requestId } = parsed.value;
     const stored = storeCredentialFields(
       {
         db: runtime.db,
         ownerPrincipalId: runtime.identity.ownerPrincipalId,
         nodeId: runtime.identity.nodeId,
         newId: deps.services.conductor.newId,
+        ...(typeof requestId === "string"
+          ? { formRefusal: (consumers: readonly string[]) => deps.services.secretForms.refusal(requestId, consumers) }
+          : {}),
       },
       parsed.value.fields,
     );

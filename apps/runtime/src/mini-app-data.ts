@@ -732,6 +732,19 @@ export interface LiveSectionResolution {
   published: PublishedMiniAppData;
   period: CompositionPeriod;
   timezone: string;
+  /** Whether any part reads records that change by themselves, so reading the view again can show something else. */
+  followsRecords: boolean;
+}
+
+/**
+ * Whether a part is drawn from the node's task and calendar records as they are when it is read. Everything else is what
+ * the view was composed with, or changes only when somebody changes it.
+ */
+function readsCurrentRecords(part: CompositionSection): boolean {
+  if (part.rowsFrom !== undefined) return false;
+  if (part.slot === "metrics" || part.slot === "calendar") return true;
+  if (part.slot !== "trend" && part.slot !== "table" && part.slot !== "area" && part.slot !== "scatter") return false;
+  return part.props.datasetRef === `inline:${part.slot}:week` || part.props.datasetRef === `inline:${part.slot}:month`;
 }
 
 /** How a region resolved for a live read. Mirrors what the client draws. */
@@ -787,7 +800,8 @@ export function resolveLiveSections(
     };
   });
 
-  return { sections, availability, published, period, timezone };
+  const followsRecords = input.composition.sections.some((section) => readsCurrentRecords(currentPart(section, input.data)));
+  return { sections, availability, published, period, timezone, followsRecords };
 }
 
 function rowsForSlot(
@@ -801,7 +815,9 @@ function rowsForSlot(
     case "metrics":
       return { rows: published.metrics.rows, state: published.metrics.rows.length === 0 ? "missing" : "live" };
     case "trend":
-    case "table": {
+    case "table":
+    case "area":
+    case "scatter": {
       const ref = section.props.datasetRef;
       if (typeof ref !== "string" || section.dataRefs.length !== 1 || section.dataRefs[0] !== ref) {
         return { rows: undefined, state: "missing" };

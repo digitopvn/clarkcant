@@ -3,7 +3,7 @@ import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } 
 import { isCompositionOperation } from "@clarkcant/contracts";
 
 import { compositionPictures, liveCompositionData } from "./composition/composition-view.ts";
-import { MiniAppSurface, type MiniAppSurfaceProps, actionForIntent, actsOnWhatIsShown, composedImageRefs, isQueuedIntent } from "./mini-app-surface.tsx";
+import { MiniAppSurface, type MiniAppSurfaceProps, actionForIntent, actsOnWhatIsShown, composedImageRefs, isPartView, isQueuedIntent } from "./mini-app-surface.tsx";
 import { useObjectUrls } from "./use-object-urls.ts";
 import { detachedImageReader } from "./detached-image-reader.ts";
 import { frameStateNotice, keepMountedFrame, toSurfaceViewFromLive } from "./DesktopSurfaces.tsx";
@@ -57,6 +57,7 @@ export interface DetachedBridge {
     expectedRevision: number;
     input: Record<string, unknown>;
     invocationId?: string;
+    framePress?: string;
   }): Promise<{ ok: boolean; result?: unknown; refused?: string; code?: string; details?: Record<string, unknown> }>;
   release(): Promise<{ ok: boolean }>;
   onAppearance?(listener: (snapshot: unknown) => void): () => void;
@@ -363,6 +364,7 @@ function DetachedWidgetFrame({
         contextBindings={live.bindings.flatMap((entry) =>
           entry.contextRefs !== undefined && entry.contextRefs.length > 0 ? [entry.actionBindingId] : [],
         )}
+        pressFreeBindings={live.bindings.flatMap((entry) => (entry.usesPress === false ? [entry.actionBindingId] : []))}
         brokeredCapabilities={frame.grantedCapabilities}
         allowedOrigins={frame.allowedOrigins}
         knownActionBindings={live.bindings.map((entry) => entry.actionBindingId)}
@@ -633,7 +635,8 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
         if (adjustment) Object.assign(queue.acknowledged, adjustment.after);
         onSettled?.("accepted");
         if (isCompositionOperation(intent.action)) setNotice(undefined);
-        const reason = queue.pendingRead ?? (drawnByTheNode(intent) ? "availability" : undefined);
+        // A part's view is read back too: a part that mounts again, as a tab does, draws what the node holds.
+        const reason = queue.pendingRead ?? (drawnByTheNode(intent) || isPartView(intent.action) ? "availability" : undefined);
         if (reason && submitted === queue.submitted) await refresh(submitted, reason);
         return;
       }

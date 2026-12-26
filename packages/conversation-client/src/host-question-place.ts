@@ -108,28 +108,40 @@ export function visibleArea(element: Element): Area | undefined {
 }
 
 /** How long a place the frame has left still counts as one the person may be pressing. */
-const REMEMBERED_MS = 10_000;
+export const REMEMBERED_MS = 10_000;
 /** How often where a mounted frame stands is looked at: often enough to have it from before a widget scrolled itself. */
 const LOOK_MS = 200;
 const REMEMBERED_PLACES = 48;
 
-const lately = new WeakMap<Element, { area: Area; seen: number }[]>();
+interface Seen {
+  area: Area;
+  seen: number;
+}
+
+const lately = new WeakMap<Element, Seen[]>();
+/** Every place any frame has stood lately, kept after that frame is gone: the host may move a button into one. */
+let anywhere: Seen[] = [];
 const same = (a: Area, b: Area): boolean =>
   Math.abs(a.left - b.left) < 1 && Math.abs(a.top - b.top) < 1 && Math.abs(a.right - b.right) < 1 && Math.abs(a.bottom - b.bottom) < 1;
+
+/** The places still remembered, with `area` among them as seen now. */
+function remember(places: readonly Seen[], area: Area | undefined, now: number): Seen[] {
+  const kept = places.filter((entry) => now - entry.seen <= REMEMBERED_MS);
+  if (area === undefined) return kept;
+  const known = kept.find((entry) => same(entry.area, area));
+  if (known !== undefined) known.seen = now;
+  else kept.push({ area, seen: now });
+  // A frame resized without end loses the places in between, never the first one.
+  if (kept.length > REMEMBERED_PLACES) kept.splice(1, 1);
+  return kept;
+}
 
 /** Remember where this frame stands now. Called before the host changes its height, and on a timer. */
 export function noteFootprint(frame: Element): void {
   const now = Date.now();
-  const kept = (lately.get(frame) ?? []).filter((entry) => now - entry.seen <= REMEMBERED_MS);
   const area = visibleArea(frame);
-  if (area !== undefined) {
-    const known = kept.find((entry) => same(entry.area, area));
-    if (known !== undefined) known.seen = now;
-    else kept.push({ area, seen: now });
-    // A frame resized without end loses the places in between, never the first one.
-    if (kept.length > REMEMBERED_PLACES) kept.splice(1, 1);
-  }
-  lately.set(frame, kept);
+  lately.set(frame, remember(lately.get(frame) ?? [], area, now));
+  anywhere = remember(anywhere, area, now);
 }
 
 /** Keep looking at a mounted frame. Returns what stops it. */
@@ -143,4 +155,10 @@ export function keepFootprint(frame: Element): () => void {
 export function footprint(frame: Element): Area[] {
   noteFootprint(frame);
   return (lately.get(frame) ?? []).map((entry) => entry.area);
+}
+
+/** Everywhere any frame has been lately, including frames that are no longer in the page. */
+export function recentGround(): Area[] {
+  anywhere = remember(anywhere, undefined, Date.now());
+  return anywhere.map((entry) => entry.area);
 }

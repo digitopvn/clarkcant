@@ -51,3 +51,4 @@ export * from "./resource-references.ts";
 export * from "./scene-contents.ts";
 export * from "./saved-tools.ts";
 export * from "./artifact-library.ts";
+export * from "./mcp-app-views.ts";

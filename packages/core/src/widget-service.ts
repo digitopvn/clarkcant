@@ -8,6 +8,7 @@ import {
   type CompositionActionRef,
   type CompositionDataSpec,
   type CompositionGraph,
+  type CompositionSection,
   type CompositionInitialState,
   type CompositionProvenance,
   type CompositionSourceRows,
@@ -84,6 +85,10 @@ import {
   readMap,
   mapSelectProblems,
   mapViewProblems,
+  NOTE_BODY_MAX,
+  NOTE_ID,
+  NOTE_SAVE_OPERATION,
+  noteSaveInputSchema,
   type BoardState,
   readBoard,
   readBoardState,
@@ -112,6 +117,7 @@ import {
 
 import { type CompositionHost, MAX_COMPOSITION_EDIT_CHARS, applyCompositionAction, rowSelectionProblem } from "./composition-data.ts";
 import { decideExecution } from "./execution-policy.ts";
+import { dropSavedDraft } from "./widget-lifecycle.ts";
 
 /**
  * Widget and action service.
@@ -1261,6 +1267,7 @@ export const M1_VIEW_OPERATIONS = [
   MEDIA_VIEW_OPERATION,
   MAP_SELECT_OPERATION,
   MAP_VIEW_OPERATION,
+  NOTE_SAVE_OPERATION,
 ] as const;
 
 /** Bumped when a filter changes the range, because the underlying rows are re-read. */
@@ -1291,6 +1298,8 @@ const OPERATION_BUMP: Record<string, "presentation" | "data"> = {
   // Selecting a place or moving the map changes what the map shows, not the features it holds.
   [MAP_SELECT_OPERATION]: "presentation",
   [MAP_VIEW_OPERATION]: "presentation",
+  // Saving a note changes the words it shows.
+  [NOTE_SAVE_OPERATION]: "presentation",
   [BOARD_MOVE_OPERATION]: "presentation",
   [BOARD_APPROVAL_OPERATION]: "presentation",
   [BOARD_RESOLVE_OPERATION]: "presentation",
@@ -1325,6 +1334,8 @@ export type MiniAppActionCode =
   | "BINDING_STALE"
   | "INVOCATION_KEY_REUSED"
   | "STATE_CONFLICT"
+  /** A note's Save whose words were typed over a saved version that has since been replaced. */
+  | "NOTE_CHANGED"
   /** Refused by the user's own execution policy, which no mode and no rule may override. */
   | "POLICY_REFUSED";
 
@@ -1503,12 +1514,16 @@ export function invokeMiniAppAction(deps: WidgetDeps, request: MiniAppActionRequ
     };
   }
 
+  // A view made in one part of a composed surface is checked against that part, and kept under its section.
+  const part = operation === "chart.view" || operation === MEDIA_VIEW_OPERATION ? boundPart(deps, instance, request) : undefined;
+  const viewed = part === undefined ? instance : { ...instance, definitionRef: { ...instance.definitionRef, id: part.definitionRef.id }, props: part.props as WidgetInstance["props"] };
+
   const validation =
     operation === BOARD_MOVE_OPERATION || operation === BOARD_APPROVAL_OPERATION || operation === BOARD_RESOLVE_OPERATION || operation === BOARD_ACKNOWLEDGE_OPERATION
       ? { ok: true as const, patch: {} }
       :
     operation === "chart.view"
-      ? chartViewPatch(deps, instance, request.input)
+      ? chartViewPatch(deps, viewed, request.input)
       : operation === CALENDAR_VIEW_OPERATION
         ? calendarViewPatch(deps, instance, request.input)
         : operation === TIMELINE_SELECT_OPERATION
@@ -1518,7 +1533,7 @@ export function invokeMiniAppAction(deps: WidgetDeps, request: MiniAppActionRequ
             : operation === TREE_TOGGLE_OPERATION
               ? treeToggleInputPatch(instance, request.input)
               : operation === MEDIA_VIEW_OPERATION
-                ? mediaViewPatch(instance, request.input)
+                ? mediaViewPatch(viewed, request.input)
                 : operation === DIAGRAM_SELECT_OPERATION
                   ? diagramSelectPatch(instance, request.input)
                   : operation === MAP_SELECT_OPERATION
@@ -1558,6 +1573,20 @@ export function invokeMiniAppAction(deps: WidgetDeps, request: MiniAppActionRequ
         ? [...new Set([...state.expandedIds, nodeId])]
         : state.expandedIds.filter((id) => id !== nodeId);
       patch = { expandedIds, ...(state.selectedId === undefined ? {} : { selectedId: state.selectedId }) };
+    }
+    if (operation === NOTE_SAVE_OPERATION) {
+      const body = validation.patch.body;
+      if (instance.definitionRef.id !== NOTE_ID || typeof body !== "string") {
+        return { ok: false, code: "INVALID_INPUT", message: "only a note is saved this way" };
+      }
+      const saved = typeof current?.body.revision === "number" ? current.body.revision : 0;
+      // Another save landed since these words were typed: writing them would drop words the person has not seen.
+      if (validation.patch.baseRevision !== saved) {
+        return { ok: false, code: "NOTE_CHANGED", message: "the saved note changed after these words were typed, so nothing was saved" };
+      }
+      patch = { body, revision: saved + 1 };
+      // The draft that held these words is done with; one with other words is newer work and stays.
+      dropSavedDraft(deps, { instanceId: instance.instanceId, body: { body } });
     }
     if (operation === BOARD_MOVE_OPERATION || operation === BOARD_APPROVAL_OPERATION || operation === BOARD_RESOLVE_OPERATION || operation === BOARD_ACKNOWLEDGE_OPERATION) {
       const board = instance.definitionRef.id === BOARD_ID ? readBoard(instance.props) : undefined;
@@ -1614,17 +1643,22 @@ export function invokeMiniAppAction(deps: WidgetDeps, request: MiniAppActionRequ
       if (!applied.ok) return { ok: false, code: "INVALID_INPUT", message: applied.problem };
       patch = { data: applied.document };
     }
+    if (part !== undefined) {
+      const parts = current?.body.parts;
+      patch = { parts: { ...(typeof parts === "object" && parts !== null ? parts : {}), [part.sectionId]: patch } };
+    }
     // Chart, calendar, timeline and board operations each produce the widget's whole bounded view state, so each
-    // replaces what was stored. This also removes a selection or pending board move that was cleared.
-    const replaces = operation === "chart.view" || operation === CALENDAR_VIEW_OPERATION || operation === TIMELINE_SELECT_OPERATION || operation === MEDIA_VIEW_OPERATION ||
+    // replaces what was stored. This also removes a selection or pending board move that was cleared. A part's view is
+    // one entry of the surface's state, so it replaces only its own.
+    const replaces = part === undefined && (operation === "chart.view" || operation === CALENDAR_VIEW_OPERATION || operation === TIMELINE_SELECT_OPERATION || operation === MEDIA_VIEW_OPERATION ||
       operation === DIAGRAM_SELECT_OPERATION ||
-      operation === BOARD_MOVE_OPERATION || operation === BOARD_APPROVAL_OPERATION || operation === BOARD_RESOLVE_OPERATION || operation === BOARD_ACKNOWLEDGE_OPERATION;
+      operation === BOARD_MOVE_OPERATION || operation === BOARD_APPROVAL_OPERATION || operation === BOARD_RESOLVE_OPERATION || operation === BOARD_ACKNOWLEDGE_OPERATION);
     const body: Record<string, unknown> = replaces ? patch : { ...(current?.body ?? {}), ...patch };
     if ((operation === TREE_SELECT_OPERATION || operation === MAP_SELECT_OPERATION) && request.input.selectedId === "") delete body.selectedId;
     const stateRevision = (current?.revision ?? 0) + 1;
     // A calendar view is written in the calendar's current state shape, so the row says so; a row written in an older
     // shape is replaced whole, which is its migration. Every other operation keeps the version the row already has.
-    const stateVersion = operation === CALENDAR_VIEW_OPERATION ? CALENDAR_STATE_VERSION : operation === MEDIA_VIEW_OPERATION ? MEDIA_STATE_VERSION : undefined;
+    const stateVersion = part !== undefined ? undefined : operation === CALENDAR_VIEW_OPERATION ? CALENDAR_STATE_VERSION : operation === MEDIA_VIEW_OPERATION ? MEDIA_STATE_VERSION : undefined;
 
     if (current === undefined) {
       deps.db
@@ -2291,6 +2325,13 @@ function applyStateEvent(
   return { ok: true, values: applied.values };
 }
 
+/** The part of a composed surface a binding belongs to, when the instance is one. */
+function boundPart(deps: WidgetDeps, instance: WidgetInstance, request: { principalId: string; actionBindingId: string }): CompositionSection | undefined {
+  const composition = findCompositionByInstance(deps.db, instance.instanceId, request.principalId);
+  const sectionId = composition?.actions.find((action) => action.actionBindingId === request.actionBindingId)?.sectionId;
+  return composition?.sections.find((section) => section.sectionId === sectionId);
+}
+
 /**
  * The state a chart view sets, checked against the chart it is set on.
  *
@@ -2504,6 +2545,13 @@ function validateViewInput(operation: string, input: Record<string, unknown>): I
     }
     case "view.save":
       return { ok: true, patch: {} };
+    case NOTE_SAVE_OPERATION: {
+      const parsed = noteSaveInputSchema.safeParse(input);
+      if (!parsed.success) {
+        return { ok: false, message: `saving a note carries its body, at most ${String(NOTE_BODY_MAX)} characters, and the baseRevision it was typed over` };
+      }
+      return { ok: true, patch: parsed.data };
+    }
     case "state.event": {
       // Only the envelope here; what the event may carry depends on the graph, which is read with the state it changes.
       const extra = Object.keys(input).filter((key) => key !== "event" && key !== "payload");

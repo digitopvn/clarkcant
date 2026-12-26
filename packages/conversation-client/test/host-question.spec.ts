@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { placeQuestion, type Area } from "../src/host-question-place.ts";
-import { forgetPresses, notePress, pressAnswers, QUESTION_READING_MS } from "../src/host-question.tsx";
+import { forgetPresses, notePress, pressAnswers, pressesSettled, QUESTION_READING_MS } from "../src/host-question.tsx";
 
 /** Where the host's question about a widget goes, and which presses answer it. */
 
@@ -101,6 +101,20 @@ describe("a press that answers a question", () => {
     expect(answers(readyAt)).toBe(false);
     wait(QUESTION_READING_MS);
     expect(answers(readyAt)).toBe(true);
+  });
+
+  it("keeps a button saying it is waiting until a press would stand alone again", () => {
+    expect(pressesSettled()).toBe(true);
+    press();
+    for (let at = 0; at < 12; at += 1) {
+      wait(700);
+      expect(pressesSettled()).toBe(false);
+      press();
+    }
+    wait(QUESTION_READING_MS - 1);
+    expect(pressesSettled()).toBe(false);
+    wait(1);
+    expect(pressesSettled()).toBe(true);
   });
 
   it("is not spoiled by moving between controls", () => {

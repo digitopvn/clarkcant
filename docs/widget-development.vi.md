@@ -41,7 +41,7 @@ Executable third-party/user UI. Chạy trong isolated origin/frame, chỉ giao t
 
 ### MCP App
 
-Dùng adapter MCP Apps khi package đã tồn tại trong ecosystem đó; vẫn phải tuân host isolation, lifecycle và action semantics của ClarkCant.
+Dùng MCP Apps khi service của package đã vẽ kết quả theo cách đó; vẫn phải tuân host isolation, lifecycle và action semantics của ClarkCant. Phần host hỗ trợ và từ chối nằm ở [widgets và extensions §8.1](widgets-and-extensions.vi.md#81-mcp-apps).
 
 Không chuyển một isolated widget thành native Pi extension chỉ để lấy quyền dễ hơn.
 
@@ -326,6 +326,30 @@ Docker rootless, mà node nhận ra qua những gì `docker info` báo, service 
 không có đặc quyền nào, vì mọi capability đều bị bỏ và leo thang đặc quyền bị từ chối. Node không có engine nào thì
 không chạy service. Không có fallback chỉ chạy process. Các capability vẫn được đăng ký, ở
 trạng thái chưa load, kèm lý do "needs Docker or Podman to run; this node has neither running".
+
+**Ai ghi được `/data`.** Service chạy bằng chính tài khoản đang chạy node, tài khoản sở hữu thư mục đó. Node chạy
+bằng root trên Linux là ngoại lệ, vì service không bao giờ là root: service chạy với uid 65534, và mỗi lần khởi động
+node giao cho nó những gì root đang sở hữu trong thư mục riêng, gồm cả chính thư mục, chẳng hạn thư mục node vừa tạo
+hoặc tệp được khôi phục từ bản sao lưu (`apps/runtime/src/service-data-owner.ts`). Chỉ chủ sở hữu thay đổi. Quyền truy
+cập và nhóm giữ nguyên, không có gì ngoài thư mục bị đụng tới, không liên kết nào được đi theo, và những gì thuộc tài
+khoản khác được để nguyên. Thư mục service, hay thư mục gói bên trên nó, mà là một liên kết, chẳng hạn để trên ổ đĩa
+khác, thì không được giao: bạn tự giao nó cho uid 65534. Khi chính thư mục thuộc về tài khoản khác, node không đổi gì trong đó và ghi vào
+log rằng service có thể không ghi được ở đấy. Muốn chạy lại node đó bằng tài khoản thường thì phải trả thư mục dữ liệu
+về cho tài khoản ấy, gồm cả các thư mục của service.
+
+**Docker bật `userns-remap`.** Khi daemon ánh xạ lại user namespace, service trên máy này là một người dùng khác với người
+dùng container ghi: uid 65534 trong container có thể là uid 165534 trên máy. Node chạy bằng root đọc từ daemon điểm bắt
+đầu của ánh xạ rồi giao thư mục của từng service cho người dùng đó, gồm cả những gì đã giao cho uid 65534 trước khi bật
+ánh xạ. Node chạy bằng tài khoản khác không thể giao thư mục cho người dùng khác, và cũng không mở thư mục cho mọi người
+hay tắt ánh xạ cho container để thay thế: service của gói ở đó có thể không ghi được dữ liệu, và log của node nói rõ điều
+này. Hãy dùng Docker rootless hoặc Podman, hoặc tắt `userns-remap`. Nếu sau này tắt đi, các thư mục service của node chạy
+bằng root vẫn thuộc người dùng đã ánh xạ; khi node đã dừng, `chown -R root <dataDir>/services` trả chúng về, và lần khởi
+động sau sẽ giao tiếp.
+
+**Ai đọc được `/pkg`.** Cũng trên node chạy bằng root đó, bản sao gói đã cài mà node tự giữ, trong `package-cache`, có
+thể đóng với uid 65534: khôi phục từ bản sao lưu trả các tệp về ở dạng chỉ root đọc được, và cài đặt dưới umask chặt cũng
+vậy. Khi khởi động, node cho nhóm của service, 65534, quyền đọc các tệp và thư mục đó, không cho quyền ghi. Không có gì
+ngoài bản sao của node bị đổi, còn gói chạy từ thư mục của chính bạn thì giữ nguyên như bạn để.
 
 **Dữ liệu service giữ lại, và ai được nhận lại.** Thư mục mount tại `/data` là `<dataDir>/services/<package>/<facet>`
 trên node (`apps/runtime/src/service-data.ts`). Node ghi bên cạnh nó, ở chỗ service không ghi được, tên npm, kho git hoặc
@@ -770,6 +794,23 @@ duyệt [input-primitives.spec.ts](../apps/web/e2e/input-primitives.spec.ts), ch
 
 ### 8.3 Nối các widget trên cùng một bề mặt
 
+**Lá còn có thể là gì.** Ngoài các widget theo vùng, lá của layout có thể là widget mang sẵn nội dung của nó:
+
+- `canvas.code@1`, `canvas.diff@1`, `canvas.tree@1` và `canvas.diagram@1` nhận đúng các props mà `show_view` riêng của
+  chúng nhận; sơ đồ có thể viết bằng Mermaid.
+- `canvas.area@1` và `canvas.scatter@1` nêu một bộ trong `data` của cùng lần gọi bằng `props.datasetRef`, kèm `x` và `y`.
+- `canvas.document@1` nêu một tệp PDF hoặc tệp văn bản của hội thoại bằng `attachmentId` hoặc `artifactId`; node đọc
+  tệp khi ghép bề mặt.
+
+Lựa chọn trên cây hay sơ đồ có thể ghi vào state của bề mặt qua quy tắc `on`; nếu không, lựa chọn đó chỉ nằm trên
+trang. Chuỗi bị ẩn và điểm đang chọn của một phần biểu đồ vùng hay phân tán, cùng trang đang đọc của một phần tài liệu,
+được node giữ cho đúng phần đó qua một view binding riêng, nên vẫn còn sau khi tải lại. Bề mặt do phiên bản cũ ghép
+không có binding này và chỉ giữ chúng trên trang. Bảng
+kanban (board), trình phát âm thanh và trình phát video bị từ chối, vì board giữ việc di chuyển thẻ còn trình phát giữ vị
+trí phát trong widget riêng của chúng. Không đổi được một phần của bề mặt đã có thành tài liệu. Công cụ đã lưu chỉ giữ
+phần mã, diff, cây, sơ đồ hoặc tài liệu khi người dùng chọn, cùng nội dung nó đang hiện, và chỉ trên node đó; tệp xuất ra
+và biến thể không có phần ấy.
+
 Cây bố cục ([widget và extension §4.1](widgets-and-extensions.vi.md#41-trạng-thái-triển-khai-2026-09-17)) đặt các
 widget. Đồ thị state nói chúng tác động
 lên nhau thế nào: một lựa chọn quyết định biểu đồ vẽ chuỗi nào, một ô tìm kiếm lọc một bảng, các dòng được chọn của một
@@ -1055,7 +1096,9 @@ Trang làm gì:
 - Thẻ trông như một số đo sẽ nói nó hiện lời của ai. Thẻ tiến độ luôn kết thúc bằng "Theo Clark lúc 09:30", và thẻ
   trạng thái cũng vậy khi không có `asOf`. Thời điểm là lúc tin nhắn được lưu, theo ngôn ngữ của người đọc, kèm ngày khi
   không phải hôm nay. Model được dặn không dùng thẻ trạng thái hay thẻ tiến độ cho tác vụ và lượt chạy của chính node,
-  vốn đã có thẻ trực tiếp. Trong Widget Library, một fixture ghi "Mẫu" ở chỗ đó, vì không ai nêu nó.
+  vốn đã có thẻ trực tiếp. Trong Widget Library, một fixture ghi "Mẫu" ở chỗ đó, vì không ai nêu nó. Trong một công cụ
+  đã lưu được mở ra, thẻ trạng thái, tiến độ hoặc dòng thời gian lấy dữ liệu người dùng đưa vào sẽ ghi "Từ dữ liệu của
+  bạn", còn thẻ lấy từ các dòng mẫu công cụ giữ lại thì ghi "Mẫu".
 - Thẻ không có badge độ mới, vì thứ nó hiện là điều model đã viết. Nó không có nút điều khiển nào và không tự thêm
   chuyển động.
 - Phần chi tiết xếp thành hai cột thẳng hàng, cột nhãn chiếm tối đa 40% thẻ. Khi chính thẻ hẹp hơn 360 px, trên điện
@@ -1121,7 +1164,7 @@ Node bảo đảm:
   của mã, các tệp và số đếm của diff, và tên, loại, kích thước của tệp. Nó không bao giờ chứa mã hay chính các dòng,
   nhưng có nói mã hay diff chứa bao nhiêu ký tự ẩn. Độ mới của nó là `unknown`: thẻ hiển thị những gì model viết lúc
   đặt thẻ, và không có gì được đọc lại.
-- **Không phải lá của layout.** Chúng thuộc họ `artifact`, không vùng layout nào đọc họ này. Model đặt từng thẻ riêng.
+- **Trong layout.** `canvas.code@1` và `canvas.diff@1` làm được lá của layout (§8.3); `canvas.file@1` được đặt riêng.
 
 Trang làm gì:
 
@@ -1180,8 +1223,8 @@ hai lần, `x` lặp lại trong `y`, một nhãn cho trường mà biểu đồ
 một chuỗi (một điểm được gọi tên bằng trường không dùng để đặt nó, nên bảng dưới biểu đồ không bao giờ có hai cột
 giống nhau). `stacked` chỉ dành cho biểu đồ vùng, còn `pointLabel` chỉ dành cho biểu đồ phân tán.
 
-Model đặt từng biểu đồ bằng `show_view`. Chúng thuộc họ `chart`, họ mà không vùng bố cục nào đọc, nên model đặt mỗi
-biểu đồ riêng lẻ.
+Model đặt từng biểu đồ bằng `show_view`, hoặc làm lá bố cục vẽ các hàng được khai báo trong cùng lần gọi (§8.3).
+Cả hai không hiển thị được bảng riêng của bề mặt ghép (`rows`).
 
 Những gì node bảo đảm:
 
@@ -1274,11 +1317,12 @@ benchmark được yêu cầu), `show_view` nhận chúng trong `data`, dưới 
   số viết dưới dạng chữ (`"12%"`) vẫn là chữ. Số nguyên có nhiều chữ số hơn mức một số giữ được chính xác, chẳng hạn số
   tài khoản, phải được đưa vào dưới dạng chữ. `columns` có thể liệt kê các trường theo thứ tự hiển thị; trường không hàng
   nào có sẽ bị từ chối, trường tên `__proto__` cũng vậy. Thứ gì không vừa đều bị từ chối toàn bộ, kèm lý do, và không
-  view nào được dựng.
+  view nào được dựng. Một cái tên không `datasetRef` nào dùng cũng bị từ chối như vậy, trước khi có hàng nào được lưu,
+  dù view đứng riêng hay nằm trong layout.
 - Khi dùng `props.layout`, đặt các hàng trong `data` ở cấp ngoài cùng của cùng lần gọi. Mỗi bảng, biểu đồ cột,
-  đường hoặc vành khuyên cần có `props.datasetRef` trỏ đến một bộ dữ liệu vừa khai báo. Chẳng hạn, cả bảng
+  đường, vành khuyên, miền hoặc phân tán cần có `props.datasetRef` trỏ đến một bộ dữ liệu vừa khai báo. Chẳng hạn, cả bảng
   và biểu đồ cột đều có thể dùng `bench` ở ví dụ trên. Biểu đồ cột và đường dùng các trường số trong
-  `props.series`. Biểu đồ vành khuyên dùng trường số đầu tiên của hàng đầu tiên. Mỗi trường dùng để vẽ
+  `props.series`; biểu đồ miền và phân tán nêu trường của mình trong `props.x` và `props.y`. Biểu đồ vành khuyên dùng trường số đầu tiên của hàng đầu tiên. Mỗi trường dùng để vẽ
   phải có số hữu hạn ở tất cả các hàng. Nếu người xem có thể chuyển chuỗi dữ liệu, quy tắc này áp dụng cho
   mọi cột số có thể chọn. Máy chủ chỉ rõ hàng và trường có giá trị sai, từ chối tên tập dữ liệu lạ hoặc không
   được dùng và lưu các hàng cùng bố cục. Phiên bản đã lưu có tính đến thứ tự các trường để tránh tự đổi chuỗi
@@ -1577,8 +1621,8 @@ mới, còn ảnh đã bị xoá thì không còn được vẽ. Node tự đi�
 Mỗi mô tả phải khớp chính xác với đúng một trong 48 ảnh người dùng nhập gần nhất. Nếu mô tả trống, lặp, thiếu
 ảnh hoặc khớp nhiều ảnh, node dừng ghép bố cục. Chỉ dùng mô tả người dùng đã nêu hoặc đã có trong ngữ cảnh.
 Node không gửi danh sách ảnh đã nhập cho mô hình. Một layout yêu cầu gallery hay carousel khi node không có ảnh nào sẽ bị từ chối kèm lý do, và một bộ ảnh
-đã đặt mà mọi ảnh đều bị xoá được hiển thị là thiếu thay vì ảnh hỏng. Video hay YouTube embed vẫn chưa có nguồn và bị từ
-chối. Chọn một ảnh trong gallery hay carousel của layout ghép sẽ phát `media.select` với `{ "selectedIndex" }`, đúng
+đã đặt mà mọi ảnh đều bị xoá được hiển thị là thiếu thay vì ảnh hỏng. Tài liệu trong hội thoại cũng là một nguồn
+(§8.3). Trình phát video ([§8.11](#811-widget-media-và-trạng-thái-semantic)) được đặt riêng chứ không nằm trong layout, còn YouTube embed vẫn chưa có nguồn; cả hai đều bị từ chối. Chọn một ảnh trong gallery hay carousel của layout ghép sẽ phát `media.select` với `{ "selectedIndex" }`, đúng
 trường mà widget lưu, nên một quy tắc đồ thị như `select-field` vào một khoá number đã khai báo sẽ giữ lựa chọn đó trên
 node. Lá nào chọn cùng khoá đó sẽ nhận lại giá trị làm lựa chọn của chính nó: hai lá media nối vào một khoá sẽ đi theo
 nhau, và `semanticState` của bề mặt cùng `inspect_ui` đều báo giá trị đó. Giá trị đó là chỉ số được lưu, đếm từ 0:
@@ -1659,9 +1703,17 @@ theo, đọc giá trị qua bề mặt live và `inspect_ui`, tải lại, và k
 với số nhịp đồng hồ, từ chối một lần ghi, đọc vị trí đã dừng qua `inspect_ui`, rồi tải lại sau khi ghim để kiểm tra
 player mở lại đúng vị trí đó mà không tự phát.
 
-Node chưa nhập được video: `/images` chỉ nhận ảnh. Vì vậy video cục bộ chỉ phát được từ một tham chiếu mà host đã phục
-vụ sẵn, và browser journey tự trả bytes cho đúng một tham chiếu của clip; phần fetch có xác thực, object URL, page
-policy, player và state do node giữ đều là đường production. Video đó phát từ object URL mà client tạo từ bytes đã fetch
+**Video đến từ đâu.** Người dùng đính kèm một tệp mp4 hoặc webm vào hội thoại, tối đa 25 MiB như mọi tệp. Node chỉ
+nhận khi bytes của tệp có track hình, nên tệp chỉ có tiếng và tệp QuickTime `.mov` bị từ chối. Model đặt
+`canvas.video@1` kèm `alt` bắt buộc và nêu tệp bằng `attachmentId`, hoặc `artifactId` với video do một widget lưu. Node
+kiểm tra đó là video của hội thoại này rồi lưu tham chiếu (`attachment:<id>` hoặc `artifact:<id>`), nên trình phát đọc
+tệp từ node. Clark chỉ được biết tên, loại và dung lượng tệp; Clark không xem được hình hay nghe được tiếng. Node không
+chuyển đổi video và không tạo poster, nên tệp có phát được hay không tùy vào codec của trình duyệt. Khi trình duyệt
+không phát được tệp, hoặc chỉ phát được tiếng, khung video nói rõ điều đó ngay dưới trình phát và cho biết tệp vẫn giữ
+nguyên. Journey trình duyệt
+của trình phát trả lời một tham chiếu fixture bằng một clip thật; phần fetch có xác thực, object URL, page policy,
+player và state do node giữ đều là đường production.
+Video đó phát từ object URL mà client tạo từ bytes đã fetch
 bằng token của node, giống hệt ảnh đã nhập. Vì vậy page
 policy cho phép `media-src 'self' blob:` ở cả [apps/web/index.html](../apps/web/index.html) và policy của cửa sổ desktop
 ([security.mjs](../apps/desktop/src/security.mjs)), và không gì hơn: không origin media từ xa và không media `data:`
@@ -1693,7 +1745,7 @@ quay lại sau khi tải lại và nút Phát bắt đầu từ vị trí đó, 
 dừng player khác, và nguồn bị từ chối được thông báo và nhận focus.
 
 **Khi nào bytes của tệp đính kèm được đọc.** Ảnh đính kèm được đọc khi cuộc hội thoại liệt kê nó, như mọi ảnh khác. Mọi
-tệp đính kèm khác (văn bản, PDF, âm thanh) được liệt kê theo yêu cầu trong cùng tập object URL và chỉ được đọc khi người
+tệp đính kèm khác (văn bản, PDF, âm thanh, video) được liệt kê theo yêu cầu trong cùng tập object URL và chỉ được đọc khi người
 dùng bấm nút Tải về trên thẻ của nó ([#417](https://github.com/digitopvn/clarkcant/issues/417)): mở một cuộc hội thoại
 không đọc tệp nào, và bấm Tải về đọc đúng tệp đó một lần qua client có xác thực. Trang không bao giờ giữ route tệp đính
 kèm của node dưới dạng liên kết, chỉ giữ object URL do client tạo. Bấm lại sẽ tải về bytes đã đọc, không đọc lần hai.
@@ -1936,7 +1988,8 @@ Node tự điền `audioRef` (`artifact:<id>` hoặc `attachment:<id>`, không b
 `sizeBytes` và, với tệp được fetch, `sourceOrigin`. Model nào tự đưa các trường này đều bị từ chối, nên player không bao
 giờ tuyên bố một kiểu hay một độ dài mà chưa ai kiểm tra. Trang phát tệp từ node qua cùng object URL có xác thực như ảnh,
 chỉ được đọc khi player thật sự cần (§8.11), với điều khiển gốc của trình duyệt (dùng được bằng bàn phím) và
-`preload="metadata"`. Nó không bao giờ tự phát, kể cả lần vẽ đầu hay khi khôi phục. Bản ghi lời được vẽ thành chữ trong
+`preload="metadata"`. Nó không bao giờ tự phát, kể cả lần vẽ đầu hay khi khôi phục. Node chỉ đọc phần vỏ tệp chứ không
+giải mã, nên khi trình duyệt không phát được tệp, trình phát nói rõ điều đó ngay bên dưới và cho biết tệp vẫn giữ nguyên. Bản ghi lời được vẽ thành chữ trong
 một khối mở/đóng, mọi ký tự ẩn hiện thành dấu đánh dấu. Trạng thái phát giống video: `status`, `position` và `duration` qua binding `media.view` (state version 2), ghi qua
 bộ gộp playback dùng chung và khôi phục ở trạng thái dừng tại vị trí đã lưu. Semantic document báo trạng thái, vị trí và
 thời lượng làm tròn tới một phần mười giây, tiêu đề và việc có bản ghi lời hay không; khi player chưa báo thời lượng,
@@ -2220,6 +2273,11 @@ câu hỏi biến một cú bấm thành câu trả lời người dùng không 
 - Khi Cài đặt hay một hộp thoại khác đang ở phía trước, câu hỏi chờ và hiện lại sau đó.
 
 Widget không vẽ đè được lên câu hỏi và không bấm được nó.
+
+Các nút của host nằm trong trang, như nút trên thẻ duyệt, không thể được vẽ tránh ra ngoài frame, và widget đổi chiều
+cao thì làm chúng xê dịch. Khi một nút như vậy đứng ở chỗ frame của bạn đã đứng trong mười giây qua, hoặc ở chỗ người
+dùng vừa bấm trên widget của bạn, nó chỉ nhận một cú bấm đứng riêng, sau khi đã đứng ở đó một giây. Cho tới lúc đó, và
+chừng nào còn đang bấm liên tiếp, nút hiện là chưa dùng được, giống nút của câu hỏi. Nút lưu tệp về máy cũng theo quy tắc này, kể cả Lưu thành của một tệp do widget của bạn tạo ra. Stop không bao giờ bị giữ.
 
 ### Khi script của widget bị lỗi (`failures@1`)
 
@@ -2847,6 +2905,14 @@ là một lần fetch. Dữ liệu widget mang theo phải nằm trong một Jav
 Widget fetch file của chính nó từng chạy được trong dev host cũ nhưng báo "Failed to fetch" khi được đặt vào cuộc trò
 chuyện; giờ dev host phục vụ đúng chính sách đó (§16).
 
+Chính sách không giới hạn được WebRTC, vì trình duyệt không áp content security policy cho nó. Do đó node chạy script
+của mình trước mã của widget. Script này bỏ các constructor của WebRTC và mọi khung lồng bên trong (`iframe`, `object`,
+`embed`), vì mỗi khung lại có constructor riêng, đồng thời bỏ `document.write`, `setHTMLUnsafe` và declarative shadow
+root, nên hãy dựng nội dung widget bằng DOM thông thường. Đây là biện pháp cố gắng tối đa, không phải ranh giới bảo mật.
+Lời gọi do script của widget tự phát ra cũng không phải là yêu cầu của người dùng, và một lần bấm chỉ cho một lời gọi
+có thay đổi dữ liệu chạy mà không hỏi, nên đừng ghi hai lần cho một lần bấm:
+[widgets and extensions §8.2](widgets-and-extensions.vi.md#82-lời-gọi-từ-script-của-frame).
+
 Token trình duyệt ngắn hạn, có phạm vi, là ngoại lệ duy nhất của quy tắc "widget không bao giờ giữ credential của nhà
 cung cấp", và chỉ khi package khai báo nó (§14.3). Key dài hạn ở lại trong node: service gọi tới nhà cung cấp qua node,
 và chính node gắn key vào (§14.2).
@@ -2978,6 +3044,9 @@ cho nó. Một giá trị được lưu mà không nói dành cho ai, chẳng h�
 đang được lưu cho, khi nguồn đang cài từng có key dưới tên đó; nguồn khác được yêu cầu nhập key của mình. Package có giá
 trị đã bị package khác hoặc một lệnh thay chỗ thì tiếp tục dùng giá trị của nó: thứ nhập cho một package không bao giờ
 đến package thứ hai. Widget của package cùng state của chúng, và kết nối tài khoản của nó (§14.6), theo cùng quy tắc này.
+Form do `request_secret` mở ghi nhớ nguồn mà nó được mở cho: thứ nhập vào form sau khi một nguồn khác đã chiếm id sẽ
+không được lưu, và form báo cần hỏi lại khoá. Node giữ điều này trong bộ nhớ, cho 200 form gần nhất có nêu package, nên
+form còn mở qua một lần khởi động lại node cũng bị từ chối như vậy.
 
 **Sự đồng ý khi cài hiện những gì.** Một mục trong thư mục nêu phạm vi tiếp cận của package trong `declaredReach`
 (`{ origins, secrets, browserTokens, connections }`, [declared-reach.ts](../packages/contracts/src/declared-reach.ts)); mục không có
@@ -3582,6 +3651,14 @@ chính gói khi phiên bản thay đổi. Cạnh frame, host nói bản dựng n
 bản dựng mới bị lỗi (kèm các lỗi), nó đang chờ người dùng trong hộp thư, hoặc chính sách đã từ chối nó. Câu "đang hiện bản
 dựng thành công gần nhất" được nói đúng khi đó là thứ cuộc hội thoại đang hiện.
 
+**Điều khiển xem thử.** Cạnh frame widget của một phiên phát triển, **Xem thử** mở các điều khiển như ở dev host. Theme
+và giảm chuyển động áp cho vùng quanh frame, nên widget được báo theo đúng cách nó được báo theme của ứng dụng, còn cài
+đặt của bạn giữ nguyên; yêu cầu giảm chuyển động từ hệ thống hoặc từ cài đặt của bạn vẫn được ưu tiên. Điều khiển khung
+thu frame về một trong các bề rộng xem thử. Điều khiển fixture hiện một tệp trong thư mục `fixtures/` của bản dựng đang
+chạy trên một bản sao thứ hai của frame: không gì bản sao ghi được giữ lại, và nó không được cấp action, tệp, job hay
+token, trong khi widget với dữ liệu của chính nó vẫn được nạp. Các đầu vào migration `state-v<N>.json`,
+`dev-host-services.json` và fixture quá 64 KiB không được liệt kê, và tối đa 32 fixture được liệt kê.
+
 Chính sách thực thi quyết định mỗi lần cài như mọi lần cài khác. Một phiên do Clark bắt đầu được quyết định như đề xuất
 của chính Clark, nên chế độ có kiểm soát hỏi trước lần cài đầu tiên của nó; còn phiên bắt đầu qua route của chủ máy là
 yêu cầu của bạn. Khi chế độ yêu cầu hỏi, lần cài đầu tiên là một câu hỏi, và mỗi lần dựng làm đổi những gì gói tiếp cận cũng vậy:
@@ -3982,8 +4059,8 @@ Mục này nói rõ phần nào của tài liệu đã có code, để không ai
   xuất của Clark, chỉ facet frame và dữ liệu, dọn dẹp các bản dựng đã bị thay thế, chỉ mount lại frame, và trạng thái
   bản dựng do host sở hữu. Ghim một widget đang phát triển đã
   chạy được, và tách nó ra cửa sổ desktop riêng cũng vậy (§11), cửa sổ đó hiện trạng thái bản dựng mà không kèm đường
-  dẫn thư mục. Các điều khiển fixture, viewport, theme và reduced motion của dev host đặt cạnh một frame trên node thì
-  chưa có.
+  dẫn thư mục. Các điều khiển xem thử fixture, viewport, theme và reduced motion nằm cạnh frame trong cửa sổ hội thoại
+  (§16); cửa sổ tách riêng không có.
 - State bền của widget cách ly, migration khai báo do host chạy, và `ephemeralStateKeys` (§15).
 - Gỡ / khôi phục / quay về package từ Settings và qua `manage_package` trong hội thoại; dữ liệu được giữ.
 - Câu hỏi capability đang chờ được trả lời trong Settings (do host sở hữu; model không duyệt được). Frame chỉ
@@ -4028,7 +4105,7 @@ Mục này nói rõ phần nào của tài liệu đã có code, để không ai
   riêng được tách thật do smoke test desktop (`pnpm --filter @clarkcant/app-desktop smoke`) điều khiển: nó mount widget
   từ lần đọc của host và chuyển tiếp một lần ghi state, một lần publish, một lần bấm và một lần đọc phiên phát triển tới
   một node giả lập, đồng thời chuyển lần perform của Clark tới cửa sổ và gửi báo cáo của nó.
-- Runtime cho MCP Apps: đường isolated-app đã có; MCP Apps chưa được chứng minh trên cùng đường đó.
+- Runtime cho MCP Apps: app `ui://` của service trong package chạy trên đường host riêng, không qua harness conformance của widget; harness không kiểm tra MCP Apps ([phần được hỗ trợ](widgets-and-extensions.vi.md#81-mcp-apps)).
 
 ---
 

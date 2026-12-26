@@ -61,6 +61,7 @@ import {
   MAX_TIMELINE_ACTOR,
   MAX_TIMELINE_DESCRIPTION,
   MAX_TIMELINE_ENTRIES,
+  NOTE_BODY_MAX,
   MAX_TIMELINE_TITLE,
   COLUMN_TYPES,
   EXPRESSION_OPS,
@@ -137,6 +138,7 @@ import {
   FORM,
   INPUT,
   LIST,
+  NOTE,
   OVERVIEW,
   PROGRESS,
   SCATTER_CHART,
@@ -167,10 +169,11 @@ import {
   compileWidgetAction,
 } from "./application/action-bindings.ts";
 import { calendarViewBinding } from "./calendar-binding.ts";
+import { noteSaveBinding } from "./note-binding.ts";
 import { COMPOSITION_TEMPLATES, type ComposeDeps, type ComposeInput, composeMiniApp } from "./compose-mini-app.ts";
 import { composeLayout, layoutLeafWidgets, pictureLimit } from "./compose-layout.ts";
 import { MAX_COMPOSED_PICTURES } from "./mini-app-data.ts";
-import { type MediaViewDeps, audioView, documentView } from "./media-views.ts";
+import { audioView, documentView, type MediaViewDeps, videoView } from "./media-views.ts";
 import { definitionDigest, validateProps } from "@clarkcant/widget-host";
 
 import type { ViewDescriptor } from "./model-turn.ts";
@@ -367,6 +370,7 @@ export function buildViewCatalog(
 
   if (actions !== undefined) simple.push(actionView(deps, actions), formView(deps, actions));
   simple.push(
+    noteView(deps),
     listView(deps, actions),
     ...statusCardViews(deps),
     ...artifactViews(deps),
@@ -376,7 +380,9 @@ export function buildViewCatalog(
     treeView(deps),
     diagramView(deps),
     mapView(deps),
-    ...[CAROUSEL, GALLERY, VIDEO].map((definition) => mediaView(deps, definition)),
+    ...[CAROUSEL, GALLERY].map((definition) => mediaView(deps, definition)),
+    // With somewhere to keep files, a video can be one the conversation holds, checked before it is placed.
+    media === undefined ? mediaView(deps, VIDEO) : videoView(deps, media),
     boardView(deps, actions),
   );
   // Only with somewhere to keep files: an audio player and a document preview are placed from bytes the node holds.
@@ -401,8 +407,10 @@ export function buildViewCatalog(
         `(grid takes "columns" 1-${String(MAX_GRID_COLUMNS)}; collapsible needs a label and takes "open"; each tab needs a label; a split has two children). ` +
         `At most ${String(MAX_LAYOUT_DEPTH)} levels, ${String(MAX_LAYOUT_NODES)} nodes and ${String(MAX_COMPOSITION_SECTIONS)} widgets; ` +
         `the node supplies task rows and imported pictures. For your own rows use top-level data, e.g. {"photos":{"rows":[{"name":"Lake","bytes":120}]}}. ` +
-        `Give each table, bar, line or donut leaf props.datasetRef:"photos" using a name from this call. Several leaves can share it. ` +
-        `Name numeric fields in props.series on a bar or line. Never put datasets or rows in props. Templates only show host data. ` +
+        `Give each table, bar, line, donut, area or scatter leaf props.datasetRef:"photos" using a name from this call. Several leaves can share it. ` +
+        `Name numeric fields in props.series on a bar or line, and in props.x and props.y on an area or scatter. Never put datasets or rows in props. Templates only show host data. ` +
+        `A canvas.code@1, canvas.diff@1, canvas.tree@1 or canvas.diagram@1 leaf takes the props its own show_view takes, and a canvas.document@1 leaf ` +
+        `names a file of this conversation with props.attachmentId or props.artifactId. ` +
         `Give each map leaf its own props.features with unique ids and known coordinates. props.title names the surface. ` +
         `On a gallery or carousel leaf, put "pictureAlts":["exact import description",...] beside "props" to choose pictures in order. ` +
         `Use only known descriptions, each once and unique among the person's newest ${String(MAX_COMPOSED_PICTURES)} imports. ` +
@@ -979,6 +987,48 @@ function nodeTimeZone(): string {
  */
 function timelineTimeZone(zone: string): string {
   return zone.length <= MAX_TIMELINE_TIMEZONE && new RegExp(TIMELINE_TIMEZONE_PATTERN).test(zone) && isKnownTimeZone(zone) ? zone : "UTC";
+}
+
+/**
+ * A note: words the person edits and saves.
+ *
+ * It is placed with the one view binding its Save writes through. What they type before saving is their draft, kept by
+ * the node for them and never shown to the model; what they saved is in the note's widget state.
+ */
+function noteView(deps: WidgetDeps): ViewDescriptor {
+  const definition = NOTE;
+  return {
+    id: definition.id,
+    label: definition.semanticDescription,
+    notes:
+      `props.title is the note's name (at most 120 characters); optional props.body is its starting text, plain, at most ` +
+      `${String(NOTE_BODY_MAX)} characters. The person can edit it and press Save; you read what they saved in the note's ` +
+      `widget state, never what they are still typing.`,
+    shownText: `Shown: ${definition.id}. The person can edit it and press Save.`,
+    build: (request) => {
+      const checked = validateProps(definition, request.props);
+      if (!checked.ok) throw new Error(`${definition.id} has props that do not fit its schema: ${checked.problems.join(", ")}`);
+      const packageDigest = definitionDigest(definition);
+      const body = typeof request.props.body === "string" ? request.props.body : "";
+      const textAlternative = keptText(
+        definition.id,
+        request.caption,
+        `${String(request.props.title)}${body === "" ? "" : `\n${body}`}`,
+      );
+      const { snapshot } = placeInstance(deps, {
+        definition,
+        packageDigest,
+        ownerPrincipalId: request.principal.principalId,
+        props: request.props,
+        bind: (instanceId) =>
+          noteSaveBinding(deps, { instanceId, definitionRef: { id: definition.id, version: definition.version, packageDigest } }),
+        messageId: request.messageId,
+        textAlternative,
+        presentationRef: `catalog:${definition.id}`,
+      });
+      return { type: "surface", definitionRef: { id: definition.id, version: definition.version }, snapshot };
+    },
+  };
 }
 
 /**

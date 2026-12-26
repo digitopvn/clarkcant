@@ -625,6 +625,26 @@ describe("the credential card's save", () => {
     });
   });
 
+  it("sends the card's id, and says what to do when the node refuses the form", async () => {
+    const sent: unknown[] = [];
+    const status = stateOf<CredentialSaveStatus>();
+    let attempts = 0;
+    const fields = [{ name: "X_KEY", value: "placeholder" }];
+    for (const code of ["SECRET_SOURCE_CHANGED", "SECRET_FORM_CLOSED"]) {
+      const client = {
+        putCredential: (input: unknown) => {
+          sent.push(input);
+          return Promise.reject(new GatewayError(400, code, "that credential was not stored"));
+        },
+      };
+      submitCredentialSave({ client, t: en, nextAttempt: () => ++attempts, update: status.update }, { requestId: code, fields });
+    }
+    await answered();
+    expect(sent).toEqual([{ requestId: "SECRET_SOURCE_CHANGED", fields }, { requestId: "SECRET_FORM_CLOSED", fields }]);
+    expect(status.current().SECRET_SOURCE_CHANGED?.message).toBe(en("shell.credential.sourceChanged"));
+    expect(status.current().SECRET_FORM_CLOSED?.message).toBe(en("shell.credential.formClosed"));
+  });
+
   it("draws only the card's own save", () => {
     const actions: BlockActions = {
       credentialStatus: { other: { requestId: "other", phase: "error", message: "someone else's", attempt: 1 } },

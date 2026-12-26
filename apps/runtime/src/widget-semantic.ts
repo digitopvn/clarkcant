@@ -39,6 +39,7 @@ import {
   readBoardState,
   boardSemantic,
   MAP_ID,
+  NOTE_ID,
   readMap,
   readMapState,
   mapSemantic,
@@ -268,6 +269,23 @@ export function buildWidgetSemantic(
     const policy = readMapTilePolicy(deps, instance.ownerPrincipalId);
     const tiles = policy === null ? { kind: "offline" as const } : { kind: "provider" as const, origin: policy.origin };
     return normalizeSemanticDoc({ instanceId, definitionId, ...mapSemantic(map, state, tiles), availableActions, freshness: "unknown" });
+  }
+
+  // A note says what was saved in it, as data lines, or the text it was placed with. What the person is typing and has
+  // not saved is their draft, which is never read here.
+  if (definitionId === NOTE_ID) {
+    const body = liveStateOf(deps, instanceId)?.body.body;
+    const text = typeof body === "string" ? body : typeof instance.props.body === "string" ? instance.props.body : "";
+    const title = typeof instance.props.title === "string" ? instance.props.title : "";
+    return normalizeSemanticDoc({
+      instanceId,
+      definitionId,
+      ...(title === "" ? {} : { title }),
+      summary: text === "" ? `Note: ${title}, nothing saved in it yet` : `Note: ${title}, ${String(text.length)} characters`,
+      content: text === "" ? [] : text.split("\n"),
+      availableActions,
+      freshness: "live",
+    });
   }
 
   if (definitionId === IMAGE.id && typeof instance.props.imageRef === "string" && typeof instance.props.alt === "string") {

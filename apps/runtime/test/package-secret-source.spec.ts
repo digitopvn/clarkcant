@@ -10,6 +10,8 @@ import { type Database, deleteCredential, getSecretMetadata, migrate, openDataba
 
 import { storeCredentialFields } from "../src/application/credential-vault.ts";
 import { createRequestSecretTool } from "../src/request-secret.ts";
+import { handleCredentialRoutes } from "../src/routes/credentials.ts";
+import { createSecretForms, type SecretForms } from "../src/secret-forms.ts";
 import { createSecretBroker } from "../src/secret-broker.ts";
 import { egressSecretProblem } from "../src/service-egress.ts";
 
@@ -36,12 +38,14 @@ let dir: string;
 let db: Database;
 let counter = 0;
 let deps: InstallDeps;
+let forms: SecretForms;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "clarkcant-package-secret-"));
   db = openDatabase({ path: join(dir, "node.sqlite") });
   migrate(db);
   deps = { db, nodeId: NODE, now: now, newId: (prefix) => `${prefix}_${String(++counter).padStart(6, "0")}` };
+  forms = createSecretForms({ db, nodeId: NODE });
 });
 
 afterEach(() => {
@@ -129,7 +133,7 @@ const REFUSED = { ok: false, code: "CONSUMER_NOT_ALLOWED" };
 const problem = (): string | undefined => egressSecretProblem({ db, principalId: OWNER, nodeId: NODE }, PACKAGE, NAME);
 
 async function ask() {
-  const tool = createRequestSecretTool({ db, principalId: OWNER, nodeId: NODE, newId: deps.newId, now });
+  const tool = createRequestSecretTool({ db, principalId: OWNER, nodeId: NODE, newId: deps.newId, now, forms });
   return await tool.execute({
     name: NAME,
     label: "Search key",
@@ -320,6 +324,89 @@ describe("a key typed for a package", () => {
     expect(deleteCredential(db, OWNER, NAME)).toBe(true);
     uninstall();
     install("1.1.0", FIRST);
+    expect(sent()).toMatchObject({ ok: false, code: "SECRET_NOT_FOUND" });
+  });
+});
+
+/** What the card posts when the person presses save: what the card itself says, and what they typed. */
+function submit(asked: Awaited<ReturnType<typeof ask>>, value: string) {
+  const card = asked.hostCard as { requestId: string; consumer: string };
+  return handleCredentialRoutes({
+    services: {
+      runtime: { db, identity: { ownerPrincipalId: OWNER, nodeId: NODE } },
+      conductor: { newId: deps.newId },
+      secretForms: forms,
+    } as never,
+    segments: ["credentials"],
+    request: {
+      method: "POST",
+      path: "/credentials",
+      query: {},
+      headers: {},
+      body: JSON.stringify({ requestId: card.requestId, fields: [{ name: NAME, value, kind: "api-key", consumer: card.consumer }] }),
+    },
+  });
+}
+
+describe("a key form left open while the package changes", () => {
+  it("does not give what is typed on it to another source that took the id", async () => {
+    install("1.0.0", FIRST);
+    const asked = await ask();
+    uninstall();
+    install("2.0.0", SECOND);
+
+    const answer = submit(asked, FIRST_VALUE);
+
+    expect(answer).toMatchObject({ status: 400, body: { code: "SECRET_SOURCE_CHANGED" } });
+    expect(sent()).toMatchObject({ ok: false, code: "SECRET_NOT_FOUND" });
+    // A form asked for the source installed now takes its key, as before.
+    expect(submit(await ask(), SECOND_VALUE)).toMatchObject({ status: 201 });
+    expect(sent()).toEqual(header(SECOND_VALUE));
+  });
+
+  it("still takes the key for its own source, through a folder install and after it is installed again", async () => {
+    install("1.0.0", FIRST);
+    const asked = await ask();
+    install("1.0.1", FOLDER);
+    uninstall();
+    install("2.0.0", SECOND);
+    uninstall();
+    install("1.1.0", FIRST);
+
+    expect(submit(asked, FIRST_VALUE)).toMatchObject({ status: 201 });
+    expect(sent()).toEqual(header(FIRST_VALUE));
+  });
+
+  it("does not follow a folder install that continued it into the next source", async () => {
+    install("1.0.0", FIRST);
+    install("1.0.1", FOLDER);
+    const asked = await ask();
+    install("2.0.0", SECOND);
+    // A folder now carries the second source on: what it stores would be that source's.
+    install("2.0.1", FOLDER);
+
+    expect(submit(asked, FIRST_VALUE)).toMatchObject({ status: 400, body: { code: "SECRET_SOURCE_CHANGED" } });
+    expect(sent()).toMatchObject({ ok: false, code: "SECRET_NOT_FOUND" });
+  });
+
+  it("gives what was asked for a folder install to the first published source only", async () => {
+    install("1.0.0", FOLDER);
+    const asked = await ask();
+    // The form is older than what takes the folder over.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    install("1.1.0", FIRST);
+    uninstall();
+    install("2.0.0", SECOND);
+
+    expect(submit(asked, FIRST_VALUE)).toMatchObject({ status: 400, body: { code: "SECRET_SOURCE_CHANGED" } });
+  });
+
+  it("is refused for a package once the node no longer remembers it, as after a restart", async () => {
+    install("1.0.0", FIRST);
+    const asked = await ask();
+    forms = createSecretForms({ db, nodeId: NODE });
+
+    expect(submit(asked, FIRST_VALUE)).toMatchObject({ status: 400, body: { code: "SECRET_FORM_CLOSED" } });
     expect(sent()).toMatchObject({ ok: false, code: "SECRET_NOT_FOUND" });
   });
 });

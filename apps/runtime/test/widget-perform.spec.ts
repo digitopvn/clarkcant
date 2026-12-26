@@ -35,7 +35,7 @@ import {
   saveActionBinding,
   writeRegisteredPreference,
 } from "@clarkcant/core";
-import { appendMessage, asJsonValue, payloadDigest, recordWidgetProposal } from "@clarkcant/storage";
+import { appendMessage, asJsonValue, latestMessages, payloadDigest, recordWidgetProposal } from "@clarkcant/storage";
 import { definitionDigest } from "@clarkcant/widget-host";
 
 import { bindingAvailability, compileWidgetAction } from "../src/application/action-bindings.ts";
@@ -1646,6 +1646,49 @@ describe("placing a widget with place_widget", () => {
     const performs = (instance?.actionBindingIds ?? []).map((id) => getActionBinding(services.conductor, id)).filter((binding) => binding?.proposal.kind === "perform");
     expect(performs.map((binding) => binding?.packageGeneration)).toEqual(performs.map(() => "gen_place"));
     expect(instance?.props.askBinding).toBe(instance?.actionBindingIds.find((id) => getActionBinding(services.conductor, id)?.proposal.kind === "agent"));
+  });
+
+  it("sends a frame's ask-Clark button only after a press inside it, as the widget's turn", async () => {
+    const placed = placeWidget(services, placeDeps, { widgetId: PLACEABLE.id, props: { title: "Bảng" }, buttons: [button("askBinding")] });
+    const instanceId = /as widget (\S+)\./u.exec(placed.text)?.[1] ?? "";
+    const instance = getInstance(services.conductor, instanceId);
+    const bindingId = String(instance?.props.askBinding ?? "");
+    const binding = getActionBinding(services.conductor, bindingId);
+    // The turn that placed it puts its block in the conversation.
+    for (const card of placed.hostBlocks ?? []) showCard(card as Record<string, unknown>);
+    let presses = 0;
+    const press = (framePress: string | undefined) =>
+      invokeWidgetAction(
+        services,
+        {
+          conversationId,
+          principalId: services.runtime.identity.ownerPrincipalId,
+          instanceId,
+          actionBindingId: bindingId,
+          expectedRevision: instance?.revision ?? 0,
+          expectedBindingDigest: binding?.bindingDigest ?? "",
+          input: {},
+          invocationId: `inv_frame_${String((presses += 1))}`,
+        },
+        "click",
+        "person",
+        framePress === undefined ? {} : { framePress },
+      );
+    const sent = () => latestMessages(services.runtime.db, conversationId, 50).filter((message) => message.role === "user");
+
+    const alone = await press(undefined);
+    expect(alone).toMatchObject({ ok: false, code: "NOT_AUTHORIZED" });
+    expect(sent()).toEqual([]);
+
+    const pressed = await press("press-ask-1");
+    expect(pressed.ok).toBe(true);
+    expect(sent().map((message) => message.origin)).toEqual(["widget"]);
+
+    // One press sends one request: the widget asking again on it is refused, and another press sends again.
+    expect(await press("press-ask-1")).toMatchObject({ ok: false, code: "NOT_AUTHORIZED" });
+    expect(sent()).toHaveLength(1);
+    expect((await press("press-ask-2")).ok).toBe(true);
+    expect(sent()).toHaveLength(2);
   });
 
   it("refuses the whole placement, creating nothing, when any button cannot be bound", () => {

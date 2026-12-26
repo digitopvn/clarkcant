@@ -917,6 +917,8 @@ Orb nhỏ là một hàng nút đều nhau, không có chữ. Mỗi nút vẫn c
 
 **Không nghe được.** Chưa có khoá, phiên hết hạn, micro bị từ chối hoặc không có: mỗi trường hợp nói rõ lý do và đưa một bước tiếp theo ngay trên Orb (nhập khoá, bắt đầu lại, thử lại). Viết thì lúc nào cũng được, và khay giữ nguyên những gì đang có.
 
+**Một micro.** Cuộc nói chuyện lấy micro từ phần thử micro. Bật thử giữa cuộc nói chuyện thì được báo là Clark đang dùng micro và không thu gì.
+
 **Cửa sổ bị ẩn.** Orb ngừng chuyển động, tiếng ngừng phát và micro tắt. Quay lại không phát phần đã lỡ và không tự bật micro; người dùng tự bật lại. Mở lại hoặc bung Orb không bao giờ bật phần thu mà người dùng đã tắt.
 
 **Máy bị khóa hoặc ngủ.** Trong ứng dụng trên máy, micro và giọng nói của Clark tắt ngay, kể cả khi cửa sổ đang hiện, và micro của phần chỉnh ảnh cùng phần thử micro cũng vậy. Sau khi mở khóa hoặc thức dậy, cả hai vẫn tắt và Orb nói lý do. Bật micro là cả hai trở lại. Electron báo việc khóa trên macOS và Windows; trên Linux nó chỉ báo máy ngủ, nên ở đó khóa máy không tắt chúng. Trang trong trình duyệt không thấy được việc khóa máy và không nói gì về điều đó.
@@ -985,6 +987,21 @@ lại Clark làm, với những gì đang có trên canvas ở trước mặt.
    Iframe/origin sandbox, typed bridge, CSP, bounded capabilities.
 
 Tất cả lane dùng chung instance/state/action model ở host.
+
+Widget đổi chiều cao thì làm xê dịch những gì đứng quanh frame của nó, nên nó có thể đưa một nút của host vào đúng chỗ
+người dùng đang bấm. Nút của host nằm trong trang bị giữ lại khi nó đứng ở chỗ một frame widget đã đứng trong mười giây
+qua, hoặc ở chỗ người dùng vừa bấm trên một widget: nút hiện là chưa dùng được, và chỉ nhận cú bấm khi đã đứng yên ở đó
+một giây và trong một giây ngay trước đó không có cú bấm nào khác. Quy tắc này áp dụng cho nút trên thẻ duyệt và mọi thẻ
+khác của host, nút Cài đặt một gói, và mọi nút trong trang lưu tệp về máy (Tải về của tệp đính kèm, Lưu thành của thẻ
+tệp, nút xuất của bảng hay dashboard), vì tệp đó có thể do widget tạo ra. Đây là quy tắc của những câu hỏi host đặt về
+widget, áp dụng cho các nút không thể đặt tránh ra ngoài widget. Mọi nút khác của host trả lời ngay, và Stop không bao
+giờ phải chờ. Host không nghe được cú bấm bên trong frame, nên người bấm ở đó cách nhau từ một giây trở lên không được
+phân biệt với người đã dừng lại để đọc.
+
+Một nút không bao giờ trông như bấm được trong lúc nó sẽ từ chối cú bấm. Theo quy tắc này và trong các câu hỏi của host,
+nút hiện là chưa dùng được cho tới khi đã ngừng bấm một giây, nên người cứ bấm tiếp sẽ thấy nó đang bị giữ, và một chuỗi
+bấm kéo dài quá mười giây vẫn bị từ chối. Lựa chọn trong một ghi chú đã bị đổi ở chỗ khác (Lưu bản của tôi, Dùng bản mới
+hơn) cũng chờ như vậy dù thẻ đứng ở đâu, vì Lưu bản của tôi chính là nút Lưu mang tên mới.
 
 ### 8.2 Widget chrome
 
@@ -1108,6 +1125,8 @@ Effect actions đi qua host:
 - external mutation.
 
 UI phải nhìn khác nhau đủ để user hiểu “đang xem” vs “đang làm”.
+
+Lần bấm của người dùng và lời gọi của frame không giống nhau. Nút do host vẽ, yêu cầu nói và yêu cầu gõ là yêu cầu của người dùng. Widget của package hoặc MCP app chạy script riêng, nên lời gọi của nó chỉ được tính là của người dùng khi là thao tác đọc, hoặc một thao tác ghi ngay sau một lần bấm bên trong frame đó. Mọi thứ khác, và mọi thao tác phá hủy, tài chính, liên lạc hoặc thu âm/ghi hình, đều hỏi trên thẻ của host; thẻ nêu widget và có lần bấm hay không. Điều người dùng đã từ chối ở đó không được hỏi lại trong năm phút. Frame không bao giờ tự báo được lần bấm. Chi tiết: [widgets and extensions §8.2](docs/widgets-and-extensions.vi.md#82-lời-gọi-từ-script-của-frame).
 
 ---
 

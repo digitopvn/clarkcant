@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+
 import { ARTIFACT_LIMITS } from "@clarkcant/contracts";
 
+import { toolUiMeta } from "./apps.ts";
 import { acceptOutputSchema, boundedJsonObject, type McpJsonObject } from "./structured-content.ts";
 
 /**
@@ -22,18 +24,21 @@ import { acceptOutputSchema, boundedJsonObject, type McpJsonObject } from "./str
 /**
  * A tool as a server lists it.
  *
- * Fields the protocol defines and this node does not use — `title`, `_meta`, an annotation's `title`, and whatever a
- * later protocol version adds — are dropped rather than refused, so a server that speaks a newer version still lists
- * its tools. Dropped means never read: nothing a server adds here reaches a decision.
+ * Fields the protocol defines and this node does not use — `title`, an annotation's `title`, and whatever a later
+ * protocol version adds — are dropped rather than refused, so a server that speaks a newer version still lists its
+ * tools. Dropped means never read: nothing a server adds here reaches a decision.
+ *
+ * Of `_meta` only the MCP Apps UI entry is kept (`toolUiMeta`), read later through `mcpToolUi`.
  *
  * `outputSchema` is kept exactly as the server sent it, typed `unknown`, because it is untrusted until
  * `acceptOutputSchema` has checked it; a schema that fails that check is dropped and the tool stays usable.
  */
-export const mcpToolMetadataSchema = z.object({
+const listedToolSchema = z.object({
   name: z.string().min(1).max(200),
   description: z.string().max(4000).optional(),
   inputSchema: z.record(z.string(), z.unknown()),
   outputSchema: z.unknown().optional(),
+  _meta: z.unknown().optional(),
   annotations: z
     .object({
       readOnlyHint: z.boolean().optional(),
@@ -42,6 +47,10 @@ export const mcpToolMetadataSchema = z.object({
       openWorldHint: z.boolean().optional(),
     })
     .optional(),
+});
+export const mcpToolMetadataSchema = listedToolSchema.transform(({ _meta, ...tool }): z.output<typeof listedToolSchema> => {
+  const ui = toolUiMeta(_meta);
+  return ui === undefined ? tool : { ...tool, _meta: ui };
 });
 export type McpToolMetadata = z.infer<typeof mcpToolMetadataSchema>;
 
@@ -265,13 +274,25 @@ export function verifyTokenAudience(input: {
  * streamable HTTP for one that is not. Both are exercised against a real server rather than a mock.
  *
  * Metadata normalization, effect classification, tool-set digesting, auth-capability checks and
- * audience validation are implemented and tested. MCP Apps UI resource hosting is not built.
+ * audience validation are implemented and tested. MCP Apps UI metadata and resources are read by `apps.ts`; the host
+ * that renders them is the node's (`apps/runtime`), for package services only.
  */
 export interface McpTransport {
   listTools(): Promise<McpToolMetadata[]>;
   callTool(name: string, args: Record<string, unknown>): Promise<McpToolResult>;
 }
 
+export {
+  MCP_APP_MAX_HTML_BYTES,
+  MCP_APP_MAX_MESSAGE_CHARS,
+  MCP_APP_MIME_TYPE,
+  MCP_UI_EXTENSION_ID,
+  mcpToolUi,
+  readMcpAppResource,
+  type McpAppResource,
+  type McpToolUi,
+  type McpToolVisibility,
+} from "./apps.ts";
 export {
   MAX_OUTPUT_SCHEMA_CHARS,
   STRUCTURED_JSON_LIMITS,
@@ -293,6 +314,7 @@ export {
   JSON_RPC_SERVER_BUSY,
   MAX_SERVER_REQUESTS,
   MAX_MESSAGE_CHARS,
+  McpMessageTooLarge,
   type StdioMcpTransportOptions,
   type ServerHandshake,
 } from "./stdio.ts";

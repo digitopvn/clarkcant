@@ -174,9 +174,9 @@ ${PHASE_MARK_CSS}
   border: 1px solid var(--cc-border); background: transparent; color: inherit; max-width: 100%; overflow-wrap: anywhere;
 }
 .cc-artifact-button[data-primary="true"] { border-color: var(--cc-accent); font-weight: 600; }
-.cc-artifact-button:hover:not(:disabled, [aria-disabled="true"]), .cc-viewer-file-button:hover:not(:disabled) { border-color: var(--cc-focus); background: var(--cc-card); }
+.cc-artifact-button:hover:not(:disabled, [aria-disabled="true"]), .cc-viewer-file-button:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--cc-focus); background: var(--cc-card); }
 .cc-artifact-button:focus-visible, .cc-viewer-file-button:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 2px; }
-.cc-artifact-button:disabled, .cc-artifact-button[aria-disabled="true"], .cc-viewer-file-button:disabled { cursor: default; opacity: 0.6; }
+.cc-artifact-button:disabled, .cc-artifact-button[aria-disabled="true"], .cc-viewer-file-button:disabled, .cc-viewer-file-button[aria-disabled="true"] { cursor: default; opacity: 0.6; }
 /* Tables */
 .cc-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .cc-table th, .cc-table td { text-align: left; padding: var(--cc-space-xs) var(--cc-space-sm); border-bottom: var(--cc-line, 1px solid) var(--cc-border); }
@@ -354,6 +354,11 @@ ${PHASE_MARK_CSS}
 .cc-note-area:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 1px; }
 .cc-note-meta[data-note-status="draft"] { color: var(--cc-warning); }
 .cc-note-meta[data-note-status="conflict"] { color: var(--cc-danger); }
+.cc-note-newer {
+  margin: 0; max-height: 12rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  padding: var(--cc-space-sm); border-inline-start: 2px solid var(--cc-danger); background: var(--cc-elevated);
+}
+.cc-note-newer:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 1px; }
 /* "saved" stays muted: the save is optimistic until the host confirms it, so it is not shown as a success. */
 .cc-note-meta { font-size: var(--cc-text-label); color: var(--cc-text-muted); }
 

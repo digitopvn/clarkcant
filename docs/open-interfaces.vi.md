@@ -1148,14 +1148,14 @@ người dùng mở với dữ liệu khác. Nội dung gửi và câu trả l�
 | Method | Path | Nội dung gửi và câu trả lời |
 |---|---|---|
 | GET | `/saved-tools` · `/saved-tools/{id}?version=` | `{ tools }`, hoặc một công cụ kèm các phiên bản và việc node này có vẽ được nó không |
-| POST | `/saved-tools/draft` | `{ instanceId }` — lưu mini-app đó thì giữ gì và bỏ gì; không lưu gì |
-| POST | `/saved-tools` | Lưu. `409 SAVED_TOOL_WORDS_REPEAT_DATA` cho đến khi mỗi từ lặp lại giá trị dữ liệu được sửa hoặc được chọn giữ |
+| POST | `/saved-tools/draft` | `{ instanceId }` — lưu mini-app đó thì giữ gì và bỏ gì; `contents` liệt kê các phần mã, diff, cây, sơ đồ và tài liệu; không lưu gì |
+| POST | `/saved-tools` | Lưu. Phần trong `contents` bị bỏ ra trừ khi `keepContent` nêu tên; khi đó nội dung nó đang hiện được giữ trên node này. `409 SAVED_TOOL_WORDS_REPEAT_DATA` cho đến khi mỗi từ lặp lại giá trị dữ liệu được sửa hoặc được chọn giữ |
 | POST | `/saved-tools/{id}/versions` · `/restore` · `/undo` | Mỗi lệnh thêm một phiên bản và không sửa phiên bản nào. Bắt buộc có `expectedVersion`; `409 SAVED_TOOL_CHANGED` khi đó không còn là phiên bản mới nhất |
 | GET | `/saved-tools/{id}/diff?from=&to=` | Hai phiên bản khác nhau ở đâu |
 | POST | `/saved-tools/{id}/preview` | `{ sources, bindings?, words?, allow? }` — cột nào vào trường nào, giá trị ví dụ, và còn gì chưa rõ; không lưu gì. Khi không mở được, `reasons` nêu lý do dưới dạng dữ liệu ([`SavedToolReason`](../packages/contracts/src/saved-tools.ts)) để client viết bằng ngôn ngữ của người dùng; `problems` là chữ tiếng Anh cho lập trình viên |
 | POST | `/saved-tools/{id}/open` · `/variant` | Mở thành một view mới trong cuộc trò chuyện (một lần cho mỗi `requestId`), hoặc lưu cách khớp thành công cụ riêng không kèm dữ liệu. `409 SAVED_TOOL_NOT_READY` khi còn câu hỏi |
 | POST | `/saved-tools/{id}/clone` · `/undelete`; DELETE `/saved-tools/{id}` | Nhân bản, xoá, lấy lại. Công cụ đã xoá lấy lại được trong 30 ngày; sau đó nó bị xoá hẳn khi có công cụ khác được lưu hoặc xoá |
-| GET | `/saved-tools/{id}/export` | Tệp công cụ. `409 SAVED_TOOL_NOT_PORTABLE` nêu từng đường dẫn, token, thông tin cá nhân, dòng mẫu, mã hoặc liên kết trong đó |
+| GET | `/saved-tools/{id}/export` | Tệp công cụ, không có các phần giữ nội dung riêng; `/variant` cũng bỏ chúng. `409 SAVED_TOOL_NOT_PORTABLE` nêu từng đường dẫn, token, thông tin cá nhân, dòng mẫu, mã hoặc liên kết trong đó, còn `409 SAVED_TOOL_NOTHING_PORTABLE` cho biết không còn phần nào để đưa vào tệp |
 | POST | `/saved-tools/import/check` · `/import` | Đọc tệp và nói trong đó có gì, rồi mới giữ. Tệp đã bị sửa, quá lớn hoặc có trường lạ bị từ chối toàn bộ; tệp ở định dạng mới hơn chỉ hiện bằng chữ |
 
 Mọi thao tác ghi và việc xuất tệp là **chỉ dành cho người**. Cột ở đơn vị khác không bao giờ được đổi nếu người dùng chưa
@@ -1764,6 +1764,10 @@ câu trả lời nào mang đường dẫn.
 | POST | `/conversations/{id}/widgets/{instanceId}/artifacts/{artifactId}/finalize` | – cố định các byte sau khi đối chiếu chúng với kiểu đã khai báo |
 | POST | `/conversations/{id}/widgets/{instanceId}/artifacts/{artifactId}/attach` | `{ name? }` – `201 { artifactRef, attachmentRef }` qua luồng đính kèm; người dùng gửi nó cùng tin nhắn kế tiếp. `name` là tên tệp widget đề xuất, được node làm sạch, giống như node làm sạch tên riêng của artifact khi không có `name` (`name` không phải chuỗi sẽ nhận `400 INVALID_SCHEMA`). Lần đính kèm đầu tiên quyết định tên: đính kèm lại cùng artifact đó sẽ trả về đúng tệp đính kèm ấy, dù đề xuất `name` nào |
 | DELETE | `/conversations/{id}/widgets/{instanceId}/artifacts/{artifactId}` | – bỏ một tệp instance này đã tạo, cùng byte của nó trừ khi một tệp đính kèm hoặc bản ghi khác vẫn trỏ tới; tệp của instance khác là `403 ARTIFACT_NOT_CREATOR` |
+| GET | `/conversations/{id}/widgets/{instanceId}/draft` | – `{ version, draft?, baseRevision?, savedAt? }`: những gì đã gõ vào ghi chú hoặc form mà chưa lưu. **Chỉ người dùng** |
+| PUT | `/conversations/{id}/widgets/{instanceId}/draft` | `{ expectedVersion, draft, baseRevision? }`, `draft: null` để bỏ; `200 { version }`, hoặc `409 DRAFT_CHANGED` kèm bản đang giữ. Chỉ `canvas.note@1` và `canvas.form@1` (`400 DRAFT_UNSUPPORTED`). Bản nháp của form có thể ghi `awaitingApproval`, là lần phê duyệt mà các giá trị đã gửi đang chờ; khi việc đó đã chạy, lần đọc kế tiếp sẽ bỏ bản nháp. **Chỉ người dùng** |
+| PUT | `/conversations/{id}/pins/{pinId}/refresh-policy` | `{ refreshPolicy: "on-open" \| "bounded-interval" }` — quyền thường trực người dùng cấp để một view đã ghim được cập nhật, và thu lại quyền đó. **Chỉ người dùng** |
+| POST | `/conversations/{id}/pins/{pinId}/refresh` | – `{ allowed, nextInMs? }`: view đã ghim có được tự đọc lại lúc này không, tối đa 15 phút một lần cho mỗi pin; không có quyền thì `{ allowed: false }`. **Chỉ người dùng** |
 
 **Trên bề mặt máy, năm route ghi đi qua chính sách thực thi.** Tạo, ghi chunk, chốt, đính kèm và bỏ tệp là việc của
 widget. App của chính người dùng vẫn gọi chúng như trước. Khi MCP, relay WebSocket hoặc `clarkcant api` mang một lời gọi
@@ -2019,6 +2023,7 @@ cuộc hội thoại bằng frame widget dùng trong bản chính thức. Dạng
 | `POST /widget-dev/sessions` `{ "root", "conversationId"?, "widgetId"? }` | Bắt đầu theo dõi `root` (đường dẫn tuyệt đối trên node). Trả `201` kèm phiên sau khi lần dựng đầu tiên đã chạy và đã được kích hoạt trong phạm vi chính sách cho phép. Có `conversationId` thì widget được đặt vào đó (ghim mở) ngay khi một generation chạy. Bắt đầu một thư mục đã có phiên bị dừng sẽ tiếp tục chính phiên đó. |
 | `GET /widget-dev/sessions` | `{ sessions: [...] }`. |
 | `GET /widget-dev/sessions/:id` | Một phiên: `latest` (bản dựng tốt mới nhất), `running` (generation node đang chạy), `activation` (`active`, `awaiting-approval` kèm `approvalId`, `refused` kèm `code` và `message`, hoặc `none`), `lastBuild` (kèm `diagnostics` khi lỗi), `showingLastKnownGood`, `placed`, và với phiên đã dừng là `stopReason` (`requested`, `watch-failed`, `folder-gone`, `capacity` hoặc `root-refused`, lý do có thể kèm `stopCode`; xem bên dưới). Việc đọc không thay đổi gì: nó không dựng, không cài và không theo một câu trả lời. Phiên tự theo câu trả lời từ hộp thư trong khoảng hai giây. |
+| `GET /widget-dev/sessions/:id/fixtures` | `{ generation?, fixtures: [{ id, props }] }`: các fixture của bản dựng đang chạy, `default` đứng đầu, để xem thử các trạng thái của widget. Khi không có gì đang chạy thì không có `generation` và danh sách rỗng. Việc đọc không thay đổi gì. |
 | `DELETE /widget-dev/sessions/:id` | Dừng theo dõi (`stopReason: "requested"`). Generation đang chạy vẫn được cài và vẫn hiển thị ở nơi nó đã được đặt. |
 | `POST /widget-dev/sessions/:id/rebuild` | Dựng thư mục ngay. `409 SESSION_STOPPED` với phiên đã dừng. |
 | `POST /widget-dev/sessions/:id/place` `{ "conversationId", "widgetId"? }` | Đặt widget đang chạy vào một cuộc hội thoại. |
@@ -2278,6 +2283,11 @@ lần ghi cũ hơn) cùng state và revision node đang giữ. `sequence` không
 nhận `400 INVALID_SCHEMA`; mọi binding khác nhận `400 UNSUPPORTED_ACTION`, và mọi giá trị `variant` khác nhận
 `400 INVALID_SCHEMA`. Xem [phát triển widget §8.11](widget-development.vi.md#811-widget-media-và-trạng-thái-semantic).
 
+`framePress` (tuỳ chọn, chuỗi tối đa 64 ký tự) là tên của lần bấm mà chính trang của node đã thấy người dùng thực hiện bên trong frame đang vẽ widget. Các lời gọi gửi cùng một tên đứng trên cùng một lần bấm, và một lần bấm chỉ cho một lời gọi có thay đổi dữ liệu chạy mà không hỏi. Node chỉ đọc trường này từ request mang dấu composer của trang; với mọi bên gọi khác, và khi không có trường này, lời gọi tới binding do frame vẽ được quyết định như không có lần bấm ([widgets and extensions §8.2](widgets-and-extensions.vi.md#82-lời-gọi-từ-script-của-frame)). Trường này không ảnh hưởng tới widget do host vẽ.
+
+Nút lưu của ghi chú là view operation `note.save` với input `{ body, baseRevision }`, trong đó `baseRevision` là revision
+đã lưu mà chữ đó được gõ đè lên. Giá trị cũ hơn revision của ghi chú nhận `409 NOTE_CHANGED` và không lưu gì.
+
 Một lời gọi thường gọi tới capability của service trả `200 { outcome: "done", output, structuredContent? }` cùng các
 trường ở trên. `output` là phần chữ service trả về, như trước. `structuredContent` là trường bổ sung, tuỳ chọn: object
 JSON mà service trả về trong `structuredContent` của MCP, khi node giữ lại nó. Node bỏ nó, và ghi lý do vào `output`,
@@ -2398,7 +2408,9 @@ chúng không được là đường vòng qua route đó; gỡ một credential
 một client AI nói được "lần push đó đã thành công" thì có thể tự gỡ trạng thái chưa rõ của task của chính nó rồi tự
 báo là đã xong). Xuất một bảng ra file CSV
 (`POST /conversations/{id}/widgets/{instanceId}/export`) cũng bị các relay đó từ chối: file được viết cho người đang
-xem bảng, không trao cho một client máy. Lưu artifact của một widget ra tệp
+xem bảng, không trao cho một client máy. Đọc hoặc ghi những gì đã gõ vào ghi chú hoặc form mà chưa lưu
+(`GET` và `PUT /conversations/{id}/widgets/{instanceId}/draft`) cũng bị từ chối: chữ chưa gửi là của người dùng cho tới
+khi họ lưu hoặc gửi. Lưu artifact của một widget ra tệp
 (`POST /artifacts/{artifactId}/export`) và giao cho widget một tệp người dùng đã chọn
 (`POST /conversations/{id}/widgets/{instanceId}/artifacts/pick`) cũng bị từ chối như vậy. Điều bị giữ lại là hành động,
 không phải dữ liệu: lưu là người dùng chọn giữ một tệp, và một client máy vẫn đọc được byte của artifact đã cố định qua

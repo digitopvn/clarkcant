@@ -159,7 +159,7 @@ export function reviewDetachedBootstrap(payload) {
  * The fields are named, so the payload cannot carry an owner token, a conversation id or a gateway URL: those are
  * the host's, and a relay that accepted them would be a window invoking anything.
  */
-const INTENT_FIELDS = Object.freeze(["instanceRef", "actionBindingId", "expectedRevision", "input", "invocationId"]);
+const INTENT_FIELDS = Object.freeze(["instanceRef", "actionBindingId", "expectedRevision", "input", "invocationId", "framePress"]);
 
 /**
  * The limits the host holds every relay to: a bucket per verb, a ceiling on how many calls wait at once, and a size per
@@ -288,6 +288,10 @@ export function reviewDetachedIntent(payload) {
   // The frame's own idempotency key, so a press it retries is one effect; absent, the host makes one per attempt.
   if (payload.invocationId !== undefined && !isId(payload.invocationId)) {
     return { ok: false, reason: "an intent's invocation id must be a short string" };
+  }
+  // What the window's page saw, not what its frame said; the node honours it only from a press.
+  if (payload.framePress !== undefined && (typeof payload.framePress !== "string" || payload.framePress === "" || payload.framePress.length > 64)) {
+    return { ok: false, reason: "an intent's frame press must be a short string" };
   }
   const bytes = jsonBytes(payload);
   if (bytes === undefined || bytes > RELAY_LIMITS.intent.maxBytes) {

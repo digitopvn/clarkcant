@@ -12,6 +12,7 @@ import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, 
  *                                            answers once the first build has run and been activated as far as the policy allows
  *   GET    /widget-dev/sessions              every session on this node
  *   GET    /widget-dev/sessions/:id          one session: its newest build, what runs, and whether that is the last good build
+ *   GET    /widget-dev/sessions/:id/fixtures the running build's fixtures, for a preview of the widget's states
  *   DELETE /widget-dev/sessions/:id          stop watching; what runs keeps running where it was placed
  *   POST   /widget-dev/sessions/:id/rebuild  build the folder now
  *   POST   /widget-dev/sessions/:id/place    place the running widget in a conversation (`{ conversationId, widgetId? }`)
@@ -94,6 +95,12 @@ export async function handleWidgetDevRoutes(deps: WidgetDevRouteDeps): Promise<G
     }
     if (method === "DELETE") return answer(await sessions.stop(sessionId));
     return fail(405, "METHOD_NOT_ALLOWED", "use GET or DELETE");
+  }
+
+  if (segments.length === 4 && segments[3] === "fixtures") {
+    if (method !== "GET") return fail(405, "METHOD_NOT_ALLOWED", "use GET");
+    const fixtures = sessions.fixtures(sessionId);
+    return fixtures === undefined ? fail(404, "SESSION_NOT_FOUND", "there is no such widget dev session on this node") : json(200, fixtures);
   }
 
   if (segments.length === 4 && segments[3] === "rebuild") {

@@ -46,6 +46,8 @@ import {
   readArtifactViewer,
   type ArtifactRef,
   emptyValueOf,
+  MAX_TEXT_LENGTH,
+  NOTE_BODY_MAX,
   eventDayCount,
   eventsOnDay,
   fieldFromProps,
@@ -326,8 +328,10 @@ export interface RendererProps {
    * Absent where there is no such message (a preview in the library).
    */
   statedAt?: string | undefined;
+  /** The values are the data a saved tool was given: a card says so where it would say "As Clark stated". */
+  fromGivenData?: boolean | undefined;
   /**
-   * The props are a fixture shown in the widget library, not anything Clark said.
+   * The props are a fixture shown in the widget library, or a saved tool's kept example rows: not anything Clark said.
    *
    * A card that would say "As Clark stated" in a conversation says "Sample" instead, so a preview never claims words
    * nobody wrote.
@@ -961,6 +965,7 @@ function DataTable({ props, dataset, state, onAction, onStateChange, onViewRepor
               type="button"
               className="cc-action cc-table-export"
               data-table-export="true"
+              data-press-guard="true"
               disabled={exportReason !== undefined || exporting}
               aria-describedby={exportReason === undefined ? undefined : exportReasonId}
               onClick={() => onAction?.("export.requested", { ...tableExportRequest(computed) })}
@@ -1159,75 +1164,96 @@ function DataTable({ props, dataset, state, onAction, onStateChange, onViewRepor
 function Note({ props, state, onStateChange, onAction }: RendererProps): ReactElement {
   const t = useT();
   const title = String(props.title ?? t("widgets.note.title"));
-  const initialBody = typeof state?.body === "string" ? state.body : String(props.body ?? "");
-  const serverRevision = typeof state?.revision === "number" ? state.revision : 0;
+  const saved = typeof state?.body === "string" ? state.body : String(props.body ?? "");
+  const revision = typeof state?.revision === "number" ? state.revision : 0;
+  const kept = typeof state?.draft === "string" ? state.draft : undefined;
+  // A host that keeps drafts holds the words being typed; without one they stay here.
+  const [local, setLocal] = useState<string | undefined>(undefined);
+  const text = (onStateChange === undefined ? local : kept) ?? saved;
+  const newerId = useId();
 
-  const [draft, setDraft] = useSurfaceViewState("note.draft", initialBody);
-  const [revision, setRevision] = useState(serverRevision);
-  const [conflict, setConflict] = useState(false);
-  const [saved, setSaved] = useState(false);
-
-  const dirty = draft !== initialBody;
-  const status = useMemo(() => {
-    if (conflict) return "conflict";
-    if (dirty) return "draft";
-    if (saved) return "saved";
-    return "idle";
-  }, [conflict, dirty, saved]);
+  const dirty = text !== saved;
+  const { pending, message, tone, unavailableReason } = actionStatus(state);
+  const typedOver = typeof state?.draftBase === "number" ? state.draftBase : revision;
+  // Saved elsewhere since these words were typed: the person sees both and chooses before anything is replaced. This
+  // outranks a refusal of the last press, which is usually how it was found out.
+  const conflicted = dirty && unavailableReason === undefined && typedOver < revision;
+  const status = pending
+    ? "saving"
+    : conflicted
+      ? "conflict"
+      : tone === "refused" && message !== undefined
+        ? "refused"
+        : unavailableReason !== undefined
+          ? "unavailable"
+          : dirty
+            ? "draft"
+            : revision > 0
+              ? "saved"
+              : "idle";
+  const discard = (): void => {
+    setLocal(undefined);
+    onStateChange?.({ draft: undefined });
+  };
 
   return (
     <Frame title={title} dataset={undefined} role="note">
       <>
         <textarea
           className="cc-note-area"
-          value={draft}
+          value={text}
+          maxLength={NOTE_BODY_MAX}
           aria-label={t("widgets.note.bodyAria")}
           placeholder={t("widgets.note.placeholder")}
           onChange={(event) => {
-            // The draft lives locally until it is saved, so a failed save cannot lose text.
-            setDraft(event.target.value);
-            setSaved(false);
+            setLocal(event.target.value);
+            onStateChange?.({ draft: event.target.value });
           }}
         />
         <div className="cc-note-meta" data-note-status={status} role="status">
-          {status === "draft" && t("widgets.note.unsaved")}
-          {status === "saved" && t("widgets.note.saved")}
-          {status === "idle" &&
-            (revision === 0 ? t("widgets.note.neverSaved") : t("widgets.note.currentRevision").replace("{revision}", String(revision)))}
+          {status === "saving" && t("widgets.action.pending")}
+          {status === "refused" && message}
+          {status === "unavailable" && unavailableReason}
           {status === "conflict" && t("widgets.note.conflict")}
+          {status === "draft" && (state?.draftSave === "kept" ? t("widgets.note.draftKept") : t("widgets.note.unsaved"))}
+          {status === "saved" && t("widgets.note.currentRevision").replace("{revision}", String(revision))}
+          {status === "idle" && t("widgets.note.neverSaved")}
         </div>
+        {conflicted && (
+          <div data-note-newer="true">
+            <p className="cc-freshness" id={newerId}>
+              {t("widgets.note.newerLabel")}
+            </p>
+            <blockquote className="cc-note-newer" aria-labelledby={newerId} tabIndex={0}>
+              {saved === "" ? t("widgets.note.newerEmpty") : saved}
+            </blockquote>
+          </div>
+        )}
         <div className="cc-card-actions">
           <button
             type="button"
             className="cc-action"
             data-emphasis="primary"
-            disabled={!dirty}
-            onClick={() => {
-              // A save reports the revision the user actually saw. If the server has moved
-              // on, the save is refused and the draft is preserved rather than overwritten.
-              onStateChange?.({ body: draft, revision: revision + 1 });
-              onAction?.("save.requested", { body: draft, expectedRevision: revision });
-              setRevision((current) => current + 1);
-              setSaved(true);
-              setConflict(false);
-              onAction?.("draft.changed", { length: draft.length });
-            }}
+            // In a conflict this same button replaces the newer words, so a press meant for Save must not reach it.
+            data-press-deliberate={conflicted ? "true" : undefined}
+            // Saved only by the node: a copy with nowhere to save offers no working button.
+            disabled={!dirty || pending || onAction === undefined || unavailableReason !== undefined}
+            // In a conflict the newer note has been shown, so saving over it is the person's own choice.
+            onClick={() => onAction?.("save.requested", { body: text, baseRevision: conflicted ? revision : typedOver })}
           >
-            {t("widgets.note.save")}
+            {t(conflicted ? "widgets.note.saveMine" : "widgets.note.save")}
           </button>
           <button
             type="button"
             className="cc-action"
-            // Nothing to discard until there is a draft or a conflict; an enabled button that changes nothing
-            // is a control that looks usable before its action exists.
-            disabled={!dirty && !conflict}
-            onClick={() => {
-              // Explicit conflict resolution: fetch the newer body rather than guessing.
-              setConflict(false);
-              setDraft(initialBody);
-            }}
+            // In a conflict this throws the person's own words away.
+            data-press-deliberate={conflicted ? "true" : undefined}
+            // Nothing to discard until there is a draft; an enabled button that changes nothing is a control that looks
+            // usable before its action exists.
+            disabled={!dirty || pending}
+            onClick={discard}
           >
-            {t("widgets.note.discard")}
+            {t(conflicted ? "widgets.note.useSaved" : "widgets.note.discard")}
           </button>
         </div>
       </>
@@ -2906,6 +2932,18 @@ function PlayerWaiting(props: {
   );
 }
 
+type VideoTrouble = "unplayable" | "noPicture";
+
+/**
+ * What the browser made of a video it was given, when something is wrong. The node checks that a container holds a
+ * picture track and decodes nothing, so only the browser knows whether it can play the file's codecs.
+ */
+export function videoTrouble(video: { error: unknown; readyState: number; videoWidth: number }): VideoTrouble | undefined {
+  if (video.error !== null) return "unplayable";
+  // The metadata is read and there is no picture size: the sound may play, but this browser cannot draw the picture.
+  return video.readyState >= 1 && video.videoWidth === 0 ? "noPicture" : undefined;
+}
+
 function LocalVideo({ props, imageUrl, mediaUrls, state, onAction }: RendererProps): ReactElement {
   const t = useT();
   const ref = String(props.videoRef ?? "");
@@ -2916,6 +2954,11 @@ function LocalVideo({ props, imageUrl, mediaUrls, state, onAction }: RendererPro
   const poster = posterRef === "" ? undefined : imageUrl?.(posterRef);
   const { mediaRef, handlers } = useMediaPlayback<HTMLVideoElement>(state, onAction, pressedPlay);
   useFocusWhenShown(mediaRef, source.kind === "ready", started);
+  // Held with the source it was found on, so new bytes are judged afresh.
+  const [trouble, setTrouble] = useState<{ url: string; kind: VideoTrouble | undefined }>();
+  const url = source.kind === "ready" ? source.url : "";
+  const found = trouble?.url === url ? trouble.kind : undefined;
+  const judge = (video: HTMLVideoElement): void => setTrouble({ url, kind: videoTrouble(video) });
 
   return (
     <Frame title={title} dataset={undefined} role="media">
@@ -2941,11 +2984,21 @@ function LocalVideo({ props, imageUrl, mediaUrls, state, onAction }: RendererPro
             preload="metadata"
             ref={mediaRef}
             {...handlers}
+            onLoadedMetadata={(event) => {
+              handlers.onLoadedMetadata(event);
+              judge(event.currentTarget);
+            }}
+            onError={(event) => judge(event.currentTarget)}
+            onResize={(event) => judge(event.currentTarget)}
             src={source.url}
             {...(poster === undefined ? {} : { poster })}
             aria-label={alt}
             data-video-ref={ref}
           />
+          {/* Drawn empty from the start, so what is said later is announced. */}
+          <p className="cc-freshness" role="status" data-video-trouble={found} style={{ margin: 0 }}>
+            {found === "unplayable" ? t("widgets.video.unplayable") : found === "noPicture" ? t("widgets.video.noPicture") : ""}
+          </p>
           <figcaption className="cc-freshness">{alt}</figcaption>
         </figure>
       )}
@@ -2976,6 +3029,11 @@ function LocalAudio({ props, imageUrl, mediaUrls, state, onAction }: RendererPro
   const { source, started, start, observe, pressedPlay } = usePlayerSource(audio?.audioRef ?? "", imageUrl, mediaUrls);
   const { mediaRef, handlers } = useMediaPlayback<HTMLAudioElement>(state, onAction, pressedPlay);
   useFocusWhenShown(mediaRef, source.kind === "ready", started);
+  // The node reads an audio file's container and decodes nothing, so only the browser knows whether it can play it.
+  // Held as the source it failed on, so new bytes are judged afresh.
+  const [failedUrl, setFailedUrl] = useState<string>();
+  const url = source.kind === "ready" ? source.url : undefined;
+  const unplayable = url !== undefined && failedUrl === url;
   const describe = useCallback(
     (hidden: HiddenCharacter) => t(HIDDEN_TITLE[hidden.kind]).replace("{codePoint}", hidden.codePoint),
     [t],
@@ -3009,7 +3067,11 @@ function LocalAudio({ props, imageUrl, mediaUrls, state, onAction }: RendererPro
         />
       ) : (
         <figure className="cc-audio" data-audio-state="ready" data-media-state="ready">
-          <audio controls preload="metadata" ref={mediaRef} {...handlers} src={source.url} aria-label={audio.title} data-audio-ref={audio.audioRef} />
+          <audio controls preload="metadata" ref={mediaRef} {...handlers} onError={() => setFailedUrl(source.url)} src={source.url} aria-label={audio.title} data-audio-ref={audio.audioRef} />
+          {/* Drawn empty from the start, so what is said later is announced. */}
+          <p className="cc-freshness" role="status" data-audio-trouble={unplayable ? "unplayable" : undefined} style={{ margin: 0 }}>
+            {unplayable ? t("widgets.audio.unplayable") : ""}
+          </p>
           {facts.length > 0 && <figcaption className="cc-freshness">{facts.join(" · ")}</figcaption>}
         </figure>
       )}
@@ -3343,6 +3405,12 @@ function FieldControl({ field, value, onChange, onBlur, error, controlId, disabl
           {error}
         </p>
       )}
+      {/* The control takes no more, so a paste that was cut short is said rather than left to be noticed. */}
+      {field.kind === "text" && textOf(value).length >= MAX_TEXT_LENGTH && (
+        <p className="cc-field-help" role="status" data-field-full={field.name}>
+          {t("widgets.field.maxChars").replace("{n}", String(MAX_TEXT_LENGTH))}
+        </p>
+      )}
     </>
   );
   const options = field.options ?? [];
@@ -3379,6 +3447,8 @@ function FieldControl({ field, value, onChange, onBlur, error, controlId, disabl
             id={controlId}
             className="cc-field-input"
             rows={3}
+            // Longer text than this can be neither kept as a draft nor sent.
+            maxLength={MAX_TEXT_LENGTH}
             value={textOf(value)}
             placeholder={field.placeholder}
             disabled={disabled}
@@ -3391,6 +3461,7 @@ function FieldControl({ field, value, onChange, onBlur, error, controlId, disabl
             id={controlId}
             className="cc-field-input"
             type="text"
+            maxLength={MAX_TEXT_LENGTH}
             value={textOf(value)}
             placeholder={field.placeholder}
             disabled={disabled}
@@ -3417,7 +3488,7 @@ function FieldControl({ field, value, onChange, onBlur, error, controlId, disabl
             const raw = event.currentTarget.value;
             const parsed = Number(raw);
             // Text that is not a number is kept as typed, so the rule can say so instead of the value vanishing.
-            onChange(raw === "" ? undefined : Number.isFinite(parsed) ? parsed : raw);
+            onChange(raw === "" ? undefined : Number.isFinite(parsed) ? parsed : raw.slice(0, MAX_TEXT_LENGTH));
           }}
           onBlur={onBlur}
           {...aria}
@@ -4459,7 +4530,7 @@ function FileArtifactControls({ artifactRef, name, host }: { artifactRef: Artifa
         >
           {preview.state === "opening" ? t("widgets.file.opening") : expanded ? t("widgets.file.closePreview") : t("widgets.file.open")}
         </button>
-        <button type="button" className="cc-viewer-file-button" data-file-save="true" disabled={saving} onClick={() => void save()}>
+        <button type="button" className="cc-viewer-file-button" data-file-save="true" data-press-guard="true" disabled={saving} onClick={() => void save()}>
           {saving ? t("widgets.file.saving") : t("widgets.file.saveAs")}
         </button>
       </div>
@@ -5602,17 +5673,20 @@ function statedTime(locale: string, at: Date): string {
  * day the model named; an instant carries its offset and is shown in the reader's own timezone, which is the moment it
  * names. "As Clark stated at 09:30" when `stated` is asked for: the time the message was kept, so a card that looks
  * like a reading says it is what Clark wrote then. A progress card always says it; a status card says it when it has no
- * "as of". A fixture in the library says "Sample" there instead: nobody stated it.
+ * "as of". A fixture in the library or a saved tool's kept example says "Sample" there instead: nobody stated it. A
+ * card a saved tool filled from the data it was given says the values are from that data.
  */
 function Provenance({
   asOf,
   stated,
   statedAt,
+  fromGivenData,
   sample,
 }: {
   asOf: string | undefined;
   stated: boolean;
   statedAt: string | undefined;
+  fromGivenData?: boolean | undefined;
   sample: boolean | undefined;
 }): ReactElement | null {
   const t = useT();
@@ -5634,7 +5708,9 @@ function Provenance({
       {asOfText !== undefined && <time dateTime={asOf}>{asOfText}</time>}
       {asOfText !== undefined && stated && " · "}
       {stated &&
-        (sample === true ? (
+        (fromGivenData === true ? (
+          <span data-status-given="">{t("widgets.status.fromYourData")}</span>
+        ) : sample === true ? (
           <span data-status-sample="">{t("widgets.status.sample")}</span>
         ) : statedText !== undefined ? (
           <time dateTime={statedAt} data-status-stated-at={statedAt}>
@@ -5647,7 +5723,7 @@ function Provenance({
   );
 }
 
-function StatusCardView({ props, statedAt, sample }: RendererProps): ReactElement {
+function StatusCardView({ props, statedAt, fromGivenData, sample }: RendererProps): ReactElement {
   const t = useT();
   const content = useMemo(() => readStatusCard("status", props), [props]);
   const title = typeof props.title === "string" && props.title !== "" ? props.title : t("widgets.status.title");
@@ -5678,12 +5754,12 @@ function StatusCardView({ props, statedAt, sample }: RendererProps): ReactElemen
           {detail !== undefined && detail !== "" && <p className="cc-status-card-detail">{detail}</p>}
         </div>
       </div>
-      <Provenance asOf={asOf} stated={asOf === undefined} statedAt={statedAt} sample={sample} />
+      <Provenance asOf={asOf} stated={asOf === undefined} statedAt={statedAt} fromGivenData={fromGivenData} sample={sample} />
     </Frame>
   );
 }
 
-function ProgressCardView({ props, statedAt, sample }: RendererProps): ReactElement {
+function ProgressCardView({ props, statedAt, fromGivenData, sample }: RendererProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   const content = useMemo(() => readStatusCard("progress", props), [props]);
@@ -5732,7 +5808,7 @@ function ProgressCardView({ props, statedAt, sample }: RendererProps): ReactElem
             {figure}
           </span>
         </div>
-        <Provenance asOf={card.asOf} stated statedAt={statedAt} sample={sample} />
+        <Provenance asOf={card.asOf} stated statedAt={statedAt} fromGivenData={fromGivenData} sample={sample} />
       </Frame>
     );
   }
@@ -5766,7 +5842,7 @@ function ProgressCardView({ props, statedAt, sample }: RendererProps): ReactElem
           </li>
         ))}
       </ol>
-      <Provenance asOf={card.asOf} stated statedAt={statedAt} sample={sample} />
+      <Provenance asOf={card.asOf} stated statedAt={statedAt} fromGivenData={fromGivenData} sample={sample} />
     </Frame>
   );
 }
@@ -5842,7 +5918,7 @@ function timelineDayLabel(locale: string, day: string): string {
  * Text that holds a hidden character is drawn with each one as a marker instead of applied: the node refuses them when
  * the timeline is placed, and a timeline stored before a rule tightened still reads the way it is stored.
  */
-function ActivityTimeline({ props, state, onAction, onStateChange, statedAt, sample }: RendererProps): ReactElement {
+function ActivityTimeline({ props, state, onAction, onStateChange, statedAt, fromGivenData, sample }: RendererProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   const namedZone = typeof props.timezone === "string" && props.timezone !== "" ? props.timezone : undefined;
@@ -6101,7 +6177,7 @@ function ActivityTimeline({ props, state, onAction, onStateChange, statedAt, sam
           </details>
         )}
       </div>
-      <Provenance asOf={undefined} stated statedAt={statedAt} sample={sample} />
+      <Provenance asOf={undefined} stated statedAt={statedAt} fromGivenData={fromGivenData} sample={sample} />
     </Frame>
   );
 }

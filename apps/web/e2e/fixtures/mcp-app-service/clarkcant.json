@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 2,
+  "id": "com.example.tally",
+  "version": "1.0.0",
+  "displayName": "Tally",
+  "description": "A service whose results are drawn by its own MCP app.",
+  "hostApi": {
+    "min": 1,
+    "max": 1
+  },
+  "facets": [
+    {
+      "kind": "tools",
+      "id": "com.example.tally.service",
+      "entry": "service/server.mjs",
+      "isolation": "service",
+      "protocol": "mcp-stdio",
+      "capabilities": [
+        {
+          "tool": "show_tally",
+          "ref": "com.example.tally.show@1",
+          "summary": "Show the tally the service keeps",
+          "effectCategory": "read"
+        },
+        {
+          "tool": "add_to_tally",
+          "ref": "com.example.tally.add@1",
+          "summary": "Add to the tally",
+          "effectCategory": "local-write"
+        },
+        {
+          "tool": "wipe_tally",
+          "ref": "com.example.tally.wipe@1",
+          "summary": "Delete the tally history",
+          "effectCategory": "destructive"
+        },
+        {
+          "tool": "reset_tally",
+          "ref": "com.example.tally.reset@1",
+          "summary": "Reset the tally to zero",
+          "effectCategory": "local-write"
+        }
+      ]
+    }
+  ],
+  "requestedCapabilities": [],
+  "permissions": {
+    "networkOrigins": [],
+    "filesystem": [],
+    "microphone": false,
+    "camera": false,
+    "lifecycleScripts": []
+  },
+  "platforms": [
+    "darwin-arm64",
+    "linux-x64",
+    "win32-x64",
+    "web"
+  ],
+  "publisher": {
+    "id": "example",
+    "sourceUrl": "https://example.com",
+    "license": "MIT"
+  },
+  "dependencies": []
+}

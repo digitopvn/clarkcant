@@ -206,6 +206,7 @@ export function SavedToolView({ api, view, hasConversation, onView, onOpen }: {
         {!older && <ToolButton name="delete" blocked={busy} onPress={() => void remove()}>{t("savedTools.tool.delete")}</ToolButton>}
       </div>
       {recipe?.sample !== undefined && <p className="cc-panel-note">{t("savedTools.tool.sampleNote")}</p>}
+      {recipe?.kept !== undefined && <p className="cc-panel-note" data-saved-tool-kept-content="true">{t("savedTools.tool.contentNote")}</p>}
 
       {recipe !== undefined && recipe.inputs.length > 0 && (
         <section className="cc-saved-tool-part">

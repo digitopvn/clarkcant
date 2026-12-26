@@ -1125,14 +1125,14 @@ file is [saved-tool-file.ts](../packages/contracts/src/saved-tool-file.ts). Ever
 | Method | Path | Body and answer |
 |---|---|---|
 | GET | `/saved-tools` · `/saved-tools/{id}?version=` | `{ tools }`, or one tool with its versions and whether this node can draw it |
-| POST | `/saved-tools/draft` | `{ instanceId }` — what saving that mini-app would keep and leave out; stores nothing |
-| POST | `/saved-tools` | Save it. `409 SAVED_TOOL_WORDS_REPEAT_DATA` until every word that repeats a data value is changed or kept by name |
+| POST | `/saved-tools/draft` | `{ instanceId }` — what saving that mini-app would keep and leave out; `contents` lists its code, diff, tree, diagram and document parts; stores nothing |
+| POST | `/saved-tools` | Save it. A part in `contents` is left out unless `keepContent` names it; then what it shows is kept on this node. `409 SAVED_TOOL_WORDS_REPEAT_DATA` until every word that repeats a data value is changed or kept by name |
 | POST | `/saved-tools/{id}/versions` · `/restore` · `/undo` | Each adds a version and changes none. `expectedVersion` is required; `409 SAVED_TOOL_CHANGED` when it is no longer the newest |
 | GET | `/saved-tools/{id}/diff?from=&to=` | What changed between two versions |
 | POST | `/saved-tools/{id}/preview` | `{ sources, bindings?, words?, allow? }` — which column fills which field, example values, and what is still open; stores nothing. When it cannot open, `reasons` says why as data ([`SavedToolReason`](../packages/contracts/src/saved-tools.ts)) for the client to put in the person's language; `problems` is English text for developers |
 | POST | `/saved-tools/{id}/open` · `/variant` | Open it as a new view in a conversation (once per `requestId`), or save the fit as a tool of its own without the data. `409 SAVED_TOOL_NOT_READY` while a question is open |
 | POST | `/saved-tools/{id}/clone` · `/undelete`; DELETE `/saved-tools/{id}` | Copy, remove, bring back. A removed tool can be brought back for 30 days; after that it is erased with the next tool saved or removed |
-| GET | `/saved-tools/{id}/export` | The file. `409 SAVED_TOOL_NOT_PORTABLE` names each path, token, personal detail, sample row, code or link in it |
+| GET | `/saved-tools/{id}/export` | The file, without the parts that keep their content; `/variant` leaves them out too. `409 SAVED_TOOL_NOT_PORTABLE` names each path, token, personal detail, sample row, code or link in it, and `409 SAVED_TOOL_NOTHING_PORTABLE` says no part is left for a file |
 | POST | `/saved-tools/import/check` · `/import` | Read a file and say what is in it, then keep it. A file that was changed, is too large, or holds an unknown field is refused whole; one from a newer format is shown as words only |
 
 Every write and the export are **person-only**. A column in another unit is never converted without a rate the person
@@ -1739,6 +1739,10 @@ carries a path.
 | POST | `/conversations/{id}/widgets/{instanceId}/artifacts/{artifactId}/finalize` | – fixes the bytes after checking them against the declared type |
 | POST | `/conversations/{id}/widgets/{instanceId}/artifacts/{artifactId}/attach` | `{ name? }` – `201 { artifactRef, attachmentRef }` through the attachment pipeline; the person sends it with their next message. `name` is the widget's proposed file name, which the node sanitizes, as it sanitizes the artifact's own name when `name` is absent (a non-string `name` is `400 INVALID_SCHEMA`). The first attach decides the name: attaching the same artifact again returns that attachment, whatever `name` it proposes |
 | DELETE | `/conversations/{id}/widgets/{instanceId}/artifacts/{artifactId}` | – discards a file this instance made, with its bytes unless an attachment or another record still points at them; another's is `403 ARTIFACT_NOT_CREATOR` |
+| GET | `/conversations/{id}/widgets/{instanceId}/draft` | – `{ version, draft?, baseRevision?, savedAt? }`: what was typed into a note or a form and not yet saved. **Person-only** |
+| PUT | `/conversations/{id}/widgets/{instanceId}/draft` | `{ expectedVersion, draft, baseRevision? }`, `draft: null` to drop it; `200 { version }`, or `409 DRAFT_CHANGED` with what is kept now. Only `canvas.note@1` and `canvas.form@1` (`400 DRAFT_UNSUPPORTED`). A form's draft may name `awaitingApproval`, the approval its values were sent to wait on; once that has run, the next read drops the draft. **Person-only** |
+| PUT | `/conversations/{id}/pins/{pinId}/refresh-policy` | `{ refreshPolicy: "on-open" \| "bounded-interval" }` — the person's standing grant to keep a pinned view up to date, and taking it back. **Person-only** |
+| POST | `/conversations/{id}/pins/{pinId}/refresh` | – `{ allowed, nextInMs? }`: whether a pinned view may read itself again now, at most once in 15 minutes per pin; without the grant, `{ allowed: false }`. **Person-only** |
 
 **On a machine surface, the five write routes go through the execution policy.** Create, chunks, finalize, attach and
 discard are a widget's acts. The person's own app calls them as before. When MCP, the WebSocket relay or
@@ -2000,6 +2004,7 @@ and shown in the conversation in the production widget frame. Shapes are `widget
 | `POST /widget-dev/sessions` `{ "root", "conversationId"?, "widgetId"? }` | Start watching `root` (an absolute path on the node). Answers `201` with the session once its first build ran and was activated as far as the policy allows. With `conversationId`, the widget is placed there (pinned open) once a generation runs. Starting a folder that has a stopped session picks that session up again. |
 | `GET /widget-dev/sessions` | `{ sessions: [...] }`. |
 | `GET /widget-dev/sessions/:id` | One session: `latest` (newest good build), `running` (the generation the node runs), `activation` (`active`, `awaiting-approval` with `approvalId`, `refused` with `code` and `message`, or `none`), `lastBuild` (with `diagnostics` when it failed), `showingLastKnownGood`, `placed`, and for a stopped session `stopReason` (`requested`, `watch-failed`, `folder-gone`, `capacity` or `root-refused`, which may carry `stopCode`; see below). Reading changes nothing: it neither builds, installs nor follows an answer. The session follows an answer from the inbox on its own within about two seconds. |
+| `GET /widget-dev/sessions/:id/fixtures` | `{ generation?, fixtures: [{ id, props }] }`: the fixtures of the running build, `default` first, for a preview of the widget's states. `generation` is absent and the list empty when nothing runs. Reading changes nothing. |
 | `DELETE /widget-dev/sessions/:id` | Stop watching (`stopReason: "requested"`). The running generation stays installed and keeps rendering where it was placed. |
 | `POST /widget-dev/sessions/:id/rebuild` | Build the folder now. `409 SESSION_STOPPED` for a stopped session. |
 | `POST /widget-dev/sessions/:id/place` `{ "conversationId", "widgetId"? }` | Place the running widget in a conversation. |
@@ -2251,6 +2256,11 @@ write) with the state and revision the node holds now. A `sequence` without the 
 `400 INVALID_SCHEMA`; any other binding is `400 UNSUPPORTED_ACTION`, and any other `variant` value is
 `400 INVALID_SCHEMA`. See [widget development §8.11](widget-development.md#811-media-widgets-and-semantic-state).
 
+An optional `framePress` (a string of at most 64 characters) names the press the node's own page saw the person make inside the frame that draws the widget. Calls sent with the same name stand on one press, and one press lets one call that changes something run without asking. It is read only from a request with the page's composer mark; from any other caller, and when it is absent, a call to a binding a frame draws is decided as made with no press ([widgets and extensions §8.2](widgets-and-extensions.md#82-a-call-from-a-frames-script)). It has no effect on a widget the host draws.
+
+A note's Save is the `note.save` view operation with input `{ body, baseRevision }`, where `baseRevision` is the saved
+revision the words were typed over. One older than the note's own answers `409 NOTE_CHANGED` and saves nothing.
+
 An ordinary invocation that called a service capability answers `200 { outcome: "done", output, structuredContent? }`
 beside the fields above. `output` is the service's text, as before. `structuredContent` is additive and optional: the
 JSON object the service returned as its MCP `structuredContent`, when the node kept it. The node drops it, and says why
@@ -2368,7 +2378,9 @@ removing a credential also forgets the description stored beside it; listing nam
 (`POST /effects/{effectId}/reconcile`; an AI client that could say "that push landed" could clear its own task's
 uncertainty and then report its own success). Exporting a table as a CSV file
 (`POST /conversations/{id}/widgets/{instanceId}/export`) is refused on the same relays too: the file is written for
-the person who is looking at the table, not handed to a machine client. Saving a widget's artifact
+the person who is looking at the table, not handed to a machine client. Reading or writing what is typed into a note or a
+form and not yet saved (`GET` and `PUT /conversations/{id}/widgets/{instanceId}/draft`) is refused too: unsent words are
+the person's until they save or send them. Saving a widget's artifact
 (`POST /artifacts/{artifactId}/export`) and handing a widget a file the person picked
 (`POST /conversations/{id}/widgets/{instanceId}/artifacts/pick`) are refused the same way. What is held back is the
 act, not the data: saving is the person choosing to keep a file, and a machine client can still read a finalized

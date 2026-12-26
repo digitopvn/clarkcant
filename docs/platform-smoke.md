@@ -100,7 +100,8 @@ differs from macOS and Linux.
 
 A package's service runs only inside a Linux container (`apps/runtime/src/service-container.ts`). CI checks that
 boundary in real containers on Linux under three engines: rootful Docker (the `verify` job), rootless Docker
-(`service container (rootless docker)`) and rootless Podman (`service container (rootless podman)`). The same suite runs
+(`service container (rootless docker)`) and rootless Podman (`service container (rootless podman)`). The `verify` job
+runs the suite once more as root, for a node run as root, whose service is another user than the node. The same suite runs
 on the macOS and Windows CI runners too, but there it finds no engine and skips its real-container tests. So on those
 two systems the engines are **covered by manual platform smoke**, not by CI.
 

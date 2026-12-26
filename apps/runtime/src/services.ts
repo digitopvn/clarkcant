@@ -40,6 +40,7 @@ import {
 import { bindingAvailability } from "./application/action-bindings.ts";
 import { forgetUninstalledPackageInstructions } from "./application/package-instructions.ts";
 import { withCalendarViewBinding } from "./calendar-binding.ts";
+import { withNoteSaveBinding } from "./note-binding.ts";
 import { loadLocalEmbedder } from "./embeddings-local.ts";
 import { readModelPool } from "./model-registry.ts";
 import { allowedDataClassesForModel } from "./model-router.ts";
@@ -89,6 +90,7 @@ import type { BackgroundRunInput, VoiceSteerTarget } from "./model-turn.ts";
 import { createMemorySessions, type MemorySessions } from "./memory-sessions.ts";
 import { createTerminalRegistry, type TerminalRegistry } from "./terminal-sessions.ts";
 import { createHostControlAcks, type HostControlAcks } from "./host-control-acks.ts";
+import { createSecretForms, type SecretForms } from "./secret-forms.ts";
 import { createWidgetPerformAcks, type WidgetPerformAcks } from "./widget-perform-acks.ts";
 import type { WidgetDevSessions } from "./application/widget-dev-sessions.ts";
 import { LOOPBACK_ONLY, type Exposure } from "./exposure.ts";
@@ -155,6 +157,8 @@ export interface NodeServices {
   hostControl: HostControlAcks;
   /** The page's reports on actions Clark asked a widget's frame to perform, held per node like hostControl. */
   widgetPerforms: WidgetPerformAcks;
+  /** Which package source each open secret form was asked for, so a value typed on it reaches no other source. */
+  secretForms: SecretForms;
   /**
    * Live widget authoring sessions on this node (`/widget-dev/sessions`, `develop_widget`). Assigned after boot, beside
    * the service host its installs tell; absent on a node that has not started it, which the routes answer as unavailable.
@@ -832,6 +836,7 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
     terminals: createTerminalRegistry({ dataDir: runtime.dataDir }),
     hostControl: createHostControlAcks(),
     widgetPerforms: createWidgetPerformAcks(),
+    secretForms: createSecretForms({ db: runtime.db, nodeId: runtime.identity.nodeId }),
     piSessions: createPiSessionWatcher({ roots: () => defaultPiSessionRoots(runtime.dataDir) }),
     webAccess: new WebAccess({ db: runtime.db, identity: runtime.identity, dataDir: runtime.dataDir, now: () => nowInstant() }),
     uploads: new UploadLedger(),
@@ -1016,7 +1021,8 @@ export function buildTimeline(
     if (!placed) continue;
     // A calendar placed before it had views gets the view binding a new one is placed with, so what a person switches
     // to is saved and described like on any other calendar.
-    const instance = withCalendarViewBinding(deps, placed);
+    // A note placed before notes could be saved is given the binding its Save writes through, the same way.
+    const instance = withNoteSaveBinding(deps, withCalendarViewBinding(deps, placed));
     // A built-in widget's state saved by an older version of it is read in the shape its renderer draws today.
     const definition = CATALOG_WIDGETS.find((candidate) => candidate.id === instance.definitionRef.id);
     const state = liveStateOf(deps, instance.instanceId, definition);

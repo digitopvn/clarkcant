@@ -259,6 +259,18 @@ export const pinSchema = z.strictObject({
 });
 export type Pin = z.infer<typeof pinSchema>;
 
+/** What the person may ask of a pinned view: read it again when it is opened, or also on a bounded interval. */
+export const pinRefreshPolicyRequestSchema = z.strictObject({
+  refreshPolicy: z.enum(["on-open", "bounded-interval"]),
+});
+
+/** Whether a pinned view may be read again now, and how long until it may ask again. */
+export const pinRefreshAnswerSchema = z.strictObject({
+  allowed: z.boolean(),
+  nextInMs: z.int().nonnegative().optional(),
+});
+export type PinRefreshAnswer = z.infer<typeof pinRefreshAnswerSchema>;
+
 /* ------------------------------------------------------------------ *
  * Agent-defined actions
  * ------------------------------------------------------------------ */
@@ -488,6 +500,13 @@ export const actionInvocationSchema = z
      * stored, and the new state as the whole answer. Absent is the ordinary invocation.
      */
     variant: z.literal(VIEW_STATE_WRITE_VARIANT).optional(),
+    /**
+     * The page saw a fresh press inside the widget's frame before this call, named by the page so one press is known as
+     * one however many calls follow it: it lets one call that changes something run without asking. Honoured only from
+     * the node's own page and only for a frame's binding; absent, the frame's call is decided as its script's, not the
+     * person's.
+     */
+    framePress: z.string().min(1).max(64).optional(),
     /**
      * The order of a player's state-only writes, required with `variant: "view-state"` and refused without it.
      *

@@ -673,6 +673,8 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           origin: turn.origin,
           // A long-running capability starts through this conversation's widget binding to it, which follows the job.
           widgets: () => deps.services(),
+          // Where a tool's MCP app is shown: in the message this turn answers with.
+          messageId: () => turn.messageId?.(),
         },
         // "Put a spreadsheet here", then "format this as a percentage": the widget placed with its offered actions
         // bound, and each perform through the same widget-action path a press takes, asked of the page showing it.

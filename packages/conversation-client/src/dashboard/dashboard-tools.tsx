@@ -68,7 +68,7 @@ export function DashboardTools({ view, title }: { view: CompositeSurfaceView; ti
         </button>
       )}
       {table !== undefined && (
-        <button type="button" className="cc-action" data-dashboard-export="true" onClick={exportCsv}>
+        <button type="button" className="cc-action" data-dashboard-export="true" data-press-guard="true" onClick={exportCsv}>
           {t("dashboard.exportCsv")}
         </button>
       )}

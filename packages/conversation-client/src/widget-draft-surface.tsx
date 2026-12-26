@@ -1,0 +1,77 @@
+/**
+ * A note or form drawn with the draft the node keeps for it: it waits for the kept words before it can be typed in,
+ * says when they could not be kept and why, and asks which to keep when another window wrote different ones.
+ */
+
+import { Fragment, type ReactElement, useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+
+import { useT } from "./i18n/locale-context.tsx";
+import type { DraftStore, HeldDraft } from "./widget-drafts.ts";
+
+/** What is said when the words on screen are not kept, by why. */
+const UNKEPT = { failed: "widgets.draft.failed", refused: "widgets.draft.refused", gone: "widgets.draft.gone" } as const;
+
+export function DraftedWidget({
+  store,
+  conversationId,
+  instanceId,
+  onReturn,
+  children,
+}: {
+  store: DraftStore;
+  conversationId: string;
+  instanceId: string;
+  /** Called when the person comes back to the page, to read what another window may have changed. */
+  onReturn?: (() => void) | undefined;
+  children: (held: HeldDraft) => ReactElement;
+}): ReactElement {
+  const t = useT();
+  const subscribe = useCallback((listener: () => void) => store.subscribe(listener), [store]);
+  const read = (): HeldDraft => store.snapshot(conversationId, instanceId);
+  const held = useSyncExternalStore(subscribe, read, read);
+  useEffect(() => store.load(conversationId, instanceId), [store, conversationId, instanceId]);
+  const returned = useRef(onReturn);
+  returned.current = onReturn;
+  useEffect(() => {
+    const back = (): void => {
+      if (document.visibilityState === "visible") returned.current?.();
+    };
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      window.removeEventListener("focus", back);
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, []);
+
+  if (held.status === "loading") {
+    return (
+      <p className="cc-freshness" data-draft-loading="true" role="status" style={{ padding: "var(--cc-space-md)" }}>
+        {t("widgets.draft.loading")}
+      </p>
+    );
+  }
+  return (
+    <>
+      {held.conflict !== undefined && (
+        <div className="cc-freshness" data-draft-conflict="true" role="alert">
+          <p style={{ margin: 0 }}>{t("widgets.draft.conflict")}</p>
+          <div className="cc-card-actions">
+            <button type="button" className="cc-action" data-draft-keep="true" onClick={() => store.keepMine(conversationId, instanceId)}>
+              {t("widgets.draft.keepMine")}
+            </button>
+            <button type="button" className="cc-action" data-draft-take="true" onClick={() => store.takeTheirs(conversationId, instanceId)}>
+              {t("widgets.draft.takeTheirs")}
+            </button>
+          </div>
+        </div>
+      )}
+      {(held.save === "failed" || held.save === "refused" || held.save === "gone") && (
+        <p className="cc-freshness" data-draft-unkept={held.save} role="status">
+          {t(UNKEPT[held.save])}
+        </p>
+      )}
+      <Fragment key={held.generation}>{children(held)}</Fragment>
+    </>
+  );
+}

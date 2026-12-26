@@ -14,10 +14,11 @@ import {
   type GatewayClient,
   GatewayError,
   type IsolatedFrameLiveResponse,
+  type McpAppLiveResponse,
   type LiveWidgetResponse,
   type Timeline,
 } from "./api.ts";
-import { useT } from "./i18n/locale-context.tsx";
+import { useLocale, useT } from "./i18n/locale-context.tsx";
 import { DashboardTools } from "./dashboard/dashboard-tools.tsx";
 import { liveActionRefusal, nodeDecidedRefusal, retryableFailure } from "./node-view-refusal.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
@@ -26,6 +27,7 @@ import { compositionPictures, liveCompositionData } from "./composition/composit
 import { tableViewReporterFor } from "./table-view-reports.ts";
 import { viewChanges } from "./canvas/view-changes.ts";
 import { MiniAppSurface, type CompositeSurfaceView, actionForIntent, actsOnWhatIsShown, composedImageRefs, isQueuedIntent } from "./mini-app-surface.tsx";
+import { McpAppFrame, mcpAppToolCaller } from "./McpAppFrame.tsx";
 import { type FrameSource, WidgetFrame } from "./WidgetFrame.tsx";
 import {
   frameHostCallbacks,
@@ -39,11 +41,13 @@ import { type DetachedPerformHandoff, markFrameDetached } from "./frame-performs
 import { shellArtifactFiles, useWidgetArtifactHost } from "./widget-artifacts.tsx";
 import { useWidgetLinkHost } from "./widget-links.tsx";
 import { useWidgetPinHost } from "./widget-pin-request.tsx";
+import { WidgetDevPreview } from "./widget-dev-preview.tsx";
 import { WidgetDevStatus } from "./widget-dev-status.tsx";
 import { type AppearanceSnapshot, type AttachmentRef, type WidgetPerformRequest, isCompositionOperation, randomUuid } from "@clarkcant/contracts";
 import { readAppearanceSnapshot } from "./appearance.ts";
 import { useImageUrls } from "./use-image-urls.ts";
 import { offscreenPlayback } from "./offscreen-playback.ts";
+import { pagePinnedRefresh } from "./pinned-refresh.ts";
 import { type LiveLeaseRefresh, refreshLiveLease } from "./live-lease-refresh.ts";
 
 export interface MenuBarPopoverProps {
@@ -169,6 +173,9 @@ export interface PinnedLiveSurfaceProps {
   knownRevision?: number | undefined;
   /** A widget in this surface attached a finalized file: it goes into the composer for the person to send or remove. */
   onAttachArtifact?: ((attachment: AttachmentRef) => void) | undefined;
+  /** The pin this view is the expanded one of. Only then can the person ask for it to be kept up to date. */
+  pinId?: string | undefined;
+  refreshPolicy?: string | undefined;
 }
 
 /** How long a claim is held before it is refreshed. Shorter than the server's lease on purpose. */
@@ -193,23 +200,35 @@ const FOLLOW_MS = 4_000;
  * would call a lapsed grant fresh. A frame that has to load its document again after that expiry asks for a fresh URL
  * itself (`WidgetFrame`'s `renewUrl`).
  */
-export function keepMountedFrame(
-  previous: LiveWidgetResponse | IsolatedFrameLiveResponse | undefined,
-  next: LiveWidgetResponse | IsolatedFrameLiveResponse,
-): LiveWidgetResponse | IsolatedFrameLiveResponse {
-  if (previous?.kind !== "isolated-frame" || next.kind !== "isolated-frame") return next;
-  if (previous.frame === null || next.frame === null) return next;
-  if (previous.frame.document === undefined || previous.frame.document !== next.frame.document) return next;
-  const { urlExpiresInMs: _nextIn, urlExpiresAt: _nextAt, ...rest } = next.frame;
+export function keepMountedFrame<Previous extends LiveRead, Next extends LiveRead>(previous: Previous | undefined, next: Next): Next {
+  if (previous?.kind === "isolated-frame" && next.kind === "isolated-frame") {
+    if (previous.frame === null || next.frame === null) return next;
+    const frame = keptFrame(previous.frame, next.frame);
+    return frame === next.frame ? next : { ...next, frame };
+  }
+  if (previous?.kind === "mcp-app" && next.kind === "mcp-app") {
+    if (previous.frame === null || next.frame === null) return next;
+    const frame = keptFrame(previous.frame, next.frame);
+    return frame === next.frame ? next : { ...next, frame };
+  }
+  return next;
+}
+
+type LiveRead = LiveWidgetResponse | IsolatedFrameLiveResponse | McpAppLiveResponse;
+
+/** The mounted frame's URL and expiry, while the new read names the same document. */
+function keptFrame<Frame extends { url: string; urlExpiresInMs?: number; urlExpiresAt?: number; document?: string }>(
+  previous: Frame,
+  next: Frame,
+): Frame {
+  if (previous.document === undefined || previous.document !== next.document) return next;
+  const { urlExpiresInMs: _nextIn, urlExpiresAt: _nextAt, ...rest } = next;
   return {
-    ...next,
-    frame: {
-      ...rest,
-      url: previous.frame.url,
-      ...(previous.frame.urlExpiresInMs === undefined ? {} : { urlExpiresInMs: previous.frame.urlExpiresInMs }),
-      ...(previous.frame.urlExpiresAt === undefined ? {} : { urlExpiresAt: previous.frame.urlExpiresAt }),
-    },
-  };
+    ...rest,
+    url: previous.url,
+    ...(previous.urlExpiresInMs === undefined ? {} : { urlExpiresInMs: previous.urlExpiresInMs }),
+    ...(previous.urlExpiresAt === undefined ? {} : { urlExpiresAt: previous.urlExpiresAt }),
+  } as Frame;
 }
 
 /**
@@ -275,7 +294,7 @@ function shellDetachBridge(): ShellDetachBridge | undefined {
  * its text left, which the conversation already shows, so it is not offered. A kind added later stays in the
  * conversation until the window can draw it.
  */
-export function canShowDetached(live: LiveWidgetResponse | IsolatedFrameLiveResponse | undefined): boolean {
+export function canShowDetached(live: LiveRead | undefined): boolean {
   if (live?.kind === "composition") return true;
   return live?.kind === "isolated-frame" && live.frame !== null;
 }
@@ -291,8 +310,13 @@ export function PinnedLiveSurface({
   refreshSignal,
   knownRevision,
   onAttachArtifact,
+  pinId,
+  refreshPolicy,
 }: PinnedLiveSurfaceProps): ReactElement {
   const t = useT();
+  const locale = useLocale();
+  // When what is on screen was last read, for a view that says how fresh it is.
+  const [readAt, setReadAt] = useState<number | undefined>(undefined);
   /*
    * Files for a widget in its own frame: requests the node answers against this instance's grant, and a pick or a save
    * the person answers in host chrome drawn beside the frame (`widget-artifacts.tsx`).
@@ -316,7 +340,7 @@ export function PinnedLiveSurface({
   });
   const panel = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
-  const [live, setLive] = useState<LiveWidgetResponse | IsolatedFrameLiveResponse | undefined>(undefined);
+  const [live, setLive] = useState<LiveRead | undefined>(undefined);
   const [ownership, setOwnership] = useState<"claiming" | "owner" | "elsewhere" | "error">("claiming");
   // Read by the periodic re-claim, whose callback outlives the render that created it.
   const ownershipNow = useRef(ownership);
@@ -351,6 +375,8 @@ export function PinnedLiveSurface({
    * to the window through the host, which reports what the frame there answered.
    */
   const [detachedOpen, setDetachedOpen] = useState(false);
+  // Counts the builds a dev session has put on screen, so what was read from a build is read again.
+  const [devBuild, setDevBuild] = useState(0);
   useEffect(() => {
     if (!detachedOpen) return undefined;
     const forward = shellDetachBridge()?.forwardWidgetPerform;
@@ -417,6 +443,7 @@ export function PinnedLiveSurface({
       if (reads !== frameReads.current && resolved.kind === "isolated-frame") return true;
       viewChanges.observeLive(conversationId, resolved);
       setLive((previous) => keepMountedFrame(previous, resolved));
+      setReadAt(Date.now());
       setGraphReadThrough(submitted);
       queue.lost = false;
       return true;
@@ -438,7 +465,7 @@ export function PinnedLiveSurface({
   const renewFrameUrl = useCallback(async (): Promise<FrameSource> => {
     const fresh = await client.liveWidget(conversationId, instanceId);
     setLive((previous) => keepMountedFrame(previous, fresh));
-    if (fresh.kind !== "isolated-frame" || fresh.frame === null) throw new Error("");
+    if (fresh.kind === "composition" || fresh.frame === null) throw new Error("");
     return { url: client.nodeUrl(fresh.frame.url), urlExpiresAt: fresh.frame.urlExpiresAt };
   }, [client, conversationId, instanceId]);
 
@@ -563,8 +590,9 @@ export function PinnedLiveSurface({
     [client],
   );
 
+  // An app is re-read too: after its package is updated or removed, or its service stops, it is not left running.
   const watchesServices =
-    active && live?.kind === "isolated-frame" && live.bindings.some((entry) => entry.available !== undefined);
+    active && (live?.kind === "mcp-app" || (live?.kind === "isolated-frame" && live.bindings.some((entry) => entry.available !== undefined)));
   useEffect(() => {
     if (!watchesServices) return;
     const timer = setInterval(() => void load(), SERVICE_AVAILABILITY_MS);
@@ -578,6 +606,18 @@ export function PinnedLiveSurface({
     const timer = setInterval(() => { if (document.visibilityState === "visible") void load(); }, FOLLOW_MS);
     return () => clearInterval(timer);
   }, [follows, load]);
+
+  /*
+   * A pinned view the person asked to have checked reads itself again while it is on screen, at most as often as the
+   * node allows. Only a composed surface with a part drawn from records that change: a frame keeps its own state, and
+   * stated data says the same however often it is read, so neither is offered the choice.
+   */
+  const refreshable = live?.kind === "composition" && live.followsRecords;
+  const keptUpToDate = active && refreshable && refreshPolicy === "bounded-interval";
+  useEffect(() => {
+    if (!keptUpToDate || pinId === undefined) return undefined;
+    return pagePinnedRefresh(() => client.refreshPin(conversationId, pinId), load);
+  }, [keptUpToDate, client, conversationId, pinId, load]);
 
   /*
    * Escape closes the expanded view, from anywhere inside it.
@@ -813,8 +853,111 @@ export function PinnedLiveSurface({
    * claim, the lazy mount, the release — and both shapes want exactly that. What differs is only what goes in the
    * body.
    */
+  /*
+   * A tool's own MCP app. Its document and what it may call come from the node; a call is a press of a binding the node
+   * compiled for this view, through the same route as any other press.
+   */
+  if (live.kind === "mcp-app") {
+    const { frame, app, tools } = live;
+    return (
+      <div
+        ref={panel}
+        className="cc-live-surface"
+        data-live-instance={instanceId}
+        data-ownership={ownership}
+        data-display-mode={displayMode}
+        data-lazy="false"
+        role={displayMode === "expanded" ? "region" : undefined}
+        aria-label={displayMode === "expanded" ? t("shell.live.expandedAria").replace("{title}", title ?? instanceId) : undefined}
+      >
+        {head}
+        <p className="cc-freshness" data-app-package="true" style={{ margin: "0 0 var(--cc-space-xs)", overflowWrap: "anywhere" }}>
+          {t("mcpApp.package")
+            .replace("{name}", live.package.name ?? live.package.id)
+            .replace("{id}", live.package.version === undefined ? live.package.id : `${live.package.id} ${live.package.version}`)}
+          {live.package.source !== undefined && ` · ${t("mcpApp.source").replace("{source}", live.package.source)}`}
+        </p>
+        {notice !== undefined && (
+          <p className="cc-freshness" data-live-notice="true" style={{ margin: "0 0 var(--cc-space-xs)" }}>
+            {notice}
+          </p>
+        )}
+        {frame !== null && linkHost.chrome}
+        {frame === null || app === undefined || tools === undefined ? (
+          <>
+            <p className="cc-freshness" data-live-notice="true" role="status">
+              {t("mcpApp.gone")}
+            </p>
+            <p data-widget-text-fallback="true" style={{ margin: 0, whiteSpace: "pre-wrap" }}>
+              {live.textFallback}
+            </p>
+          </>
+        ) : (
+          <McpAppFrame
+            key={live.instanceId}
+            instanceId={live.instanceId}
+            url={client.nodeUrl(frame.url)}
+            urlExpiresAt={frame.urlExpiresAt}
+            renewUrl={renewFrameUrl}
+            title={title ?? live.title}
+            app={app}
+            tools={tools}
+            callTool={mcpAppToolCaller({
+              tools,
+              invoke: (binding, args, framePress) =>
+                client.invokeAction(conversationId, instanceId, {
+                  actionBindingId: binding.actionBindingId,
+                  expectedRevision: live.revision,
+                  expectedBindingDigest: binding.bindingDigest,
+                  input: args,
+                  invocationId: randomUuid(),
+                  ...(framePress === undefined ? {} : { framePress }),
+                }),
+              t,
+              onTimeline,
+              // A refusal may be the service having stopped; re-reading says so.
+              onRefused: () => void load(),
+            })}
+            openExternal={linkHost.open}
+          />
+        )}
+      </div>
+    );
+  }
+
   if (live.kind === "isolated-frame") {
     const frame = live.frame;
+    const development = live.development;
+    const withDevPreview = (mounted: ReactElement): ReactElement =>
+      development === undefined || frame === null ? (
+        mounted
+      ) : (
+        <WidgetDevPreview
+          client={client}
+          sessionId={development.sessionId}
+          build={devBuild}
+          renderFixture={(fixture) => (
+            // A copy of the running build with stand-in props: no state is kept, no action, file, job or token is offered.
+            <WidgetFrame
+              preview
+              instanceId={live.instanceId}
+              url={client.nodeUrl(frame.url)}
+              urlExpiresAt={frame.urlExpiresAt}
+              renewUrl={renewFrameUrl}
+              title={t("shell.dev.previewTitle").replace("{title}", title ?? instanceId).replace("{name}", fixture.id)}
+              props={fixture.props}
+              brokeredCapabilities={[]}
+              allowedOrigins={frame.allowedOrigins}
+              knownActionBindings={[]}
+              invokeAction={() => Promise.resolve({ status: "refused" as const, message: t("shell.dev.previewRefused") })}
+              revision={live.revision}
+              chrome={{ focus: () => panel.current?.focus(), resize: () => undefined, openExternal: linkHost.open }}
+            />
+          )}
+        >
+          {mounted}
+        </WidgetDevPreview>
+      );
     return (
       <div
         ref={panel}
@@ -832,7 +975,14 @@ export function PinnedLiveSurface({
           running build re-reads this surface, which remounts only the frame.
         */}
         {live.development !== undefined && (
-          <WidgetDevStatus client={client} sessionId={live.development.sessionId} onRunningChange={() => void load()} />
+          <WidgetDevStatus
+            client={client}
+            sessionId={live.development.sessionId}
+            onRunningChange={() => {
+              setDevBuild((count) => count + 1);
+              void load();
+            }}
+          />
         )}
         {playbackAllowed && frame !== null && !detachedOpen && (
           <button
@@ -930,78 +1080,82 @@ export function PinnedLiveSurface({
             {live.textFallback ?? title ?? instanceId}
           </p>
         ) : (
-        <WidgetFrame
-          instanceId={live.instanceId}
-          url={client.nodeUrl(frame.url)}
-          urlExpiresAt={frame.urlExpiresAt}
-          renewUrl={renewFrameUrl}
-          {...(frame.offeredActions === undefined ? {} : { offeredActions: frame.offeredActions })}
-          title={title ?? instanceId}
-          props={live.props}
-          state={live.state}
-          stateRevision={live.stateRevision}
-          ephemeralStateKeys={live.ephemeralStateKeys}
-          /*
-           * State writes, what the widget says it shows, and presses: mapped to the widget's answers in one place shared
-           * with the detached window (`frame-host-callbacks.ts`). A read-only frame is wired the same way on purpose —
-           * the node is what refuses, so there is one answer to "may this be written". Every press goes through the
-           * same route a click in the conversation takes, against the same instance, digest and revision — so a widget
-           * in a frame is not a second way to reach an effect.
-           */
-          {...frameHostCallbacks({
-            transport: {
-              saveState: (write) => {
-                const saved = client.saveWidgetState(conversationId, instanceId, write);
-                frameWrite.current = saved.catch(() => undefined);
-                return saved;
+        withDevPreview(
+          <WidgetFrame
+            instanceId={live.instanceId}
+            url={client.nodeUrl(frame.url)}
+            urlExpiresAt={frame.urlExpiresAt}
+            renewUrl={renewFrameUrl}
+            {...(frame.offeredActions === undefined ? {} : { offeredActions: frame.offeredActions })}
+            title={title ?? instanceId}
+            props={live.props}
+            state={live.state}
+            stateRevision={live.stateRevision}
+            ephemeralStateKeys={live.ephemeralStateKeys}
+            /*
+             * State writes, what the widget says it shows, and presses: mapped to the widget's answers in one place shared
+             * with the detached window (`frame-host-callbacks.ts`). A read-only frame is wired the same way on purpose —
+             * the node is what refuses, so there is one answer to "may this be written". Every press goes through the
+             * same route a click in the conversation takes, against the same instance, digest and revision — so a widget
+             * in a frame is not a second way to reach an effect.
+             */
+            {...frameHostCallbacks({
+              transport: {
+                saveState: (write) => {
+                  const saved = client.saveWidgetState(conversationId, instanceId, write);
+                  frameWrite.current = saved.catch(() => undefined);
+                  return saved;
+                },
+                publishSemantic: async (proposal, signal) => {
+                  await client.publishWidgetSemantic(conversationId, instanceId, proposal, signal);
+                },
+                invokeAction: (press, binding) =>
+                  client.invokeAction(conversationId, instanceId, {
+                    actionBindingId: press.actionBindingId,
+                    expectedRevision: press.expectedRevision,
+                    expectedBindingDigest: binding.bindingDigest,
+                    input: press.input,
+                    invocationId: press.invocationId,
+                    ...(press.framePress === undefined ? {} : { framePress: press.framePress }),
+                  }),
               },
-              publishSemantic: async (proposal, signal) => {
-                await client.publishWidgetSemantic(conversationId, instanceId, proposal, signal);
-              },
-              invokeAction: (press, binding) =>
-                client.invokeAction(conversationId, instanceId, {
-                  actionBindingId: press.actionBindingId,
-                  expectedRevision: press.expectedRevision,
-                  expectedBindingDigest: binding.bindingDigest,
-                  input: press.input,
-                  invocationId: press.invocationId,
-                }),
-            },
-            bindings: live.bindings,
-            t,
-            // The conversation is where an approval card, or anything else the action said, appears.
-            onTimeline,
-            // A refusal may be the service having stopped; re-reading shows why without waiting for the next poll.
-            onPressRefused: () => void load(),
-          })}
-          contextBindings={live.bindings.flatMap((entry) =>
-            entry.contextRefs !== undefined && entry.contextRefs.length > 0 ? [entry.actionBindingId] : [],
-          )}
-          brokeredCapabilities={frame.grantedCapabilities}
-          allowedOrigins={frame.allowedOrigins}
-          knownActionBindings={live.bindings.map((entry) => entry.actionBindingId)}
-          actionAvailability={live.bindings.flatMap((entry) =>
-            entry.available === undefined
-              ? []
-              : [
-                  {
-                    actionBindingId: entry.actionBindingId,
-                    available: entry.available,
-                    ...(entry.unavailableReason === undefined ? {} : { reason: entry.unavailableReason }),
-                  },
-                ],
-          )}
-          revision={live.revision}
-          chrome={{
-            focus: () => panel.current?.focus(),
-            resize: () => undefined,
-            requestPin: pinHost.request,
-            openExternal: linkHost.open,
-          }}
-          artifacts={artifactHost.broker}
-          jobs={frameJobBroker(shellJobTransport(client, conversationId, instanceId))}
-          tokens={offersBrowserTokens(frame) ? frameTokenBroker(shellTokenTransport(client, conversationId, instanceId)) : undefined}
-        />
+              bindings: live.bindings,
+              t,
+              // The conversation is where an approval card, or anything else the action said, appears.
+              onTimeline,
+              // A refusal may be the service having stopped; re-reading shows why without waiting for the next poll.
+              onPressRefused: () => void load(),
+            })}
+            contextBindings={live.bindings.flatMap((entry) =>
+              entry.contextRefs !== undefined && entry.contextRefs.length > 0 ? [entry.actionBindingId] : [],
+            )}
+            pressFreeBindings={live.bindings.flatMap((entry) => (entry.usesPress === false ? [entry.actionBindingId] : []))}
+            brokeredCapabilities={frame.grantedCapabilities}
+            allowedOrigins={frame.allowedOrigins}
+            knownActionBindings={live.bindings.map((entry) => entry.actionBindingId)}
+            actionAvailability={live.bindings.flatMap((entry) =>
+              entry.available === undefined
+                ? []
+                : [
+                    {
+                      actionBindingId: entry.actionBindingId,
+                      available: entry.available,
+                      ...(entry.unavailableReason === undefined ? {} : { reason: entry.unavailableReason }),
+                    },
+                  ],
+            )}
+            revision={live.revision}
+            chrome={{
+              focus: () => panel.current?.focus(),
+              resize: () => undefined,
+              requestPin: pinHost.request,
+              openExternal: linkHost.open,
+            }}
+            artifacts={artifactHost.broker}
+            jobs={frameJobBroker(shellJobTransport(client, conversationId, instanceId))}
+            tokens={offersBrowserTokens(frame) ? frameTokenBroker(shellTokenTransport(client, conversationId, instanceId)) : undefined}
+          />,
+        )
         )}
       </div>
     );
@@ -1025,6 +1179,28 @@ export function PinnedLiveSurface({
         <p className="cc-freshness" data-live-notice="true" style={{ margin: "0 0 var(--cc-space-xs)" }}>
           {notice}
         </p>
+      )}
+      {pinId !== undefined && refreshable && (
+        <div className="cc-live-refresh" data-pin-refresh={refreshPolicy}>
+          <span className="cc-freshness">
+            {refreshPolicy === "bounded-interval" && readAt !== undefined
+              ? t("shell.live.refreshBounded").replace("{time}", new Date(readAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }))
+              : t("shell.live.refreshOnOpen")}
+          </span>
+          <button
+            type="button"
+            className="cc-action"
+            data-refresh-toggle="true"
+            onClick={() => {
+              void client
+                .setPinRefreshPolicy(conversationId, pinId, refreshPolicy === "bounded-interval" ? "on-open" : "bounded-interval")
+                .then((result) => onTimeline(result.timeline))
+                .catch((cause: unknown) => setNotice(liveActionRefusal(cause, t)));
+            }}
+          >
+            {t(refreshPolicy === "bounded-interval" ? "shell.live.refreshTurnOff" : "shell.live.refreshTurnOn")}
+          </button>
+        </div>
       )}
       <DashboardTools view={view} title={title} />
       <MiniAppSurface
@@ -1126,6 +1302,7 @@ export function toSurfaceViewFromLive(live: Omit<LiveWidgetResponse, "conversati
     instanceId: live.spec.instanceId,
     ...(live.spec.layout === undefined ? {} : { layout: live.spec.layout }),
     ...(live.spec.graph === undefined ? {} : { graph: live.spec.graph, graphState: live.state.graph }),
+    ...(live.state.parts === undefined ? {} : { partState: live.state.parts }),
     catalogDigest: live.spec.catalogDigest,
     initialState: {
       period: live.period,
@@ -1150,6 +1327,8 @@ export function toSurfaceViewFromLive(live: Omit<LiveWidgetResponse, "conversati
       dataRefs: section.dataRefs,
       ...(section.rows === undefined ? {} : { rows: section.rows }),
       textAlternative: section.textAlternative,
+      ...(section.statedAt === undefined ? {} : { statedAt: section.statedAt }),
+      ...(section.valuesFrom === undefined ? {} : { valuesFrom: section.valuesFrom }),
     })),
     revision: live.revision,
     stale: false,

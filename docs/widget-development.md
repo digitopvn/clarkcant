@@ -41,7 +41,7 @@ Executable third-party/user UI. Runs in an isolated origin/frame and communicate
 
 ### MCP App
 
-Use the MCP Apps adapter when the package already exists in that ecosystem; it must still follow ClarkCant's host isolation, lifecycle and action semantics.
+Use MCP Apps when the package's service already draws its results that way; it must still follow ClarkCant's host isolation, lifecycle and action semantics. What the host supports and refuses is in [widgets and extensions §8.1](widgets-and-extensions.md#81-mcp-apps).
 
 Do not turn an isolated widget into a native Pi extension just to get permissions more easily.
 
@@ -323,6 +323,30 @@ only that id, back to the account that runs the daemon, so the private folder st
 privilege there, since every capability is dropped and escalation is refused. A node with neither engine does not run the
 service. There is no process-only fallback. The capabilities are still registered, as not loaded, with the reason
 "needs Docker or Podman to run; this node has neither running".
+
+**Who can write `/data`.** A service runs as the account the node runs as, which owns the folder. A node run as root on
+Linux is the exception, because a service is never root: it runs as uid 65534, and at each start the node gives it what
+root owns in its private folder, the folder included, such as the folder the node has just made or files a restore put
+back (`apps/runtime/src/service-data-owner.ts`). Only the owner changes. No mode or group changes, nothing outside the
+folder is touched, no link is followed, and what another account owns is left as it is. A service folder, or a package's
+folder above it, that is a link, such as one kept on another disk, is not handed over: give it to uid 65534 yourself. When the folder itself
+belongs to another account, the node changes nothing in it and its log says the service may be unable to write there.
+Running that node as an ordinary account again needs the data folder given back to that account, the service folders
+with it.
+
+**Docker with `userns-remap`.** When the daemon remaps user namespaces, a service is another user on this machine than
+its container says: uid 65534 in the container may be uid 165534 here. A node run as root reads from the daemon where the
+remapping starts and hands each service's folder to that user, with what was handed to uid 65534 before the remapping was
+turned on. A node run as any other account cannot hand a folder to another user, and it does not open the folder to
+everybody or turn the remapping off for the container instead: package services there may be unable to write their data,
+and the node's log says so. Use rootless Docker or Podman, or turn `userns-remap` off. Turning it off later leaves a root
+node's service folders with the remapped user; with the node stopped, `chown -R root <dataDir>/services` gives them back,
+and the next start hands them on.
+
+**Who can read `/pkg`.** On the same root node, the node's own copy of an installed package, under `package-cache`, can be
+closed to uid 65534: a restore brings files back readable by root alone, and so does an install under a strict umask. At
+start, the node gives the service's group, 65534, read access to those files and folders, and no write access. Nothing
+outside the node's copy changes, and a package run from your own folder stays as you made it.
 
 **What a service keeps, and who gets it back.** The folder mounted at `/data` is
 `<dataDir>/services/<package>/<facet>` on the node (`apps/runtime/src/service-data.ts`). The node records beside it,
@@ -768,6 +792,23 @@ browser journey [input-primitives.spec.ts](../apps/web/e2e/input-primitives.spec
 
 ### 8.3 Connecting widgets on one surface
 
+**What a leaf may also be.** Beside the region widgets, a layout leaf may be a widget that carries its own content:
+
+- `canvas.code@1`, `canvas.diff@1`, `canvas.tree@1` and `canvas.diagram@1` take the props their own `show_view` takes;
+  a diagram may be written as Mermaid.
+- `canvas.area@1` and `canvas.scatter@1` name a set in the same call's `data` with `props.datasetRef`, plus `x` and `y`.
+- `canvas.document@1` names a PDF or text file of the conversation with `attachmentId` or `artifactId`; the node reads
+  it when the surface is composed.
+
+A tree or diagram selection can write the surface's state through an `on` rule; otherwise it stays on the page. An area
+or scatter part's hidden series and selected point, and a document part's page, are kept by the node for that part
+through a view binding of its own, so they are still there after a reload. A surface composed by an earlier version has
+no such binding and keeps them on the page only. A
+board, an audio player and a video player are refused, because a board keeps its moves and a player its position in a
+widget of their own. A part of an existing surface cannot be changed into a document. A saved tool keeps a code, diff,
+tree, diagram or document part only when the person chooses it, with what it shows, on that node only; an exported file
+and a variant are made without it.
+
 A layout tree ([widgets and extensions §4.1](widgets-and-extensions.md#41-implementation-status-2026-09-17)) places
 widgets. A state graph says how
 they affect one another: a choice picks the series a chart plots, a search box narrows a table, a table's selection
@@ -1054,7 +1095,8 @@ What the page does:
   09:30", and a status card does when it has no `asOf`. The time is when the message was kept, in the reader's locale,
   with the date when it was not today. A model is told not to use a status or progress card for the node's own tasks
   and runs, which already have live cards. In the Widget Library a fixture says "Sample" there instead, since nobody
-  stated it.
+  stated it. In an opened saved tool, a status, progress or timeline card filled from the data the tool was given says
+  "From your data", and one filled from the tool's kept sample rows says "Sample".
 - The card shows no freshness badge, since what it shows is what the model wrote. It has no control, and it adds no
   motion of its own.
 - Details line up as two columns, the labels taking at most 40% of the card. When the card itself is narrower than
@@ -1120,8 +1162,8 @@ What the node guarantees:
   range of code, the files and counts of a diff, and a file's name, type and size. It never carries the code or the
   lines themselves. It does say how many hidden characters the code or diff holds. Its freshness is `unknown`: the
   card shows what the model wrote when it placed it, and nothing is read again.
-- **Not layout leaves.** They belong to the `artifact` family, which no layout region reads. A model places each one
-  on its own.
+- **In a layout.** `canvas.code@1` and `canvas.diff@1` can be layout leaves (§8.3); `canvas.file@1` is placed on its
+  own.
 
 What the page does:
 
@@ -1180,8 +1222,8 @@ a label for a field the chart does not plot, or a `pointLabel` that is `x` or on
 field it is not placed by, so the table under the chart never has the same column twice). `stacked` belongs to an area
 chart and `pointLabel` to a scatter plot.
 
-A model places each one with `show_view`. They are in the `chart` family, which no layout region reads, so a model
-places each on its own.
+A model places each one with `show_view`, or as a layout leaf over rows the same call states (§8.3). Neither can show
+a composed surface's own tables (`rows`).
 
 What the node guarantees:
 
@@ -1273,10 +1315,12 @@ benchmark comparison it was asked for), `show_view` takes them in `data`, under 
   or null; a number written as text (`"12%"`) stays text. A whole number with more digits than a number keeps exactly,
   such as an account number, is asked for as text. `columns` may list fields in display order; one no row has is
   refused, and so is a field named `__proto__`. Anything that does not fit is refused whole, with the reason, and
-  nothing is built.
-- With `props.layout`, put the rows in the same call's top-level `data`. Every table, bar, line and donut
-  leaf needs a `props.datasetRef` naming one of those sets. For example, a table and a bar chart can both name
-  `bench` from the example above. Bar and line charts use numeric fields named in `props.series`. A donut uses
+  nothing is built. A name no `datasetRef` uses is refused the same way, before any rows are kept, whether the view is
+  on its own or composed.
+- With `props.layout`, put the rows in the same call's top-level `data`. Every table, bar, line, donut, area and
+  scatter leaf needs a `props.datasetRef` naming one of those sets. For example, a table and a bar chart can both name
+  `bench` from the example above. Bar and line charts use numeric fields named in `props.series`; area and scatter charts name theirs in
+  `props.x` and `props.y`. A donut uses
   the first numeric field in the first row. Every plotted field must contain a finite number in every row.
   When a control lets the reader switch series, that rule covers all numeric columns it can select. The host
   identifies the row and field of an invalid value. It refuses unknown or unused dataset names and saves the
@@ -1575,8 +1619,8 @@ A gallery or carousel can request an ordered subset by putting `pictureAlts` bes
 Each description must match exactly one of the owner's newest 48 imports. Blank, repeated, missing or ambiguous
 descriptions stop composition. Use descriptions the person supplied or that are already in context. The host
 does not send a list of imports to the model. A layout that asks for one when the node holds no picture is refused with the reason,
-and a placed set whose pictures were all removed is shown as missing rather than as broken images. A video or a YouTube
-embed still has no source and is refused. Choosing a picture in a composed gallery or carousel emits `media.select`
+and a placed set whose pictures were all removed is shown as missing rather than as broken images. A document of the
+conversation is a source too (§8.3). A video player ([§8.11](#811-media-widgets-and-semantic-state)) is placed on its own rather than in a layout, and a YouTube embed still has no source; both are refused. Choosing a picture in a composed gallery or carousel emits `media.select`
 with `{ "selectedIndex" }`, the same field the widget stores, so a graph rule such as `select-field` into a declared
 number key keeps the choice on the node. A leaf that picks the same key gets that value back as its own selection: two
 media leaves wired to one key follow each other, and the surface's `semanticState` and `inspect_ui` report it. That
@@ -1660,9 +1704,16 @@ carousel follow, reads the value through the live surface and `inspect_ui`, relo
 and counts the writes against the clock ticks, refuses one write, reads the paused position through `inspect_ui`, and
 reloads after pinning to check that the player reopens at that position without playing.
 
-The node cannot import video yet: `/images` accepts only pictures. A local video therefore plays only from a reference a
-host already serves, and the browser journey answers its clip's one reference itself; the authenticated fetch, the
-object URL, the page policy, the player and the node-held state are the production path. That video plays from an
+**Where a video comes from.** A person attaches an mp4 or webm file to the conversation, up to the 25 MiB one file may
+be. The node takes it only when its bytes hold a picture track, so sound alone and a QuickTime `.mov` are refused. A
+model places `canvas.video@1` with the required `alt` and names the file with `attachmentId`, or `artifactId` for a
+video a widget saved. The node checks that it is a video of this conversation and stores the reference
+(`attachment:<id>` or `artifact:<id>`), so the player reads it from the node. Clark is told the file's name, type and
+size only; it does not see or hear the video. The node does not convert video or make a poster, so whether a file plays
+depends on the codecs the browser has. When the browser cannot play the file, or can only play its sound, the video
+view says so under the player and that the file is unchanged. The browser journey for the player answers a fixture reference with a real clip;
+the authenticated fetch, the object URL, the page policy, the player and the node-held state are the production path.
+That video plays from an
 object URL the client creates from bytes it fetched with the node's token, exactly like an
 imported picture. The page policy therefore allows `media-src 'self' blob:` in both
 [apps/web/index.html](../apps/web/index.html) and the desktop window policy
@@ -1695,7 +1746,7 @@ comes back after a reload and that Play starts from it, that a stale press does 
 pauses another, and that a refused source is said and takes the focus.
 
 **When an attached file's bytes are read.** An attached picture is read when the conversation lists it, like any
-picture. Any other attached file (text, PDF, audio) is listed on request in the same object-URL set and is read only when
+picture. Any other attached file (text, PDF, audio, video) is listed on request in the same object-URL set and is read only when
 the person presses its card's Download button ([#417](https://github.com/digitopvn/clarkcant/issues/417)): opening a
 conversation reads none of its files, and pressing Download reads that one file once through the authenticated client.
 The page never holds the node's attachment route as a link, only the object URL the client made. Pressing it again
@@ -1941,7 +1992,8 @@ The node fills in `audioRef` (`artifact:<id>` or `attachment:<id>`, never a URL)
 claims a type or a length nobody checked. The page plays the file from the node through the same authenticated object
 URL as a picture, read only once the player is needed (§8.11), with the browser's own controls (keyboard included) and
 `preload="metadata"`. It never plays by
-itself, on first draw or on restore. The transcript is drawn as text in a disclosure, with any hidden character shown
+itself, on first draw or on restore. The node reads the file's container and decodes nothing, so when the browser cannot
+play it, the player says so under itself and that the file is unchanged. The transcript is drawn as text in a disclosure, with any hidden character shown
 as a marker. Playback state is the video's: `status`, `position` and `duration` through the `media.view` binding
 (state version 2), written through the shared playback coalescer and restored paused at the stored position. Its
 semantic document reports the status, the position and the duration in tenths of a second, the title and whether it
@@ -2224,6 +2276,12 @@ So the host does not let a question turn a press into an answer the person did n
 - While Settings or another dialog is in front, the question waits, and it returns afterwards.
 
 The widget cannot draw over the question or press it.
+
+The host's buttons that stand in the page, such as an approval card's, cannot be drawn clear of the frame, and a widget
+that changes its height moves them. While one stands where your frame has been in the last ten seconds, or where the
+person has just pressed on your widget, it takes only a press that stands alone, after it has been there for a second.
+It shows as unavailable until then, and for as long as presses go on, as a question's buttons do. The same holds for a button that saves a file to the computer, including the Save as of a file your widget made. Stop is
+never held.
 
 ### When a widget's script fails (`failures@1`)
 
@@ -2847,6 +2905,14 @@ too. Data a widget ships goes in a JavaScript module it imports (`export const r
 its own file worked in an older dev host and failed with "Failed to fetch" once placed; the dev host now serves the
 same policy (§16).
 
+The policy cannot limit WebRTC, which browsers apply no content security policy to. The node therefore runs its own
+script before a widget's code. It removes the WebRTC constructors and any nested frame (`iframe`, `object`, `embed`),
+because each would have its own constructors, and with them `document.write`, `setHTMLUnsafe` and declarative shadow
+roots, so build the widget's content with the ordinary DOM. This is best effort, not a boundary. A widget's calls from
+its own script are also not the person's instruction, and one press by the person lets one call that changes something
+run without asking, so do not write twice for one press:
+[widgets and extensions §8.2](widgets-and-extensions.md#82-a-call-from-a-frames-script).
+
 A short-lived, scoped browser token is the one exception to "a widget never holds a provider credential", and only
 where a package declares it (§14.3). Long-lived keys stay in the node: a service reaches its provider through the
 node, which adds the key itself (§14.2).
@@ -2981,7 +3047,10 @@ removes no key; deleting a key removes every source's value. Storing another val
 as a key entered again in Settings, goes only to the package the name is stored for now, when the installed source has
 had a key under it; another source is asked for its own. A package whose value was displaced, by another package or a
 command, goes on using its own: what is typed for one package never reaches a second one. The package's widgets and their
-state, and its account connection (§14.6), follow the same rule.
+state, and its account connection (§14.6), follow the same rule. A form `request_secret` opened remembers the source it
+was asked for: what is typed on it after another source has taken the id is not stored, and the form says to ask for the
+key again. The node remembers this in memory, for the latest 200 forms naming a package, so one left open over a node
+restart is refused the same way.
 
 **What install consent shows.** A directory entry states the package's reach in `declaredReach`
 (`{ origins, secrets, browserTokens, connections }`, [declared-reach.ts](../packages/contracts/src/declared-reach.ts)); a listing
@@ -3593,6 +3662,14 @@ package's own migrations when the version changes. Beside the frame, the host sa
 it is not the newest, why: the new build failed (with the problems), it waits for the person in the inbox, or the policy
 refused it. "Showing the last successful build" is said exactly when that is what the conversation shows.
 
+**Preview controls.** Beside the frame of a dev session's widget, **Preview** opens the controls the dev host has.
+Theme and reduced motion apply to the area around the frame, so the widget is told them the way it is told the app's,
+and your own settings stay as they are; reduced motion asked for by the system or by your setting still wins. The width
+control narrows the frame to one of the preview widths. The fixture control shows a file of the running build's
+`fixtures/` folder on a second copy of the frame: nothing the copy writes is kept, and it is offered no action, file,
+job or token, while the widget with its own data stays loaded. The `state-v<N>.json` migration inputs,
+`dev-host-services.json` and a fixture over 64 KiB are not offered, and at most 32 are.
+
 The execution policy decides each install as it decides any other. A session Clark started is decided as Clark's own
 proposal, so guarded mode asks before its first install, while a session started on the owner's route is your request. When the
 mode asks, the first install is a question, and so is every build that changes what the package reaches: declared
@@ -3995,8 +4072,8 @@ This section states which parts of the document already have code, so that nobod
   host, immutable generations, last-known-good, policy-decided installs under a reach-bound consent scope, Clark-started
   sessions confined to the widget workspace and project roots the person configured and decided as Clark's proposal, frame and data facets
   only, cleanup of superseded builds, frame-only remount, and host-owned build status. Pinning a dev widget works, and so does detaching it into its own desktop window (§11),
-  which shows its build status without the folder path. The dev host's fixture, viewport, theme and reduced-motion
-  controls beside a node frame are not yet available.
+  which shows its build status without the folder path. Fixture, viewport, theme and reduced-motion preview controls
+  sit beside the frame in the conversation window (§16); a detached window has none.
 - Durable state for isolated widgets, declarative host-run migrations, and `ephemeralStateKeys` (§15).
 - Remove / restore / roll back a package from Settings and via `manage_package` in the conversation; data is kept.
 - Pending capability questions are answered in Settings (host-owned; the model cannot approve them). The frame only
@@ -4042,7 +4119,7 @@ This section states which parts of the document already have code, so that nobod
   own frame detached for real is driven by the desktop smoke test (`pnpm --filter @clarkcant/app-desktop smoke`),
   which mounts it from the host's read and relays a state write, a publish, a press and a dev-session read to a
   stand-in node, and forwards Clark's perform to the window and posts its report.
-- Runtime for MCP Apps: the isolated-app path is implemented; MCP Apps have not yet been proven on that same path.
+- Runtime for MCP Apps: a package service's `ui://` app runs on its own host path, not the widget conformance harness; the harness does not check MCP Apps ([what is supported](widgets-and-extensions.md#81-mcp-apps)).
 
 ---
 

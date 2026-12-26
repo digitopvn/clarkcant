@@ -359,6 +359,9 @@ body {
 .cc-connection-notice button { cursor: pointer; font: inherit; min-height: 32px; }
 .cc-connection-notice button[aria-disabled="true"] { cursor: default; opacity: 0.6; }
 
+/* A button held back from a press (press-guard.ts) looks held, whatever kind of button it is. */
+button[data-press-held][aria-disabled="true"] { cursor: default; opacity: 0.6; }
+
 /*
  * The inbox mark and the inbox panel.
  *

@@ -384,6 +384,12 @@ export class TerminalAnnouncements implements TerminalFirstState {
 
 type RowStates<T> = Readonly<Record<string, T>>;
 
+/** The node's refusals that tell the person what to do next; anything else reads as "could not save". */
+const CREDENTIAL_REFUSALS: Readonly<Record<string, MessageKey>> = {
+  SECRET_SOURCE_CHANGED: "shell.credential.sourceChanged",
+  SECRET_FORM_CLOSED: "shell.credential.formClosed",
+};
+
 /**
  * Save the secrets typed on one credential card, saying "saving" first so the answer is a change the card says even
  * when it is the same answer as last time. Each card's status is settled on its own entry (keyed by request id), so a
@@ -408,18 +414,20 @@ export function submitCredentialSave(
     }));
   settle({ phase: "pending", message: t("shell.credential.saving") });
   deps.client
-    .putCredential({ fields: input.fields })
+    .putCredential({ requestId, fields: input.fields })
     .then((result) =>
       settle({
         phase: "success",
         message: result.names.length === 0 ? t("shell.credential.sentNoName") : t("shell.credential.saved").replace("{names}", result.names.join(", ")),
       }),
     )
-    .catch(() =>
+    .catch((error: unknown) => {
       // The failure message says nothing about what was typed. An error that repeated the
       // value would be the leak this card exists to prevent.
-      settle({ phase: "error", message: t("shell.credential.saveFailed") }),
-    );
+      const code = error instanceof GatewayError ? error.code : "";
+      const key = Object.hasOwn(CREDENTIAL_REFUSALS, code) ? CREDENTIAL_REFUSALS[code] : undefined;
+      settle({ phase: "error", message: t(key ?? "shell.credential.saveFailed") });
+    });
 }
 
 /** What a press on a command card needs, without React: `useBlockActions` wires it to its state. */

@@ -74,7 +74,7 @@ export const STATED_DATA_SCHEMA: Record<string, unknown> = {
   type: "object",
   description:
     `Rows you gathered, under a name of your choosing ({"<name>":{"rows":[{...}],"columns"?:[...]}}). Each name is kept ` +
-    `as a dataset. Put its name in props.datasetRef on a standalone chart, table or calendar, or on table, bar, line or donut leaves of props.layout, or make it a table the person can change with props.tables. Up to ` +
+    `as a dataset. Put its name in props.datasetRef on a standalone chart, table or calendar, or on table, bar, line, donut, area or scatter leaves of props.layout, or make it a table the person can change with props.tables. Up to ` +
     `${String(MAX_STATED_DATASETS)} names, ${String(MAX_STATED_ROWS)} rows and ${String(MAX_STATED_COLUMNS)} fields each; ` +
     `a value is text, a number, true/false or null. For a table in props.tables that the person fills in from nothing, give "columns" and an empty "rows"; do not invent sample rows. Numbers must be JSON numbers, never text like "12%"; one of more than 15 digits, such as an account number, is text.`,
   maxProperties: MAX_STATED_DATASETS,
@@ -126,6 +126,18 @@ export function blankOutsideTables(datasets: readonly StatedDataset[], tables: u
     return data ?? key;
   }));
   return datasets.find((dataset) => dataset.rows.length === 0 && !filled.has(dataset.name))?.name;
+}
+
+/** The first stated dataset no `datasetRef` in a standalone view's props names: kept, its rows would be drawn by nothing. */
+export function unusedStatedData(datasets: readonly StatedDataset[], props: unknown): string | undefined {
+  const named = new Set(datasetRefsIn(props));
+  return datasets.find((dataset) => !named.has(dataset.name))?.name;
+}
+
+function datasetRefsIn(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value.flatMap(datasetRefsIn);
+  if (typeof value !== "object" || value === null) return [];
+  return Object.entries(value).flatMap(([key, item]) => (key === "datasetRef" ? [item] : datasetRefsIn(item)));
 }
 
 function readOne(name: string, value: unknown): StatedDataset | string {

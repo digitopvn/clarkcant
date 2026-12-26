@@ -104,9 +104,10 @@ describe("the model's vocabulary", () => {
     expect(byId.get(FILE.id)?.notes).toContain("never a URL");
   });
 
-  it("keeps them out of layouts: no region reads what they show", () => {
+  it("lets a layout place code and a diff, and keeps the file card on its own", () => {
     const leaves = layoutLeafWidgets(services.compose.registry);
-    for (const definition of [CODE, DIFF, FILE]) expect(leaves).not.toContain(definition.id);
+    expect(leaves).toEqual(expect.arrayContaining([CODE.id, DIFF.id]));
+    expect(leaves).not.toContain(FILE.id);
   });
 });
 

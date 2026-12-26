@@ -934,6 +934,8 @@ The small Orb is one even row of buttons without words. Each keeps its name for 
 
 **Not listening.** No key, an expired session and a refused or missing microphone each say why and offer one next step on the Orb: the key, start again, try again. Writing always works, and the tray keeps what it held.
 
+**One microphone.** A talk takes the microphone from the microphone check. A check started during a talk says Clark is using the microphone and captures nothing.
+
 **Hidden window.** The Orb stops moving, playback stops and the microphone goes off. Coming back does not play what was missed and does not turn the microphone on; the person does that. Reopening or unfolding the Orb never starts capture a person had turned off.
 
 **Locked or sleeping computer.** In the desktop app the microphone and Clark's voice go off at once, also when the window was in sight, and so do the photo's microphone and the microphone check. After unlocking or waking both stay off, and the Orb says why. Turning the microphone on brings both back. Electron reports a lock on macOS and Windows; on Linux it reports sleep only, so there a lock does not turn them off. A page in a browser cannot see a lock and says nothing about it.
@@ -1002,6 +1004,21 @@ once; Clark does the rest, with what is on the canvas in front of it.
    Iframe/origin sandbox, typed bridge, CSP, bounded capabilities.
 
 All lanes share the same instance/state/action model at the host.
+
+A widget that changes its height moves what stands around its frame, so it could bring a host button under a spot the
+person is pressing. A host button in the page is held while it stands where a widget frame has been in the last ten
+seconds, or where the person has just pressed on a widget: it shows as unavailable, and takes only a press made after it
+has been there for one second with nothing else pressed in the second before. That covers the buttons of an approval card
+and of any other host card, a package's Install, and every button in the page that saves a file to the computer (an
+attachment's Download, a file card's Save as, a table's or dashboard's export), since a widget may have made the file.
+This is the rule of the host's own questions about a widget, for buttons that cannot be placed clear of it. Every other
+host button answers at once, and Stop never waits. The host does not hear presses inside a frame, so a person who presses
+there a second apart or slower is not told apart from one who has stopped to read.
+
+A button never looks ready while it would refuse a press. Under this rule and in the host's questions it shows as
+unavailable until presses have stopped for a second, so somebody who keeps pressing sees it held, and a run that goes on
+past the ten seconds is still refused. The choice in a saved note that changed elsewhere (Save my text, Use the newer
+note) waits the same way wherever the card stands, because Save my text is the Save button under a new name.
 
 ### 8.2 Widget chrome
 
@@ -1120,6 +1137,8 @@ Effect actions go through the host:
 - agent intent;
 - workflow;
 - external mutation.
+
+A press the person makes and a call a frame makes are not the same thing. A button the host draws, a spoken request and a typed request are the person's instruction. A package widget or MCP app runs its own script, so its call counts as the person's only for a read, or for one write straight after a press inside that frame. Anything else, and every destructive, financial, communication or media-capture action, asks on the host card, which names the widget and says whether there was a press. What the person refused there is not asked again for five minutes. A frame can never report the press itself. Details: [widgets and extensions §8.2](docs/widgets-and-extensions.md#82-a-call-from-a-frames-script).
 
 The UI must look different enough for the user to tell "viewing" apart from "doing."
 

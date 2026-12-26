@@ -6,9 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { type CompiledSection, type ConversationId, type GraphValues, type Instant, type Principal, graphFeedState, tableView } from "@clarkcant/contracts";
 import { FakePiAdapter, type WorkerBrief } from "@clarkcant/pi-adapter";
-import { findBundleForMessage, findCompositionByMessage, getDatasetForPrincipal, listDatasetsForPrincipal } from "@clarkcant/storage";
+import { findBundleForMessage, findCompositionByMessage, getDatasetForPrincipal, insertAttachment, listDatasetsForPrincipal } from "@clarkcant/storage";
 import { CatalogRegistry } from "@clarkcant/widget-host";
 
+import { writeBlob } from "../src/blobs.ts";
 import { composeLayout } from "../src/compose-layout.ts";
 import { handleRequest } from "../src/gateway.ts";
 import { resolveLiveSections } from "../src/mini-app-data.ts";
@@ -171,6 +172,8 @@ describe("show_view with rows in a layout", () => {
     const live = resolveLiveSections(services.compose, { principalId: principal.principalId, composition, state: {} });
     expect(live.sections[0]?.props.datasetRef).toBe("inline:metrics:week");
     expect(live.sections.slice(1).map((section) => section.rows)).toEqual([rows, budget]);
+    // The task figures move on their own, so reading this view again can show something else.
+    expect(live.followsRecords).toBe(true);
   });
 
   it("applies a map selection to the saved rows after reloading the live composition", async () => {
@@ -220,6 +223,8 @@ describe("show_view with rows in a layout", () => {
     const resolve = (principalId: Principal["principalId"]) =>
       resolveLiveSections(services.compose, { principalId, composition, state: { period: "month" } });
     expect(resolve(principal.principalId).sections.map((section) => section.rows)).toEqual([rows, rows]);
+    // Stated rows say the same however often they are read.
+    expect(resolve(principal.principalId).followsRecords).toBe(false);
     const missing = (principalId: Principal["principalId"]) => {
       const { sections, availability } = resolve(principalId);
       expect(availability).toEqual({ "table-1": "missing", "trend-1": "missing" });
@@ -335,6 +340,20 @@ describe("show_view with rows in a layout", () => {
     expect(savedIds()).toEqual([]);
   });
 
+  it("reads a diagram's own layout word as its setting, not as a composed layout", async () => {
+    const tool = await showView();
+    const nodes = [{ id: "a", label: "Draft" }, { id: "b", label: "Publish" }];
+    const props = { layout: "tree", nodes, edges: [{ from: "a", to: "b" }] };
+    // A diagram draws no rows, so data beside it is refused for that, not because the word looks like a layout.
+    const refused = await tool.execute({ view: "canvas.diagram@1", data, props });
+    expect(refused.text).toContain("data.locatedPhotos is unused");
+    expect(refused.text).not.toContain("composed layout");
+    expect(savedIds()).toEqual([]);
+    const result = await tool.execute({ view: "canvas.diagram@1", props });
+    expect(result.text).toContain("Shown: canvas.diagram@1");
+    expect(findCompositionByMessage(services.runtime.db, MESSAGE, principal.principalId)).toBeUndefined();
+  });
+
   it("does not allow an existing dataset id to stand in for a name in this call", async () => {
     const tool = await showView();
     for (const principalId of [principal.principalId, "another_principal"]) {
@@ -364,5 +383,57 @@ describe("show_view with rows in a layout", () => {
     expect(savedIds()).toEqual([]);
     expect(getDatasetForPrincipal(services.runtime.db, existing, "another_principal")?.document).toEqual(data.locatedPhotos);
     expect(findCompositionByMessage(services.runtime.db, MESSAGE, principal.principalId)).toBeUndefined();
+  });
+});
+
+describe("what a person sees in one part of a composed surface", () => {
+  it("is kept for that part, so a reload reads the document page and the hidden series back", async () => {
+    const bytes = new TextEncoder().encode("A line of the report.\n".repeat(300));
+    const blob = writeBlob({ dataDir: dir, bytes, extension: "txt" });
+    insertAttachment(services.runtime.db, {
+      attachmentId: "att_report", principalId: principal.principalId, conversationId: CONVERSATION, filename: "report.txt",
+      mime: "text/plain", kind: "text", sizeBytes: bytes.byteLength, sha256: blob.digest, blobPath: blob.blobPath, createdAt: AT,
+    } as never);
+    const tool = await showView();
+    const months = { columns: ["month", "revenue", "cost"], rows: [{ month: "Jan", revenue: 10, cost: 4 }, { month: "Feb", revenue: 14, cost: 6 }] };
+    const report = { kind: "widget", widget: "canvas.document@1", props: { attachmentId: "att_report" } };
+    const area = { kind: "widget", widget: "canvas.area@1", props: { datasetRef: "sales", x: "month", y: ["revenue", "cost"] } };
+    const shown = await tool.execute({ view, data: { sales: months }, props: { layout: { kind: "stack", children: [report, area] } } });
+    expect(shown.text).toContain("saved data");
+    const { instanceId } = stored();
+    const call = (method: string, route: string, body?: unknown) => handleRequest({ services, now: () => AT }, {
+      method, path: `/conversations/${CONVERSATION}/widgets/${instanceId}/${route}`, query: {},
+      headers: { authorization: `Bearer ${services.runtime.identity.localToken}` },
+      body: body === undefined ? "" : JSON.stringify(body),
+    });
+    type Live = {
+      revision: number; state: Record<string, unknown>;
+      spec: { actions: { actionBindingId: string; sectionId: string; operation?: string }[] };
+      bindings: { actionBindingId: string; bindingDigest: string }[];
+    };
+    const read = async () => (await call("GET", "live")).body as Live;
+    let pressed = 0;
+    const press = async (operation: string, input: Record<string, unknown>) => {
+      const live = await read();
+      const action = live.spec.actions.find((candidate) => candidate.operation === operation);
+      const binding = live.bindings.find((candidate) => candidate.actionBindingId === action?.actionBindingId);
+      expect(binding, `no ${operation} binding`).toBeDefined();
+      return call("POST", "actions", {
+        instanceId, actionBindingId: binding!.actionBindingId, expectedBindingDigest: binding!.bindingDigest,
+        expectedRevision: live.revision, input, invocationId: `part_view_${String(++pressed)}`,
+      });
+    };
+    const sectionOf = async (operation: string) => (await read()).spec.actions.find((action) => action.operation === operation)?.sectionId ?? "";
+
+    expect((await press("media.view", { page: 1 })).status).toBe(200);
+    expect((await press("chart.view", { hiddenSeries: ["cost"] })).status).toBe(200);
+    expect((await read()).state.parts).toEqual({
+      [await sectionOf("media.view")]: { page: 1 },
+      [await sectionOf("chart.view")]: { hiddenSeries: ["cost"] },
+    });
+
+    // Each is checked against the part it was made in.
+    expect((await press("media.view", { page: 99 })).status).toBe(400);
+    expect((await press("chart.view", { hiddenSeries: ["profit"] })).status).toBe(400);
   });
 });

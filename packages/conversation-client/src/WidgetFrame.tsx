@@ -23,6 +23,7 @@ import {
   type FrameStateOutcome,
 } from "@clarkcant/widget-host/session";
 
+import { freshFramePress, takePress } from "./frame-press.ts";
 import { registerMountedFrame } from "./frame-performs.ts";
 import { keepFootprint, noteFootprint } from "./host-question-place.ts";
 import { useLocale, useT } from "./i18n/locale-context.tsx";
@@ -65,6 +66,8 @@ export interface WidgetFrameProps {
   renewUrl?: () => Promise<FrameSource>;
   /** What the frame is a view of, for assistive technology and for the text a loading frame shows. */
   title: string;
+  /** A copy of the widget shown with stand-in data: nothing outside the frame, such as a perform Clark asks for, reaches it. */
+  preview?: boolean | undefined;
   /** The document's declared type, used for the monospace-ish width a widget preview wants. */
   props: Record<string, unknown>;
   /** The durable state the node holds for this instance, already migrated to what this widget version expects. */
@@ -87,6 +90,8 @@ export interface WidgetFrameProps {
   publishSemantic?: (proposal: SemanticProposal, signal: AbortSignal) => Promise<void> | void;
   /** The bindings whose press reads what the widget says it shows (`contextRefs`), so a pending publish is waited for. */
   contextBindings?: readonly string[];
+  /** The bindings whose call uses up no press, such as a read. Every other binding's call does. */
+  pressFreeBindings?: readonly string[];
   /** Capabilities the host will broker for this frame. Empty unless something granted them. */
   brokeredCapabilities: readonly string[];
   /** Origins the document may reach. Enforced by its policy; declared here because the protocol says so. */
@@ -105,6 +110,8 @@ export interface WidgetFrameProps {
     input: Record<string, unknown>;
     expectedRevision: number;
     invocationId: string;
+    /** The name of the fresh press the page saw inside this frame as the frame asked (`freshFramePress`), if it saw one. */
+    framePress: string | undefined;
   }) => Promise<FrameActionOutcome>;
   chrome: {
     focus: () => void;
@@ -345,13 +352,19 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
        * The wait is bounded; when it runs out, or the node refuses the description twice, the press is refused with a
        * sentence that says what happens next.
        */
-      invokeAction: (intent) =>
-        gatePress(
+      invokeAction: (intent) => {
+        // Read as the frame asks, before the wait below: what the person pressed just now, not after it.
+        const press = freshFramePress(frame);
+        return gatePress(
           semantic,
           latest.current.contextBindings?.includes(intent.actionBindingId) === true,
-          () => latest.current.invokeAction(intent),
+          async () => {
+            const free = latest.current.pressFreeBindings?.includes(intent.actionBindingId) === true;
+            return latest.current.invokeAction({ ...intent, framePress: free ? await press : await takePress(frame, await press) });
+          },
           (): FrameActionOutcome => ({ status: "refused", message: translate.current("widgets.frame.semanticNotSent") }),
-        ),
+        );
+      },
       chrome: {
         focus: () => latest.current.chrome.focus(),
         // The frame is sized here, within bounds, because the widget cannot see its own box from inside an opaque
@@ -396,7 +409,7 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
     });
     session.current = live;
     // Findable by instance for as long as this document is mounted, so Clark's perform reaches this frame and no other.
-    const unregister = registerMountedFrame(input.instanceId, live);
+    const unregister = latest.current.preview === true ? undefined : registerMountedFrame(input.instanceId, live);
 
     const onMessage = (event: MessageEvent): void => {
       const matches = frame.contentWindow !== null && event.source === frame.contentWindow;
@@ -433,7 +446,7 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
     window.addEventListener("message", onMessage);
     return () => {
       window.removeEventListener("message", onMessage);
-      unregister();
+      unregister?.();
       semantic.dispose();
       live.dispose();
       session.current = undefined;
@@ -507,7 +520,12 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
 
   const failed = mount.failure !== undefined;
   return (
-    <div className="cc-widget-frame" data-widget-frame={input.instanceId} data-frame-status={failed ? "failed" : status}>
+    <div
+      className="cc-widget-frame"
+      data-widget-frame={input.instanceId}
+      data-widget-frame-preview={input.preview === true ? "true" : undefined}
+      data-frame-status={failed ? "failed" : status}
+    >
       <iframe
         ref={element}
         className="cc-widget-frame-document"

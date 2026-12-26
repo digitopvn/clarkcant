@@ -674,6 +674,22 @@ export const IMPLEMENTATION_STATUS: readonly ImplementationStatusEntry[] = [
     },
   },
   {
+    capabilityId: "runtime.mcp-apps-host",
+    summary: "The MCP Apps host: a package service's ui:// app, sandboxed, calling only its own tools through the widget gate.",
+    status: "partial",
+    owningPackage: "@clarkcant/runtime",
+    phase: "P1",
+    evidenceTests: [
+      { file: `${RUNTIME}/mcp-app-host.spec.ts`, test: "asks the person before a call the policy asks about, and runs nothing until they answer" },
+      { file: "packages/widget-host/test/mcp-app-session.spec.ts", test: "refuses every other method by name and drops other notifications" },
+      { file: `${WEB_E2E}/mcp-app.spec.ts`, test: "an MCP app shows its tool's result, calls its own tool, and is kept inside its sandbox" },
+    ],
+    externalGate: {
+      reason:
+        "frame and base-uri domains, device permissions, a dedicated domain, fullscreen and picture-in-picture, resource reads from the app, ui/message and model context updates are refused or not sent",
+    },
+  },
+  {
     capabilityId: "example.mcp-app-fixture",
     summary: "MCP App fixture: the codec path a host brokers, and the requests a widget must not be able to make.",
     status: "partial",
@@ -685,7 +701,7 @@ export const IMPLEMENTATION_STATUS: readonly ImplementationStatusEntry[] = [
     ],
     externalGate: {
       reason:
-        "there is no reference MCP Apps host in this repository, so the fixture UI has never run against one, and it is not presented as a vendor integration",
+        "the fixture speaks its own codec rather than the MCP Apps protocol, so it has never run against the node's MCP Apps host, and it is not presented as a vendor integration",
     },
   },
   {

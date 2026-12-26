@@ -1015,6 +1015,11 @@ export function createReadAttachmentTool(input: {
           text: `“${record.filename}” là tệp âm thanh (${record.mime}, ${record.sizeBytes} byte). Clark không đọc được nội dung âm thanh.`,
         };
       }
+      if (record.kind === "video") {
+        return {
+          text: `“${record.filename}” là tệp video (${record.mime}, ${record.sizeBytes} byte). Clark không xem được nội dung video. Muốn phát cho người dùng, đặt canvas.video@1 với props.attachmentId “${record.attachmentId}”.`,
+        };
+      }
 
       const blob = readAttachmentBytes(input.dataDir, attachmentRefFromRecord(record));
       if (!blob.ok) return { text: `${record.filename}: ${blob.message}` };

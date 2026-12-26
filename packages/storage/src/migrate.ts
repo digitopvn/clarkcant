@@ -2591,6 +2591,50 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 61,
+    name: "widget_draft_versions",
+    // Only an added column with a default, which an older build never reads.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- Counts the changes to a widget's unsaved draft, so a window that has not seen the newer words is told instead
+        -- of writing over them.
+        ALTER TABLE widget_state ADD COLUMN draft_version INTEGER NOT NULL DEFAULT 0;
+      `);
+    },
+  },
+  {
+    version: 62,
+    name: "pin_last_refresh",
+    // Only an added nullable column, which an older build never reads.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- When a pinned view the person asked to keep up to date was last let read again, so the bound holds across
+        -- reloads and several windows.
+        ALTER TABLE pins ADD COLUMN last_polled_at TEXT;
+      `);
+    },
+  },
+  {
+    version: 63,
+    name: "mcp_app_views",
+    // Only a new table, which an older build never reads; its rows go with their instance through the foreign key.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- A tool result drawn by the UI its MCP server names (MCP Apps). Only the node writes these rows.
+        CREATE TABLE mcp_app_views (
+          instance_id    TEXT PRIMARY KEY REFERENCES widget_instances(instance_id) ON DELETE CASCADE,
+          package_id     TEXT NOT NULL,
+          generation_id  TEXT NOT NULL,
+          capability_ref TEXT NOT NULL,
+          document       TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

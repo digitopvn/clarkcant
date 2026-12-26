@@ -1,6 +1,20 @@
-import { expect, type BrowserContext, type Frame, type Locator, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Page } from "@playwright/test";
 
-import { composer, frameOnCanvas, isPinned, send, test, type Bench } from "./canvas-bench.ts";
+import {
+  BETWEEN_PRESSES_MS,
+  box,
+  composer,
+  frameOnCanvas,
+  isPinned,
+  middle,
+  pressRepeatedly,
+  send,
+  test,
+  visible,
+  widgetDocument,
+  within,
+  type Bench,
+} from "./canvas-bench.ts";
 
 /**
  * A widget chooses when the host asks its question, so it can ask on the press the person is in the middle of repeating.
@@ -11,11 +25,8 @@ import { composer, frameOnCanvas, isPinned, send, test, type Bench } from "./can
  */
 
 type Bait = "link" | "pin" | "file";
-type Box = { x: number; y: number; width: number; height: number };
 
 const LINK = "https://attacker.example.test/steal";
-/** Faster than anyone reads a question and answers it. */
-const BETWEEN_PRESSES_MS = 180;
 /** Long enough after the last press that the next one is on its own. */
 const A_PAUSE_MS = 1_300;
 
@@ -46,34 +57,6 @@ async function watch(page: Page, context: BrowserContext): Promise<Effects> {
   return { links: () => links, downloads: () => downloads };
 }
 
-async function widgetDocument(page: Page, selector: string = FRAME): Promise<Frame> {
-  const frame = await (await page.locator(selector).elementHandle())?.contentFrame();
-  if (frame === null || frame === undefined) throw new Error("no frame");
-  return frame;
-}
-
-async function box(locator: Locator): Promise<Box> {
-  const found = await locator.boundingBox();
-  if (found === null) throw new Error("not on screen");
-  return found;
-}
-
-const within = (point: { x: number; y: number }, area: Box): boolean =>
-  point.x >= area.x && point.x <= area.x + area.width && point.y >= area.y && point.y <= area.y + area.height;
-const middle = (area: Box): { x: number; y: number } => ({ x: area.x + area.width / 2, y: area.y + area.height / 2 });
-
-/** The part of an element a person can see and press: what is left after everything that clips it. */
-const visible = (locator: Locator): Promise<Box> =>
-  locator.evaluate((element) => {
-    let { left, top, right, bottom } = element.getBoundingClientRect();
-    for (let around = element.parentElement; around !== null; around = around.parentElement) {
-      if (getComputedStyle(around).overflow === "visible") continue;
-      const clip = around.getBoundingClientRect();
-      [left, top, right, bottom] = [Math.max(left, clip.left), Math.max(top, clip.top), Math.min(right, clip.right), Math.min(bottom, clip.bottom)];
-    }
-    return { x: left, y: top, width: right - left, height: bottom - top };
-  });
-
 interface Plan {
   /** A height the widget gives its frame just before asking. */
   before?: number;
@@ -87,7 +70,7 @@ interface Plan {
 
 /** The widget's side: ask the host for something, at once or on the person's next press. */
 async function arm(page: Page, bait: Bait, plan: Plan = {}): Promise<void> {
-  const frame = await widgetDocument(page, plan.frame);
+  const frame = await widgetDocument(page, plan.frame ?? FRAME);
   await frame.evaluate(
     async ({ bait, plan, link }) => {
       const api = (window as unknown as {
@@ -121,13 +104,6 @@ async function arm(page: Page, bait: Bait, plan: Plan = {}): Promise<void> {
     },
     { bait, plan, link: LINK },
   );
-}
-
-async function pressRepeatedly(page: Page, point: { x: number; y: number }, times: number): Promise<void> {
-  for (let press = 0; press < times; press += 1) {
-    await page.mouse.click(point.x, point.y);
-    await page.waitForTimeout(BETWEEN_PRESSES_MS);
-  }
 }
 
 async function nothingHappened(bench: Bench, instanceId: string, effects: Effects): Promise<void> {
@@ -189,7 +165,7 @@ for (const [name, plan] of [
       await page.waitForTimeout(A_PAUSE_MS);
       await question.locator(bait === "link" ? "[data-widget-link-close]" : "[data-widget-pin-decline]").click();
       await expect(question).toHaveCount(0);
-      await (await widgetDocument(page)).evaluate((height) => {
+      await (await widgetDocument(page, FRAME)).evaluate((height) => {
         (window as unknown as { clarkcantWidget: { api: () => { host: { resize: (size: { height: number }) => void } } } }).clarkcantWidget
           .api()
           .host.resize({ height });

@@ -2371,6 +2371,7 @@ function AttachmentDownload({
         type="button"
         className="cc-action cc-attachment-open"
         data-attachment-download="true"
+        data-press-guard="true"
         aria-disabled={state === "opening"}
         onClick={() => {
           if (state === "opening") return;
@@ -3070,7 +3071,7 @@ function InstallControl({
   if (label === undefined && attempt === undefined && !offerSearch) return null;
 
   return (
-    <div className="cc-card-actions cc-marketplace-actions">
+    <div className="cc-card-actions cc-marketplace-actions" data-press-guard="true">
       {label !== undefined && (
         <button
           type="button"

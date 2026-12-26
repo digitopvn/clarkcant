@@ -84,6 +84,7 @@ export function backupCommand(context: BackupCommandContext): number {
         const restored = restoreDataFolder({ backup: findDataFolderBackup(dataDir, named ?? ""), dataDir, now });
         print(restored, () => texts.restored(restored, command));
         warnUnread(restored.backup);
+        if (restored.notLinked.length > 0) warn(texts.notLinked(restored.notLinked));
         return 0;
       }
       default:
