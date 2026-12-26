@@ -129,20 +129,29 @@ function engineFor(root: string, cacheRoot?: string): DevEngine {
  * it into place does: `remake(source, out)` copies into a sibling folder, then renames it to `out`, so the folder is
  * readable the moment it is back. Copied straight to `out`, a look could find the folder with only some of its files,
  * a pause a loaded runner can stretch past the debounce, and the engine would rightly build that half-written folder.
+ * `remove(out)` takes the old folder away in one step for the same reason.
  */
 const REMAKE_WHOLE = [
-  "const remake = (source, out) => {",
-  "  const next = out + '.next';",
-  "  fs.cpSync(source, next, { recursive: true });",
+  "const move = (from, to) => {",
   "  for (const until = Date.now() + 2000; ; ) {",
   "    try {",
-  "      return fs.renameSync(next, out);",
+  "      return fs.renameSync(from, to);",
   "    } catch (error) {",
   // Windows refuses the move for a moment while an antivirus or indexer holds a file just written.
   "      if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || Date.now() > until) throw error;",
   "      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);",
   "    }",
   "  }",
+  "};",
+  "const remake = (source, out) => {",
+  "  const next = out + '.next';",
+  "  fs.cpSync(source, next, { recursive: true });",
+  "  move(next, out);",
+  "};",
+  // Gone in one step: a deletion that stalls halfway would otherwise be built as a folder with files missing.
+  "const remove = (out) => {",
+  "  move(out, out + '.old');",
+  "  fs.rmSync(out + '.old', { recursive: true, force: true });",
   "};",
 ].join("\n");
 
@@ -911,7 +920,7 @@ describe("the dev engine", () => {
       "const fs = require('node:fs');",
       REMAKE_WHOLE,
       "const [out, source, go] = process.argv.slice(1);",
-      "fs.rmSync(out, { recursive: true, force: true });",
+      "remove(out);",
       "const until = Date.now() + 1500;",
       "const wait = () => (fs.existsSync(go) || Date.now() > until ? remake(source, out) : setTimeout(wait, 10));",
       "wait();",
@@ -958,7 +967,7 @@ describe("the dev engine", () => {
       "const fs = require('node:fs');",
       REMAKE_WHOLE,
       "const [out, source] = process.argv.slice(1);",
-      "fs.rmSync(out, { recursive: true, force: true });",
+      "remove(out);",
       "remake(source, out);",
     ].join("\n");
     const child = spawn(process.execPath, ["-e", script, root, source], { stdio: "ignore" });
