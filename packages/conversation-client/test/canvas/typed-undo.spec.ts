@@ -83,6 +83,32 @@ describe("an undo asked for in words", () => {
     expect(view.lengthOfSecondScene()).toBe(10);
   });
 
+  it("only redoes an edit elsewhere if both the view and its conversation are still on the canvas", async () => {
+    const { view, typed, canvas } = screen();
+    view.byHand(7);
+    await typed.undo();
+    view.leave();
+    expect(await typed.redo()).toBeUndefined();
+    canvas.views = [{ conversationId: "conv_other", instanceId: VIEW_INSTANCE }];
+    expect(await typed.redo()).toBeUndefined();
+    expect(view.invoked).toEqual(["data.undo"]);
+    expect(view.lengthOfSecondScene()).toBe(10);
+    canvas.views = [{ conversationId: VIEW_CONVERSATION, instanceId: VIEW_INSTANCE }];
+    expect(await typed.redo()).toMatchObject({ ok: true });
+    expect(view.lengthOfSecondScene()).toBe(7);
+  });
+
+  it("rechecks the screen after the node sends the current view", async () => {
+    const { view, typed } = screen();
+    view.byHand(7);
+    await typed.undo();
+    const redo = typed.redo();
+    view.leave();
+    expect(await redo).toMatchObject({ ok: false });
+    expect(view.invoked).toEqual(["data.undo"]);
+    expect(view.lengthOfSecondScene()).toBe(10);
+  });
+
   it("keeps the place of a change when a read sent before it arrives after it", async () => {
     const { view, changes, typed, onCanvas } = screen();
     await view.node.read([]);

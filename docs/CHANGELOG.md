@@ -11,6 +11,9 @@ sự đồng ý ở B09 bên dưới vẫn áp dụng cho mọi chế độ xem.
 
 ## Unreleased
 
+- Clark checks ambiguous spoken references and the current workspace before editing. Slow phone replies can update the screen, and late file reads keep newer edits intact.
+- Clark kiểm tra lại đích khi lời nói mơ hồ và kiểm tra không gian hiện tại trước khi sửa. Điện thoại nhận được phản hồi chậm, còn tệp đọc xong muộn không ghi đè nội dung vừa nhập.
+
 - Interrupted upgrades verify the backup before proceeding. Pilot reports check completion by group and show the build used for speech measurements.
 - Khi cập nhật bị gián đoạn, Clark kiểm tra bản sao trước khi tiếp tục. Báo cáo thử nghiệm kiểm tra tỷ lệ hoàn thành của từng nhóm và ghi bản dựng dùng để đo giọng nói.
 

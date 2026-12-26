@@ -84,6 +84,8 @@ class Page {
   captures: Frame = { attachmentIds: [], refused: "off" };
   /** Each moment it was asked about, newest last. */
   readonly asked: (number | null)[] = [];
+  holdScenes = false;
+  readonly held: Frame[] = [];
 
   constructor(url: string, token: string, first: TurnSnapshot, offer = true) {
     this.shown = first;
@@ -95,7 +97,9 @@ class Page {
         if (frame["type"] === "ready") resolve();
         if (frame["type"] === "turn-scene-ask") {
           this.asked.push(frame["sample"] as number | null);
-          this.send({ type: "turn-scene", version: 1, turn: frame["turn"], snapshot: this.shown });
+          const answer = { type: "turn-scene", version: 1, turn: frame["turn"], snapshot: this.shown };
+          if (this.holdScenes) this.held.push(answer);
+          else this.send(answer);
         }
         if (frame["type"] === "turn-presses-ask") this.send({ type: "turn-presses-sent", version: 1, turn: frame["turn"], sequence: this.sequence });
         if (frame["type"] === "turn-captures-ask") this.send({ type: "turn-captures", version: 1, turn: frame["turn"], ...this.captures });
@@ -200,6 +204,80 @@ afterEach(async () => {
 });
 
 describe("a sentence spoken about what is on the screen", () => {
+  it.each([false, true])("asks when speech started on two different layouts before the first words arrived (late scenes: %s)", async (late) => {
+    const on = await open();
+    on.holdScenes = late;
+    await begin(on);
+    speech.edge("end");
+    on.shown = snapshot([["plan", "Kế hoạch", 0], ["hill", "Ảnh núi", 400], ["sea", "Ảnh biển", 800]]);
+    await begin(on);
+    await finish(on, "Xóa cái bên trái");
+    for (const answer of on.held.reverse()) on.send(answer);
+    await vi.waitFor(() => expect(on.marks()).toMatchObject([{ state: "asking" }]));
+    expect(on.intents()).toEqual([]);
+    expect(answered).toEqual([]);
+    on.holdScenes = false;
+    await begin(on);
+    await finish(on, "Ảnh biển");
+    await vi.waitFor(() => expect(on.intents()).toMatchObject([{ kind: "canvas.remove", canvasItemIds: ["sitem_sea"] }]));
+  });
+
+  it("still acts when both starts identify the same thing and only the neighbours moved", async () => {
+    const on = await open();
+    await begin(on);
+    speech.edge("end");
+    on.shown = snapshot([["sea", "Ảnh biển", 0], ["plan", "Kế hoạch", 400], ["hill", "Ảnh núi", 800]]);
+    await begin(on);
+    await finish(on, "Xóa cái bên trái");
+    await vi.waitFor(() => expect(on.intents()).toMatchObject([{ kind: "canvas.remove", canvasItemIds: ["sitem_sea"] }]));
+    expect(answered).toEqual([]);
+  });
+
+  it("asks when an earlier start has no usable snapshot", async () => {
+    const on = await open();
+    on.holdScenes = true;
+    await begin(on);
+    speech.edge("end");
+    on.holdScenes = false;
+    await begin(on);
+    await finish(on, "Xóa cái bên trái");
+    on.send({ ...on.held[0], snapshot: null });
+    await vi.waitFor(() => expect(on.marks()).toMatchObject([{ state: "asking" }]));
+    expect(on.intents()).toEqual([]);
+    expect(answered).toEqual([]);
+  });
+
+  it("does not let a late untimed answer fill the snapshot of a newly timed start", async () => {
+    const on = await open();
+    on.holdScenes = true;
+    on.audio();
+    await heard(on);
+    speech.words("Xóa cái bên trái");
+    await vi.waitFor(() => expect(on.asked).toEqual([null]));
+    on.shown = snapshot([["plan", "Kế hoạch", 0], ["hill", "Ảnh núi", 400], ["sea", "Ảnh biển", 800]]);
+    speech.edge("start");
+    await vi.waitFor(() => expect(on.asked).toEqual([null, CHUNK]));
+    for (const answer of on.held) on.send(answer);
+    speech.edge("end");
+    speech.words("", true);
+    await vi.waitFor(() => expect(on.intents()).toMatchObject([{ kind: "canvas.remove", canvasItemIds: ["sitem_plan"] }]));
+    expect(answered).toEqual([]);
+  });
+
+  it("asks when the same target changed revision between speech starts", async () => {
+    const on = await open();
+    on.shown.things[0]!.revision = 1;
+    await begin(on);
+    speech.edge("end");
+    on.shown = snapshot();
+    on.shown.things[0]!.revision = 2;
+    await begin(on);
+    await finish(on, "Xóa cái bên trái");
+    await vi.waitFor(() => expect(on.marks()).toMatchObject([{ state: "asking" }]));
+    expect(on.intents()).toEqual([]);
+    expect(answered).toEqual([]);
+  });
+
   it("means what stood there when it began, whatever stands there by the time the words are known", async () => {
     const on = await open();
     await begin(on);
@@ -290,6 +368,7 @@ describe("a sentence spoken about what is on the screen", () => {
 
   it.each([
     ["has no time", (on: Page) => on.press("sea", { since: null, through: null })],
+    ["claims a time beyond the audio", (on: Page) => on.press("sea", { since: on.sent + 90_000, through: on.sent + 90_001 })],
     ["arrives after one pressed later", (on: Page) => {
       const since = on.sent;
       on.audio();
@@ -450,6 +529,19 @@ const NUMBERS = { lensId: "lens_0123456789", undoable: false, chosen: [], entrie
 const numbered = (more: Partial<TurnSnapshot> = {}): TurnSnapshot => snapshot(ITEMS, { lens: NUMBERS as unknown as NonNullable<TurnSnapshot["lens"]>, ...more });
 
 describe("a sentence spoken while there are numbers on the screen", () => {
+  it("asks when the numbers were reassigned during a pause before any words were known", async () => {
+    const on = await open(numbered());
+    await begin(on);
+    speech.edge("end");
+    const moved = { ...NUMBERS, lensId: "lens_9876543210", entries: [...NUMBERS.entries].reverse().map(({ ref }, index) => ({ number: index + 1, ref, stands: true })) };
+    on.shown = numbered({ lens: moved as unknown as NonNullable<TurnSnapshot["lens"]> });
+    await begin(on);
+    await finish(on, "xóa số 1");
+    await vi.waitFor(() => expect(on.marks()).toMatchObject([{ state: "asking" }]));
+    expect(on.intents()).toEqual([]);
+    expect(answered).toEqual([]);
+  });
+
   it("chooses by the numbers that were up when it began", async () => {
     const on = await open(numbered());
     await begin(on);

@@ -32,7 +32,7 @@ import { numbersGone, readLensTurn } from "../lens-turn.ts";
 import { interpretDecision } from "../spoken-decision.ts";
 import { readAnswer } from "./answers.ts";
 import { askTarget, keepDone, takeDone, takeTargetQuestion, type TargetQuestion } from "./questions.ts";
-import { callsIt, OPTIONS_MAX, resolveReferences, type Describe, type ReferenceOutcome, type TurnEvidence, type TurnTarget } from "./resolve.ts";
+import { callsIt, OPTIONS_MAX, resolveReferences, sameTarget, type Describe, type ReferenceOutcome, type TurnEvidence, type TurnTarget } from "./resolve.ts";
 
 /**
  * A sentence that points at something, and the thing it points at.
@@ -84,6 +84,13 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
   const done = evidence === undefined || last?.clientId === undefined || evidence.snapshot.clientId === last.clientId ? last?.verb : undefined;
   const describe = describer(deps);
   // Numbers on the screen were put there after whatever was asked before them, so a number is one of these.
+  if (evidence?.alternatives !== undefined && !deps.isCommand(text)) {
+    const lens = evidence.snapshot.lens;
+    const changed = evidence.alternatives.some((other) => JSON.stringify(other?.snapshot.lens) !== JSON.stringify(lens));
+    if (changed && [evidence, ...evidence.alternatives].some((start) => start?.snapshot.lens !== undefined && readLensTurn(text, start.snapshot.lens, deps.locale) !== undefined)) {
+      return { kind: "say", say: words(deps).which([], words(deps).verb(null)), marks: marked("asking", []) };
+    }
+  }
   const numbered = evidence?.snapshot.lens === undefined || deps.isCommand(text) ? undefined : byNumber(deps, conversationId, text, evidence, evidence.snapshot.lens);
   if (numbered !== undefined) return numbered;
   if (question !== undefined) {
@@ -120,6 +127,8 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
   if (read?.withdrawn === true && read.verb !== null && onCanvas) return { kind: "say", say: words(deps).leftAlone, marks: NOTHING };
   const outcomes = asked?.outcomes ?? (read === undefined ? [] : resolveReferences(read.references, evidence, describe));
   if (read?.refused === true && outcomes.some((outcome) => !("found" in outcome))) return { kind: "none" };
+  // An incomplete gesture or disagreement between starts must not fall through to a fresh interpretation.
+  if (read !== undefined && outcomes.some((outcome) => "options" in outcome && outcome.uncertain)) return begin(deps, conversationId, text, { words: read, outcomes }, evidence);
   if (read === undefined || outcomes.some((outcome) => "unknown" in outcome)) {
     // It points at nothing that is in view. By its name it can still be one thing on the canvas, wherever that is.
     if (!onCanvas) return { kind: "none" };
@@ -274,7 +283,7 @@ function answerTo(question: TargetQuestion, text: string, evidence: TurnEvidence
     return ofKind.length > 0 && !chosen.every((option) => ofKind.includes(option.ref)) ? undefined : answered(chosen);
   }
   if (!said.names(options.map(spokenOf).flatMap(({ title, name, groupTitle, summary }) => [title, name, groupTitle, summary]))) return undefined;
-  if (evidence !== undefined && !evidence.lost) {
+  if (evidence !== undefined && !evidence.lost && evidence.alternatives === undefined) {
     const pressed = [...new Set(evidence.pressed.map((press) => press.ref))];
     const among = options.filter((option) => pressed.includes(option.ref));
     if (among.length > 0) return answered(among);
@@ -327,13 +336,17 @@ function proceed(deps: GroundingDeps, conversationId: string, question: TargetQu
   for (const [at, targets] of settled.entries()) {
     const asked = question.asked.includes(at);
     if (targets === undefined) {
-      const options = choices[at]?.length ? (choices[at] ?? []) : everythingWhole(deps, evidence);
+      const options = choices[at]?.length || read.references[at]?.part != null ? (choices[at] ?? []) : everythingWhole(deps, evidence);
       return ask(at, "which", options, say.which(options, verb));
     }
     const states = targets.map((target) => ({ target, now: standing(deps, target, evidence) }));
     const gone = states.find((entry) => entry.now === "gone")?.target;
     if (gone !== undefined) return asked ? { kind: "say", say: say.goneAgain(gone.label), marks: marked("gone", [gone]) } : ask(at, "gone", [], say.gone(gone.label, verb), [gone]);
     if (asked) continue;
+    // Names and numbers can bypass the spatial resolver. They still have to agree across possible starts.
+    if (targets.some((target) => (target.why === "numbered" || target.why === "named") && evidence.alternatives?.some((other) => other === undefined || !sameTarget(evidence.snapshot, other.snapshot, target, target)))) {
+      return ask(at, "which", targets, say.which(targets, verb));
+    }
     const changed = states.find((entry) => entry.now === "changed")?.target;
     if (changed !== undefined) return ask(at, "changed", targets, say.changed(changed.label, verb));
     // Nobody saw when the sentence began and the screen was moving: a place then says less than it seems to.

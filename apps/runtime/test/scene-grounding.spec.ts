@@ -97,6 +97,16 @@ describe("what a sentence points at", () => {
     expect(say("xóa dòng này", seen(PHOTOS, {}, ["item:sitem_sea"]))).toEqual({ kind: "none" });
   });
 
+  it("asks about a lost row press but accepts a keyboard selection when no press was lost", () => {
+    const row = "widget:winst_1/row:r1";
+    const second = "widget:winst_1/row:r2";
+    const table = { things: [row, second].map((ref, index) => ({ ...thing(PHOTOS[0]!), ref, kind: "row", label: `Tháng ${String(index + 1)}` })), selection: [row] };
+    widgets = { winst_1: 1 };
+    expect(say("xóa dòng này", seen(PHOTOS, table))).toMatchObject({ kind: "data", targets: [{ ref: row, why: "selected" }] });
+    expect(say("xóa dòng này", seen(PHOTOS, table, [], true))).toMatchObject({ kind: "say", marks: { state: "asking", targets: [{ ref: row }, { ref: second }] } });
+    expect(say("số 2")).toMatchObject({ kind: "data", request: "xóa dòng này", targets: [{ ref: second, why: "answered" }] });
+  });
+
   it("leaves a sentence alone when nothing on the screen can be what it means", () => {
     expect(say("cái này là gì?", seen())).toEqual({ kind: "none" });
     expect(say("dọn cái bên trái", seen())).toEqual({ kind: "none" });

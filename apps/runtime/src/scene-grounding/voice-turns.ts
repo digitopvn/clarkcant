@@ -53,6 +53,8 @@ export interface SpokenMoment {
   /** Speech stopped and began again before this sentence's words were final. Which of the two a later press is for is not known. */
   continued: boolean;
   snapshot: TurnSnapshot | null | undefined;
+  /** Other possible starts before the first words arrived. Their snapshots can still be on the way. */
+  earlier?: readonly SpokenMoment[];
 }
 interface Pressed {
   ref: string;
@@ -104,6 +106,8 @@ export class VoiceTurnScene {
     // The first words can be written down before the recognizer says that speech began. It is the same sentence.
     if (claimed?.start === null && claimed.end === null && !claimed.continued) {
       if (sample === null) return;
+      // The reply to the untimed request may still arrive. It cannot answer the timed request.
+      claimed.turn = ++this.#turn;
       claimed.start = sample;
       claimed.snapshot = undefined;
       this.#ask(claimed);
@@ -138,9 +142,8 @@ export class VoiceTurnScene {
       this.#ask(moment);
       return moment;
     }
-    // Noise can start speech without words. What was pressed since the first of them counts, so an extra press is asked about.
-    const [first] = free;
-    if (first !== undefined && first !== last && first.start !== null) last.start = Math.min(first.start, last.start ?? first.start);
+    // Keep every start paired with its own screen. A pause and background noise can sound alike.
+    if (free.length > 1) last.earlier = free.slice(0, -1);
     this.#moments = this.#moments.filter((moment) => moment === last || moment.claimed);
     last.claimed = true;
     return last;
@@ -171,7 +174,7 @@ export class VoiceTurnScene {
     const message = parsed.data;
     if (message.type === "turn-press") this.#press(message);
     else if (message.type === "turn-scene") {
-      const moment = this.#moments.find((entry) => entry.turn === message.turn);
+      const moment = this.#moments.flatMap((entry) => [...(entry.earlier ?? []), entry]).find((entry) => entry.turn === message.turn);
       // Another window's screen is not what this person was looking at.
       if (moment !== undefined && moment.snapshot === undefined) moment.snapshot = message.snapshot?.clientId === this.#clientId ? message.snapshot : null;
       this.#answer(`scene:${String(message.turn)}`, true);
@@ -185,7 +188,7 @@ export class VoiceTurnScene {
     const { sequence, since, through, ref, label } = press;
     const now = this.#timeline.through;
     if (since === null || through === null || !this.#timeline.follows({ sequence, since, through })) {
-      this.#lose(since ?? now);
+      this.#lose(Math.min(since ?? now, now));
       if (sequence > this.#timeline.sequence) this.#timeline.take({ sequence, since: Math.min(since ?? now, now) });
       return;
     }
@@ -226,14 +229,17 @@ export class VoiceTurnScene {
     if (!this.#moments.includes(moment)) return undefined;
     const pointed = (readTurnWords(text) ?? readTurnRequests(text)[0])?.references.filter((reference) => reference.by === "this") ?? [];
     const asked = pointed.reduce((sum, reference) => sum + (reference.count ?? 1), 0);
-    if (moment.snapshot === undefined) await this.#wait(`scene:${String(moment.turn)}`, ANSWER_MS);
+    const starts = [...(moment.earlier ?? []), moment];
+    await Promise.all(starts.filter((entry) => entry.snapshot === undefined).map((entry) => this.#wait(`scene:${String(entry.turn)}`, ANSWER_MS)));
+    if (!this.#moments.includes(moment)) return undefined;
     const sent = this.#send({ type: "turn-presses-ask", version: TURN_SCENE_VERSION, turn: moment.turn }) ? await this.#wait<number>(`presses:${String(moment.turn)}`, ANSWER_MS) : undefined;
     // Muted, ended or already answered while waiting.
     if (!this.#moments.includes(moment)) return undefined;
     this.release(moment);
-    const { snapshot } = moment;
-    if (snapshot === undefined || snapshot === null) return undefined;
-    const from = moment.start ?? Math.max(0, this.#timeline.through - OLDEST_START);
+    const first = starts.find((entry) => entry.snapshot != null);
+    if (first?.snapshot == null) return undefined;
+    const sinceStart = (entry: SpokenMoment): number => entry.start ?? Math.max(0, this.#timeline.through - OLDEST_START);
+    const from = Math.min(...starts.map(sinceStart));
     this.close(moment);
     const to = (moment.end ?? 0) + GRACE;
     const since = this.#pressed.filter((press) => press.through >= from);
@@ -248,7 +254,12 @@ export class VoiceTurnScene {
     const used = new Set(joined);
     this.#pressed = this.#pressed.filter((press) => press.through >= from && !used.has(press));
     this.#lost = this.#lost.filter((sample) => sample > to);
-    return { snapshot, pressed: joined.map(({ ref, label }) => ({ ref, label })), lost };
+    const pressesFor = (entry: SpokenMoment) => joined.filter((press) => press.through >= sinceStart(entry)).map(({ ref, label }) => ({ ref, label }));
+    const evidence: TurnEvidence = { snapshot: first.snapshot, pressed: pressesFor(first), lost };
+    if (starts.length > 1) {
+      evidence.alternatives = starts.filter((entry) => entry !== first).map((entry) => entry.snapshot == null ? undefined : { snapshot: entry.snapshot, pressed: pressesFor(entry), lost });
+    }
+    return evidence;
   }
 
   /** The newest pictures in the folder the person allowed, by the page that can reach it. */
@@ -292,7 +303,7 @@ export interface SpokenTurn {
 export async function settleSpokenTurn(scene: VoiceTurnScene, spoken: SpokenTurn, about: { text: string; conversationId: string; files: boolean }): Promise<string[] | undefined> {
   const { moment } = spoken;
   const { text, conversationId } = about;
-  const numbered = moment.snapshot === undefined ? mayNameNumbers(text) : moment.snapshot?.lens !== undefined;
+  const numbered = [moment, ...(moment.earlier ?? [])].some((entry) => entry.snapshot === undefined ? mayNameNumbers(text) : entry.snapshot?.lens !== undefined);
   if (numbered || mayMeanScreen(text) || mayAskCanvas(text) || targetAsked(conversationId, Date.now())) spoken.evidence = await scene.settle(moment, text);
   else scene.release(moment);
   const pictures = about.files ? readCaptureWords(text) : undefined;
