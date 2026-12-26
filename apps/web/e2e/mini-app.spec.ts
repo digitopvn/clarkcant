@@ -219,6 +219,25 @@ test("the live view changes while the transcript keeps what it showed", async ({
   await expect(page.locator("[data-pin-live] [data-slot='filter'] select")).toHaveValue("month");
 });
 
+test("a monthly mini-app keeps the chosen week after reopening its pin", async ({ page }) => {
+  await openApp(page);
+  await ask(page, "bố cục JSON " + JSON.stringify({
+    period: "month",
+    layout: { kind: "stack", children: [
+      { kind: "widget", widget: "canvas.filter@1" },
+      { kind: "widget", widget: "canvas.table@1", props: { title: "Task days" } },
+    ] },
+  }));
+  await page.locator("[data-open-live]").last().click({ timeout: 30_000 });
+  const period = page.locator("[data-pin-live] [data-period-select]");
+  await expect(period).toHaveValue("month");
+  await period.selectOption("week");
+  await expect(period).toHaveValue("week");
+  await expect(page.locator("[data-snapshot][data-snapshot-stale='true']").last()).toBeVisible();
+  await page.reload();
+  await expect(period).toHaveValue("week", { timeout: 30_000 });
+});
+
 test("the expanded view is operable and dismissible from the keyboard alone", async ({ page, context }) => {
   mkdirSync(EVIDENCE, { recursive: true });
 

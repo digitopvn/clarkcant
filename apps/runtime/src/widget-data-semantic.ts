@@ -21,7 +21,7 @@ import { BAR_CHART, DONUT_CHART, LINE_CHART, TABLE } from "@clarkcant/data-canva
 import { getDatasetForPrincipal } from "@clarkcant/storage";
 
 import { type ReadComposedView } from "./composition-view.ts";
-import { taskMetricsForRange } from "./mini-app-data.ts";
+import { livePeriodOf, taskMetricsForRange } from "./mini-app-data.ts";
 import { keptTableView } from "./widget-view-reports.ts";
 
 /**
@@ -101,9 +101,7 @@ export function composedDataContent(
     if (typeof ref !== "string") return undefined;
     if (ref.startsWith("stated_")) return input.saved.get(ref);
     if (/^inline:(trend|table):(week|month)$/u.test(ref)) {
-      const period = body.period === "month" ? "month" : composition.initialState.period;
-      const timezone = typeof body.timezone === "string" && body.timezone !== "" ? body.timezone : composition.initialState.timezone;
-      return taskMetricsForRange(deps, { period, timezone, locale: "en" }).trendRows;
+      return taskMetricsForRange(deps, { ...livePeriodOf(composition.initialState, body), locale: "en" }).trendRows;
     }
     const dataset = getDatasetForPrincipal(deps.db, ref, input.ownerPrincipalId);
     return dataset === undefined ? undefined : rowsOf(dataset.document);

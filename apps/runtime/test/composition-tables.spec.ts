@@ -367,6 +367,30 @@ describe("dates as people write them", () => {
     expect((await tool().execute({ action: "read" })).text).toContain("2026-04-03");
   });
 
+  it.each(["calendar", "original"])("keeps the date and the original text from one source with %s first", async (first) => {
+    const calendar = { key: "calendar", data: "trips", columns: [{ key: "from", type: "date" }] };
+    const original = { key: "original", data: "trips", columns: [{ key: "from", type: "text" }] };
+    const instanceId = place({
+      data: { trips: { rows: [{ id: "t1", from: "25/4/2026" }] } },
+      props: {
+        tables: first === "calendar" ? [calendar, original] : [original, calendar],
+        layout: { kind: "stack", children: [
+          { kind: "widget", widget: "canvas.table@1", rows: "calendar" },
+          { kind: "widget", widget: "canvas.table@1", rows: "original" },
+          { kind: "widget", widget: "canvas.table@1", props: { datasetRef: "trips" } },
+        ] },
+      },
+    });
+    const document = await documentOf(instanceId);
+    expect(cell(document, "calendar", "t1", "from")).toBe("2026-04-25");
+    expect(cell(document, "original", "t1", "from")).toBe("25/4/2026");
+    const { sections, spec } = await live(instanceId);
+    expect(sections.find((section) => section.sectionId === "table-3")?.rows).toEqual([{ id: "t1", from: "25/4/2026" }]);
+    const [dateRef, textRef, directRef] = spec.sections.map((section) => section.dataRefs[0]);
+    expect(dateRef).not.toBe(textRef);
+    expect(textRef).toBe(directRef);
+  });
+
   it("asks which day is meant where a file or an English writer leaves two, unless the column settles it", async () => {
     const either = /"3\/4\/2026" in "from" could be .*2026-04-03.*2026-03-04.*ask the person which they mean/u;
     expect(refused(TRIPS(["3/4/2026"], { origin: "file" }))).toMatch(either);

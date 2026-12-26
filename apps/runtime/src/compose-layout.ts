@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import {
   type AppIntentLocale,
   type CompiledSection,
@@ -58,6 +60,7 @@ import {
   type ComposeInput,
   type ComposeOutcome,
   type CompileInput,
+  type PersistRequest,
   composeLocale,
   dataDepsOf,
   describeSection,
@@ -610,6 +613,10 @@ export function documentAlternative(read: { props: Record<string, unknown>; fall
   return clipWithMarker(text === "" ? read.fallback : `${read.fallback}\n${text}`, SECTION_TEXT_LIMIT);
 }
 
+function tableRefs(rows: PartRows, sources: CompiledTables["sources"]): string[] {
+  return rows.tables.flatMap((table) => sources.find((source) => source.table === table)?.ref ?? []);
+}
+
 /** A leaf that shows the surface's own rows: what it draws follows from them, so it is given no data of its own. */
 function rowsLeaf(
   input: CompileLayoutInput,
@@ -649,7 +656,7 @@ function rowsLeaf(
     slot,
     definitionRef: { id: definition.id, version: definition.version, digest: definitionDigest(definition) },
     props: node.props,
-    dataRefs: rowsFrom.tables.flatMap((table) => sources.find((source) => source.table === table)?.ref ?? []),
+    dataRefs: tableRefs(rowsFrom, sources),
     rowsFrom,
     textAlternative: partText(part, derived, undefined, {}, locale, SECTION_TEXT_LIMIT),
   };
@@ -829,6 +836,41 @@ export interface ComposeLayoutInput extends ComposeInput {
 }
 
 /**
+ * An editable table may read a date or a picture where another table keeps the literal text.
+ * Share a saved source only when the rows agree. A direct datasetRef always reads the original.
+ */
+function sourcesForCapture(
+  datasets: StatedLayoutDataset[],
+  tables: CompiledTables | undefined,
+  sections: CompiledSection[],
+  newId: ComposeDeps["newId"],
+): Pick<PersistRequest, "statedDatasets" | "tables" | "sections"> {
+  if (tables === undefined) return { statedDatasets: datasets, sections };
+  const sources = tables.sources.map((source) => ({ ...source }));
+  const statedDatasets = datasets.flatMap((dataset) => {
+    const direct = sections.some((section) => section.rowsFrom === undefined && section.dataRefs.includes(dataset.datasetId));
+    const kept = direct ? [dataset] : [];
+    for (const source of sources) {
+      if (source.ref !== dataset.datasetId) continue;
+      const rows = tables.rows[source.table] as StatedDataset["rows"];
+      const shared = kept.find((candidate) => isDeepStrictEqual(candidate.rows, rows));
+      if (shared !== undefined) {
+        source.ref = shared.datasetId;
+      } else {
+        if (kept.length > 0) source.ref = newId("stated");
+        kept.push({ ...dataset, datasetId: source.ref, rows });
+      }
+    }
+    return kept;
+  });
+  return {
+    statedDatasets,
+    tables: { ...tables, sources },
+    sections: sections.map((section) => section.rowsFrom === undefined ? section : { ...section, dataRefs: tableRefs(section.rowsFrom, sources) }),
+  };
+}
+
+/**
  * Compose one surface from a proposed tree.
  *
  * The same order as a template, without a selector: the tree is the choice. Rows are read once, the
@@ -877,16 +919,9 @@ export function composeLayout(deps: ComposeDeps, input: ComposeLayoutInput): Com
   return persistComposition(deps, input, overview, {
     templateId: LAYOUT_TEMPLATE_ID,
     templateVersion: LAYOUT_TEMPLATE_VERSION,
-    sections: compiled.sections,
-    // Kept as the surface reads them: a picture named by its description is stored as the picture it stands for.
-    statedDatasets: [...statedDatasets.values()].map((dataset) => {
-      const table = tables.tables?.sources.find((source) => source.ref === dataset.datasetId)?.table;
-      const rows = table === undefined ? undefined : tables.tables?.rows[table];
-      return rows === undefined ? dataset : { ...dataset, rows: rows as StatedDataset["rows"] };
-    }),
+    ...sourcesForCapture([...statedDatasets.values()], tables.tables, compiled.sections, deps.newId),
     layout: compiled.layout,
     ...(compiled.graph === undefined ? {} : { graph: compiled.graph }),
-    ...(tables.tables === undefined ? {} : { tables: tables.tables }),
     period,
     timezone,
     selector: { mode: "explicit" },
