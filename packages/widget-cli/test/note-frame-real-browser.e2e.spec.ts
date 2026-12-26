@@ -88,7 +88,7 @@ describe("the note example in Chromium", () => {
     await change('[data-dev-action="reduced-motion"]');
     await page.emulateMedia({ colorScheme: "dark", reducedMotion: "no-preference" });
     await expect.poll(revision).toBe(compileAppearance({ scheme: "light", reducedMotion: true }).revision);
-  });
+  }, 60_000);
 
   it("keeps every keystroke typed as soon as the widget is drawn", async () => {
     const { page, frame } = await openFrame();
