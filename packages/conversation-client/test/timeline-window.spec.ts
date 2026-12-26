@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { TimelinePageQuery } from "@clarkcant/contracts";
 
 import type { Timeline } from "../src/api.ts";
-import { mergeTimeline, olderPageCursor, pageForInstance, windowOf } from "../src/timeline-window.ts";
+import { holdsSent, mergeTimeline, olderPageCursor, pageForInstance, windowOf } from "../src/timeline-window.ts";
 
 /**
  * A conversation as the node stores it, answering pages with the contract the node's `messagePage` follows: the page,
@@ -203,5 +203,23 @@ describe("reading one widget's view again", () => {
     expect(pageForInstance(held, "winst_far")).toEqual({ page: { kind: "after", afterSequence: held.window!.sequences[index]! - 1 }, limit: 1 });
     expect(pageForInstance(held, "winst_elsewhere")).toEqual({ page: { kind: "latest" } });
     expect(pageForInstance(undefined, "winst_far")).toEqual({ page: { kind: "latest" } });
+  });
+});
+
+describe("the message still drawn as being sent", () => {
+  const held = (sequences: number[], messages: { role: string; blocks: Record<string, unknown>[]; hostWritten?: unknown }[]): Timeline =>
+    ({ messages, window: { version: 1, fromSequence: 0, toSequence: sequences.at(-1) ?? 0, hasOlder: false, hasNewer: false, sequences } }) as unknown as Timeline;
+  const said = (content: string) => ({ role: "user", blocks: [{ type: "text", content }] });
+
+  it("is the stored one once a read brought it", () => {
+    expect(holdsSent(held([3], [said("chào")]), { text: "chào", after: 2 })).toBe(true);
+    expect(holdsSent(held([1], [said("chào")]), { text: "chào", after: -1 })).toBe(true);
+  });
+
+  it("is not an earlier message with the same words, a reply, or the host's own", () => {
+    expect(holdsSent(held([2], [said("chào")]), { text: "chào", after: 2 })).toBe(false);
+    expect(holdsSent(held([3], [{ role: "assistant", blocks: [{ type: "text", content: "chào" }] }]), { text: "chào", after: 2 })).toBe(false);
+    expect(holdsSent(held([3], [{ ...said("chào"), hostWritten: { kind: "resume", version: 1 } }]), { text: "chào", after: 2 })).toBe(false);
+    expect(holdsSent(undefined, { text: "chào", after: -1 })).toBe(false);
   });
 });

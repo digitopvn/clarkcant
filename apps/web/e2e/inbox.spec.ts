@@ -587,6 +587,29 @@ test("a question the node asks by itself appears in the open conversation, and i
   expect(reads.length, "a card on screen is not read for again, which would move the page").toBe(readsOnceShown);
 });
 
+// A notice arriving while a reply is written reads the conversation again, which brings the stored message in.
+test("a message being answered stays on screen once when the conversation is read during the reply", async ({ page }) => {
+  await openApp(page);
+  const headers = { authorization: `Bearer ${token()}` };
+  const text = "viết một câu trả lời thật dài";
+  await page.locator("[data-composer]").fill(text);
+  await page.locator("[data-send]").click();
+  await expect(page.locator("[data-stop]")).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => page.evaluate(() => window.sessionStorage.getItem("cc_conversation"))).not.toBeNull();
+  const conversationId = await page.evaluate(() => window.sessionStorage.getItem("cc_conversation"));
+
+  const read = page.waitForResponse((response) => response.url().includes(`/conversations/${conversationId}/timeline?`), { timeout: 20_000 });
+  expect((await page.request.post(`${GATEWAY}/background-sessions`, { headers, data: { conversationId, text: "việc nền giữa câu trả lời" } })).ok()).toBe(true);
+  await read;
+
+  const mine = page.locator('[data-role="user"]').filter({ hasText: text });
+  await expect(mine.first()).toBeVisible();
+  await expect(mine).toHaveCount(1);
+  await expect(page.locator("[data-stop]"), "the reply is still being written").toBeVisible();
+  await page.locator("[data-stop]").click();
+  await expect(page.locator("[data-send]")).toBeVisible({ timeout: 15_000 });
+});
+
 /**
  * An action whose outcome nobody saw leaves one notice that asks the person, and the answer is theirs to give.
  *
