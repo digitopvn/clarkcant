@@ -1,6 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
 
-import { inboxTargetSchema, parseInboxNotificationsPreference, type InboxNotificationsPreference } from "@clarkcant/contracts";
+import { inboxTargetSchema, parseInboxNotificationsPreference, type InboxNotificationsPreference, type WaitingItem } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "../api.ts";
 import { desktopBridge, hasDesktopChrome } from "../desktop-compact.ts";
@@ -95,6 +95,11 @@ export interface UseInboxNotificationsInput {
    * conversation that is open reads itself again rather than waiting for a reload.
    */
   onNoticesArrived?: (conversationIds: readonly string[]) => void;
+  /**
+   * Everything waiting for the person, on every poll. A state rather than an arrival, so a conversation that could not
+   * show a card yet (a reply being written, a read that failed) is told again by the next poll.
+   */
+  onWaiting?: (waiting: readonly WaitingItem[]) => void;
   /** The person's other screens: which of the notices that arrived are this one's to show, and whether it could. */
   screens?: { tells: (notices: readonly string[]) => Promise<readonly string[]>; canNotify: RefObject<boolean> };
 }
@@ -113,6 +118,7 @@ export function useInboxNotifications({
   windowMode,
   onOpenInbox,
   onNoticesArrived,
+  onWaiting,
   screens,
 }: UseInboxNotificationsInput): void {
   const stateRef = useRef<NotifyState>({ initialized: false, knownIds: new Set(), remindedNearExpiryIds: new Set() });
@@ -120,6 +126,8 @@ export function useInboxNotifications({
   onOpenInboxRef.current = onOpenInbox;
   const onNoticesArrivedRef = useRef(onNoticesArrived);
   onNoticesArrivedRef.current = onNoticesArrived;
+  const onWaitingRef = useRef(onWaiting);
+  onWaitingRef.current = onWaiting;
   const screensRef = useRef(screens);
   screensRef.current = screens;
   const windowModeRef = useRef(windowMode);
@@ -200,6 +208,7 @@ export function useInboxNotifications({
           const among = screensRef.current;
           if (among !== undefined) among.canNotify.current = channelOpen(preference);
           const state = stateRef.current;
+          onWaitingRef.current?.(inboxAnswer.waiting);
 
           if (!state.initialized) {
             for (const notice of inboxAnswer.notices) state.knownIds.add(`notice:${notice.noticeId}`);

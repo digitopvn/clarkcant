@@ -146,3 +146,14 @@ export function olderPageCursor(timeline: Timeline | undefined): number | undefi
   if (window === undefined || !window.hasOlder || window.fromSequence < 1) return undefined;
   return window.fromSequence;
 }
+
+/**
+ * Whether the conversation holds the message still drawn as being sent. Read back while its reply is being written, it
+ * would otherwise be on screen twice. `after` is the last sequence held when it was sent.
+ */
+export function holdsSent(timeline: Timeline | undefined, sent: { text: string; after: number }): boolean {
+  const sequences = timeline?.window?.sequences;
+  return timeline?.messages.some((message, index) =>
+    message.role === "user" && message.hostWritten === undefined && (sequences?.[index] ?? -1) > sent.after &&
+    message.blocks.some((block) => block.type === "text" && block.content === sent.text)) ?? false;
+}

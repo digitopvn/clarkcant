@@ -28,6 +28,31 @@ interface Asked extends ReleaseBench {
   oneRunOn: (chosen: Spelling) => Promise<void>;
 }
 
+/**
+ * Every read of the conversation answers as if the question had not been asked, until the inbox has listed it. This is
+ * the order when it is asked after Voice has ended: the page's last read comes before the question does.
+ */
+async function askedAfterTheLastRead(page: Page): Promise<void> {
+  let listed = false;
+  await page.route(/\/inbox$/u, async (route) => {
+    const response = await route.fetch();
+    const inbox = (await response.json()) as { waiting: { kind: string }[] };
+    listed ||= inbox.waiting.some(({ kind }) => kind === "question");
+    await route.fulfill({ response });
+  });
+  await page.route(/\/timeline\?/u, async (route) => {
+    const response = await route.fetch();
+    if (listed) return route.fulfill({ response });
+    const timeline = (await response.json()) as { messages: { blocks: { type: string }[] }[]; window: { fromSequence: number; toSequence: number; sequences: number[] } };
+    // The message that asks is left out whole: a stored message never changes, so it cannot gain the card later.
+    const stored = timeline.messages.map(({ blocks }) => !blocks.some(({ type }) => type === "question-card"));
+    timeline.messages = timeline.messages.filter((_, index) => stored[index]);
+    timeline.window.sequences = timeline.window.sequences.filter((_, index) => stored[index]);
+    timeline.window.toSequence = timeline.window.sequences.at(-1) ?? timeline.window.fromSequence;
+    await route.fulfill({ response, json: timeline });
+  });
+}
+
 async function askedWhichName(browser: Browser, way: Way, run: (bench: Asked) => Promise<void>): Promise<void> {
   const bench = await openBench(browser, way, false);
   const { agents, page, project, record, taskState, tell } = bench;
@@ -40,6 +65,7 @@ async function askedWhichName(browser: Browser, way: Way, run: (bench: Asked) =>
       execFileSync("git", ["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: project, stdio: "pipe" });
     }
     agents.script("claude", "[[wait chosen]][[write done.txt|xong]]");
+    if (way === "voice") await askedAfterTheLastRead(page);
     await tell(SAID);
     await expectBoth(page);
     expect(runs()).toEqual([]);
