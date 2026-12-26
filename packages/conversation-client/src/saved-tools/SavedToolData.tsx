@@ -69,6 +69,8 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
   const [variantName, setVariantName] = useState<string>();
   const [fileProblem, setFileProblem] = useState<string>();
   const heading = useRef<HTMLHeadingElement>(null);
+  /** The data of the newest reading asked for, which may still be on its way. A choice made meanwhile is about it. */
+  const wantedSources = useRef<readonly SavedToolSource[]>([]);
   const opening = useRef<{ request: string; id: string }>(undefined);
   const { toolId, name } = detail.summary;
 
@@ -87,6 +89,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
 
   const read = async (sources: readonly SavedToolSource[], wanted: ToolDataChoices): Promise<boolean> => {
     let asked = wanted;
+    wantedSources.current = sources;
     const answer = await reading.run(async () => {
       const first = await api.preview(toolId, toolDataRequest(detail.version, sources, asked));
       const kept = withoutLostColumns(asked, first);
@@ -108,7 +111,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
   };
   const change = (next: ToolDataChoices): void => {
     setChoices(next);
-    void read(matched, next);
+    void read(wantedSources.current, next);
   };
 
   const setTable = (sourceId: string, text: string, fileName?: string): void => {
