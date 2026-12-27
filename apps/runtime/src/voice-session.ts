@@ -97,6 +97,7 @@ import { settleSpokenTurn, VoiceTurnScene, type SpokenTurn } from "./scene-groun
 import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
 import { prepareVoiceProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
 import { currentProjectPrompt, projectCorrection } from "./local-project-turn.ts";
+import { asksWhichWork } from "./work-cancellation.ts";
 import { isWorkStopRequest, spokenWorkName, workRevision } from "./work-stop-target.ts";
 import { asksWorkProgress, spokenWorkProgress } from "./voice-work-progress.ts";
 import { VoiceWebsiteRequest, websiteCorrection, websiteDestination } from "./voice-website-request.ts";
@@ -528,6 +529,7 @@ const DEFAULT_RECOGNIZER_START_TIMEOUT_MS = 4000;
 const PHOTO_CAPTURE_MS = 30_000;
 /** An acknowledgement that arrives after the page was unresponsive cannot establish visibility. */
 const REVIEW_TIMEOUT_MS = 2000;
+const NO_JOBS = workRevision(undefined);
 
 const ATTENTION_REPLY = { vi: "Mình đây.", en: "I'm here." };
 type ConversationCue = "attention" | "pause" | "echo";
@@ -809,7 +811,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let startsWithoutWords = 0;
     let conflictingStarts = 0;
     let conflictingFocus = 0;
-    let jobsAtActivity = "[]";
+    let jobsAtActivity = NO_JOBS;
     let answerAtActivity: AnswerTarget | null | undefined;
     let replyNumber = 0;
     let outputFrames = 0;
@@ -1388,7 +1390,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }
       const addition = !playbackOnly && !projectMode && !selection && !pickContextCurrent && !retryId &&
         !onset.questionId && !onset.intent && !onset.approval && !onset.widget && editAddition(heard);
-      if (conversationId && addition && (onset.jobs !== "[]" || workRevision(conversationId) !== "[]" ||
+      if (conversationId && addition && (onset.jobs !== NO_JOBS || workRevision(conversationId) !== NO_JOBS ||
           onset.answerTarget !== undefined || outstandingAnswers.size > 0 ||
           options.services.turnControl?.running().includes(conversationId))) {
         localTurn = sentence;
@@ -1400,7 +1402,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           !onset.fromShadow && !onset.ambiguousStart &&
           !onset.ambiguousFocus && !onset.focus && !focusedTarget() && !previousImages &&
           onset.epoch === inputEpoch && turn === sentence &&
-          ("edits" in target || (onset.jobs === "[]" && !target.commandLimit.forbidden));
+          ("edits" in target || (onset.jobs === NO_JOBS && !target.commandLimit.forbidden));
         const feedback = (result: "queued" | "skipped" | "unknown" | "ambiguous") => {
           if (!currentSession() || muted || turn !== sentence || onset.epoch !== inputEpoch) return;
           const en = locale() === "en";
@@ -2150,6 +2152,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
        * through the typed tool path. A withdrawn or ambiguous press ends here, even with an agent wired.
        */
       let focusedAtSentence: WidgetTarget | undefined;
+      let widgetReceipt = false;
       const stopWork = isWorkStopRequest(text);
       if (!symbolEdit && !projectMode && !pickContextCurrent && !reviewIntent && !symbolCollisions.length && options.widgetAction !== undefined) {
         const target = onset.focus;
@@ -2179,6 +2182,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           return;
         }
         if (resolved.focused && !stopWork) focusedAtSentence = target;
+        // "Cancel" can refer to an item in the open widget. Acknowledge hearing it only when
+        // no job could be targeted. Keep the normal stop guards and the same routing below.
+        widgetReceipt = stopWork && target !== undefined && !onset.ambiguousFocus && onset.jobs === NO_JOBS &&
+          !asksWhichWork(text) && workRevision(askIn) === onset.jobs && stillFocused(target);
       }
       const focusedWidgetContext = options.focusedWidgetContext;
       // The focused widget's offered actions, read when the turn starts: only while the same widget is still focused,
@@ -2246,7 +2253,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }
       // A sentence queued behind an earlier request still deserves immediate
       // feedback. Never wait for Pi, or replay a receipt when the queue drains.
-      if (options.acknowledgeRequests && !stopWork && !bareStop(text)) acknowledge(onset, turn);
+      if (options.acknowledgeRequests && !bareStop(text) && (!stopWork || (widgetReceipt && !reserved))) acknowledge(onset, turn);
       answerQueue = queueModelAnswer(
         forbidden,
         async (commandLimit) => {

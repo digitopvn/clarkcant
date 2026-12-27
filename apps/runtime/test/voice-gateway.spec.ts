@@ -7,19 +7,21 @@ import { join } from "node:path";
 
 import {
   type AppIntentDecision, type AttachmentRef, COMPOSER_SURFACE_HEADER, type Instant, instantSchema, nodeIdSchema, nowInstant, principalIdSchema,
-  voiceProgressSchema,
+  voiceProgressSchema, WIDGET_PERFORM_VERSION,
   type VoiceCapabilities, type VoiceState, type VoiceTranscriptFragment, type WebsiteReview, VOICE_PREVIEW_MAX_BYTES,
 } from "@clarkcant/contracts";
-import { advanceResolving, applyTaskEvent, createTask, recordVoiceTranscript, requestApproval, writeRegisteredPreference } from "@clarkcant/core";
+import { advanceResolving, applyTaskEvent, createInstance, createTask, recordVoiceTranscript, requestApproval, writeRegisteredPreference } from "@clarkcant/core";
+import { TABLE } from "@clarkcant/data-canvas";
 import {
   allRows, createConversation, deleteAttachmentsForConversation, effectsForTask, eventsSince, migrate, messagesSince, openDatabase,
 } from "@clarkcant/storage";
 import { GeminiLiveAdapter, GeminiTranscribeLiveAdapter, type VoiceProviderAdapter } from "@clarkcant/voice-adapters";
+import { definitionDigest } from "@clarkcant/widget-host";
 import { WebSocket } from "ws";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { UNKNOWN_CALLER_BODY_LIMIT } from "../src/request-bounds.ts";
-import { answerSpokenQuestion, answerSpokenSentence, voiceQuestion } from "../src/bootstrap/voice-bootstrap.ts";
+import { answerSpokenQuestion, answerSpokenSentence, spokenWidgetAction, voiceQuestion } from "../src/bootstrap/voice-bootstrap.ts";
 import { blobsDir } from "../src/blobs.ts";
 import { handleRequest, interactionDepsFor } from "../src/gateway.ts";
 import { AGENT_SYMBOL_QUESTION, buildQuestionCard, createQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION, README_QUESTION, WORK_QUESTION } from "../src/interactions.ts";
@@ -605,6 +607,85 @@ describe("one spoken turn with selected files", () => {
     await client.closed;
   });
 
+  async function openFocusedTable() {
+    const { instanceId } = createInstance(services.conductor, {
+      definition: TABLE, packageDigest: definitionDigest(TABLE),
+      ownerPrincipalId: principalIdSchema.parse(services.runtime.identity.ownerPrincipalId),
+      props: { datasetRef: "ds_bookings", title: "Bookings", columns: [{ key: "class", label: "Class" }] },
+    });
+    gatewayOptions.acknowledgeRequests = true;
+    gatewayOptions.widgetAction = (input) => spokenWidgetAction(services, input);
+    const client = connect(url);
+    await client.opened;
+    client.send({ type: "auth", token, conversationId: CONVERSATION, widgetPerform: WIDGET_PERFORM_VERSION });
+    await client.control("ready");
+    const focus = async (id?: string) => {
+      client.send({ type: "focus", instanceId: id });
+      await new Promise<void>((resolve) => {
+        client.ws.once("pong", () => resolve());
+        client.ws.ping();
+      });
+    };
+    await focus(instanceId);
+    return { client, focus, instanceId };
+  }
+
+  it.each([
+    ["vi", "Hủy một chỗ đã đặt của lớp Gốm trong Sổ chỗ.", "Được, chờ mình chút!"],
+    ["en", "Cancel a booking for the pottery class.", "Sure, one moment."],
+  ] as const)("acknowledges a focused widget cancellation once before the answer arrives (%s)", async (language, words, receipt) => {
+    gatewayOptions.speechLocale = () => language;
+    const { client } = await openFocusedTable();
+    const { requests, release } = delayReply();
+    try {
+      adapter.activity({ kind: "start", sample: 0 });
+      adapter.emitTranscript(words, "user");
+      adapter.activity({ kind: "end", sample: 16000 });
+      expect(adapter.spoken).toEqual([]);
+      adapter.emitTranscript("", "user", true);
+      await expect.poll(() => requests).toEqual([words]);
+      expect(adapter.spoken).toEqual([receipt]);
+      adapter.startSpeaking(new Uint8Array([1, 2]));
+      adapter.finishSpeaking();
+      await client.waitFor((frame) => frame.binary, "widget request receipt");
+      release();
+      await expect.poll(() => adapter.spoken).toEqual([receipt, "Done."]);
+      expect(requests).toEqual([words]);
+      expect(client.received.filter((frame) => !frame.binary && frame.control["type"] === "transcript" &&
+        frame.control["acknowledgement"] === true)).toHaveLength(1);
+    } finally {
+      release();
+      client.ws.close();
+      await client.closed;
+    }
+  });
+
+  it("withholds a focused widget cancellation receipt after focus moved away and back during speech", async () => {
+    const { client, focus, instanceId } = await openFocusedTable();
+    const { requests, release } = delayReply();
+    try {
+      adapter.activity({ kind: "start", sample: 0 });
+      await focus();
+      await focus(instanceId);
+      sayFor(adapter, "Cancel a booking.");
+      await expect.poll(() => requests).toEqual(["Cancel a booking."]);
+      expect(adapter.spoken).toEqual([]);
+    } finally {
+      release();
+      client.ws.close();
+      await client.closed;
+    }
+  });
+
+  it("answers an explicit job cancellation with the host's no-work result alone while a widget is focused", async () => {
+    const { client } = await openFocusedTable();
+    sayFor(adapter, "Cancel that job, please.");
+    await expect.poll(() => adapter.spoken[0]).toMatch(/không có việc nào|no active jobs/iu);
+    expect(adapter.spoken).toHaveLength(1);
+    client.ws.close();
+    await client.closed;
+  });
+
   it.each(["Mở Google lên đi.", "website Google đi"].flatMap((initial) =>
     ["joined", "separate", "echo", "withdrawn"].map((kind) => ({ initial, kind })),
   ))(
@@ -766,6 +847,21 @@ describe("one spoken turn with selected files", () => {
     });
     const askFromAnotherClient = () => answerSpokenSentence(services, {
       conversationId: CONVERSATION, text: "Cancel that job, please.", at: services.conductor.now(),
+    });
+
+    it("keeps a named job cancellation silent while a widget is focused and the answer is pending", async () => {
+      const { client } = await openFocusedTable();
+      const { requests, release } = delayReply();
+      try {
+        sayFor(adapter, "Cancel Private report.");
+        await expect.poll(() => requests).toEqual(["Cancel Private report."]);
+        expect(adapter.spoken).toEqual([]);
+        expect(nodeWork().list()).toHaveLength(2);
+      } finally {
+        release();
+        client.ws.close();
+        await client.closed;
+      }
     });
 
     it("pins a spoken addition to the named edit at onset and drains only its Pi queue", async () => {
