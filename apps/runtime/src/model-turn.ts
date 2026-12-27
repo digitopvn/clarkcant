@@ -1129,7 +1129,7 @@ function showViewParameters(
       ? "This node holds no other datasets."
       : `Other dataset references that exist: ${datasetRefs.join(", ")} (sample data: never present it as real).`;
   const datasetNote = takesData
-    ? `A view that draws rows (a chart, a table, a calendar) takes props.datasetRef: name the rows you pass in data. ${held}`
+    ? `For a read-only chart, table or calendar, props.datasetRef names a dataset in data. ${held}`
     : datasetRefs.length === 0
       ? "This node holds no datasets, so pass no dataset reference."
       : `Dataset references that exist: ${datasetRefs.join(", ")}. Use one of these or the view will render nothing.`;
@@ -1172,9 +1172,9 @@ function showViewParameters(
 export const SHOW_VIEW_GUIDELINES: readonly string[] = [
   "When an answer has structure, show it with show_view in the same turn without being asked: a bar or line chart for " +
     "numbers compared across items or over time, canvas.table@1 for items compared on several attributes, a diagram for " +
-    "a flow or an architecture, a timeline for dated events. Call it once per view when an answer needs several. Keep " +
+    "a flow or an architecture, a timeline for dated events. Keep " +
     "the written reply to the takeaway; do not repeat every number the view shows.",
-  "Pass gathered numbers in show_view's top-level data. Name them in props.datasetRef on the view or each table or chart leaf in a layout. Never invent or round values " +
+  "Pass gathered numbers in show_view's top-level data. Read-only charts and tables use props.datasetRef. Never invent or round values " +
     "to fill a chart, and say where the numbers come from in the caption or the reply.",
   "Prefer show_view over place_widget or develop_widget for charts, tables and diagrams. Write a widget package only " +
     "when no view can show what is needed.",
@@ -2014,7 +2014,7 @@ export async function createModelTurn(options: {
           ? datasetRefs.length === 0
             ? "This node holds no datasets."
             : `Available dataset references: ${datasetRefs.join(", ")}.`
-          : "Rows you gathered go in data, under a name that props.datasetRef then uses."),
+          : "Give each dataset a name in top-level data."),
       parameters: showViewParameters(views, datasetRefs, keepDataset !== undefined),
       // Without this the SDK omits the tool from the system prompt's "Available tools" list, and a
       // model that cannot see its tools answers with invented tool syntax instead of calling one.
