@@ -11,6 +11,9 @@ sự đồng ý ở B09 bên dưới vẫn áp dụng cho mọi chế độ xem.
 
 ## Unreleased
 
+- Linked tables and charts use the same editable inputs. Opening a self-contained table no longer updates unrelated task and calendar data. The [Seat Ledger example](../examples/seat-ledger/README.md) shares five local actions across buttons, voice and chat.
+- Bảng và biểu đồ liên kết dùng chung dữ liệu có thể sửa. Khi mở một bảng độc lập, Clark không còn cập nhật dữ liệu công việc và lịch không liên quan. [Ví dụ Sổ chỗ](../examples/seat-ledger/README.md) dùng chung năm thao tác cục bộ cho nút bấm, giọng nói và chat.
+
 - Widget previews use the selected width inside the frame and pass theme and motion settings to the widget. Self-contained widgets no longer need to demonstrate a blocked service they do not use.
 - Khung xem trước widget dùng đúng chiều rộng đã chọn và chuyển tùy chọn giao diện, chuyển động cho widget. Widget độc lập không còn phải mô phỏng tình huống một dịch vụ mà nó không dùng bị chặn.
 

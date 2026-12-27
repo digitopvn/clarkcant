@@ -8,6 +8,8 @@ Cập nhật ngày 26/12/2026. Đang thực hiện [#783](https://github.com/dig
 
 [Kết quả dùng thử mini-app và Marketplace](reports/mini-app-acceptance-dec26.md) ghi lại hai phiên bản Sổ chỗ, lượt tạo giao diện bằng model thật và giới hạn phát hành.
 
+**Kiểm tra tiếp ngày 27/12.** [Kết quả đo và đối chiếu Sổ chỗ](reports/mini-app-acceptance-dec27.md) ghi nhận thời gian tạo bảng và biểu đồ, sửa và hoàn tác theo [#1245](https://github.com/digitopvn/clarkcant/issues/1245). Theo dõi riêng [Marketplace](https://github.com/digitopvn/clarkcant/issues/451) và [thiết bị thật](https://github.com/digitopvn/clarkcant/issues/794).
+
 **Ổn định sau Beta 15.** Bốn nhóm sửa có thể kiểm tra độc lập trên `dev`. Mỗi PR cần tái hiện lỗi, kiểm tra hồi quy, người rà soát độc lập và chạy lại sau khi gộp. Giữ nguyên [các phép thử cần người và thiết bị thật](gates.md).
 
 | Phạm vi | Điều kiện kiểm tra |

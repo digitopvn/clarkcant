@@ -403,6 +403,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/widget-cli
 
+  examples/seat-ledger: {}
+
   examples/themes:
     devDependencies:
       '@clarkcant/widget-cli':
