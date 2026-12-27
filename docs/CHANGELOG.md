@@ -11,6 +11,9 @@ sự đồng ý ở B09 bên dưới vẫn áp dụng cho mọi chế độ xem.
 
 ## Unreleased
 
+- Voice Mode acknowledges requests such as cancelling one booking in the focused widget when no background job could be the target. Job cancellation and stopping playback keep their existing behavior.
+- Khi không có tác vụ nền nào có thể là đích của yêu cầu, chế độ thoại ghi nhận ngay những câu như “Hủy một chỗ” trong tiện ích đang chọn. Cách hủy tác vụ và ngắt lời vẫn giữ nguyên.
+
 - Marketplace search gives Clark the exact package identifiers behind the results so it can show the Install card without guessing a name.
 - Khi tìm trên Marketplace, Clark nhận đúng mã gói trong kết quả để hiện thẻ Cài mà không phải đoán tên.
 
