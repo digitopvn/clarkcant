@@ -246,7 +246,8 @@ export const TABLE_EXAMPLE = {
 } as const;
 
 const TABLE_NOTES =
-  `When the person will change rows, move or choose them, or needs calculations, give props.tables over the top-level data and let parts show them: ` +
+  `Build connected editable tables and charts in one canvas.overview@1 call. Define props.tables over top-level data. ` +
+  `Supply only input fields in data. Omit calculated fields from both rows and columns in data, even when blank. Define each only in props.tables[].columns with calculate. ` +
   `a leaf takes "rows" ("<table>", a list of tables on a track, or {"table","fields","label","value","group"}) instead of props that carry data. ` +
   `A bar, line or donut draws "value" (a bar several side by side with "fields") and names each row by "label"; with "group" it draws one mark for each value of that field, adding "value" up, or counting the rows when there is no "value". ` +
   `At most ${String(MAX_TABLE_ROWS)} rows a table. ` +
@@ -412,7 +413,7 @@ export function buildViewCatalog(
         `(grid takes "columns" 1-${String(MAX_GRID_COLUMNS)}; collapsible needs a label and takes "open"; each tab needs a label; a split has two children). ` +
         `At most ${String(MAX_LAYOUT_DEPTH)} levels, ${String(MAX_LAYOUT_NODES)} nodes and ${String(MAX_COMPOSITION_SECTIONS)} widgets; ` +
         `the node supplies task rows and imported pictures. For your own rows use top-level data, e.g. {"photos":{"rows":[{"name":"Lake","bytes":120}]}}. ` +
-        `Give each table, bar, line, donut, area or scatter leaf props.datasetRef:"photos" using a name from this call. Several leaves can share it. ` +
+        `Read-only table, bar, line, donut, area or scatter leaves can share props.datasetRef:"photos". For editable or calculated tables use leaf rows instead. ` +
         `Name numeric fields in props.series on a bar or line, and in props.x and props.y on an area or scatter. Never put datasets or rows in props. Templates only show host data. ` +
         `A canvas.code@1, canvas.diff@1, canvas.tree@1 or canvas.diagram@1 leaf takes the props its own show_view takes, and a canvas.document@1 leaf ` +
         `names a file of this conversation with props.attachmentId or props.artifactId. ` +

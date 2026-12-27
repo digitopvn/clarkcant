@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { type CompiledSection, type ConversationId, type GraphValues, type Instant, type Principal, graphFeedState, tableView } from "@clarkcant/contracts";
+import { type CompiledSection, type ConversationId, type GraphValues, type Instant, type Principal, deriveTables, graphFeedState, startCompositionDocument, tableView } from "@clarkcant/contracts";
 import { FakePiAdapter, type WorkerBrief } from "@clarkcant/pi-adapter";
 import { findBundleForMessage, findCompositionByMessage, getDatasetForPrincipal, insertAttachment, listDatasetsForPrincipal } from "@clarkcant/storage";
 import { CatalogRegistry } from "@clarkcant/widget-host";
@@ -121,6 +121,38 @@ describe("interactive calculations in the show_view brief", () => {
 });
 
 describe("show_view with rows in a layout", () => {
+  it("keeps calculated values out of the stated inputs and links the editable table and chart to the same rows", async () => {
+    const tool = await showView();
+    expect(viewInstructions(tool)).toContain("Omit calculated fields");
+    const result = await tool.execute({
+      view,
+      data: { jobs: { rows: [{ name: "Cut", hours: 6, rate: 20 }] } },
+      props: {
+        tables: [{
+          key: "jobs", label: "Jobs", columns: [
+            { key: "name", type: "text" },
+            { key: "hours", type: "number" },
+            { key: "rate", type: "number" },
+            { key: "cost", type: "number", calculate: { op: "multiply", args: [{ field: "hours" }, { field: "rate" }] } },
+          ],
+        }],
+        layout: { kind: "stack", children: [
+          { kind: "widget", widget: "canvas.table@1", rows: "jobs" },
+          { kind: "widget", widget: "canvas.bar@1", rows: { table: "jobs", label: "name", value: "cost" } },
+        ] },
+      },
+    });
+    expect(result.text).toContain("Shown:");
+    const spec = stored();
+    expect(spec.sections.map((section) => section.rowsFrom))
+      .toMatchObject([{ tables: ["jobs"] }, { tables: ["jobs"], label: "name", value: "cost" }]);
+    const rows = findBundleForMessage(services.runtime.db, MESSAGE, principal.principalId)?.tableRows;
+    if (!spec.data || !rows) throw new Error("missing editable table");
+    const opened = startCompositionDocument(spec.data, rows);
+    if (!opened.ok) throw new Error(opened.problems.join(", "));
+    expect(deriveTables(spec.data, opened.document.tables)[0]?.rows[0]?.cells).toMatchObject({ name: "Cut", cost: 120 });
+  });
+
   it("keeps a single owned dataset for both leaves and captures their stated rows", async () => {
     const tool = await showView();
     const result = await tool.execute({ view, data, props: { layout } });
