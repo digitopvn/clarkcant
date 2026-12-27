@@ -2,9 +2,17 @@
 
 [Sổ chỗ 1.0.0](../../../examples/seat-ledger/README.md) cho cùng kết quả ở cả năm thao tác qua Voice Mode và nút bấm. Bản này khai báo thêm tác động ghi cục bộ, giữ nguyên định danh và dữ liệu, không xin thêm quyền.
 
+## Kiểm tra bản công khai
+
+- [PR #1246](https://github.com/digitopvn/clarkcant/pull/1246) đã vào `dev` ở `256b699f`. Bản gộp đạt 204 kiểm tra liên quan, 16 kiểm tra quy tắc và 22 kiểm tra GitHub.
+- Gói [npm 1.0.0](https://www.npmjs.com/package/clarkcant-seat-ledger/v/1.0.0) tải về khớp cả 44.565 byte. [Marketplace](https://marketplace.clarkcant.cc/packages/clarkcant-seat-ledger) tự tìm thấy gói và ghi nhận `listed` lúc 19:17:30 giờ Việt Nam. Ảnh bìa và mã nội dung khớp bản phát hành. Phiên đăng nhập CLI hết hạn nên không có yêu cầu gửi thủ công hay xác nhận của người duyệt.
+- Trên hai hồ sơ mới, nguồn mặc định trả về `official-marketplace` và `npm`. Giọng Việt tổng hợp và thao tác chạm cho cùng năm trạng thái, lịch sử hoàn tác và kết quả tải lại. Mỗi câu kích hoạt một thao tác. Cả hai lượt gỡ thành công. Khi chưa nói rõ chữ hoa, tên lớp được ghi thành “gốm”. Nói “chữ G viết hoa” cho đúng tên “Gốm”. Xem [#788](https://github.com/digitopvn/clarkcant/issues/788).
+- Khi thử tìm gói qua hội thoại trên cùng bản gộp, công cụ trả về số lượng cho mô hình và giữ mã gói trong thẻ giao diện. Sau 27 lượt tìm danh mục, thẻ vẫn chưa hiện trong 125 giây. Bản sửa [#1247](https://github.com/digitopvn/clarkcant/issues/1247) trả thêm tên, mã gói, phiên bản và mã nguồn danh mục. Với cùng yêu cầu, Gemini 3.8 Flash ở mức suy luận thấp chỉ tìm một lần. Thẻ hiện sau 12,356 giây trong lần chạy trước khi gửi duyệt. Bấm Cài trả HTTP 200. Sau năm thao tác và tải lại, lớp Gốm giữ đúng 11/18 chỗ đã đặt. Gỡ gói trả HTTP 200.
+- Một yêu cầu khác bằng tiếng Anh đã tạo bảng kho cuộn giấy và biểu đồ sau 27,703 giây ở mức suy luận thấp. Sau khi chọn đúng hội thoại và đọc số kèm đơn vị, kiểm tra sửa, hoàn tác và tải lại đều đạt. Xem [#789](https://github.com/digitopvn/clarkcant/issues/789).
+
 ## Cách kiểm tra lại
 
-1. Cài gói trên một nút thử sạch. Mở Sổ chỗ và chọn tiện ích. Bật Voice Mode rồi lần lượt yêu cầu thêm lớp Art có 18 chỗ, đã đặt 11 chỗ, đặt thêm một chỗ, hủy một chỗ, xóa lớp và hoàn tác. Đợi kết quả từng bước.
+1. Trên một nút thử sạch, nhắn “Tìm gói Seat Ledger trong Marketplace của ClarkCant và hiện thẻ kết quả để mình tự bấm Cài. Chỉ tìm trong danh mục, đừng cài hay dùng công cụ nào khác.” Bấm Cài trên thẻ, mở Seat Ledger từ thư viện và chọn tiện ích. Bật Voice Mode rồi lần lượt yêu cầu thêm lớp Art có 18 chỗ, đã đặt 11 chỗ, đặt thêm một chỗ, hủy một chỗ, xóa lớp và hoàn tác. Đợi kết quả từng bước.
 2. Kiểm tra số chỗ còn lại lần lượt là 7, 6, 7, danh sách trống và 7. Mở lại phải còn 11/18 chỗ đã đặt. Lặp lại bằng nút bấm trên một lượt cài sạch khác.
 3. Đối chiếu dữ liệu đã lưu, lịch sử hoàn tác, nội dung trên màn hình và số phiên bản. Chạy lại bằng `corepack pnpm exec vitest run examples/seat-ledger/test apps/runtime/test/mini-app-data.spec.ts apps/runtime/test/stated-layout.spec.ts` để kiểm tra các thành phần cục bộ.
 

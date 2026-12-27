@@ -11,6 +11,9 @@ sự đồng ý ở B09 bên dưới vẫn áp dụng cho mọi chế độ xem.
 
 ## Unreleased
 
+- Marketplace search gives Clark the exact package identifiers behind the results so it can show the Install card without guessing a name.
+- Khi tìm trên Marketplace, Clark nhận đúng mã gói trong kết quả để hiện thẻ Cài mà không phải đoán tên.
+
 - Linked tables and charts use the same editable inputs. Opening a self-contained table no longer updates unrelated task and calendar data. The [Seat Ledger example](../examples/seat-ledger/README.md) shares five local actions across buttons, voice and chat.
 - Bảng và biểu đồ liên kết dùng chung dữ liệu có thể sửa. Khi mở một bảng độc lập, Clark không còn cập nhật dữ liệu công việc và lịch không liên quan. [Ví dụ Sổ chỗ](../examples/seat-ledger/README.md) dùng chung năm thao tác cục bộ cho nút bấm, giọng nói và chat.
 
