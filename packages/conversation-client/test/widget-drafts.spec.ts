@@ -577,9 +577,14 @@ describe("words still on their way when the page closes", () => {
     node.offline(true);
     const reloaded = await next();
     const drawn = reloaded.snapshot("conv", "w1").generation;
+    const sent = reloaded.snapshot("conv", "w1").draft;
     node.offline(false);
     await expect(reloaded.recheckForm("conv", "w1")).resolves.toBe(false);
     expect(reloaded.snapshot("conv", "w1")).toMatchObject({ generation: drawn, save: "idle" });
+    // The send that follows drops the draft, so the values are not filled in again.
+    reloaded.settle("conv", "w1", sent);
+    await settle();
+    expect(node.held.get("w1")?.draft).toBeNull();
   });
 
   it("do not offer to wipe newer words with a discard that never arrived", async () => {

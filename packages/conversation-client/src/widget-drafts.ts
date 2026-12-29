@@ -282,7 +282,8 @@ export function createDraftStore(
           const shown = entry.held.draft;
           if (takeUp(entry, kept, read, shown !== kept.draft)) return entry.held.conflict !== undefined;
           const changed = !sameKept(read.draft, shown);
-          takeNode(entry, read, entry.held.generation + (changed ? 1 : 0));
+          // The same words stay the same object: a send pressed just before this knows its draft by it.
+          takeNode(entry, changed || shown === undefined ? read : { ...read, draft: shown }, entry.held.generation + (changed ? 1 : 0));
           // Values the person was looking at are not taken from a form without saying where they went.
           if (changed && shown !== undefined && "values" in shown) {
             if (read.draft === undefined) hold(entry, { sentElsewhere: "done" });
