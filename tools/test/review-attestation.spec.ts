@@ -168,7 +168,7 @@ describe("a new head", () => {
     // GitHub does not run this trigger in a public repository, so a return to it would stop the gate silently.
     expect(workflow).not.toMatch(/^ {2}pull_request_target:/mu);
     // A dropped run would leave the status at whatever an older reading wrote.
-    expect(workflow).toContain("group: review-attestation\n  queue: max\n  cancel-in-progress: false");
+    expect(workflow).toContain("|| 'review-attestation' }}\n  queue: max\n  cancel-in-progress: false");
     expect(read("review-attestation-base.yml")).toContain("types: [edited]");
   });
 

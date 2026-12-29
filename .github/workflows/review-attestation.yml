@@ -29,10 +29,14 @@ on:
 
 permissions: {}
 
-# One evaluation at a time, in the order asked for, and none dropped: each re-reads everything, so the last status
-# written always reflects the latest event.
+# One evaluation at a time, with up to 100 waiting. Each re-reads everything, so their order does not matter. A comment
+# that attests nothing runs no job and gets a group of its own, so comments cannot fill the queue.
 concurrency:
-  group: review-attestation
+  group: >-
+    ${{ github.event_name == 'issue_comment' &&
+    !contains(github.event.comment.body, 'clarkcant-review-attestation') &&
+    !contains(github.event.changes.body.from, 'clarkcant-review-attestation') &&
+    format('review-attestation-skip-{0}', github.run_id) || 'review-attestation' }}
   queue: max
   cancel-in-progress: false
 
