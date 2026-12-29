@@ -4,12 +4,14 @@
  * One store per node client, so the same widget drawn twice, in the conversation and on the canvas, shares its words.
  * A change is written after a pause, one write at a time per widget, and at once when the page goes away. The node
  * counts the changes to a draft, so words written from another window are never written over: the person is asked which
- * to keep. A write the node will refuse every time is not tried again on a timer, and the widget says so.
+ * to keep. A write the node will refuse every time is not tried again on a timer, and the widget says so. What the node
+ * may not have had as the page left is set down in the browser and taken up again (`left-drafts.ts`).
  */
 
 import type { WidgetDraftRead, WidgetDraftWriteRequest } from "@clarkcant/contracts";
 
 import { GatewayError } from "./api.ts";
+import { type LeftDraft, type LeftDraftStorage, deviceStorage, dropLeftDraft, keepLeftDraft, readLeftDraft, sweepLeftDrafts } from "./left-drafts.ts";
 
 export interface DraftNode {
   read(conversationId: string, instanceId: string): Promise<WidgetDraftRead>;
@@ -87,6 +89,8 @@ const LEAVING_BODY_MAX = 60 * 1024;
 const fitsLeaving = (request: unknown): boolean => new TextEncoder().encode(JSON.stringify(request)).byteLength <= LEAVING_BODY_MAX;
 
 const sameDraft = (one: Record<string, unknown>, other: Record<string, unknown>): boolean => JSON.stringify(one) === JSON.stringify(other);
+const sameKept = (one: Record<string, unknown> | undefined, other: Record<string, unknown> | undefined): boolean =>
+  one === undefined || other === undefined ? one === other : sameDraft(one, other);
 
 const LOADING: HeldDraft = { status: "loading", draft: undefined, baseRevision: undefined, generation: 0, save: "idle", conflict: undefined };
 
@@ -97,13 +101,18 @@ interface Entry {
   version: number;
   dirty: boolean;
   writing: boolean;
+  /** Writes not yet answered: a page that was leaving may have sent a second one. */
+  unanswered: number;
+  /** What the first of them carried. */
+  sent: LeftDraft["sent"];
   cancel: (() => void) | undefined;
 }
 
 export function createDraftStore(
   node: DraftNode,
-  options: { schedule?: (run: () => void, ms: number) => () => void } = {},
+  options: { schedule?: (run: () => void, ms: number) => () => void; left?: LeftDraftStorage | undefined } = {},
 ): DraftStore {
+  const { left } = options;
   const schedule =
     options.schedule ??
     ((run: () => void, ms: number) => {
@@ -117,6 +126,11 @@ export function createDraftStore(
   const hold = (entry: Entry, patch: Partial<HeldDraft>): void => {
     entry.held = { ...entry.held, ...patch };
     for (const listener of [...listeners]) listener();
+  };
+
+  /** Nothing here is waiting on the node any more, so what was set down as the page left is not needed. */
+  const settled = (entry: Entry): void => {
+    if (left !== undefined && !entry.dirty && entry.unanswered === 0) dropLeftDraft(left, entry.conversationId, entry.instanceId);
   };
 
   const wait = (entry: Entry, ms: number): void => {
@@ -136,7 +150,9 @@ export function createDraftStore(
     const sending = entry.held.draft;
     const { baseRevision } = entry.held;
     entry.dirty = false;
+    if (!entry.writing) entry.sent = sending === undefined ? {} : { draft: sending };
     entry.writing = true;
+    entry.unanswered += 1;
     hold(entry, { save: "saving" });
     const request = { expectedVersion, draft: sending ?? null, ...(sending === undefined || baseRevision === undefined ? {} : { baseRevision }) };
     // Sent as an ordinary request when too large to outlive the page: it may still arrive, and `keepalive` cannot.
@@ -144,12 +160,15 @@ export function createDraftStore(
       .write(entry.conversationId, entry.instanceId, request, how.keepalive === true && !fitsLeaving(request) ? {} : how)
       .then(({ version }) => {
         entry.writing = false;
+        entry.unanswered -= 1;
         entry.version = version;
         hold(entry, { save: sending === undefined ? "idle" : "kept" });
+        settled(entry);
         if (entry.dirty && entry.cancel === undefined) write(entry, {});
       })
       .catch((cause: unknown) => {
         entry.writing = false;
+        entry.unanswered -= 1;
         entry.dirty = true;
         if (cause instanceof GatewayError && cause.code === "DRAFT_CHANGED") {
           // SAFETY: the node's refusal carries the draft it holds in the shape a read answers with.
@@ -186,6 +205,28 @@ export function createDraftStore(
     );
   };
 
+  /**
+   * Takes up what the page before this one set down as it left. False when the node's draft is to be drawn instead:
+   * it has those words already, or they were saved or sent since.
+   */
+  const takeUp = (entry: Entry, kept: LeftDraft, read: WidgetDraftRead | undefined): boolean => {
+    let conflict: WidgetDraftRead | undefined;
+    if (read !== undefined) {
+      if (sameKept(read.draft, kept.draft)) return false;
+      // Only that page's own write can have happened since, so its words are the newest there are.
+      const ownOnly =
+        read.version === kept.version || (kept.sent !== undefined && read.version === kept.version + 1 && sameKept(read.draft, kept.sent.draft));
+      // The node drops a draft once it is saved or sent; words typed before that are not offered again.
+      if (!ownOnly && read.draft === undefined) return false;
+      if (!ownOnly) conflict = read;
+    }
+    entry.version = read?.version ?? kept.version;
+    entry.dirty = true;
+    hold(entry, { status: "ready", draft: kept.draft, baseRevision: kept.baseRevision, conflict });
+    write(entry, {});
+    return true;
+  };
+
   /** Another window's draft differs from what is here: the person chooses. One that only this page lacks is taken. */
   const takeOrAsk = (entry: Entry, read: WidgetDraftRead & { draft: Record<string, unknown> }): boolean => {
     const mine = entry.held.draft;
@@ -209,15 +250,20 @@ export function createDraftStore(
     load(conversationId, instanceId) {
       const key = keyOf(conversationId, instanceId);
       if (entries.has(key)) return;
-      const entry: Entry = { conversationId, instanceId, held: LOADING, version: 0, dirty: false, writing: false, cancel: undefined };
+      const entry: Entry = { conversationId, instanceId, held: LOADING, version: 0, dirty: false, writing: false, unanswered: 0, sent: undefined, cancel: undefined };
       entries.set(key, entry);
+      const kept = left === undefined ? undefined : readLeftDraft(left, conversationId, instanceId);
       void node.read(conversationId, instanceId).then(
         (read) => {
+          if (kept !== undefined && takeUp(entry, kept, read)) return;
           entry.version = read.version;
           hold(entry, { status: "ready", draft: read.draft, baseRevision: read.baseRevision });
+          settled(entry);
         },
         // A node that cannot be read now still gets the widget drawn; a kept draft is asked about at the first write.
-        () => hold(entry, { status: "ready" }),
+        () => {
+          if (kept === undefined || !takeUp(entry, kept, undefined)) hold(entry, { status: "ready" });
+        },
       );
     },
     change(conversationId, instanceId, draft, baseRevision) {
@@ -316,9 +362,21 @@ export function createDraftStore(
         generation: entry.held.generation + 1,
         save: "kept",
       });
+      settled(entry);
     },
     flushAll(how = {}) {
-      for (const entry of entries.values()) write(entry, how);
+      for (const entry of entries.values()) {
+        // Set down before the write is made: nothing tells a page that has gone whether it arrived.
+        if (how.keepalive === true && left !== undefined && (entry.dirty || entry.unanswered > 0)) {
+          keepLeftDraft(left, entry.conversationId, entry.instanceId, {
+            draft: entry.held.draft,
+            baseRevision: entry.held.baseRevision,
+            version: entry.version,
+            ...(entry.writing ? { sent: entry.sent } : {}),
+          });
+        }
+        write(entry, how);
+      }
     },
     retryFailed() {
       for (const entry of entries.values()) if (entry.held.save === "failed") write(entry, {});
@@ -339,10 +397,15 @@ const stores = new WeakMap<DraftClient, DraftStore>();
 export function draftStoreFor(client: DraftClient): DraftStore {
   const existing = stores.get(client);
   if (existing !== undefined) return existing;
-  const store = createDraftStore({
-    read: (conversationId, instanceId) => client.readWidgetDraft(conversationId, instanceId),
-    write: (conversationId, instanceId, request, how) => client.writeWidgetDraft(conversationId, instanceId, request, how),
-  });
+  const left = deviceStorage();
+  if (left !== undefined) sweepLeftDrafts(left);
+  const store = createDraftStore(
+    {
+      read: (conversationId, instanceId) => client.readWidgetDraft(conversationId, instanceId),
+      write: (conversationId, instanceId, request, how) => client.writeWidgetDraft(conversationId, instanceId, request, how),
+    },
+    { left },
+  );
   stores.set(client, store);
   if (typeof window !== "undefined") window.addEventListener("pagehide", () => store.flushAll({ keepalive: true }));
   client.onReconnect(() => store.retryFailed());

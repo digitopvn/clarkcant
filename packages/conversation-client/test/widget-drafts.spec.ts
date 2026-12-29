@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { WidgetDraftRead, WidgetDraftWriteRequest } from "@clarkcant/contracts";
 
 import { GatewayError } from "../src/api.ts";
+import { keepLeftDraft, type LeftDraftStorage, sweepLeftDrafts } from "../src/left-drafts.ts";
 import { createDraftStore, type DraftNode } from "../src/widget-drafts.ts";
 
 /** A node that keeps one draft per widget by the gateway's rules, and a clock the test moves. */
@@ -360,5 +361,146 @@ describe("the draft store", () => {
     node.held.set("w1", { version: 3, draft: { values: { who: "Chi" } } });
     await expect(store.recheckForm("conv", "w1")).resolves.toBe(true);
     expect(store.snapshot("conv", "w1").conflict).toMatchObject({ draft: { values: { who: "Chi" } } });
+  });
+});
+
+/** The browser's storage, which outlives the page that wrote to it. */
+function device(): LeftDraftStorage & { keys: () => string[] } {
+  const held = new Map<string, string>();
+  return {
+    getItem: (key) => held.get(key) ?? null,
+    setItem: (key, value) => void held.set(key, value),
+    removeItem: (key) => void held.delete(key),
+    key: (index) => [...held.keys()][index] ?? null,
+    get length() {
+      return held.size;
+    },
+    keys: () => [...held.keys()],
+  };
+}
+
+/** A node whose writes are answered only when the test says, as a slow connection does. */
+function heldBack(node: DraftNode): { node: DraftNode; answer: () => Promise<void> } {
+  const waiting: (() => Promise<void>)[] = [];
+  return {
+    node: {
+      read: (conversationId, instanceId) => node.read(conversationId, instanceId),
+      write: (conversationId, instanceId, request, how) =>
+        new Promise((resolve, reject) => {
+          waiting.push(() => node.write(conversationId, instanceId, request, how).then(resolve, reject));
+        }),
+    },
+    async answer() {
+      for (const run of waiting.splice(0)) await run();
+      await settle();
+    },
+  };
+}
+
+describe("words still on their way when the page closes", () => {
+  /** Far larger than a browser lets a request carry past its page. */
+  const long = (word: string): Record<string, unknown> => ({ values: { story: word.repeat(70_000) } });
+
+  async function typedWhileWriting() {
+    const node = fakeNode();
+    const time = clock();
+    const storage = device();
+    const slow = heldBack(node.node);
+    const page = createDraftStore(slow.node, { schedule: time.schedule, left: storage });
+    page.load("conv", "w1");
+    await settle();
+    page.change("conv", "w1", long("a"));
+    page.change("conv", "w1", long("b"), 3);
+    // The page goes: the write in flight is cut off and so is the one made on the way out.
+    page.flushAll({ keepalive: true });
+    const next = async (from: DraftNode = node.node) => {
+      const reloaded = createDraftStore(from, { schedule: time.schedule, left: storage });
+      reloaded.load("conv", "w1");
+      await settle();
+      return reloaded;
+    };
+    return { node, storage, slow, page, next };
+  }
+
+  it("are taken up and written by the next page", async () => {
+    const { node, storage, next } = await typedWhileWriting();
+    const reloaded = await next();
+    expect(reloaded.snapshot("conv", "w1")).toMatchObject({ status: "ready", draft: long("b"), baseRevision: 3, conflict: undefined });
+    expect(node.held.get("w1")?.draft).toEqual(long("b"));
+    expect(storage.keys()).toEqual([]);
+  });
+
+  it("are taken up when only the write already in flight arrived", async () => {
+    const { node, next } = await typedWhileWriting();
+    node.held.set("w1", { version: 1, draft: long("a") });
+    const reloaded = await next();
+    expect(reloaded.snapshot("conv", "w1")).toMatchObject({ draft: long("b"), conflict: undefined });
+    expect(node.held.get("w1")).toEqual({ version: 2, draft: long("b") });
+  });
+
+  it("are asked about when another window changed the draft meanwhile", async () => {
+    const { node, storage, next } = await typedWhileWriting();
+    node.held.set("w1", { version: 4, draft: { values: { story: "theirs" } } });
+    const reloaded = await next();
+    expect(reloaded.snapshot("conv", "w1")).toMatchObject({ draft: long("b"), conflict: { draft: { values: { story: "theirs" } } } });
+    expect(node.held.get("w1")?.draft).toEqual({ values: { story: "theirs" } });
+    // Not decided yet, so leaving again must not lose them.
+    reloaded.flushAll({ keepalive: true });
+    expect(storage.keys()).toHaveLength(1);
+    reloaded.takeTheirs("conv", "w1");
+    expect(storage.keys()).toEqual([]);
+  });
+
+  it("are not offered again once the form was sent elsewhere", async () => {
+    const { node, storage, next } = await typedWhileWriting();
+    node.held.set("w1", { version: 3, draft: null });
+    const reloaded = await next();
+    expect(reloaded.snapshot("conv", "w1").draft).toBeUndefined();
+    expect(node.held.get("w1")).toEqual({ version: 3, draft: null });
+    expect(storage.keys()).toEqual([]);
+  });
+
+  it("are shown while the node cannot be read, and written when it can", async () => {
+    const { node, next } = await typedWhileWriting();
+    node.offline(true);
+    const reloaded = await next();
+    expect(reloaded.snapshot("conv", "w1")).toMatchObject({ status: "ready", draft: long("b"), save: "failed" });
+    node.offline(false);
+    reloaded.retryFailed();
+    await settle();
+    expect(node.held.get("w1")?.draft).toEqual(long("b"));
+  });
+
+  it("are forgotten once the node has answered for them, when the page was only put aside", async () => {
+    const { storage, slow } = await typedWhileWriting();
+    await slow.answer();
+    await slow.answer();
+    expect(storage.keys()).toEqual([]);
+  });
+
+  it("keep a sent form sent when the page closes before the node dropped its draft", async () => {
+    const node = fakeNode();
+    const time = clock();
+    const storage = device();
+    node.held.set("w1", { version: 1, draft: { values: { story: "sent" } } });
+    const slow = heldBack(node.node);
+    const page = createDraftStore(slow.node, { schedule: time.schedule, left: storage });
+    page.load("conv", "w1");
+    await settle();
+    page.settle("conv", "w1", page.snapshot("conv", "w1").draft);
+    page.flushAll({ keepalive: true });
+    const reloaded = createDraftStore(node.node, { schedule: time.schedule, left: storage });
+    reloaded.load("conv", "w1");
+    await settle();
+    expect(reloaded.snapshot("conv", "w1").draft).toBeUndefined();
+    expect(node.held.get("w1")).toEqual({ version: 2, draft: null });
+  });
+
+  it("are removed after a week when no widget came back for them", () => {
+    const storage = device();
+    keepLeftDraft(storage, "conv", "w1", { version: 0, draft: { body: "old" } }, 1_000);
+    storage.setItem("cc_onboarded", "1");
+    sweepLeftDrafts(storage, 1_000 + 8 * 24 * 60 * 60 * 1000);
+    expect(storage.keys()).toEqual(["cc_onboarded"]);
   });
 });
