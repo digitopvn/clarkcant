@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { WidgetDraftRead, WidgetDraftWriteRequest } from "@clarkcant/contracts";
 
 import { GatewayError } from "../src/api.ts";
-import { keepLeftDraft, type LeftDraftStorage, sweepLeftDrafts } from "../src/left-drafts.ts";
+import { keepLeftDraft, type LeftDraftStorage, stopKeepingLeftDrafts, sweepLeftDrafts } from "../src/left-drafts.ts";
 import { createDraftStore, type DraftNode } from "../src/widget-drafts.ts";
 
 /** A node that keeps one draft per widget by the gateway's rules, and a clock the test moves. */
@@ -496,9 +496,110 @@ describe("words still on their way when the page closes", () => {
     expect(node.held.get("w1")).toEqual({ version: 2, draft: null });
   });
 
+  it("are still asked about after another reload, and never written over the other window unasked", async () => {
+    const { node, next } = await typedWhileWriting();
+    node.held.set("w1", { version: 4, draft: { values: { story: "theirs" } } });
+    const second = await next();
+    second.flushAll({ keepalive: true });
+    const third = await next();
+    expect(third.snapshot("conv", "w1")).toMatchObject({ draft: long("b"), conflict: { draft: { values: { story: "theirs" } } } });
+    expect(node.held.get("w1")).toEqual({ version: 4, draft: { values: { story: "theirs" } } });
+  });
+
+  it("do not bring a sent form back when the node could not be read as the page opened", async () => {
+    const { node, storage, next } = await typedWhileWriting();
+    node.held.set("w1", { version: 3, draft: null });
+    node.offline(true);
+    const reloaded = await next();
+    expect(reloaded.snapshot("conv", "w1")).toMatchObject({ draft: long("b"), save: "failed" });
+    node.offline(false);
+    // Send is pressed before anything else has read the node: the words are compared first, and are not to be sent.
+    await expect(reloaded.recheckForm("conv", "w1")).resolves.toBe(true);
+    expect(reloaded.snapshot("conv", "w1").draft).toBeUndefined();
+    expect(node.held.get("w1")).toEqual({ version: 3, draft: null });
+    expect(storage.keys()).toEqual([]);
+  });
+
+  it("keep what was typed over them while the node could not be read", async () => {
+    const { node, next } = await typedWhileWriting();
+    node.offline(true);
+    const reloaded = await next();
+    reloaded.change("conv", "w1", { values: { story: "typed offline" } });
+    node.offline(false);
+    reloaded.retryFailed();
+    await settle();
+    expect(node.held.get("w1")?.draft).toEqual({ values: { story: "typed offline" } });
+  });
+
+  it("are not set down again once this browser stopped being let in", async () => {
+    const node = fakeNode();
+    const storage = device();
+    const store = createDraftStore(node.node, { schedule: clock().schedule, left: storage });
+    store.load("conv", "w1");
+    await settle();
+    store.change("conv", "w1", { body: "mine" });
+    stopKeepingLeftDrafts();
+    store.flushAll({ keepalive: true });
+    expect(storage.keys()).toEqual([]);
+  });
+
+  it("keep the newer part of a note whose older words were saved elsewhere", async () => {
+    const node = fakeNode();
+    const storage = device();
+    keepLeftDraft(storage, "conv", "n1", "gone", { version: 1, draft: { body: "abc and the rest" } });
+    node.held.set("n1", { version: 2, draft: null });
+    const store = createDraftStore(node.node, { schedule: clock().schedule, left: storage });
+    store.load("conv", "n1");
+    await settle();
+    expect(store.snapshot("conv", "n1")).toMatchObject({ draft: { body: "abc and the rest" }, conflict: undefined });
+    expect(node.held.get("n1")?.draft).toEqual({ body: "abc and the rest" });
+    expect(storage.keys()).toEqual([]);
+  });
+
+  it("do not offer to wipe newer words with a discard that never arrived", async () => {
+    const node = fakeNode();
+    const storage = device();
+    keepLeftDraft(storage, "conv", "w1", "gone", { version: 1 });
+    node.held.set("w1", { version: 3, draft: { values: { story: "newer" } } });
+    const store = createDraftStore(node.node, { schedule: clock().schedule, left: storage });
+    store.load("conv", "w1");
+    await settle();
+    expect(store.snapshot("conv", "w1")).toMatchObject({ draft: { values: { story: "newer" } }, conflict: undefined });
+    expect(storage.keys()).toEqual([]);
+  });
+
+  it("leave the mark of the same words sent for approval from elsewhere", async () => {
+    const node = fakeNode();
+    const storage = device();
+    keepLeftDraft(storage, "conv", "w1", "gone", { version: 0, draft: { values: { who: "An" } } });
+    node.held.set("w1", { version: 2, draft: { values: { who: "An" }, awaitingApproval: "appr_1" } });
+    const store = createDraftStore(node.node, { schedule: clock().schedule, left: storage });
+    store.load("conv", "w1");
+    await settle();
+    expect(store.snapshot("conv", "w1")).toMatchObject({ draft: { awaitingApproval: "appr_1" }, conflict: undefined });
+    expect(node.writes).toEqual([]);
+  });
+
+  it("are not removed or replaced by another window's own writes", async () => {
+    const node = fakeNode();
+    const time = clock();
+    const storage = device();
+    const other = createDraftStore(node.node, { schedule: time.schedule, left: storage });
+    other.load("conv", "w1");
+    await settle();
+    keepLeftDraft(storage, "conv", "w1", "closed", { version: 0, draft: { body: "from the closed window" } });
+    other.change("conv", "w1", { body: "other" });
+    await time.pass();
+    expect(storage.keys()).toEqual(["cc_left:conv:w1:closed"]);
+    other.change("conv", "w1", { body: "other, more" });
+    other.flushAll({ keepalive: true });
+    expect(storage.keys()).toContain("cc_left:conv:w1:closed");
+  });
+
   it("are removed after a week when no widget came back for them", () => {
     const storage = device();
-    keepLeftDraft(storage, "conv", "w1", { version: 0, draft: { body: "old" } }, 1_000);
+    keepLeftDraft(storage, "conv", "w1", "page", { version: 0, draft: { body: "old" } }, 1_000);
+    storage.setItem("cc_left:conv:w2:page", "{half");
     storage.setItem("cc_onboarded", "1");
     sweepLeftDrafts(storage, 1_000 + 8 * 24 * 60 * 60 * 1000);
     expect(storage.keys()).toEqual(["cc_onboarded"]);
