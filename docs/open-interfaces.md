@@ -1134,6 +1134,8 @@ file is [saved-tool-file.ts](../packages/contracts/src/saved-tool-file.ts). Ever
 | POST | `/saved-tools/{id}/clone` · `/undelete`; DELETE `/saved-tools/{id}` | Copy, remove, bring back. A removed tool can be brought back for 30 days; after that it is erased with the next tool saved or removed |
 | GET | `/saved-tools/{id}/export` | The file, without the parts that keep their content; `/variant` leaves them out too. `409 SAVED_TOOL_NOT_PORTABLE` names each path, token, personal detail, sample row, code or link in it, and `409 SAVED_TOOL_NOTHING_PORTABLE` says no part is left for a file |
 | POST | `/saved-tools/import/check` · `/import` | Read a file and say what is in it, then keep it. A file that was changed, is too large, or holds an unknown field is refused whole; one from a newer format is shown as words only |
+| GET | `/saved-tools/offers` | `{ offers, problems }`: the tools installed packages carry that the person has not added, and the ones this node cannot read |
+| POST | `/saved-tools/offers` | `{ packageId, facetId, digest }` — keep a copy of an offered tool; asking again answers with the same copy. `404 SAVED_TOOL_OFFER_UNKNOWN`; `409 SAVED_TOOL_OFFER_CHANGED` when the package now holds another version of the tool |
 
 Every write and the export are **person-only**. A column in another unit is never converted without a rate the person
 gave, and two columns that fit equally well are a question (`several`). With several `sources` and no binding, each input is

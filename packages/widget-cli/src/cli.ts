@@ -14,6 +14,7 @@ import {
 } from "@clarkcant/contracts";
 
 import { runConformance, type ConformanceReport } from "./conformance.ts";
+import { initFromTool } from "./saved-tool-package.ts";
 import type { FrameFacts } from "./dev-shell.ts";
 import { startDevHost, type DevHost } from "./dev-host.ts";
 import { publishedDefinitions, versionRuleViolations, type PublishedDefinitions } from "./version-rules.ts";
@@ -52,7 +53,7 @@ type Template = (typeof TEMPLATES)[number];
  * ran). A list both sides read has nothing to disagree with.
  */
 export const WIDGET_COMMANDS = [
-  { name: "init", options: ["--template"], usage: `clark widget init <dir> [--template ${TEMPLATES.join("|")}]   scaffold a package` },
+  { name: "init", options: ["--template", "--from-tool"], usage: `clark widget init <dir> [--template ${TEMPLATES.join("|")}]   scaffold a package` },
   { name: "test", options: ["--frames"], usage: "clark widget test [dir]                                     run the conformance suite" },
   { name: "pack", options: [], usage: "clark widget pack [dir]                                     build the npm archive and its digests" },
   {
@@ -67,11 +68,14 @@ export const WIDGET_COMMANDS = [
   },
 ] as const;
 
+/** Shown under `init`: the same command, starting from a tool the person exported instead of a template. */
+const FROM_TOOL_USAGE = "clark widget init <dir> --from-tool <file>                  package an exported saved tool";
+
 function usage(): string {
   return [
     "clark widget <command> [dir]",
     "",
-    ...WIDGET_COMMANDS.map((entry) => `  ${entry.usage}`),
+    ...WIDGET_COMMANDS.flatMap((entry) => [`  ${entry.usage}`, ...(entry.name === "init" ? [`  ${FROM_TOOL_USAGE}`] : [])]),
     ...THEME_COMMANDS.map((entry) => `  ${entry.usage}`),
     "",
     // Named because it is the product decision behind the whole surface: a local path needs no account.
@@ -86,7 +90,7 @@ function usage(): string {
  * `positional` has to step over that same value. While only the first of them knew, `clark widget dev --port 4000`
  * read `4000` as the package directory.
  */
-const FLAGS_WITH_VALUES: readonly string[] = ["--template", "--frames", "--port", "--builtin", "--source"];
+const FLAGS_WITH_VALUES: readonly string[] = ["--template", "--from-tool", "--frames", "--port", "--builtin", "--source"];
 
 function flag(args: readonly string[], name: string): string | undefined {
   const index = args.indexOf(name);
@@ -385,7 +389,8 @@ function preparePack(
   const pkg = readPackage(root);
   const facet = pkg.facets[0];
   const themes = installedThemes({ source: { kind: "local", path: root } });
-  if (facet === undefined && (!themes.ok || themes.themes.length === 0)) return refuse("no widget or theme facet is declared");
+  const carriesTool = pkg.problems.length === 0 && pkg.manifest.facets.some((item) => item.kind === "saved-tools");
+  if (facet === undefined && !carriesTool && (!themes.ok || themes.themes.length === 0)) return refuse("no widget, theme or saved tool facet is declared");
 
   let files: { path: string; bytes: number; sha256: string }[];
   try {
@@ -759,12 +764,33 @@ export async function runCli(argv: readonly string[]): Promise<number> {
   }
   const problem = argumentProblem(rest, known.options);
   if (problem !== undefined) {
-    process.stderr.write(`${problem}; usage:\n  ${known.usage}\n`);
+    const usage = known.name === "init" ? [known.usage, FROM_TOOL_USAGE] : [known.usage];
+    process.stderr.write(`${problem}; usage:\n  ${usage.join("\n  ")}\n`);
     return 2;
   }
   const dir = positional(rest) ?? process.cwd();
 
   if (command === "init") {
+    const toolFile = flag(rest, "--from-tool");
+    if (toolFile !== undefined) {
+      if (flag(rest, "--template") !== undefined) {
+        process.stderr.write("--from-tool and --template each say what the package holds; name one\n");
+        return 2;
+      }
+      try {
+        const made = initFromTool(dir, toolFile, npmNameFor);
+        process.stdout.write(
+          `created a saved tool package in ${dir}\n\n` +
+            `Publishing makes everything in ${made.path} public. Its words and numbers:\n` +
+            `${made.words.map((word) => `  - ${JSON.stringify(word)}`).join("\n")}\n\n` +
+            `next: set "publisher" in clarkcant.json and "name" in package.json, then clark widget publish ${dir}\n`,
+        );
+      } catch (error) {
+        process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+        return 1;
+      }
+      return 0;
+    }
     const template = (flag(rest, "--template") ?? "blank") as Template;
     if (!TEMPLATES.includes(template)) {
       process.stderr.write(`unknown template "${template}"; expected one of ${TEMPLATES.join(", ")}\n`);

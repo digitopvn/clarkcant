@@ -148,10 +148,12 @@ Mỗi loại facet chỉ chạy trong đúng một lane, và schema từ chối 
 | `themes` | `declarative` | Dữ liệu mà host đọc, không bao giờ chạy. |
 | `skills`, `prompts`, `setup` | `declarative` | Dữ liệu được cài cùng gói và chưa được nạp. |
 | `artifact-kinds` | `declarative` | Một loại mục mà thư viện liệt kê, khai báo bằng dữ liệu ([loại trong thư viện](widgets-and-extensions.vi.md#library-kinds)). |
+| `saved-tools` | `declarative` | Một công cụ đã lưu được xuất ra, đề xuất để người dùng thêm ([package từ công cụ đã lưu](#package-từ-công-cụ-đã-lưu)). |
 | `instructions` | `declarative` | Hướng dẫn dự án có điều kiện, chỉ được nêu như dữ liệu trong những dự án mà người dùng đã bật. Cần `schemaVersion` 3. |
 | `driver`, `voice` | `service` hoặc `trusted-native` | Có trong bộ từ vựng để listing hiển thị được lane. Hiện chưa host nào chạy loại này từ package. |
 
-**Những phần chưa được nạp.** Node nạp các facet `ui`, `tools`, `themes`, `artifact-kinds` và `instructions`. Facet
+**Những phần chưa được nạp.** Node nạp các facet `ui`, `tools`, `themes`, `artifact-kinds` và `instructions`, và đề xuất
+các facet `saved-tools` cho người dùng. Facet
 `skills`, `prompts`, `setup`, `driver` hay `voice` được chấp nhận và cài đặt, rồi không có gì đọc nó: Clark không nhận được
 skill hay prompt, và không bước thiết lập nào chạy. Node nói rõ điều đó ở mọi nơi nó mô tả gói: listing, câu hỏi cài đặt,
 **Cài đặt ▸ Tiện ích** và các tool về gói của agent. Đừng phát hành một gói mà công dụng chỉ dựa vào các phần này.
@@ -3429,7 +3431,7 @@ vào project thay cho các phiên bản trên registry:
     pnpm add -D /path/to/clarkcant-widget-cli-<version>.tgz /path/to/clarkcant-widget-sdk-<version>.tgz
 
 `pnpm smoke:widget-tooling` làm toàn bộ việc này trên hệ điều hành hiện tại: nó pack cả hai package, cài vào một
-project trống bên ngoài repository, chạy `init` (blank và `pure-ui`), `test`, `pack`, các dev host cho widget, catalog
+project trống bên ngoài repository, chạy `init` (mọi template và `--from-tool`), `test`, `pack`, các dev host cho widget, catalog
 và theme qua HTTP, rồi import và kiểm tra kiểu SDK.
 
 #### Cách build và phát hành các package
@@ -3690,6 +3692,21 @@ Một phiên không cài lại nữa, hoặc một lần xoá còn sót do tệp
 tiếp của node, trước khi thư mục nào được theo dõi lại. Lần khởi động đó cũng xoá các bản dựng không còn phiên nào liệt
 kê, khi không còn gì chạy chúng.
 
+### Package từ công cụ đã lưu
+
+`clark widget init <dir> --from-tool <file>` biến một công cụ xuất từ **Công cụ đã lưu** thành package. Lệnh ghi nguyên
+tệp đó vào `tools/tool.clark-tool.json`, cùng một manifest có một facet `saved-tools`, README, giấy phép và
+`package.json`, rồi in ra mọi chữ và số trong công cụ, vì publish sẽ công khai chúng. Tệp mà node không chịu nhập thì
+lệnh từ chối và không ghi gì. Đặt `publisher` trong `clarkcant.json` và `name` trong `package.json`, rồi `clark widget
+test`, `pack` và `publish` như mọi package; package công cụ không cần widget. `clark widget dev` không có gì để vẽ cho nó.
+
+`--from-tool` mới hơn `@clarkcant/widget-cli` 0.1.0 trên npm. Cho đến bản phát hành sau, hãy build CLI từ một bản
+checkout ([Trước khi phát hành](#trước-khi-phát-hành)).
+
+Entry của facet là tệp `clarkcant.saved-tool` đã xuất, được đọc theo đúng quy tắc khi nhập. Node chỉ đề xuất, không tự
+thêm gì ([giao diện mở: công cụ đã lưu](open-interfaces.vi.md#công-cụ-đã-lưu)). Keyword trên Marketplace là
+`clarkcant-saved-tool`.
+
 ### test
 
 Chạy conformance suite.
@@ -3720,7 +3737,7 @@ Quy tắc cho `package.json`, kiểm tra trước khi pack và nêu tên từng 
 - `license`, khi manifest có `publisher`, bằng `publisher.license`;
 - `keywords` gồm `clarkcant` và một keyword cho mỗi loại facet (`clarkcant-widget`, `clarkcant-service`,
   `clarkcant-skill`, `clarkcant-prompt`, `clarkcant-theme`, `clarkcant-setup`, `clarkcant-driver`,
-  `clarkcant-voice`), là cách Marketplace tìm ra package;
+  `clarkcant-voice`, `clarkcant-instructions`, `clarkcant-artifact-kind`, `clarkcant-saved-tool`), là cách Marketplace tìm ra package;
 - một danh sách `files` tường minh, không rỗng;
 - không có `dependencies`, `optionalDependencies` hay `bundle(d)Dependencies`: package mang theo đúng thứ nó chạy;
 - không có script `preinstall`, `install` hay `postinstall`, và không có script `prepack`, `prepare` hay `postpack`:

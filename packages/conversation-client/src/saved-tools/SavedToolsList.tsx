@@ -5,8 +5,10 @@ import { useCallback, useEffect, useRef, useState, type ReactElement } from "rea
 import { fillMessage } from "../i18n/fill-message.ts";
 import { useLocale, useT } from "../i18n/locale-context.tsx";
 import type { SavedToolNote } from "../widget-library/widget-library-state.ts";
+import { PackageTools } from "./PackageTools.tsx";
 import { blockerText, importRefusal } from "./saved-tool-text.ts";
 import type { SavedToolsApi } from "./saved-tools-api.ts";
+import { ToolAsWords } from "./ToolAsWords.tsx";
 import { FileButton, ToolButton } from "./ToolButton.tsx";
 import { ToolHeading } from "./ToolHeading.tsx";
 import { NEED_TEXT } from "./ToolInputs.tsx";
@@ -110,6 +112,7 @@ export function SavedToolsList({ api, query, choice, deleted, cameFrom, onOpen, 
         </ul>
       )}
       {asking && <div className="cc-saved-tool-actions"><ToolButton name="show-all" onPress={onShowAll}>{t("savedTools.choice.showAll")}</ToolButton></div>}
+      {!asking && <PackageTools api={api} query={query} onAdded={(tool) => onOpen(tool.toolId, { kind: "imported", name: tool.name })} />}
       {!asking && <ImportTool api={api} onImported={(tool) => onOpen(tool.toolId, { kind: "imported", name: tool.name })} />}
     </div>
   );
@@ -192,17 +195,6 @@ function ImportTool({ api, onImported }: { api: SavedToolsApi; onImported: (tool
         </div>
       )}
     </section>
-  );
-}
-
-/** A tool as plain words, for a reader who wants them and for a node that cannot draw it. */
-export function ToolAsWords({ text, open = false }: { text: string; open?: boolean }): ReactElement {
-  const t = useT();
-  return (
-    <details className="cc-saved-tool-more" open={open} data-saved-tool-words="true">
-      <summary>{t("savedTools.tool.asWords")}</summary>
-      <p className="cc-saved-tool-text">{text}</p>
-    </details>
   );
 }
 

@@ -187,7 +187,8 @@ export function nestsDeeperThan(text: string, limit: number): boolean {
 }
 
 export type SavedToolFileRead =
-  | { ok: true; recipe: SavedToolRecipe }
+  /** `digest` is the file's own, checked against its text: the same for as long as the file is, whatever reads it. */
+  | { ok: true; recipe: SavedToolRecipe; digest: string }
   | { ok: false; answer: Exclude<SavedToolImportAnswer, { status: "ok" }> };
 
 const refused = (code: Extract<SavedToolImportAnswer, { status: "refused" }>["code"], fields?: string[]): SavedToolFileRead => ({
@@ -223,7 +224,8 @@ export function readSavedToolFile(text: string, digestOf: (tool: unknown) => str
   if (nestsDeeperThan(text, MAX_SAVED_TOOL_FILE_DEPTH)) return refused("too-deep");
   let value: unknown;
   try {
-    value = JSON.parse(text);
+    // An editor may put a byte order mark in front, which a page's decoder drops and `JSON.parse` refuses.
+    value = JSON.parse(text.replace(/^\uFEFF/u, ""));
   } catch {
     return refused("not-json");
   }
@@ -244,5 +246,5 @@ export function readSavedToolFile(text: string, digestOf: (tool: unknown) => str
   const blockers = savedToolBlockers(parsed.data.tool);
   if (blockers.length > 0) return { ok: false, answer: { status: "unsafe", blockers } };
   if (savedToolProblems(parsed.data.tool).length > 0) return refused("invalid");
-  return { ok: true, recipe: parsed.data.tool };
+  return { ok: true, recipe: parsed.data.tool, digest: parsed.data.digest };
 }

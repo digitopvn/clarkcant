@@ -24,6 +24,7 @@ import { semanticDocWithinLimits } from "./dev-semantic.ts";
 import { validateDeclaredWidgetEventSchema } from "./dev-composition.ts";
 import { readServiceSimulator } from "./service-simulator.ts";
 import { inspectWidgetFiles, type NetworkAddress } from "./widget-files.ts";
+import { savedToolChecks } from "./saved-tool-package.ts";
 
 /**
  * The conformance suite a widget has to pass before it is publish-ready.
@@ -193,6 +194,11 @@ export function runConformance(root: string, options: { frames?: FrameFacts } = 
     checks.push({ id, group, name, status, detail, ...(warning === undefined ? {} : { warning }) });
   };
 
+  const savedTools = pkg.problems.length > 0 ? [] : savedToolChecks(root, pkg.manifest);
+  checks.push(...savedTools);
+  // A package of saved tools alone is a whole package: there is no widget to check. Any other part is checked as ever.
+  if (savedTools.length > 0 && pkg.manifest.facets.every((facet) => facet.kind === "saved-tools")) return finish(root, checks);
+
   if (pkg.problems.length > 0 || pkg.facets.length === 0) {
     // Nothing else can be checked against a package that cannot be read, and inventing results would be worse.
     for (const problem of pkg.problems) {
@@ -224,14 +230,14 @@ export function runConformance(root: string, options: { frames?: FrameFacts } = 
    * The dev host's service fixture, read the way `clark widget dev` reads it: a binding to an undeclared capability, or a
    * job fixture that does not match the manifest's `execution`, would simulate something no node would ever answer.
    */
-  const tools = pkg.manifest.facets.flatMap((item) => (item.kind === "tools" ? item.capabilities : []));
+  const serviceTools = pkg.manifest.facets.flatMap((item) => (item.kind === "tools" ? item.capabilities : []));
   if (existsSync(join(root, "fixtures", "dev-host-services.json"))) {
     let problem: string | undefined;
     try {
       readServiceSimulator(
         root,
-        tools.map((capability) => capability.ref),
-        tools.filter((capability) => capability.execution?.kind === "job").map((capability) => capability.ref),
+        serviceTools.map((capability) => capability.ref),
+        serviceTools.filter((capability) => capability.execution?.kind === "job").map((capability) => capability.ref),
       );
     } catch (error) {
       problem = error instanceof Error ? error.message : String(error);
@@ -752,7 +758,7 @@ export function runConformance(root: string, options: { frames?: FrameFacts } = 
   }
 
   // A package can provide its own service without requesting any host capability.
-  const canBlockService = tools.length > 0 || pkg.manifest.requestedCapabilities.length > 0 || definition.requestedCapabilities.length > 0;
+  const canBlockService = serviceTools.length > 0 || pkg.manifest.requestedCapabilities.length > 0 || definition.requestedCapabilities.length > 0;
   for (const [id, name, state] of [
     ["rendering.loading", "the loading state", "loading"],
     ["rendering.readOnly", "the read-only state", "readOnly"],

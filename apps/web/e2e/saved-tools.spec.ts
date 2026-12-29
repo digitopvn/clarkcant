@@ -1,4 +1,6 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -6,7 +8,8 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import type { SavedToolFile } from "@clarkcant/contracts";
 
-import { toolDigest } from "../../../apps/runtime/src/saved-tools/service.ts";
+import { savedToolDigest } from "../../../packages/core/src/installed-saved-tools.ts";
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { FIRST_QUOTE_TRACES, SECOND_QUOTE_CSV, SECOND_ZONES_CSV, quoteMiniApp } from "../../../apps/runtime/src/test-support/quote-mini-app.ts";
 import { FIRST_PROJECT_TRACES, SECOND_PROJECT_CSV, surveyMiniApp } from "../../../apps/runtime/src/test-support/survey-mini-app.ts";
 import { closePageAfterEach } from "./close-page.ts";
@@ -638,7 +641,7 @@ test("files that were changed, are too large or come from a newer version import
   await expect((await pick("x".repeat(600_000))).locator('[data-saved-tool-refused="too-large"]')).toBeVisible();
   await expect((await pick("{ not a tool")).locator('[data-saved-tool-refused="not-json"]')).toBeVisible();
   const script = { ...file.tool, name: "<img src=https://example.test/a.png onerror=alert(1)>" };
-  await expect(await pick(JSON.stringify({ ...file, tool: script, digest: toolDigest(script) }))).toHaveAttribute("data-saved-tool-import", "unsafe");
+  await expect(await pick(JSON.stringify({ ...file, tool: script, digest: savedToolDigest(script) }))).toHaveAttribute("data-saved-tool-import", "unsafe");
   await page.screenshot({ path: testInfo.outputPath("unsafe-phone.png") });
   const newer = await pick(JSON.stringify({ ...file, schemaVersion: 9 }));
   await expect(newer).toHaveAttribute("data-saved-tool-import", "newer-version");
@@ -649,7 +652,7 @@ test("files that were changed, are too large or come from a newer version import
 
   // The same tool drawn with a chart this node does not have, as after its package was removed or withdrawn.
   const gone = JSON.parse(JSON.stringify(file.tool).replaceAll("canvas.bar@1", "canvas.gone@1")) as SavedToolFile["tool"];
-  await expect(await pick(JSON.stringify({ ...file, tool: gone, digest: toolDigest(gone) }))).toHaveAttribute("data-saved-tool-import", "ok");
+  await expect(await pick(JSON.stringify({ ...file, tool: gone, digest: savedToolDigest(gone) }))).toHaveAttribute("data-saved-tool-import", "ok");
   await button(page, "import-confirm").click();
   await expect(page.locator('[data-saved-tool-status="needs-replacement"]')).toBeVisible();
   await expect(page.locator("[data-saved-tool-missing-part]")).toContainText("canvas.gone@1");
@@ -836,4 +839,49 @@ test("cards filled from the person's data say so, not that Clark stated them", a
   await page.screenshot({ path: testInfo.outputPath("opened.png") });
   await page.reload();
   await expect(page.locator("[data-surface-composition]").last().locator("[data-status-given]")).toHaveCount(3, { timeout: 30_000 });
+});
+
+test("a tool published as a package is offered after install, added by one press, and is then the person's own", async ({ page }) => {
+  const workspace = mkdtempSync(join(tmpdir(), "clark-tool-journey-"));
+  const directory = process.env["CC_DIRECTORY_INDEX"];
+  try {
+    // The author's side, with the real command line: an exported file becomes a package and its directory entry.
+    const root = join(workspace, "site-survey");
+    const exported = join(import.meta.dirname, "..", "..", "..", "packages", "widget-cli", "test", "fixtures", "site-survey.clark-tool.json");
+    const clark = (...args: string[]): void => {
+      execFileSync(process.execPath, [join(import.meta.dirname, "..", "..", "..", "packages", "widget-cli", "src", "main.ts"), "widget", ...args], { stdio: "pipe" });
+    };
+    clark("init", root, "--from-tool", exported);
+    clark("publish", root, "--source", "local");
+    const entry = JSON.parse(readFileSync(join(root, "dist", "directory-entry.json"), "utf8")) as { packageId: string; version: string; digest: string };
+    const index = join(workspace, "directory.json");
+    writeFileSync(index, JSON.stringify([entry]));
+
+    // The other person's node, which lists that directory.
+    process.env["CC_DIRECTORY_INDEX"] = index;
+    const node = await start("Khách hàng cài gói", "en");
+    const headers = { authorization: `Bearer ${node.localToken}`, "content-type": "application/json" };
+    const installed = await fetch(`${node.origin}/packages/install`, {
+      method: "POST", headers, body: JSON.stringify({ packageId: entry.packageId, version: entry.version, localDigest: entry.digest }),
+    });
+    expect(installed.ok, await installed.text()).toBe(true);
+
+    await open(page, node, "en");
+    await say(page, "/tools");
+    const library = page.getByRole("dialog", { name: "Saved tools" });
+    await expect(library.locator("[data-saved-tools-empty]")).toBeVisible();
+    const offers = library.locator("[data-saved-tool-offers]");
+    await expect(offers.getByRole("heading", { name: "From your packages" })).toBeVisible();
+    await expect(offers).toContainText("Khảo sát hiện trường");
+    await pressKey(page, offers.getByRole("button", { name: "Add “Khảo sát hiện trường”" }));
+    await expect(library.getByRole("heading", { name: "Khảo sát hiện trường" })).toBeVisible();
+
+    await library.getByRole("button", { name: "Back to saved tools" }).click();
+    await expect(library.locator("[data-saved-tool-open]")).toHaveCount(1);
+    await expect(library.locator("[data-saved-tool-offer]")).toHaveCount(0);
+  } finally {
+    if (directory === undefined) delete process.env["CC_DIRECTORY_INDEX"];
+    else process.env["CC_DIRECTORY_INDEX"] = directory;
+    await removeTestDirectory(workspace);
+  }
 });

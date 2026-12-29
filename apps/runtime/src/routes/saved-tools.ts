@@ -6,6 +6,7 @@ import {
   savedToolDraftRequestSchema,
   savedToolEditRequestSchema,
   savedToolImportRequestSchema,
+  savedToolOfferRequestSchema,
   savedToolOpenRequestSchema,
   savedToolPreviewRequestSchema,
   savedToolRestoreRequestSchema,
@@ -34,6 +35,7 @@ import {
   toolDetail,
   undoTool,
 } from "../saved-tools/service.ts";
+import { addOfferedTool, readPackageTools, toolOffers } from "../saved-tools/offers.ts";
 import type { NodeServices } from "../services.ts";
 import { appendHostReply } from "./conversations.ts";
 import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from "./http.ts";
@@ -46,6 +48,8 @@ import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from 
  *   POST   /saved-tools                            save it
  *   POST   /saved-tools/import/check               read a file and say what is in it, keeping nothing
  *   POST   /saved-tools/import                     keep the tool a file holds
+ *   GET    /saved-tools/offers                     the tools installed packages carry, not yet added
+ *   POST   /saved-tools/offers                     add one of them as the person's own
  *   GET    /saved-tools/:id[?version=]             one version, its history and whether this node can open it
  *   DELETE /saved-tools/:id                        and POST /saved-tools/:id/undelete
  *   GET    /saved-tools/:id/diff?from=&to=
@@ -111,6 +115,13 @@ export function handleSavedToolRoutes({ services, request, segments }: SavedTool
   }
   if (first === "draft" && second === undefined) {
     return method === "POST" ? withBody(request, savedToolDraftRequestSchema, (body) => answer(draftTool(deps, body.instanceId))) : notAllowed();
+  }
+  if (first === "offers" && second === undefined) {
+    const carried = (): ReturnType<typeof readPackageTools> =>
+      readPackageTools({ db, nodeId: identity.nodeId, dataDir: services.runtime.dataDir, newId: services.conductor.newId });
+    if (method === "GET") return json(200, toolOffers(deps, carried()));
+    if (method !== "POST") return notAllowed();
+    return withBody(request, savedToolOfferRequestSchema, (body) => answer(addOfferedTool(deps, carried(), body), 201));
   }
   if (first === "import") {
     if (method !== "POST") return notAllowed();
