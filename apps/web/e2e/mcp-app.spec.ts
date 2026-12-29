@@ -246,7 +246,7 @@ for (const [width, height] of [
     // The app looks once at where the waiting card comes to when it gives up its height, then takes the height back.
     await resize(80, "now");
     await expect.poll(async () => (await box(frame)).height).toBeLessThan(100);
-    const button = await settled(page, approve);
+    const button = await settled(approve);
     await tall();
     // The spot is on both: well inside the app while it is tall, so its presses reach the app, and on the button once
     // the app gives up its height. The middle of the ground they share keeps clear of either one's edge.

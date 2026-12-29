@@ -4,12 +4,14 @@
  * One store per node client, so the same widget drawn twice, in the conversation and on the canvas, shares its words.
  * A change is written after a pause, one write at a time per widget, and at once when the page goes away. The node
  * counts the changes to a draft, so words written from another window are never written over: the person is asked which
- * to keep. A write the node will refuse every time is not tried again on a timer, and the widget says so.
+ * to keep. A write the node will refuse every time is not tried again on a timer, and the widget says so. What the node
+ * may not have had as the page left is set down in the browser and taken up again (`left-drafts.ts`).
  */
 
-import type { WidgetDraftRead, WidgetDraftWriteRequest } from "@clarkcant/contracts";
+import { type WidgetDraftRead, type WidgetDraftWriteRequest, randomUuid } from "@clarkcant/contracts";
 
 import { GatewayError } from "./api.ts";
+import { type LeftDraft, type LeftDraftStorage, deviceStorage, dropLeftDraft, keepLeftDraft, leftDraftsEra, readLeftDraft } from "./left-drafts.ts";
 
 export interface DraftNode {
   read(conversationId: string, instanceId: string): Promise<WidgetDraftRead>;
@@ -87,6 +89,15 @@ const LEAVING_BODY_MAX = 60 * 1024;
 const fitsLeaving = (request: unknown): boolean => new TextEncoder().encode(JSON.stringify(request)).byteLength <= LEAVING_BODY_MAX;
 
 const sameDraft = (one: Record<string, unknown>, other: Record<string, unknown>): boolean => JSON.stringify(one) === JSON.stringify(other);
+const sameKept = (one: Record<string, unknown> | undefined, other: Record<string, unknown> | undefined): boolean =>
+  one === undefined || other === undefined ? one === other : sameDraft(one, other);
+
+/** Whether the node holds these very words, sent from elsewhere to wait on an approval. */
+const sentToWait = (held: Record<string, unknown> | undefined, words: Record<string, unknown> | undefined): boolean => {
+  if (held?.awaitingApproval === undefined || words === undefined) return false;
+  const { awaitingApproval: _mark, ...values } = held;
+  return sameDraft(values, words);
+};
 
 const LOADING: HeldDraft = { status: "loading", draft: undefined, baseRevision: undefined, generation: 0, save: "idle", conflict: undefined };
 
@@ -97,13 +108,26 @@ interface Entry {
   version: number;
   dirty: boolean;
   writing: boolean;
+  /** Writes not yet answered: a page that was leaving may have sent a second one. */
+  unanswered: number;
+  /** What the first of them carried. */
+  sent: LeftDraft["sent"];
+  /** The page whose copy of this draft was taken up here, until the node has it. */
+  taken: string | undefined;
+  /** A copy taken up before the node could be read: nothing is written until it has been compared. */
+  unread: LeftDraft | undefined;
+  reading: Promise<boolean> | undefined;
+  /** When these words were typed, as far as being let in goes (`leftDraftsEra`). */
+  era: number;
   cancel: (() => void) | undefined;
 }
 
 export function createDraftStore(
   node: DraftNode,
-  options: { schedule?: (run: () => void, ms: number) => () => void } = {},
+  options: { schedule?: (run: () => void, ms: number) => () => void; left?: LeftDraftStorage | undefined } = {},
 ): DraftStore {
+  const { left } = options;
+  const page = randomUuid();
   const schedule =
     options.schedule ??
     ((run: () => void, ms: number) => {
@@ -119,6 +143,20 @@ export function createDraftStore(
     for (const listener of [...listeners]) listener();
   };
 
+  /** The copy taken up here is replaced by what this page holds, or by the node's own. */
+  const forgetTaken = (entry: Entry): void => {
+    if (left === undefined || entry.taken === undefined) return;
+    dropLeftDraft(left, entry.conversationId, entry.instanceId, entry.taken);
+    entry.taken = undefined;
+  };
+
+  /** Nothing here is waiting on the node any more, so what was set down for it is not needed. */
+  const settled = (entry: Entry): void => {
+    if (left === undefined || entry.dirty || entry.unanswered > 0) return;
+    dropLeftDraft(left, entry.conversationId, entry.instanceId, page);
+    forgetTaken(entry);
+  };
+
   const wait = (entry: Entry, ms: number): void => {
     entry.cancel?.();
     entry.cancel = schedule(() => {
@@ -128,6 +166,10 @@ export function createDraftStore(
   };
 
   const write = (entry: Entry, how: { keepalive?: true }): void => {
+    if (entry.unread !== undefined) {
+      if (how.keepalive !== true) void readAgain(entry);
+      return;
+    }
     // A page going away cannot wait for the write before it: it is sent at the version that one will leave behind.
     if (!entry.dirty || entry.held.conflict !== undefined || (entry.writing && how.keepalive !== true)) return;
     entry.cancel?.();
@@ -136,7 +178,9 @@ export function createDraftStore(
     const sending = entry.held.draft;
     const { baseRevision } = entry.held;
     entry.dirty = false;
+    if (!entry.writing) entry.sent = sending === undefined ? {} : { draft: sending };
     entry.writing = true;
+    entry.unanswered += 1;
     hold(entry, { save: "saving" });
     const request = { expectedVersion, draft: sending ?? null, ...(sending === undefined || baseRevision === undefined ? {} : { baseRevision }) };
     // Sent as an ordinary request when too large to outlive the page: it may still arrive, and `keepalive` cannot.
@@ -144,12 +188,15 @@ export function createDraftStore(
       .write(entry.conversationId, entry.instanceId, request, how.keepalive === true && !fitsLeaving(request) ? {} : how)
       .then(({ version }) => {
         entry.writing = false;
+        entry.unanswered -= 1;
         entry.version = version;
         hold(entry, { save: sending === undefined ? "idle" : "kept" });
+        settled(entry);
         if (entry.dirty && entry.cancel === undefined) write(entry, {});
       })
       .catch((cause: unknown) => {
         entry.writing = false;
+        entry.unanswered -= 1;
         entry.dirty = true;
         if (cause instanceof GatewayError && cause.code === "DRAFT_CHANGED") {
           // SAFETY: the node's refusal carries the draft it holds in the shape a read answers with.
@@ -186,6 +233,78 @@ export function createDraftStore(
     );
   };
 
+  /**
+   * Takes up what a page set down as it left, against what the node holds now. False when the node's draft is to be
+   * drawn instead: it has those words already, or they were saved, sent or discarded since. `typed` is true when the
+   * person typed here over that copy, which makes their words newer than it.
+   */
+  const takeUp = (entry: Entry, kept: LeftDraft, read: WidgetDraftRead, typed: boolean): boolean => {
+    const mine = typed ? entry.held.draft : kept.draft;
+    if (sameKept(read.draft, mine) || (!typed && sentToWait(read.draft, mine))) return false;
+    // Only that page's own write can have happened since, so these are the newest words there are.
+    const ownOnly =
+      kept.asked !== true &&
+      (read.version === kept.version || (kept.sent !== undefined && read.version === kept.version + 1 && sameKept(read.draft, kept.sent.draft)));
+    if (!ownOnly && !typed) {
+      // A discard or a send that another window has typed over since is left alone.
+      if (mine === undefined) return false;
+      // The node drops a form's draft only once its values were sent, so those are not offered again. A note's is
+      // dropped when saved or discarded too, and words typed after that may be only here: the person is asked.
+      if (read.draft === undefined && "values" in mine) return false;
+    }
+    entry.version = read.version;
+    entry.dirty = true;
+    const conflict = ownOnly ? undefined : read;
+    hold(entry, { status: "ready", draft: mine, baseRevision: typed ? entry.held.baseRevision : kept.baseRevision, conflict, save: "idle" });
+    write(entry, {});
+    return true;
+  };
+
+  /** Draws the node's draft, when there is nothing of this page's own to set against it. */
+  const takeNode = (entry: Entry, read: WidgetDraftRead, generation = entry.held.generation): void => {
+    entry.version = read.version;
+    entry.dirty = false;
+    hold(entry, { status: "ready", draft: read.draft, baseRevision: read.baseRevision, save: "idle", generation });
+    settled(entry);
+  };
+
+  /** Reads what could not be read when a copy was taken up. True when what was drawn is not to be sent as it was. */
+  const readAgain = (entry: Entry): Promise<boolean> => {
+    entry.cancel?.();
+    entry.cancel = undefined;
+    entry.reading ??= node
+      .read(entry.conversationId, entry.instanceId)
+      .then(
+        (read) => {
+          const kept = entry.unread;
+          if (kept === undefined) return false;
+          entry.unread = undefined;
+          const shown = entry.held.draft;
+          if (takeUp(entry, kept, read, shown !== kept.draft)) return entry.held.conflict !== undefined;
+          const changed = !sameKept(read.draft, shown);
+          // The same words stay the same object: a send pressed just before this knows its draft by it.
+          takeNode(entry, changed || shown === undefined ? read : { ...read, draft: shown }, entry.held.generation + (changed ? 1 : 0));
+          // Values the person was looking at are not taken from a form without saying where they went.
+          if (changed && shown !== undefined && "values" in shown) {
+            if (read.draft === undefined) hold(entry, { sentElsewhere: "done" });
+            else if (sentToWait(read.draft, shown)) hold(entry, { sentElsewhere: "waiting" });
+          }
+          return changed;
+        },
+        (cause: unknown) => {
+          const forGood = refusedForGood(cause);
+          hold(entry, { save: forGood ?? "failed" });
+          if (forGood === undefined) wait(entry, RETRY_DELAY_MS);
+          // Not compared, so what is drawn is not to be sent.
+          return true;
+        },
+      )
+      .finally(() => {
+        entry.reading = undefined;
+      });
+    return entry.reading;
+  };
+
   /** Another window's draft differs from what is here: the person chooses. One that only this page lacks is taken. */
   const takeOrAsk = (entry: Entry, read: WidgetDraftRead & { draft: Record<string, unknown> }): boolean => {
     const mine = entry.held.draft;
@@ -209,21 +328,44 @@ export function createDraftStore(
     load(conversationId, instanceId) {
       const key = keyOf(conversationId, instanceId);
       if (entries.has(key)) return;
-      const entry: Entry = { conversationId, instanceId, held: LOADING, version: 0, dirty: false, writing: false, cancel: undefined };
+      const entry: Entry = {
+        conversationId,
+        instanceId,
+        held: LOADING,
+        version: 0,
+        dirty: false,
+        writing: false,
+        unanswered: 0,
+        sent: undefined,
+        taken: undefined,
+        unread: undefined,
+        reading: undefined,
+        era: leftDraftsEra(),
+        cancel: undefined,
+      };
       entries.set(key, entry);
+      const kept = left === undefined ? undefined : readLeftDraft(left, conversationId, instanceId);
+      entry.taken = kept?.page;
       void node.read(conversationId, instanceId).then(
         (read) => {
-          entry.version = read.version;
-          hold(entry, { status: "ready", draft: read.draft, baseRevision: read.baseRevision });
+          if (kept === undefined || !takeUp(entry, kept.left, read, false)) takeNode(entry, read);
         },
         // A node that cannot be read now still gets the widget drawn; a kept draft is asked about at the first write.
-        () => hold(entry, { status: "ready" }),
+        () => {
+          if (kept === undefined) return hold(entry, { status: "ready" });
+          // The words are shown, and written only once the node can be read to see what happened to them meanwhile.
+          entry.unread = kept.left;
+          entry.dirty = true;
+          hold(entry, { status: "ready", draft: kept.left.draft, baseRevision: kept.left.baseRevision, save: "failed" });
+          wait(entry, RETRY_DELAY_MS);
+        },
       );
     },
     change(conversationId, instanceId, draft, baseRevision) {
       const entry = entries.get(keyOf(conversationId, instanceId));
       if (entry === undefined) return;
       entry.dirty = true;
+      entry.era = leftDraftsEra();
       hold(entry, { draft, baseRevision: draft === undefined ? undefined : baseRevision, sentElsewhere: undefined });
       if (draft === undefined || entry.held.save === "failed" || fitsLeaving({ draft })) {
         wait(entry, WRITE_DELAY_MS);
@@ -239,6 +381,7 @@ export function createDraftStore(
       const entry = entries.get(keyOf(conversationId, instanceId));
       if (entry === undefined) return;
       entry.dirty = true;
+      entry.era = leftDraftsEra();
       if (entry.held.draft === sent) hold(entry, { draft: undefined, baseRevision: undefined, conflict: undefined });
       else if (baseRevision !== undefined) hold(entry, { baseRevision });
       write(entry, {});
@@ -274,6 +417,9 @@ export function createDraftStore(
       });
     },
     recheckForm(conversationId, instanceId) {
+      // Words taken up and never compared with the node's are compared before they can be sent.
+      const held = entries.get(keyOf(conversationId, instanceId));
+      if (held?.unread !== undefined) return readAgain(held);
       const redrawn = (): number | undefined => entries.get(keyOf(conversationId, instanceId))?.held.generation;
       const drawn = redrawn();
       // Another read, begun as the page was returned to, may be the one that found out, and have redrawn the form.
@@ -298,6 +444,7 @@ export function createDraftStore(
       const entry = entries.get(keyOf(conversationId, instanceId));
       if (entry?.held.conflict === undefined) return;
       entry.dirty = true;
+      entry.era = leftDraftsEra();
       hold(entry, { conflict: undefined });
       write(entry, {});
     },
@@ -316,9 +463,24 @@ export function createDraftStore(
         generation: entry.held.generation + 1,
         save: "kept",
       });
+      settled(entry);
     },
     flushAll(how = {}) {
-      for (const entry of entries.values()) write(entry, how);
+      for (const entry of entries.values()) {
+        // Set down before the write is made: nothing tells a page that has gone whether it arrived.
+        if (how.keepalive === true && left !== undefined && (entry.dirty || entry.unanswered > 0) && entry.era === leftDraftsEra()) {
+          const { unread } = entry;
+          const kept = keepLeftDraft(left, entry.conversationId, entry.instanceId, page, {
+            draft: entry.held.draft,
+            baseRevision: entry.held.baseRevision,
+            version: unread?.version ?? entry.version,
+            sent: unread === undefined ? (entry.writing ? entry.sent : undefined) : unread.sent,
+            asked: entry.held.conflict !== undefined || unread?.asked === true ? true : undefined,
+          });
+          if (kept) forgetTaken(entry);
+        }
+        write(entry, how);
+      }
     },
     retryFailed() {
       for (const entry of entries.values()) if (entry.held.save === "failed") write(entry, {});
@@ -339,10 +501,14 @@ const stores = new WeakMap<DraftClient, DraftStore>();
 export function draftStoreFor(client: DraftClient): DraftStore {
   const existing = stores.get(client);
   if (existing !== undefined) return existing;
-  const store = createDraftStore({
-    read: (conversationId, instanceId) => client.readWidgetDraft(conversationId, instanceId),
-    write: (conversationId, instanceId, request, how) => client.writeWidgetDraft(conversationId, instanceId, request, how),
-  });
+  const left = deviceStorage();
+  const store = createDraftStore(
+    {
+      read: (conversationId, instanceId) => client.readWidgetDraft(conversationId, instanceId),
+      write: (conversationId, instanceId, request, how) => client.writeWidgetDraft(conversationId, instanceId, request, how),
+    },
+    { left },
+  );
   stores.set(client, store);
   if (typeof window !== "undefined") window.addEventListener("pagehide", () => store.flushAll({ keepalive: true }));
   client.onReconnect(() => store.retryFailed());
