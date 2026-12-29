@@ -196,8 +196,8 @@ export function runConformance(root: string, options: { frames?: FrameFacts } = 
 
   const savedTools = pkg.problems.length > 0 ? [] : savedToolChecks(root, pkg.manifest);
   checks.push(...savedTools);
-  // A package may hold only saved tools, which is a whole package: there is no widget to check.
-  if (savedTools.length > 0 && pkg.facets.length === 0) return finish(root, checks);
+  // A package of saved tools alone is a whole package: there is no widget to check. Any other part is checked as ever.
+  if (savedTools.length > 0 && pkg.manifest.facets.every((facet) => facet.kind === "saved-tools")) return finish(root, checks);
 
   if (pkg.problems.length > 0 || pkg.facets.length === 0) {
     // Nothing else can be checked against a package that cannot be read, and inventing results would be worse.

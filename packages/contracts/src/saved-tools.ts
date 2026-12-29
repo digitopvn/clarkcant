@@ -497,6 +497,8 @@ export interface SavedToolOfferProblem {
   packageId: string;
   packageName: string;
   facetId: string;
+  /** `newer-format` is fixed by updating ClarkCant, anything else by the package's publisher. */
+  reason: "newer-format" | "unreadable";
 }
 
 export interface SavedToolOffers {

@@ -224,7 +224,7 @@ This records which parts of §4 are already in the repo and which are still desi
     a declarative `saved-tools` facet whose entry is the exported file, so it carries what the export carries and nothing
     more. Installing adds nothing to a person's tools. **Saved tools** lists it under **From your packages** with what
     opens it, what it asks for and the whole tool in words, and **Add** keeps a copy that is the person's own: it stays
-    when the package is turned off or uninstalled. A release whose file changed is offered again and leaves the copy
+    when the package is turned off or uninstalled. A release that changes the tool is offered again and leaves the copy
     already kept alone. The app has no publish button; publishing uses the command line.
   - Contract and routes: [open-interfaces.md](./open-interfaces.md#saved-tools). Tests:
     [saved-tool-offers.spec.ts](../apps/runtime/test/saved-tool-offers.spec.ts),

@@ -162,7 +162,35 @@ describe("a tool an installed package carries", () => {
     const file = await exportedTool();
     const node = boot();
     install(node, JSON.stringify({ ...file, tool: { ...file.tool, name: "Something else" } }));
-    expect(await offersOn(node)).toEqual({ offers: [], problems: [{ packageId: PACKAGE_ID, packageName: "Site survey", facetId: FACET_ID }] });
+    expect(await offersOn(node)).toEqual({ offers: [], problems: [{ packageId: PACKAGE_ID, packageName: "Site survey", facetId: FACET_ID, reason: "unreadable" }] });
     expect(await toolsOn(node)).toEqual([]);
+  });
+
+  it("says when the file is in a format only a newer ClarkCant reads", async () => {
+    const file = await exportedTool();
+    const node = boot();
+    install(node, JSON.stringify({ ...file, schemaVersion: file.schemaVersion + 1 }));
+    expect((await offersOn(node)).problems).toMatchObject([{ reason: "newer-format" }]);
+  });
+
+  it("reads a file an editor put a byte order mark in front of", async () => {
+    const file = await exportedTool();
+    const node = boot();
+    install(node, `\uFEFF${JSON.stringify(file)}`);
+    expect((await offersOn(node)).offers).toHaveLength(1);
+  });
+
+  it("is added again, afresh, after the deleted copy is past keeping", async () => {
+    const node = boot();
+    install(node, JSON.stringify(await exportedTool()));
+    const [offer] = (await offersOn(node)).offers;
+    const request = { packageId: offer?.packageId, facetId: offer?.facetId, digest: offer?.digest };
+    const added = await node.call<SavedToolSummary>("POST", "/saved-tools/offers", request);
+    expect((await node.call("DELETE", `/saved-tools/${added.body.toolId}`)).status).toBe(200);
+    node.services.runtime.db.prepare("UPDATE saved_tools SET deleted_at = ?").run("2020-01-01T00:00:00.000Z");
+
+    const afresh = await node.call<SavedToolSummary>("POST", "/saved-tools/offers", request);
+    expect([afresh.status, afresh.body.toolId]).toEqual([201, added.body.toolId]);
+    expect(await toolsOn(node)).toHaveLength(1);
   });
 });

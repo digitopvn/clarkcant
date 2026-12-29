@@ -19,7 +19,10 @@ const TOOL_PATH = "tools/tool.clark-tool.json";
 /** Values the format fixes, which are not words anyone wrote. */
 const FIXED_KEYS = new Set(["schemaVersion", "digest", "catalogDigest", "createdAt", "definitionRef", "components"]);
 
-/** Every distinct text and number in the tool, in the order they are written. */
+/** Maps whose keys a person or their data chose, not the format: a value map's entries and a graph's state names. */
+const AUTHOR_KEYED = new Set(["map", "state"]);
+
+/** Every distinct text and number in the tool, in the order they are written, then parts that are not the built-in ones. */
 export function publicWords(recipe: SavedToolRecipe): string[] {
   const words = new Set<string>();
   const visit = (value: unknown): void => {
@@ -28,10 +31,18 @@ export function publicWords(recipe: SavedToolRecipe): string[] {
     } else if (typeof value === "number") words.add(String(value));
     else if (Array.isArray(value)) value.forEach(visit);
     else if (typeof value === "object" && value !== null) {
-      for (const [key, item] of Object.entries(value)) if (!FIXED_KEYS.has(key)) visit(item);
+      for (const [key, item] of Object.entries(value)) {
+        if (FIXED_KEYS.has(key)) continue;
+        if (AUTHOR_KEYED.has(key) && typeof item === "object" && item !== null && !Array.isArray(item)) {
+          for (const name of Object.keys(item)) words.add(name);
+        }
+        visit(item);
+      }
     }
   };
   visit(recipe);
+  // A part from a package is named by that package's id, which may be one the author has not published.
+  for (const { id } of recipe.components) if (!id.startsWith("canvas.")) words.add(id);
   return [...words];
 }
 

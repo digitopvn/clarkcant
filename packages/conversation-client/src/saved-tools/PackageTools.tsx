@@ -90,7 +90,7 @@ export function PackageTools({ api, query, onAdded }: {
       ))}
       {found.problems.map((problem) => (
         <p key={`${problem.packageId}:${problem.facetId}`} className="cc-panel-note" role="note" data-saved-tool-offer-problem={problem.facetId}>
-          {fillMessage(t("savedTools.offers.problem"), { name: problem.packageName })}
+          {fillMessage(t(problem.reason === "newer-format" ? "savedTools.offers.problemNewer" : "savedTools.offers.problem"), { name: problem.packageName })}
         </p>
       ))}
     </section>

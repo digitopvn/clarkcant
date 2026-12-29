@@ -45,7 +45,7 @@ export function readPackageTools(input: {
     if (!read.ok) continue;
     const from = { packageId: listed.packageId, packageName: read.displayName };
     tools.push(...read.tools.map((tool) => ({ ...tool, ...from })));
-    problems.push(...read.problems.map(({ facetId }) => ({ ...from, facetId })));
+    problems.push(...read.problems.map(({ facetId, reason }) => ({ ...from, facetId, reason })));
   }
   return { tools, problems };
 }
@@ -85,9 +85,8 @@ export function addOfferedTool(deps: SavedToolDeps, reading: PackageToolReading,
   const kept = getSavedTool(deps.compose.db, toolId, deps.principalId);
   if (kept !== undefined) return { ok: true, value: savedToolSummary(deps, kept) };
   // Added, deleted and added again: the person's own copy comes back with what they changed in it.
-  if (getSavedTool(deps.compose.db, toolId, deps.principalId, { deleted: true }) !== undefined) {
-    const brought = deleteTool(deps, toolId, false);
-    if (!brought.ok) return brought;
+  // Past the days a deleted tool is kept, the undelete erases it instead, and it is added afresh.
+  if (getSavedTool(deps.compose.db, toolId, deps.principalId, { deleted: true }) !== undefined && deleteTool(deps, toolId, false).ok) {
     const restored = getSavedTool(deps.compose.db, toolId, deps.principalId);
     if (restored !== undefined) return { ok: true, value: savedToolSummary(deps, restored) };
   }

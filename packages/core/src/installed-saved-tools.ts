@@ -21,8 +21,6 @@ export const readSavedToolText = (text: string): SavedToolFileRead => readSavedT
 export interface InstalledSavedTool {
   facetId: string;
   entry: string;
-  /** The file as the package holds it. */
-  text: string;
   recipe: SavedToolRecipe;
   digest: string;
 }
@@ -31,10 +29,12 @@ export interface SavedToolFacetProblem {
   facetId: string;
   entry: string;
   message: string;
+  /** `newer-format` is fixed by updating ClarkCant, anything else by the package's publisher. */
+  reason: "newer-format" | "unreadable";
 }
 
 export type InstalledSavedToolsOutcome =
-  | { ok: true; manifestId: string; displayName: string; tools: InstalledSavedTool[]; problems: SavedToolFacetProblem[] }
+  | { ok: true; displayName: string; tools: InstalledSavedTool[]; problems: SavedToolFacetProblem[] }
   | { ok: false; code: "NOT_LOCAL" | "UNREADABLE"; message: string };
 
 export function installedSavedTools(input: {
@@ -62,8 +62,8 @@ export function installedSavedTools(input: {
   const problems: SavedToolFacetProblem[] = [];
   for (const facet of manifest.facets) {
     if (facet.kind !== "saved-tools") continue;
-    const problem = (message: string): void => {
-      problems.push({ facetId: facet.id, entry: facet.entry, message });
+    const problem = (message: string, reason: SavedToolFacetProblem["reason"] = "unreadable"): void => {
+      problems.push({ facetId: facet.id, entry: facet.entry, message, reason });
     };
     const file = readPackageFile({ entry, relativePath: facet.entry });
     if (!file.ok) {
@@ -74,15 +74,14 @@ export function installedSavedTools(input: {
       problem(`the file is ${String(file.bytes.length)} bytes, over the ${String(MAX_SAVED_TOOL_FILE_BYTES)}-byte limit`);
       continue;
     }
-    const text = file.bytes.toString("utf8");
-    const read = readSavedToolText(text);
+    const read = readSavedToolText(file.bytes.toString("utf8"));
     if (!read.ok) {
-      problem(savedToolFileProblem(read.answer));
+      problem(savedToolFileProblem(read.answer), read.answer.status === "newer-version" ? "newer-format" : "unreadable");
       continue;
     }
-    tools.push({ facetId: facet.id, entry: facet.entry, text, recipe: read.recipe, digest: savedToolDigest(read.recipe) });
+    tools.push({ facetId: facet.id, entry: facet.entry, recipe: read.recipe, digest: read.digest });
   }
-  return { ok: true, manifestId: manifest.id, displayName: manifest.displayName, tools, problems };
+  return { ok: true, displayName: manifest.displayName, tools, problems };
 }
 
 /** Why a tool file is not read, in words for an author. Values from the file are never repeated. */

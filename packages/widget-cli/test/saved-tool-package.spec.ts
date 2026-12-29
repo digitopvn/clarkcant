@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { installedSavedTools } from "@clarkcant/core";
 
 import { runCli } from "../src/cli.ts";
+import { publicWords } from "../src/saved-tool-package.ts";
 
 /**
  * `clark widget init --from-tool` makes a package out of a tool the person exported: the file goes in byte for byte, the
@@ -86,5 +87,46 @@ describe("a saved tool as a package", () => {
     writeFileSync(join(root, "tools/tool.clark-tool.json"), JSON.stringify(file));
     expect((await quietly(["widget", "test", root])).code).toBe(1);
     expect((await quietly(["widget", "pack", root])).code).toBe(1);
+  });
+
+  it("still checks every other part of a package that carries a tool beside them", async () => {
+    const parent = folder();
+    const root = join(parent, "mixed");
+    expect((await quietly(["widget", "init", root, "--from-tool", EXPORTED])).code).toBe(0);
+    const path = join(root, "clarkcant.json");
+    const manifest = JSON.parse(readFileSync(path, "utf8")) as { id: string; facets: unknown[] };
+    manifest.facets.push({
+      kind: "tools", id: `${manifest.id}.service`, entry: "service/missing.mjs", isolation: "service", protocol: "mcp-stdio",
+      capabilities: [{ tool: "read", ref: `${manifest.id}.read@1`, summary: "Read", effectCategory: "read" }],
+    });
+    writeFileSync(path, JSON.stringify(manifest));
+    expect((await quietly(["widget", "test", root])).code).toBe(1);
+    expect((await quietly(["widget", "pack", root])).code).toBe(1);
+
+    const theme = join(parent, "theme");
+    expect((await quietly(["theme", "init", theme])).code).toBe(0);
+    const themePath = join(theme, "clarkcant.json");
+    const themed = JSON.parse(readFileSync(themePath, "utf8")) as { id: string; facets: unknown[] };
+    themed.facets.push({ kind: "saved-tools", id: `${themed.id}.tool`, entry: "tool.json", isolation: "declarative" });
+    writeFileSync(themePath, JSON.stringify(themed));
+    writeFileSync(join(theme, "tool.json"), "{}");
+    const tested = await quietly(["theme", "test", theme]);
+    expect(tested.code).toBe(1);
+    expect(tested.out).toContain("the file is not an exported tool");
+  });
+
+  it("lists the names an author chose as keys, and a part that is not built in", () => {
+    const recipe = {
+      name: "Stock", components: [{ id: "canvas.table@1" }, { id: "com.private.gauge@1" }],
+      composition: { state: { "chosen warehouse": { type: "text" } }, bindings: [{ map: { "Warehouse of Minh Phat": "K1" } }] },
+    };
+    expect(publicWords(recipe as never)).toEqual(expect.arrayContaining(["chosen warehouse", "Warehouse of Minh Phat", "K1", "com.private.gauge@1"]));
+    expect(publicWords(recipe as never)).not.toContain("canvas.table@1");
+  });
+
+  it("shows both forms of init when a value is missing", async () => {
+    const answered = await quietly(["widget", "init", "somewhere", "--from-tool"]);
+    expect(answered.code).toBe(2);
+    expect(answered.err).toContain("--from-tool <file>");
   });
 });

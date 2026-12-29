@@ -764,7 +764,8 @@ export async function runCli(argv: readonly string[]): Promise<number> {
   }
   const problem = argumentProblem(rest, known.options);
   if (problem !== undefined) {
-    process.stderr.write(`${problem}; usage:\n  ${known.usage}\n`);
+    const usage = known.name === "init" ? [known.usage, FROM_TOOL_USAGE] : [known.usage];
+    process.stderr.write(`${problem}; usage:\n  ${usage.join("\n  ")}\n`);
     return 2;
   }
   const dir = positional(rest) ?? process.cwd();

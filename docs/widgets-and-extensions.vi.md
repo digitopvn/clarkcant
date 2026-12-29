@@ -223,7 +223,7 @@ Ghi rõ phần nào của §4 đã có trong repo và phần nào còn là thi�
     một facet `saved-tools` kiểu khai báo, có entry là chính tệp đã xuất, nên nó mang đúng những gì tệp xuất mang và
     không hơn. Cài gói không thêm gì vào công cụ của người dùng. **Công cụ đã lưu** liệt kê nó ở mục **Từ gói đã cài**,
     kèm thứ cần để mở, quyền nó hỏi và toàn bộ công cụ bằng chữ; **Thêm** giữ một bản là của riêng người dùng: bản đó
-    vẫn còn khi gói bị tắt hoặc gỡ. Bản phát hành có tệp đã đổi được đề xuất lại và không đụng tới bản đã giữ. Ứng dụng
+    vẫn còn khi gói bị tắt hoặc gỡ. Bản phát hành đổi công cụ được đề xuất lại và không đụng tới bản đã giữ. Ứng dụng
     không có nút publish; việc publish dùng dòng lệnh.
   - Hợp đồng và các route: [open-interfaces.vi.md](./open-interfaces.vi.md#công-cụ-đã-lưu). Kiểm thử:
     [saved-tool-offers.spec.ts](../apps/runtime/test/saved-tool-offers.spec.ts),
