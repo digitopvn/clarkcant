@@ -248,13 +248,13 @@ export function createDraftStore(
     if (!ownOnly && !typed) {
       // A discard or a send that another window has typed over since is left alone.
       if (mine === undefined) return false;
-      // The node drops a form's draft only once its values were sent, so those are not offered again. A note saved
-      // elsewhere drops its draft too, but words typed after that save are still only here.
+      // The node drops a form's draft only once its values were sent, so those are not offered again. A note's is
+      // dropped when saved or discarded too, and words typed after that may be only here: the person is asked.
       if (read.draft === undefined && "values" in mine) return false;
     }
     entry.version = read.version;
     entry.dirty = true;
-    const conflict = ownOnly || (read.draft === undefined && !typed) ? undefined : read;
+    const conflict = ownOnly ? undefined : read;
     hold(entry, { status: "ready", draft: mine, baseRevision: typed ? entry.held.baseRevision : kept.baseRevision, conflict, save: "idle" });
     write(entry, {});
     return true;
@@ -279,13 +279,23 @@ export function createDraftStore(
           const kept = entry.unread;
           if (kept === undefined) return false;
           entry.unread = undefined;
-          if (takeUp(entry, kept, read, entry.held.draft !== kept.draft)) return entry.held.conflict !== undefined;
-          takeNode(entry, read, entry.held.generation + 1);
-          return true;
+          const shown = entry.held.draft;
+          if (takeUp(entry, kept, read, shown !== kept.draft)) return entry.held.conflict !== undefined;
+          const changed = !sameKept(read.draft, shown);
+          takeNode(entry, read, entry.held.generation + (changed ? 1 : 0));
+          // Values the person was looking at are not taken from a form without saying where they went.
+          if (changed && shown !== undefined && "values" in shown) {
+            if (read.draft === undefined) hold(entry, { sentElsewhere: "done" });
+            else if (sentToWait(read.draft, shown)) hold(entry, { sentElsewhere: "waiting" });
+          }
+          return changed;
         },
-        () => {
-          wait(entry, RETRY_DELAY_MS);
-          return false;
+        (cause: unknown) => {
+          const forGood = refusedForGood(cause);
+          hold(entry, { save: forGood ?? "failed" });
+          if (forGood === undefined) wait(entry, RETRY_DELAY_MS);
+          // Not compared, so what is drawn is not to be sent.
+          return true;
         },
       )
       .finally(() => {

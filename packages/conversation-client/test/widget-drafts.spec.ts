@@ -543,7 +543,7 @@ describe("words still on their way when the page closes", () => {
     expect(storage.keys()).toEqual([]);
   });
 
-  it("keep the newer part of a note whose older words were saved elsewhere", async () => {
+  it("ask about a note's words when the node no longer has its draft, rather than writing them back", async () => {
     const node = fakeNode();
     const storage = device();
     keepLeftDraft(storage, "conv", "n1", "gone", { version: 1, draft: { body: "abc and the rest" } });
@@ -551,9 +551,35 @@ describe("words still on their way when the page closes", () => {
     const store = createDraftStore(node.node, { schedule: clock().schedule, left: storage });
     store.load("conv", "n1");
     await settle();
-    expect(store.snapshot("conv", "n1")).toMatchObject({ draft: { body: "abc and the rest" }, conflict: undefined });
+    expect(store.snapshot("conv", "n1")).toMatchObject({ draft: { body: "abc and the rest" }, conflict: { version: 2 } });
+    expect(node.held.get("n1")).toEqual({ version: 2, draft: null });
+    store.keepMine("conv", "n1");
+    await settle();
     expect(node.held.get("n1")?.draft).toEqual({ body: "abc and the rest" });
     expect(storage.keys()).toEqual([]);
+  });
+
+  it("send nothing while they cannot be compared, and say a form's values went elsewhere once they can", async () => {
+    const { node, next } = await typedWhileWriting();
+    node.held.set("w1", { version: 3, draft: null });
+    node.offline(true);
+    const reloaded = await next();
+    await expect(reloaded.recheckForm("conv", "w1")).resolves.toBe(true);
+    expect(reloaded.snapshot("conv", "w1")).toMatchObject({ draft: long("b"), save: "failed" });
+    node.offline(false);
+    await expect(reloaded.recheckForm("conv", "w1")).resolves.toBe(true);
+    expect(reloaded.snapshot("conv", "w1")).toMatchObject({ draft: undefined, sentElsewhere: "done" });
+  });
+
+  it("do not swallow a press when the node turns out to hold exactly what is shown", async () => {
+    const { node, next } = await typedWhileWriting();
+    node.held.set("w1", { version: 2, draft: long("b") });
+    node.offline(true);
+    const reloaded = await next();
+    const drawn = reloaded.snapshot("conv", "w1").generation;
+    node.offline(false);
+    await expect(reloaded.recheckForm("conv", "w1")).resolves.toBe(false);
+    expect(reloaded.snapshot("conv", "w1")).toMatchObject({ generation: drawn, save: "idle" });
   });
 
   it("do not offer to wipe newer words with a discard that never arrived", async () => {
