@@ -147,10 +147,12 @@ Each facet kind runs in exactly one lane, and the schema refuses any other pairi
 | `themes` | `declarative` | Data a host reads and never runs. |
 | `skills`, `prompts`, `setup` | `declarative` | Data that is installed with the package and not loaded yet. |
 | `artifact-kinds` | `declarative` | A kind of thing the library lists, as data ([library kinds](widgets-and-extensions.md#library-kinds)). |
+| `saved-tools` | `declarative` | One exported saved tool, offered to the person to add ([a package from a saved tool](#a-package-from-a-saved-tool)). |
 | `instructions` | `declarative` | Conditional project instructions, stated as data only in projects the person enabled them for. Needs `schemaVersion` 3. |
 | `driver`, `voice` | `service` or `trusted-native` | Part of the vocabulary, so a listing can show the lane. No host runs one from a package yet. |
 
-**Parts that do not load yet.** A node loads `ui`, `tools`, `themes`, `artifact-kinds` and `instructions` facets. A
+**Parts that do not load yet.** A node loads `ui`, `tools`, `themes`, `artifact-kinds` and `instructions` facets, and
+offers `saved-tools` facets to the person. A
 `skills`, `prompts`, `setup`, `driver` or `voice` facet is accepted and installed, and then nothing reads it: Clark does
 not get the skill or the prompt, and no setup step runs. The node says so wherever it describes the package, on the
 listing, the install question, **Settings ▸ Extensions** and the agent's package tools. Do not ship a package whose
@@ -3435,7 +3437,7 @@ them in the project instead of the registry versions:
     pnpm add -D /path/to/clarkcant-widget-cli-<version>.tgz /path/to/clarkcant-widget-sdk-<version>.tgz
 
 `pnpm smoke:widget-tooling` does all of this on the current OS: it packs both packages, installs them into an empty
-project outside the repository, runs `init` (blank and `pure-ui`), `test`, `pack`, the widget, catalog and theme dev
+project outside the repository, runs `init` (every template and `--from-tool`), `test`, `pack`, the widget, catalog and theme dev
 hosts over HTTP, and imports and type-checks the SDK.
 
 #### How the packages are built and released
@@ -3700,6 +3702,22 @@ A session that does not install again, or a removal a held file or a closing nod
 next start of the node, before any folder is watched again. That start also removes builds that no session lists any
 more, when nothing runs them.
 
+### A package from a saved tool
+
+`clark widget init <dir> --from-tool <file>` turns a tool exported from **Saved tools** into a package. It writes the file
+unchanged as `tools/tool.clark-tool.json`, a manifest with one `saved-tools` facet, a README, a licence and a
+`package.json`, then prints every word and number in the tool, because publishing makes them public. It refuses a file a
+node would not import, and writes nothing then. Set `publisher` in `clarkcant.json` and `name` in `package.json`, then
+`clark widget test`, `pack` and `publish` it like any package; a tool package needs no widget. `clark widget dev` has
+nothing to draw for it.
+
+`--from-tool` is newer than `@clarkcant/widget-cli` 0.1.0 on npm. Until a later release, build the CLI from a checkout
+([Before a release](#before-a-release)).
+
+The facet's entry is the exported `clarkcant.saved-tool` file, read with the same rules as an import. A node offers it and
+adds nothing by itself ([open interfaces: saved tools](open-interfaces.md#saved-tools)). The Marketplace keyword is
+`clarkcant-saved-tool`.
+
 ### test
 
 Runs the conformance suite.
@@ -3730,7 +3748,7 @@ author digest or archive content digest changed is refused; bump the version.
 - `license`, when the manifest has a `publisher`, equals `publisher.license`;
 - `keywords` include `clarkcant` and one keyword per facet kind (`clarkcant-widget`, `clarkcant-service`,
   `clarkcant-skill`, `clarkcant-prompt`, `clarkcant-theme`, `clarkcant-setup`, `clarkcant-driver`,
-  `clarkcant-voice`), which is how a Marketplace finds the package;
+  `clarkcant-voice`, `clarkcant-instructions`, `clarkcant-artifact-kind`, `clarkcant-saved-tool`), which is how a Marketplace finds the package;
 - an explicit, non-empty `files` list;
 - no `dependencies`, `optionalDependencies` or `bundle(d)Dependencies`: a package ships what it runs;
 - no `preinstall`, `install` or `postinstall` script, and no `prepack`, `prepare` or `postpack` script: pack runs no

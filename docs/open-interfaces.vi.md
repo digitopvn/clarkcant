@@ -1157,6 +1157,8 @@ người dùng mở với dữ liệu khác. Nội dung gửi và câu trả l�
 | POST | `/saved-tools/{id}/clone` · `/undelete`; DELETE `/saved-tools/{id}` | Nhân bản, xoá, lấy lại. Công cụ đã xoá lấy lại được trong 30 ngày; sau đó nó bị xoá hẳn khi có công cụ khác được lưu hoặc xoá |
 | GET | `/saved-tools/{id}/export` | Tệp công cụ, không có các phần giữ nội dung riêng; `/variant` cũng bỏ chúng. `409 SAVED_TOOL_NOT_PORTABLE` nêu từng đường dẫn, token, thông tin cá nhân, dòng mẫu, mã hoặc liên kết trong đó, còn `409 SAVED_TOOL_NOTHING_PORTABLE` cho biết không còn phần nào để đưa vào tệp |
 | POST | `/saved-tools/import/check` · `/import` | Đọc tệp và nói trong đó có gì, rồi mới giữ. Tệp đã bị sửa, quá lớn hoặc có trường lạ bị từ chối toàn bộ; tệp ở định dạng mới hơn chỉ hiện bằng chữ |
+| GET | `/saved-tools/offers` | `{ offers, problems }`: các công cụ mà gói đã cài mang theo và người dùng chưa thêm, cùng những công cụ node này không đọc được |
+| POST | `/saved-tools/offers` | `{ packageId, facetId, digest }` — giữ một bản của công cụ được đề xuất; gọi lại thì trả về đúng bản đó. `404 SAVED_TOOL_OFFER_UNKNOWN`; `409 SAVED_TOOL_OFFER_CHANGED` khi gói giờ chứa tệp khác |
 
 Mọi thao tác ghi và việc xuất tệp là **chỉ dành cho người**. Cột ở đơn vị khác không bao giờ được đổi nếu người dùng chưa
 cho tỉ giá, và hai cột hợp như nhau là một câu hỏi (`several`). Khi có nhiều `sources` mà chưa có binding, mỗi đầu vào được

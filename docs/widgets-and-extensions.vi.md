@@ -219,7 +219,14 @@ Ghi rõ phần nào của §4 đã có trong repo và phần nào còn là thi�
     lần khớp, không kèm dữ liệu, và công cụ gốc giữ nguyên.
   - Công cụ có phần bị gỡ, tắt, thu hồi hoặc đã khác thì nói rõ phần nào, nêu các phần vẫn dùng được, và cho người dùng chọn
     phần tương thích hoặc dùng tiếp mà không có nó. Công cụ ở định dạng mới hơn chỉ hiện bằng chữ.
+  - Công cụ đến tay người khác dưới dạng một package ([phát triển widget](widget-development.vi.md#package-từ-công-cụ-đã-lưu)):
+    một facet `saved-tools` kiểu khai báo, có entry là chính tệp đã xuất, nên nó mang đúng những gì tệp xuất mang và
+    không hơn. Cài gói không thêm gì vào công cụ của người dùng. **Công cụ đã lưu** liệt kê nó ở mục **Từ gói đã cài**,
+    kèm thứ cần để mở, quyền nó hỏi và toàn bộ công cụ bằng chữ; **Thêm** giữ một bản là của riêng người dùng: bản đó
+    vẫn còn khi gói bị tắt hoặc gỡ. Bản phát hành có tệp đã đổi được đề xuất lại và không đụng tới bản đã giữ. Ứng dụng
+    không có nút publish; việc publish dùng dòng lệnh.
   - Hợp đồng và các route: [open-interfaces.vi.md](./open-interfaces.vi.md#công-cụ-đã-lưu). Kiểm thử:
+    [saved-tool-offers.spec.ts](../apps/runtime/test/saved-tool-offers.spec.ts),
     [saved-tools.spec.ts](../apps/runtime/test/saved-tools.spec.ts),
     [saved-tool-data.spec.ts](../apps/runtime/test/saved-tool-data.spec.ts),
     [saved-tool-tables.spec.ts](../apps/runtime/test/saved-tool-tables.spec.ts), và các hành trình trên trình duyệt

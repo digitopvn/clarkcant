@@ -1,0 +1,358 @@
+{
+  "format": "clarkcant.saved-tool",
+  "schemaVersion": 1,
+  "exportedAt": "2026-12-29T06:45:11.078Z",
+  "tool": {
+    "schemaVersion": 1,
+    "name": "Khảo sát hiện trường",
+    "title": "Khảo sát hiện trường",
+    "inputs": [
+      {
+        "inputId": "data-1",
+        "label": "Điểm khảo sát",
+        "rows": "many",
+        "maxRows": 200,
+        "fields": [
+          {
+            "key": "label",
+            "label": "Tên",
+            "type": "text",
+            "cell": "text",
+            "required": true
+          },
+          {
+            "key": "longitude",
+            "label": "Kinh độ",
+            "type": "number",
+            "cell": "number",
+            "required": true
+          },
+          {
+            "key": "latitude",
+            "label": "Vĩ độ",
+            "type": "number",
+            "cell": "number",
+            "required": true
+          },
+          {
+            "key": "code",
+            "label": "Mã liên kết",
+            "type": "text",
+            "cell": "text",
+            "required": true
+          }
+        ]
+      },
+      {
+        "inputId": "data-2",
+        "label": "Chi phí khảo sát",
+        "rows": "many",
+        "maxRows": 500,
+        "fields": [
+          {
+            "key": "item",
+            "label": "Hạng mục",
+            "type": "text",
+            "cell": "text",
+            "required": false,
+            "knownAs": [
+              "item"
+            ]
+          },
+          {
+            "key": "place",
+            "label": "Mã nơi",
+            "type": "text",
+            "cell": "text",
+            "required": true,
+            "knownAs": [
+              "place"
+            ]
+          },
+          {
+            "key": "cost",
+            "label": "Chi phí",
+            "type": "number",
+            "cell": "number",
+            "unit": {
+              "kind": "currency",
+              "code": "VND"
+            },
+            "required": true,
+            "knownAs": [
+              "cost"
+            ]
+          },
+          {
+            "key": "day",
+            "label": "Ngày",
+            "type": "date",
+            "cell": "text",
+            "required": false,
+            "knownAs": [
+              "day"
+            ]
+          }
+        ]
+      }
+    ],
+    "composition": {
+      "schemaVersion": 2,
+      "compositionId": "saved-tool",
+      "instanceId": "saved-tool",
+      "templateId": "layout",
+      "templateVersion": "1",
+      "catalogDigest": "saved-tool",
+      "sections": [
+        {
+          "sectionId": "map-1",
+          "slot": "map",
+          "definitionRef": {
+            "id": "canvas.map@1",
+            "version": "1.0.0",
+            "digest": "sha256:535bcbf122f05b43e7b2fcf266135e6013289e98432a057840f757026dec1c96"
+          },
+          "props": {
+            "title": "Điểm khảo sát",
+            "features": []
+          },
+          "dataRefs": [],
+          "textAlternative": "Điểm khảo sát"
+        },
+        {
+          "sectionId": "choice-1",
+          "slot": "choice",
+          "definitionRef": {
+            "id": "canvas.choice@1",
+            "version": "1.0.0",
+            "digest": "sha256:628a754ffe93ad064c24cc2a80952cbf04d7fc2b50da43672d42bc184d3a0bf3"
+          },
+          "props": {
+            "label": "Địa điểm",
+            "kind": "select",
+            "options": [
+              {
+                "value": "all",
+                "label": "Tất cả"
+              }
+            ]
+          },
+          "dataRefs": [],
+          "textAlternative": "Địa điểm"
+        },
+        {
+          "sectionId": "table-1",
+          "slot": "table",
+          "definitionRef": {
+            "id": "canvas.table@1",
+            "version": "1.0.0",
+            "digest": "sha256:de34aac49f16c8ffb604023d2121d70290cda5b833b51e1cf95da738ef7535ef"
+          },
+          "props": {
+            "columns": [
+              {
+                "key": "item",
+                "label": "Hạng mục"
+              },
+              {
+                "key": "place",
+                "label": "Mã nơi"
+              },
+              {
+                "key": "cost",
+                "label": "Chi phí",
+                "type": "number",
+                "format": {
+                  "unit": "₫"
+                }
+              },
+              {
+                "key": "day",
+                "label": "Ngày"
+              }
+            ],
+            "title": "Chi phí khảo sát",
+            "datasetRef": "input:data-2",
+            "totals": [
+              {
+                "column": "cost",
+                "fn": "sum"
+              }
+            ]
+          },
+          "dataRefs": [
+            "input:data-2"
+          ],
+          "textAlternative": "Chi phí khảo sát"
+        },
+        {
+          "sectionId": "trend-1",
+          "slot": "trend",
+          "definitionRef": {
+            "id": "canvas.bar@1",
+            "version": "1.0.0",
+            "digest": "sha256:f1de65c3cec8c48871dd14bca79672761bb6b587607ad6cbe69b352f168c907d"
+          },
+          "props": {
+            "title": "Chi phí theo ngày",
+            "datasetRef": "input:data-2",
+            "series": [
+              "cost"
+            ],
+            "unit": "₫"
+          },
+          "dataRefs": [
+            "input:data-2"
+          ],
+          "textAlternative": "Chi phí theo ngày"
+        }
+      ],
+      "initialState": {
+        "period": "week",
+        "timezone": "UTC"
+      },
+      "actions": [],
+      "provenance": {
+        "createdAt": "2026-12-29T06:45:11.042Z",
+        "selector": {
+          "mode": "explicit",
+          "policyVersion": "1"
+        },
+        "sourceRevisions": [],
+        "templateId": "layout",
+        "templateVersion": "1"
+      },
+      "layout": {
+        "kind": "stack",
+        "children": [
+          {
+            "kind": "widget",
+            "sectionId": "map-1"
+          },
+          {
+            "kind": "widget",
+            "sectionId": "choice-1"
+          },
+          {
+            "kind": "widget",
+            "sectionId": "table-1"
+          },
+          {
+            "kind": "widget",
+            "sectionId": "trend-1"
+          }
+        ]
+      },
+      "graph": {
+        "state": {
+          "place": {
+            "type": "string",
+            "initial": ""
+          }
+        },
+        "on": [
+          {
+            "sectionId": "map-1",
+            "event": "map.select",
+            "steps": [
+              {
+                "op": "select-field",
+                "key": "place",
+                "field": "selectedId"
+              }
+            ]
+          },
+          {
+            "sectionId": "choice-1",
+            "event": "choice.change",
+            "steps": [
+              {
+                "op": "map-field",
+                "key": "place",
+                "field": "value",
+                "map": {
+                  "all": ""
+                }
+              }
+            ]
+          }
+        ],
+        "feed": [
+          {
+            "sectionId": "table-1",
+            "op": "filter-equals",
+            "field": "place",
+            "key": "place"
+          }
+        ]
+      }
+    },
+    "fills": [
+      {
+        "sectionId": "map-1",
+        "part": "map",
+        "inputId": "data-1",
+        "places": {
+          "label": "label",
+          "longitude": "longitude",
+          "latitude": "latitude",
+          "code": "code"
+        }
+      }
+    ],
+    "options": [
+      {
+        "sectionId": "choice-1",
+        "inputId": "data-2",
+        "field": "place"
+      }
+    ],
+    "components": [
+      {
+        "id": "canvas.map@1",
+        "version": "1.0.0",
+        "digest": "sha256:535bcbf122f05b43e7b2fcf266135e6013289e98432a057840f757026dec1c96"
+      },
+      {
+        "id": "canvas.choice@1",
+        "version": "1.0.0",
+        "digest": "sha256:628a754ffe93ad064c24cc2a80952cbf04d7fc2b50da43672d42bc184d3a0bf3"
+      },
+      {
+        "id": "canvas.table@1",
+        "version": "1.0.0",
+        "digest": "sha256:de34aac49f16c8ffb604023d2121d70290cda5b833b51e1cf95da738ef7535ef"
+      },
+      {
+        "id": "canvas.bar@1",
+        "version": "1.0.0",
+        "digest": "sha256:f1de65c3cec8c48871dd14bca79672761bb6b587607ad6cbe69b352f168c907d"
+      }
+    ],
+    "actions": [
+      {
+        "sectionId": "map-1",
+        "label": "Cập nhật trạng thái bề mặt",
+        "kind": "view",
+        "effectCategory": "read",
+        "returns": true
+      },
+      {
+        "sectionId": "choice-1",
+        "label": "Cập nhật trạng thái bề mặt",
+        "kind": "view",
+        "effectCategory": "read",
+        "returns": true
+      }
+    ],
+    "needs": [],
+    "provenance": {
+      "createdAt": "2026-12-29T06:45:11.042Z",
+      "from": "mini-app",
+      "templateId": "layout",
+      "templateVersion": "1"
+    },
+    "textFallback": "Khảo sát hiện trường.\nHiển thị: Điểm khảo sát. Địa điểm. Chi phí khảo sát. Chi phí theo ngày.\nCần dữ liệu: Điểm khảo sát: Tên (chữ), Kinh độ (số), Vĩ độ (số), Mã liên kết (chữ).\nCần dữ liệu: Chi phí khảo sát: Hạng mục (chữ, không bắt buộc), Mã nơi (chữ), Chi phí (số, VND), Ngày (ngày, không bắt buộc)."
+  },
+  "digest": "sha256:50ad0e71d9dcbc9ed1f8828894d05f85cb87f72a46924b760656074aeb7ba04c"
+}

@@ -13,7 +13,8 @@
  *   3. refuse an installed manifest that still names `workspace:` and a bundle that still imports `@clarkcant/*`;
  *   4. run `clark` through the project's own bin shim: `--help`, `--version`, `widget init` and `widget test` for
  *      every template the installed CLI lists, and `widget pack` (which itself runs `pnpm pack` on the generated
- *      package.json) for the blank and `pure-ui` packages;
+ *      package.json) for the blank and `pure-ui` packages; and `widget init --from-tool` from an exported saved-tool
+ *      file, then `widget test` and `widget pack` for the package it writes, which has no widget;
  *   5. start `clark widget dev` for the package and for a catalog widget, and `clark theme dev` for a theme package,
  *      fetch each page and the browser module it loads over HTTP, then stop the process and wait for it to exit;
  *   6. import both SDK entry points from the project and type-check a file that uses them, under `NodeNext` and
@@ -406,6 +407,12 @@ async function main() {
     run("pnpm", ["exec", "clark", "theme", "init", "my-theme"], project);
     run("pnpm", ["exec", "clark", "theme", "test", "my-theme"], project);
     log("  my-theme: theme init and test passed");
+
+    const exported = join(repoRoot, "packages", "widget-cli", "test", "fixtures", "site-survey.clark-tool.json");
+    run("pnpm", ["exec", "clark", "widget", "init", "shared-tool", "--from-tool", exported], project);
+    run("pnpm", ["exec", "clark", "widget", "test", "shared-tool"], project);
+    run("pnpm", ["exec", "clark", "widget", "pack", "shared-tool"], project);
+    log("  shared-tool: a saved tool file became a package that passes test and pack");
 
     await devSmoke(cliEntry, project, scratch);
     sdkSmoke(project);

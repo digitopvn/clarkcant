@@ -220,7 +220,14 @@ This records which parts of §4 are already in the repo and which are still desi
     words of a fit, without its data, and leaves the first tool as it was.
   - A tool whose part was removed, turned off, withdrawn or changed says which part, names the ones that still work, and
     lets the person pick a compatible part or go on without it. A tool from a newer format is shown as words only.
+  - A tool reaches other people as a package ([widget development](widget-development.md#a-package-from-a-saved-tool)):
+    a declarative `saved-tools` facet whose entry is the exported file, so it carries what the export carries and nothing
+    more. Installing adds nothing to a person's tools. **Saved tools** lists it under **From your packages** with what
+    opens it, what it asks for and the whole tool in words, and **Add** keeps a copy that is the person's own: it stays
+    when the package is turned off or uninstalled. A release whose file changed is offered again and leaves the copy
+    already kept alone. The app has no publish button; publishing uses the command line.
   - Contract and routes: [open-interfaces.md](./open-interfaces.md#saved-tools). Tests:
+    [saved-tool-offers.spec.ts](../apps/runtime/test/saved-tool-offers.spec.ts),
     [saved-tools.spec.ts](../apps/runtime/test/saved-tools.spec.ts),
     [saved-tool-data.spec.ts](../apps/runtime/test/saved-tool-data.spec.ts),
     [saved-tool-tables.spec.ts](../apps/runtime/test/saved-tool-tables.spec.ts), and the browser journeys

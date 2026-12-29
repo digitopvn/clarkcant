@@ -6,6 +6,8 @@ import type {
   SavedToolEditRequest,
   SavedToolFile,
   SavedToolImportAnswer,
+  SavedToolOfferRequest,
+  SavedToolOffers,
   SavedToolOpened,
   SavedToolOpenRequest,
   SavedToolPreview,
@@ -45,6 +47,9 @@ export interface SavedToolsApi {
   exportFile(toolId: string, options: { version?: number; withoutSample?: boolean }): Promise<{ file: SavedToolFile; filename: string }>;
   checkFile(text: string): Promise<SavedToolImportAnswer>;
   importFile(text: string): Promise<SavedToolSummary>;
+  /** The tools installed packages carry that the person has not added. */
+  offers(): Promise<SavedToolOffers>;
+  addOffer(request: SavedToolOfferRequest): Promise<SavedToolSummary>;
 }
 
 export function createSavedToolsApi(call: SavedToolCall): SavedToolsApi {
@@ -70,5 +75,7 @@ export function createSavedToolsApi(call: SavedToolCall): SavedToolsApi {
     },
     checkFile: (text) => call("POST", "/saved-tools/import/check", { text }),
     importFile: (text) => call("POST", "/saved-tools/import", { text }),
+    offers: () => call("GET", "/saved-tools/offers"),
+    addOffer: (request) => call("POST", "/saved-tools/offers", request),
   };
 }

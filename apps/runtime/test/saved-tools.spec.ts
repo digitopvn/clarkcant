@@ -15,6 +15,7 @@ import type {
   SavedToolPreview,
   SavedToolSummary,
 } from "@clarkcant/contracts";
+import { savedToolDigest } from "@clarkcant/core";
 import { allRows, createConversation, findCompositionByInstance, getDatasetForPrincipal, getWidgetInstance, insertAttachment, oneRow } from "@clarkcant/storage";
 import { CatalogRegistry } from "@clarkcant/widget-host";
 
@@ -23,7 +24,6 @@ import { writeBlob } from "../src/blobs.ts";
 import { composeLayout } from "../src/compose-layout.ts";
 import { type GatewayResponse, handleRequest } from "../src/gateway.ts";
 import { decideControlApp } from "../src/node-tools.ts";
-import { toolDigest } from "../src/saved-tools/service.ts";
 import { SAVED_TOOL_BODY_LIMIT, bodyLimitForPath } from "../src/server.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { readStatedData } from "../src/stated-data.ts";
@@ -692,7 +692,7 @@ describe("files nobody vouches for", () => {
       expect([refused.status, stored(first, "saved_tools")]).toEqual([refused.body.code === "INVALID_SCHEMA" ? 400 : 409, before]);
       return (await first.call<SavedToolImportAnswer>("POST", "/saved-tools/import/check", { text })).body;
     };
-    const signed = (toolOf: Record<string, unknown>, rest: Record<string, unknown> = {}) => JSON.stringify({ ...file, tool: toolOf, digest: toolDigest(toolOf), ...rest });
+    const signed = (toolOf: Record<string, unknown>, rest: Record<string, unknown> = {}) => JSON.stringify({ ...file, tool: toolOf, digest: savedToolDigest(toolOf), ...rest });
     expect(await answerTo(JSON.stringify({ ...file, tool: { ...file.tool, title: "Khác" } }))).toEqual({ status: "refused", code: "changed" });
     expect(await answerTo(`${"[".repeat(40)}${"]".repeat(40)}`)).toEqual({ status: "refused", code: "too-deep" });
     expect(await answerTo("not a tool")).toEqual({ status: "refused", code: "not-json" });

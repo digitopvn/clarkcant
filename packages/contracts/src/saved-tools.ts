@@ -440,6 +440,13 @@ export const savedToolRestoreRequestSchema = z.strictObject({ expectedVersion, v
 export const savedToolUndoRequestSchema = z.strictObject({ expectedVersion });
 export const savedToolCloneRequestSchema = z.strictObject({ name: oneLineText(MAX_SAVED_TOOL_NAME, true) });
 export const savedToolImportRequestSchema = z.strictObject({ text: z.string().min(1).max(MAX_SAVED_TOOL_FILE_BYTES + 1) });
+/** Adds the tool an installed package carries. The node reads the file itself; the digest says which one was shown. */
+export const savedToolOfferRequestSchema = z.strictObject({
+  packageId: z.string().min(1).max(160),
+  facetId: z.string().min(1).max(160),
+  digest: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
+});
+export type SavedToolOfferRequest = z.infer<typeof savedToolOfferRequestSchema>;
 
 /* ------------------------------------------------------------------ *
  * What the node answers
@@ -466,6 +473,35 @@ export interface SavedToolSummary {
   hasSample: boolean;
   /** `ready` opens as it is; anything else says so before it is opened. */
   state: "ready" | "needs-replacement" | "read-only";
+}
+
+/** A tool an installed package carries that the person has not added to their own. */
+export interface SavedToolOffer {
+  packageId: string;
+  /** The package's own name for itself, so the person can tell where the tool came from. */
+  packageName: string;
+  facetId: string;
+  /** The digest of the tool that was read, sent back when it is added. */
+  digest: string;
+  name: string;
+  description?: string;
+  inputs: { label: string; fields: string[] }[];
+  needs: SavedToolNeed["kind"][];
+  state: SavedToolSummary["state"];
+  /** The tool in words. */
+  textFallback: string;
+}
+
+/** A package's tool file this node will not offer: unreadable, unsafe, changed, or from a newer format. */
+export interface SavedToolOfferProblem {
+  packageId: string;
+  packageName: string;
+  facetId: string;
+}
+
+export interface SavedToolOffers {
+  offers: SavedToolOffer[];
+  problems: SavedToolOfferProblem[];
 }
 
 /** A part this node cannot draw as the tool was made with it, and what could stand in its place. */

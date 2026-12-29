@@ -11,7 +11,7 @@ import type { SavedToolNote, SavedToolsView } from "../widget-library/widget-lib
 import { blockerText, partName, standInName } from "./saved-tool-text.ts";
 import type { SavedToolsApi } from "./saved-tools-api.ts";
 import { type OpenTool, SavedToolData } from "./SavedToolData.tsx";
-import { ToolAsWords } from "./SavedToolsList.tsx";
+import { ToolAsWords } from "./ToolAsWords.tsx";
 import { ToolButton } from "./ToolButton.tsx";
 import { ToolEditForm } from "./ToolEditForm.tsx";
 import { focusHeadingIfLost, ToolHeading } from "./ToolHeading.tsx";

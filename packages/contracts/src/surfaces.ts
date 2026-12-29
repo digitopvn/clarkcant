@@ -278,7 +278,7 @@ export const marketplaceResultSchema = z.strictObject({
    * Clark reads them.
    */
   unreadFields: unreadListingFieldsSchema.optional(),
-  facets: z.array(facetKindSchema).max(10),
+  facets: z.array(facetKindSchema).max(facetKindSchema.options.length),
   platforms: z.array(platformSchema).max(10),
   /**
    * Which configured directory source listed this row: the person's index file, a marketplace they added, or the
