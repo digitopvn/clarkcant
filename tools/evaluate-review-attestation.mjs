@@ -7,7 +7,8 @@
  * comment or PR text anywhere a shell would read it. The decision itself is tools/review-attestation.mjs.
  *
  * Which PRs it evaluates:
- * - `pull_request_target` and `issue_comment` on a PR: that PR;
+ * - `workflow_run` (CI was requested for a commit): the open PRs whose head is that commit;
+ * - `issue_comment` on a PR: that PR;
  * - `workflow_dispatch`: the PR in ATTESTATION_PR, or every open PR when it is empty (for example right after the
  *   gate is first required, so open PRs get a status without waiting for their next push or comment).
  *
@@ -34,9 +35,6 @@ const COMMENTS_LIMIT = 10000;
  * @returns {number[] | null}
  */
 export function pullRequestsForEvent(eventName, payload, requested) {
-  if (eventName === "pull_request_target" || eventName === "pull_request") {
-    return [Number(payload?.pull_request?.number)].filter(Number.isSafeInteger);
-  }
   if (eventName === "issue_comment") {
     return payload?.issue?.pull_request ? [Number(payload.issue.number)].filter(Number.isSafeInteger) : [];
   }
@@ -47,6 +45,22 @@ export function pullRequestsForEvent(eventName, payload, requested) {
     return [Number(text)];
   }
   throw new Error(`unsupported event "${eventName}"`);
+}
+
+/**
+ * The open PRs whose head is the commit a `workflow_run` was requested for. The payload's own list of PRs is empty
+ * for a fork and is not complete otherwise, so the head is matched against the open PRs instead.
+ *
+ * @param {ReturnType<typeof createGitHubClient>} client
+ * @param {string} repository
+ * @param {unknown} headSha
+ * @returns {Promise<number[]>}
+ */
+export async function pullRequestsForHead(client, repository, headSha) {
+  const wanted = String(headSha ?? "").toLowerCase();
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(wanted)) throw new Error("the workflow_run event names no head commit");
+  const open = await client.paginate(`/repos/${repository}/pulls?state=open`);
+  return open.filter((pull) => String(pull.head?.sha ?? "").toLowerCase() === wanted).map((pull) => pull.number);
 }
 
 /**
@@ -136,7 +150,10 @@ export async function main(env, deps = {}) {
     ? `${env.GITHUB_SERVER_URL}/${repository}/actions/runs/${env.GITHUB_RUN_ID}`
     : undefined;
 
-  let numbers = pullRequestsForEvent(env.GITHUB_EVENT_NAME ?? "", payload, env.ATTESTATION_PR);
+  const event = env.GITHUB_EVENT_NAME ?? "";
+  let numbers = event === "workflow_run"
+    ? await pullRequestsForHead(client, repository, payload?.workflow_run?.head_sha)
+    : pullRequestsForEvent(event, payload, env.ATTESTATION_PR);
   if (numbers === null) {
     const open = await client.paginate(`/repos/${repository}/pulls?state=open`);
     numbers = open.map((pull) => pull.number);
