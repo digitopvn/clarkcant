@@ -3,8 +3,7 @@ name: Review attestation
 # Sets the `review attestation` commit status on a PR's head: success only when the newest attestation comment by an
 # account with write access says `ready` for that exact head, or when the PR changes only documentation and plans.
 # A new head has no status until it is evaluated, so it never inherits an old review. The decision is
-# tools/review-attestation.mjs;
-# reviewers attest with tools/attest-review.mjs. See REVIEW.md, "Approval and merge".
+# tools/review-attestation.mjs; reviewers attest with tools/attest-review.mjs. See REVIEW.md, "Approval and merge".
 #
 # Trust boundary: these triggers run with a token that can write statuses, so nothing from the PR is executed or
 # checked out. The checkout is the default branch's tools/ directory only, nothing is installed, and the event
@@ -12,11 +11,11 @@ name: Review attestation
 # command. Comments by accounts without write access, edited or not, are ignored by the decision.
 
 on:
-  # A new head is picked up when CI is requested for it: GitHub blocks `pull_request_target` by default in public
-  # repositories. A change of base branch alone, or a push that skips CI, runs no CI, so it needs an attestation
-  # comment or a manual run; until then the status is missing and the gate stays closed.
+  # A new head is picked up when CI is requested for it, and a change of base branch when
+  # review-attestation-base.yml is: GitHub blocks `pull_request_target` by default in public repositories. A PR with a
+  # merge conflict, or whose head commit skips CI, requests neither, so it needs an attestation comment or a manual run.
   workflow_run:
-    workflows: [CI]
+    workflows: [CI, Review attestation base change]
     types: [requested]
   issue_comment:
     types: [created, edited, deleted]
@@ -30,16 +29,11 @@ on:
 
 permissions: {}
 
-# One evaluation per PR at a time, never cancelled midway: a queued run replaces an older queued one and re-reads
-# everything, so the last status written always reflects the latest event. A comment that is not an attestation runs
-# nothing, so it gets a group of its own and cannot take the place of a queued evaluation.
+# One evaluation at a time, in the order asked for, and none dropped: each re-reads everything, so the last status
+# written always reflects the latest event.
 concurrency:
-  group: >-
-    review-attestation-${{ (github.event_name == 'issue_comment' &&
-    !contains(github.event.comment.body, 'clarkcant-review-attestation') &&
-    !contains(github.event.changes.body.from, 'clarkcant-review-attestation') && github.run_id) ||
-    github.event.workflow_run.pull_requests[0].number || github.event.issue.number ||
-    github.event.workflow_run.head_sha || inputs.pull_request || 'all' }}
+  group: review-attestation
+  queue: max
   cancel-in-progress: false
 
 jobs:
