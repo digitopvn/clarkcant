@@ -47,6 +47,7 @@ import { ConversationComposerBar } from "./ConversationComposerBar.tsx";
 import { ConversationPinSurfaces } from "./ConversationPinSurfaces.tsx";
 import { ConversationLiveReplyRow } from "./ConversationLiveReplyRow.tsx";
 import { followScrollBehavior, scrollAsTranscript } from "./follow-bottom.ts";
+import { sweepLeftDrafts } from "./left-drafts.ts";
 import { visibleVoiceReply } from "./live-reply.ts";
 import { JumpToLatest } from "./VirtualTranscript.tsx";
 import { StageShell } from "./stage/stage-shell.tsx";
@@ -363,6 +364,9 @@ export function Conversation({
   chipsNow.current = chips;
 
   const references = useComposerReferences({ client, conversationId, draft, setDraft, input: composerInput });
+
+  // Typed words this browser set down for a note or a form that was never drawn again go after a week.
+  useEffect(() => sweepLeftDrafts(), []);
 
   /*
    * A file a widget in a detached window attached: the desktop hands it to this window, which owns the composer. Only

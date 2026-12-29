@@ -349,7 +349,7 @@ test("a widget that moves its own file's card under a run of clicks gets nothing
   await tall();
   await resize(80, "now");
   await expect.poll(async () => (await box(iframe)).height).toBeLessThan(100);
-  const spot = middle(await settled(page, save));
+  const spot = middle(await settled(save));
   await tall();
   expect(within(spot, await visible(iframe)), "the person can be pressing that spot while the widget is still there").toBe(true);
 

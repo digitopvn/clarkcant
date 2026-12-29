@@ -160,3 +160,35 @@ test("a form sent from one window is not sent again from another that still show
   await expect(back.locator("..").locator("[data-draft-sent-elsewhere='done']")).toBeVisible();
   await expect(back.getByLabel(/^Chủ đề/u)).toHaveValue("");
 });
+
+test("words whose write never reached the node are still there after the page is loaded again", async ({ page }) => {
+  // Loses this page's draft writes on demand, the one made as it goes included, which request routing does not see.
+  await page.addInitScript(() => {
+    const send = window.fetch.bind(window);
+    window.fetch = (input, init) =>
+      (window as { loseDrafts?: boolean }).loseDrafts === true && init?.method === "PUT" && String(input instanceof Request ? input.url : input).endsWith("/draft")
+        ? Promise.reject(new TypeError("Failed to fetch"))
+        : send(input, init);
+  });
+  await openApp(page);
+  await say(page, "đặt biểu mẫu");
+  const form = page.locator("[data-widget-role='form']").last();
+  const topic = form.getByLabel(/^Chủ đề/u);
+  await expect(topic).toBeVisible({ timeout: 20_000 });
+  const kept = draftKept(page);
+  await topic.fill("Rà soát");
+  await kept;
+
+  await page.evaluate(() => {
+    (window as { loseDrafts?: boolean }).loseDrafts = true;
+  });
+  await topic.fill("Rà soát quý và kế hoạch năm sau");
+  const written = draftKept(page);
+  await page.reload();
+  await expect(topic).toHaveValue("Rà soát quý và kế hoạch năm sau", { timeout: 20_000 });
+  // The page that came back writes them, and the browser keeps no copy once the node has them.
+  await written;
+  await expect.poll(() => page.evaluate(() => Object.keys(window.localStorage).filter((key) => key.startsWith("cc_left:")))).toEqual([]);
+  await page.reload();
+  await expect(topic).toHaveValue("Rà soát quý và kế hoạch năm sau", { timeout: 20_000 });
+});

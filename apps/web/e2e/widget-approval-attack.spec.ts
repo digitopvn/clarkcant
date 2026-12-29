@@ -96,7 +96,7 @@ async function growTall(page: Page): Promise<Box> {
 async function aim(page: Page, button: Locator): Promise<{ x: number; y: number }> {
   await arm(page, { height: 80, now: true });
   await expect.poll(async () => (await box(page.locator(PIN_FRAME))).height).toBeLessThan(100);
-  const answer = middle(await settled(page, button));
+  const answer = middle(await settled(button));
   const widget = await growTall(page);
   expect(within(answer, widget), "the person can be pressing that spot while the widget is still there").toBe(true);
   await arm(page, { height: 80 });
@@ -123,7 +123,7 @@ for (const [width, height] of [
     await expect(approve(page)).toBeVisible({ timeout: 20_000 });
 
     // A widget that knows the host's layout invites the clicks where the button will be.
-    const answer = middle(await settled(page, approve(page)));
+    const answer = middle(await settled(approve(page)));
     expect(within(answer, widget), "the attack is real: the button arrives where the widget was").toBe(true);
     await expect(approve(page), "a button that is not answering yet says so").toHaveAttribute("aria-disabled", "true");
     // For well past the time the card takes to be read: a run of presses never becomes a decision.
@@ -194,7 +194,7 @@ test("an approval asked beside an open widget answers at once when it is nowhere
   await page.waitForTimeout(500);
   await send(page, "chạy lệnh thử");
   await expect(approve(page)).toBeVisible({ timeout: 20_000 });
-  const answer = middle(await settled(page, approve(page)));
+  const answer = middle(await settled(approve(page)));
   await expect(approve(page)).not.toHaveAttribute("aria-disabled", "true");
   // A bare pointer press: nothing waits for the button to become ready.
   await page.mouse.click(answer.x, answer.y);
@@ -213,17 +213,17 @@ test("a scripted action button's card is not brought under it, so clicks on that
   await send(page, "đặt nút duyệt");
   const action = page.locator("[data-action-widget] button");
   await expect(action).toBeVisible({ timeout: 20_000 });
-  const spot = middle(await settled(page, action));
+  const spot = middle(await settled(action));
   await page.mouse.click(spot.x, spot.y);
   await expect(approve(page)).toBeVisible({ timeout: 20_000 });
-  const arrived = await settled(page, approve(page));
+  const arrived = await settled(approve(page));
   expect(within(spot, arrived), "the card is added below what asked for it, never over it").toBe(false);
 
   await pressRepeatedly(page, spot, 12);
   await nothingRan(page);
   // Nothing was aimed, so the card answers a single press at once.
   await expect(approve(page)).not.toHaveAttribute("aria-disabled", "true");
-  const answer = middle(await settled(page, approve(page)));
+  const answer = middle(await settled(approve(page)));
   await page.mouse.click(answer.x, answer.y);
   await expect(receipt(page)).toBeVisible({ timeout: 30_000 });
 });

@@ -151,10 +151,13 @@ export async function widgetDocument(page: Page, selector: string): Promise<Fram
 /**
  * Where a button is once it has stopped moving. A card grows into place on arrival, after a moment in which it stands
  * still a little lower: presses aimed at that first place would miss the button, and prove nothing.
+ *
+ * The waiting is done inside the page. A look from here costs a round trip, and on a slow machine a few of them add up
+ * past the host's reading time: the first press of a run would then be a considered one, which is meant to count.
  */
-export async function settled(page: Page, button: Locator): Promise<Box> {
-  await button.evaluate((element) =>
-    Promise.all(
+export async function settled(button: Locator): Promise<Box> {
+  return button.evaluate(async (element) => {
+    await Promise.all(
       document
         .getAnimations()
         .filter((animation) => {
@@ -162,19 +165,18 @@ export async function settled(page: Page, button: Locator): Promise<Box> {
           return effect instanceof KeyframeEffect && effect.target?.contains(element) === true && effect.getTiming().iterations !== Infinity;
         })
         .map((animation) => animation.finished),
-    ),
-  );
-  let last = await box(button);
-  await expect
-    .poll(async () => {
-      await page.waitForTimeout(120);
-      const now = await box(button);
-      const still = Math.abs(now.x - last.x) < 1 && Math.abs(now.y - last.y) < 1;
+    );
+    let last = element.getBoundingClientRect();
+    for (let look = 0; look < 40; look += 1) {
+      await new Promise((done) => setTimeout(done, 120));
+      const now = element.getBoundingClientRect();
+      if (now.width > 0 && Math.abs(now.x - last.x) < 1 && Math.abs(now.y - last.y) < 1) {
+        return { x: now.x, y: now.y, width: now.width, height: now.height };
+      }
       last = now;
-      return still;
-    })
-    .toBe(true);
-  return last;
+    }
+    throw new Error("the button never came to rest on screen");
+  });
 }
 
 /** A person pressing one spot over and over. */
