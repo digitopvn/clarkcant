@@ -590,6 +590,17 @@ div.cc-attachment { flex-wrap: wrap; }
 }
 .cc-stage-orb[data-docked="true"] > .cc-empty-orb { opacity: 0.5; filter: blur(1px) brightness(0.85); }
 /*
+ * Without WebGL the canvas shows a still picture as its background, which is opaque and would fill the whole drawing
+ * buffer: a dark square far larger than the ball. Cut it to the ball (ORB_RADIUS of the canvas, 54% across), and put
+ * the stage behind the page, since unlike the glass a painted disc would dim the transcript it lies over.
+ * \`!important\` because the component sets the background inline, which resets size and position.
+ */
+.cc-empty-orb[data-orb="fallback"] {
+  clip-path: circle(27%);
+  background-size: 54% 54% !important; background-position: center !important; background-repeat: no-repeat !important;
+}
+.cc-orb-stage:has(canvas[data-orb="fallback"]) { z-index: -1; }
+/*
  * The docked orb reports what the agent is doing.
  *
  * One ring, coloured by the single state the shell publishes, rather than each panel growing its own
