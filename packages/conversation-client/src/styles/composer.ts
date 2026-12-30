@@ -595,7 +595,7 @@ div.cc-attachment { flex-wrap: wrap; }
  * the stage behind the page, since unlike the glass a painted disc would dim the transcript it lies over.
  * \`!important\` because the component sets the background inline, which resets size and position.
  */
-.cc-empty-orb[data-orb="fallback"] {
+canvas[data-orb="fallback"] {
   clip-path: circle(27%);
   background-size: 54% 54% !important; background-position: center !important; background-repeat: no-repeat !important;
 }
