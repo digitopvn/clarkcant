@@ -443,6 +443,8 @@ describe("asking for a browser sign-in code through the CLI", () => {
     "echo $(clarkcant web code)",
     "ssh server clarkcant web code",
     "docker compose exec clarkcant clarkcant web code",
+    "systemd-run --user --wait clarkcant web code",
+    "strace -f clarkcant web code",
     "npx clarkcant web code",
     "sudo -u clark clarkcant web code",
     "timeout -s KILL 5 clarkcant web code",

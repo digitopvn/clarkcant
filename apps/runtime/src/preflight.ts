@@ -279,7 +279,7 @@ const CLI_SOURCE = /(^|[\\/])cli[\\/]src[\\/]main\.ts$/;
 const CLI_VALUE_OPTIONS = /^(--(url|token|data-dir|conversation|label|origin|to)|-c)$/;
 
 /** Programs that start another program their arguments name, so the CLI may stand further along. */
-const RUNNER = /^(pnpm|npm|npx|yarn|bun|bunx|corepack|node|tsx|docker|docker-compose|podman|kubectl|find|parallel|watch|flock|su|runuser|script|chroot|nsenter|unshare|ionice|taskset|sshpass|wsl|start)$/;
+const RUNNER = /^(pnpm|npm|npx|yarn|bun|bunx|corepack|node|tsx|docker|docker-compose|podman|kubectl|find|parallel|watch|flock|su|runuser|script|chroot|nsenter|unshare|ionice|taskset|sshpass|wsl|start|systemd-run|strace|ltrace)$/;
 /** Programs that only show or look up the words they are given, so a CLI named after one is not run. */
 const ONLY_MENTIONS = /^(echo|printf|grep|egrep|fgrep|rg|ag|man|cat|less|which|whereis|type|ls|git|sed|awk)$/;
 /** ssh's options that take the next word as their value. */
