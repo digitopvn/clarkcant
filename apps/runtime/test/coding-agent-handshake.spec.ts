@@ -1,5 +1,5 @@
 import { codingAgentsResponseSchema } from "@clarkcant/contracts";
-import { afterEach, describe, expect } from "vitest";
+import { afterEach, describe, expect, vi } from "vitest";
 
 import { trackedTests } from "../../../tools/test-cleanup.ts";
 import { codex } from "../src/coding-agents/codex.ts";
@@ -60,6 +60,7 @@ describe("a Codex that is slow to answer", () => {
   let node: AgentNode;
   afterEach(async () => {
     await settled();
+    vi.useRealTimers();
     await node.close();
   });
 
@@ -102,12 +103,14 @@ describe("a Codex that is slow to answer", () => {
       },
     });
     agent.hold = () => ({ ok: true, hold: { start: () => undefined, release: () => [] } });
-    await agent.probe(true);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await agent.probe();
     expect(agent.status().held).toEqual({ restricted: false, ownCopy: false });
 
     answersHeld = true;
-    // Not forced: what was not learned is not reused.
-    await agent.probe(true);
+    // Past the look's own freshness and well within that of a check of what holds: what was not learned is not reused.
+    vi.advanceTimersByTime(31_000);
+    await agent.probe();
     expect(agent.status().held).toEqual({ restricted: true, ownCopy: true });
   });
 });
