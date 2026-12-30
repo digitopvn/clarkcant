@@ -37,6 +37,7 @@ import {
   readExecutionPolicy,
   recordEffectExecution,
   releaseLease,
+  renewLease,
   requestApproval,
   runDispatchedTask,
   type CancelTaskResult,
@@ -81,6 +82,7 @@ import { runWebsiteCapture, validWebsiteTask } from "./website-capture-task.ts";
 import { websiteCaptureGoal } from "./website-capture-tool.ts";
 import { verifyProject, type ProjectFinderDeps } from "./project-finder.ts";
 import { runReadmeUndo } from "./readme-undo.ts";
+import { guardrailRefusal, type OperationGuard } from "./operation-guard.ts";
 import { signalTree, stopTree } from "./process-tree.ts";
 import { stopCommandsForTask } from "./run-command.ts";
 import { enforceSendBoundary, isDataClassUnavailable, modelName } from "./send-boundary.ts";
@@ -346,6 +348,8 @@ export interface TaskDispatcherDeps {
   timeoutMs?: number;
   /** How long a lease on a capability is held before it is reclaimable. */
   leaseTtlMs?: number;
+  /** The person's guardrails, asked before a worker starts for an effect they cover. */
+  guard?: OperationGuard;
   /**
    * Where the node keeps the worktrees it makes for tasks that change a repository, under its own data directory.
    * Absent means this node makes none, and a task that names a repository is refused rather than run in place.
@@ -664,6 +668,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   const maxConcurrent = deps.maxConcurrent ?? DEFAULT_MAX_CONCURRENT;
   const maxQueued = deps.maxQueued ?? DEFAULT_MAX_QUEUED;
   const leaseTtlMs = deps.leaseTtlMs ?? DEFAULT_LEASE_TTL_MS;
+  const heartbeats = new Map<string, ReturnType<typeof setInterval>>();
   const runWorker = deps.runWorker ?? runWorkerProcess;
 
   const capabilityWaitMs = deps.capabilityWaitMs ?? DEFAULT_CAPABILITY_WAIT_MS;
@@ -946,6 +951,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       // Never the ordinary worker, even when what makes it an agent's task is damaged: that is refused there.
       await (isCodingAgentTask(task) ? runCodingAgent : runAdmitted)(job, task, capture.signal);
     } finally {
+      // Whatever path the run ended by, nothing goes on renewing its lease.
+      clearInterval(heartbeats.get(job.taskId));
+      heartbeats.delete(job.taskId);
       active.delete(job.taskId);
       reported.delete(job.taskId);
       stopping.delete(job.taskId);
@@ -1007,7 +1015,25 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
      * its time-to-live runs out, when the lease sweeper or the next run that asks for the capability reclaims it; what
      * follows the release — taking the run's worktrees away — still runs.
      */
+    const lockedResource = {
+      deps: { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId },
+      resourceNodeId: job.executionNodeId,
+      resourceId: isolated ? `worktree:${job.taskId}` : job.capabilityRef,
+      heldEpoch: lease.lease.epoch,
+    };
+    // A run longer than the lease's time-to-live keeps it by saying it is alive. A renewal refused means another run
+    // holds the resource now, so this worker is ended rather than left writing beside it.
+    const heartbeat = setInterval(() => {
+      if (!deps.conductor.db.isOpen || renewLease(lockedResource.deps, leaseId, leaseTtlMs)) return;
+      clearInterval(heartbeat);
+      const live = liveChildren.get(runId);
+      if (live !== undefined) void stopTree(live.child);
+      stopEffectsOf(job.taskId);
+    }, Math.max(1, Math.floor(leaseTtlMs / 3)));
+    heartbeat.unref?.();
+    heartbeats.set(job.taskId, heartbeat);
     const freeLease = (): void => {
+      clearInterval(heartbeat);
       if (!deps.conductor.db.isOpen) return;
       releaseLease({ db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId }, leaseId);
     };
@@ -1239,6 +1265,31 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
             ? { kind: "execute", reason: "an approval already granted this exact operation", audit: true }
             : policyDecision;
 
+        // Judged before a card is raised or a worker exists; what the person approved for this task is theirs.
+        if (!authorizingGrant(deps.conductor.db, coordination, job, operationDigest)) {
+          const refusedByGuard = await guardrailRefusal(deps.guard, policy, {
+            effectCategory: descriptor.effectCategory,
+            intent: task.goal,
+            operation: `Start a worker task with the capability ${job.capabilityRef}`,
+            state: { capability: job.capabilityRef },
+          });
+          if (stopped.aborted || getTask(deps.conductor.db, job.taskId)?.state === "cancel_requested") {
+            freeLease();
+            await refuse(job, { code: "stopped-before-start" });
+            return;
+          }
+          if (emergencyStopActive(coordination).active) {
+            freeLease();
+            await refuse(job, { code: "emergency-stopped" });
+            return;
+          }
+          if (refusedByGuard !== undefined) {
+            freeLease();
+            await refuse(job, { code: "guardrail-refused", reason: refusedByGuard });
+            return;
+          }
+        }
+
         if (decision.kind === "ask") {
           freeLease();
           // A browser task is approved for its sites and its request, so the person is shown both. The approval, the
@@ -1439,6 +1490,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         principalId,
         allowedOrigins: browserSites,
         admission,
+        lease: lockedResource,
+        ...(deps.guard === undefined ? {} : { guard: deps.guard }),
         profileDir: taskProfileDir(host.profilesDir, job.taskId),
         ...(host.answerTimeoutMs === undefined ? {} : { answerTimeoutMs: host.answerTimeoutMs }),
         ...(host.lookup === undefined ? {} : { lookup: host.lookup }),
@@ -1458,6 +1511,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         : createWorkerCommandBroker({
             command: commandDeps,
             stopRequested: () => stopped.aborted || wallClockExceeded || isolation.stoppedAt !== undefined,
+            lease: lockedResource,
             taskId: job.taskId,
             conversationId: task.conversationId,
             roots: write,

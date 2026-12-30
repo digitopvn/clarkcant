@@ -32,6 +32,7 @@ import { z } from "zod";
 import { preferredAppIntentLocale } from "../app-intents.ts";
 import { describeArtifact, readArtifactRangeAsync } from "../artifact-broker.ts";
 import { type HostText, hostText } from "../host-text.ts";
+import { guardrailRefusal, nodeOperationGuard, type OperationGuard } from "../operation-guard.ts";
 import { ServiceCallError, type ServiceArtifactInput, type ServiceHost } from "../service-host.ts";
 import type { NodeServices } from "../services.ts";
 import { capabilityName, type PackageJobHost, type JobRunOutcome } from "../job-host.ts";
@@ -128,13 +129,15 @@ export interface CapabilityInvokeDeps {
   now?: () => Instant;
   serviceHost: ServiceHost | undefined;
   packageJobs?: PackageJobHost;
+  /** The person's guardrails. Absent counts as a guardrail that cannot be reached. */
+  guard?: OperationGuard;
   /** Where the node keeps artifact bytes. Absent, a capability that reads a widget's files is refused. */
   dataDir?: string;
 }
 
 /** The node's own answer to every field, read at the call so a service started a moment ago is the one reached. */
 export function capabilityInvokeDeps(
-  services: Pick<NodeServices, "runtime" | "conductor" | "serviceHost" | "packageJobs">,
+  services: Pick<NodeServices, "runtime" | "conductor" | "serviceHost" | "packageJobs"> & Partial<Pick<NodeServices, "projects">>,
 ): CapabilityInvokeDeps {
   return {
     db: services.runtime.db,
@@ -143,6 +146,7 @@ export function capabilityInvokeDeps(
     newId: services.conductor.newId,
     serviceHost: services.serviceHost,
     dataDir: services.runtime.dataDir,
+    guard: nodeOperationGuard(() => services.projects),
     ...(services.packageJobs === undefined ? {} : { packageJobs: services.packageJobs }),
   };
 }
@@ -488,6 +492,17 @@ export async function invokeCapability(
   }
   // Claimed as the call is decided, before anything is awaited, so no other call runs on the same press.
   if (decided.kind === "execute" && descriptor.effectCategory !== "read") request.frame?.spendPress();
+
+  // Judged once, before a card is raised or anything is sent; what a person then approved on its card is theirs.
+  if (approvedBy === undefined) {
+    const refusedByGuard = await guardrailRefusal(deps.guard, policy, {
+      effectCategory: descriptor.effectCategory,
+      intent: descriptor.summary,
+      operation: `Call the capability ${request.ref}`,
+      state: { capability: request.ref },
+    });
+    if (refusedByGuard !== undefined) return refused(403, "POLICY_REFUSED", `${refusedByGuard}; nothing was run`);
+  }
 
   if (decided.kind === "ask") {
     // `source` is for the receipt only; the digest covers the ref and the arguments, which are what would run.

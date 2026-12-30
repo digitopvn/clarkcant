@@ -14,6 +14,7 @@ import {
 } from "@clarkcant/contracts";
 import {
   EXECUTION_POLICY_PREFERENCE_KEY,
+  acquireLease,
   advanceResolving,
   applyTaskEvent,
   createTask,
@@ -538,6 +539,75 @@ describe("an emergency stop", () => {
     expect(workerCalled).toBe(false);
     expect(settled).toEqual([expect.objectContaining({ outcome: "failed", message: expect.stringContaining("emergency stop") })]);
     expect(oneRow(node.runtime.db, "SELECT approval_id FROM approvals WHERE task_id = ?", task.taskId)).toBeUndefined();
+  });
+});
+
+describe("guardrails and the lease around a task", () => {
+  const build = (extra: Partial<Parameters<typeof createTaskDispatcher>[0]>, settled: { outcome: string; message: string }[]) =>
+    createTaskDispatcher({
+      conductor: node!.conductor,
+      projectRoots: () => [],
+      ownedRoots: () => [],
+      ownerPrincipalId: () => PRINCIPAL.principalId,
+      onSettled: (input) => settled.push({ outcome: input.outcome, message: input.message }),
+      runWorker: async () => fakeWorkerResult([]),
+      ...extra,
+    });
+
+  it("refuses before a card or a worker when the guardrails say no", async () => {
+    node = testNode();
+    const settled: { outcome: string; message: string }[] = [];
+    let workerCalled = false;
+    const dispatcher = build(
+      {
+        guard: async () => ({ status: "deny", reason: "not this one" }),
+        runWorker: async () => {
+          workerCalled = true;
+          return fakeWorkerResult([]);
+        },
+      },
+      settled,
+    );
+    const task = dispatchedTask(node.conductor, node.runtime.identity.nodeId);
+    dispatcher.dispatch({ taskId: task.taskId, capabilityRef: CAPABILITY_REF, executionNodeId: node.runtime.identity.nodeId });
+    await vi_flush();
+
+    expect(workerCalled).toBe(false);
+    expect(settled).toEqual([expect.objectContaining({ outcome: "failed", message: expect.stringContaining("not this one") })]);
+    expect(oneRow(node.runtime.db, "SELECT approval_id FROM approvals WHERE task_id = ?", task.taskId)).toBeUndefined();
+  });
+
+  it("keeps the lease of a run that outlasts its time-to-live", async () => {
+    node = testNode();
+    node.conductor.now = () => new Date().toISOString() as Instant;
+    writeRegisteredPreference(
+      { db: node.runtime.db, now: node.conductor.now },
+      { principalId: PRINCIPAL.principalId, key: EXECUTION_POLICY_PREFERENCE_KEY, value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, mode: "autonomous" }, source: "user" },
+    );
+    const nodeId = node.runtime.identity.nodeId;
+    let second: ReturnType<typeof acquireLease> | undefined;
+    let done: () => void;
+    const finished = new Promise<void>((resolve) => {
+      done = resolve;
+    });
+    const dispatcher = build(
+      {
+        leaseTtlMs: 300,
+        runWorker: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 900));
+          second = acquireLease(node!.conductor, { resourceNodeId: nodeId, resourceId: CAPABILITY_REF, resourceKind: "capability", ttlMs: 300 });
+          done();
+          return fakeWorkerResult([]);
+        },
+      },
+      [],
+    );
+    const task = dispatchedTask(node.conductor, nodeId);
+    dispatcher.dispatch({ taskId: task.taskId, capabilityRef: CAPABILITY_REF, executionNodeId: nodeId });
+    await finished;
+    await vi_flush();
+
+    expect(second).toMatchObject({ ok: false, code: "LEASE_HELD" });
   });
 });
 

@@ -13,7 +13,7 @@ import {
   type Principal,
   observationIdSchema,
 } from "@clarkcant/contracts";
-import { advanceResolving, applyTaskEvent, browserPressOfIntent, createTask } from "@clarkcant/core";
+import { acquireLease, advanceResolving, applyTaskEvent, browserPressOfIntent, createTask, releaseLease } from "@clarkcant/core";
 import { allRows, effectsForTask, getTask } from "@clarkcant/storage";
 
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
@@ -161,7 +161,7 @@ function broker(
   conversationId: string,
   driver: TaskBrowserDriver,
   policy: ExecutionPolicyConfig | (() => ExecutionPolicyConfig) = AUTONOMOUS,
-  options: { profileDir?: string; admission?: TaskBrowserAdmission; lookup?: SiteLookup; opened?: (rules: string[]) => void } = {},
+  options: { profileDir?: string; admission?: TaskBrowserAdmission; lookup?: SiteLookup; opened?: (rules: string[]) => void; guard?: TaskBrowserInput["guard"]; lease?: TaskBrowserInput["lease"] } = {},
 ) {
   const input: TaskBrowserInput = {
     ledger: { services, taskId },
@@ -171,6 +171,8 @@ function broker(
     principalId: owner.principalId,
     allowedOrigins: ["http://shop.example"],
     admission: options.admission ?? "policy",
+    ...(options.guard === undefined ? {} : { guard: options.guard }),
+    ...(options.lease === undefined ? {} : { lease: options.lease }),
     profileDir: options.profileDir ?? join(dir, "profiles", taskId),
     lookup: options.lookup ?? PUBLIC_LOOKUP,
     openDriver: (opening) => {
@@ -357,6 +359,45 @@ describe("a click that submits, in the task's ledger", () => {
     const again = await ask({ action: "click", ref: "el_send" });
     expect(again.kind).toBe("refused");
     expect(fake.seen.filter((entry) => entry.action.operation === "click")).toHaveLength(1);
+  });
+
+  it("presses nothing the guardrails refuse, and sends them the site rather than the page's words", async () => {
+    const { taskId, conversationId } = runningTask();
+    const fake = fakeDriver(ANSWERED, () => taskId);
+    const asked: unknown[] = [];
+    const ask = broker(taskId, conversationId, fake.driver, AUTONOMOUS, {
+      guard: async (input) => {
+        asked.push(input);
+        return { status: "deny", reason: "not this one" };
+      },
+    });
+
+    await ask({ action: "open", url: "http://shop.example/form" });
+    const reply = await ask({ action: "click", ref: "el_send" });
+
+    expect(reply).toMatchObject({ kind: "refused", text: expect.stringContaining("nothing was pressed") });
+    expect(fake.seen.filter((entry) => entry.action.operation === "click")).toEqual([]);
+    expect(effectsForTask(services.runtime.db, taskId)).toEqual([]);
+    expect(JSON.stringify(asked)).not.toContain("Send application");
+    expect(JSON.stringify(asked)).not.toContain("secret");
+  });
+
+  it("does nothing more once another run holds the task's resource", async () => {
+    const { taskId, conversationId } = runningTask();
+    const fake = fakeDriver(ANSWERED, () => taskId);
+    const resource = { resourceNodeId: services.conductor.nodeId, resourceId: "browser.use@1", resourceKind: "capability", ttlMs: 60_000 };
+    const held = acquireLease(services.conductor, resource);
+    if (!held.ok) throw new Error(held.code);
+    const ask = broker(taskId, conversationId, fake.driver, AUTONOMOUS, {
+      lease: { deps: services.conductor, resourceNodeId: resource.resourceNodeId, resourceId: resource.resourceId, heldEpoch: held.lease.epoch },
+    });
+    await ask({ action: "open", url: "http://shop.example/form" });
+
+    releaseLease(services.conductor, held.lease.leaseId);
+    expect(acquireLease(services.conductor, resource).ok).toBe(true);
+    const before = fake.seen.length;
+    expect((await ask({ action: "click", ref: "el_send" })).kind).toBe("refused");
+    expect(fake.seen).toHaveLength(before);
   });
 
   it("refuses a click the policy denies, before anything is written or pressed", async () => {

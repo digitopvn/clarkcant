@@ -13,7 +13,7 @@ import { DEFAULT_NARROWING } from "../autonomy-settings.ts";
 import { contextBundlesFor } from "../context-bundle.ts";
 import { contextPlannerFromEnv } from "../context-planner.ts";
 import { interactionDepsFor } from "../gateway.ts";
-import { guardOperation } from "../jev-decider.ts";
+import { nodeOperationGuard } from "../operation-guard.ts";
 import { type InteractionDeps } from "../interactions.ts";
 import { createModelCatalogue, type ModelTurn, type ViewDescriptor } from "../model-turn.ts";
 import { nodeAllowedDataClasses, nodeConditionalInstructions, workerModelCandidates } from "./model-bootstrap.ts";
@@ -266,13 +266,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
     // The same decision layer the finder uses: one adapter, one policy, one fallback chain. A node with
     // no configured selector reports `unavailable`, and the person's fail-open setting decides what that
     // means — which is not the same thing as a guardrail that said yes.
-    guardrails: (input) => {
-      const decider = deps.services.projects.decider;
-      if (decider === undefined) {
-        return Promise.resolve({ status: "unavailable" as const, reason: "Clark chưa có rào chắn nào" });
-      }
-      return guardOperation(decider, input);
-    },
+    guardrails: nodeOperationGuard(() => deps.services.projects),
     narrowing: DEFAULT_NARROWING,
     /**
      * The secret broker, with the trail attached.
@@ -349,6 +343,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
     deps.services.codingAgents = codingAgents;
     const dispatcher = createTaskDispatcher({
       conductor: deps.services.conductor,
+      guard: nodeOperationGuard(() => deps.services.projects),
       workerModel,
       codingAgents,
       projectRoots: () => deps.services.projects.roots(),

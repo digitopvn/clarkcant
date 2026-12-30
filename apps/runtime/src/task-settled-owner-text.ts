@@ -72,6 +72,8 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
   switch (reason.code) {
     case "stopped-before-start":
       return "stopped before it was started";
+    case "guardrail-refused":
+      return `refused: your guardrails did not let this through (check them in ${SETTINGS.en}); ${never}`;
     case "emergency-stopped":
       return `refused: you stopped everything and have not resumed yet, so ${never}; resume, then ask again`;
     case "capability-busy":
@@ -152,6 +154,8 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
   switch (reason.code) {
     case "stopped-before-start":
       return "đã dừng trước khi việc này được bắt đầu";
+    case "guardrail-refused":
+      return `đã từ chối: rào chắn của bạn không cho việc này chạy (kiểm tra trong ${SETTINGS.vi}); ${never}`;
     case "emergency-stopped":
       return `đã từ chối: bạn đã dừng mọi việc và chưa cho chạy lại, nên ${never}; hãy bấm chạy lại rồi yêu cầu lần nữa`;
     case "capability-busy":

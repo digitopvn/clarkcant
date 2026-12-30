@@ -40,6 +40,7 @@ import {
 } from "@clarkcant/core";
 import { appendAuditEvent, asJsonValue, getWidgetSemantic, hasUnsettledEffect, listConversationInstanceIds, payloadDigest, transaction } from "@clarkcant/storage";
 
+import { guardrailRefusal, nodeOperationGuard } from "../operation-guard.ts";
 import { preferredAppIntentLocale } from "../app-intents.ts";
 import { participantAuthorityOfInstance } from "../channels/channel-participant.ts";
 import { hostText } from "../host-text.ts";
@@ -248,7 +249,8 @@ function gateRefusal(checked: Extract<BoundActionCheck, { ok: false }>): WidgetA
   };
 }
 
-export type WidgetActionServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "serviceHost" | "turnControl" | "packageJobs">;
+export type WidgetActionServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "serviceHost" | "turnControl" | "packageJobs"> &
+  Partial<Pick<NodeServices, "projects">>;
 
 type Admitted = Extract<BoundActionCheck, { ok: true }>;
 
@@ -1370,6 +1372,16 @@ async function invokePerformAction(
 
   const now = (): Instant => new Date().toISOString() as Instant;
   const policy = readExecutionPolicy({ db: services.runtime.db, now }, services.runtime.identity.ownerPrincipalId);
+  // Judged before anything is decided or shown; a refusal the policy sets afterwards still wins.
+  const refusedByGuard = await guardrailRefusal(nodeOperationGuard(() => services.projects), policy, {
+    effectCategory: "local-write",
+    intent: "an action a widget's package declared, asked for in the conversation",
+    operation: `Perform ${proposal.action} in the widget ${checked.instance.definitionRef.id}`,
+  });
+  if (refusedByGuard !== undefined) {
+    auditPerform(services, request, label, "refused", refusedByGuard, origin, askedBy);
+    return refusal("POLICY_REFUSED", `${refusedByGuard}. Nothing was sent to the widget.`, { outcome: "refused" });
+  }
   const observed = performTarget(services, request.instanceId, checked.instance.revision);
   const operationDigest = performDigest({
     conversationId: request.conversationId,
