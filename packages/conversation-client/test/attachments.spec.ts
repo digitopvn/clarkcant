@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ATTACHMENT_LIMITS } from "@clarkcant/contracts";
 
 import {
+  carriesMessage,
   attachmentReducer,
   chipsAfterAnswer,
   clientAccepts,
@@ -290,5 +291,15 @@ describe("encoding the bytes", () => {
   it("encodes a multi-byte file exactly", () => {
     const bytes = new TextEncoder().encode("nội dung tiếng Việt");
     expect(Buffer.from(toBase64(bytes), "base64").toString("utf8")).toBe("nội dung tiếng Việt");
+  });
+});
+
+describe("whether the files alone are something to send", () => {
+  const chip = (state: AttachmentChip["state"], pinned?: boolean): AttachmentChip => ({ id: state, filename: "a.txt", mime: "text/plain", sizeBytes: 1, state, pinned });
+
+  it("counts a ready or local file, not one kept for every message, uploading, refused or to pick again", () => {
+    expect(carriesMessage([chip("ready")])).toBe(true);
+    expect(carriesMessage([chip("local")])).toBe(true);
+    expect(carriesMessage([chip("ready", true), chip("local", true), chip("checking"), chip("failed"), chip("again")])).toBe(false);
   });
 });

@@ -75,7 +75,7 @@ import { useComposerReferences } from "./use-composer-references.ts";
 import { useVoiceSession } from "./use-voice-session.ts";
 import { useAppIntentSurfaces } from "./use-app-intent-surfaces.ts";
 import { useTurnScreen } from "./use-turn-screen.ts";
-import { useTurnSend } from "./use-turn-send.ts";
+import { restoredDraft, useTurnSend } from "./use-turn-send.ts";
 import { useSendWithFiles } from "./use-send-with-files.ts";
 import { useRememberedDraft, useSavedDraft } from "./use-saved-draft.ts";
 import { useLookForReply, useRefreshOnReturn, useReplyElsewhere } from "./use-reply-elsewhere.ts";
@@ -90,7 +90,7 @@ import type { CanvasIntent } from "./canvas/canvas-intent.ts";
 import { ChatSurface } from "./canvas/chat-surface.tsx";
 import { LiveSurfacesProvider } from "./canvas/live-surfaces.tsx";
 import { useCanvas } from "./canvas/use-canvas.ts";
-import { readyAttachmentIds, voiceAttachments } from "./attachments.ts";
+import { carriesMessage, readyAttachmentIds, voiceAttachments } from "./attachments.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { LensOverlay } from "./lens/lens-overlay.tsx";
 import { OrbAnswer, orbAnswer } from "./orb-tray/orb-answer.tsx";
@@ -438,7 +438,7 @@ export function Conversation({
     clearDraft: () => setDraft(""),
     readDraft: () => draftNow.current,
     onSendFailed: (originalText) => {
-      setDraft(originalText);
+      setDraft((current) => restoredDraft(current, originalText));
       connection.doubt();
     },
     onCutOff: elsewhere.follow,
@@ -1232,7 +1232,7 @@ export function Conversation({
           setDraft={setDraft}
           placeholder={placeholder}
           // Stop takes the place of a Send that has nothing to send; a message being written keeps its Send.
-          busy={busy || actionRunning || (awaited && draft.trim() === "" && chips.length === 0)}
+          busy={busy || actionRunning || (awaited && draft.trim() === "" && !carriesMessage(chips))}
           onSubmit={() => void send(draft, {
             readWebsiteReview: () => websiteReviews.capture()?.review,
             editWebsiteReview: () => websiteReviews.captureEdit(),

@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type R
 import { MESSAGE_TEXT_MAX_CHARS, referenceToken, type PhotoEdits } from "@clarkcant/contracts";
 
 import type { GatewayClient, Timeline } from "./api.ts";
-import { formatFileSize, heldFiles, readyAttachmentIds, splitRefused, voiceAttachments, type AttachmentChip, type ChipSource, type VoiceAttachments } from "./attachments.ts";
+import { carriesMessage, formatFileSize, heldFiles, readyAttachmentIds, splitRefused, voiceAttachments, type AttachmentChip, type ChipSource, type VoiceAttachments } from "./attachments.ts";
 import { ComposerMirror, useComposerMirror } from "./composer-mirror.tsx";
 import { COMPOSER_LISTBOX_ID, ComposerSuggestions, composerOptionId } from "./composer-suggestions.tsx";
 import { fillMessage } from "./i18n/fill-message.ts";
@@ -745,7 +745,7 @@ export function ConversationComposerBar({
               className="cc-icon-btn"
               aria-label={sendLabel}
               title={sendLabel}
-              disabled={(draft.trim() === "" && !chips.some((chip) => chip.state === "ready" || chip.state === "local")) || tooLong || chips.some((chip) => chip.state === "checking" || chip.state === "again")}
+              disabled={(draft.trim() === "" && !carriesMessage(chips)) || tooLong || chips.some((chip) => chip.state === "checking" || chip.state === "again")}
               data-send="true"
             >
               <LineIcon name="arrow-up">

@@ -9,7 +9,7 @@ import {
   type SnapshotPresentationResponse,
   type Timeline,
 } from "./api.ts";
-import { chipsAfterAnswer, readyAttachmentIds, readyChipIds, type AttachmentChip } from "./attachments.ts";
+import { carriesMessage,  chipsAfterAnswer, readyAttachmentIds, readyChipIds, type AttachmentChip } from "./attachments.ts";
 import { liveReferences } from "./composer-trigger.ts";
 import type { ChosenReference } from "./use-composer-references.ts";
 import { applyLiveEvent, type LiveSegment } from "./live-reply.ts";
@@ -145,12 +145,21 @@ export interface TurnSendDeps {
   clearDraft: () => void;
   /** The composer draft as it is now, read when a command's late answer could clear it. */
   readDraft: () => string;
-  /** A failed send restores the user's text to the composer draft, so nothing typed is lost. */
+  /** A failed send puts the user's text back into the composer draft, beside what was typed meanwhile (`restoredDraft`). */
   onSendFailed: (originalText: string) => void;
   /** The reply was cut off on its way here, after the node took the message: the page goes on looking for the answer. */
   onCutOff?: () => void;
   /** The interface language, for a failure the node did not word itself. */
   t: (key: MessageKey) => string;
+}
+
+/**
+ * The draft after a send gives its text back: what was typed while it was in flight stays, below the older text. A send
+ * of files alone has no text, so it changes nothing.
+ */
+export function restoredDraft(current: string, restored: string): string {
+  if (restored.trim() === "" || current === restored) return current;
+  return current.trim() === "" ? restored : `${restored}\n${current}`;
 }
 
 /**
@@ -288,9 +297,9 @@ export function useTurnSend({
     async (text: string, options: SendOptions = {}) => {
       const trimmed = text.trim();
       const standalone = options.references !== undefined;
-      // Files can be the whole message: the person's own send with something ready on the composer.
+      // Files can be the whole message: the person's own send with something ready and not kept for every message.
       const wordless = trimmed === "";
-      if (wordless && (standalone || busy || options.leaveFiles === true || !chips.some((chip) => chip.state === "ready"))) return;
+      if (wordless && (standalone || busy || options.leaveFiles === true || !carriesMessage(chips.filter((chip) => chip.state === "ready")))) return;
       // A surface's own message waits for the reply being written; only something the person typed can be a command.
       if (busy && standalone) return;
       // Keep a local edit out of the message stream. The composer can hold unrelated files and references.

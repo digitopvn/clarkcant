@@ -169,6 +169,15 @@ export function heldFiles(chips: readonly AttachmentChip[]): { ids: string[]; si
   return { ids: held.map((chip) => chip.id), sizeBytes: held.reduce((sum, chip) => sum + chip.sizeBytes, 0) };
 }
 
+/**
+ * Whether a file on the composer is by itself something to send. One kept for every message is not: it stays after each
+ * send, so an Enter on an empty composer would send it again and again. One still uploading, refused or waiting to be
+ * picked again cannot go yet.
+ */
+export function carriesMessage(chips: readonly AttachmentChip[]): boolean {
+  return chips.some((chip) => (chip.state === "ready" || chip.state === "local") && chip.pinned !== true);
+}
+
 /** The ids a message should carry: the stored ones, in the order the person chose. */
 export function readyAttachmentIds(chips: readonly AttachmentChip[]): string[] {
   return readyChips(chips).map((chip) => chip.attachmentId);

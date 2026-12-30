@@ -41,8 +41,8 @@ export function useSendWithFiles({ chips, uploadHeld, send, busy, readDraft, onP
 
   return useCallback(
     async (text: string, options: SendOptions = {}): Promise<void> => {
-      // Nothing to send at all: no words and no file that could be the message.
-      const nothing = text.trim() === "" && !chips.some((chip) => chip.state !== "failed");
+      // Nothing to send at all: no words and no file that could be the message. One kept for every message is not one.
+      const nothing = text.trim() === "" && !chips.some((chip) => chip.state !== "failed" && chip.pinned !== true);
       if (busy || (options.references !== undefined && options.withFiles !== true) || nothing) return send(text, options);
       // A command carries no files, so none is uploaded for one. `/background` is the exception: it starts work on them.
       const command = parseSlashCommand(text.trim())?.command;
