@@ -257,8 +257,7 @@ function policyAnswer(services: SlashServices, at: () => Instant, say: Say, card
   const clip = (value: string, max: number): string => (value.length > max ? `${value.slice(0, max - 1)}…` : value);
   const covered = (subject: PermissionGrant["subject"]): string => {
     if (subject.kind === "capability") return say(`Công cụ ${subject.capabilityRef}`, `The ${subject.capabilityRef} tool`);
-    const command = subject.executablePrefix.join(" ");
-    return subject.exact ? command : `${command} …`;
+    return subject.words.join(" ");
   };
   const shown = grants.slice(0, 60);
   return {

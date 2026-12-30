@@ -124,8 +124,10 @@ describe("remembering a permission", () => {
     expect(ran).toEqual([]);
     expect((await decideCard(id, card!, { decision: "granted", remember: "standing" })).status).toBe(200);
     const other = conversation("conv_later");
-    expect(await ask(other, "git push origin feature")).toBeUndefined();
-    expect(ran).toEqual(["git push origin feature"]);
+    expect(await ask(other, "git push origin main")).toBeUndefined();
+    expect(ran).toEqual(["git push origin main"]);
+    // Any other words are a new question.
+    expect(await ask(other, "git push origin feature")).toBeDefined();
     // A forced push is another kind of act, and a remembered push never covers it.
     const forced = await ask(other, "git push --force origin main");
     expect(forced).toBeDefined();

@@ -33,38 +33,21 @@ export type GrantUse =
   | { kind: "command"; command: string; cwd: string }
   | { kind: "capability"; capabilityRef: string; generation: string };
 
-/** Verbs whose meaning the words after them cannot change into another kind of act. Everything else is remembered word for word. */
-const PREFIXES: readonly (readonly string[])[] = [
-  ["git", "push"], ["git", "fetch"], ["git", "pull"], ["git", "add"], ["git", "commit"],
-  ["gh", "pr", "create"], ["gh", "pr", "comment"], ["gh", "issue", "create"], ["gh", "issue", "comment"],
-  ["docker", "push"], ["npm", "publish"], ["pnpm", "publish"],
-];
-/** Arguments that hand a prefix a program to run or a place of the caller's choosing to talk to. */
-const UNCOVERED_ARGUMENT = /^--(upload-pack|receive-pack|exec)(=|$)|::|:\/\/|^[^/\\]+@[^/\\]+:/;
-
 /** The words of a line that is one plain command, or nothing when a remembered answer must not cover it. */
-function plainWords(command: string): readonly string[] | undefined {
-  const line = readShellLine(command);
+function plainWords(command: string, platform: NodeJS.Platform): readonly string[] | undefined {
+  const line = readShellLine(command, platform);
   const segment = line.segments[0];
-  if (line.substitutes || line.segments.length !== 1 || segment === undefined || segment.writes || segment.expands) return undefined;
+  if (line.opaque || line.segments.length !== 1 || segment === undefined) return undefined;
+  if (segment.writes || segment.expands || segment.redirected) return undefined;
   const first = segment.words[0];
   return first === undefined || first.includes("=") ? undefined : segment.words;
 }
 
-/** What "always" would mean for this command in this folder. */
-export function commandGrantSubject(command: string, cwd: string): GrantSubject | undefined {
-  const words = plainWords(command);
+/** What "always" would mean for this command in this folder: these words and no others. */
+export function commandGrantSubject(command: string, cwd: string, platform: NodeJS.Platform = process.platform): GrantSubject | undefined {
+  const words = plainWords(command, platform);
   if (words === undefined || words.length > 64) return undefined;
-  const prefix = PREFIXES.find(
-    (candidate) => candidate.every((word, index) => (index === 0 ? programName(words[0] as string) : words[index]) === word) &&
-      !words.slice(candidate.length).some((word) => UNCOVERED_ARGUMENT.test(word)),
-  );
-  return {
-    kind: "command",
-    root: resolve(cwd),
-    executablePrefix: prefix === undefined ? [...words] : [words[0] as string, ...prefix.slice(1)],
-    exact: prefix === undefined,
-  };
+  return { kind: "command", root: resolve(cwd), words: [...words] };
 }
 
 function inside(root: string, target: string): boolean {
@@ -72,17 +55,31 @@ function inside(root: string, target: string): boolean {
   return rel === "" || (rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\") && !isAbsolute(rel));
 }
 
+/** Programs whose other words name the file they run. */
+const INTERPRETERS = /^(sh|bash|zsh|dash|ksh|fish|source|\.|node|deno|bun|python[\d.]*|ruby|perl|php|pwsh|powershell|cmd)$/;
+
+/**
+ * Whether these words name a file by where they run, so that the same words in a folder below mean another file.
+ * cmd.exe also looks for a bare program name in the current folder before anywhere else.
+ */
+function dependsOnFolder(words: readonly string[], platform: NodeJS.Platform): boolean {
+  const program = words[0] ?? "";
+  const located = isAbsolute(program) || program.startsWith("~/") || (platform === "win32" && /^[a-z]:[\\/]/i.test(program));
+  if (!located && (platform === "win32" || /[/\\]/.test(program) || program.startsWith("~"))) return true;
+  if (INTERPRETERS.test(programName(program))) return true;
+  return words.slice(1).some((word) => /(^|=)\.\.?([/\\]|$)/.test(word));
+}
+
 /** Whether a grant's subject covers what is about to run. */
-export function grantCovers(subject: GrantSubject, use: GrantUse): boolean {
+export function grantCovers(subject: GrantSubject, use: GrantUse, platform: NodeJS.Platform = process.platform): boolean {
   if (subject.kind === "capability") {
     return use.kind === "capability" && use.capabilityRef === subject.capabilityRef && use.generation === subject.generation;
   }
   if (use.kind !== "command" || !inside(subject.root, use.cwd)) return false;
-  const words = plainWords(use.command);
-  if (words === undefined) return false;
-  if (subject.exact ? words.length !== subject.executablePrefix.length : words.length < subject.executablePrefix.length) return false;
-  if (!subject.executablePrefix.every((word, index) => words[index] === word)) return false;
-  return subject.exact || !words.slice(subject.executablePrefix.length).some((word) => UNCOVERED_ARGUMENT.test(word));
+  const words = plainWords(use.command, platform);
+  if (words === undefined || words.length !== subject.words.length) return false;
+  if (!subject.words.every((word, index) => words[index] === word)) return false;
+  return !dependsOnFolder(words, platform) || relative(subject.root, resolve(use.cwd)) === "";
 }
 
 /**

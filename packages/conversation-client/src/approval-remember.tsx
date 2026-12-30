@@ -12,8 +12,7 @@ import type { MessageKey } from "./i18n/messages.ts";
  */
 export function describeGrantSubject(subject: GrantSubject, t: (key: MessageKey) => string): string {
   if (subject.kind === "capability") return fillMessage(t("permission.subject.capability"), { capability: subject.capabilityRef });
-  const command = subject.executablePrefix.join(" ");
-  return fillMessage(t(subject.exact ? "permission.subject.exact" : "permission.subject.prefix"), { command, folder: subject.root });
+  return fillMessage(t("permission.subject.exact"), { command: subject.words.join(" "), folder: subject.root });
 }
 
 export function RememberAnswerButtons({

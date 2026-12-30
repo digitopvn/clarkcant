@@ -7,8 +7,9 @@ import {
   type GuardrailConstraint,
   guardClassFor,
 } from "@clarkcant/contracts";
-import { type ShellSegment, programName, readShellLine } from "@clarkcant/core";
+import { type ShellSegment, SHELL_KEYWORDS, looseCommands, programName, readShellLine } from "@clarkcant/core";
 
+import { ghWrites, onlyReads, savesAFetch } from "./command-reads.ts";
 import { COMMAND_LIMITS } from "./run-command.ts";
 
 /**
@@ -92,50 +93,78 @@ export interface CommandClassification {
 }
 
 /** Deleting, overwriting or reformatting: the family a guardrail exists for. */
-const DESTRUCTIVE_HEAD = /^(rm|rmdir|del|erase|rd|shred|truncate|format|mkfs(\..+)?|fdisk|shutdown|reboot|dd)$/i;
+const DESTRUCTIVE_HEAD = /^(rm|rmdir|del|erase|rd|shred|truncate|format|mkfs(\..+)?|fdisk|shutdown|reboot|dd|remove-item|ri)$/i;
+/** The ones that are not also ordinary words. */
+const WRAPPED_DELETE = /^(rm|rmdir|del|erase|shred|truncate|mkfs(\..+)?|dd)$/i;
+/** cmd.exe runs these with the switch written against the name. */
+const CMD_DELETE = /^(del|erase|rd|rmdir|format)[/.,;=]/i;
 const DESTRUCTIVE_FORM = /\bgit\s+(clean\s+-[a-z]*f|reset\s+--hard|push\s+[^|;&]*--force)\b/i;
 const RECURSIVE = /(^|\s)-[a-z]*r[a-z]*\b|(^|\s)--recursive\b|(^|\s)\/s\b/i;
 /** Programs that run the command their own arguments name. */
-const WRAPPER = /^(sudo|doas|env|nice|nohup|time|timeout|command|exec|stdbuf|setsid|xargs)$/;
+const WRAPPER = /^(sudo|doas|env|nice|nohup|time|timeout|command|builtin|exec|noglob|nocorrect|stdbuf|setsid|xargs|busybox)$/;
+/** Programs handed a whole line to run as their argument. */
+const SHELL_HEAD = /^(sh|bash|zsh|dash|ksh|fish|cmd|powershell|pwsh)$/;
 
-/** The command a segment really runs, past `sudo`, `env NAME=x`, `timeout 5` and the like. */
-function unwrapped(words: readonly string[]): readonly string[] {
+/** Where the command a segment really runs starts, past keywords, `sudo`, `env NAME=x`, `timeout 5` and the like. */
+function unwrap(words: readonly string[]): { run: readonly string[]; flagged: boolean } {
   let index = 0;
+  let flagged = false;
   while (index < words.length) {
     const word = words[index] as string;
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) index += 1;
+    if (/^[A-Za-z_]\w*(\[[^\]]*\])?\+?=/.test(word)) index += 1;
     else if (WRAPPER.test(programName(word))) {
       index += 1;
       // The wrapper's own flags and counts come before the command it runs.
-      while (index < words.length && /^(-|\d+(\.\d+)?[smhd]?$)/.test(words[index] as string)) index += 1;
-    } else break;
+      while (index < words.length && /^(-|\d+(\.\d+)?[smhd]?$)/.test(words[index] as string)) {
+        if ((words[index] as string).startsWith("-")) flagged = true;
+        index += 1;
+      }
+    } else if (SHELL_KEYWORDS.has(word)) index += 1;
+    else break;
   }
-  return words.slice(index);
+  return { run: words.slice(index), flagged };
 }
 
+const unwrapped = (words: readonly string[]): readonly string[] => unwrap(words).run;
+
 /** Whether one command deletes or overwrites, read from its words rather than from text anywhere in the line. */
-function destroys(words: readonly string[]): boolean {
-  const run = unwrapped(words);
-  const head = programName(run[0] ?? "");
+function destroys(words: readonly string[], depth = 0): boolean {
+  const { run, flagged } = unwrap(words);
+  // A wrapper's option may take a value this does not know, so a later word may be the program it runs.
+  if (flagged && run.slice(1).some((word) => WRAPPED_DELETE.test(programName(word)))) return true;
+  const first = run[0] ?? "";
+  const head = programName(first);
   const args = run.slice(1);
-  if (DESTRUCTIVE_HEAD.test(head)) return true;
+  if (DESTRUCTIVE_HEAD.test(head) || CMD_DELETE.test(first)) return true;
+  if (depth < 3 && (head === "eval" || SHELL_HEAD.test(head))) {
+    const flag = head === "eval" ? -1 : args.findIndex((arg) => /^(-[a-z]*c|\/[ck]|-command)$/i.test(arg));
+    if (head === "eval" || flag !== -1) {
+      return looseCommands(args.slice(flag + 1).join(" ")).some((inner) => destroys(inner, depth + 1));
+    }
+  }
   if (head === "find") {
     if (args.includes("-delete")) return true;
-    return args.some((arg, index) => /^-(exec|execdir|ok|okdir)$/.test(arg) && destroys(args.slice(index + 1)));
+    return args.some((arg, index) => /^-(exec|execdir|ok|okdir)$/.test(arg) && destroys(args.slice(index + 1), depth));
   }
   if (head !== "git") return false;
   const [sub, ...rest] = gitWords(args);
   const short = (letter: string): boolean => rest.some((arg) => new RegExp(`^-[a-zA-Z]*${letter}`).test(arg));
+  // git takes any unambiguous beginning of a long option.
+  const long = (...names: string[]): boolean =>
+    rest.some((arg) => {
+      const written = /^--([a-z][a-z-]+)/.exec(arg)?.[1];
+      return written !== undefined && names.some((name) => name.startsWith(written));
+    });
   switch (sub) {
     case "push":
       // A forced, mirrored or deleting push overwrites what is on the other side.
-      return short("f") || short("d") || rest.some((arg) => /^(--(force(-with-lease)?|delete|mirror|prune)(=|$)|[+:].)/.test(arg));
+      return short("f") || short("d") || long("force", "force-with-lease", "delete", "mirror", "prune") || rest.some((arg) => /^[+:]./.test(arg));
     case "clean":
-      return short("f") || rest.includes("--force");
+      return short("f") || long("force");
     case "reset":
-      return rest.includes("--hard");
+      return long("hard");
     case "branch":
-      return short("D") || (short("d") && (short("f") || rest.includes("--force")));
+      return short("D") || ((short("d") || long("delete")) && (short("f") || long("force")));
     default:
       return false;
   }
@@ -150,89 +179,11 @@ function gitWords(args: readonly string[]): readonly string[] {
   return args.slice(index);
 }
 
-/** Commands that only read whatever they are given. */
-const PLAIN_READER = /^(ls|dir|cat|type|head|tail|wc|stat|pwd|whoami|which|ps|df|du|grep|egrep|fgrep|jq|cut|tr|nl|cd|echo)$/;
-const PACKAGE_READ = /^(list|why|outdated|ls)$/;
-const GIT_READ = /^(status|log|diff|show|describe|rev-parse|ls-files|blame|grep)$/;
-/** Options that make a reading `git` command write a file or run another program. */
-const GIT_ACTS = /^(--output(=|$)|--ext-diff$|--textconv$|--open-files-in-pager|-O)/;
-const SED_SCRIPT = /^((\d+|\$)(,(\d+|\$))?)?[pdq=]$|^s([/|#,])(?:\\.|(?!\5)[^\\\n])*\5(?:\\.|(?!\5)[^\\\n])*\5[gpiI0-9]*$/;
-
-/**
- * Whether one command only reads. Named programs and, for those that can also act, only their reading forms; anything
- * unrecognised is not a read, which is the direction that keeps an effect from running unasked.
- */
-function onlyReads(segment: ShellSegment): boolean {
-  if (segment.writes) return false;
-  const [first, ...args] = segment.words;
-  if (first === undefined || first.includes("=")) return false;
-  const head = programName(first);
-  if (PLAIN_READER.test(head)) return true;
-  // From here on a flag decides, so a word the shell rewrites could be any flag.
-  if (segment.expands) return false;
-  const has = (pattern: RegExp): boolean => args.some((arg) => pattern.test(arg));
-  switch (head) {
-    case "rg":
-      return !has(/^--(pre|hostname-bin)(=|$)/);
-    case "find":
-      return !has(/^-(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/);
-    case "tree":
-      return !has(/^(-o|--output)/);
-    case "file":
-      return !has(/^(-[a-zA-Z]*C|--compile)/);
-    case "sort":
-      return !has(/^(-[a-zA-Z]*o|--output|--compress-program)/);
-    case "uniq":
-      // A second name is the file it writes to.
-      return args.filter((arg) => !arg.startsWith("-")).length <= 1;
-    case "env":
-    case "printenv":
-      // `env` with anything after it runs that.
-      return head === "printenv" || args.every((arg) => arg === "-0" || arg === "--null");
-    case "sed": {
-      const scripts = args.filter((arg) => !arg.startsWith("-"));
-      const flags = args.filter((arg) => arg.startsWith("-"));
-      return flags.every((flag) => /^-[nEr]+$/.test(flag)) && SED_SCRIPT.test(scripts[0] ?? "");
-    }
-    case "node":
-      return args.length === 1 && /^(--version|-v)$/.test(args[0] as string);
-    case "npm":
-    case "pnpm":
-      return PACKAGE_READ.test(args[0] ?? "");
-    case "git": {
-      // Only the folder may be chosen before the subcommand: `-c` can make any reading command run a program.
-      const rest = args[0] === "-C" ? args.slice(2) : args;
-      const [sub, ...options] = rest;
-      if (sub === undefined || options.some((arg) => GIT_ACTS.test(arg))) return false;
-      if (GIT_READ.test(sub)) return true;
-      if (sub === "branch") return options.every((arg) => /^(-a|-r|-v|-vv|--all|--remotes|--list|--show-current|--verbose)$/.test(arg));
-      if (sub === "remote") return options.length === 0 || options[0] === "-v" || options[0] === "show" || options[0] === "get-url";
-      return false;
-    }
-    case "gh": {
-      if (has(/^(-w|--web)$/)) return false;
-      const [group, sub] = args;
-      if (group === "api") return !ghWrites(segment.words.join(" "));
-      if (group === "repo") return sub === "view" || sub === "list";
-      if (group === "run") return sub === "view" || sub === "list";
-      return /^(pr|issue|release)$/.test(group ?? "") && /^(view|list|status|checks|diff)$/.test(sub ?? "");
-    }
-    case "curl":
-      // A fetch that prints what it got. Writing it to a file, or sending anything, is not a read.
-      return !has(/^(-[a-zA-Z]*[oOdFTX]|--(output|remote-name|data|form|upload-file|request|config|cookie-jar|dump-header|trace))/) && !has(/^-K/);
-    case "wget":
-      // A plain fetch is a read, as this node has always counted it; naming a file to write, or sending, is not.
-      return !has(/^--(post|method|output-|append-output)/) &&
-        args.every((arg, index) => !/^-[a-zA-Z]*[oaO]/.test(arg) || /O-$/.test(arg) || (arg.endsWith("O") && args[index + 1] === "-"));
-    default:
-      return false;
-  }
-}
-
-/** A fetch whose only other effect is a file it saves here. */
-function savesAFetch(segment: ShellSegment): boolean {
-  const head = programName(segment.words[0] ?? "");
-  return head === "curl" || head === "wget";
+/** The word lists a line may run: its segments, and for a line that cannot be read, every run of words in it. */
+function commandsOf(command: string, platform: NodeJS.Platform): readonly (readonly string[])[] {
+  const line = readShellLine(command, platform);
+  const read = line.segments.map((segment: ShellSegment) => segment.words);
+  return line.opaque ? [...read, ...looseCommands(command)] : read;
 }
 
 /** Effects that leave this machine, or reach another account. */
@@ -246,35 +197,7 @@ const EXTERNAL_FORM = /\b(git\s+push|npm\s+publish|pnpm\s+publish|gh\s+(pr|issue
  * rule is incomplete: an unlisted command that sends, runs or uploads something is not a read.
  */
 const EXTERNAL_WRITE_HEAD = /^(scp|ssh|sftp|rsync)$/i;
-const EXTERNAL_WRITE_FORM =
-  /\b(git\s+push|npm\s+publish|pnpm\s+publish|docker\s+push)\b|\b(curl|wget)\b[^|;&]*(-X\s*(POST|PUT|PATCH|DELETE)|-d\b|--data|--form|-F\b|-T\b|--upload-file|--post-data|--post-file|--method)/i;
-/**
- * `gh pr|issue|release|api`, and the rest of the segment after it.
- *
- * Read per segment, so the subcommand is the one that follows `gh`, not a word further along the line.
- */
-const GH_COMMAND = /\bgh\s+(pr|issue|release|api)\b(.*)$/i;
-/**
- * The `gh` subcommands that only read. Named rather than inferred, and every other subcommand of these groups is a
- * write: `gh pr checkout` changes the working tree and `gh pr merge` changes GitHub, and a subcommand this list has
- * never heard of is read the conservative way.
- */
-const GH_READ_SUBCOMMAND = /^\s+(view|list|status|checks|diff)\b/i;
-/** An explicit HTTP method on `gh api`: `-X POST`, `-XPOST`, `--method POST`, `--method=POST`. */
-const GH_API_METHOD = /(?:^|\s)(?:-X|--method)(?:\s+|=)?['"]?([A-Za-z]+)/;
-/** The flags that give `gh api` a body, which makes it a POST unless a method says otherwise. */
-const GH_API_BODY = /(?:^|\s)(?:-f|-F|--field|--raw-field|--input)(?:\s|=|$)/;
-
-/** Whether one segment of a line is a `gh` call that changes something. */
-function ghWrites(segment: string): boolean {
-  const gh = GH_COMMAND.exec(segment);
-  if (gh === null) return false;
-  const rest = gh[2] ?? "";
-  if ((gh[1] ?? "").toLowerCase() !== "api") return !GH_READ_SUBCOMMAND.test(rest);
-  const method = GH_API_METHOD.exec(rest)?.[1]?.toUpperCase();
-  if (method !== undefined) return method !== "GET" && method !== "HEAD";
-  return GH_API_BODY.test(rest);
-}
+const EXTERNAL_WRITE_FORM = /\b(git\s+push|npm\s+publish|pnpm\s+publish|docker\s+push)\b/i;
 
 /**
  * Whether a command changes something outside this node: pushes, publishes, uploads, writes to GitHub, or runs
@@ -284,13 +207,18 @@ function ghWrites(segment: string): boolean {
  * still inside the node, so it is not here; `git push --force` is both, and it is. A read that happens to use the
  * network — `gh pr view`, `gh api` with no body, a plain fetch — is not.
  */
-export function changesSomethingOutside(command: string): boolean {
+export function changesSomethingOutside(command: string, platform: NodeJS.Platform = process.platform): boolean {
   const text = command.trim();
-  return (
-    readShellLine(text).segments.some((segment) => EXTERNAL_WRITE_HEAD.test(programName(unwrapped(segment.words)[0] ?? ""))) ||
-    EXTERNAL_WRITE_FORM.test(text) ||
-    text.split(/&&|\|\||;|\|/u).some(ghWrites)
-  );
+  if (EXTERNAL_WRITE_FORM.test(text)) return true;
+  return commandsOf(text, platform).some((words) => {
+    const run = unwrapped(words);
+    const head = programName(run[0] ?? "");
+    if (EXTERNAL_WRITE_HEAD.test(head)) return true;
+    if (head === "git") return gitWords(run.slice(1))[0] === "push";
+    if (head === "gh") return ghWrites(run.slice(1));
+    // A fetch with any flag not known to only fetch or save may send.
+    return (head === "curl" || head === "wget") && !savesAFetch(run);
+  });
 }
 
 /**
@@ -352,21 +280,22 @@ const BUILD = /^\s*(pnpm|npm|yarn|make|cmake|cargo|go|tsc|vite|vitest|playwright
  * package-manager beats build beats read-only. `git push --force` is destructive *and* external, and
  * the destructive reading is the one worth showing a person afterwards.
  */
-export function classifyCommand(command: string): CommandClassification {
+export function classifyCommand(command: string, platform: NodeJS.Platform = process.platform): CommandClassification {
   const text = command.trim();
-  const line = readShellLine(text);
-  const heads = line.segments.map((segment) => programName(unwrapped(segment.words)[0] ?? ""));
-  const destructive = line.segments.some((segment) => destroys(segment.words)) || DESTRUCTIVE_FORM.test(text);
+  const line = readShellLine(text, platform);
+  const commands = commandsOf(text, platform);
+  const heads = commands.map((words) => programName(unwrapped(words)[0] ?? ""));
+  const destructive = commands.some((words) => destroys(words)) || DESTRUCTIVE_FORM.test(text);
   const external =
     heads.some((head) => EXTERNAL_HEAD.test(head)) ||
     EXTERNAL_FORM.test(text) ||
     /\bgh\s+(repo|run|workflow|secret|variable|gist)\b/i.test(text) ||
     heads.some((head) => EXTERNAL_WRITE_HEAD.test(head));
-  const externalWrite = changesSomethingOutside(text);
+  const externalWrite = changesSomethingOutside(text, platform);
   // Every command in the line, not just one of them: `ls && npm install` installs.
-  const readOnly = !line.substitutes && line.segments.length > 0 && line.segments.every(onlyReads);
+  const readOnly = !line.opaque && line.segments.length > 0 && line.segments.every((segment) => onlyReads(segment, platform));
   // What a fetch brings back and only saves stays local; handed to another program it could send anything anywhere.
-  const onlySaved = !line.substitutes && line.segments.every((segment) => onlyReads(segment) || savesAFetch(segment));
+  const onlySaved = !line.opaque && line.segments.every((segment) => onlyReads(segment, platform) || savesAFetch(segment.words));
 
   const effectCategory: EffectCategory = destructive
     ? "destructive"

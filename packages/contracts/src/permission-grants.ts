@@ -30,10 +30,8 @@ export const grantSubjectSchema = z.discriminatedUnion("kind", [
     kind: z.literal("command"),
     /** The folder, and every folder inside it, the command may run in. */
     root: z.string().min(1).max(1000),
-    /** The words a command must start with. */
-    executablePrefix: z.array(z.string().max(4000)).min(1).max(64),
-    /** Only these words and no more. */
-    exact: z.boolean(),
+    /** The command's words: these and no others, in this order. */
+    words: z.array(z.string().max(4000)).min(1).max(64),
   }),
   z.strictObject({
     kind: z.literal("capability"),
