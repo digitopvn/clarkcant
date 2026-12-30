@@ -121,9 +121,9 @@ export const MESSAGES_SHELL_VI = {
   "shell.live.stateNewer":
     "Dữ liệu của widget được lưu bởi một bản mới hơn ({stored}); bản đang cài chỉ hiểu tới {current}. Dữ liệu được giữ nguyên và chỉ xem được — cập nhật gói để chỉnh tiếp.",
 
-  "shell.hero.suggestion1Label": "Làm gì đó",
-  "shell.hero.suggestion2Label": "Sửa một lỗi",
-  "shell.hero.suggestion3Label": "Xem dự án của tui",
+  "shell.hero.suggestion1Label": "Xem biểu đồ",
+  "shell.hero.suggestion2Label": "Tạo ghi chú nhanh",
+  "shell.hero.suggestion3Label": "Xem bảng dữ liệu",
   "shell.hero.suggestion4Label": "Chỉ trò chuyện",
   "shell.hero.sampleDataDetail": "chạy trên dữ liệu mẫu",
   "shell.hero.needsModelDetail": "cần model",
@@ -640,9 +640,9 @@ export const MESSAGES_SHELL_EN = {
   "shell.live.stateNewer":
     "The widget's data was saved by a newer version ({stored}); the installed one understands up to {current}. The data is kept and read-only — update the package to edit it again.",
 
-  "shell.hero.suggestion1Label": "Do something",
-  "shell.hero.suggestion2Label": "Fix a bug",
-  "shell.hero.suggestion3Label": "See your project",
+  "shell.hero.suggestion1Label": "See a chart",
+  "shell.hero.suggestion2Label": "Jot a quick note",
+  "shell.hero.suggestion3Label": "See a data table",
   "shell.hero.suggestion4Label": "Just chat",
   "shell.hero.sampleDataDetail": "runs on sample data",
   "shell.hero.needsModelDetail": "needs a model",

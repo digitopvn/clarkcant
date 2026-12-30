@@ -80,7 +80,7 @@ test("the hero empty state, header and an attachment failure read in English onc
   // translation, and is the first screen a person sees.
   await expect(page.locator("h1")).toHaveText("What's on your mind?");
   await expect(page.locator("p", { hasText: "Tell Clark what you want done" })).toBeVisible();
-  await expect(page.locator("[data-suggestion-static='true'] .cc-chip-label").first()).toHaveText("Do something");
+  await expect(page.locator("[data-suggestion-static='true'] .cc-chip-label").first()).toHaveText("See a chart");
 
   // The header: the restart control's title and aria-label, threaded through the same `useT()` path.
   await expect(page.locator("[data-home='true']")).toHaveAttribute("title", "Start over");
