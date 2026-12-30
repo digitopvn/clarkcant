@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { PACKAGE_INSTRUCTION_LIMITS } from "@clarkcant/contracts";
+import { MACHINE_SURFACE_HEADER, PACKAGE_INSTRUCTION_LIMITS } from "@clarkcant/contracts";
 import { bootNodeServices, createNodeServer, type NodeServices } from "@clarkcant/runtime";
 
 import { type CliIo, resolveConnection, runCli } from "../src/cli.ts";
@@ -500,5 +500,25 @@ describe("commands", () => {
     });
     await runCli(["mcp"], run);
     expect(JSON.parse(run.out.join(""))).toMatchObject({ id: 7, error: { code: -32000 } });
+  });
+});
+
+describe("resume", () => {
+  it("leaves an emergency stop on: only the person lifts it, in the app", async () => {
+    expect(await runCli(["stop"], io())).toBe(0);
+    const session = io();
+    expect(await runCli(["resume"], session)).toBe(1);
+    expect(await runCli(["api", "POST", "/stop/resume"], session)).toBe(1);
+    expect(session.err.join("")).toContain("press Resume");
+
+    const held = io();
+    await runCli(["api", "GET", "/stop"], held);
+    expect(JSON.parse(held.out.join(""))).toMatchObject({ stopped: true });
+
+    const pressed = await fetch(`${url}/stop/resume`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, [MACHINE_SURFACE_HEADER]: "composer" },
+    });
+    expect(await pressed.json()).toMatchObject({ stopped: false, resumed: true });
   });
 });
