@@ -16,8 +16,11 @@ import {
 import { skippedVersionsOf, type SkippedVersionKind } from "@clarkcant/storage";
 
 import { ownerLocale } from "./host-text.ts";
+import { newPartsOf } from "./package-new-parts.ts";
 import {
   packageUpdateKeyPrefixes,
+  packagePartsKeyPrefix,
+  packagePartsNotice,
   packageUpdateNotice,
   tryRecordUpdateNotice,
   tryRetirePiUpdateNotices,
@@ -325,6 +328,17 @@ export function runUpdateCheckOnce(deps: UpdateCheckJobDeps): UpdateCheckReport 
         })
       : [];
 
+  // After a host upgrade, an install may have left out parts this node understands now.
+  if (deps.dataDir !== undefined) {
+    checkForNewParts({
+      services: deps.services,
+      runtime: { db: deps.installDeps.db, dataDir: deps.dataDir, identity: { nodeId: deps.installDeps.nodeId } },
+      installedPackages: installed,
+      index,
+      now,
+    });
+  }
+
   return checkForUpdates({
     services: deps.services,
     installedPackages: installed,
@@ -332,6 +346,37 @@ export function runUpdateCheckOnce(deps: UpdateCheckJobDeps): UpdateCheckReport 
     ...("platform" in deps ? { platform: deps.platform } : {}),
     now,
   });
+}
+
+/**
+ * One notice per installed package whose install left out parts this node can turn on now. It changes nothing else: the
+ * parts stay inert until the person agrees.
+ */
+export function checkForNewParts(input: {
+  services: NoticeServices;
+  runtime: Parameters<typeof newPartsOf>[0];
+  installedPackages: readonly Pick<InstalledPackageView, "packageId" | "skippedFacets">[];
+  index: Parameters<typeof newPartsOf>[2];
+  now: () => Instant;
+}): void {
+  for (const installed of input.installedPackages) {
+    if (installed.skippedFacets === undefined) continue;
+    const parts = newPartsOf(input.runtime, installed.packageId, input.index);
+    if (parts.state !== "offered") continue;
+    tryRecordUpdateNotice(
+      input.services,
+      packagePartsNotice({
+        packageId: installed.packageId,
+        version: parts.generation.version,
+        codeGeneration: parts.generation.codeGeneration,
+        parts: parts.view.parts,
+        lane: parts.view.lane,
+        at: input.now(),
+        language: ownerLocale(input.services.runtime),
+      }),
+      [packagePartsKeyPrefix(installed.packageId)],
+    );
+  }
 }
 
 /**

@@ -1660,6 +1660,10 @@ ra thao tác trên chính thứ được nói tới, mỗi thao tác có route t
 lại một lần việc nền bị lỗi, bị dừng hoặc bị gián đoạn trong cùng hội thoại nếu còn lưu nội dung yêu cầu), `ask-again` là
 `POST /conversations/:id/questions/:questionId/ask-again` (hỏi lại một câu hỏi đã hết hạn thành câu hỏi mới),
 `update` là `POST /packages/install` thông thường với phiên bản mà thông báo nêu, và `review-update` mở Cài đặt.
+`turn-on-parts` (trên thông báo có subject `{ kind: "package-parts", packageId, version }`) cài lại version đang cài để
+bật các facet mà lần cài đã bỏ qua. Thao tác này chỉ dành cho người dùng như `update`, đi qua cùng chính sách thực thi,
+và không dùng được với lý do `package-gone`, `already-on` hoặc `listing-changed`. Thông báo đó, và mục
+`install-approval` mà nó tạo ra, mang `newParts`: `{ parts: [{ kind, id, lane }], lane, reach? }`.
 Thông báo cập nhật gói còn mang `reachChange` khi gói đã được cài: phạm vi tiếp cận mà listing của phiên bản được nêu
 có so với manifest đang cài, dạng `{ verdict: "wider" | "narrower" | "unchanged", profile?, gpu?, origins, secrets,
 keyDestinations, browserTokens, connectionScopes, connectionEndpoints }`, mỗi tập là `{ added, removed, addedMore?,
@@ -1740,7 +1744,7 @@ hệ thống) và `appearance.open-theme-gallery`. `POST /app-intents` và `cont
 `POST /inbox/notices/:id/actions/:action` là route duy nhất cho các thao tác của chính một thông báo, dù ai yêu cầu:
 hộp thư, một câu gõ hoặc nói, agent chính và voice agent, `act_on_notice` của MCP và `clarkcant api`. Thao tác là
 một trong `mark-read`, `mark-unread`, `dismiss`, `restore`, `snooze`, `unsnooze`, `suppress`, `unsuppress`, `retry`,
-`update`, `skip-version` hoặc `ask-again` (`NOTICE_OPERATION_IDS`), so khớp đúng như được gửi: đoạn đường dẫn này không
+`update`, `skip-version`, `ask-again` hoặc `turn-on-parts` (`NOTICE_OPERATION_IDS`), so khớp đúng như được gửi: đoạn đường dẫn này không
 bao giờ được giải mã phần trăm, nên một tên đã mã hoá như `%75pdate` nhận `400 UNKNOWN_ACTION`, không thành `update`.
 Body là `{}`, hoặc mang `until` (một ISO instant, chỉ cho `snooze` và bắt buộc ở đó) và `source` (`click`, `chat`
 hoặc `voice`: người dùng đã yêu cầu bằng cách nào, được ghi lại cùng thao tác; đây là nhãn, không phải nguồn gốc đã
@@ -1753,7 +1757,7 @@ màn hình của người dùng, nên chỉ màn hình đó làm được), `404
 (`conversation-gone`, `work-gone`, `package-gone`, `already-current`) khi thao tác được liệt kê nhưng lúc này không làm
 được; client diễn đạt lý do đó cho người đọc, còn `message` tiếng Anh là để ghi log. `restore` là hoàn tác của
 `dismiss`: nó đưa trở lại một thông báo bị bỏ trong năm phút vừa qua (`NOTICE_DISMISS_UNDO_WINDOW_MS`), trả `done` với
-thông báo chưa bị bỏ, và `409 UNDO_EXPIRED` khi đã quá thời hạn đó. **`update` chỉ dành cho người dùng**: nó cài mã và
+thông báo chưa bị bỏ, và `409 UNDO_EXPIRED` khi đã quá thời hạn đó. **`update` và `turn-on-parts` chỉ dành cho người dùng**: chúng cài mã và
 cấp những gì gói yêu cầu, nên relay WebSocket, `clarkcant api` và MCP từ chối route này với `403 PERSON_ONLY`
 (`isPersonOnlyRoute`), `act_on_notice` của MCP không đưa ra nó, và node từ chối bằng cùng mã đó khi `act_on_notice` của
 một agent nêu tên nó. Trang của chính người dùng đi tới nó từ nút Cập nhật của thông báo, hoặc từ một yêu cầu bằng giọng
@@ -2342,7 +2346,7 @@ cách (`readNodeView` và `readNodeViewList` trong `packages/contracts/src/node-
 
 | Câu trả lời | Cách đọc | Phần vẫn chặt, và điều ứng dụng nói |
 |---|---|---|
-| `GET /inbox`: câu trả lời, từng thông báo và từng thông báo đang tạm ẩn | khoan dung | Từng mục đang chờ vẫn chặt, và bị bỏ ra rồi được đếm khi không đọc được, như trước. `subject`, `actions`, `reachChange` và `unreadFields` của một thông báo vẫn chặt; thông báo bị chúng từ chối thì bị bỏ ra và được đếm. Hộp thư nói rằng node mới hơn và một số điều node gửi không được hiển thị. |
+| `GET /inbox`: câu trả lời, từng thông báo và từng thông báo đang tạm ẩn | khoan dung | Từng mục đang chờ vẫn chặt, và bị bỏ ra rồi được đếm khi không đọc được, như trước. `subject`, `actions`, `reachChange`, `unreadFields` và `newParts` của một thông báo vẫn chặt; thông báo bị chúng từ chối thì bị bỏ ra và được đếm. Hộp thư nói rằng node mới hơn và một số điều node gửi không được hiển thị. |
 | `GET /inbox/summary` | khoan dung | Cả hai con số. Dấu đếm trên thanh đầu không nói; hộp thư mà nó mở thì nói. |
 | `POST /inbox/notices/{id}/actions/{action}` | khoan dung | `action`, `outcome` và `state`. Không nói rằng node mới hơn khi chỉ có một trường bị bỏ qua. Một lần từ chối nói rằng node đã trả lời nhưng ứng dụng không đọc được node đã làm gì; với một bản cập nhật, nó đề nghị xem hộp thư, nơi hiện bản cài đang chờ phê duyệt. |
 | `POST /effects/{id}/reconcile` | khoan dung | `outcome` và `settled`. Không nói khi chỉ có một trường bị bỏ qua. Một lần từ chối nói rằng node đã ghi nhận câu trả lời nhưng ứng dụng không đọc được phần node trả lời thêm. |

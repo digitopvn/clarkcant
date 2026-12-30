@@ -355,6 +355,8 @@ export interface HostText {
     commandVerdict: (command: string, ended: "stopped" | "timed-out" | "exited", exitCode: number | null, durationMs: number) => string;
     /** A package install the card asks about; the risk tier is the lane's own identifier. */
     installCard: (name: string, version: string, riskTier: string) => string;
+    /** Turning on the parts of an installed version that its install left out; `parts` are their kinds. */
+    turnOnPartsCard: (name: string, version: string, parts: string, riskTier: string) => string;
     /** A widget dev session asking to run the package being developed, updating as its files change within this reach. */
     devSessionCard: (name: string, version: string, riskTier: string) => string;
     /**
@@ -997,6 +999,7 @@ const VI: HostText = {
             : `thoát với mã ${exitCode ?? "không rõ"} sau ${durationMs} ms`
       }.`,
     installCard: (name, version, riskTier) => `cài ${name} ${version} (${riskTier})`,
+    turnOnPartsCard: (name, version, parts, riskTier) => `bật phần mới của ${name} ${version}: ${parts} (${riskTier})`,
     devSessionCard: (name, version, riskTier) =>
       `chạy ${name} ${version} từ thư mục đang phát triển, tự cập nhật khi mã thay đổi trong cùng phạm vi truy cập (${riskTier})`,
     devSessionWidened: (name, generation, added) =>
@@ -1564,6 +1567,7 @@ const EN: HostText = {
             : `exited with code ${exitCode ?? "unknown"} after ${durationMs} ms`
       }.`,
     installCard: (name, version, riskTier) => `install ${name} ${version} (${riskTier})`,
+    turnOnPartsCard: (name, version, parts, riskTier) => `turn on new parts of ${name} ${version}: ${parts} (${riskTier})`,
     devSessionCard: (name, version, riskTier) =>
       `run ${name} ${version} from the folder being developed, updating as its code changes within the same reach (${riskTier})`,
     devSessionWidened: (name, generation, added) =>

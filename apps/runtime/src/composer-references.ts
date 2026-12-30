@@ -432,6 +432,8 @@ function subjectPointer(notice: Notice): string | undefined {
       return `task taskId ${subject.taskId}${subject.conversationId === undefined ? "" : ` trong hội thoại conversationId ${subject.conversationId}`}`;
     case "package":
       return `gói packageId ${subject.packageId}${subject.version === undefined ? "" : `, phiên bản ${subject.version}`}`;
+    case "package-parts":
+      return `phần mới của gói packageId ${subject.packageId}, phiên bản ${subject.version}`;
     case "pi-update":
       return `bản ${subject.version} của ${subject.packageName}`;
     case "peer":

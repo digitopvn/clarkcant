@@ -613,6 +613,8 @@ export function describeNoticeAction(action: NoticeOperationId, locale: AppInten
       return en ? `Installing the update ${notice} is about.` : `Tui cài bản cập nhật trong ${notice} nhé.`;
     case "skip-version":
       return en ? `Skipping the version ${notice} is about.` : `Tui bỏ qua phiên bản trong ${notice} nhé.`;
+    case "turn-on-parts":
+      return en ? `Turning on the new parts ${notice} is about.` : `Tui bật các phần mới trong ${notice} nhé.`;
     case "ask-again":
       return en ? `Asking the expired question in ${notice} again.` : `Tui hỏi lại câu hỏi đã hết hạn trong ${notice} nhé.`;
     default: {
@@ -650,6 +652,22 @@ export function pointToNoticeUpdate(locale: AppIntentLocale = "vi", title?: stri
   return locale === "en"
     ? `To install the update in ${notice}, press “Update” on the notice in the inbox. Nothing is installed until you do.`
     : `Để cài bản cập nhật trong ${notice}, bạn bấm “Cập nhật” ở thông báo trong hộp thư. Chưa có gì được cài cho đến khi bạn bấm.`;
+}
+
+/** The same question for a spoken "turn on the new parts": turning them on installs code that was left out. */
+export function askToConfirmNoticeParts(locale: AppIntentLocale = "vi", title?: string): string {
+  const notice = noticeNamed(locale, title);
+  return locale === "en"
+    ? `Turn on the new parts in ${notice}? They add what the notice says they reach. Do you confirm?`
+    : `Bật các phần mới trong ${notice}? Chúng được truy cập đúng như thông báo ghi. Bạn xác nhận chứ?`;
+}
+
+/** And the same for a typed one: the notice's own button is the confirmation. */
+export function pointToNoticeParts(locale: AppIntentLocale = "vi", title?: string): string {
+  const notice = noticeNamed(locale, title);
+  return locale === "en"
+    ? `To turn on the new parts in ${notice}, press “Turn on new parts” on the notice in the inbox. Nothing is turned on until you do.`
+    : `Để bật các phần mới trong ${notice}, bạn bấm “Bật phần mới” ở thông báo trong hộp thư. Chưa có gì được bật cho đến khi bạn bấm.`;
 }
 
 /** The on-screen name of the profile an `orb.select` names; the refinements above guarantee there is one. */

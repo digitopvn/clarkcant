@@ -80,6 +80,12 @@ export const noticeSubjectSchema = z.discriminatedUnion("kind", [
     version: z.string().min(1).max(100).optional(),
     source: z.enum(["npm", "git", "local"]).optional(),
   }),
+  /**
+   * An installed package whose install left out parts this node did not understand then and does now
+   * (`PackageGeneration.skippedFacets`). `version` is the installed one: nothing new is fetched, the same files are
+   * installed again with the person's consent.
+   */
+  z.strictObject({ kind: z.literal("package-parts"), packageId: subjectIdSchema, version: z.string().min(1).max(100) }),
   z.strictObject({ kind: z.literal("pi-update"), packageName: subjectIdSchema, version: z.string().min(1).max(100) }),
   z.strictObject({ kind: z.literal("peer"), nodeId: subjectIdSchema }),
   /** A question the agent asked in a conversation, which nobody answered before it expired. */
@@ -139,6 +145,9 @@ export type NoticeSubject = z.infer<typeof noticeSubjectSchema>;
  *     its checks and any approval it needs are the same.
  *   - `skip-version`: stop being told about this version, and any older one, of this package or of the Pi SDK. A newer
  *     version is still reported.
+ *   - `turn-on-parts`: install the installed version of a package again so the parts its install left out, which this
+ *     node now understands, are turned on. The same install path as any other install, so the execution policy decides
+ *     and any approval it needs is the same.
  *   - `ask-again`: put a question that expired unanswered back in its conversation as a new question, with the same
  *     words and choices, once.
  */
@@ -161,6 +170,7 @@ export const noticeActionIdSchema = z.enum([
   "update",
   "skip-version",
   "ask-again",
+  "turn-on-parts",
 ]);
 export type NoticeActionId = z.infer<typeof noticeActionIdSchema>;
 
@@ -177,8 +187,17 @@ export type NoticeActionId = z.infer<typeof noticeActionIdSchema>;
  *   - `work-gone`: the record of the background work is no longer kept, so there is nothing to run again.
  *   - `package-gone`: the package the update is for is not installed any more.
  *   - `already-current`: the version the update names, or a newer one, is already installed.
+ *   - `already-on`: the installed generation holds back none of the parts the notice was about.
+ *   - `listing-changed`: the directory no longer lists exactly what is installed, so it cannot be installed again as it is.
  */
-export const noticeActionUnavailableSchema = z.enum(["conversation-gone", "work-gone", "package-gone", "already-current"]);
+export const noticeActionUnavailableSchema = z.enum([
+  "conversation-gone",
+  "work-gone",
+  "package-gone",
+  "already-current",
+  "already-on",
+  "listing-changed",
+]);
 export type NoticeActionUnavailable = z.infer<typeof noticeActionUnavailableSchema>;
 
 export const noticeActionSchema = z
@@ -228,6 +247,20 @@ export const effectReconcileResponseSchema = z.strictObject({
 });
 export type EffectReconcileResponse = z.infer<typeof effectReconcileResponseSchema>;
 
+/**
+ * The parts of an installed package that turning them on would add: the ones its install skipped that this node
+ * understands now, read from the installed files. `reach` is what those parts alone declare; `lane` is their strongest.
+ */
+export const newPartsViewSchema = z.strictObject({
+  parts: z
+    .array(z.strictObject({ kind: z.string().min(1).max(64), id: z.string().min(1).max(200), lane: riskLaneSchema }))
+    .min(1)
+    .max(64),
+  lane: riskLaneSchema,
+  reach: declaredReachSchema.optional(),
+});
+export type NewPartsView = z.infer<typeof newPartsViewSchema>;
+
 export const noticeSchema = z.strictObject({
   noticeId: z.string().min(1).max(128),
   sourceKind: noticeSourceKindSchema,
@@ -258,6 +291,8 @@ export const noticeSchema = z.strictObject({
    * (`readDirectoryEntry`), worked out when it was read. Absent when there are none or the directory does not list it.
    */
   unreadFields: unreadListingFieldsSchema.optional(),
+  /** On a notice about parts that can be turned on: what they are and reach, worked out when it was read. */
+  newParts: newPartsViewSchema.optional(),
 });
 export type Notice = z.infer<typeof noticeSchema>;
 
@@ -333,6 +368,7 @@ function suppressionScope(notice: Pick<Notice, "sourceKind" | "subject" | "origi
     case "signal-source":
       return { scope: `source:${subject.sourceKey}`, label: subject.label };
     case "package":
+    case "package-parts":
       return { scope: `package:${subject.packageId}`, label: subject.packageId };
     case "pi-update":
       return { scope: `pi:${subject.packageName}`, label: subject.packageName };
@@ -464,6 +500,11 @@ export const waitingItemSchema = z.discriminatedUnion("kind", [
     unreadFields: unreadListingFieldsSchema.optional(),
     /** The parts the listing declares that installing will not load (`UNLOADED_FACET_KINDS`). Absent when none. */
     notLoaded: z.array(z.enum(UNLOADED_FACET_KINDS)).min(1).optional(),
+    /**
+     * Set when the question is about turning on parts of the installed version that its install left out: what they are
+     * and reach. `riskTier` then counts their lane too.
+     */
+    newParts: newPartsViewSchema.optional(),
     description: z.string(),
     operationDigest: z.string().min(1),
     requestedAt: instantSchema,
@@ -573,6 +614,7 @@ export const NOTICE_OPERATION_IDS = [
   "update",
   "skip-version",
   "ask-again",
+  "turn-on-parts",
 ] as const satisfies readonly (NoticeActionId | "restore")[];
 export const noticeOperationIdSchema = z.enum(NOTICE_OPERATION_IDS);
 export type NoticeOperationId = z.infer<typeof noticeOperationIdSchema>;
@@ -584,12 +626,12 @@ export function isNoticeOperation(id: string): id is NoticeOperationId {
 /**
  * The notice operations only the person carries out, on their own surface.
  *
- * `update` installs new code and grants it the capabilities its manifest asks for. That is the person's decision, like
+ * `update` and `turn-on-parts` install code and grant it the capabilities its manifest asks for. That is the person's decision, like
  * approving a command: the route is person-only (`isPersonOnlyRoute`), so MCP, the WebSocket relay and `clarkcant api`
  * are refused, and the agents' `act_on_notice` is refused the same way. The person presses Update on the notice, or asks
  * for it in their own words and confirms.
  */
-export const PERSON_ONLY_NOTICE_OPERATIONS = ["update"] as const satisfies readonly NoticeOperationId[];
+export const PERSON_ONLY_NOTICE_OPERATIONS = ["update", "turn-on-parts"] as const satisfies readonly NoticeOperationId[];
 
 export function isPersonOnlyNoticeOperation(id: string): boolean {
   return (PERSON_ONLY_NOTICE_OPERATIONS as readonly string[]).includes(id);
@@ -606,6 +648,14 @@ export const MACHINE_NOTICE_OPERATION_IDS: readonly NoticeOperationId[] = NOTICE
  */
 export const NOTICE_UPDATE_PERSON_ONLY_MESSAGE =
   "installing an update is the person's decision: they press Update on the notice in the inbox, or ask for it themselves and confirm";
+
+/** The same for turning on the parts of an installed package that its install left out. */
+export const NOTICE_PARTS_PERSON_ONLY_MESSAGE =
+  "turning on a package's new parts is the person's decision: they press Turn on new parts on the notice in the inbox, or ask for it themselves and confirm";
+
+export function personOnlyNoticeMessage(id: string): string {
+  return id === "turn-on-parts" ? NOTICE_PARTS_PERSON_ONLY_MESSAGE : NOTICE_UPDATE_PERSON_ONLY_MESSAGE;
+}
 
 /**
  * Where on the person's own page a notice action was asked for, in the app-intent vocabulary: a press (a button in the

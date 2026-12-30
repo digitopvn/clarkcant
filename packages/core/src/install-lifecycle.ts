@@ -95,7 +95,11 @@ export type JoinPlanResult =
  * what makes this safe under concurrency: the second caller joins the first plan
  * instead of producing a competing prompt (acceptance test T20).
  */
-export function joinOrCreatePlan(deps: InstallDeps, plan: InstallPlan): JoinPlanResult {
+export function joinOrCreatePlan(
+  deps: InstallDeps,
+  plan: InstallPlan,
+  options: { replaceFinished?: boolean } = {},
+): JoinPlanResult {
   return transaction(deps.db, () => {
     const existing = oneRow<{ plan_id: string; state: string; candidate: string }>(
       deps.db,
@@ -120,7 +124,9 @@ export function joinOrCreatePlan(deps: InstallDeps, plan: InstallPlan): JoinPlan
     if (
       existing &&
       isFinished(existing.state) &&
-      (!generationRuns(deps, existing.candidate, plan.targetNodeId) ||
+      // The person asked for a new generation of the same bytes (turning on parts the last install left out).
+      (options.replaceFinished === true ||
+        !generationRuns(deps, existing.candidate, plan.targetNodeId) ||
         parseJson<InstallPlan["candidate"]>(existing.candidate, "install_plans.candidate").artifactUrl !== plan.candidate.artifactUrl)
     ) {
       deps.db.prepare("UPDATE install_plans SET state = 'retired' WHERE plan_id = ?").run(existing.plan_id);

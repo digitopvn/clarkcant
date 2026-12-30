@@ -17,6 +17,7 @@ import { StandingAnswerButton, StandingAnswerNote } from "../approval-standing.t
 import { riskLaneLabel } from "../blocks.tsx";
 import { Modal } from "../Modal.tsx";
 import { PackageReach } from "../package-reach.tsx";
+import { NewPartsNote } from "./new-parts-note.tsx";
 import { PackageReachChange } from "../package-reach-change.tsx";
 import { UnloadedPartsNote } from "../unloaded-parts.tsx";
 import { UnreadListingFieldsNote } from "../unread-listing-fields.tsx";
@@ -689,23 +690,25 @@ export function InboxPanel({
    */
   const update = (notice: Notice) => {
     const subject = notice.subject;
-    if (subject?.kind !== "package" || subject.version === undefined) return;
+    if ((subject?.kind !== "package" && subject?.kind !== "package-parts") || subject.version === undefined) return;
     const { packageId, version } = subject;
+    // Turning on parts is the same install of the version already installed, worded as what the person pressed.
+    const parts = subject.kind === "package-parts";
     if (!lock(`notice:${notice.noticeId}`)) return;
     const before = noticeIdsNow();
     void client
-      .actOnNotice(notice.noticeId, "update", { source: "click" })
+      .actOnNotice(notice.noticeId, parts ? "turn-on-parts" : "update", { source: "click" })
       .then((answer) => {
         if (answer.outcome === "approval-required") {
           // The install now waits above, under "Waiting for you": the line says so, and that row is marked.
           if (answer.approvalId !== undefined) setHighlighted(`install-approval:${answer.approvalId}`);
-          finish({ tone: "done", text: t("inbox.updateNeedsApproval") }, { kind: "status" });
+          finish({ tone: "done", text: t(parts ? "inbox.partsNeedApproval" : "inbox.updateNeedsApproval") }, { kind: "status" });
           return;
         }
         finish(
           {
             tone: "done",
-            text: `${t("inbox.updated").replace("{package}", packageId).replace("{version}", answer.version ?? version)}${capabilitiesSay(answer, t)}`,
+            text: `${t(parts ? "inbox.partsOn" : "inbox.updated").replace("{package}", packageId).replace("{version}", answer.version ?? version)}${capabilitiesSay(answer, t)}`,
           },
           afterLeaving(before, notice.noticeId),
         );
@@ -715,7 +718,7 @@ export function InboxPanel({
         // or may be something newer. Neither success nor failure is claimed; the inbox shows which.
         const unread = nodeViewRefusalText(cause, t, "shell.nodeView.answered");
         finish(
-          unread !== undefined ? { tone: "unknown", text: `${unread} ${t("shell.nodeView.checkInbox")}` } : { tone: "failed", text: t("inbox.updateFailed").replace("{reason}", updateFailureReason(cause, version, t)) },
+          unread !== undefined ? { tone: "unknown", text: `${unread} ${t("shell.nodeView.checkInbox")}` } : { tone: "failed", text: t(parts ? "inbox.partsFailed" : "inbox.updateFailed").replace("{reason}", updateFailureReason(cause, version, t)) },
           { kind: "status" },
         );
       });
@@ -1048,6 +1051,21 @@ export function InboxPanel({
             {t("inbox.action.update")}
           </button>
         );
+      case "turn-on-parts":
+        return (
+          <button
+            key="turn-on-parts"
+            type="button"
+            className="cc-action"
+            {...emphasis}
+            data-inbox-turn-on-parts={notice.noticeId}
+            aria-label={t("inbox.action.turnOnPartsAria").replace("{title}", notice.title)}
+            disabled={locked}
+            onClick={() => update(notice)}
+          >
+            {t("inbox.action.turnOnParts")}
+          </button>
+        );
       case "skip-version":
         return (
           <button
@@ -1351,6 +1369,7 @@ export function InboxPanel({
                               {/* For an update: what this version adds to or drops from what the installed one reaches. */}
                               <PackageReachChange change={item.reachChange} />
                               <UnloadedPartsNote kinds={item.notLoaded} />
+                              <NewPartsNote parts={item.newParts} />
                               {/* What the listing says that this node does not read, so the question does not pass for all of it. */}
                               <UnreadListingFieldsNote fields={item.unreadFields} />
                               <p style={{ margin: 0 }}>{t("inbox.install.lane").replace("{lane}", riskLaneLabel(t, item.riskTier))}</p>
@@ -1518,6 +1537,7 @@ export function InboxPanel({
                         {notice.body !== undefined && <p className="cc-inbox-notice-body">{notice.body}</p>}
                         {/* An update notice says what the new version reaches beyond the installed one before Update is pressed. */}
                         <PackageReachChange change={notice.reachChange} />
+                        <NewPartsNote parts={notice.newParts} />
                         <UnreadListingFieldsNote fields={notice.unreadFields} />
                         {noticeKindQuieted(notice) && (
                           // Says why a notice of this kind arrived already read, in words rather than by its look alone.

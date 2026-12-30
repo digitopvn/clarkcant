@@ -4,7 +4,7 @@ import {
   MACHINE_NOTICE_OPERATION_IDS,
   type MessageBlock,
   messageBlocksAsText,
-  NOTICE_UPDATE_PERSON_ONLY_MESSAGE,
+  personOnlyNoticeMessage,
   PERSON_ONLY_REFUSAL,
   personOnlyRefusal,
 } from "@clarkcant/contracts";
@@ -394,7 +394,7 @@ async function callTool(deps: McpRouteDeps, name: string, args: Record<string, u
       }
       if (args.until !== undefined && typeof args.until !== "string") return toolError("until must be a UTC instant string");
       // Answered with what the person can do, rather than the generic person-only refusal the route itself would give.
-      if (isPersonOnlyNoticeOperation(args.action)) return toolError(`${PERSON_ONLY_REFUSAL.code}: ${NOTICE_UPDATE_PERSON_ONLY_MESSAGE}`);
+      if (isPersonOnlyNoticeOperation(args.action)) return toolError(`${PERSON_ONLY_REFUSAL.code}: ${personOnlyNoticeMessage(args.action)}`);
       // The same route the panel and `clarkcant api` use; the node checks the action against the notice itself.
       return fromResponse(
         await call(

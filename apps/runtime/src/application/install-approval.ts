@@ -2,6 +2,7 @@ import {
   canonicalReach,
   declaredReachIsEmpty,
   nowInstant,
+  riskLaneFor,
   unloadedFacetKinds,
   type DirectoryEntry,
   type Principal,
@@ -26,6 +27,7 @@ import {
   localFilesUnchanged,
   type PackageInstallDeps,
 } from "./package-install.ts";
+import { newPartsOf } from "../package-new-parts.ts";
 import { reachChangeAgainstInstalled } from "../package-reach-change.ts";
 import { readNodeDirectory } from "./widget-dev-store.ts";
 
@@ -105,6 +107,9 @@ export function listPendingInstallApprovals(
     // What the listing says that this node does not read, so the question does not claim to show all of it.
     const unreadFields = unreadFieldsOf(index, entry);
     const notLoaded = unloadedFacetKinds(entry.facets);
+    // A question about turning on parts stands only while they can still be turned on.
+    const parts = asked.turnOnParts === true ? newPartsOf(runtime, entry.packageId, index) : undefined;
+    if (parts !== undefined && parts.state !== "offered") return [];
     return [
       {
         kind: "install-approval",
@@ -112,7 +117,8 @@ export function listPendingInstallApprovals(
         packageId: entry.packageId,
         version: entry.version,
         displayName: entry.displayName,
-        riskTier: entry.riskTier,
+        riskTier: parts === undefined ? entry.riskTier : riskLaneFor([entry.riskTier, parts.view.lane]),
+        ...(parts === undefined ? {} : { newParts: parts.view }),
         ...(origin === undefined ? {} : { directorySource: directorySourceRecordOf(origin) }),
         permissions: [...entry.permissionsSummary],
         ...(entry.declaredReach === undefined || declaredReachIsEmpty(entry.declaredReach)
@@ -260,6 +266,7 @@ export async function decideInstallApproval(
         ...(asked.sourceId === undefined ? {} : { sourceId: asked.sourceId }),
       },
       ...(asked.consentScope === undefined ? {} : { consentScope: asked.consentScope }),
+      ...(asked.turnOnParts === true ? { turnOnParts: true } : {}),
     },
   );
   if (installed.kind === "installed") {
@@ -281,7 +288,7 @@ export async function decideInstallApproval(
     return { ok: false, status: 409, code: "APPROVAL_REQUIRED", message: installed.message };
   }
   // A digest that changed during the fetch, or a policy that now forbids it, is a refusal; anything else a failure.
-  const refusedCodes = new Set(["DIGEST_MISMATCH", "DIRECTORY_SOURCE_CHANGED", "POLICY_REFUSED", "NOT_IN_DIRECTORY"]);
+  const refusedCodes = new Set(["DIGEST_MISMATCH", "DIRECTORY_SOURCE_CHANGED", "POLICY_REFUSED", "NOT_IN_DIRECTORY", "PARTS_NOT_OFFERED"]);
   audit(refusedCodes.has(installed.code) ? "refused" : "failed", { code: installed.code });
   // The approval stays granted - the person did approve - and the install's own refusal is the answer, unchanged.
   return { ok: false, status: installed.status, code: installed.code, message: installed.message };

@@ -35,6 +35,7 @@ describe("the node's notice operations", () => {
         "skip-version",
         "snooze",
         "suppress",
+        "turn-on-parts",
         "unsnooze",
         "unsuppress",
         "update",
@@ -46,12 +47,14 @@ describe("the node's notice operations", () => {
   });
 
   it("keep installing an update the person's own: never offered to a machine surface, and person-only on the route", () => {
-    expect(PERSON_ONLY_NOTICE_OPERATIONS).toEqual(["update"]);
+    expect(PERSON_ONLY_NOTICE_OPERATIONS).toEqual(["update", "turn-on-parts"]);
+    expect(isPersonOnlyNoticeOperation("turn-on-parts")).toBe(true);
     expect(isPersonOnlyNoticeOperation("update")).toBe(true);
     expect(isPersonOnlyNoticeOperation("dismiss")).toBe(false);
     expect(MACHINE_NOTICE_OPERATION_IDS).not.toContain("update");
     expect([...MACHINE_NOTICE_OPERATION_IDS, ...PERSON_ONLY_NOTICE_OPERATIONS].sort()).toEqual([...NOTICE_OPERATION_IDS].sort());
     expect(isPersonOnlyRoute("POST", "/inbox/notices/ntf_1/actions/update")).toBe(true);
+    expect(isPersonOnlyRoute("POST", "/inbox/notices/ntf_1/actions/turn-on-parts")).toBe(true);
     for (const action of MACHINE_NOTICE_OPERATION_IDS) {
       expect(isPersonOnlyRoute("POST", `/inbox/notices/ntf_1/actions/${action}`), action).toBe(false);
     }

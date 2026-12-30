@@ -225,6 +225,8 @@ export const UNAVAILABLE_KEYS = {
   "work-gone": "inbox.action.workGone",
   "package-gone": "inbox.action.packageGone",
   "already-current": "inbox.action.alreadyCurrent",
+  "already-on": "inbox.action.alreadyOn",
+  "listing-changed": "inbox.action.listingChanged",
 } as const satisfies Record<NoticeActionUnavailable, MessageKey>;
 
 /**
@@ -600,6 +602,7 @@ function noticeSubjectKindAndId(subject: NoticeSubject): { key: MessageKey; id: 
     case "task":
       return { key: "inbox.subject.task", id: subject.taskId };
     case "package":
+    case "package-parts":
       return { key: "inbox.subject.package", id: subject.packageId };
     case "pi-update":
       return { key: "inbox.subject.piUpdate", id: subject.packageName };

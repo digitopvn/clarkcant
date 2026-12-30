@@ -1632,7 +1632,12 @@ stored as given, not provenance; who answered is the authenticated principal. A 
 also offer operations on the thing itself, each backed by a route: `retry` is `POST /work/:id/retry` (runs failed,
 stopped or interrupted background work once more in the same conversation if the request text was saved), `ask-again` is
 `POST /conversations/:id/questions/:questionId/ask-again` (asks an expired question again as a new one), `update` is
-the ordinary `POST /packages/install` with the version the notice names, and `review-update` opens Settings. A package
+the ordinary `POST /packages/install` with the version the notice names, and `review-update` opens Settings.
+`turn-on-parts` (on a notice whose subject is `{ kind: "package-parts", packageId, version }`) installs the installed
+version again so the facets its install skipped are turned on. It is person-only like `update`, goes through the same
+execution policy, and is unavailable as `package-gone`, `already-on` or `listing-changed`. That notice, and an
+`install-approval` item it raises, carry `newParts`: `{ parts: [{ kind, id, lane }], lane, reach? }`. A package
+
 update notice also carries `reachChange` when the package is installed: what the named version's listing reaches
 compared with the installed manifest, as `{ verdict: "wider" | "narrower" | "unchanged", profile?, gpu?, origins, secrets,
 keyDestinations, browserTokens, connectionScopes, connectionEndpoints }`, each set as `{ added, removed, addedMore?,
@@ -1714,7 +1719,7 @@ against this node's themes and refused with a sentence when it cannot be drawn. 
 `POST /inbox/notices/:id/actions/:action` is the one route for a notice's own actions, whoever asks: the inbox panel,
 a typed or spoken sentence, the main and voice agent, MCP's `act_on_notice` and `clarkcant api`. The action is one of
 `mark-read`, `mark-unread`, `dismiss`, `restore`, `snooze`, `unsnooze`, `suppress`, `unsuppress`, `retry`, `update`,
-`skip-version` or `ask-again` (`NOTICE_OPERATION_IDS`), matched as sent: the segment is never percent-decoded, so an
+`skip-version`, `ask-again` or `turn-on-parts` (`NOTICE_OPERATION_IDS`), matched as sent: the segment is never percent-decoded, so an
 encoded name such as `%75pdate` is `400 UNKNOWN_ACTION`, not `update`. The body is `{}`, or carries `until` (an ISO
 instant, for `snooze` only and required there) and `source` (`click`, `chat` or `voice`: how the person asked, recorded
 with the action; a label, not provenance). Apart from `mark-read` and `mark-unread`, the node checks the action against
@@ -1727,7 +1732,7 @@ that is gone, dismissed or another principal's, `409 ACTION_NOT_OFFERED` when th
 when it is listed but cannot be taken now; a client words that reason for its reader, and the English `message` is
 for logs. `restore` is the undo of `dismiss`: it brings back a notice dismissed within the last five minutes
 (`NOTICE_DISMISS_UNDO_WINDOW_MS`), answers `done` for a notice that is not dismissed, and `409 UNDO_EXPIRED` once the
-window has passed. **`update` is person-only**: it installs code and grants what the package asks for, so the
+window has passed. **`update` and `turn-on-parts` are person-only**: they install code and grant what the package asks for, so the
 WebSocket relay, `clarkcant api` and MCP refuse the route with `403 PERSON_ONLY` (`isPersonOnlyRoute`), MCP's
 `act_on_notice` does not offer it, and the node refuses it with the same code when an agent's `act_on_notice` names it.
 The person's own page reaches it from the notice's Update button, or from a spoken request they confirmed. A second
@@ -1737,7 +1742,8 @@ person's execution mode asks before installing; nothing is installed then, and a
 is still pending answers the same `approvalId`. That approval waits in the inbox as an `install-approval` item, where
 the person decides it (below). Otherwise `200` with
 `{ noticeId, action, outcome: "done" }` plus what the action produced (`snoozedUntil`, `workId` with `state` and
-`position`, `version` with `pendingCapabilities` and `deniedCapabilities` for an installed update, `questionId`);
+`position`, `version` with `pendingCapabilities` and `deniedCapabilities` for an installed update or turned-on parts,
+`questionId`);
 `retry` and `ask-again` take the old notice out, so asking twice answers `404` the second time. Every action, refused
 or not, is recorded as an `inbox.notice-action` event with the surface it came from and its result. The per-action
 routes above still answer as before.
@@ -2313,7 +2319,7 @@ ways (`readNodeView` and `readNodeViewList` in `packages/contracts/src/node-view
 
 | Answer | Read | What stays strict, and what the app says |
 |---|---|---|
-| `GET /inbox`: the answer, each notice and each snoozed notice | tolerant | Each waiting item stays strict and is left out and counted when it does not read, as before. A notice's `subject`, `actions`, `reachChange` and `unreadFields` stay strict; a notice they refuse is left out and counted. The inbox says the node is newer and that some of what it said is not shown. |
+| `GET /inbox`: the answer, each notice and each snoozed notice | tolerant | Each waiting item stays strict and is left out and counted when it does not read, as before. A notice's `subject`, `actions`, `reachChange`, `unreadFields` and `newParts` stay strict; a notice they refuse is left out and counted. The inbox says the node is newer and that some of what it said is not shown. |
 | `GET /inbox/summary` | tolerant | Both counts. Not said in the header mark; the inbox it opens says it. |
 | `POST /inbox/notices/{id}/actions/{action}` | tolerant | `action`, `outcome` and `state`. Not said that the node is newer when only a field is left out. A refusal says the node answered but the app can't read what it did; for an update, it says to check the inbox, where an install that waits for approval shows. |
 | `POST /effects/{id}/reconcile` | tolerant | `outcome` and `settled`. Not said when only a field is left out. A refusal says the node recorded the answer but the app can't read the rest of its reply. |
