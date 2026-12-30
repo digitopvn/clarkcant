@@ -76,7 +76,8 @@ test("a package the directory does not list is refused by name, in place", async
    */
   const refused = unlisted.locator("[data-install-state='refused']");
   await expect(refused).toBeVisible({ timeout: 20_000 });
-  await expect(refused).not.toBeEmpty();
+  await expect(refused).toContainText("Chưa cài com.acme.not-listed@2.0.0: gói này không có trong danh mục");
+  await expect(refused).not.toContainText("is not in the directory");
 });
 
 for (const [width, scheme] of [

@@ -702,7 +702,7 @@ async function installHolding(
       kind: "refused",
       status: 404,
       code: "NOT_IN_DIRECTORY",
-      message: `${packageId}@${version} is not in the directory${problems === undefined ? "" : ` (${problems})`}`,
+      message: packageRefusalText(ownerLocale(runtime)).notInDirectory(`${packageId}@${version}`, problems),
     };
   }
   const origin = originOf(index, entry);

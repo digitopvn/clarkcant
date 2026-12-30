@@ -18,6 +18,11 @@ export interface PackageRefusalText {
   folderTooLarge(subject: string, limit: PackageLimit): string;
   /** A new package whose id is not a plain name. The id is not repeated, since it may read as words of its own. */
   packageIdNotPlain(subject: string): string;
+  /**
+   * A version no directory source lists. `problems` says which sources could not be read and why, in their own words,
+   * since the package may be listed in one of them.
+   */
+  notInDirectory(subject: string, problems: string | undefined): string;
 }
 
 const VI: PackageRefusalText = {
@@ -47,6 +52,10 @@ const VI: PackageRefusalText = {
   packageIdNotPlain(subject) {
     return `Chưa cài ${subject}: mã gói của nó không phải tên dạng com.example.notes (chữ, số, dấu - hoặc _, ngăn bằng dấu chấm), nên chưa có gì thay đổi. Hãy nhờ tác giả phát hành lại với mã gói hợp lệ.`;
   },
+  notInDirectory(subject, problems) {
+    const sources = problems === undefined ? "" : ` Có nguồn chưa đọc được đầy đủ, nên gói có thể nằm ở đó. Chi tiết: ${problems}`;
+    return `Chưa cài ${subject}: gói này không có trong danh mục của máy này, nên chưa có gì thay đổi. Hãy tìm lại gói rồi cài từ kết quả mới.${sources}`;
+  },
 };
 
 const EN: PackageRefusalText = {
@@ -75,6 +84,10 @@ const EN: PackageRefusalText = {
   },
   packageIdNotPlain(subject) {
     return `${subject} was not installed: its package id is not a name like com.example.notes (letters, digits, - or _, joined by dots), so nothing was changed. Ask its author to publish it under a valid id.`;
+  },
+  notInDirectory(subject, problems) {
+    const sources = problems === undefined ? "" : ` Some sources could not be fully read, so it may be listed there. Details: ${problems}`;
+    return `${subject} was not installed: this machine's directory does not list it, so nothing was changed. Search for the package again and install from the new result.${sources}`;
   },
 };
 
