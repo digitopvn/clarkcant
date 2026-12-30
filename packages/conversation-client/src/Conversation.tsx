@@ -454,11 +454,12 @@ export function Conversation({
   useRefreshOnReturn(client.isWebSession && !busy, refreshTimeline);
   /*
    * What the node or another surface writes here - a command line, an automation, a channel, another tab - is read as
-   * it happens. While this page's own reply streams it is left until the reply is done.
+   * it happens, and so is a package or service coming or going, which decides what a widget's buttons can do. While
+   * this page's own reply streams it is left until the reply is done.
    */
   const writtenMeanwhile = useRef(false);
   useNodeEvents(client, {
-    topics: ["conversation.updated"],
+    topics: ["conversation.updated", "readiness.changed"],
     enabled: conversationId !== undefined,
     readOnStart: false,
     fallbackMs: 0,
