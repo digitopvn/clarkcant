@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 
 import {
+  CHANNEL_CONTRACT_VERSION,
+  type ChannelReplyRoute,
   type AppIntent,
   type AppIntentDecision,
   type AppIntentResolution,
@@ -93,6 +95,7 @@ import {
   findBundleForSnapshot,
   findCompositionByInstance,
   getChannelBinding,
+  messageById,
   getConversation,
   getWorkRun,
   instanceIsInConversation,
@@ -132,6 +135,8 @@ import {
   channelToolWords,
   parseChannelToolPayload,
 } from "../channels/channel-tool-gate.ts";
+import { participantAuthority, participantOffer, participantSource } from "../channels/channel-participant.ts";
+import { deliverChannelReply } from "../channels/channel-reply-delivery.ts";
 import { referenceIdentity, resolveComposerReferences } from "../composer-references.ts";
 import {
   type InteractionDeps, answerQuestion, askQuestionAgain, AGENT_SYMBOL_QUESTION, cancelQuestion, FOLLOW_UP_QUESTION, PROJECT_LOOKUP_QUESTION, README_QUESTION, SYMBOL_QUESTION, WORK_QUESTION,
@@ -843,6 +848,27 @@ function askedByPerson(services: Pick<NodeServices, "runtime">, conversationId: 
   }
 }
 
+/** Host words to the model when a turn carries on after the owner decided something a participant's turn offered. */
+const PARTICIPANT_CONTINUES =
+  "Lượt này tiếp tục việc của một người gửi trên kênh không phải chủ của Clark: quyền của người đó vẫn như cũ. " +
+  "Không chia sẻ tệp, bộ nhớ hay thiết lập của chủ; mọi việc ngoài trả lời vẫn cần chủ duyệt.";
+
+/** What the next turn carries when a participant's turn offered what was just answered or approved. */
+function participantContinuation(
+  services: Pick<NodeServices, "runtime">,
+  conversationId: string,
+  offer: { questionId: string } | { approvalId: string },
+): Pick<UserMessageInput, "origin" | "channelAuthority" | "inReplyToMessageId"> | undefined {
+  const reply = participantOffer(services.runtime.db, conversationId, offer);
+  if (reply?.participantBindingId === undefined) return undefined;
+  const source = participantSource(services.runtime.db, reply);
+  return {
+    origin: "channel",
+    channelAuthority: participantAuthority(services.runtime.db, reply.participantBindingId),
+    ...(source === undefined ? {} : { inReplyToMessageId: source.messageId }),
+  };
+}
+
 /**
  * Record an answer and open the turn it starts.
  *
@@ -895,7 +921,9 @@ export async function answerQuestionForNode(
    */
   const lookup = input.questionId.startsWith(PROJECT_LOOKUP_QUESTION);
   const { folder } = answered;
-  const owner = lookup && (input.origin ?? "person") === "person" &&
+  // A question a participant's turn raised: the owner chose an answer, the sender chose what it leads to.
+  const participant = participantContinuation(services, input.conversationId, { questionId: input.questionId });
+  const owner = lookup && participant === undefined && (input.origin ?? "person") === "person" &&
     input.principal.principalId === services.runtime.identity.ownerPrincipalId && input.principal.nodeId === services.projects.nodeId;
   const resolveFolder = () => {
     const location = owner && folder && verifiedProjectAnswer(services.projects, folder);
@@ -920,11 +948,15 @@ export async function answerQuestionForNode(
           projectLookupOnly: true as const,
           ...(owner ? { projectLookupRetryId: folderRetryId(services.projects, input.questionId) } : {}),
         }
-      : { note: `${answered.note}\n\nĐây là câu trả lời của người dùng cho câu hỏi bạn đã hỏi. Hãy tiếp tục công việc đang làm dở.` }),
+      : {
+          note: `${answered.note}\n\nĐây là câu trả lời của người dùng cho câu hỏi bạn đã hỏi. Hãy tiếp tục công việc đang làm dở.` +
+            (participant === undefined ? "" : `\n${PARTICIPANT_CONTINUES}`),
+        }),
     at: input.at,
     origin: input.origin ?? "person",
     // Answering carries on the turn that asked, so it is only the person's own turn when that one was.
     ...(askedByPerson(services, input.conversationId, input.questionId) ? { answersQuestion: true as const } : {}),
+    ...participant,
     ...(input.onAppIntent && {
       emit: (event) => {
         if (event.type === "host-control") input.onAppIntent?.(event.decision);
@@ -2583,7 +2615,7 @@ function checkApprovedJobOrigin(
 /** What deciding an approval reads: the operation may be a command, a service call, a widget's action or a search. */
 type ApprovalServices = Pick<
   NodeServices,
-  "runtime" | "conductor" | "search" | "projects" | "serviceHost" | "packageJobs" | "turnControl" | "browser" | "machineRoots" | "taskDispatch" | "peerDelivery"
+  "runtime" | "conductor" | "search" | "projects" | "serviceHost" | "packageJobs" | "turnControl" | "browser" | "machineRoots" | "taskDispatch" | "peerDelivery" | "channels"
 >;
 
 /**
@@ -2839,6 +2871,7 @@ export async function decideApprovalForNode(
    * on. It is a new turn in the same conversation, so it costs a model call, and that cost is the difference
    * between an agent that asked for help and one that stops at the asking.
    */
+  const participant = participantContinuation(services, input.conversationId, { approvalId: input.approvalId });
   const carryOn = async (text: string, receipt: string): Promise<{ continuation?: string }> => {
     const continued = await handleUserMessage(services.conductor, {
       conversationId: input.conversationId as never,
@@ -2851,7 +2884,8 @@ export async function decideApprovalForNode(
        * model needs the output to carry on. Putting it in the message as well printed the same output twice -
        * once in the receipt, once in the message that followed it - which is what a reader complained about.
        */
-      note: `${receipt}\n\nĐây là kết quả thật, không phải dự đoán. Hãy tiếp tục công việc đang làm dở.`,
+      note: `${receipt}\n\nĐây là kết quả thật, không phải dự đoán. Hãy tiếp tục công việc đang làm dở.` +
+        (participant === undefined ? "" : `\n${PARTICIPANT_CONTINUES}`),
       at: input.at,
       // The turn carries on with the plan of whoever asked for the operation, so it keeps their origin: approving one
       // effect is not approving the rest. A card without an origin was raised by the person's own turn.
@@ -2859,6 +2893,8 @@ export async function decideApprovalForNode(
       // Nobody typed the sentence above: it exists so the turn has a message to answer. Marked, so the transcript draws
       // a quiet line from the host instead of a bubble of words the person never said.
       hostWritten: { kind: "host-continuation", version: HOST_WRITTEN_MESSAGE_VERSION },
+      // Last, so a card from a participant's turn carries on with that sender's standing and origin, not the card's.
+      ...participant,
     });
     // Indexed where the messages were written, so a continuation is findable like anything else said.
     indexMessages(services.search, { conversationId: input.conversationId, messages: continued.messages, at: input.at });
@@ -3170,7 +3206,7 @@ export async function decideApprovalForNode(
  * What it answers stays in this conversation; it is not sent back to the channel.
  */
 async function runApprovedChannelTool(
-  services: Pick<NodeServices, "runtime" | "conductor" | "search">,
+  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "channels">,
   input: {
     payload: string;
     call: ChannelToolPayload;
@@ -3221,7 +3257,10 @@ async function runApprovedChannelTool(
     origin: "channel",
     at: input.at,
   });
+  const offered = participantOffer(services.runtime.db, input.conversationId, { approvalId: input.approvalId });
+  const source = offered === undefined ? undefined : participantSource(services.runtime.db, offered);
   const continued = await handleUserMessage(services.conductor, {
+    ...(source === undefined ? {} : { inReplyToMessageId: source.messageId }),
     conversationId: input.conversationId as never,
     principal: input.principal as never,
     text: say.toolApprovedLine,
@@ -3237,6 +3276,24 @@ async function runApprovedChannelTool(
     hostWritten: { kind: "host-continuation", version: HOST_WRITTEN_MESSAGE_VERSION },
   });
   indexMessages(services.search, { conversationId: input.conversationId, messages: continued.messages, at: input.at });
+  // The answer to the approved call goes back to who asked, on the same effect path as any reply. With no connector,
+  // or a source that cannot be traced, it stays in the conversation.
+  const registry = services.channels?.registry;
+  if (registry !== undefined && source !== undefined && source.externalSpaceId === binding.externalSpaceId) {
+    const { messageId, externalMessageId, ...where } = source;
+    const actorPrincipalId = messageById(services.runtime.db, input.conversationId, messageId)?.authorPrincipalId;
+    const route: ChannelReplyRoute = {
+      version: CHANNEL_CONTRACT_VERSION,
+      bindingId: binding.bindingId,
+      address: { ...where, replyToExternalMessageId: externalMessageId },
+      inboundMessageId: messageId,
+      actorPrincipalId: actorPrincipalId ?? binding.bindingId,
+    };
+    for (const message of continued.messages) {
+      if (message.role !== "assistant") continue;
+      await deliverChannelReply({ services, registry, now: () => new Date().toISOString() as Instant }, { route, binding, message });
+    }
+  }
   const said = continued.messages
     .filter((message) => message.role === "assistant")
     .map((message) => textOfMessage(message))

@@ -1034,7 +1034,18 @@ sender's account maps to, never from a display name or anything the message says
   thread, a view or a question put in it) stays autonomous; any other tool call runs only when a standing grant on the binding covers that tool
   (`grantRefs`, each `tool:<name>`) or the owner approved that exact call. Otherwise the call is held, nothing runs,
   and the owner is asked on an approval card in the conversation; approving it carries on as the participant's turn and
-  lets that one call through once. Deciding an approval is never opened to a participant.
+  lets that one call through once. Deciding an approval is never opened to a participant. Clark's answer after an
+  approved call goes back to the chat it was asked in; the approval card says so.
+
+A grant covers a tool and not its arguments, so only tools that read one fixed listing can be granted
+(`list_automations`, `list_peers`, `list_work`, `search_directory`). A grant on any other tool is refused when the
+binding is written and covers nothing if it is already stored.
+
+What a participant's turn leaves on screen keeps that sender's standing when the owner acts on it. Answering its
+question, approving its card or pressing its `agent` button starts a participant's turn again, not an owner's. The
+reply carries `participantBindingId`, set only by the node. A participant's turn cannot show a form, a button that
+calls a capability or runs a workflow, or a view of a dataset this node keeps, and is not told which datasets exist.
+In the owner's later turns, what a participant said and was answered is labelled as not the owner's instruction.
 
 The default binding audience admits everyone in the bound space; the rules above are what keep that safe. Such a user
 message also carries `authorPrincipalId` (the principal the channel's sender maps to, so the

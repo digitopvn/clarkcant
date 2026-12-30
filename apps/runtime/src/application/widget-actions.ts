@@ -36,10 +36,13 @@ import {
   reservedInvocationIdRefusal,
   settleInvokeAction,
   writeViewState,
+  type ChannelTurnAuthority,
 } from "@clarkcant/core";
 import { appendAuditEvent, asJsonValue, getWidgetSemantic, hasUnsettledEffect, listConversationInstanceIds, payloadDigest, transaction } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "../app-intents.ts";
+import { participantAuthorityOfInstance } from "../channels/channel-participant.ts";
+import { hostText } from "../host-text.ts";
 
 import { readArtifactForContext } from "../artifact-broker.ts";
 import { appendHostReply, blocksOfConversation, indexHostReply, startBackgroundWork, writeHostReply } from "../routes/conversations.ts";
@@ -732,6 +735,7 @@ async function invokeAgentAction(
   source: "click" | "voice",
   origin: TurnOrigin = "person",
   frame?: FrameCall,
+  participant?: ChannelTurnAuthority,
 ): Promise<WidgetActionResult> {
   const checked = checkBoundAction(services.conductor, request, "agent");
   if (!checked.ok) return gateRefusal(checked);
@@ -748,7 +752,8 @@ async function invokeAgentAction(
   if (problem !== undefined) return refusal("INVALID_INPUT", problem);
 
   const proposal = checked.binding.proposal as Extract<ActionProposal, { kind: "agent" }>;
-  const background = proposal.background === true;
+  // Background work carries no sender's standing, so a participant's button is answered in the conversation.
+  const background = proposal.background === true && participant === undefined;
   // A button does not decide whether to interrupt, steer or queue beside a running answer the way a typed message is
   // decided: it says so and leaves the choice to the person, who can press it again once the answer is done. Work for
   // the background lane does not wait on the conversation's turn.
@@ -836,8 +841,8 @@ async function invokeAgentAction(
       ...(data === "" ? {} : { data }),
       channel: source === "voice" ? "voice" : "chat",
       // The button's request is sent as the words of whoever pressed it: the person on their page or voice, or a
-      // program that relayed the press.
-      origin,
+      // program that relayed the press. On a participant's widget the words are theirs, whoever pressed.
+      ...(participant === undefined ? { origin } : { origin: "channel" as const, channelAuthority: participant }),
     });
     indexMessages(services.search, { conversationId: request.conversationId, messages: outcome.messages, at });
     const reply = outcome.messages
@@ -1745,6 +1750,13 @@ export async function invokeWidgetAction(
         });
   // Recorded as the widget's when the page sent it; a program that called the route keeps its own name.
   const asker: TurnOrigin | undefined = frame !== undefined && (origin ?? "person") === "person" ? "widget" : origin;
+  // A widget a participant's turn drew carries that sender's choice of button. Pressing it asks Clark with their
+  // standing; a button that would call something directly has no turn to hold it in, so it does not run.
+  const participant = participantAuthorityOfInstance(services.runtime.db, request.instanceId);
+  if (participant !== undefined && (kind === "invoke" || kind === "workflow")) {
+    const owner = services.runtime.identity.ownerPrincipalId;
+    return refusal("NOT_AUTHORIZED", hostText(services.conductor.locale?.(owner) ?? "vi").channels.buttonRefused);
+  }
   if (kind === "invoke") return invokeCapabilityAction(services, request, capabilitySource, asker, frame);
   if (kind === "agent") {
     // An agent button sends its request to Clark as the person's own message. Clark pressing one would put words in the
@@ -1752,7 +1764,7 @@ export async function invokeWidgetAction(
     if (source === "agent") {
       return refusal("NOT_AUTHORIZED", "Clark cannot press a button that asks Clark: it would be sent as the person's own message. Nothing was sent.");
     }
-    return invokeAgentAction(services, request, source, asker, frame);
+    return invokeAgentAction(services, request, source, asker, frame, participant);
   }
   if (kind === "workflow") return invokeWorkflowAction(services, request, capabilitySource, asker, frame);
   if (kind === "perform") {

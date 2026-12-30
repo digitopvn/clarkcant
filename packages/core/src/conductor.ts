@@ -659,7 +659,7 @@ function appendAssistant(
   deps: ConductorDeps,
   conversationId: ConversationId,
   blocks: MessageBlock[],
-  options: { taskId?: string; at: Instant; messageId?: string },
+  options: { taskId?: string; at: Instant; messageId?: string; participant?: { bindingId: string; inReplyTo: string } },
 ): MessageRecord {
   const message: MessageRecord = {
     messageId: (options.messageId ?? deps.newId("msg")) as MessageRecord["messageId"],
@@ -670,6 +670,9 @@ function appendAssistant(
     ...(options.taskId === undefined ? {} : { taskId: options.taskId as MessageRecord["taskId"] }),
     createdAt: options.at,
     delivery: "accepted",
+    ...(options.participant === undefined
+      ? {}
+      : { participantBindingId: options.participant.bindingId, inReplyToMessageId: options.participant.inReplyTo }),
   };
   appendMessage(deps.db, message, nextMessageSequence(deps.db, conversationId));
   touchConversation(deps.db, conversationId, options.at);
@@ -958,6 +961,14 @@ export async function handleUserMessage(
     return runModelTurn(deps, { ...input, at }, userMessage.messageId, answer, locale);
   }
 
+  // A task made now could be picked up later by a runner that acts as the owner, so a participant gets none.
+  if (participant) {
+    const message = appendAssistant(deps, input.conversationId,
+      [{ type: "text", format: "plain", content: say.noModel.text, streaming: false }],
+      { at, participant: { bindingId: input.channelAuthority?.bindingId ?? "", inReplyTo: userMessage.messageId } });
+    return { messages: [message], taskId: undefined, resolution: "clarification" };
+  }
+
   const task = createTask(deps, {
     conversationId: input.conversationId,
     goal: input.text,
@@ -1123,6 +1134,10 @@ async function runModelTurn(
   // conversation, but don't let it reopen a question superseded while awaiting the model.
   const receiptId = () => retryId && latestMessages(deps.db, input.conversationId, 1)[0]?.messageId !== userMessageId
     ? deps.newId("msg") : messageId;
+  // Stored on the reply, so what it offers is later acted on with this sender's standing and not the answerer's.
+  const participant = input.channelAuthority?.standing === "participant"
+    ? { participant: { bindingId: input.channelAuthority.bindingId, inReplyTo: userMessageId } }
+    : {};
   try {
     reply = await answer({
       conversationId: input.conversationId,
@@ -1174,7 +1189,7 @@ async function runModelTurn(
           updatedAt: input.at,
         },
       ],
-      { at: input.at, ...(retryId ? { messageId: receiptId() } : {}) },
+      { at: input.at, ...participant, ...(retryId ? { messageId: receiptId() } : input.channelAuthority ? { messageId } : {}) },
     );
     return { messages: [message], taskId: undefined, resolution: "model-failed" };
   }
@@ -1206,7 +1221,7 @@ async function runModelTurn(
       }),
       modelReplyCard(deps, reply, input.at, locale),
     ],
-    { at: input.at, messageId: savedId },
+    { at: input.at, messageId: savedId, ...participant },
   );
 
   return { messages: [message], taskId: undefined, resolution: "model", ...(reply.stopped ? { stopped: true as const } : {}) };

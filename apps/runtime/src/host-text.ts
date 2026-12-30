@@ -448,6 +448,8 @@ export interface HostText {
     toolApprovedNotRun: (why: "call-changed" | "chat-gone") => string;
     /** The host-written line the turn after an approval answers. */
     toolApprovedLine: string;
+    /** A press refused because a turn for someone who is not the owner drew the widget. */
+    buttonRefused: string;
   };
   /** The Tools tab: the agent's own tools, which this node did not define, and the note under them. */
   toolsTab: {
@@ -1111,11 +1113,13 @@ const VI: HostText = {
         : `Một tin nhắn từ ${provider} đến ngay trước khi Clark dừng và chưa được trả lời. Tin nhắn vẫn ở đây; Clark không trả lời lại hai lần.`,
     dropped: (provider, count) =>
       `${String(count)} tin nhắn cũ từ ${provider} bị bỏ qua vì đến quá dồn dập; Clark trả lời những tin mới nhất.`,
-    toolCard: (provider, label, tool) => `Một người không phải bạn trên ${provider} nhờ Clark dùng “${label}” (${tool})`,
+    toolCard: (provider, label, tool) => `Một người không phải bạn trên ${provider} nhờ Clark dùng “${label}” (${tool}). Nếu duyệt, câu trả lời sẽ được gửi lại vào cuộc trò chuyện đó.`,
     toolRefused: "Đã từ chối: việc người gửi trên kênh nhờ không được làm. Không có gì được chạy.",
     toolApprovedNotRun: (why) =>
       `Đã duyệt, nhưng không làm được vì ${why === "call-changed" ? "yêu cầu đã đổi sau khi được hiện ra" : "cuộc trò chuyện đã gửi yêu cầu không còn được kết nối"}. Không có gì được chạy.`,
     toolApprovedLine: "Chủ của Clark đã duyệt việc người gửi nhờ.",
+    buttonRefused:
+      "Nút này do một người không phải bạn nhờ tạo trên kênh, nên nó không chạy trực tiếp được. Không có gì được chạy. Hãy nhờ Clark làm nếu bạn muốn.",
   },
   toolsTab: {
     agentTools: {
@@ -1668,11 +1672,13 @@ const EN: HostText = {
         : `A message from ${provider} arrived just before Clark stopped and was not answered. It is kept here; Clark does not answer it twice.`,
     dropped: (provider, count) =>
       `${String(count)} older messages from ${provider} were skipped because they arrived too quickly; Clark answered the newest.`,
-    toolCard: (provider, label, tool) => `Someone who is not you on ${provider} asked Clark to use “${label}” (${tool})`,
+    toolCard: (provider, label, tool) => `Someone who is not you on ${provider} asked Clark to use “${label}” (${tool}). If you approve, the answer is sent back to that chat.`,
     toolRefused: "Refused: what the sender on the channel asked for was not done. Nothing ran.",
     toolApprovedNotRun: (why) =>
       `Approved, but it could not go ahead because ${why === "call-changed" ? "the request changed after it was shown" : "the chat it was asked from is no longer connected"}. Nothing ran.`,
     toolApprovedLine: "The owner approved what the sender asked for.",
+    buttonRefused:
+      "Someone who is not you had this button made from a channel, so it cannot run directly. Nothing ran. Ask Clark yourself if you want it done.",
   },
   toolsTab: {
     agentTools: {

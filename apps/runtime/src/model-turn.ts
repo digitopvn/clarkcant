@@ -82,6 +82,7 @@ import { namedTimerFields } from "./scheduled-project-scope.ts";
 import { replayable } from "./replayable-tools.ts";
 import { COMMAND_LIMIT_REFUSAL, allowedWithoutCommands, commandLimitNote, forbidsCommands } from "./turn-command-limit.ts";
 import { wordsBesideReferences } from "./composer-references.ts";
+import { participantArgumentRefusal } from "./channels/channel-participant.ts";
 import { canonicalJson, channelToolWords } from "./channels/channel-tool-gate.ts";
 import { hostText } from "./host-text.ts";
 import { type StatedDataset, type StatedDatasetInput, STATED_DATA_SCHEMA, bindStatedRefs, blankOutsideTables, readStatedData, unusedStatedData } from "./stated-data.ts";
@@ -939,6 +940,11 @@ function toolReceipt(turn: Turn, name: string, params: Record<string, unknown>, 
 /** Recheck every live constraint after a voice hold, including a command limit set while speaking. */
 function toolRefusal(turn: Turn, tool: TurnTool, params: Record<string, unknown>): { text: string } | undefined {
   if (turn.commandLimit.forbidden && !allowedWithoutCommands(tool.name, params)) return { text: COMMAND_LIMIT_REFUSAL };
+  if (turn.channelAuthority?.standing === "participant") {
+    const stated = readStatedData(params.data);
+    const refused = participantArgumentRefusal(tool.name, params, stated.ok ? stated.datasets.map((dataset) => dataset.name) : []);
+    if (refused !== undefined) return { text: refused };
+  }
   if (turn.homepage && !homepageProposal(turn.homepage, tool.name, params)) {
     return { text: turn.homepage.issued ? "The browser request was already submitted. Do not repeat it." :
       "Not started: only the single host-specified browser request is available. " + homepageNote(turn.homepage) };
@@ -2261,6 +2267,11 @@ export async function createModelTurn(options: {
       ...(views.length === 0 ? [] : [showViewTool(turn, principal, views, viewById, datasetRefs)]),
       ...readExtraTools(turn),
     ].map((tool) => withActivity(turn, tool, rowLanguage, afterCall, options.channelToolGate));
+    // A session made for someone who is not the owner is not told which datasets this node keeps.
+    const participantTools = customTools.map((tool) =>
+      tool.name === SHOW_VIEW_TOOL
+        ? withActivity(turn, showViewTool(turn, principal, views, viewById, []), rowLanguage, afterCall, options.channelToolGate)
+        : tool);
     // Recorded on the turn once a session holds these tools: a handoff that fails leaves the previous generation's.
     const registeredTools = customTools.map((tool) => tool.name);
 
@@ -2312,7 +2323,7 @@ export async function createModelTurn(options: {
           // Resolved here rather than when the turn was built: this is the moment a model can actually be chosen for a
           // session, and it is also the moment `services` exists to say what was chosen.
           ...(model === undefined ? {} : { model }),
-          ...(customTools.length === 0 ? {} : { customTools }),
+          ...(customTools.length === 0 ? {} : { customTools: audience === "participant" ? participantTools : customTools }),
           toolResultGuard,
           contextGuard,
           // Carried on the brief as well as held here, because the adapter enforces it at the

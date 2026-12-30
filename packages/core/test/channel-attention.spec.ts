@@ -244,8 +244,12 @@ describe("whose authority a channel turn acts with", () => {
     expect(channelToolStanding(participant(), "show_view")).toBe("run");
     expect(channelToolStanding(participant(), "run_command")).toBe("needs-owner");
     expect(channelToolStanding(participant(), "search_files")).toBe("needs-owner");
-    expect(channelToolStanding(participant(["tool:run_command"]), "run_command")).toBe("run");
-    expect(channelToolStanding(participant(["tool:run_command"]), "terminal_run")).toBe("needs-owner");
+    expect(channelToolStanding(participant(["tool:list_work"]), "list_work")).toBe("run");
+    expect(channelToolStanding(participant(["tool:list_work"]), "list_peers")).toBe("needs-owner");
+    // A grant covers no arguments, so one on a tool whose arguments reach further covers nothing.
+    for (const tool of ["run_command", "terminal_run", "create_automation", "ask_clark", "invoke_capability", "where_is_work"]) {
+      expect(channelToolStanding(participant([`tool:${tool}`]), tool)).toBe("needs-owner");
+    }
     // A question only asks; it is put in the conversation without a card in front of it.
     expect(channelToolStanding(participant(), "ask_user")).toBe("run");
     expect(channelToolStanding(participant(), "ask_user_question")).toBe("run");
