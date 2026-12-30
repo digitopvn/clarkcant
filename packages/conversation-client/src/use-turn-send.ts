@@ -44,7 +44,7 @@ export interface TurnSendState {
    */
   chipsKept: boolean;
   /** The message the user just sent, drawn before the node has confirmed anything about it. */
-  pendingUser: { text: string } | undefined;
+  pendingUser: { text: string; files?: string[] } | undefined;
   /** The reply as it arrives, in the order the turn produces it. */
   live: LiveSegment[];
   /**
@@ -201,7 +201,7 @@ export function useTurnSend({
   useEffect(() => {
     if (!chips.some((chip) => chip.state === "ready")) setChipsKept(false);
   }, [chips]);
-  const [pendingUser, setPendingUser] = useState<{ text: string; after: number } | undefined>(undefined);
+  const [pendingUser, setPendingUser] = useState<{ text: string; files?: string[]; after: number } | undefined>(undefined);
   const [live, setLive] = useState<LiveSegment[]>([]);
   /** Set by a reply that was cut off, until the node's record of its message has been read again. */
   const cutOff = useRef(false);
@@ -234,11 +234,23 @@ export function useTurnSend({
    * reply that arrives after the user restarted belongs to a conversation they have left, so it is
    * dropped rather than drawn into the fresh start screen.
    *
-   * Only `restartSession` increments it, and it clears `busy` as it does. The busy guard at the end of `send` depends on
-   * that: a send that finds the generation changed leaves `busy` alone because the restart already reset it. Anything
-   * else that increments the generation must reset `busy` too, or a stale send would leave Stop on screen for good.
+   * Only `restartSession` and unmounting increment it; a restart clears `busy` as it does. The busy guard at the end of
+   * `send` depends on that: a send that finds the generation changed leaves `busy` alone because the restart already
+   * reset it. Anything else that increments the generation on a mounted page must reset `busy` too, or a stale send
+   * would leave Stop on screen for good.
    */
   const sessionGeneration = useRef(0);
+  /** The replies still being read, so leaving a session or the page lets go of their connections. */
+  const streams = useRef(new Set<AbortController>());
+  const dropStreams = useCallback((): void => {
+    for (const stream of streams.current) stream.abort();
+    streams.current.clear();
+  }, []);
+  useEffect(() => () => {
+    // A reply read by a page that is gone must not write into the one that replaced it.
+    sessionGeneration.current += 1;
+    dropStreams();
+  }, [dropStreams]);
   /**
    * Moves on whenever the page leaves the start a restart made: another restart, a message sent, or a conversation
    * opened or created some other way (voice, a file). A remark about leaving that lands later is said only if this has
@@ -275,8 +287,10 @@ export function useTurnSend({
   const send = useCallback(
     async (text: string, options: SendOptions = {}) => {
       const trimmed = text.trim();
-      if (trimmed === "") return;
       const standalone = options.references !== undefined;
+      // Files can be the whole message: the person's own send with something ready on the composer.
+      const wordless = trimmed === "";
+      if (wordless && (standalone || busy || options.leaveFiles === true || !chips.some((chip) => chip.state === "ready"))) return;
       // A surface's own message waits for the reply being written; only something the person typed can be a command.
       if (busy && standalone) return;
       // Keep a local edit out of the message stream. The composer can hold unrelated files and references.
@@ -394,7 +408,7 @@ export function useTurnSend({
       // doubt, and waiting for the round trip to show it makes the interface feel slower than it
       // is.
       // In a conversation not read yet, an older message with the same words cannot be told from this one.
-      setPendingUser({ text: trimmed, after: timeline?.window?.toSequence ?? (conversationId === undefined ? -1 : Number.POSITIVE_INFINITY) });
+      setPendingUser({ text: trimmed, ...(wordless && { files: chips.filter((chip) => chip.state === "ready").map((chip) => chip.filename) }), after: timeline?.window?.toSequence ?? (conversationId === undefined ? -1 : Number.POSITIVE_INFINITY) });
       // Sending is a decision to be at the newest turn, whatever the view was doing before it.
       followBottom.current = true;
       if (scroller.current !== null) reported.current = reportScroll(scroller.current);
@@ -418,10 +432,13 @@ export function useTurnSend({
         // "Đây là ảnh vừa chụp" with a picture on the message is about that one, so none is looked for.
         const taken = pointing?.captures === undefined || attachmentIds.length > 0 ? undefined : await turnScreen?.captures(target, pointing.captures, pointing.about);
         if (sessionGeneration.current !== generation) return;
+        const stream = new AbortController();
+        streams.current.add(stream);
         await client.streamMessage(
           target,
           trimmed,
           {
+            signal: stream.signal,
             onTargets: (marks) => {
               if (sessionGeneration.current === generation) turnScreen?.show(marks);
             },
@@ -466,7 +483,7 @@ export function useTurnSend({
             ...(pointing && { turnScene: { version: TURN_SCENE_VERSION, snapshot: pointing.snapshot, captures: taken?.refused ?? null, ...(taken?.refused === "unsure" && { candidates: taken.attachmentIds as NonNullable<TurnSceneSent["candidates"]> }) } }),
             ...(websiteReview?.conversationId === target ? { websiteReview } : {}), openMiniApp: openMiniApp?.(), trayItems: trayItems?.(),
           },
-        );
+        ).finally(() => streams.current.delete(stream));
         // Cleared only after the send succeeded: a failed send leaves the chips stored on the node,
         // so the person can press send again rather than attaching the same file a second time. A command the host
         // answered carries no files, so they stay for the next message, and the composer says why they are still there.
@@ -551,6 +568,7 @@ export function useTurnSend({
     // jump: a restart is the same layout change in the opposite direction.
     resetHero();
     sessionGeneration.current += 1;
+    dropStreams();
     startMark.current += 1;
     setConversationId(undefined);
     setTimeline(undefined);
@@ -567,7 +585,7 @@ export function useTurnSend({
     setPendingUser(undefined);
     setLive([]);
     onSessionReset?.();
-  }, [clearDraft, dispatchChips, onSessionReset, resetHero, setConversationId, setDatasets, setSnapshots, setTimeline]);
+  }, [clearDraft, dispatchChips, dropStreams, onSessionReset, resetHero, setConversationId, setDatasets, setSnapshots, setTimeline]);
 
   const stop = useCallback(async (): Promise<boolean> => {
     // Nothing to stop before the conversation exists or once the reply has ended: a quiet no-op, not an error.

@@ -96,7 +96,7 @@ const messageBody = {
         type: "object",
         required: ["text"],
         properties: {
-          text: { type: "string", minLength: 1, maxLength: 20_000 },
+          text: { type: "string", maxLength: 20_000, description: "May be empty only when attachmentIds names a file: the files are then the message." },
           attachmentIds: { type: "array", items: { type: "string" } },
           websiteReview: {
             ...websiteReviewSchema.toJSONSchema(),

@@ -961,6 +961,12 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
 - Mỗi lần đọc tệp đính kèm để đưa vào lời nhắc, chạy `read_attachment`, hiển thị nội dung hoặc tải xuống, node đối chiếu
   dữ liệu với kích thước và mã băm SHA-256 đã lưu. Nếu tệp đã thay đổi hoặc bị mất, `GET /attachments/{id}/content`
   trả về `410 BLOB_MISSING`. Vẫn có thể xem thông tin tệp qua `GET /attachments/{id}`. Hãy đính kèm lại tệp để sử dụng.
+- Chỉ riêng tệp cũng là một tin nhắn: `text` được để trống khi `attachmentIds` nêu ít nhất một tệp còn dùng được. Tin
+  nhắn được lưu cùng các tệp, không có khối văn bản, không có lệnh nào được đọc từ nó, và khi đang có một lượt trả lời
+  thì nó chờ lượt riêng của mình thay vì nhập vào hay thế chỗ lượt đang chạy. `text` trống mà không có tệp thì nhận
+  `400 INVALID_SCHEMA`. Trường `text` vẫn bắt buộc, kiểu chuỗi.
+- Đóng kết nối tới `/messages/stream` không dừng lượt đang chạy: câu trả lời vẫn được viết tiếp và lưu lại. Node không
+  gửi yêu cầu `widget-perform` hay `host-control` nào cho bên gọi đã rời đi.
 - Trên cả `/messages` và `/messages/stream`, `attachmentIds` được kiểm tra trước mọi thứ khác xử lý tin nhắn. Một tệp
   không còn dùng được, hoặc một `attachmentIds` không phải danh sách id, bị từ chối với `400 ATTACHMENT_NOT_AVAILABLE`
   trên mọi đường đi: lệnh gạch chéo (slash command), lệnh ứng dụng gõ bằng chữ, hay trên `/messages` một tin nhắn gửi

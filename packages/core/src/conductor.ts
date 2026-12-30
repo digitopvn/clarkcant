@@ -734,8 +734,9 @@ function appendUser(
     // Attachments follow the text in the same message rather than becoming messages of their own: one
     // thing a person sent is one turn, and two rows would make the model answer the file instead of the
     // request.
+    // A message that is only files carries no empty text block.
     blocks: [
-      { type: "text", format: "markdown", content: text, streaming: false },
+      ...(text === "" && extraBlocks.length > 0 ? [] : [{ type: "text" as const, format: "markdown" as const, content: text, streaming: false }]),
       ...extraBlocks,
     ],
     authorNodeId: deps.nodeId as MessageRecord["authorNodeId"],
@@ -887,6 +888,7 @@ export async function handleUserMessage(
   // A host composer gets the first look, and only when one is configured. In production there is
   // none, so nothing about the ordering below changes.
   const participant = input.channelAuthority?.standing === "participant";
+  const wordless = input.text.trim() === "";
   if (deps.composeFromIntent !== undefined && !participant) {
     // The id is allocated once and used for the message that is appended. Allocating a second one
     // inside `appendAssistant` would leave the snapshot the composer captured — which records the
@@ -931,7 +933,8 @@ export async function handleUserMessage(
   // A package service's capabilities are left to the model's tools: without this, installing one package with a service
   // would turn every message into a "task" handed to whichever of its capabilities sorted first.
   const usable = listCapabilitySummaries(deps, { usableOnly: true, taskRunnersOnly: true });
-  const executionNode = participant ? undefined : await chooseExecutionNode(deps, input.text, usable);
+  // Files with no words ask for nothing a task could be made of: they are the model's to read.
+  const executionNode = participant || wordless ? undefined : await chooseExecutionNode(deps, input.text, usable);
 
   // A scripted recipe is only considered when nothing installed can answer, so an
   // installed integration is never shadowed by a demo.
@@ -960,7 +963,8 @@ export async function handleUserMessage(
 
   const task = createTask(deps, {
     conversationId: input.conversationId,
-    goal: input.text,
+    // Only the no-model path reaches here without words, and a task still needs a goal: the files name it.
+    goal: wordless ? (input.attachmentRefs ?? []).map((ref) => ref.filename).join(", ").slice(0, 4000) : input.text,
     principal: input.principal,
     ...(input.origin === undefined
       ? {}

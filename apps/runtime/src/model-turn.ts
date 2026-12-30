@@ -799,7 +799,7 @@ export function promptForTurn(input: { text: string; note?: string; brief?: stri
   const brief = input.brief?.trim() ?? "";
   const data = input.data?.trim() ?? "";
   const ui = input.ui?.trim() ?? "";
-  const parts = [input.text];
+  const parts = input.text === "" ? [] : [input.text];
   if (note !== "") parts.push(`[Hướng dẫn cho lượt này: ${note}]`);
   // The attachment section is appended, never prepended: the person's own words stay first, so a file
   // whose content contains something that reads like an instruction is still arriving after the request

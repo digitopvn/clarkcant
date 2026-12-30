@@ -1380,6 +1380,9 @@ function tooLong(services: ConversationServices, principal: Principal, text: str
     : `${forReport ? "Mô tả trong /report" : "Tin nhắn này"} dài ${has} ký tự, còn tối đa chỉ gửi được ${allows}. Chưa có gì được gửi; hãy rút ngắn${forReport ? "" : " hoặc đính kèm thành tệp"}.`);
 }
 
+/** Whether a message names at least one attachment, which lets it go without words. */
+const namesAttachments = (ids: unknown): boolean => Array.isArray(ids) && ids.length > 0;
+
 /**
  * What a sent message is, before any turn machinery sees it: refused for a file it cannot carry, a command the host
  * answers, or a message for a turn with the files it carries.
@@ -1430,6 +1433,12 @@ async function readSentMessage(
   });
   if (!attachments.ok) return { kind: "refused", message: attachments.message };
   const attachedFiles = attachments.refs.length > 0;
+  // With no words there is no command, pointing or correction to read: the files are the message.
+  if (text.trim() === "") {
+    return attachedFiles
+      ? { kind: "message", attachmentRefs: attachments.refs }
+      : { kind: "refused", message: "a message must carry text or a file that is available" };
+  }
   const openMiniApp = openMiniAppSchema.safeParse(input.openMiniApp).data;
 
   // A slash command is the host's to answer, before any sentence matching: `/new` is a command, never a sentence.
@@ -1610,8 +1619,9 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     const parsed = readJson(request);
     if (!parsed.ok) return parsed.response;
     const text = parsed.value.text;
-    if (typeof text !== "string" || text.trim().length === 0) {
-      return fail(400, "INVALID_SCHEMA", "a message must carry a non-empty text field");
+    // Files can be the whole message. Which ids are really held is checked with them (`readSentMessage`).
+    if (typeof text !== "string" || (text.trim().length === 0 && !namesAttachments(parsed.value.attachmentIds))) {
+      return fail(400, "INVALID_SCHEMA", "a message must carry a non-empty text field or at least one attachment");
     }
     const over = tooLong(services, principal, text);
     if (over !== undefined) return over;
@@ -1693,13 +1703,16 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       const changed = () => fail(409, "TURN_FAILED", services.conductor.locale?.(principal.principalId) === "en"
         ? "The earlier reply ended. I skipped this message. Check the conversation before sending it again."
         : "Lượt trả lời trước đã kết thúc. Tui đã bỏ qua tin nhắn này. Hãy kiểm tra cuộc trò chuyện trước khi gửi lại.");
-      const decided = await decideTurnAction(
-        {
-          jev: services.jev.deps,
-          budget: () => searchDecisionBudget(services.jev.config, { timeoutMs: decisionTimeoutMsFromEnv(process.env) }),
-        },
-        { text, runningMs: control.runningMs?.(conversationId) ?? 0 },
-      );
+      // Files with no words give the decider nothing to read, and must not cut off the reply: they wait their turn.
+      const decided = text.trim() === ""
+        ? { status: "decided" as const, action: "steer" as const }
+        : await decideTurnAction(
+            {
+              jev: services.jev.deps,
+              budget: () => searchDecisionBudget(services.jev.config, { timeoutMs: decisionTimeoutMsFromEnv(process.env) }),
+            },
+            { text, runningMs: control.runningMs?.(conversationId) ?? 0 },
+          );
       // Stop or another message can replace the run while the selector is deciding.
       if (!current()) return changed();
       const action = decided.status === "decided" ? decided.action : "interrupt";
@@ -1826,8 +1839,9 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     const parsed = readJson(request);
     if (!parsed.ok) return parsed.response;
     const text = parsed.value.text;
-    if (typeof text !== "string" || text.trim().length === 0) {
-      return fail(400, "INVALID_SCHEMA", "a message must carry a non-empty text field");
+    // Files can be the whole message. Which ids are really held is checked with them (`readSentMessage`).
+    if (typeof text !== "string" || (text.trim().length === 0 && !namesAttachments(parsed.value.attachmentIds))) {
+      return fail(400, "INVALID_SCHEMA", "a message must carry a non-empty text field or at least one attachment");
     }
     const over = tooLong(services, principal, text);
     if (over !== undefined) return over;
@@ -1888,7 +1902,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       body: null,
       stream: {
         contentType: "text/event-stream",
-        run: async (send) => {
+        run: async (send, gone) => {
           const stale = sent.checkCorrection?.(references.blocks);
           if (stale) return send(sse("error", { code: "TURN_FAILED", message: stale }));
           if (sent.pointed) send(sse("turn-targets", sent.pointed.marks));
@@ -1916,6 +1930,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
               ...personPlace(services, request),
               performsWidgets: performsWidgets(request),
               pointed: sent.pointed,
+              surfaceGone: gone,
             },
             send,
           );
@@ -3280,6 +3295,8 @@ async function streamUserMessage(
     surface?: MessageSurface;
     /** The caller runs `widget-perform` events (`performsWidgets`); without it none is sent or waited for. */
     performsWidgets?: boolean;
+    /** Whether the caller hung up: nothing is then expected from its screen. */
+    surfaceGone?: (() => boolean) | undefined;
     origin?: TurnOrigin;
     elsewhere?: true;
     pointed?: Extract<MeantTurn, { kind: "data" }> | undefined;
@@ -3311,7 +3328,7 @@ async function streamUserMessage(
           send(sse("tool-start", { toolCallId: event.toolCallId, name: event.name, label: event.label, args: event.args }));
         } else if (event.type === "tool-end") {
           send(sse("tool-end", { toolCallId: event.toolCallId, status: event.status, result: event.result }));
-        } else if (event.type === "host-control") {
+        } else if (event.type === "host-control" && !input.surfaceGone?.()) {
           // An agent-issued app-control action, delivered as its own frame rather than folded into a
           // tool-end result: the client's one executor (`runAppIntent`) reads a decision, and the
           // `control_app` tool's own text result stays a report to the model, not a second copy of it.
@@ -3323,7 +3340,7 @@ async function streamUserMessage(
           // An action Clark asked a widget's frame to perform. Only this page can reach the mounted frame, so it is
           // expected before it is sent, and the dispatch waits for the page's report of what the frame answered. A caller
           // that cannot run one is sent nothing and nothing is expected, so the dispatch hears "nobody to ask" at once.
-          if (input.performsWidgets === true) {
+          if (input.performsWidgets === true && !input.surfaceGone?.()) {
             services.widgetPerforms.expect(event.request.performId);
             send(sse("widget-perform", { request: event.request }));
           }

@@ -231,6 +231,7 @@ export const VOICE_CSS = `
   left: calc(50% + (var(--cc-safe-left) - var(--cc-safe-right)) / 2); transform: translate(-50%, -50%);
   width: min(var(--cc-modal-width), calc(100vw - 32px - var(--cc-safe-left) - var(--cc-safe-right)));
   max-height: calc(100vh - 64px - var(--cc-safe-top) - var(--cc-safe-bottom));
+  max-height: calc(100dvh - 64px - var(--cc-safe-top) - var(--cc-safe-bottom));
   display: flex; flex-direction: column;
   /* Glass is translucent and blurred here and nowhere else: one fixed surface over its scrim, so the blur is paid once. */
   background: var(--cc-modal-fill, var(--cc-elevated));
