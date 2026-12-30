@@ -376,6 +376,28 @@ describe("the bounds of one fetch", () => {
     // Without an `@` after the mark there is only one reading.
     expect(redactedAddress(`me:${head}@catalog.acme.example/feed?page=1`)).toBe("catalog.acme.example/feed");
   });
+
+  it("shows no part of a password that holds an unencoded /", async () => {
+    const [head, tail] = [`he${"ad"}-part`, `ta${"il"}-part`];
+    // Each of these parses, with what comes before the slash as the host.
+    const addresses = [
+      `https://${head}/${tail}@catalog.acme.example/x`,
+      `https://me:4321/${tail}@catalog.acme.example/x`,
+      `https://me:4321/${tail}/@catalog.acme.example/x`,
+    ];
+    for (const raw of addresses) {
+      expect(feedLabel(raw)).toBe(UNSHOWABLE_ADDRESS);
+      const state = composeDirectory([customMarketplaceDirectory(raw, tempDir())]);
+      // A network error names the host it could not reach, so none of it is repeated.
+      const fetched = await fetchDirectoryFeed(raw, {
+        fetch: () => Promise.reject(new Error(`getaddrinfo ENOTFOUND ${new URL(raw).hostname}`)),
+      });
+      expect(fetched.ok).toBe(false);
+      for (const secret of [head, tail, "4321"]) expect(JSON.stringify([state, fetched])).not.toContain(secret);
+    }
+    // A scope segment is an ordinary path.
+    expect(feedLabel("https://catalog.acme.example/@acme/feed.json")).toBe("catalog.acme.example/@acme/feed.json");
+  });
 });
 
 describe("the id of a custom feed", () => {

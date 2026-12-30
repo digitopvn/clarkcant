@@ -107,15 +107,27 @@ export function redactedAddress(raw: string): string {
 }
 
 /**
+ * An `@` in a path may be the end of a password that holds an unencoded `/`: `https://me:12/34@host/feed` parses with
+ * `me:12` as the host. Only one that opens a scope segment (`/@scope/`) is read as part of the path; a dot in the name
+ * reads as a host.
+ */
+function mayEndUserinfo(path: string): boolean {
+  return path.replace(/\/@[^/@.:]+(?=\/)/gu, "/").includes("@");
+}
+
+/**
  * The name a person recognises for a custom feed: its host and path, without a query or userinfo that may carry anything.
  * An address with no host (it does not parse, or `user:token@host/feed` parsed as a `user:` scheme) is redacted as
  * text, and so is one with an `@` in its query or fragment: `https://me:12#rest@host/feed` parses with `me:12` as the
- * host, which would show part of the password.
+ * host, which would show part of the password. Nothing is shown of one whose path has an `@` that may end userinfo.
  */
 export function feedLabel(raw: string): string {
   try {
     const url = new URL(raw);
-    if (url.host !== "" && !`${url.search}${url.hash}`.includes("@")) return `${url.host}${url.pathname === "/" ? "" : url.pathname}`;
+    if (url.host !== "" && !`${url.search}${url.hash}`.includes("@")) {
+      if (mayEndUserinfo(url.pathname)) return UNSHOWABLE_ADDRESS;
+      return `${url.host}${url.pathname === "/" ? "" : url.pathname}`;
+    }
   } catch {
     // Named as text below.
   }
@@ -208,9 +220,11 @@ export async function fetchDirectoryFeed(
         signal,
       });
     } catch (cause) {
+      // A network error may name the host, which is part of the secret when the address itself is not shown.
+      const detail = label === UNSHOWABLE_ADDRESS ? "" : `: ${errorText(cause)}`;
       const reason = signal.aborted
         ? `${label} did not answer within ${String(Math.round(limits.timeoutMs / 1000))} s`
-        : `could not reach ${label}: ${errorText(cause)}`;
+        : `could not reach ${label}${detail}`;
       return { ok: false, failure: "unreachable", reason };
     }
     if (response.status === 404 || response.status === 405 || response.status === 501) {
@@ -231,7 +245,7 @@ export async function fetchDirectoryFeed(
     } catch (cause) {
       const reason = signal.aborted
         ? `${label} did not finish answering within ${String(Math.round(limits.timeoutMs / 1000))} s`
-        : `the answer from ${label} broke off: ${errorText(cause)}`;
+        : `the answer from ${label} broke off${label === UNSHOWABLE_ADDRESS ? "" : `: ${errorText(cause)}`}`;
       return { ok: false, failure: "unreachable", reason };
     }
     if (!body.ok) {
