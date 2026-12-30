@@ -180,5 +180,9 @@ test("an approval decided elsewhere leaves the open inbox", async ({ page }) => 
   expect(decided.ok()).toBe(true);
 
   await expect(deny).toHaveCount(0, { timeout: 10_000 });
+  // The list moved under the pointer, so presses are held until it has stood long enough to be read.
+  const settling = page.locator('[data-inbox-settling="true"]');
+  await expect(settling).toBeVisible();
+  await expect(settling).toHaveCount(0, { timeout: 5_000 });
   await expect(panel).toBeVisible();
 });

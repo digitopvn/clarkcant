@@ -22,6 +22,7 @@ import { PackageReachChange } from "../package-reach-change.tsx";
 import { UnloadedPartsNote } from "../unloaded-parts.tsx";
 import { UnreadListingFieldsNote } from "../unread-listing-fields.tsx";
 import { useLocaleState, useT } from "../i18n/locale-context.tsx";
+import { QUESTION_READING_MS } from "../host-question.tsx";
 import { useNodeEvents } from "../use-node-events.ts";
 import { nodeViewRefusalText } from "../node-view-refusal.ts";
 import { useScreenShape } from "../workspace/projection/screen-shape.ts";
@@ -150,6 +151,10 @@ type Busy = { key: string; decision?: "granted" | "denied" };
  * through the route their card already uses, so the inbox is a second place to reach a decision, never a second way to
  * make one. What it shows is a snapshot, and says so with the time the node read it.
  */
+/** Which rows are listed, in order: a change here moves buttons, a change within a row does not. */
+const rowsOf = (inbox: InboxResponse): string =>
+  [...inbox.waiting.map(waitingKey), ...inbox.notices.map((notice) => notice.noticeId)].join("\n");
+
 export function InboxPanel({
   open,
   onClose,
@@ -230,6 +235,16 @@ export function InboxPanel({
   const markedOnOpen = useRef<ReadonlySet<string>>(new Set());
   const heading = useRef<HTMLHeadingElement>(null);
   const [liveRead, setLiveRead] = useState(0);
+  // A read the person did not ask for can put another row under the pointer. Until the new list has stood for the
+  // reading time, a press in the panel does nothing, so nobody decides about a row they have not read.
+  const [movedAt, setMovedAt] = useState<number | undefined>(undefined);
+  const shownRows = useRef("");
+  shownRows.current = load.state === "ready" ? rowsOf(load.inbox) : "";
+  useEffect(() => {
+    if (movedAt === undefined) return;
+    const timer = setTimeout(() => setMovedAt(undefined), QUESTION_READING_MS);
+    return () => clearTimeout(timer);
+  }, [movedAt]);
 
   // Something changed while the panel is open, such as an approval decided elsewhere. The list is read again; the
   // status line and whatever is on screen stay, also when that read fails (it is asked again).
@@ -241,6 +256,7 @@ export function InboxPanel({
       const mine = ++reads.current;
       const inbox = await client.inbox();
       if (mine !== reads.current) return;
+      if (shownRows.current !== "" && shownRows.current !== rowsOf(inbox)) setMovedAt(Date.now());
       setLoad((previous) => ({ state: "ready", inbox: previous.state === "ready" ? stillUnread(inbox, previous.inbox, markedOnOpen.current) : inbox }));
       setLiveRead((count) => count + 1);
     },
@@ -1192,7 +1208,17 @@ export function InboxPanel({
   return (
     <Modal open={open} onClose={onClose} title={t("inbox.title")} description={t("inbox.description")} width="560px">
       {/* Host-owned, so its approve, deny and reconcile buttons are drawn as Clark's, whatever a theme's recipe says. */}
-      <div className="cc-inbox" data-owner="host" data-inbox-panel={load.state}>
+      <div
+        className="cc-inbox"
+        data-owner="host"
+        data-inbox-panel={load.state}
+        {...(movedAt === undefined ? {} : { "aria-disabled": true, "data-inbox-settling": "true" })}
+        onClickCapture={(event) => {
+          if (movedAt === undefined || !(event.target instanceof Element) || event.target.closest("button") === null) return;
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+      >
         {/* Always in the page, so a screen reader is already listening when a result is written into it: an action
             that leaves focus where it was ("Copy details") is heard only through this line. Empty, it takes no room. */}
         <div className="cc-inbox-status" data-empty={status === undefined ? "true" : "false"}>
