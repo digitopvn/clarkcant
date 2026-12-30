@@ -3923,6 +3923,12 @@ where an unknown field is a mistake rather than a newer format.
 3. the official ClarkCant Marketplace feed, `https://marketplace.clarkcant.cc/api/v1/directory`, on by default and
    turned off with `CC_OFFICIAL_MARKETPLACE=off`.
 
+A custom feed's source id (`custom-<hash>`) is taken from its scheme, host and path only, so changing a token in its
+query keeps the id and the packages installed from it keep taking its updates; the new address is fetched again the next
+time anything refreshes it, including the background update check. Two configured feeds with the same host and path are
+told apart by their whole address instead, so changing either address then makes it a new source. A source recorded
+earlier under the whole address is still recognised by its host and path while only one feed has them.
+
 A package id belongs to the first source that lists it: a later source's listings for the same id are left out and
 counted as `shadowed`, so a marketplace cannot add versions, or an update, to a package your own index or catalog
 names. A remote source is fetched only when someone asks for something: a search (when the copy is older than 15
@@ -3956,7 +3962,9 @@ ids to a later one:
   `409 DIRECTORY_SOURCE_CHANGED`, nothing is installed and the question leaves the inbox; installing again asks about
   the new source.
 
-When no source can be read (for example, only the official Marketplace is on and it does not serve the feed yet), the
+A search made in a channel participant's turn fetches nothing and reads the copies the node already has.
+
+When no source can be read (for example, only the official Marketplace is on and it has never been reached), the
 directory is `unreadable`. The reason names each source, says why it failed and says how to set up an index file or a
 catalog.
 
@@ -3972,12 +3980,13 @@ listing may not name a path on this machine (`source.kind: "local"`), and the of
 only. One refresh is bounded (10 s, 8 MiB per page, 20 pages, 5,000 entries) and a feed past a bound is refused whole.
 The request carries no credentials, cookies or identifying headers, an address with a username or password is refused,
 and redirects are not followed. A feed is named by its host and path only; for an address that does not parse,
-everything from the first `?` or `#` and anything before an `@` is cut, so a token in the address never appears in a
-label, an error, the search card or `GET /packages`. A listing remains a pointer: installing it re-resolves the exact npm version, checks the
+anything before an `@` and everything from the first `?` or `#` is cut, so a token in the address never appears in a
+label, an error, the search card, the install approval or `GET /packages`. An address with an `@` after a `?` or `#`
+could be a password that holds one of those characters unencoded, so none of it is shown (percent-encode them). A listing remains a pointer: installing it re-resolves the exact npm version, checks the
 registry's integrity and the entry's `digest` (the runtime content digest `clark widget pack` records as
 `npm.contentDigest`), reads the downloaded `clarkcant.json` and asks the policy, exactly as for a listing in a file.
-Nothing a listing carries grants a permission. The official Marketplace does not serve this feed yet; until it does,
-that source reports `unsupported` by name.
+Nothing a listing carries grants a permission. The official Marketplace serves this feed; it lists a package once it
+has indexed an npm release whose `clarkcant.json` it can read, so it may still be empty.
 
 The Pi package catalog is a good reference for discovery: packages have manifest resources and a preview image/video, are shared via npm/git and indexed in the catalog. ClarkCant should keep those ergonomics, but executable widgets default to isolation instead of full-process trust.
 

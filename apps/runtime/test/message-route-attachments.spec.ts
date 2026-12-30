@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { COMPOSER_SURFACE_HEADER, type ConversationId, type Principal } from "@clarkcant/contracts";
+import { COMPOSER_SURFACE_HEADER, WIDGET_PERFORM_HEADER, WIDGET_PERFORM_VERSION, type ConversationId, type Principal } from "@clarkcant/contracts";
 import { FakePiAdapter, type ScriptedTurn } from "@clarkcant/pi-adapter";
 import { latestMessages } from "@clarkcant/storage";
 
@@ -522,5 +522,79 @@ describe("a message with files on the streaming route the composer uses", () => 
     });
     expect(intent.deltas).toEqual([expect.stringMatching(/\S/)]);
     expect(adapter.allPrompts()).toEqual([]);
+  });
+
+  it.each(["plain", "streaming"] as const)("sends files with no words on the %s route as a turn that reads them", async (route) => {
+    const { adapter, upload, send, sendStreamed } = await node(["đã đọc tệp"]);
+    const body = { text: "", attachmentIds: [await upload()] };
+    const sent = route === "plain" ? await send(body) : await sendStreamed(body);
+    expect(sent.status).toBe(200);
+    expect(adapter.allPrompts().join("\n")).toContain(FILE_TEXT);
+    const users = latestMessages(services.runtime.db, "conv_route_attachments" as ConversationId, 10).filter((message) => message.role === "user");
+    // The file is the whole message: no empty bubble beside it.
+    expect(users.map((message) => message.blocks.map((block) => block.type))).toEqual([["attachment"]]);
+  });
+
+  it("refuses a message with no words and no file that is available", async () => {
+    const { send } = await node([]);
+    for (const body of [{ text: "" }, { text: " ", attachmentIds: [] }, { text: "", attachmentIds: ["att_missing"] }]) {
+      expect((await send(body)).status).toBe(400);
+    }
+    expect(latestMessages(services.runtime.db, "conv_route_attachments" as ConversationId, 10)).toEqual([]);
+  });
+});
+
+describe("a page that stopped listening to its reply", () => {
+  it.each([
+    [false, ["widget-perform"], "timeout"],
+    [true, [], "no-surface"],
+  ] as const)("asks its screen to perform only while it is there (gone: %s)", async (gone, sent, awaited) => {
+    const { call } = await plainNode();
+    services.conductor.respondWithModel = async (input) => {
+      input.onEvent?.({ type: "widget-perform", request: { performId: "perform_1" } as never });
+      return { text: "xong", segments: [] } as never;
+    };
+    const response = await call("/conversations/conv_route_attachments/messages/stream", { text: "đổi định dạng" });
+    const frames: string[] = [];
+    await response.stream?.run((chunk) => frames.push(chunk), () => gone);
+    expect(frames.filter((frame) => frame.startsWith("event: widget-perform")).map(() => "widget-perform")).toEqual(sent);
+    expect(await services.widgetPerforms.wait("perform_1", 5)).toBe(awaited);
+  });
+});
+
+/** A node with no decider and no turn control, reached as the composer that runs widget performs. */
+async function plainNode() {
+  dir = mkdtempSync(join(tmpdir(), "clarkcant-route-gone-"));
+  services = bootNodeServices({ dataDir: dir, label: "test node" });
+  const deps: GatewayDeps = { services, now: () => AT, newConversationId: () => "conv_route_attachments" };
+  const call = (path: string, body: unknown) =>
+    handleRequest(deps, {
+      method: "POST",
+      path,
+      query: {},
+      headers: {
+        authorization: `Bearer ${services.runtime.identity.localToken}`,
+        [COMPOSER_SURFACE_HEADER]: "composer",
+        [WIDGET_PERFORM_HEADER]: String(WIDGET_PERFORM_VERSION),
+      },
+      body: JSON.stringify(body),
+    });
+  await call("/conversations", { title: "rời trang" });
+  return { call };
+}
+
+describe("files with no words on a node with no model", () => {
+  it("are answered with the setup card and a task named after the files", async () => {
+    const { call } = await plainNode();
+    const uploaded = await call("/attachments", {
+      conversationId: "conv_route_attachments",
+      filename: "ghi-chu.md",
+      mime: "text/markdown",
+      contentBase64: Buffer.from("# Ghi chú\n").toString("base64"),
+    });
+    const attachmentId = (uploaded.body as { attachmentRef: { attachmentId: string } }).attachmentRef.attachmentId;
+    const sent = await call("/conversations/conv_route_attachments/messages", { text: "", attachmentIds: [attachmentId] });
+    expect(sent.status).toBe(202);
+    expect(sent.body).toMatchObject({ resolution: "task-parked" });
   });
 });

@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 
 import {
+  CHANNEL_CONTRACT_VERSION,
+  type ChannelReplyRoute,
   type AppIntent,
   type AppIntentDecision,
   type AppIntentResolution,
@@ -93,6 +95,7 @@ import {
   findBundleForSnapshot,
   findCompositionByInstance,
   getChannelBinding,
+  messageById,
   getConversation,
   getWorkRun,
   instanceIsInConversation,
@@ -132,6 +135,8 @@ import {
   channelToolWords,
   parseChannelToolPayload,
 } from "../channels/channel-tool-gate.ts";
+import { participantAuthority, participantOffer, participantSource } from "../channels/channel-participant.ts";
+import { deliverChannelReply } from "../channels/channel-reply-delivery.ts";
 import { referenceIdentity, resolveComposerReferences } from "../composer-references.ts";
 import {
   type InteractionDeps, answerQuestion, askQuestionAgain, AGENT_SYMBOL_QUESTION, cancelQuestion, FOLLOW_UP_QUESTION, PROJECT_LOOKUP_QUESTION, README_QUESTION, SYMBOL_QUESTION, WORK_QUESTION,
@@ -843,6 +848,27 @@ function askedByPerson(services: Pick<NodeServices, "runtime">, conversationId: 
   }
 }
 
+/** Host words to the model when a turn carries on after the owner decided something a participant's turn offered. */
+const PARTICIPANT_CONTINUES =
+  "Lượt này tiếp tục việc của một người gửi trên kênh không phải chủ của Clark: quyền của người đó vẫn như cũ. " +
+  "Không chia sẻ tệp, bộ nhớ hay thiết lập của chủ; mọi việc ngoài trả lời vẫn cần chủ duyệt.";
+
+/** What the next turn carries when a participant's turn offered what was just answered or approved. */
+function participantContinuation(
+  services: Pick<NodeServices, "runtime">,
+  conversationId: string,
+  offer: { questionId: string } | { approvalId: string },
+): Pick<UserMessageInput, "origin" | "channelAuthority" | "inReplyToMessageId"> | undefined {
+  const reply = participantOffer(services.runtime.db, conversationId, offer);
+  if (reply?.participantBindingId === undefined) return undefined;
+  const source = participantSource(services.runtime.db, reply);
+  return {
+    origin: "channel",
+    channelAuthority: participantAuthority(services.runtime.db, reply.participantBindingId),
+    ...(source === undefined ? {} : { inReplyToMessageId: source.messageId }),
+  };
+}
+
 /**
  * Record an answer and open the turn it starts.
  *
@@ -895,7 +921,9 @@ export async function answerQuestionForNode(
    */
   const lookup = input.questionId.startsWith(PROJECT_LOOKUP_QUESTION);
   const { folder } = answered;
-  const owner = lookup && (input.origin ?? "person") === "person" &&
+  // A question a participant's turn raised: the owner chose an answer, the sender chose what it leads to.
+  const participant = participantContinuation(services, input.conversationId, { questionId: input.questionId });
+  const owner = lookup && participant === undefined && (input.origin ?? "person") === "person" &&
     input.principal.principalId === services.runtime.identity.ownerPrincipalId && input.principal.nodeId === services.projects.nodeId;
   const resolveFolder = () => {
     const location = owner && folder && verifiedProjectAnswer(services.projects, folder);
@@ -920,11 +948,15 @@ export async function answerQuestionForNode(
           projectLookupOnly: true as const,
           ...(owner ? { projectLookupRetryId: folderRetryId(services.projects, input.questionId) } : {}),
         }
-      : { note: `${answered.note}\n\nĐây là câu trả lời của người dùng cho câu hỏi bạn đã hỏi. Hãy tiếp tục công việc đang làm dở.` }),
+      : {
+          note: `${answered.note}\n\nĐây là câu trả lời của người dùng cho câu hỏi bạn đã hỏi. Hãy tiếp tục công việc đang làm dở.` +
+            (participant === undefined ? "" : `\n${PARTICIPANT_CONTINUES}`),
+        }),
     at: input.at,
     origin: input.origin ?? "person",
     // Answering carries on the turn that asked, so it is only the person's own turn when that one was.
     ...(askedByPerson(services, input.conversationId, input.questionId) ? { answersQuestion: true as const } : {}),
+    ...participant,
     ...(input.onAppIntent && {
       emit: (event) => {
         if (event.type === "host-control") input.onAppIntent?.(event.decision);
@@ -1380,6 +1412,9 @@ function tooLong(services: ConversationServices, principal: Principal, text: str
     : `${forReport ? "Mô tả trong /report" : "Tin nhắn này"} dài ${has} ký tự, còn tối đa chỉ gửi được ${allows}. Chưa có gì được gửi; hãy rút ngắn${forReport ? "" : " hoặc đính kèm thành tệp"}.`);
 }
 
+/** Whether a message names at least one attachment, which lets it go without words. */
+const namesAttachments = (ids: unknown): boolean => Array.isArray(ids) && ids.length > 0;
+
 /**
  * What a sent message is, before any turn machinery sees it: refused for a file it cannot carry, a command the host
  * answers, or a message for a turn with the files it carries.
@@ -1430,6 +1465,12 @@ async function readSentMessage(
   });
   if (!attachments.ok) return { kind: "refused", message: attachments.message };
   const attachedFiles = attachments.refs.length > 0;
+  // With no words there is no command, pointing or correction to read: the files are the message.
+  if (text.trim() === "") {
+    return attachedFiles
+      ? { kind: "message", attachmentRefs: attachments.refs }
+      : { kind: "refused", message: "a message must carry text or a file that is available" };
+  }
   const openMiniApp = openMiniAppSchema.safeParse(input.openMiniApp).data;
 
   // A slash command is the host's to answer, before any sentence matching: `/new` is a command, never a sentence.
@@ -1610,8 +1651,9 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     const parsed = readJson(request);
     if (!parsed.ok) return parsed.response;
     const text = parsed.value.text;
-    if (typeof text !== "string" || text.trim().length === 0) {
-      return fail(400, "INVALID_SCHEMA", "a message must carry a non-empty text field");
+    // Files can be the whole message. Which ids are really held is checked with them (`readSentMessage`).
+    if (typeof text !== "string" || (text.trim().length === 0 && !namesAttachments(parsed.value.attachmentIds))) {
+      return fail(400, "INVALID_SCHEMA", "a message must carry a non-empty text field or at least one attachment");
     }
     const over = tooLong(services, principal, text);
     if (over !== undefined) return over;
@@ -1693,13 +1735,16 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       const changed = () => fail(409, "TURN_FAILED", services.conductor.locale?.(principal.principalId) === "en"
         ? "The earlier reply ended. I skipped this message. Check the conversation before sending it again."
         : "Lượt trả lời trước đã kết thúc. Tui đã bỏ qua tin nhắn này. Hãy kiểm tra cuộc trò chuyện trước khi gửi lại.");
-      const decided = await decideTurnAction(
-        {
-          jev: services.jev.deps,
-          budget: () => searchDecisionBudget(services.jev.config, { timeoutMs: decisionTimeoutMsFromEnv(process.env) }),
-        },
-        { text, runningMs: control.runningMs?.(conversationId) ?? 0 },
-      );
+      // Files with no words give the decider nothing to read, and must not cut off the reply: they wait their turn.
+      const decided = text.trim() === ""
+        ? { status: "decided" as const, action: "steer" as const }
+        : await decideTurnAction(
+            {
+              jev: services.jev.deps,
+              budget: () => searchDecisionBudget(services.jev.config, { timeoutMs: decisionTimeoutMsFromEnv(process.env) }),
+            },
+            { text, runningMs: control.runningMs?.(conversationId) ?? 0 },
+          );
       // Stop or another message can replace the run while the selector is deciding.
       if (!current()) return changed();
       const action = decided.status === "decided" ? decided.action : "interrupt";
@@ -1826,8 +1871,9 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     const parsed = readJson(request);
     if (!parsed.ok) return parsed.response;
     const text = parsed.value.text;
-    if (typeof text !== "string" || text.trim().length === 0) {
-      return fail(400, "INVALID_SCHEMA", "a message must carry a non-empty text field");
+    // Files can be the whole message. Which ids are really held is checked with them (`readSentMessage`).
+    if (typeof text !== "string" || (text.trim().length === 0 && !namesAttachments(parsed.value.attachmentIds))) {
+      return fail(400, "INVALID_SCHEMA", "a message must carry a non-empty text field or at least one attachment");
     }
     const over = tooLong(services, principal, text);
     if (over !== undefined) return over;
@@ -1888,7 +1934,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       body: null,
       stream: {
         contentType: "text/event-stream",
-        run: async (send) => {
+        run: async (send, gone) => {
           const stale = sent.checkCorrection?.(references.blocks);
           if (stale) return send(sse("error", { code: "TURN_FAILED", message: stale }));
           if (sent.pointed) send(sse("turn-targets", sent.pointed.marks));
@@ -1916,6 +1962,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
               ...personPlace(services, request),
               performsWidgets: performsWidgets(request),
               pointed: sent.pointed,
+              surfaceGone: gone,
             },
             send,
           );
@@ -2583,7 +2630,7 @@ function checkApprovedJobOrigin(
 /** What deciding an approval reads: the operation may be a command, a service call, a widget's action or a search. */
 type ApprovalServices = Pick<
   NodeServices,
-  "runtime" | "conductor" | "search" | "projects" | "serviceHost" | "packageJobs" | "turnControl" | "browser" | "machineRoots" | "taskDispatch" | "peerDelivery"
+  "runtime" | "conductor" | "search" | "projects" | "serviceHost" | "packageJobs" | "turnControl" | "browser" | "machineRoots" | "taskDispatch" | "peerDelivery" | "channels"
 >;
 
 /**
@@ -2839,6 +2886,7 @@ export async function decideApprovalForNode(
    * on. It is a new turn in the same conversation, so it costs a model call, and that cost is the difference
    * between an agent that asked for help and one that stops at the asking.
    */
+  const participant = participantContinuation(services, input.conversationId, { approvalId: input.approvalId });
   const carryOn = async (text: string, receipt: string): Promise<{ continuation?: string }> => {
     const continued = await handleUserMessage(services.conductor, {
       conversationId: input.conversationId as never,
@@ -2851,7 +2899,8 @@ export async function decideApprovalForNode(
        * model needs the output to carry on. Putting it in the message as well printed the same output twice -
        * once in the receipt, once in the message that followed it - which is what a reader complained about.
        */
-      note: `${receipt}\n\nĐây là kết quả thật, không phải dự đoán. Hãy tiếp tục công việc đang làm dở.`,
+      note: `${receipt}\n\nĐây là kết quả thật, không phải dự đoán. Hãy tiếp tục công việc đang làm dở.` +
+        (participant === undefined ? "" : `\n${PARTICIPANT_CONTINUES}`),
       at: input.at,
       // The turn carries on with the plan of whoever asked for the operation, so it keeps their origin: approving one
       // effect is not approving the rest. A card without an origin was raised by the person's own turn.
@@ -2859,6 +2908,8 @@ export async function decideApprovalForNode(
       // Nobody typed the sentence above: it exists so the turn has a message to answer. Marked, so the transcript draws
       // a quiet line from the host instead of a bubble of words the person never said.
       hostWritten: { kind: "host-continuation", version: HOST_WRITTEN_MESSAGE_VERSION },
+      // Last, so a card from a participant's turn carries on with that sender's standing and origin, not the card's.
+      ...participant,
     });
     // Indexed where the messages were written, so a continuation is findable like anything else said.
     indexMessages(services.search, { conversationId: input.conversationId, messages: continued.messages, at: input.at });
@@ -3170,7 +3221,7 @@ export async function decideApprovalForNode(
  * What it answers stays in this conversation; it is not sent back to the channel.
  */
 async function runApprovedChannelTool(
-  services: Pick<NodeServices, "runtime" | "conductor" | "search">,
+  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "channels">,
   input: {
     payload: string;
     call: ChannelToolPayload;
@@ -3221,7 +3272,10 @@ async function runApprovedChannelTool(
     origin: "channel",
     at: input.at,
   });
+  const offered = participantOffer(services.runtime.db, input.conversationId, { approvalId: input.approvalId });
+  const source = offered === undefined ? undefined : participantSource(services.runtime.db, offered);
   const continued = await handleUserMessage(services.conductor, {
+    ...(source === undefined ? {} : { inReplyToMessageId: source.messageId }),
     conversationId: input.conversationId as never,
     principal: input.principal as never,
     text: say.toolApprovedLine,
@@ -3237,6 +3291,24 @@ async function runApprovedChannelTool(
     hostWritten: { kind: "host-continuation", version: HOST_WRITTEN_MESSAGE_VERSION },
   });
   indexMessages(services.search, { conversationId: input.conversationId, messages: continued.messages, at: input.at });
+  // The answer to the approved call goes back to who asked, on the same effect path as any reply. With no connector,
+  // or a source that cannot be traced, it stays in the conversation.
+  const registry = services.channels?.registry;
+  if (registry !== undefined && source !== undefined && source.externalSpaceId === binding.externalSpaceId) {
+    const { messageId, externalMessageId, ...where } = source;
+    const actorPrincipalId = messageById(services.runtime.db, input.conversationId, messageId)?.authorPrincipalId;
+    const route: ChannelReplyRoute = {
+      version: CHANNEL_CONTRACT_VERSION,
+      bindingId: binding.bindingId,
+      address: { ...where, replyToExternalMessageId: externalMessageId },
+      inboundMessageId: messageId,
+      actorPrincipalId: actorPrincipalId ?? binding.bindingId,
+    };
+    for (const message of continued.messages) {
+      if (message.role !== "assistant") continue;
+      await deliverChannelReply({ services, registry, now: () => new Date().toISOString() as Instant }, { route, binding, message });
+    }
+  }
   const said = continued.messages
     .filter((message) => message.role === "assistant")
     .map((message) => textOfMessage(message))
@@ -3280,6 +3352,8 @@ async function streamUserMessage(
     surface?: MessageSurface;
     /** The caller runs `widget-perform` events (`performsWidgets`); without it none is sent or waited for. */
     performsWidgets?: boolean;
+    /** Whether the caller hung up: nothing is then expected from its screen. */
+    surfaceGone?: (() => boolean) | undefined;
     origin?: TurnOrigin;
     elsewhere?: true;
     pointed?: Extract<MeantTurn, { kind: "data" }> | undefined;
@@ -3311,7 +3385,7 @@ async function streamUserMessage(
           send(sse("tool-start", { toolCallId: event.toolCallId, name: event.name, label: event.label, args: event.args }));
         } else if (event.type === "tool-end") {
           send(sse("tool-end", { toolCallId: event.toolCallId, status: event.status, result: event.result }));
-        } else if (event.type === "host-control") {
+        } else if (event.type === "host-control" && !input.surfaceGone?.()) {
           // An agent-issued app-control action, delivered as its own frame rather than folded into a
           // tool-end result: the client's one executor (`runAppIntent`) reads a decision, and the
           // `control_app` tool's own text result stays a report to the model, not a second copy of it.
@@ -3323,7 +3397,7 @@ async function streamUserMessage(
           // An action Clark asked a widget's frame to perform. Only this page can reach the mounted frame, so it is
           // expected before it is sent, and the dispatch waits for the page's report of what the frame answered. A caller
           // that cannot run one is sent nothing and nothing is expected, so the dispatch hears "nobody to ask" at once.
-          if (input.performsWidgets === true) {
+          if (input.performsWidgets === true && !input.surfaceGone?.()) {
             services.widgetPerforms.expect(event.request.performId);
             send(sse("widget-perform", { request: event.request }));
           }

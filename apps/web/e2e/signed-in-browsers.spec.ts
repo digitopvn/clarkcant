@@ -216,6 +216,9 @@ test("a browser the owner signs out loses its open answer and everything it coul
   // The other browser is untouched, and still has the answer to stop.
   await phone.page.reload();
   await expect(phone.page.locator("[data-reply-elsewhere]")).toBeVisible();
+  // A refused file beside the composer is nothing to send, so Stop stays where Send would be.
+  await phone.page.locator("[data-attachment-input]").setInputFiles({ name: "chay.exe", mimeType: "application/x-msdownload", buffer: Buffer.from("MZ") });
+  await expect(phone.page.locator('[data-attachment-chip][data-attachment-state="failed"]')).toBeVisible();
   await phone.page.locator("[data-stop]").click();
   await expect(phone.page.locator("[data-reply-elsewhere]")).toHaveCount(0, { timeout: 20_000 });
 });

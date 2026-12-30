@@ -3912,6 +3912,12 @@ ngặt, nơi một trường lạ là lỗi chứ không phải định dạng m
 3. feed của ClarkCant Marketplace chính thức, `https://marketplace.clarkcant.cc/api/v1/directory`, bật mặc định và
    tắt bằng `CC_OFFICIAL_MARKETPLACE=off`.
 
+Source id của một feed tự cấu hình (`custom-<hash>`) chỉ được tính từ scheme, host và path, nên đổi token trong query
+vẫn giữ nguyên id và các gói đã cài từ feed đó tiếp tục nhận cập nhật; địa chỉ mới được tải lại vào lần tiếp theo có gì
+đó làm mới nó, kể cả lần kiểm tra cập nhật chạy nền. Hai feed được cấu hình có cùng host và path thì được phân biệt
+bằng toàn bộ địa chỉ, nên khi đó đổi địa chỉ nào sẽ biến nó thành một nguồn mới. Nguồn đã ghi trước đây theo toàn bộ
+địa chỉ vẫn được nhận ra qua host và path khi chỉ có một feed mang chúng.
+
 Một package id thuộc về nguồn đầu tiên liệt kê nó: các listing của nguồn sau cho cùng id bị bỏ ra và được đếm là
 `shadowed`, nên một marketplace không thể thêm version, hay một bản cập nhật, cho gói mà index hoặc catalog của chính
 bạn đã nêu. Một nguồn từ xa chỉ được tải khi có người yêu cầu điều gì đó: một lần tìm (khi bản sao đã cũ hơn 15 phút),
@@ -3942,7 +3948,9 @@ package id của nó cho nguồn sau:
   khác đã sở hữu listing đó, kể cả với nội dung y hệt, việc chấp thuận trả `409 DIRECTORY_SOURCE_CHANGED`, không có gì
   được cài và câu hỏi rời khỏi inbox; cài lại sẽ hỏi về nguồn mới.
 
-Khi không đọc được nguồn nào (ví dụ chỉ bật Marketplace chính thức và nó chưa phục vụ feed), directory là
+Một lần tìm trong lượt của người tham gia kênh không tải gì cả, chỉ đọc các bản sao node đang có.
+
+Khi không đọc được nguồn nào (ví dụ chỉ bật Marketplace chính thức và chưa lần nào kết nối được tới nó), directory là
 `unreadable`. Lý do nêu tên từng nguồn, vì sao nó lỗi, và cách thiết lập một file index hoặc một catalog.
 
 Một feed ([marketplace-directory.ts](../packages/core/src/marketplace-directory.ts)) phục vụ các mục directory theo
@@ -3956,13 +3964,15 @@ catalog riêng mà không cần chạy dịch vụ. Các mục được đọc t
 listing từ xa không được nêu một đường dẫn trên máy này (`source.kind: "local"`), và Marketplace chính thức chỉ liệt kê
 gói npm. Một lần làm mới có giới hạn (10 giây, 8 MiB mỗi trang, 20 trang, 5.000 mục) và feed vượt giới hạn bị từ chối
 toàn bộ. Yêu cầu không mang credential, cookie hay header định danh, địa chỉ có username hoặc password bị từ chối, và
-redirect không được đi theo. Feed chỉ được gọi tên bằng host và path; với địa chỉ không phân tích được, mọi thứ từ dấu
-`?` hoặc `#` đầu tiên và mọi thứ trước dấu `@` đều bị cắt bỏ, nên token trong địa chỉ không bao giờ xuất hiện trong
-nhãn, thông báo lỗi, card tìm kiếm hay `GET /packages`. Một listing vẫn chỉ là con trỏ: cài nó sẽ resolve lại đúng version npm, kiểm tra
+redirect không được đi theo. Feed chỉ được gọi tên bằng host và path; với địa chỉ không phân tích được, mọi thứ trước
+dấu `@` và mọi thứ từ dấu `?` hoặc `#` đầu tiên đều bị cắt bỏ, nên token trong địa chỉ không bao giờ xuất hiện trong
+nhãn, thông báo lỗi, card tìm kiếm, câu hỏi cài đặt hay `GET /packages`. Địa chỉ có dấu `@` nằm sau `?` hoặc `#` có
+thể là một mật khẩu chứa một trong hai ký tự đó mà chưa mã hóa, nên không phần nào của nó được hiển thị (hãy mã hóa
+phần trăm các ký tự ấy). Một listing vẫn chỉ là con trỏ: cài nó sẽ resolve lại đúng version npm, kiểm tra
 integrity của registry và `digest` của mục (content digest của runtime mà `clark widget pack` ghi là
 `npm.contentDigest`), đọc `clarkcant.json` đã tải về và hỏi policy, y như với listing trong file. Không gì trong một
-listing cấp được quyền. Marketplace chính thức chưa phục vụ feed này; cho tới khi có, nguồn đó báo `unsupported` bằng
-tên.
+listing cấp được quyền. Marketplace chính thức đã phục vụ feed này; nó liệt kê một gói khi đã lập chỉ mục một bản npm
+có `clarkcant.json` đọc được, nên feed vẫn có thể đang trống.
 
 Pi package catalog là tham khảo tốt về discovery: package có manifest resources và preview image/video, được chia sẻ qua npm/git và index trong catalog. ClarkCant nên giữ ergonomics đó nhưng executable widget mặc định isolated thay vì full-process trust.
 

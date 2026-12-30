@@ -155,5 +155,7 @@ export function holdsSent(timeline: Timeline | undefined, sent: { text: string; 
   const sequences = timeline?.window?.sequences;
   return timeline?.messages.some((message, index) =>
     message.role === "user" && message.hostWritten === undefined && (sequences?.[index] ?? -1) > sent.after &&
-    message.blocks.some((block) => block.type === "text" && block.content === sent.text)) ?? false;
+    (sent.text === ""
+      ? !message.blocks.some((block) => block.type === "text")
+      : message.blocks.some((block) => block.type === "text" && block.content === sent.text))) ?? false;
 }

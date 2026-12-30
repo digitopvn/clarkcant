@@ -75,7 +75,7 @@ import { useComposerReferences } from "./use-composer-references.ts";
 import { useVoiceSession } from "./use-voice-session.ts";
 import { useAppIntentSurfaces } from "./use-app-intent-surfaces.ts";
 import { useTurnScreen } from "./use-turn-screen.ts";
-import { useTurnSend } from "./use-turn-send.ts";
+import { restoredDraft, useTurnSend } from "./use-turn-send.ts";
 import { useSendWithFiles } from "./use-send-with-files.ts";
 import { useRememberedDraft, useSavedDraft } from "./use-saved-draft.ts";
 import { useLookForReply, useRefreshOnReturn, useReplyElsewhere } from "./use-reply-elsewhere.ts";
@@ -90,7 +90,7 @@ import type { CanvasIntent } from "./canvas/canvas-intent.ts";
 import { ChatSurface } from "./canvas/chat-surface.tsx";
 import { LiveSurfacesProvider } from "./canvas/live-surfaces.tsx";
 import { useCanvas } from "./canvas/use-canvas.ts";
-import { readyAttachmentIds, voiceAttachments } from "./attachments.ts";
+import { carriesMessage, readyAttachmentIds, voiceAttachments } from "./attachments.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { LensOverlay } from "./lens/lens-overlay.tsx";
 import { OrbAnswer, orbAnswer } from "./orb-tray/orb-answer.tsx";
@@ -438,7 +438,7 @@ export function Conversation({
     clearDraft: () => setDraft(""),
     readDraft: () => draftNow.current,
     onSendFailed: (originalText) => {
-      setDraft(originalText);
+      setDraft((current) => restoredDraft(current, originalText));
       connection.doubt();
     },
     onCutOff: elsewhere.follow,
@@ -857,8 +857,20 @@ export function Conversation({
     runIntent: appIntents.runIntent,
     // An install the execution policy asked about waits in the inbox; the marketplace card leads there.
     openInbox: (target) => appIntents.clickIntent("inbox.open", { inboxTarget: target }),
+    onInboxChanged: () => setInboxTick((tick) => tick + 1),
     openModelSettings,
-    ...(onOpenConversation === undefined ? {} : { openConversation: onOpenConversation }),
+    ...(onOpenConversation === undefined
+      ? {}
+      : {
+          // The same guard as the inbox's button: a switch must not drop a draft, files or a voice session unasked.
+          openConversation: (id: string) => {
+            if (id !== conversationId && !canOpenOtherConversation(switchGuard)) {
+              appIntents.setIntentNotice(localeState.t("inbox.openConversation.blocked"));
+              return;
+            }
+            onOpenConversation(id);
+          },
+        }),
     newConversation: restartSession,
     addFiles,
     chips,
@@ -1140,7 +1152,7 @@ export function Conversation({
               {pendingUser !== undefined && (
                 <article className="cc-row" data-role="user" data-pending="true" style={{ "--cc-enter-delay": "0ms" } as CSSProperties}>
                   <div className="cc-bubble" data-bubble="user">
-                    <Markdown text={pendingUser.text} />
+                    {pendingUser.files === undefined ? <Markdown text={pendingUser.text} /> : <p data-pending-files="true">{pendingUser.files.join(", ")}</p>}
                   </div>
                 </article>
               )}
@@ -1220,7 +1232,7 @@ export function Conversation({
           setDraft={setDraft}
           placeholder={placeholder}
           // Stop takes the place of a Send that has nothing to send; a message being written keeps its Send.
-          busy={busy || actionRunning || (awaited && draft.trim() === "")}
+          busy={busy || actionRunning || (awaited && draft.trim() === "" && !carriesMessage(chips))}
           onSubmit={() => void send(draft, {
             readWebsiteReview: () => websiteReviews.capture()?.review,
             editWebsiteReview: () => websiteReviews.captureEdit(),

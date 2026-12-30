@@ -123,3 +123,27 @@ test("a first message that never reaches the node says so and gives the start sc
   await expect(page.locator('[data-role="assistant"]').last()).toContainText(FIXTURE_REPLY, { timeout: 20_000 });
   await expect(failure).toHaveCount(0);
 });
+
+test("a refused send of files alone keeps what was typed while it was on its way", async ({ page }) => {
+  await openApp(page);
+  const composer = page.locator("[data-composer]");
+  let release: () => void = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/messages/stream", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    await released;
+    await route.abort("connectionrefused");
+  });
+
+  await page.locator("[data-attachment-input]").setInputFiles({ name: "ghi-chu.md", mimeType: "text/markdown", buffer: Buffer.from("# Ghi chú\n") });
+  await expect(page.locator('[data-attachment-chip][data-attachment-state="ready"]')).toHaveCount(1);
+  await composer.press("Enter");
+  await expect(page.locator("[data-pending-files]")).toBeVisible();
+  await composer.fill("gõ tiếp khi đang gửi");
+  release();
+
+  await expect(page.locator("[data-send-error='true']")).toBeVisible();
+  await expect(composer).toHaveValue("gõ tiếp khi đang gửi");
+});

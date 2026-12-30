@@ -560,6 +560,7 @@ Bắt buộc:
 - paste/drag-drop;
 - mic/voice button;
 - send/stop cùng vị trí;
+- tin nhắn có thể chỉ gồm tệp: Send bật khi một tệp đã sẵn sàng, và tin đã gửi nêu tên các tệp đó;
 - file chip states;
 - status/error gần field liên quan;
 - typewriter placeholder chỉ khi empty/idle;

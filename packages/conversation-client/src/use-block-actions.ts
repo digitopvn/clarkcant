@@ -13,6 +13,7 @@ import {
   taskSummaryCardSchema,
 } from "@clarkcant/contracts";
 
+import { capabilitiesSay } from "./inbox/inbox-model.ts";
 import { type GatewayClient, GatewayError, type Timeline, type WidgetDevSessionRead } from "./api.ts";
 import { settleCommandAction } from "./command-card.tsx";
 import { canPickFolder, pickFolderOnDesktop } from "./desktop-compact.ts";
@@ -59,6 +60,8 @@ export interface BlockActionsDeps {
   runIntent?: (decision: AppIntentDecision) => void;
   /** Opens the inbox on one waiting item: where an install the execution policy asked about is decided. */
   openInbox?: (target: string) => void;
+  /** An action on a card put something new in the inbox. */
+  onInboxChanged?: () => void;
   /** Opens Settings where a model is added: the way on from a reply that had no model to write it. */
   openModelSettings?: () => void;
   /** Opens another conversation, as the inbox does: a command card's `Open`. */
@@ -608,6 +611,7 @@ export function useBlockActions({
   t,
   runIntent,
   openInbox,
+  onInboxChanged,
   openModelSettings,
   openConversation,
   newConversation,
@@ -897,18 +901,25 @@ export function useBlockActions({
                 : {
                     version,
                     status: "installed",
-                    message: t("shell.package.installed"),
+                    // "Installed" alone would read as installed with everything it asked for.
+                    message: t("shell.package.installed") + capabilitiesSay(
+                      { pendingCapabilities: answer.pendingCapabilities?.length, deniedCapabilities: answer.deniedCapabilities?.length },
+                      t,
+                    ),
+                    ...(answer.pendingCapabilities?.[0] === undefined ? {} : { reviewApprovalId: answer.pendingCapabilities[0].approvalId }),
                     ...(answer.generationId === undefined ? {} : { generationId: answer.generationId }),
                     ...(answer.verified === undefined ? {} : { verified: answer.verified }),
                   },
           }));
+          // Something now waits in the inbox, so its count is read again at once.
+          if (answer.code === "APPROVAL_REQUIRED" || (answer.pendingCapabilities?.length ?? 0) > 0) onInboxChanged?.();
         },
         (error: unknown) => {
           setPackageInstall((current) => ({ ...current, [packageId]: { ...installRefusalState(error, contentDigest, t), version } }));
         },
       );
     },
-    [client, t],
+    [client, onInboxChanged, t],
   );
 
   /**
