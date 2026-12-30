@@ -31,8 +31,8 @@ const PACKAGE = "com.example.lookup";
 const SECRET = "LOOKUP_API_KEY";
 /** The origin the fixture package declares. Fixed, because a declared origin is part of what the person consented to. */
 const PROVIDER_PORT = 8879;
-const FRAME = "[data-pin-live] [data-widget-frame]";
 const LIVE_READ = /\/conversations\/([^/]+)\/widgets\/([^/]+)\/live$/;
+const REPLY_STREAM = /\/conversations\/([^/]+)\/messages\/stream$/;
 
 // Generated for this run, so nothing in the repository could be mistaken for a provider's key.
 const KEY = `fake-lookup-key-${randomBytes(16).toString("hex")}`;
@@ -132,19 +132,43 @@ async function openApp(page: Page): Promise<void> {
   await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });
 }
 
+/** The instance the conversation's latest reply with a surface shows, as the node records it. */
+async function newestSurfaceInstance(request: APIRequestContext, conversationId: string): Promise<string> {
+  const timeline = (await (await request.get(`${GATEWAY}/conversations/${conversationId}/timeline`, { headers: auth() })).json()) as {
+    messages: { blocks: { type: string; snapshot?: { instanceId?: string } }[] }[];
+  };
+  const instanceId = timeline.messages
+    .flatMap((message) => message.blocks)
+    .findLast((block) => block.type === "surface")?.snapshot?.instanceId;
+  if (instanceId === undefined) throw new Error("the reply shows no surface");
+  return instanceId;
+}
+
 /** Compose the lookup widget, open it live, and return the frame with the conversation and instance it was read for. */
 async function openLookup(page: Page): Promise<{ widget: FrameLocator; liveUrl: string }> {
   const composer = page.locator("[data-composer='true']");
   await composer.waitFor();
   await composer.fill("widget tra từ");
+  /*
+   * The button to press is the one this send produced. After a reload the history already holds an earlier one, and its
+   * instance is pinned and read already, so pressing it would only focus the pin. Which instance is new is read from the
+   * node once the reply has finished.
+   */
+  const reply = page.waitForResponse(
+    (response) => response.request().method() === "POST" && REPLY_STREAM.test(new URL(response.url()).pathname),
+  );
   await composer.press("Enter");
-  const open = page.locator("[data-open-live]").last();
+  const answered = await reply;
+  expect(await answered.finished()).toBeNull();
+  const instanceId = await newestSurfaceInstance(page.request, REPLY_STREAM.exec(new URL(answered.url()).pathname)?.[1] ?? "");
+  const open = page.locator(`[data-open-live="${instanceId}"]`);
   await expect(open).toBeVisible({ timeout: 20_000 });
-  const liveRead = page.waitForResponse((response) => LIVE_READ.test(new URL(response.url()).pathname) && response.ok());
+  const liveRead = page.waitForResponse(
+    (response) => LIVE_READ.exec(new URL(response.url()).pathname)?.[2] === instanceId && response.ok(),
+  );
   await open.click();
   const liveUrl = (await liveRead).url();
-  // The newest frame: a reload may also bring back the one opened before it.
-  const frame = page.locator(FRAME).last();
+  const frame = page.locator(`[data-pin-live] [data-widget-frame="${instanceId}"]`);
   await expect(frame).toHaveAttribute("data-frame-status", "ready", { timeout: 30_000 });
   const widget = frame.locator("iframe").contentFrame();
   await expect(widget.locator("#root[data-lookup-announced='true']")).toBeVisible({ timeout: 30_000 });
