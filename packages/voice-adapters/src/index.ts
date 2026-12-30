@@ -58,6 +58,8 @@ export {
   buildTranscribeSetupMessage,
   parseTranscribeMessage,
   transcribeVocabulary,
+  type TranscribeOrigin,
+  describeTranscribeOrigin,
 } from "./gemini-transcribe.ts";
 export {
   CODING_GLOSSARY,
