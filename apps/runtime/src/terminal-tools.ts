@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 
-import { decideExecution, guardrailCovers, recordEffectExecution } from "@clarkcant/core";
+import { type ExecutionQuestion, decideExecution, decideWithGrants, guardrailCovers, recordEffectExecution } from "@clarkcant/core";
 import { SECRET_SHAPES, type TurnOrigin, nowInstant } from "@clarkcant/contracts";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 
@@ -110,13 +110,22 @@ async function gateCommand(
   const policy = deps.autonomy();
   const envelope = preflight.envelope;
   const origin = deps.origin?.();
-  const decision = decideExecution({
+  const question: ExecutionQuestion = {
     policy,
     action: { kind: "effect", category: envelope.effectCategory, operationDigest: commandDigest(envelope.command, envelope.cwd) },
     // As in `run_command`: the turn exists because the user acted. It lifts nothing a rule or a hard boundary denies.
     intent: origin === undefined ? { kind: "interactive" } : { kind: "interactive", origin },
     reach: input.reach.kind,
-  });
+  };
+  const memory = deps.grants?.();
+  const conversationId = deps.effectAudit?.()?.conversationId;
+  const decision = memory === undefined
+    ? decideExecution(question)
+    : decideWithGrants(
+        { ...memory, ...(conversationId === undefined ? {} : { conversationId }) },
+        question,
+        { kind: "command", command: envelope.command, cwd: envelope.cwd },
+      );
   if (decision.kind === "deny") {
     return {
       kind: "refuse",

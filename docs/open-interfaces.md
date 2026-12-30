@@ -2496,7 +2496,8 @@ with `node apps/cli/src/main.ts` or `pnpm clarkcant`.
 | `clarkcant status` | node label, URL, model |
 | `clarkcant status --private` | closes the data directory of a node on this machine to the computer's other accounts, without asking a node ([other accounts](installation.md#other-accounts-on-the-same-computer)) |
 | `clarkcant conversations` / `new [title]` / `read <id>` | conversations |
-| `clarkcant stop` | emergency stop |
+| `clarkcant stop` | emergency stop; new automations and tasks wait until resumed |
+| `clarkcant resume` | sends nothing: only the person resumes, in the app |
 | `clarkcant api <METHOD> <path> [jsonBody]` | any route except a person's decision or installing a package |
 | `clarkcant mcp` | MCP over stdio |
 | `clarkcant discover` | the discovery document |

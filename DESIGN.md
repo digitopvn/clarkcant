@@ -920,7 +920,9 @@ The focused widget publishes a semantic summary:
 
 Bind “this” to the selection, client, scene and revision at speech time. A late transcript or reflow cannot retarget an action. Highlight the intended item and clarify a stale or ambiguous reference. Only the final corrected intent may act, once.
 
-Interrupting speech stops playback. Cancelling a task names the run and reports the actual outcome. Keep emergency Stop separate and available through the host.
+Interrupting speech stops playback. Cancelling a task names the run and reports the actual outcome. Keep emergency Stop separate and available through the host. An emergency Stop stays latched: the conversation says what is held and offers one control to resume.
+
+An approval card offers to remember an answer only where the host can honour it, names exactly what would be allowed, and keeps plain "once" the default. Saved permissions are one press to remove.
 
 ### 7.5 The context tray and answers on the Orb
 

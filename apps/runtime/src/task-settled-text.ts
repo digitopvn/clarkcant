@@ -18,6 +18,10 @@ export type InputProblem = "not-here" | "no-folder" | "outside" | "not-a-file" |
 
 export type DispatchRefusal =
   | { code: "stopped-before-start" }
+  /** An emergency stop holds new work back until the person lifts it. */
+  | { code: "emergency-stopped" }
+  /** The person's guardrails refused it, or could not be used and the setting is to stop then. */
+  | { code: "guardrail-refused"; reason: string }
   /** `waitedMs` is how long the task waited for its turn before it gave up. */
   | { code: "capability-busy"; capabilityRef: string; heldUntil?: string; waitedMs?: number; detail?: string }
   | { code: "browser-not-asked" }
@@ -66,6 +70,10 @@ export function dispatchRefusalMessage(reason: DispatchRefusal): string {
   switch (reason.code) {
     case "stopped-before-start":
       return "stopped before a worker was started for it";
+    case "guardrail-refused":
+      return `refused: ${reason.reason}; ${never}`;
+    case "emergency-stopped":
+      return `refused: an emergency stop is holding new work back; ${never}`;
     case "capability-busy":
       return `capability ${reason.capabilityRef} is busy on this node (${reason.waitedMs !== undefined ? `other runs had it for the ${waitWords(reason.waitedMs, "en")} this task waited` : reason.heldUntil === undefined ? (reason.detail ?? "busy") : `held by another run until ${reason.heldUntil}`}); the task was not run and can be retried`;
     case "browser-not-asked":

@@ -589,6 +589,15 @@ describe("Clark performing an offered action", () => {
     expect(effects()).toHaveLength(0);
   });
 
+  it("asks the person's guardrails first, and sends nothing when they cannot be used and the setting is to stop", async () => {
+    const placed = placeSheet();
+    const { asked, performer } = page({ status: "done" });
+    setPolicy({ guardrails: { ...DEFAULT_EXECUTION_POLICY_CONFIG.guardrails, whenUnavailable: "deny" } });
+    expect(await perform(placed, { format: "percent" }, { perform: performer })).toMatchObject({ ok: false, status: 403, code: "POLICY_REFUSED" });
+    expect(asked).toHaveLength(0);
+    expect(effects()).toHaveLength(0);
+  });
+
   it("puts a host card in the conversation when the policy asks, and sends nothing until the person approves", async () => {
     const placed = placeSheet();
     const { asked, performer } = page({ status: "done", output: "xong" });

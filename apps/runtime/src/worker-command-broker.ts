@@ -1,11 +1,14 @@
 import { advanceEffect, isTerminal, type CapabilityRef, type EffectCategory, type EffectRecord } from "@clarkcant/contracts";
 import {
+  type CoordinationDeps,
+  mayActUnderLease,
   type ExecutionIntent,
   type ExecutionQuestion,
   type PolicyDecision,
   type TaskServiceDeps,
   decideExecution,
   guardrailCovers,
+  decideWithGrants,
   markEffectUnknown,
   prepareEffect,
   recordEffectExecution,
@@ -240,6 +243,8 @@ export type WorkerCommandBroker = ((request: WorkerCommandRequest) => Promise<Wo
   idle: () => Promise<void>;
 };
 
+const FENCED = "refused: another run now holds what this task was working on; nothing was run";
+
 export function createWorkerCommandBroker(input: {
   command: CommandToolDeps;
   taskId: string;
@@ -254,6 +259,8 @@ export function createWorkerCommandBroker(input: {
    * which is only right for a caller with no task row to write against.
    */
   ledger?: CommandLedger;
+  /** The lease this run works under. Once another run took the resource, nothing more is run for this one. */
+  lease?: { deps: CoordinationDeps; resourceNodeId: string; resourceId: string; heldEpoch: number };
   /** A stop or expired budget can end this run before its task record is settled. */
   stopRequested?: () => boolean;
   /**
@@ -293,8 +300,14 @@ export function createWorkerCommandBroker(input: {
     return !task || task.state === "cancel_requested" || isTerminal(task.state);
   };
 
+  const fencedOut = (): boolean => {
+    const lease = input.lease;
+    return lease !== undefined && lease.deps.db.isOpen && !mayActUnderLease(lease.deps, lease).allowed;
+  };
+
   async function answerRequest(request: WorkerCommandRequest): Promise<WorkerCommandReply> {
     if (stopped()) return refuse("refused: this task is stopping or has ended; nothing was run");
+    if (fencedOut()) return refuse(FENCED);
     const first = input.roots[0];
     if (first === undefined) return refuse("refused: this task has no folder it may run commands in");
 
@@ -324,11 +337,18 @@ export function createWorkerCommandBroker(input: {
       intent: input.intent,
       reach: reach.kind,
     };
+    const memory = deps.grants?.();
     const onlyIsolation = input.unisolated !== undefined && asksOnlyForIsolation(question);
     const allowed = onlyIsolation && input.unisolated?.allowed() === true;
     const decision: PolicyDecision = allowed
       ? { kind: "execute", reason: "the person allowed this task to run commands without isolation", audit: true }
-      : decideExecution(question);
+      : memory === undefined
+        ? decideExecution(question)
+        : decideWithGrants(
+            { ...memory, conversationId: input.conversationId },
+            question,
+            request.secretRef === undefined ? { kind: "command", command: envelope.command, cwd: envelope.cwd } : undefined,
+          );
     if (decision.kind === "deny") return refuse(`refused: ${decision.reason}; nothing was run`);
 
     let guarded = envelope;
@@ -337,6 +357,7 @@ export function createWorkerCommandBroker(input: {
       // Stop only reaches processes that already exist. Recheck after the last await before opening the
       // effect and starting its process, while neither the ledger nor the command list contains this request.
       if (stopped()) return refuse("refused: this task is stopping or has ended; nothing was run");
+      if (fencedOut()) return refuse(FENCED);
       if (judgment.kind === "refuse") return refuse(judgment.text);
       if (judgment.kind === "ask") {
         return refuse(

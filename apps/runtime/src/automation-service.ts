@@ -14,6 +14,7 @@ import {
   getIntentRunByTask, getPersistentIntent, getSignalDelivery, getTask, nextTimerFireAfter, setIntentRunState,
 } from "@clarkcant/storage";
 
+import { stopHolding } from "./application/emergency-stop.ts";
 import { grantCovering, queueDelegate } from "./delegation.ts";
 import { type HostText, hostText, ownerHostText, type SignalOrigin } from "./host-text.ts";
 import { peerName } from "./machine-names.ts";
@@ -173,6 +174,7 @@ export function startAutomationService(
   let stopped = false;
   let kicked = false;
   let polling = false;
+  const toldOfStop = new Set<string>();
 
   const say = (conversationId: string, text: string): void => {
     try {
@@ -195,6 +197,30 @@ export function startAutomationService(
     const action = intent?.do.kind === "task" ? intent.do : undefined;
     // A task another node runs goes under a grant this node's owner wrote for it, looked up now so it is the live one.
     const grant = action?.executor === undefined ? undefined : grantCovering(delegation, action.executor, action, now());
+    // A reminder still speaks; a run that would start work is dropped while a stop holds, and said once per stop.
+    const held = stopHolding(deps.db, deps.nodeId);
+    if (held !== undefined && intent?.state === "active" && action !== undefined && getTask(deps.db, run.taskId) === undefined) {
+      const text = words.heldByStop(intent.summary, because);
+      settleIntentRun(deps, run.runId, "failed", text);
+      const told = `${intent.intentId}:${held.requestedAt}`;
+      if (!toldOfStop.has(told)) {
+        toldOfStop.add(told);
+        say(intent.conversationId, text);
+        tryRecordNodeNotice(services, {
+          sourceKind: "automation",
+          category: "alert",
+          severity: "warning",
+          title: words.heldByStopTitle,
+          body: text,
+          conversationId: intent.conversationId,
+          subject: automationSubject(intent),
+          dedupKey: `automation:${told}:stopped`,
+          at: now(),
+        });
+      }
+      return;
+    }
+
     if (intent?.state === "active" && action !== undefined && getTask(deps.db, run.taskId) === undefined) {
       const repositories = action.resources.flatMap((resource) => (resource.kind === "repository" ? [resource.path] : []));
       // The executor's checkouts are the executor's to check; this node checks only its own.

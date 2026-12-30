@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   type AppIntentDecision,
-  type ApprovalStanding,
+  type ApprovalStanding, type GrantScope,
   type CommandCardAction,
   type FeedbackPublishIntent,
   type FeedbackRequestInput,
@@ -197,6 +197,8 @@ const APPROVAL_REFUSAL_KEYS: Readonly<Record<string, MessageKey>> = {
   APPROVAL_ALREADY_DECIDED: "inbox.decideFailed.alreadyDecided",
   TASK_NOT_WAITING: "inbox.decideFailed.taskNotWaiting",
   TASK_NOT_FOUND: "inbox.decideFailed.taskNotFound",
+  EMERGENCY_STOPPED: "stopLatch.decideRefused",
+  INTENT_CHANGED: "blocks.approval.changed",
 };
 
 /** Question refusals this client words itself, by the node's code; the node's own sentence is in one language only. */
@@ -435,7 +437,7 @@ export function submitCredentialSave(
 
 /** What a press on a command card needs, without React: `useBlockActions` wires it to its state. */
 export interface CommandPressDeps {
-  client: Pick<GatewayClient, "writePreference" | "startWidgetDevSession" | "forgetWidgetDevFolder" | "nodeOnThisMachine">;
+  client: Pick<GatewayClient, "writePreference" | "startWidgetDevSession" | "forgetWidgetDevFolder" | "nodeOnThisMachine" | "revokePermissionGrant">;
   conversationId: string | undefined;
   t: (key: MessageKey) => string;
   /** The next attempt: one count for every press on every card, so a later press is always a later attempt. */
@@ -565,6 +567,13 @@ export function commandPresses(deps: CommandPressDeps): CommandPresses {
           (error: unknown) => settleThis(forgetRefused(error, t)),
         );
         return;
+      case "revoke-permission":
+        settleThis({ status: "pending" });
+        void client.revokePermissionGrant(action.grantId).then(
+          () => settleThis({ status: "done", message: t("commandCard.permission.revoked") }),
+          () => settleThis({ status: "failed", message: t("commandCard.permission.revokeFailed") }),
+        );
+        return;
     }
   };
 
@@ -627,13 +636,16 @@ export function useBlockActions({
   useMemo(() => terminalAnnouncements.advance(conversationId, timeline), [terminalAnnouncements, conversationId, timeline]);
 
   const decideApproval = useCallback(
-    (input: { approvalId: string; digest: string; decision: "granted" | "denied"; standing?: ApprovalStanding }) => {
+    (input: { approvalId: string; digest: string; decision: "granted" | "denied"; standing?: ApprovalStanding; remember?: GrantScope }) => {
       if (conversationId === undefined) return;
       setDecidingApprovalId(input.approvalId);
       setError(undefined);
       void client
         .decideApproval(conversationId, input.approvalId, {
-          decision: input.decision, digest: input.digest, ...(input.standing === undefined ? {} : { standing: input.standing }),
+          decision: input.decision,
+          digest: input.digest,
+          ...(input.standing === undefined ? {} : { standing: input.standing }),
+          ...(input.remember === undefined ? {} : { remember: input.remember }),
         })
         .then((result) => applyTimeline(result.timeline))
         .catch((cause: unknown) => {

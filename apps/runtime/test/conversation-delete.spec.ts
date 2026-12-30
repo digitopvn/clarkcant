@@ -182,6 +182,32 @@ it("refuses agent intents and machine relays, including alternate path segmentat
 it("upgrades a populated schema 38 without rewriting applied migrations or disabling foreign keys", () => {
   const legacy = openDatabase({path: ":memory:"}); migrate(legacy, MIGRATIONS.slice(0, 38));
   createConversation(legacy, {conversationId: id, homeNodeId: nodeId, at: AT});
-  expect(migrate(legacy).applied).toEqual([39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64]); expect(getConversation(legacy, id)).toBeDefined();
+  expect(migrate(legacy).applied).toEqual([39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65]); expect(getConversation(legacy, id)).toBeDefined();
   expect(legacy.prepare("PRAGMA foreign_keys").get()).toMatchObject({foreign_keys: 1}); legacy.close();
+});
+
+it("removes what was kept beside its approvals and the permissions given for it alone", () => {
+  createConversation(db, {conversationId: "conv_kept", homeNodeId: nodeId, at: AT});
+  db.prepare("INSERT INTO tasks(task_id,conversation_id,home_node_id,state,disposition,revision,goal,created_at,updated_at) VALUES ('task_done',?,?,'cancelled','done',1,'goal',?,?)").run(id, nodeId, AT, AT);
+  const approval = (approvalId: string, taskId: string | null) => {
+    db.prepare("INSERT INTO approvals(approval_id,task_id,operation_digest,operation_description,effect_category,decider,decision,requested_at,expires_at) VALUES (?,?,'d','run a command','local-write','user','pending',?,?)").run(approvalId, taskId, AT, AT);
+    db.prepare("INSERT INTO permission_grant_offers(approval_id,principal_id,document) VALUES (?,?,'{}')").run(approvalId, owner);
+    db.prepare("INSERT INTO approval_intents(approval_id,goal) VALUES (?,'goal text')").run(approvalId);
+  };
+  const card = (conversationId: string, approvalId: string) => db.prepare("INSERT INTO messages(message_id,conversation_id,role,author_node_id,delivery,document,sequence,created_at) VALUES (?,?,'assistant',?,'delivered',?,1,?)")
+    .run(`msg_${approvalId}`, conversationId, nodeId, JSON.stringify({blocks: [{type: "approval-card", approvalId}]}), AT);
+  approval("appr_task", "task_done"); approval("appr_card", null); approval("appr_kept", null);
+  // Only a card names an approval: the same key elsewhere in a message leaves that approval alone.
+  db.prepare("INSERT INTO messages(message_id,conversation_id,role,author_node_id,delivery,document,sequence,created_at) VALUES ('msg_quote',?,'assistant',?,'delivered',?,9,?)")
+    .run(id, nodeId, JSON.stringify({blocks: [{type: "text", approvalId: "appr_kept"}]}), AT);
+  card(id, "appr_card"); card("conv_kept", "appr_kept");
+  const grant = (grantId: string, conversationId?: string) => db.prepare("INSERT INTO permission_grants(grant_id,principal_id,document,created_at) VALUES (?,?,?,?)")
+    .run(grantId, owner, JSON.stringify(conversationId === undefined ? {} : {conversationId}), AT);
+  grant("perm_here", id); grant("perm_elsewhere", "conv_kept"); grant("perm_standing");
+
+  expect(remove()).toMatchObject({deleted: true});
+  for (const table of ["approvals", "approval_intents", "permission_grant_offers"]) {
+    expect(db.prepare(`SELECT approval_id FROM ${table}`).all()).toEqual([{approval_id: "appr_kept"}]);
+  }
+  expect(db.prepare("SELECT grant_id FROM permission_grants ORDER BY grant_id").all()).toEqual([{grant_id: "perm_elsewhere"}, {grant_id: "perm_standing"}]);
 });

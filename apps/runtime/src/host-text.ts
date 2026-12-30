@@ -121,6 +121,8 @@ export interface HostText {
     workAmbiguous: string;
     workStopFailed: string;
     approvalExpired: string;
+    /** The work a task was waiting to be allowed to do changed while it waited. */
+    approvalOutdated: string;
     approvalDenied: string;
     approvalRerunning: string;
     /** Approved, and started once the task that uses the same executor has ended. */
@@ -152,6 +154,9 @@ export interface HostText {
     refused: (summary: string, because: string, refusal: string) => string;
     refusedTitle: string;
     notStartedTitle: string;
+    /** A run that came due while an emergency stop was holding new work back. */
+    heldByStop: (summary: string, because: string) => string;
+    heldByStopTitle: string;
     /** The error itself goes to the node's log and the run's record, never into this sentence. */
     notStarted: (summary: string | undefined, because: string) => string;
     remind: (summary: string, message: string) => string;
@@ -328,6 +333,8 @@ export interface HostText {
     isolationAlreadyAsked: string;
     /** The line left where the person answered it for good. */
     isolationRemembered: string;
+    /** The line left where the person asked for an answer to be remembered. */
+    permissionRemembered: (scope: "session" | "standing") => string;
     /** A command's stderr when isolation worked for this node and then did not for this command. */
     isolationFailed: string;
     /** Names a file a command left in its private home folder, which goes with the command; the name follows. */
@@ -731,6 +738,7 @@ const VI: HostText = {
     workNotFound: "Không tìm thấy việc có mã này trên máy này.",
     workAmbiguous: "Nhiều việc có cùng mã. Chưa gửi yêu cầu dừng. Hãy kiểm tra lại danh sách việc đang chạy.",
     workStopFailed: "Chưa thể xác nhận yêu cầu dừng. Hãy kiểm tra trạng thái hiện tại trước khi thử lại.",
+    approvalOutdated: "Việc này đã được đổi, tạm dừng hoặc xoá trong lúc chờ duyệt, nên lần duyệt này không còn đúng và việc đã dừng, không chạy gì. Lần chạy sau sẽ hỏi lại.",
     approvalExpired: "Yêu cầu duyệt đã hết hạn trước khi được quyết định, nên việc này đã dừng và không chạy gì. Bạn có thể yêu cầu lại.",
     approvalDenied: "Đã từ chối. Việc này đã dừng và không chạy gì.",
     approvalRerunning: "Đã duyệt. Việc này đang được chạy lại với quyền vừa cấp.",
@@ -785,6 +793,9 @@ const VI: HostText = {
     refused: (summary, because, refusal) => `Việc tự động "${summary}" không chạy cho ${because}: ${refusal}.`,
     refusedTitle: "Việc tự động bị từ chối",
     notStartedTitle: "Việc tự động không bắt đầu được",
+    heldByStop: (summary, because) =>
+      `Việc tự động "${summary}" không chạy cho ${because} vì bạn đã dừng mọi việc và chưa cho chạy lại. Lần này sẽ không chạy bù; việc tự động vẫn được giữ nguyên.`,
+    heldByStopTitle: "Việc tự động bị giữ vì đang dừng",
     notStarted: (summary, because) =>
       summary === undefined
         ? `Lần chạy cho ${because} không bắt đầu được vì có lỗi. Lần này sẽ không chạy lại.`
@@ -961,6 +972,10 @@ const VI: HostText = {
       "và họ chưa trả lời. Đừng gọi thêm lệnh trong lượt này. Khi họ duyệt thẻ đó, cuộc trò chuyện tự tiếp tục và bạn đề xuất lại lệnh này.",
     isolationRemembered:
       "Từ giờ Clark chạy lệnh trên máy này mà không hỏi lại về việc cô lập. Bạn đổi lại được trong Cài đặt → Kiểm soát.",
+    permissionRemembered: (scope) =>
+      (scope === "session"
+        ? "Đã ghi nhớ quyền này cho cuộc trò chuyện này, tối đa 12 giờ."
+        : "Đã ghi nhớ quyền này.") + " Bạn thu hồi được bằng /policy hoặc trong Cài đặt → Kiểm soát.",
     isolationFailed: "máy này không cô lập được lệnh trong thư mục dự án như đã định, nên không có gì được chạy",
     strayHomeFile: "Lưu ý: lệnh đã ghi vào thư mục home riêng của nó, và tệp này không được giữ lại:",
     terminalScope: (project) =>
@@ -1299,6 +1314,7 @@ const EN: HostText = {
     workNotFound: "No work with this ID was found on this computer.",
     workAmbiguous: "More than one item has this ID. No stop was sent. Check the current work list.",
     workStopFailed: "Could not confirm the stop request. Check the current status before trying again.",
+    approvalOutdated: "What this work was for was changed, paused or removed while it waited, so that approval no longer fits and the task stopped without running anything. The next run asks again.",
     approvalExpired: "The approval request expired before anyone decided, so this stopped and nothing ran. You can ask again.",
     approvalDenied: "Denied. This stopped and nothing ran.",
     approvalRerunning: "Approved. This is running again with the permission just granted.",
@@ -1353,6 +1369,9 @@ const EN: HostText = {
     refused: (summary, because, refusal) => `The automation "${summary}" did not run for ${because}: ${refusal}.`,
     refusedTitle: "An automation was refused",
     notStartedTitle: "An automation could not start",
+    heldByStop: (summary, because) =>
+      `The automation "${summary}" did not run for ${because}: you stopped everything and have not resumed yet. This run will not be made up later; the automation itself is kept.`,
+    heldByStopTitle: "An automation was held by a stop",
     notStarted: (summary, because) =>
       summary === undefined
         ? `The run for ${because} could not start because something went wrong. It will not be retried.`
@@ -1522,6 +1541,9 @@ const EN: HostText = {
       "and they have not answered. Do not call more commands in this turn. Once they approve that card the conversation goes on by itself, and you propose this command again.",
     isolationRemembered:
       "From now on Clark runs commands on this machine without asking about isolation again. You can change this in Settings → Control.",
+    permissionRemembered: (scope) =>
+      (scope === "session" ? "Remembered for this conversation, for up to 12 hours." : "Remembered.") +
+      " You can revoke it with /policy or in Settings → Control.",
     isolationFailed: "this machine could not keep the command inside its project folder as intended, so nothing was run",
     strayHomeFile: "Note: the command wrote to its private home folder, and this file was not kept:",
     terminalScope: (project) => `Clark opened this terminal, and it sees only the project ${project}. To use the whole machine, open a terminal of your own.`,

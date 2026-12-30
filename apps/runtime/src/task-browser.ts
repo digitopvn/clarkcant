@@ -12,7 +12,7 @@ import {
   type ExecutionPolicyConfig,
   observationIdSchema,
 } from "@clarkcant/contracts";
-import {
+import { type CoordinationDeps, mayActUnderLease,
   type BrowserPress,
   type ExecutionIntent,
   type PolicyDecision,
@@ -22,6 +22,7 @@ import {
   recordEffectExecution,
 } from "@clarkcant/core";
 
+import { guardrailRefusal, type OperationGuard } from "./operation-guard.ts";
 import { BROWSER_CAPABILITY } from "./browser-capabilities.ts";
 import { actWithLedger, browserDigest, type BrowserEffectLedger, possibleBrowserEffect } from "./browser-effects.ts";
 import { hostText } from "./host-text.ts";
@@ -364,6 +365,10 @@ export interface TaskBrowserInput {
   allowedOrigins: readonly string[];
   /** How the dispatcher let this task onto those sites. */
   admission: TaskBrowserAdmission;
+  /** The lease this run works under. Once another run took the resource, nothing more is done for this one. */
+  lease?: { deps: CoordinationDeps; resourceNodeId: string; resourceId: string; heldEpoch: number };
+  /** The person's guardrails, asked about each consequential click. */
+  guard?: OperationGuard;
   /** Where this node keeps the task's managed profile. Never the person's own browser profile. */
   profileDir: string;
   /** How long a click waits for the answer to what it sent. Defaults to the driver's own. */
@@ -483,13 +488,18 @@ export function createTaskBrowserBroker(input: TaskBrowserInput): TaskBrowserBro
     return { ok: true, driver };
   };
 
+  const fencedOut = (): boolean => {
+    const lease = input.lease;
+    return lease !== undefined && lease.deps.db.isOpen && !mayActUnderLease(lease.deps, lease).allowed;
+  };
+
   /** Hand an action to the ledger and the driver, unless the task was stopped while it was being decided. */
   const act = async (
     current: TaskBrowserDriver,
     action: AutomationAction,
     options: { approvalGranted: boolean; press?: BrowserPress },
   ): Promise<ActResult | undefined> => {
-    if (closed) return undefined;
+    if (closed || fencedOut()) return undefined;
     return actWithLedger(input.ledger, current, action, options);
   };
   const stoppedReply = (): TaskBrowserReply =>
@@ -540,6 +550,7 @@ export function createTaskBrowserBroker(input: TaskBrowserInput): TaskBrowserBro
 
   async function answer(request: TaskBrowserRequest): Promise<TaskBrowserReply> {
     if (closed) return refused("refused: this task's browser was closed because its run was stopped or ended");
+    if (fencedOut()) return refused("refused: another run now holds what this task was working on; nothing was done");
     const opened = await open();
     if (!opened.ok) return refused(`refused: ${opened.refused}`);
     const current = opened.driver;
@@ -656,7 +667,13 @@ export function createTaskBrowserBroker(input: TaskBrowserInput): TaskBrowserBro
           return replyFor(clicked, "Observe the page again before the next action.");
         }
 
-        if (closed) return stoppedReply();
+        const refusedByGuard = await guardrailRefusal(input.guard, policy, {
+          effectCategory: "external-write",
+          intent: "a consequential click a task asked for in its managed browser",
+          operation: `Press a control that can submit or change something on ${new URL(latest.url).origin}`,
+        });
+        if (refusedByGuard !== undefined) return refused(`refused: ${refusedByGuard}; nothing was pressed`);
+        if (closed || fencedOut()) return stoppedReply();
         audit();
         // Approved by the policy decision above, never by the model: that is what the driver's approval flag means.
         const clicked = await act(current, action, { approvalGranted: true, press });

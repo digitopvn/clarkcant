@@ -157,6 +157,22 @@ describe("a service tool that returns a structured result", () => {
     expect(getCapability({ db, nodeId: NODE }, REPORT, NODE)?.effectCategory).toBe("local-write");
   });
 
+  it("is never reached when the person's guardrails refuse the call", async () => {
+    await startHost();
+    const asked: unknown[] = [];
+    const deps = {
+      ...invokeDeps(),
+      guard: async (input: unknown) => {
+        asked.push(input);
+        return { status: "deny" as const, reason: "not this one" };
+      },
+    };
+    // A write, which the default guardrail classes cover; the read beside it is not judged.
+    const outcome = await invokeCapability(deps, { ref: REPORT, args: {}, source: "widget" });
+    expect(outcome).toMatchObject({ kind: "refused", code: "POLICY_REFUSED", sent: false });
+    expect(asked).toEqual([expect.objectContaining({ state: expect.objectContaining({ effect: "local-write", capability: REPORT }) })]);
+  });
+
   it("reaches the model's tool call as data, beside the text, in the envelope the tool declares", async () => {
     await startHost();
     const call = await agentSession();

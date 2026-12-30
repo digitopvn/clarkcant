@@ -44,6 +44,10 @@ import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import {
   decideExecution,
   guardrailCovers,
+  commandGrantSubject,
+  decideWithGrants,
+  grantOfferFor,
+  saveGrantOffer,
   recordAppIntentEvent,
   recordEffectExecution,
   requestApproval,
@@ -1066,6 +1070,8 @@ export function createReadAttachmentTool(input: {
  * restart, and so this module stays testable without a database, a node or a provider.
  */
 export interface CommandToolDeps {
+  /** The permissions the person saved. Absent asks every time, as a node with nothing saved does. */
+  grants?: () => { db: Database; principalId: string; now: () => Instant };
   commandsForbidden?: () => boolean;
   /** Reserve the current message before the first await. Only a resolved folder releases this lookup. */
   beginProjectLookup?: () => () => void;
@@ -1521,7 +1527,17 @@ export function createRunCommandTool(
         intent: origin === undefined ? { kind: "interactive" } : { kind: "interactive", origin },
         reach: reached.reach.kind,
       };
-      const decision = decideExecution(question);
+      // A secret or a new folder is part of what would be allowed, and a saved permission names neither.
+      const memory = input.grants?.();
+      const rememberable = typeof params.secretRef === "string" && params.secretRef.trim() !== "" ? false : reached.reach.terms === undefined;
+      const conversationId = input.effectAudit?.()?.conversationId;
+      const decision = memory === undefined
+        ? decideExecution(question)
+        : decideWithGrants(
+            { ...memory, ...(conversationId === undefined ? {} : { conversationId }) },
+            question,
+            rememberable ? { kind: "command", command, cwd: envelope.cwd } : undefined,
+          );
 
       if (decision.kind === "deny") {
         return {
@@ -1659,6 +1675,16 @@ export function createRunCommandTool(
           ttlMs: 15 * 60_000,
         });
         if (asking !== undefined) isolationAskedIn.set(approval.approvalId, asker?.messageId);
+        // What the card may offer to remember, kept by the node: the answer can name a scope and nothing else.
+        const offer = memory !== undefined && rememberable
+          ? grantOfferFor(
+              { ...question, action: { kind: "effect", category: guarded.effectCategory, operationDigest: approvedDigest } },
+              commandGrantSubject(guarded.command, guarded.cwd),
+            )
+          : undefined;
+        if (memory !== undefined && offer !== undefined) {
+          saveGrantOffer(memory.db, { approvalId: approval.approvalId, principalId: memory.principalId, offer });
+        }
         return {
           text:
             `Đã gửi yêu cầu duyệt để chạy \`${guarded.command}\` trong ${guarded.cwd}. Chưa có gì chạy cả — người dùng ` +
@@ -1675,6 +1701,7 @@ export function createRunCommandTool(
             decision: approval.decision,
             ...(origin === undefined ? {} : { origin }),
             payload,
+            ...(offer === undefined ? {} : { remember: offer }),
           },
         };
       }

@@ -48,6 +48,8 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   const verb = method.toUpperCase();
   const segments = (path.split("?")[0] ?? "").split("/").filter((segment) => segment !== "");
   const [first, second, third, fourth, fifth, sixth] = segments;
+  // POST /stop/resume: letting work start again after an emergency stop. A program may stop everything, never undo it.
+  if (verb === "POST" && first === "stop" && second === "resume") return true;
   // Private comparisons and draft previews belong to the person.
   if (verb === "POST" && first === "tasks" && (third === "diff-status" || third === "selected-patch" || third === "review-selected-patch" || third === "readme-review" || third === "readme-preview" || third === "readme-undo") && segments.length === 3) return true;
   // POST /tasks/:id/changes, /changes/bring and /changes/take-out: what of an agent's work goes into the person's own

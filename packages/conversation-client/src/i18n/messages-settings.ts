@@ -446,6 +446,11 @@ export const MESSAGES_SETTINGS_VI = {
   "settings.control.effects.heading": "Việc đã chạy không hỏi",
   "settings.control.effects.intro": "Ở mức tự chủ, việc chạy mà không có thẻ duyệt vẫn để lại dấu vết ở đây. Đây là chỗ kiểm tra lại.",
   "settings.control.effects.none": "Chưa có việc nào chạy mà không hỏi.",
+  "settings.permissions.title": "Quyền đã nhớ",
+  "settings.permissions.description": "Những việc bạn đã chọn cho phép mà không hỏi lại. Lệnh phá huỷ, việc liên quan tiền và những điều bạn đã cấm không bao giờ nằm ở đây.",
+  "settings.permissions.none": "Chưa nhớ quyền nào.",
+  "settings.permissions.readFailed": "Không đọc được danh sách quyền đã nhớ. Chưa có gì thay đổi; hãy mở lại Cài đặt.",
+  "settings.permissions.revokeFailed": "Không thu hồi được. Quyền đó vẫn còn hiệu lực; hãy thử lại.",
   "settings.control.effects.browserClick": "Trình duyệt: bấm “{label}” trên {page}",
 
   // InboxNotificationSettings
@@ -1108,6 +1113,11 @@ export const MESSAGES_SETTINGS_EN = {
   "settings.control.effects.heading": "Done without asking",
   "settings.control.effects.intro": "At Autonomous, work that runs without an approval card still leaves a trace here. This is where to check it.",
   "settings.control.effects.none": "Nothing has run without asking yet.",
+  "settings.permissions.title": "Saved permissions",
+  "settings.permissions.description": "What you chose to allow without being asked again. Destructive commands, anything involving money and what you prohibited are never listed here.",
+  "settings.permissions.none": "No saved permissions.",
+  "settings.permissions.readFailed": "The saved permissions could not be read. Nothing changed; open Settings again.",
+  "settings.permissions.revokeFailed": "Revoking failed. That permission is still in force; try again.",
   "settings.control.effects.browserClick": "Browser: click “{label}” on {page}",
 
   "settings.control.notifications.heading": "Inbox notifications",

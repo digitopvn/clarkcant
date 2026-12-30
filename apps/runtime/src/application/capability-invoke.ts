@@ -16,7 +16,10 @@ import {
 } from "@clarkcant/contracts";
 import {
   type ApprovalRecord,
-  decideExecution,
+  type ExecutionQuestion,
+  decideWithGrants,
+  grantOfferFor,
+  saveGrantOffer,
   getCapability,
   readExecutionPolicy,
   recordEffectExecution,
@@ -29,6 +32,7 @@ import { z } from "zod";
 import { preferredAppIntentLocale } from "../app-intents.ts";
 import { describeArtifact, readArtifactRangeAsync } from "../artifact-broker.ts";
 import { type HostText, hostText } from "../host-text.ts";
+import { guardrailRefusal, nodeOperationGuard, type OperationGuard } from "../operation-guard.ts";
 import { ServiceCallError, type ServiceArtifactInput, type ServiceHost } from "../service-host.ts";
 import type { NodeServices } from "../services.ts";
 import { capabilityName, type PackageJobHost, type JobRunOutcome } from "../job-host.ts";
@@ -125,13 +129,15 @@ export interface CapabilityInvokeDeps {
   now?: () => Instant;
   serviceHost: ServiceHost | undefined;
   packageJobs?: PackageJobHost;
+  /** The person's guardrails. Absent counts as a guardrail that cannot be reached. */
+  guard?: OperationGuard;
   /** Where the node keeps artifact bytes. Absent, a capability that reads a widget's files is refused. */
   dataDir?: string;
 }
 
 /** The node's own answer to every field, read at the call so a service started a moment ago is the one reached. */
 export function capabilityInvokeDeps(
-  services: Pick<NodeServices, "runtime" | "conductor" | "serviceHost" | "packageJobs">,
+  services: Pick<NodeServices, "runtime" | "conductor" | "serviceHost" | "packageJobs"> & Partial<Pick<NodeServices, "projects">>,
 ): CapabilityInvokeDeps {
   return {
     db: services.runtime.db,
@@ -140,6 +146,7 @@ export function capabilityInvokeDeps(
     newId: services.conductor.newId,
     serviceHost: services.serviceHost,
     dataDir: services.runtime.dataDir,
+    guard: nodeOperationGuard(() => services.projects),
     ...(services.packageJobs === undefined ? {} : { packageJobs: services.packageJobs }),
   };
 }
@@ -451,7 +458,7 @@ export async function invokeCapability(
   const operationDigest = capabilityDigest(request.ref, request.args, context);
   const description = `${descriptor.summary} (${request.ref}, ${request.source})`;
   const policy = readExecutionPolicy({ db: deps.db, now }, deps.principalId);
-  const policyDecision = decideExecution({
+  const policyQuestion: ExecutionQuestion = {
     policy,
     action: { kind: "effect", category: descriptor.effectCategory, operationDigest },
     // A click, a sentence or a spoken command is the person asking; the policy still decides whether that is
@@ -463,7 +470,12 @@ export async function invokeCapability(
         : request.origin === undefined
           ? { kind: "interactive" }
           : { kind: "interactive", origin: request.origin },
-  });
+  };
+  const policyDecision = decideWithGrants(
+    { db: deps.db, principalId: deps.principalId, now, ...(request.conversationId === undefined ? {} : { conversationId: request.conversationId }) },
+    policyQuestion,
+    { kind: "capability", capabilityRef: request.ref, generation: served.generationId },
+  );
   // An approval answers the policy's question; it does not outrank a refusal the person set after the card was shown.
   const decided =
     approvedBy === undefined || policyDecision.kind === "deny"
@@ -480,6 +492,17 @@ export async function invokeCapability(
   }
   // Claimed as the call is decided, before anything is awaited, so no other call runs on the same press.
   if (decided.kind === "execute" && descriptor.effectCategory !== "read") request.frame?.spendPress();
+
+  // Judged once, before a card is raised or anything is sent; what a person then approved on its card is theirs.
+  if (approvedBy === undefined) {
+    const refusedByGuard = await guardrailRefusal(deps.guard, policy, {
+      effectCategory: descriptor.effectCategory,
+      intent: descriptor.summary,
+      operation: `Call the capability ${request.ref}`,
+      state: { capability: request.ref },
+    });
+    if (refusedByGuard !== undefined) return refused(403, "POLICY_REFUSED", `${refusedByGuard}; nothing was run`);
+  }
 
   if (decided.kind === "ask") {
     // `source` is for the receipt only; the digest covers the ref and the arguments, which are what would run.
@@ -514,6 +537,8 @@ export async function invokeCapability(
           ttlMs: APPROVAL_TTL_MS,
         },
       );
+      const offer = grantOfferFor(policyQuestion, { kind: "capability", capabilityRef: request.ref, generation: served.generationId });
+      if (offer !== undefined) saveGrantOffer(deps.db, { approvalId: approval.approvalId, principalId: deps.principalId, offer });
       return {
         approval,
         card: {
@@ -528,6 +553,7 @@ export async function invokeCapability(
           decider: approval.decider,
           decision: approval.decision,
           ...(request.origin === undefined ? {} : { origin: request.origin }),
+          ...(offer === undefined ? {} : { remember: offer }),
         } as Extract<MessageBlock, { type: "approval-card" }>,
       };
     };

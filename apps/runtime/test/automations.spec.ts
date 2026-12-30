@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { type CapabilityDescriptor, type Instant, type MessageRecord, type Notice, inboxResponseSchema } from "@clarkcant/contracts";
+import { type CapabilityDescriptor, type Instant, type MessageRecord, type Notice, MACHINE_SURFACES, MACHINE_SURFACE_HEADER, inboxResponseSchema } from "@clarkcant/contracts";
 import { matchDueSignals, registerCapability } from "@clarkcant/core";
 import { allRows, getTask, parseJson } from "@clarkcant/storage";
 
@@ -521,6 +521,59 @@ describe("a task set up in the conversation", () => {
     expect((await update({ intentId, change: "remove" })).text).toContain("Removed");
     expect((await list({})).text).toBe("Nothing is set up to happen on its own.");
     expect((await update({ intentId, change: "resume" })).text).toContain("Not changed");
+  });
+});
+
+describe("an emergency stop holds new work until the person lifts it", () => {
+  async function watchingTask(): Promise<string> {
+    registerCapability({ db: services.runtime.db, nodeId: services.runtime.identity.nodeId }, codeChange());
+    const conversationId = await createConversation();
+    await tools(conversationId).create({
+      summary: "Sửa issue được gắn nhãn",
+      topic: "github.issue.labeled",
+      action: "task",
+      goal: "Fix the issue",
+      folders: [{ path: project, access: "write" }],
+      allowedEffects: ["read", "local-write"],
+    });
+    return conversationId;
+  }
+
+  it("starts nothing while latched, across a restart, and says so once", async () => {
+    const conversationId = await watchingTask();
+    expect((await request("POST", "/stop")).status).toBe(200);
+    expect((await request("GET", "/stop")).body).toMatchObject({ stopped: true });
+
+    await request("POST", "/signals", labeled("a"));
+    await request("POST", "/signals", labeled("b"));
+    service?.tick();
+    shutdown();
+    boot();
+    registerCapability({ db: services.runtime.db, nodeId: services.runtime.identity.nodeId }, codeChange());
+    service?.tick();
+    expect(dispatched).toEqual([]);
+    expect(automationNotices()).toHaveLength(1);
+    expect(assistantTexts(conversationId).filter((text) => text.includes("không chạy cho"))).toHaveLength(1);
+
+    // Lifting it starts nothing on its own; the next fact does.
+    expect((await request("POST", "/stop/resume")).body).toMatchObject({ resumed: true });
+    service?.tick();
+    expect(dispatched).toEqual([]);
+    await request("POST", "/signals", labeled("c"));
+    service?.tick();
+    expect(dispatched).toHaveLength(1);
+  });
+
+  it("is never lifted by a program", async () => {
+    await request("POST", "/stop");
+    for (const surface of MACHINE_SURFACES) {
+      const refused = await handleRequest(deps, {
+        method: "POST", path: "/stop/resume", query: {}, body: "",
+        headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, [MACHINE_SURFACE_HEADER]: surface },
+      });
+      expect(refused.status, surface).toBe(403);
+    }
+    expect((await request("GET", "/stop")).body).toMatchObject({ stopped: true });
   });
 });
 

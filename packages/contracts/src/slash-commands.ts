@@ -32,6 +32,8 @@ import { instantSchema } from "./primitives.ts";
  * `/tray` changes what the person has brought to the composer: `/tray attach`, `/tray remove 2`, `/tray pin 1`,
  * `/tray clear`. The same app intents a press and a sentence reach; the files themselves stay where they are.
  *
+ * `/policy` lists the permissions the person asked to have remembered, each with a button that revokes it.
+ *
  * The node is the one place that decides what a command means; the composer offers the same list after `/`, so a
  * command is something a person can find rather than something they have to know.
  */
@@ -52,6 +54,7 @@ export const SLASH_COMMANDS = [
   "tools",
   "tray",
   "library",
+  "policy",
 ] as const;
 export const slashCommandSchema = z.enum(SLASH_COMMANDS);
 export type SlashCommand = z.infer<typeof slashCommandSchema>;
@@ -107,6 +110,8 @@ export const commandCardActionSchema = z.discriminatedUnion("kind", [
    * answer names that one). Sessions and what they run are left as they are.
    */
   z.strictObject({ kind: z.literal("develop-folder-forget"), root: z.string().min(1).max(1000) }),
+  /** Takes back a remembered permission, through `DELETE /permission-grants/{grantId}`. It only ever narrows. */
+  z.strictObject({ kind: z.literal("revoke-permission"), grantId: idSchema }),
 ]);
 export type CommandCardAction = z.infer<typeof commandCardActionSchema>;
 

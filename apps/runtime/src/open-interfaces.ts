@@ -764,11 +764,37 @@ export function openApiDocument(): Record<string, unknown> {
           responses: { ...refusals, "200": ok("{ ended: true, revoked }: how many tokens were withdrawn"), "400": ok("INVALID_SCHEMA"), "404": ok("RESOURCE_NOT_FOUND") },
         },
       },
+      "/permission-grants": {
+        get: {
+          summary: "Saved permissions",
+          description: "What the person asked to have remembered from an approval card. No route creates one.",
+          responses: { "200": ok("{ grants }"), ...refusals },
+        },
+      },
+      "/permission-grants/{grantId}": {
+        delete: {
+          summary: "Revoke a saved permission",
+          description: "The next matching effect is asked about again.",
+          parameters: [{ name: "grantId", in: "path", required: true, schema: { type: "string" } }],
+          responses: { ...refusals, "200": ok("{ revoked: true }"), "404": ok("RESOURCE_NOT_FOUND") },
+        },
+      },
       "/stop": {
+        get: {
+          summary: "Whether an emergency stop is holding new work back",
+          responses: { "200": ok("{ stopped, requestedAt? }"), ...refusals },
+        },
         post: {
           summary: "Emergency stop",
-          description: "Kills running commands, interrupts turns and stops background work and package jobs on this node.",
+          description: "Kills running commands, interrupts turns and stops background work and package jobs on this node. New automations and tasks are refused until resumed.",
           responses: { "200": ok("{ ok, stopped }"), ...refusals },
+        },
+      },
+      "/stop/resume": {
+        post: {
+          summary: "Allow new work again after an emergency stop",
+          description: "The person's own surface only. It restarts nothing that was stopped.",
+          responses: { "200": ok("{ stopped, resumed }"), ...refusals },
         },
       },
     },

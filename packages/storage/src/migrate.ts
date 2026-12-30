@@ -2663,6 +2663,39 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 65,
+    name: "permission_memory",
+    // Only new tables, which an older build never reads; it asks every time, as it always did.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- What the person chose to have remembered. Only their own answer on a host card writes a row.
+        CREATE TABLE permission_grants (
+          grant_id      TEXT PRIMARY KEY,
+          principal_id  TEXT NOT NULL,
+          document      TEXT NOT NULL,
+          created_at    TEXT NOT NULL,
+          expires_at    TEXT,
+          revoked_at    TEXT
+        );
+        CREATE INDEX idx_permission_grants_live ON permission_grants(principal_id) WHERE revoked_at IS NULL;
+
+        -- What a card offered to remember, kept by the node so an answer can never widen it.
+        CREATE TABLE permission_grant_offers (
+          approval_id   TEXT PRIMARY KEY,
+          principal_id  TEXT NOT NULL,
+          document      TEXT NOT NULL
+        );
+
+        -- What a task was for when its approval was asked, so a yes is not carried to work that has since changed.
+        CREATE TABLE approval_intents (
+          approval_id   TEXT PRIMARY KEY,
+          goal          TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {
