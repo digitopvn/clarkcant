@@ -99,6 +99,6 @@ function cannotUse(locale: "vi" | "en", label: string, code: ResourceRefusalCode
       : `I can no longer read “${label}”, which you pointed at in your editor, so I have not done anything. Point at it again, then ask again.`;
   }
   return code === "REFERENCE_STALE"
-    ? `“${label}” đã thay đổi sau khi bạn chỉ vào nó trong trình soạn mã nên tôi chưa làm gì. Bạn lưu tệp, chỉ lại rồi nói lại nhé.`
-    : `Tôi không còn đọc được “${label}” mà bạn đã chỉ vào trong trình soạn mã nên tôi chưa làm gì. Bạn chỉ lại rồi nói lại nhé.`;
+    ? `“${label}” đã thay đổi sau khi bạn chỉ vào nó trong trình soạn mã nên tui chưa làm gì. Bạn lưu tệp, chỉ lại rồi nói lại nhé.`
+    : `Tui không còn đọc được “${label}” mà bạn đã chỉ vào trong trình soạn mã nên tui chưa làm gì. Bạn chỉ lại rồi nói lại nhé.`;
 }

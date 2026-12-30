@@ -3,7 +3,7 @@ import { listProjects } from "@clarkcant/storage";
 import type { TaskServiceDeps } from "@clarkcant/core";
 
 /** Said at the end without changing what is asked. A project may be called such a word, so both readings are kept. */
-export const PLEASE = "(?:,? (?:nhé|nha|nhen|nhe|đi|với|luôn|please|thanks|(?:giúp|giùm|gium|hộ)(?: (?:mình|tôi|em|minh))?))";
+export const PLEASE = "(?:,? (?:nhé|nha|nhen|nhe|đi|với|luôn|please|thanks|(?:giúp|giùm|gium|hộ)(?: (?:tui|tui|tui|em|minh))?))";
 
 const VIETNAMESE = "(?:tiếng việt(?: nam)?|tieng viet|bản việt|vietnamese)";
 const ENGLISH = "(?:tiếng anh|tieng anh|bản anh|english)";
@@ -182,16 +182,16 @@ export function readmeTexts(language: "vi" | "en", files: readonly string[] = ["
   return {
     files: (all) => list(all, "và"),
     ask: (options) => `Có nhiều README khớp với lời bạn: ${list(options, "và")}. Bạn muốn thêm ảnh vào README nào?`,
-    tooMany: (project) => `Có nhiều README của ${project} khớp với lời bạn. Hãy nói lại kèm thư mục, ví dụ “README của packages/web trong ${project}”. Tôi chưa làm gì cả.`,
+    tooMany: (project) => `Có nhiều README của ${project} khớp với lời bạn. Hãy nói lại kèm thư mục, ví dụ “README của packages/web trong ${project}”. Tui chưa làm gì cả.`,
     none: (project, { what, have }, wish) => what === "part"
-      ? `Tôi không thấy README nào của “${wish.parts?.at(-1) ?? ""}” trong ${project}.${have.length ? ` Những phần có README là ${list(some(have), "và")}.` : ""} Tôi chưa làm gì cả.`
+      ? `Tui không thấy README nào của “${wish.parts?.at(-1) ?? ""}” trong ${project}.${have.length ? ` Những phần có README là ${list(some(have), "và")}.` : ""} Tui chưa làm gì cả.`
       : what === "language"
-        ? `${project} chưa có README ${wish.language === "vi" ? "tiếng Việt" : "tiếng Anh"}${wish.parts ? ` cho “${wish.parts.at(-1) ?? ""}”` : ""}${have[0] ? `, còn ${have[0]} viết bằng ngôn ngữ khác` : ""}. Tôi chưa thêm gì. Nếu bạn muốn thêm ảnh vào đó, hãy nói “README của ${wish.parts ? `${wish.parts.at(-1) ?? ""} trong ` : ""}${project}”.`
-        : `Git không theo dõi README.md nào trong ${project} nên tôi chưa có chỗ để thêm ảnh. Hãy tạo tệp này, commit rồi yêu cầu lại.`,
+        ? `${project} chưa có README ${wish.language === "vi" ? "tiếng Việt" : "tiếng Anh"}${wish.parts ? ` cho “${wish.parts.at(-1) ?? ""}”` : ""}${have[0] ? `, còn ${have[0]} viết bằng ngôn ngữ khác` : ""}. Tui chưa thêm gì. Nếu bạn muốn thêm ảnh vào đó, hãy nói “README của ${wish.parts ? `${wish.parts.at(-1) ?? ""} trong ` : ""}${project}”.`
+        : `Git không theo dõi README.md nào trong ${project} nên tui chưa có chỗ để thêm ảnh. Hãy tạo tệp này, commit rồi yêu cầu lại.`,
     other: (file) => `${file} vẫn giữ nguyên. Nếu muốn thêm ảnh vào cả tệp đó, hãy gửi lại ảnh và nói “cả hai README”.`,
-    alone: (file) => `Tôi chỉ thấy ${file} nên thêm ảnh vào đó.`,
-    ignored: (project) => `Git bỏ qua ảnh PNG trong mọi thư mục tôi có thể dùng ở ${project}, nên ảnh sẽ không nằm trong dự án. Hãy cho phép một thư mục trong .gitignore, commit rồi yêu cầu lại. Tôi chưa làm gì cả.`,
-    layout: (file, line) => `Tôi không xác định được một phần của ${file} kết thúc ở đâu${line ? `. Phần đó bắt đầu từ dòng ${String(line)}` : ""}, nên tôi chưa ghi gì. Hãy đóng thẻ hoặc khối mã đó, commit rồi yêu cầu lại.`,
+    alone: (file) => `Tui chỉ thấy ${file} nên thêm ảnh vào đó.`,
+    ignored: (project) => `Git bỏ qua ảnh PNG trong mọi thư mục tui có thể dùng ở ${project}, nên ảnh sẽ không nằm trong dự án. Hãy cho phép một thư mục trong .gitignore, commit rồi yêu cầu lại. Tui chưa làm gì cả.`,
+    layout: (file, line) => `Tui không xác định được một phần của ${file} kết thúc ở đâu${line ? `. Phần đó bắt đầu từ dòng ${String(line)}` : ""}, nên tui chưa ghi gì. Hãy đóng thẻ hoặc khối mã đó, commit rồi yêu cầu lại.`,
     invalid: "Hãy tự chọn một trong các README.",
     closed: "Câu hỏi đã đóng. Hãy gửi lại ảnh và yêu cầu lại.",
     title: `Bản nháp ${named}`,

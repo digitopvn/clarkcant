@@ -513,6 +513,10 @@ and conversation it was written in, and in the start screen for a first message.
 nothing is uploaded or sent because of it, and only the names of its files are kept, never a path or the contents. A
 message sent or cleared does not come back.
 
+In Vietnamese, Clark has one word for itself: **tui**. Every reply, spoken line, card and setting that is Clark speaking
+uses it, and the model is told the same. What Clark listens for accepts "tôi", "tui" and "mình", because people use all
+three. A button or message in the person's own voice, and "mình" meaning "your own", are not Clark speaking.
+
 ### 6.1 Header
 
 The default header should only have:

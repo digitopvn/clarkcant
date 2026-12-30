@@ -586,10 +586,10 @@ export function controlAppRefusalSay(kind: string, issues: readonly string[]): s
 }
 
 const NO_ACTIVE_HOST_SURFACE_SAY =
-  "Không có màn hình nào đang mở cuộc trò chuyện này để tôi thực hiện lệnh, nên tôi chưa làm gì cả.";
+  "Không có màn hình nào đang mở cuộc trò chuyện này để tui thực hiện lệnh, nên tui chưa làm gì cả.";
 
 const CANVAS_NOT_THEIRS_SAY: Record<AppIntentLocale, string> = {
-  vi: "Tôi chỉ đổi những gì trên canvas khi chính bạn nói với tôi ở đây, nên tôi chưa thay đổi gì cả.",
+  vi: "Tui chỉ đổi những gì trên canvas khi chính bạn nói với tui ở đây, nên tui chưa thay đổi gì cả.",
   en: "I only change what is on the canvas when you ask me here yourself, so nothing was changed.",
 };
 
@@ -599,9 +599,9 @@ const CANVAS_CHOICE_SAY =
   "If two or more could be meant, name them and ask which one. If none fits, say so.";
 
 const DEFERRED_SAY =
-  "Lệnh đã được gửi kèm câu trả lời này; màn hình sẽ thực hiện khi nhận được, nên tôi chưa xác nhận được là nó đã chạy.";
+  "Lệnh đã được gửi kèm câu trả lời này; màn hình sẽ thực hiện khi nhận được, nên tui chưa xác nhận được là nó đã chạy.";
 
-const TIMEOUT_SAY = "Lệnh đã được gửi tới màn hình nhưng tôi chưa nhận được xác nhận là nó đã chạy.";
+const TIMEOUT_SAY = "Lệnh đã được gửi tới màn hình nhưng tui chưa nhận được xác nhận là nó đã chạy.";
 
 /**
  * Let the agent do what a click or a spoken command already can, through the one shared app-intent

@@ -68,7 +68,7 @@ function agentMeant(jobs: readonly WorkView[], text: string, needsStop = false):
 
 /** What a stop was asked for, without the words of courtesy after it. */
 export const stopSubject = (text: string): string | undefined => STOP_REQUEST.exec(text.trim().normalize().replace(/[.!?]+$/u, "").trim())?.[1]
-  ?.replace(/(?:,? (?:please|lại|giúp tôi|giúp mình|đi|nhé))+$/iu, "").trim();
+  ?.replace(/(?:,? (?:please|lại|giúp tôi|giúp mình|giúp tui|đi|nhé))+$/iu, "").trim();
 
 /**
  * The job a spoken answer names: after the word “name”, a title, whose spelling and punctuation are kept although a
@@ -123,7 +123,7 @@ export function workStopTarget(
   const jobs = cancellableWork(input.conversationId);
   const meant = input.attached ? undefined : agentMeant(jobs, input.text);
   if (!request && meant === undefined) return;
-  const subject = (request?.[1] ?? "").replace(/,? (?:please|giúp tôi|giúp mình|đi|nhé)$/iu, "").trim();
+  const subject = (request?.[1] ?? "").replace(/,? (?:please|giúp tôi|giúp mình|giúp tui|đi|nhé)$/iu, "").trim();
   const blocks = input.attached && input.userMessageId ? references?.(input.conversationId, input.userMessageId) : undefined;
   const ref = blocks?.length === 1 ? blocks[0]?.reference : undefined;
   const name = subject.replace(/^(?:the )?(?:job|task|command|process|one about|công việc|việc|tác vụ|lệnh)\s+/iu, "");

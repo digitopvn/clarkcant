@@ -167,7 +167,7 @@ test("several things go out of the tray in one sentence, spoken or typed, and no
   await expect(rows(page)).toHaveCount(4);
 
   await voice.sayOnTheOrb("bỏ ảnh 2 và 9");
-  await expect(orb(page)).toContainText("Trong khay có 4 mục nên tôi chưa đổi gì", { timeout: 20_000 });
+  await expect(orb(page)).toContainText("Trong khay có 4 mục nên tui chưa đổi gì", { timeout: 20_000 });
   await expect(rows(page)).toHaveCount(4);
   await voice.sayOnTheOrb("bỏ ảnh 2 và 3");
   await expect(names(page)).toHaveText(["anh-1.png", "anh-4.png"], { timeout: 20_000 });

@@ -229,7 +229,7 @@ describe("asking Clark to stop work on another machine", { timeout: 60_000 }, ()
     // A folder both machines reach, so the second run could start here at once.
     setPreference(home.services.conductor, { principalId: identity.ownerPrincipalId, key: "workspace.roots", scope: "global", value: [home.root, gpu.root], source: "user" });
     const asksAgain = says(home, onHome, "Sao lâu vậy, chạy lại đi");
-    expect(await useTool(home, onHome, asksAgain, "run_on_machine", logs(gpu))).toContain("hãy bảo tôi dừng việc đó trước");
+    expect(await useTool(home, onHome, asksAgain, "run_on_machine", logs(gpu))).toContain("hãy bảo tui dừng việc đó trước");
     await useTool(home, onHome, asksAgain, "where_is_work", { task: taskId, stop: true });
     expect(await useTool(home, onHome, asksAgain, "run_on_machine", logs(gpu))).toContain("Nothing was started");
     expect(tasksOn(home)).toHaveLength(1);

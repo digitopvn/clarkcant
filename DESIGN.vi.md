@@ -511,6 +511,11 @@ chuyện nơi nó được viết, và trên màn hình bắt đầu nếu đó 
 không có gì được tải lên hay gửi đi vì nó, và chỉ tên tệp được giữ, không bao giờ giữ đường dẫn hay nội dung. Tin nhắn đã
 gửi hoặc đã xóa thì không quay lại.
 
+Trong tiếng Việt, Clark chỉ có một từ để xưng: **tui**. Mọi câu trả lời, câu đọc thành tiếng, thẻ và cài đặt là lời của
+Clark đều dùng từ này, và model cũng được dặn như vậy. Những gì Clark lắng nghe vẫn nhận cả "tôi", "tui" và "mình", vì
+người ta dùng cả ba. Nút hay tin nhắn là lời của người dùng, và chữ "mình" mang nghĩa "của chính bạn", không phải là Clark
+đang nói.
+
 ### 6.1 Header
 
 Header mặc định chỉ nên có:

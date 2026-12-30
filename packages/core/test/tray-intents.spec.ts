@@ -114,7 +114,7 @@ describe("short words about the context tray", () => {
   });
 
   it("answers for a place the tray does not have, and for an empty tray it was named in, instead of guessing", () => {
-    expect(read("bỏ ảnh thứ năm", 4)).toEqual({ kind: "refused", say: "Trong khay có 4 mục nên tôi chưa đổi gì." });
+    expect(read("bỏ ảnh thứ năm", 4)).toEqual({ kind: "refused", say: "Trong khay có 4 mục nên tui chưa đổi gì." });
     expect(matchAppIntent("remove item 3", { trayItems: 1, locale: "en" })).toEqual({
       kind: "refused",
       say: "The tray holds 1 thing, so nothing was changed.",
@@ -204,9 +204,9 @@ describe("several things out of the tray at once", () => {
   });
 
   it("takes nothing out when one of the numbers is not there, or when the one thing is what stays", () => {
-    const nothing = { kind: "refused", say: "Trong khay có 4 mục nên tôi chưa đổi gì." };
+    const nothing = { kind: "refused", say: "Trong khay có 4 mục nên tui chưa đổi gì." };
     for (const text of ["bỏ ảnh 2 và 9", "bỏ 5 ảnh cuối", "bỏ hết trừ ảnh 7"]) expect(read(text, 4), text).toEqual(nothing);
-    expect(read("bỏ hết trừ ảnh đầu", 1)).toEqual({ kind: "refused", say: "Trong khay có 1 mục nên tôi chưa đổi gì." });
+    expect(read("bỏ hết trừ ảnh đầu", 1)).toEqual({ kind: "refused", say: "Trong khay có 1 mục nên tui chưa đổi gì." });
   });
 
   it("is said back as the person said it", () => {

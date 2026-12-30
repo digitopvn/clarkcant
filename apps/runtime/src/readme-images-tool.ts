@@ -76,7 +76,7 @@ export function readmePlacement(text: string, count?: number) {
   const polite = /^((?:(?:hey |hi )?clark,? )?)(?:can|could|would|will) you (?:please )?/u;
   if (polite.test(request)) request = request.replace(polite, "$1").replace(/\?$/, "");
   request = request.replace(/[.!]$/, "").replace(/^((?:(?:hey |hi )?clark,? )?)i (?:want|need) (?=these|those|the |both|all )/u, "$1put ");
-  const action = /^(?:(?:(?:hey|hi) )?clark(?: ơi)?,? )?(?:(?:please|hãy|(?:giúp|giùm|nhờ)(?: (?:mình|tôi|em))?|làm ơn) )?(add|append|include|insert|put|embed|place|use|drop|thêm|chèn|đưa|gắn|bổ sung|nhét|dán|bỏ|cho) /u.exec(request);
+  const action = /^(?:(?:(?:hey|hi) )?clark(?: ơi)?,? )?(?:(?:please|hãy|(?:giúp|giùm|nhờ)(?: (?:mình|tôi|tui|em))?|làm ơn) )?(add|append|include|insert|put|embed|place|use|drop|thêm|chèn|đưa|gắn|bổ sung|nhét|dán|bỏ|cho) /u.exec(request);
   if (!action) return;
   // “Bỏ … trong README” and “drop … in the README” may just as well mean to take them out.
   const where = action[1] === "bỏ" || action[1] === "drop" ? "into|vào|vô" : "to|in|into|on|vào|vô|trong|lên";

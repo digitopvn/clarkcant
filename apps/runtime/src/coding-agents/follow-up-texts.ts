@@ -92,7 +92,7 @@ const VI: FollowUpTexts = {
     : `Bạn có muốn vẫn cho ${agent} bắt đầu không? Nó sẽ nhận dự án như lúc bạn giao việc.`,
   start: (agent) => `Vẫn cho ${agent} bắt đầu`,
   leave: "Thôi, bỏ việc này",
-  startedAnyway: (agent) => `${agent} đã bắt đầu. Có kết quả tôi sẽ báo ở đây.`,
+  startedAnyway: (agent) => `${agent} đã bắt đầu. Có kết quả tui sẽ báo ở đây.`,
   left: (agent) => `Đã bỏ việc này. ${agent} chưa bắt đầu gì.`,
   dropped: ({ first, agent }) => `${agent} không chờ ${first} nữa. Nó chưa bắt đầu gì.`,
   nothing: ({ first, agent }) => `${first} đã xong và không sửa tệp nào nên ${agent} không có gì để đọc. Nó chưa bắt đầu.`,

@@ -70,7 +70,7 @@ const BEFORE_A_REQUEST = [...ANSWERED, ...POLITE_BEFORE].sort((a, b) => b.length
 
 export function readNameRequest(text: string): NameRequest | undefined {
   if (text.length > 160) return undefined;
-  if (LISTED.test(foldRecallText(text).replace(/^(?:clark oi|nay clark|hey clark|ok|cho (?:toi|minh) hoi) /, "").replace(/ (?:vay|the|a|nhe|nha|roi|please|now)$/, ""))) {
+  if (LISTED.test(foldRecallText(text).replace(/^(?:clark oi|nay clark|hey clark|ok|cho (?:toi|minh|tui) hoi) /, "").replace(/ (?:vay|the|a|nhe|nha|roi|please|now)$/, ""))) {
     return { ask: "list", meant: "all" };
   }
   const tokens = tokensOf(text);

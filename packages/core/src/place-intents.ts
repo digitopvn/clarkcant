@@ -10,19 +10,19 @@
 import type { AppIntent, SettingsTab } from "@clarkcant/contracts";
 
 /** What may come before the asking without changing it. */
-const LEAD = /^(?:clark oi|nay clark|hey clark|clark|please|lam on|hay|can you|could you|would you|i want to|i would like to|i'd like to|toi muon|minh muon|cho toi|cho minh|giup toi|giup minh) (?=.)/;
+const LEAD = /^(?:clark oi|nay clark|hey clark|clark|please|lam on|hay|can you|could you|would you|i want to|i would like to|i'd like to|toi muon|minh muon|tui muon|cho toi|cho minh|cho tui|giup toi|giup minh|giup tui) (?=.)/;
 /** What may come after it. */
-const COURTESY = / (?:giup toi|giup minh|cho toi|cho minh|len|ra|di|nhe|nha|voi|please|for me|now)$/;
+const COURTESY = / (?:giup toi|giup minh|giup tui|cho toi|cho minh|cho tui|len|ra|di|nhe|nha|voi|please|for me|now)$/;
 
 /** Ways of asking to see a place. "Xem" alone is work ("xem cài đặt của máy chủ này"); asked to be shown, it is a place. */
 const GO = /^(?:mo ra|mo|vao|di toi|di den|chuyen den|chuyen toi|hien|open up|open|show me|show|go to|take me to|bring up|pull up|let me see) (?=.)/;
-const SHOWN = /^(?:cho toi xem|cho minh xem) (?=.)/;
+const SHOWN = /^(?:cho toi xem|cho minh xem|cho tui xem) (?=.)/;
 /** Ways of asking to return to one. */
 const BACK = /^(?:quay ve|quay lai|tro ve|tro lai|ve|go back to|back to|return to|take me back to) (?=.)/;
 
 /** The part of the app a name is for: "phần cài đặt", "the settings page". */
 const PART_BEFORE = /^(?:the|my|clark's|phan|bang|trang|man hinh|muc|cac) (?=.)/;
-const PART_AFTER = / (?:page|screen|panel|cua clark|cua toi|cua minh)$/;
+const PART_AFTER = / (?:page|screen|panel|cua clark|cua toi|cua minh|cua tui)$/;
 
 const SETTINGS = /^(?:cai dat|settings|preferences)$/;
 const NAMED_TAB = /^(?:cai dat (?<vi>.+)|(?<en>.+) settings)$/;

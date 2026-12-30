@@ -24,7 +24,7 @@ export function asksWhichWork(text: string): boolean {
   const words = plainWords(text);
   // “The second one” counts in an order the person has not been shown yet, so it is asked about too.
   return /^(?:(?:can|could|would|will) you )?(?:please )?(?:cancel|stop|abort|kill|terminate) (?:(?:this|that|the|my|a|one|current|running|background|active|coding|first|second|third|fourth|last|other) )*(?:job|task|process|command|agent|run|worker|one|it|that|this)(?: for me)?(?: please)?$/u.test(words)
-    || /^(?:(?:clark|ban|hay|lam on|vui long) )*(?:huy|dung|ngung|tat)(?: lai)?(?: giup (?:minh|toi))? (?:cai |con )?(?:(?:cong )?viec|tac vu|tien trinh|lenh|job|task|agent|tac tu|no|cai do|(?<=(?:cai|con) )(?:thu (?:nhat|hai|ba|tu)|dau tien|cuoi cung|con lai))(?: nen)?(?: thu (?:nhat|hai|ba|tu)| dau tien| cuoi cung| con lai)?(?: dang chay)?(?: do| nay| kia| ay)?(?: lai)?(?: giup (?:minh|toi))?(?: di| nhe| nhe di)?$/u.test(words);
+    || /^(?:(?:clark|ban|hay|lam on|vui long) )*(?:huy|dung|ngung|tat)(?: lai)?(?: giup (?:minh|toi|tui))? (?:cai |con )?(?:(?:cong )?viec|tac vu|tien trinh|lenh|job|task|agent|tac tu|no|cai do|(?<=(?:cai|con) )(?:thu (?:nhat|hai|ba|tu)|dau tien|cuoi cung|con lai))(?: nen)?(?: thu (?:nhat|hai|ba|tu)| dau tien| cuoi cung| con lai)?(?: dang chay)?(?: do| nay| kia| ay)?(?: lai)?(?: giup (?:minh|toi|tui))?(?: di| nhe| nhe di)?$/u.test(words);
 }
 
 type Host = Pick<NodeServices, "runtime" | "conductor">;

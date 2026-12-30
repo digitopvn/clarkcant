@@ -12,10 +12,10 @@ import { asksWhether, splitTurnVerb, type TurnVerb } from "./turn-words.ts";
 type CanvasIntentKind = Extract<AppIntentKind, `canvas.${string}` | "nav.conversation">;
 
 /** The canvas, as the thing something is done to. */
-const IT = "(?:the |this |my |cai )?canvas(?: nay| cua (?:toi|minh))?";
+const IT = "(?:the |this |my |cai )?canvas(?: nay| cua (?:toi|minh|tui))?";
 const ON_IT = `(?: (?:tren|trong|o|cua|on|in|of) ${IT})`;
 const THINGS = "(?: (?:tat ca|toan bo|het|moi|cac|nhung|may|all|all of|the|these|them|everything|things?|items?|cards?|muc|thu|cai|nay))*";
-const CHOSEN = "(?:(?:cac|nhung|may) )?(?:(?:muc|cai|thu|the) )?(?:(?:da|dang|vua|toi|minh|duoc) )*chon(?: (?:nay|do))?|(?:the )?(?:selection|selected(?: (?:items|cards|things|ones))?)|(?:what|the (?:items|ones|things)) (?:i|i ve|i have|that i) (?:just )?(?:selected|chose|picked)";
+const CHOSEN = "(?:(?:cac|nhung|may) )?(?:(?:muc|cai|thu|the) )?(?:(?:da|dang|vua|toi|minh|tui|duoc) )*chon(?: (?:nay|do))?|(?:the )?(?:selection|selected(?: (?:items|cards|things|ones))?)|(?:what|the (?:items|ones|things)) (?:i|i ve|i have|that i) (?:just )?(?:selected|chose|picked)";
 /** "Dọn hết canvas" may well be to clear it away, so that is Clark's to read. */
 const TIDY = "(?:tu )?(?:sap xep|xep|don dep|don gon|thu don|bo tri|can chinh|don(?! (?:het|tat ca|toan bo|moi thu)))(?: lai)?|tidy(?: up)?|clean up|re ?arrange|arrange|organi[sz]e|auto ?arrange|straighten(?: up| out)?";
 const NEATLY = "(?: (?:lai|cho|gon|gang|gon gang|ngan nap|up|neatly|nicely|again))*";
@@ -46,7 +46,7 @@ const HERE: readonly (readonly [CanvasIntentKind, RegExp])[] = [
 ];
 /** "Lấy lại mục vừa xóa": what was removed, and not whatever was changed last. "Put it back" may be about a move. */
 const REMOVED = new RegExp(
-  `^(?:(?:lay|mo|tra|dua) lai|khoi phuc)(?: (?:cai|muc|thu|the|ghi chu|anh|nhung|cac|may|thu do))*(?: (?:ma )?(?:toi|minh|ban))? (?:vua(?: moi)?|da|moi) (?:xoa|go|bo)(?: di)?${ON_IT}?$` +
+  `^(?:(?:lay|mo|tra|dua) lai|khoi phuc)(?: (?:cai|muc|thu|the|ghi chu|anh|nhung|cac|may|thu do))*(?: (?:ma )?(?:toi|minh|tui|ban))? (?:vua(?: moi)?|da|moi) (?:xoa|go|bo)(?: di)?${ON_IT}?$` +
     `|^(?:restore|undelete|bring back|put back)(?: (?:the|that|my|last))* (?:(?:removed|deleted)(?: (?:item|card|note|thing|one))?s?|(?:(?:item|card|note|thing|one)s? )?(?:(?:that|which) )?(?:i|you) (?:just )?(?:removed|deleted)|what (?:i|you) (?:just )?(?:removed|deleted))${ON_IT}?$`,
 );
 /** "Gõ", typed, is written with another mark than "gỡ", taken off: what the person typed is nothing that was removed. */
@@ -78,8 +78,8 @@ export function canvasViewOf(sentence: string, here: boolean): CanvasView | unde
  * "ghi chú khách mời đâu rồi". "Tìm …" and "… ở đâu" are also questions about the world, so those have to say what kind of
  * thing it is, as "tìm ghi chú khách mời" does.
  */
-const GO_TO = /^(?:(?:mo|cho xem|cho coi|xem|coi|nhin|den|toi|qua|sang|ve)(?: lai)?|(?:dua|dan) (?:toi|minh) (?:den|toi|qua|sang|ve)|(?:chuyen|nhay|di) (?:sang|den|toi|qua|ve)|phong (?:to|vao)|zoom (?:vao|to|into|in on|on)|open(?: up)?|show(?: me)?|let me see|look at|(?:bring|pull) up|(?:go|get|jump|switch|take me|get me|bring me)(?: back)? to|focus on) (?:cho )?(.+)$/;
-const LOOK_FOR = /^(?:tim(?: lai)?(?: (?:giup|cho) (?:toi|minh))?|kiem|find(?: me)?|look for|where is|where s) (.+)$|^(.+?) (?:nam )?(?:o dau|dau)(?: (?:roi|mat|nhi|vay|the|ay|day|ta))*$/;
+const GO_TO = /^(?:(?:mo|cho xem|cho coi|xem|coi|nhin|den|toi|qua|sang|ve)(?: lai)?|(?:dua|dan) (?:toi|minh|tui) (?:den|toi|qua|sang|ve)|(?:chuyen|nhay|di) (?:sang|den|toi|qua|ve)|phong (?:to|vao)|zoom (?:vao|to|into|in on|on)|open(?: up)?|show(?: me)?|let me see|look at|(?:bring|pull) up|(?:go|get|jump|switch|take me|get me|bring me)(?: back)? to|focus on) (?:cho )?(.+)$/;
+const LOOK_FOR = /^(?:tim(?: lai)?(?: (?:giup|cho) (?:toi|minh|tui))?|kiem|find(?: me)?|look for|where is|where s) (.+)$|^(.+?) (?:nam )?(?:o dau|dau)(?: (?:roi|mat|nhi|vay|the|ay|day|ta))*$/;
 /** Something new, or the app's own conversation: neither is a thing on the canvas. */
 const NOT_ONE = /^(?:mot|them|a|an|another|new|some)(?: |$)|^(?:the |cai |cuoc )*(?:tro chuyen|hoi thoai|conversation|chat)$/;
 
@@ -92,8 +92,8 @@ function namedIn(text: string, folded: string, sentence: string, recalls: Canvas
   return recalls(canvasQuery) ? { kind: "canvas.focus", canvasQuery } : undefined;
 }
 
-export const CANVAS_ASKED = /^(?:(?:clark oi|nay clark|hey clark|ok clark|clark|oi|please|hay|lam on|vui long|giup toi|giup minh|cho toi|cho minh|(?:toi|minh) (?:muon|can)|can you|could you|would you|will you|i want to|i d like to|let s|lets|now|gio|bay gio|ok|okay|roi) )+/;
-export const CANVAS_POLITE = /(?: (?:giup toi|giup minh|cho toi|cho minh|di|nhe|nha|voi|nao|a|duoc khong|please|for me|now|thanks|thank you))+$/;
+export const CANVAS_ASKED = /^(?:(?:clark oi|nay clark|hey clark|ok clark|clark|oi|please|hay|lam on|vui long|giup toi|giup minh|giup tui|cho toi|cho minh|cho tui|(?:toi|minh|tui) (?:muon|can)|can you|could you|would you|will you|i want to|i d like to|let s|lets|now|gio|bay gio|ok|okay|roi) )+/;
+export const CANVAS_POLITE = /(?: (?:giup toi|giup minh|giup tui|cho toi|cho minh|cho tui|di|nhe|nha|voi|nao|a|duoc khong|please|for me|now|thanks|thank you))+$/;
 /** The person's own spelling of a stretch of the folded sentence, so what is said back to them keeps its tone marks. */
 export function canvasWordsAsWritten(text: string, folded: string, part: string): string {
   const [words, plain, wanted] = [text.trim().split(/\s+/), folded.split(" "), part.split(" ")];

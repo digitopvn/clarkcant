@@ -355,7 +355,7 @@ describe("the read-back follows the stored UI language", () => {
     const click = await request("POST", "/app-intents", { kind: "settings.open", source: "click" });
     expect(click.status).toBe(200);
     const decision = json(click).decision as { readBack: string };
-    expect(decision.readBack).toBe("Tôi mở Cài đặt nhé.");
+    expect(decision.readBack).toBe("Tui mở Cài đặt nhé.");
   });
 
   it("answers a click in English once the UI language preference is set", async () => {
@@ -409,7 +409,7 @@ describe("the read-back follows the stored UI language", () => {
 
   it("says the same in Vietnamese by default", async () => {
     const { first, again } = await answerTwice("denied");
-    expect((json(first).decision as { say: string }).say).toBe("Tôi đã bỏ qua câu lệnh đó.");
+    expect((json(first).decision as { say: string }).say).toBe("Tui đã bỏ qua câu lệnh đó.");
     expect(json(again)).toMatchObject({ code: "CONFIRMATION_ALREADY_USED", message: "Lời xác nhận này đã được dùng rồi." });
   });
 
@@ -436,16 +436,16 @@ describe("the page's report on an agent-issued action", () => {
     kind: "intent" as const,
     intent: { kind: "settings.open" as const },
     requiresConfirmation: false as const,
-    readBack: "Tôi mở Cài đặt nhé.",
+    readBack: "Tui mở Cài đặt nhé.",
     controlId,
   });
 
   it("settles the action the agent's tool is waiting on, once", async () => {
     services.hostControl.expect(decision("ctl-1"));
     const waiting = services.hostControl.wait("ctl-1");
-    const reported = await request("POST", "/app-intents/host-control/ctl-1", { ran: true, say: "Tôi mở Cài đặt nhé." });
+    const reported = await request("POST", "/app-intents/host-control/ctl-1", { ran: true, say: "Tui mở Cài đặt nhé." });
     expect(reported.status).toBe(200);
-    expect(await waiting).toEqual({ ran: true, say: "Tôi mở Cài đặt nhé." });
+    expect(await waiting).toEqual({ ran: true, say: "Tui mở Cài đặt nhé." });
 
     const again = await request("POST", "/app-intents/host-control/ctl-1", { ran: true, say: "" });
     expect(again.status).toBe(404);

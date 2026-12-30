@@ -112,7 +112,7 @@ describe("forgetting a note by saying what it is about", () => {
     keep(short);
     await say("quên chuyện hôm qua họp trễ đi");
     expect(asked).toEqual(["quên chuyện hôm qua họp trễ đi"]);
-    expect(await say("xóa ghi nhớ về trà")).toContain("Mình không có ghi nhớ nào về điều đó");
+    expect(await say("xóa ghi nhớ về trà")).toContain("Tui không có ghi nhớ nào về điều đó");
     expect(kept()).toEqual([short]);
   });
 

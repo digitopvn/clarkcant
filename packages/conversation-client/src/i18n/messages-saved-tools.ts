@@ -26,9 +26,9 @@ export const MESSAGES_SAVED_TOOLS_VI = {
   "savedTools.cancel": "Huỷ",
   "savedTools.working": "Đang làm…",
 
-  "savedTools.intent.unavailable": "Bản dựng này không mở được công cụ đã lưu, nên tôi chưa làm gì cả.",
-  "savedTools.intent.nothingToSave": "Cuộc trò chuyện này chưa có widget tổng hợp nào để lưu, nên tôi chưa mở gì cả.",
-  "savedTools.intent.savingOpen": "Tôi mở phần lưu widget bạn đang mở hoặc đang chọn thành công cụ. Chưa có gì được lưu cho đến khi bạn bấm Lưu.",
+  "savedTools.intent.unavailable": "Bản dựng này không mở được công cụ đã lưu, nên tui chưa làm gì cả.",
+  "savedTools.intent.nothingToSave": "Cuộc trò chuyện này chưa có widget tổng hợp nào để lưu, nên tui chưa mở gì cả.",
+  "savedTools.intent.savingOpen": "Tui mở phần lưu widget bạn đang mở hoặc đang chọn thành công cụ. Chưa có gì được lưu cho đến khi bạn bấm Lưu.",
 
   // Saving
   "savedTools.save.title": "Lưu thành công cụ",

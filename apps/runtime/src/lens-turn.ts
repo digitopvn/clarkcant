@@ -23,7 +23,7 @@ const ranged = (text: string): string =>
 
 const UNDO = /^(?:hoan tac|hoan tac lua chon|quay lai lua chon truoc|tra lai nhu cu|undo|undo that|undo it|undo the selection|undo the choice|back to the previous choice)$/;
 const NOTHING = /^(?:bo chon|bo chon het|bo chon tat ca|bo het|khong chon gi|chon lai tu dau|clear|clear it|clear the selection|clear the choice|deselect|deselect all|deselect everything|unselect all|unselect everything|select nothing|choose nothing|start over)$/;
-const TAKE = /^(?:(?:lay ra|lay|giu lai|giu|danh dau|to sang|chon|(?:toi |minh )?(?:muon|can)|cho (?:toi|minh)|la|lai|take|keep|highlight|mark|use|dung|just|only|chi|grab|get|give me|i want|i need|i d like|i ll take|con(?= so )) )+/;
+const TAKE = /^(?:(?:lay ra|lay|giu lai|giu|danh dau|to sang|chon|(?:toi |minh )?(?:muon|can)|cho (?:toi|minh|tui)|la|lai|take|keep|highlight|mark|use|dung|just|only|chi|grab|get|give me|i want|i need|i d like|i ll take|con(?= so )) )+/;
 const ADD = /^(?:lay them|chon them|them ca|them|va ca|va|ca|cho them|cho|add|also|plus|and) (.+)$/;
 const ADDED = /(?: (?:nua|vao|too|as well))+$/;
 /** Said of the choice whatever else the word can mean. */
@@ -52,12 +52,12 @@ const NOT_A_MARK = new Set([
 const AFTER = /^(?:nghin|ngan|trieu|ty|ti|dong|do|thang|nam|tuan|ngay|gio|phut|giay|phan|lan|cai|tam|buc|nay|kia|ay|percent|days?|weeks?|months?|years?|hours?|minutes?|dollars?|times|ones?|things?|of)$/;
 const DOCUMENT = "(?:(?:the|this|that|our|my|your|an?|ban|cai|file|tep|cuon|quyen) ){0,2}(?:hop dong|tai lieu|van ban|bao cao|nghi dinh|thong tu|luat|quy dinh|quy che|dieu le|dieu khoan|bien ban|phu luc|hoa don|de xuat|ke hoach|chinh sach|noi quy|sach|giao trinh|huong dan|pdf|readme|email|contract|agreement|document|report|policy|proposal|plan|spec|invoice|appendix|law|book|paper|article|guide|manual|handbook|letter|terms)";
 /** "Mục 3 của hợp đồng", "item 3 in the contract": the number is one of the document's own and not of the screen. */
-const IN_A_DOCUMENT = new RegExp(`^(?:cua (?!(?:canvas|man hinh|bang|danh sach|toi|minh|may|nhung|cac|cai)(?: |$))|(?:o )?(?:trong|in|inside|from|under) ${DOCUMENT}(?: |$))`);
+const IN_A_DOCUMENT = new RegExp(`^(?:cua (?!(?:canvas|man hinh|bang|danh sach|toi|minh|tui|may|nhung|cac|cai)(?: |$))|(?:o )?(?:trong|in|inside|from|under) ${DOCUMENT}(?: |$))`);
 /** The same said the other way round: "trong hợp đồng, mục 3", "theo hợp đồng thì mục 3". */
 const UNDER_A_DOCUMENT = new RegExp(`(?:^| )(?:trong|theo|o|in|from|under) ${DOCUMENT}(?: (?:nay|do|kia|ay|thi|co|what|does|is|says?|the)){0,3}$`);
 /** "Thêm" is more and "chung" is common, so these are read as they are written. "Chúng tôi" is us. */
-const THEM = /(?:^| )(?:chúng(?! (?:tôi|ta|mình|tớ|em|con|cháu)(?: |$))|cả hai|them|both)(?: |$)/;
-const THEM_UNMARKED = /(?:^| )(?:chung(?! (?:toi|ta|minh|to|em|con|chau|cu)(?: |$))|ca hai|them|both)(?: |$)/;
+const THEM = /(?:^| )(?:chúng(?! (?:tôi|ta|mình|tui|tớ|em|con|cháu)(?: |$))|cả hai|them|both)(?: |$)/;
+const THEM_UNMARKED = /(?:^| )(?:chung(?! (?:toi|ta|minh|tui|to|em|con|chau|cu)(?: |$))|ca hai|them|both)(?: |$)/;
 const ONLY_THEM = /^(?:chung|chung no|them|both|ca hai)$/;
 /** Whether what was chosen is spoken of: "so sánh chúng", "compare them", "gửi cả hai cho Nam". */
 function speaksOfThem(text: string): boolean {
@@ -269,13 +269,13 @@ function refusals(lens: TurnLens, locale: "vi" | "en"): { unknown: (numbers: num
       none: `That leaves no number to choose. ${available}`,
     };
   }
-  const available = there === "" ? "Không còn số nào đúng nữa. Bạn nói “đánh số lại” để tôi đánh số mới nhé." : `Đang có số ${there}.`;
+  const available = there === "" ? "Không còn số nào đúng nữa. Bạn nói “đánh số lại” để tui đánh số mới nhé." : `Đang có số ${there}.`;
   return {
-    unknown: (numbers) => `Không có số ${sayNumbers(numbers, "vi")} nên tôi chưa chọn gì. ${available}`,
-    repeated: (numbers) => `Bạn nói số ${sayNumbers(numbers, "vi")} hai lần nên tôi chưa chọn gì. ${available}`,
-    gone: (numbers) => `Số ${sayNumbers(numbers, "vi")} không còn chỉ đúng mục lúc đầu nữa nên tôi chưa làm gì. ${there === "" ? available : `${available} Bạn nói “đánh số lại” nếu muốn số mới nhé.`}`,
-    either: (one, [first, second]) => `Bạn muốn nói số ${one}, hay số ${first} và số ${second}? Tôi chưa chọn gì.`,
-    one: `Mỗi lần tôi chỉ chia ô được một mục nên tôi chưa chia gì. ${available}`,
+    unknown: (numbers) => `Không có số ${sayNumbers(numbers, "vi")} nên tui chưa chọn gì. ${available}`,
+    repeated: (numbers) => `Bạn nói số ${sayNumbers(numbers, "vi")} hai lần nên tui chưa chọn gì. ${available}`,
+    gone: (numbers) => `Số ${sayNumbers(numbers, "vi")} không còn chỉ đúng mục lúc đầu nữa nên tui chưa làm gì. ${there === "" ? available : `${available} Bạn nói “đánh số lại” nếu muốn số mới nhé.`}`,
+    either: (one, [first, second]) => `Bạn muốn nói số ${one}, hay số ${first} và số ${second}? Tui chưa chọn gì.`,
+    one: `Mỗi lần tui chỉ chia ô được một mục nên tui chưa chia gì. ${available}`,
     none: `Như vậy thì không còn số nào để chọn. ${available}`,
   };
 }

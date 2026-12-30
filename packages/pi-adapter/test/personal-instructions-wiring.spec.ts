@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { RealPiAdapter, type RealPiAdapterOptions } from "../src/index.ts";
+import { RealPiAdapter, type RealPiAdapterOptions, SELF_WORD_INSTRUCTION } from "../src/index.ts";
 
 /**
  * The personal-instructions callback, wired into the real adapter.
@@ -109,7 +109,7 @@ function adapterWith(
 }
 
 describe("the callback reaches the loader as an inline extension", () => {
-  it("registers exactly one named, hidden factory", async () => {
+  it("registers the callback's factory named and hidden, after the one for Clark's own words", async () => {
     const sdk = stubSdk();
     await adapterWith(sdk, () => "Prefer concise answers.").createWorkerSession({
       goal: "g",
@@ -119,19 +119,35 @@ describe("the callback reaches the loader as an inline extension", () => {
 
     const options = sdk.loaderOptions.at(0);
     const factories = options?.extensionFactories as { name?: string; hidden?: boolean }[] | undefined;
-    expect(factories).toHaveLength(1);
-    expect(factories?.[0]?.name).toBe("clark-personal-instructions");
+    expect(factories?.map((factory) => factory.name)).toEqual(["clark-self-word", "clark-personal-instructions"]);
     // Hidden, so a list of "extensions on this machine" does not invite somebody to disable the feature
     // they just configured.
-    expect(factories?.[0]?.hidden).toBe(true);
+    expect(factories?.every((factory) => factory.hidden === true)).toBe(true);
   });
 
-  it("registers no factory at all when nothing supplies instructions", async () => {
+  it("tells the model Clark's word for itself once, before whatever the person added", async () => {
+    const sdk = stubSdk();
+    await adapterWith(sdk, () => "Gọi mình là em.").createWorkerSession({ goal: "g", projectRoots: [], allowedCapabilityRefs: [] });
+    type Handler = (event: { systemPrompt: string }) => { systemPrompt: string };
+    const handlers: Handler[] = [];
+    for (const entry of sdk.loaderOptions.at(0)?.extensionFactories as { factory: (api: unknown) => void }[]) {
+      entry.factory({ on: (_event: string, handler: Handler) => void handlers.push(handler) });
+    }
+    const run = (prompt: string) => handlers.reduce((current, handler) => handler({ systemPrompt: current }).systemPrompt, prompt);
+
+    const prompt = run(run(BASE_PROMPT));
+
+    expect(prompt.startsWith(BASE_PROMPT)).toBe(true);
+    expect(prompt.split(SELF_WORD_INSTRUCTION)).toHaveLength(2);
+    expect(prompt.indexOf(SELF_WORD_INSTRUCTION)).toBeLessThan(prompt.indexOf("Gọi mình là em."));
+  });
+
+  it("registers only Clark's own words when nothing supplies instructions", async () => {
     const sdk = stubSdk();
     await adapterWith(sdk).createWorkerSession({ goal: "g", projectRoots: [], allowedCapabilityRefs: [] });
-    // An absent callback is the state of a node with no personal instructions configured, and the loader
-    // should be exactly as it was rather than carrying a factory that contributes nothing.
-    expect(sdk.loaderOptions.at(0)?.extensionFactories).toBeUndefined();
+    // An absent callback is the state of a node with no personal instructions configured: nothing is carried for it.
+    const factories = sdk.loaderOptions.at(0)?.extensionFactories as { name?: string }[];
+    expect(factories.map((factory) => factory.name)).toEqual(["clark-self-word"]);
   });
 
   it("registers a before_agent_start handler, which is the hook the section is appended in", async () => {
@@ -159,7 +175,7 @@ describe("an isolated session loads nothing from the machine", () => {
 
     const options = sdk.loaderOptions.at(0) ?? {};
     for (const flag of DISCOVERY) expect(options[flag], flag).toBe(true);
-    expect(options.extensionFactories).toHaveLength(1);
+    expect(options.extensionFactories).toHaveLength(2);
   });
 
   it("holds what the SDK discovers to the session's guard before a prompt is built from it", async () => {

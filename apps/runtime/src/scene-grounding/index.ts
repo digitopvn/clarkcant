@@ -74,7 +74,7 @@ export function meantByTurn(services: Host, input: MeantInput): MeantTurn {
   const asked = takePictureQuestion(conversationId, deps.now);
   const offered = asked === undefined ? [] : filesOf(asked.attachmentIds);
   const chosen = offered.length === 0 ? undefined : chosenPictures(input.text, offered);
-  if (chosen === "off") return { kind: "say", say: deps.locale === "en" ? "OK, I have not used any of them." : "Được, tôi không dùng ảnh nào cả.", marks: NOTHING };
+  if (chosen === "off") return { kind: "say", say: deps.locale === "en" ? "OK, I have not used any of them." : "Được, tui không dùng ảnh nào cả.", marks: NOTHING };
   if (asked !== undefined && chosen !== undefined) {
     const pictures = chosen.flatMap((at) => offered[at] ?? []);
     const beside = { request: asked.sentence, pictures: pictures.map(({ filename }) => filename) };

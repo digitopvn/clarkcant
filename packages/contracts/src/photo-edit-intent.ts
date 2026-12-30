@@ -13,7 +13,7 @@ const WRITTEN: Readonly<Record<string, string>> = {
   anh: "ảnh", toi: "tối", bo: "bỏ", nen: "nền", vung: "vùng", qua: "qua", khoi: "khỏi", va: "và", roi: "rồi", tay: "tẩy", gi: "gì",
 };
 
-const ME = `(?:toi${OTHER_WORD}?|minh|em)`;
+const ME = `(?:toi${OTHER_WORD}?|minh|tui|em)`;
 const PHOTO = "(?:(?:(?:this|the|my|that) )?(?:photo|image|picture|pic)|(?:(?:tam|buc|cai) )?(?:hinh anh|anh|hinh)(?: nay| do)?)";
 const IT = `(?:${PHOTO}|it|this)`;
 /** How much, when it is said with a word. Nothing said is an ordinary step. */

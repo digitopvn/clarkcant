@@ -519,7 +519,7 @@ function containsPhrase(words: readonly string[], phrase: string): boolean {
 function tabRefusal(locale: AppIntentLocale): string {
   return locale === "en"
     ? `I am not sure which tab you want to open. The tabs available are: ${settingsTabLabelList("en")}.`
-    : `Tôi chưa rõ bạn muốn mở tab nào. Các tab đang có: ${settingsTabLabelList("vi")}.`;
+    : `Tui chưa rõ bạn muốn mở tab nào. Các tab đang có: ${settingsTabLabelList("vi")}.`;
 }
 
 /**
@@ -720,15 +720,15 @@ const TOOL_OPENERS: readonly string[] = ["mo cong cu ", "mo lai cong cu ", "open
 const NAME_BEFORE_TOOL = /^open (?:my|the) (.+) tool$/u;
 
 /** Words around a request that change nothing about it, in the bare spelling. */
-const ASKED_KINDLY = /^(?:(?:(?:hey )?clark(?: oi)?|hay|lam on|giup (?:toi|minh)|please|can you|could you)[, ]+)*(?:cho (?:toi|minh) (?=xem |mo ))?/u;
-const SAID_KINDLY = /(?:,? (?:giup (?:toi|minh|em)|nhe|nha|di|a|please|for me))+$/u;
+const ASKED_KINDLY = /^(?:(?:(?:hey )?clark(?: oi)?|hay|lam on|giup (?:toi|minh|tui)|please|can you|could you)[, ]+)*(?:cho (?:toi|minh|tui) (?=xem |mo ))?/u;
+const SAID_KINDLY = /(?:,? (?:giup (?:toi|minh|tui|em)|nhe|nha|di|a|please|for me))+$/u;
 /** "Lưu bảng này thành công cụ", "keep this as a tool": what is shown is kept, whatever it is called. */
 const SAVE_THIS = new RegExp(
   "^(?:(?:luu|giu)(?: lai)?(?: (?:(?:cai|bang|ban|widget|mini-app|bieu do) (?:nay|do)|no))?(?: lai)? (?:thanh|lam)(?: mot)? cong cu(?: de (?:dung|xai) lai)?|luu(?: lai)? cong cu nay"
   + "|(?:save|keep) (?:this|it|that)(?: (?:table|widget|mini-app|view|chart))? as (?:a|my)(?: reusable)? tool(?: (?:i can|to) reuse)?|save this tool)$", "u",
 );
 const SHOW_SAVED = new RegExp(
-  "^(?:(?:mo|xem)(?: giup (?:toi|minh))? (?:(?:cac|nhung) )?cong cu (?:(?:toi|minh) )?da luu|(?:open|show)(?: me)? (?:my saved tools|the saved tools|(?:the )?tools i(?:'ve| have)? saved))$", "u",
+  "^(?:(?:mo|xem)(?: giup (?:toi|minh|tui))? (?:(?:cac|nhung) )?cong cu (?:(?:toi|minh|tui) )?da luu|(?:open|show)(?: me)? (?:my saved tools|the saved tools|(?:the )?tools i(?:'ve| have)? saved))$", "u",
 );
 
 /** How many tools a question offers. The rest are found by typing more of the name. */
@@ -775,7 +775,7 @@ export function savedToolNamed(asked: string, targets: readonly SavedToolTarget[
     say:
       locale === "en"
         ? `You have no saved tool called “${named}”, so nothing was opened. Type /tools to see the ones you saved.`
-        : `Bạn chưa lưu công cụ nào tên “${named}”, nên tôi chưa mở gì cả. Gõ /tools để xem các công cụ đã lưu.`,
+        : `Bạn chưa lưu công cụ nào tên “${named}”, nên tui chưa mở gì cả. Gõ /tools để xem các công cụ đã lưu.`,
   };
 }
 

@@ -286,14 +286,14 @@ describe("the README of a part of the project", () => {
   it("says which parts have a README when none fits, and starts nothing", async () => {
     project(monorepo);
     await send("Thêm mấy ảnh này vào README của gói mobile trong Atlas", shots().map(({ ref }) => ref));
-    expect(lastText()).toBe("Tôi không thấy README nào của “mobile” trong Atlas. Những phần có README là packages/core và packages/web. Tôi chưa làm gì cả.");
+    expect(lastText()).toBe("Tui không thấy README nào của “mobile” trong Atlas. Những phần có README là packages/core và packages/web. Tui chưa làm gì cả.");
     expect(taskIds()).toEqual([]);
   });
 
   it("says how to ask for the part's own README when it has none in that language", async () => {
     project(monorepo);
     await send("Thêm mấy ảnh này vào README tiếng Việt của gói web trong Atlas", shots().map(({ ref }) => ref));
-    expect(lastText()).toBe("Atlas chưa có README tiếng Việt cho “web”, còn packages/web/README.md viết bằng ngôn ngữ khác. Tôi chưa thêm gì. Nếu bạn muốn thêm ảnh vào đó, hãy nói “README của web trong Atlas”.");
+    expect(lastText()).toBe("Atlas chưa có README tiếng Việt cho “web”, còn packages/web/README.md viết bằng ngôn ngữ khác. Tui chưa thêm gì. Nếu bạn muốn thêm ảnh vào đó, hãy nói “README của web trong Atlas”.");
     expect(taskIds()).toEqual([]);
   });
 
@@ -320,14 +320,14 @@ describe("a README Clark does not write into", () => {
   it("is named with the line that has no certain end", async () => {
     project({ "README.md": "# Atlas\n\nMaps.\n\n<table>\n<tr><td>One</td></tr>\n\n## Install\n\nRun it.\n" });
     await send("Thêm mấy ảnh này vào README của Atlas", shots().map(({ ref }) => ref));
-    expect(lastText()).toBe("Tôi không xác định được một phần của README.md kết thúc ở đâu. Phần đó bắt đầu từ dòng 5, nên tôi chưa ghi gì. Hãy đóng thẻ hoặc khối mã đó, commit rồi yêu cầu lại.");
+    expect(lastText()).toBe("Tui không xác định được một phần của README.md kết thúc ở đâu. Phần đó bắt đầu từ dòng 5, nên tui chưa ghi gì. Hãy đóng thẻ hoặc khối mã đó, commit rồi yêu cầu lại.");
     expect(taskIds()).toEqual([]);
   });
 
   it("is left alone when Git would not keep the pictures", async () => {
     project({ "README.md": english, ".gitignore": "*.png\n" });
     await send("Thêm mấy ảnh này vào README của Atlas", shots().map(({ ref }) => ref));
-    expect(lastText()).toContain("Git bỏ qua ảnh PNG trong mọi thư mục tôi có thể dùng ở Atlas");
+    expect(lastText()).toContain("Git bỏ qua ảnh PNG trong mọi thư mục tui có thể dùng ở Atlas");
     expect(taskIds()).toEqual([]);
   });
 });

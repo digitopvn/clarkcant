@@ -367,7 +367,7 @@ describe("a dashboard that needs the person's own sign-in", () => {
     expect((await ask("chụp lại ảnh số 4", review(first, shown))).text).toContain("Không có ảnh số 4: bộ này có 3 ảnh");
     expect(tasks()).toHaveLength(1);
 
-    expect((await ask("chụp lại ảnh cuối", review(first, shown))).text).toContain("Tôi đang chụp lại ảnh 3. Các ảnh khác giữ nguyên.");
+    expect((await ask("chụp lại ảnh cuối", review(first, shown))).text).toContain("Tui đang chụp lại ảnh 3. Các ảnh khác giữ nguyên.");
     await settle();
     const second = await cardOf(id, tasks().at(-1)!);
     expect(second.taskId).not.toBe(first.taskId);
@@ -377,13 +377,13 @@ describe("a dashboard that needs the person's own sign-in", () => {
 
     // One picture is a selection too, and a retake of a retake still belongs to the first request.
     const alone = [picture(second.websiteShots![1]!)];
-    expect((await ask("chụp lại ảnh 1", review(second, alone))).text).toContain("Tôi đang chụp lại ảnh 1.");
+    expect((await ask("chụp lại ảnh 1", review(second, alone))).text).toContain("Tui đang chụp lại ảnh 1.");
     await settle();
     const third = await cardOf(id, tasks().at(-1)!);
     expect(third.websiteShots).toBeUndefined();
     expect(third.websitePreview).toBeDefined();
     expect(third).toMatchObject({ selectionOf: first.taskId, changes: [{ target: "https://multix.example.com" }] });
-    expect(third.summary).toContain("Tôi đã chụp lại ảnh 1, nhưng ảnh mới giống hệt ảnh trước.");
+    expect(third.summary).toContain("Tui đã chụp lại ảnh 1, nhưng ảnh mới giống hệt ảnh trước.");
   });
 
   it("takes the guide again when it is the only picture left, and still calls it the guide", async () => {
@@ -397,7 +397,7 @@ describe("a dashboard that needs the person's own sign-in", () => {
     const websiteReview = { version: 1, taskId: first.taskId, cardId: first.cardId, conversationId: id, revision: "shown",
       shots: [{ slot: "section", digest: pricing.preview.digest }] };
     const answer = await browser.request("POST", `/conversations/${id}/messages`, { text: "chụp lại ảnh 1", websiteReview }, composer);
-    expect(answer.text).toContain("Tôi đang chụp lại ảnh 1.");
+    expect(answer.text).toContain("Tui đang chụp lại ảnh 1.");
     await settle();
     const second = await cardOf(id, tasks().at(-1)!);
     expect(second.websitePreview).toBeUndefined();

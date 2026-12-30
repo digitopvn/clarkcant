@@ -570,11 +570,11 @@ const sizeWords = (bytes: number, locale: AppIntentLocale): string =>
 const VI: HostText = {
   captures: {
     protectedShot: (handback) =>
-      `Dashboard cần chính bạn đăng nhập nên tôi không tự mở. Hãy bấm “Thêm ảnh dashboard” trong bản xem trước${handback ? " hoặc xác nhận ở cửa sổ dòng lệnh của máy này" : ""}. Bỏ qua bước này thì các ảnh kia vẫn dùng được.`,
+      `Dashboard cần chính bạn đăng nhập nên tui không tự mở. Hãy bấm “Thêm ảnh dashboard” trong bản xem trước${handback ? " hoặc xác nhận ở cửa sổ dòng lệnh của máy này" : ""}. Bỏ qua bước này thì các ảnh kia vẫn dùng được.`,
     shotEdits: {
       clarify: "Bạn muốn đổi gì? Hãy nói số của ảnh, ví dụ “đổi chỗ ảnh 1 và ảnh 2” hoặc “bỏ ảnh 2”.",
-      unmatched: "Tôi chưa xác định được bộ ảnh nào đang mở. Bạn hãy dùng các nút ở bản xem trước, hoặc mở bản xem trước rồi bật lại mic.",
-      unconfirmed: "Tôi chưa xác nhận được thay đổi. Hãy xem lại bản xem trước rồi hãy thử tiếp.",
+      unmatched: "Tui chưa xác định được bộ ảnh nào đang mở. Bạn hãy dùng các nút ở bản xem trước, hoặc mở bản xem trước rồi bật lại mic.",
+      unconfirmed: "Tui chưa xác nhận được thay đổi. Hãy xem lại bản xem trước rồi hãy thử tiếp.",
       outcome: (edit, outcome, count) => {
         const asked = edit === "undo" ? [] : "omit" in edit ? [edit.omit] : "restore" in edit ? [edit.restore] : edit.swap;
         const names = { home: "trang chủ", guide: "trang hướng dẫn", pricing: "trang giá", dashboard: "dashboard" };
@@ -585,15 +585,15 @@ const VI: HostText = {
             if ("restore" in edit) return "Đã lấy lại ảnh.";
             return "omit" in edit ? `Đã bỏ ảnh ${named(edit.omit)}.` : `Đã đổi chỗ ảnh ${named(edit.swap[0])} và ảnh ${named(edit.swap[1])}.`;
           case "missing": {
-            if (edit !== "undo" && "restore" in edit) return "Tôi không rõ bạn muốn lấy lại ảnh nào. Hãy nói tên trang, ví dụ “lấy lại ảnh trang chủ”.";
+            if (edit !== "undo" && "restore" in edit) return "Tui không rõ bạn muốn lấy lại ảnh nào. Hãy nói tên trang, ví dụ “lấy lại ảnh trang chủ”.";
             const page = asked.find((ref) => typeof ref === "string");
-            if (page) return `Bộ này không có ảnh ${named(page)}. Tôi chưa đổi gì.`;
-            return `Không có ảnh số ${asked.find((ref) => typeof ref === "number" && ref > count) ?? asked[0]}. Bộ này có ${count} ảnh, tôi chưa đổi gì.`;
+            if (page) return `Bộ này không có ảnh ${named(page)}. Tui chưa đổi gì.`;
+            return `Không có ảnh số ${asked.find((ref) => typeof ref === "number" && ref > count) ?? asked[0]}. Bộ này có ${count} ảnh, tui chưa đổi gì.`;
           }
-          case "last": return "Đây là ảnh cuối cùng của bộ này nên tôi không bỏ. Tôi chưa đổi gì.";
-          case "present": return "Ảnh đó vẫn đang ở trong bộ. Tôi chưa đổi gì.";
+          case "last": return "Đây là ảnh cuối cùng của bộ này nên tui không bỏ. Tui chưa đổi gì.";
+          case "present": return "Ảnh đó vẫn đang ở trong bộ. Tui chưa đổi gì.";
           case "nothing": return edit !== "undo" && "restore" in edit ? "Chưa bỏ ảnh nào khỏi bộ này." : "Không có thay đổi nào để hoàn tác.";
-          case "unavailable": return "Bộ ảnh này không còn dùng được. Tôi chưa đổi gì.";
+          case "unavailable": return "Bộ ảnh này không còn dùng được. Tui chưa đổi gì.";
         }
       },
     },
@@ -1037,7 +1037,7 @@ const VI: HostText = {
       CONFIRMATION_EXPIRED: "Lời xác nhận đã quá hạn. Bạn nói lại câu lệnh nhé.",
       CONFIRMATION_ALREADY_USED: "Lời xác nhận này đã được dùng rồi.",
     },
-    declined: "Tôi đã bỏ qua câu lệnh đó.",
+    declined: "Tui đã bỏ qua câu lệnh đó.",
   },
   startup: {
     dataIsNewer: ({ dataDir, found, supported }) =>

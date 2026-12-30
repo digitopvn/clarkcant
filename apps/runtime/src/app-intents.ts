@@ -383,7 +383,7 @@ export function decideAppIntent(
   }
   if (themed.kind === "intent" && themed.intent.canvasItemIds !== undefined) {
     if (input.request.source === "agent" || input.request.source === "voice-agent") {
-      return { kind: "refused", say: locale === "en" ? "Only you can point at things on your canvas, so I have not changed anything." : "Chỉ bạn mới chỉ vào các mục trên canvas của mình, nên tôi chưa thay đổi gì cả." };
+      return { kind: "refused", say: locale === "en" ? "Only you can point at things on your canvas, so I have not changed anything." : "Chỉ bạn mới chỉ vào các mục trên canvas của mình, nên tui chưa thay đổi gì cả." };
     }
     const found = resolveCanvasItems(canvas, themed.intent, locale);
     if (!found.ok) return { kind: "refused", say: found.say };
@@ -478,7 +478,7 @@ function answerAboutEffect(
       kind: "refused",
       say: en
         ? "Only you can say whether that took effect, so I have not recorded anything."
-        : "Chỉ bạn mới ghi nhận được việc đó đã có hiệu lực hay chưa, nên tôi chưa ghi gì cả.",
+        : "Chỉ bạn mới ghi nhận được việc đó đã có hiệu lực hay chưa, nên tui chưa ghi gì cả.",
     };
   }
   const waiting = answerableUnknownEffects({ db: deps.db, nodeId: deps.nodeId, principalId: input.principalId });
@@ -488,7 +488,7 @@ function answerAboutEffect(
       kind: "refused",
       say: en
         ? "Nothing is waiting for you to say whether it took effect, so I have not recorded anything."
-        : "Không có việc nào đang chờ bạn xác nhận kết quả, nên tôi chưa ghi gì cả.",
+        : "Không có việc nào đang chờ bạn xác nhận kết quả, nên tui chưa ghi gì cả.",
     };
   }
   if (waiting.length > 1) {
@@ -496,7 +496,7 @@ function answerAboutEffect(
       kind: "refused",
       say: en
         ? `${waiting.length} actions are waiting for your answer. Open the inbox and answer the one you checked, so nothing is recorded against the wrong one.`
-        : `Có ${waiting.length} việc đang chờ bạn xác nhận kết quả. Bạn mở hộp thư và trả lời đúng việc bạn đã kiểm tra, để tôi không ghi nhầm.`,
+        : `Có ${waiting.length} việc đang chờ bạn xác nhận kết quả. Bạn mở hộp thư và trả lời đúng việc bạn đã kiểm tra, để tui không ghi nhầm.`,
     };
   }
   const name = quotedEffectIntent(only, locale);
@@ -563,7 +563,7 @@ function resolveNoticeTarget(
       kind: "refused",
       say: en
         ? "Installing an update is yours to decide, so I have not installed anything. Press “Update” on the notice in the inbox."
-        : "Cài bản cập nhật là việc bạn quyết định, nên tôi chưa cài gì cả. Bạn bấm “Cập nhật” ở thông báo trong hộp thư nhé.",
+        : "Cài bản cập nhật là việc bạn quyết định, nên tui chưa cài gì cả. Bạn bấm “Cập nhật” ở thông báo trong hộp thư nhé.",
     };
   }
   const now = deps.now();
@@ -582,7 +582,7 @@ function resolveNoticeTarget(
     if (stored === undefined || stored.dismissed) {
       return {
         kind: "refused",
-        say: en ? "That notice is no longer in your inbox, so I have not done anything." : "Thông báo đó không còn trong hộp thư, nên tôi chưa làm gì cả.",
+        say: en ? "That notice is no longer in your inbox, so I have not done anything." : "Thông báo đó không còn trong hộp thư, nên tui chưa làm gì cả.",
       };
     }
     notice = stored.notice;
@@ -601,7 +601,7 @@ function resolveNoticeTarget(
       kind: "refused",
       say: en
         ? `No notice in your inbox lets me ${NOTICE_ACTION_LABEL_EN[action]} right now, so I have not done anything.`
-        : `Lúc này không có thông báo nào trong hộp thư để ${NOTICE_ACTION_LABEL_VI[action]}, nên tôi chưa làm gì cả.`,
+        : `Lúc này không có thông báo nào trong hộp thư để ${NOTICE_ACTION_LABEL_VI[action]}, nên tui chưa làm gì cả.`,
     };
   }
   const offered = offer(notice);
@@ -611,7 +611,7 @@ function resolveNoticeTarget(
       kind: "refused",
       say: en
         ? `The notice “${notice.title}” does not let me ${NOTICE_ACTION_LABEL_EN[action]} right now${why === undefined ? "" : ` because ${UNAVAILABLE_EN[why]}`}, so I have not done anything.`
-        : `Không thể ${NOTICE_ACTION_LABEL_VI[action]} với thông báo “${notice.title}”${why === undefined ? "" : ` vì ${UNAVAILABLE_VI[why]}`}, nên tôi chưa làm gì cả.`,
+        : `Không thể ${NOTICE_ACTION_LABEL_VI[action]} với thông báo “${notice.title}”${why === undefined ? "" : ` vì ${UNAVAILABLE_VI[why]}`}, nên tui chưa làm gì cả.`,
     };
   }
   if (isPersonOnlyNoticeOperation(action)) {

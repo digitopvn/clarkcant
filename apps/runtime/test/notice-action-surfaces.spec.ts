@@ -608,7 +608,7 @@ describe("a typed or spoken notice action names its notice on the node", () => {
       kind: "intent",
       intent: { kind: "notice.act", noticeId: newest.notificationId, noticeAction: "dismiss" },
       requiresConfirmation: false,
-      readBack: "Tôi bỏ thông báo “Việc mới” khỏi hộp thư nhé. Bạn có thể hoàn tác trong 5 phút.",
+      readBack: "Tui bỏ thông báo “Việc mới” khỏi hộp thư nhé. Bạn có thể hoàn tác trong 5 phút.",
     });
     inEnglish();
     expect(decide("dismiss the latest notification", "voice")).toMatchObject({
@@ -634,7 +634,7 @@ describe("a typed or spoken notice action names its notice on the node", () => {
   it("refuses rather than guesses when no notice offers the action, and says why a named one cannot", () => {
     expect(decide("dismiss the latest notification")).toEqual({
       kind: "refused",
-      say: "Lúc này không có thông báo nào trong hộp thư để bỏ thông báo, nên tôi chưa làm gì cả.",
+      say: "Lúc này không có thông báo nào trong hộp thư để bỏ thông báo, nên tui chưa làm gì cả.",
     });
     const gone = updateNotice("4.0.0");
     inEnglish();
@@ -929,7 +929,7 @@ describe("undoing a dismissal", () => {
     expect(decide("hoàn tác bỏ thông báo", "voice")).toMatchObject({
       kind: "intent",
       intent: { kind: "notice.act", noticeId: notificationId, noticeAction: "restore" },
-      readBack: "Tôi hoàn tác việc bỏ thông báo “Việc vừa xong” nhé.",
+      readBack: "Tui hoàn tác việc bỏ thông báo “Việc vừa xong” nhé.",
     });
     expect(decide("undo dismissing the notification", "chat")).toMatchObject({
       kind: "intent",
@@ -963,7 +963,7 @@ describe("a typed or spoken update", () => {
     for (const source of ["agent", "voice-agent"] as const) {
       expect(decide("cài bản cập nhật mới nhất", source)).toEqual({
         kind: "refused",
-        say: "Cài bản cập nhật là việc bạn quyết định, nên tôi chưa cài gì cả. Bạn bấm “Cập nhật” ở thông báo trong hộp thư nhé.",
+        say: "Cài bản cập nhật là việc bạn quyết định, nên tui chưa cài gì cả. Bạn bấm “Cập nhật” ở thông báo trong hộp thư nhé.",
       });
     }
     // Deciding installs nothing: that happens only when the person presses Update or confirms.

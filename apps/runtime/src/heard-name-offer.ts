@@ -231,7 +231,7 @@ function namesSaid(deps: LearnedNameDeps, en: boolean): string {
   const names = listNames(deps);
   if (names.length === 0) return en
     ? "I have not learned any names yet. When I mishear a project's name, tell me which one you meant and I will offer to remember it."
-    : "Mình chưa nhớ tên nào. Khi mình nghe nhầm tên dự án, bạn chỉ cần nói tên đúng, mình sẽ hỏi có ghi nhớ không.";
+    : "Tui chưa nhớ tên nào. Khi tui nghe nhầm tên dự án, bạn chỉ cần nói tên đúng, tui sẽ hỏi có ghi nhớ không.";
   const each = names.slice(0, NAMES_SAID).map(({ heard, project, scope, state, works }) => {
     const where = works !== "yes" ? (en ? "does not work right now" : "hiện không dùng được")
       : state === "offered" ? (en ? "not kept yet" : "chưa ghi nhớ")

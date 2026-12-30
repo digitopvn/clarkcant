@@ -50,7 +50,7 @@ export interface ConductorText {
 }
 
 const VI: ConductorText = {
-  projectLookupUnavailable: "Mình đã ghi câu trả lời nhưng chưa có mô hình để tiếp tục tìm dự án. Hãy gửi lại yêu cầu kèm tên chính xác của dự án trong thư mục được phép.",
+  projectLookupUnavailable: "Tui đã ghi câu trả lời nhưng chưa có mô hình để tiếp tục tìm dự án. Hãy gửi lại yêu cầu kèm tên chính xác của dự án trong thư mục được phép.",
   noModel: {
     text: "Tui chưa trả lời được: máy này chưa có model nào để tui dùng.",
     title: "Chưa có model để trả lời",

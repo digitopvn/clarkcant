@@ -22,7 +22,7 @@ export function spokenWorkProgress(
   if (!oneRow(db,
     "SELECT 1 FROM conversations JOIN conversation_authority USING (conversation_id, home_node_id) WHERE conversation_id = ? AND home_node_id = ?",
     conversationId, identity.nodeId)) {
-    return en ? "I couldn't verify progress in this conversation." : "Mình chưa xác minh được tiến độ trong cuộc trò chuyện này.";
+    return en ? "I couldn't verify progress in this conversation." : "Tui chưa xác minh được tiến độ trong cuộc trò chuyện này.";
   }
   const jobs = cancellableWork(conversationId);
   const running = jobs.filter((job) => job.state === "running").length;
@@ -33,9 +33,9 @@ export function spokenWorkProgress(
     if (queued) counts.push(en ? (queued === 1 ? "1 job is queued" : `${queued} jobs are queued`) : `${queued} việc đang chờ`);
     return en ? counts.join(" and ") + "." : "Có " + counts.join(" và ") + ".";
   }
-  if (pending.approval) return en ? "I'm waiting for your confirmation." : "Mình đang chờ bạn xác nhận.";
+  if (pending.approval) return en ? "I'm waiting for your confirmation." : "Tui đang chờ bạn xác nhận.";
   if (pending.reply || services.turnControl?.running().includes(conversationId)) {
-    return en ? "I'm still working on your request." : "Mình vẫn đang xử lý yêu cầu của bạn.";
+    return en ? "I'm still working on your request." : "Tui vẫn đang xử lý yêu cầu của bạn.";
   }
-  return en ? "I don't see any jobs running or queued here." : "Mình không thấy việc nào đang chạy hoặc chờ trong cuộc trò chuyện này.";
+  return en ? "I don't see any jobs running or queued here." : "Tui không thấy việc nào đang chạy hoặc chờ trong cuộc trò chuyện này.";
 }
