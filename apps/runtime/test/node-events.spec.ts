@@ -4,7 +4,7 @@ import { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
 import { nodeEventSchema, parseSseChunk, type Instant, type NodeEvent } from "@clarkcant/contracts";
@@ -230,6 +230,35 @@ describe("reconnecting", () => {
     await until(() => listening.frames.length > 0);
     closeNodeEvents(services);
     await until(listening.ended);
+  });
+});
+
+describe("while nobody listens", () => {
+  const noted = (): number => (services.runtime.db.prepare("SELECT COUNT(*) AS rows FROM temp.node_changes").get() as { rows: number }).rows;
+
+  it("notes no writes after the last reader has gone or the node's stream closed, and notes them again on return", async () => {
+    const conversationId = await newConversation();
+    const hub = openNodeEventHub(services);
+    const nothing = (): void => undefined;
+    vi.useFakeTimers();
+    try {
+      hub.subscribe(nothing, undefined, nothing)!.unsubscribe();
+      vi.advanceTimersByTime(61_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    for (let count = 0; count < 20; count += 1) write(conversationId, "nobody there");
+    expect(noted()).toBe(0);
+
+    const seen: (string | undefined)[] = [];
+    hub.subscribe((record) => seen.push(record.event.conversationId), undefined, nothing);
+    write(conversationId, "back");
+    hub.flush();
+    expect(seen).toContain(conversationId);
+
+    hub.close();
+    write(conversationId, "closed");
+    expect(noted()).toBe(0);
   });
 });
 

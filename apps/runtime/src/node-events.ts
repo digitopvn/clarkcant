@@ -96,6 +96,15 @@ export interface NodeEventSources {
   read: (path: string) => Promise<unknown>;
 }
 
+/** Stop noting writes, and drop what was noted: with nobody reading, the temporary table would only grow. */
+function unwatchTables(db: Database): void {
+  const triggers = db.prepare("SELECT name FROM temp.sqlite_schema WHERE type = 'trigger' AND name LIKE 'node_events_%'").all() as {
+    name: string;
+  }[];
+  for (const { name } of triggers) db.exec(`DROP TRIGGER temp.${name}`);
+  db.exec("DELETE FROM temp.node_changes");
+}
+
 function watchTables(db: Database): void {
   db.exec("CREATE TEMP TABLE IF NOT EXISTS node_changes (topic TEXT NOT NULL, ref TEXT)");
   const existing = new Set(
@@ -125,7 +134,8 @@ export function createNodeEventHub(sources: NodeEventSources): NodeEventHub {
   let closed = false;
   let derivedRunning = false;
 
-  watchTables(db);
+  // Writes are noted only while the hub looks (`wake`); the table itself is there for any `flush`.
+  db.exec("CREATE TEMP TABLE IF NOT EXISTS node_changes (topic TEXT NOT NULL, ref TEXT)");
   const cursorAt = (at: number): string => `${boot}-${String(at)}`;
 
   const publish = (type: NodeEventType, conversationId?: string): void => {
@@ -207,6 +217,8 @@ export function createNodeEventHub(sources: NodeEventSources): NodeEventHub {
   let tick: ReturnType<typeof setInterval> | undefined;
   let slow: ReturnType<typeof setInterval> | undefined;
   const sleep = (): void => {
+    if (tick === undefined) return;
+    unwatchTables(db);
     clearInterval(tick);
     clearInterval(slow);
     tick = undefined;
@@ -224,7 +236,7 @@ export function createNodeEventHub(sources: NodeEventSources): NodeEventHub {
   const wake = (): void => {
     if (tick !== undefined) return;
     // What changed while nothing listened was not numbered, so no earlier cursor covers it.
-    db.exec("DELETE FROM temp.node_changes");
+    watchTables(db);
     seen.clear();
     sequence += 1;
     oldestTrusted = sequence;
