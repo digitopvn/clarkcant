@@ -139,7 +139,8 @@ describe("the envelope each exposure builds", () => {
     expect(outcome).toEqual({ ok: true, env: { GITHUB_TOKEN: SECRET_VALUE } });
   });
 
-  it.each(["PATH", "Path", "HOME", "NODE_OPTIONS", "DYLD_INSERT_LIBRARIES", "GIT_SSH_COMMAND", "HTTPS_PROXY", "npm_config_script_shell", "A=B", "MY-TOKEN"])(
+  it.each(["PATH", "Path", "HOME", "NODE_OPTIONS", "DYLD_INSERT_LIBRARIES", "GIT_SSH_COMMAND", "HTTPS_PROXY", "npm_config_script_shell", "MAKEFLAGS", "MAKEFILES", "JDK_JAVA_OPTIONS", "GIT_SSL_NO_VERIFY",
+    "DOTNET_STARTUP_HOOKS", "DOCKER_HOST", "KUBECONFIG", "PIP_INDEX_URL", "A=B", "MY-TOKEN"])(
     "puts no secret in a variable that is not safe to set: %s",
     (variable) => {
       seed({ policy: "process-env" });
