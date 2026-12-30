@@ -7,6 +7,7 @@ import { listPermissionGrants, revokePermissionGrant } from "@clarkcant/core";
 import { appendAuditEvent, getWorkRun } from "@clarkcant/storage";
 
 import { performEmergencyStop, resumeAfterEmergencyStop, stopHolding } from "../application/emergency-stop.ts";
+import { publishNodeEvent } from "../node-events.ts";
 import { checkGitObservation, previewSelectedPatch } from "../git-observation.ts";
 import { previewReadmeDraft, reviewReadmeDraft, undoReadmeDraft } from "../readme-review.ts";
 import { agentNameOf, bringAgentChanges, canBringIn, readAgentChanges, takeOutAgentChanges } from "../coding-agents/bring.ts";
@@ -77,6 +78,7 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       services: services.serviceHost,
       memoryLearning: services.memoryLearning,
     });
+    publishNodeEvent(services, "emergency-stop.changed");
     return json(200, { ok: true, stopped });
   }
 

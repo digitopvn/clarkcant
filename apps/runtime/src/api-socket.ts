@@ -3,9 +3,17 @@ import type { IncomingHttpHeaders, Server } from "node:http";
 
 import { type RawData, WebSocketServer, type WebSocket } from "ws";
 
-import { isPersonOnlyRoute, parseSseChunk, personOnlyRefusal } from "@clarkcant/contracts";
+import {
+  NODE_EVENTS_SUBSCRIBE_FRAME,
+  NODE_EVENTS_UNSUBSCRIBE_FRAME,
+  NODE_EVENTS_VERSION,
+  isPersonOnlyRoute,
+  parseSseChunk,
+  personOnlyRefusal,
+} from "@clarkcant/contracts";
 
 import { handleRequestAs, type GatewayRequest } from "./gateway.ts";
+import { openNodeEventHub } from "./node-event-hub.ts";
 import { API_SOCKET_PATH, API_SOCKET_PROTOCOL } from "./open-interfaces.ts";
 import { type Caller, identifyCaller } from "./authorization.ts";
 import { closeWithSession } from "./socket-sessions.ts";
@@ -25,9 +33,13 @@ import type { NodeServices } from "./services.ts";
  * frame is `{ type: "auth", token }` and nothing else is read until it verifies. A signed-in browser sends its page
  * proof there and its cookie with the upgrade, and the socket closes when its session ends.
  *
- * Client → node: `auth { token }`, `request { id, method, path, query?, body? }`, `ping`.
- * Node → client: `ready { protocol }`, `event { id, event, data }`, `response { id, status, body }`, `pong`,
- * `error { id?, code, message }`.
+ * `subscribe` starts the node's event stream (`GET /events`) on this socket, as `node-event` frames, without holding
+ * one of the request places: it has no answer to wait for.
+ *
+ * Client → node: `auth { token }`, `request { id, method, path, query?, body? }`, `subscribe { after? }`,
+ * `unsubscribe`, `ping`.
+ * Node → client: `ready { protocol }`, `event { id, event, data }`, `response { id, status, body }`,
+ * `subscribed { resumed, cursor }`, `node-event { cursor, data }`, `unsubscribed`, `pong`, `error { id?, code, message }`.
  */
 
 const MAX_FRAME_BYTES = 256 * 1024;
@@ -53,6 +65,7 @@ export function attachApiSocket(options: { server: Server; services: NodeService
     let caller: Caller | undefined;
     let forgetSession = (): void => undefined;
     let inFlight = 0;
+    let unsubscribe: (() => void) | undefined;
     const connectionId = randomUUID();
     const authTimer = setTimeout(() => ws.close(4401, "unauthenticated"), AUTH_TIMEOUT_MS);
     authTimer.unref();
@@ -100,6 +113,30 @@ export function attachApiSocket(options: { server: Server; services: NodeService
         send({ type: "pong" });
         return;
       }
+      if (frame.type === NODE_EVENTS_SUBSCRIBE_FRAME) {
+        unsubscribe?.();
+        unsubscribe = undefined;
+        const tell = ({ cursor, event }: { cursor: string; event: unknown }): void => send({ type: "node-event", cursor, data: event });
+        const subscription = openNodeEventHub(options.services).subscribe(
+          tell,
+          typeof frame.after === "string" ? frame.after : undefined,
+          () => ws.close(1001, "node closing"),
+        );
+        if (subscription === undefined) {
+          error("TOO_MANY_EVENT_STREAMS", "this node holds as many event streams as it will");
+          return;
+        }
+        unsubscribe = subscription.unsubscribe;
+        send({ type: "subscribed", v: NODE_EVENTS_VERSION, resumed: subscription.resumed, cursor: subscription.cursor });
+        for (const record of subscription.missed) tell(record);
+        return;
+      }
+      if (frame.type === NODE_EVENTS_UNSUBSCRIBE_FRAME) {
+        unsubscribe?.();
+        unsubscribe = undefined;
+        send({ type: "unsubscribed" });
+        return;
+      }
       if (frame.type !== "request") {
         error("UNKNOWN_FRAME", `unknown frame type: ${String(frame.type)}`);
         return;
@@ -115,6 +152,11 @@ export function attachApiSocket(options: { server: Server; services: NodeService
       const requestPath = typeof frame.path === "string" ? frame.path : "";
       if (!METHODS.has(method) || !requestPath.startsWith("/")) {
         error("INVALID_FRAME", "a request needs a method (GET, POST, PUT, PATCH, DELETE) and a path starting with /", id);
+        return;
+      }
+      if (requestPath === "/events") {
+        // As a request it would never be answered and would hold a place for good.
+        error("USE_SUBSCRIBE", "send a subscribe frame for the node's events", id);
         return;
       }
       if (isPersonOnlyRoute(method, requestPath)) {
@@ -153,6 +195,8 @@ export function attachApiSocket(options: { server: Server; services: NodeService
     const closed = (): void => {
       clearTimeout(authTimer);
       forgetSession();
+      unsubscribe?.();
+      unsubscribe = undefined;
     };
     ws.on("close", closed);
     ws.on("error", closed);

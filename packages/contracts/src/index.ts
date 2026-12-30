@@ -106,6 +106,7 @@ export * from "./surfaces.ts";
 export * from "./timeline-window.ts";
 export * from "./machine-surfaces.ts";
 export * from "./sse.ts";
+export * from "./node-events.ts";
 export * from "./execution.ts";
 export * from "./interactions.ts";
 export * from "./models.ts";

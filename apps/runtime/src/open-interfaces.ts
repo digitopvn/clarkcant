@@ -179,6 +179,27 @@ export function openApiDocument(): Record<string, unknown> {
       },
       ...browserAccessPaths({ ok, refusal, refusals }),
       "/node": { get: { summary: "The node, its configured model and the Clark version it runs (clarkVersion)", responses: { "200": ok("Node"), ...refusals } } },
+      "/events": {
+        get: {
+          summary: "What changed on this node, as it happens",
+          description:
+            "Server-Sent Events until the reader leaves. First: ready { v, resumed, cursor }; resumed false means read " +
+            "everything again. Then one event per change, named after its type: inbox.changed, work.changed, " +
+            "conversation.updated, model.changed, readiness.changed, emergency-stop.changed, with data " +
+            "{ v: 1, type, conversationId? } and a cursor in id. No words, titles or values: read the ordinary route " +
+            "again. Comment frames keep the connection alive every 15 s. Over /ws, send { type: 'subscribe', after? } " +
+            "instead; a relayed request is refused.",
+          parameters: [
+            { name: "Last-Event-ID", in: "header", required: false, schema: { type: "string", maxLength: 100 } },
+            { name: "after", in: "query", required: false, schema: { type: "string", maxLength: 100 }, description: "The same cursor, for a client that cannot set the header." },
+          ],
+          responses: {
+            "200": { description: "Event stream", content: { "text/event-stream": { schema: { type: "string" } } } },
+            ...refusals,
+            "403": refusal("EVENT_STREAM_NOT_RELAYED: a relayed request cannot hold the stream"),
+          },
+        },
+      },
       "/changelog": {
         get: {
           summary: "What this version of Clark changed, from the release notes embedded with the build",

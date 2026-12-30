@@ -284,8 +284,11 @@ function writeResult(response: ServerResponse, result: GatewayResponse, warn: (l
     // `writableFinished` is what distinguishes a finished response from a client that hung up: the
     // 'close' event fires for both, and only the second one means there is nobody to write to.
     let clientGone = false;
+    // For a stream that writes nothing until something happens, and so would never notice a reader that left.
+    const closed = new AbortController();
     response.on("close", () => {
       if (!response.writableFinished) clientGone = true;
+      closed.abort();
     });
     // A write to a socket the peer has dropped reports itself here rather than throwing, and an
     // unhandled 'error' on a response stream takes the process with it.
@@ -308,6 +311,7 @@ function writeResult(response: ServerResponse, result: GatewayResponse, warn: (l
             if (!clientGone) response.write(chunk);
           },
           () => clientGone,
+          closed.signal,
         );
       } finally {
         clearInterval(keepAlive);
@@ -385,7 +389,7 @@ function baseHeaders(): Record<string, string> {
     // composer's own mark on a message it posts (`COMPOSER_SURFACE_HEADER`), and the page's word that it runs a widget
     // perform (`WIDGET_PERFORM_HEADER`).
     "access-control-allow-headers":
-      "authorization, content-type, mcp-protocol-version, mcp-session-id, x-clarkcant-surface, x-clarkcant-widget-perform",
+      "authorization, content-type, last-event-id, mcp-protocol-version, mcp-session-id, x-clarkcant-surface, x-clarkcant-widget-perform",
     /*
      * Every method the gateway routes.
      *
