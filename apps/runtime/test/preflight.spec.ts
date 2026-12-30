@@ -416,7 +416,7 @@ describe("commands that look like reads and write", () => {
   it.each(["tree -Po zz victim", "tree -Io zz victim", "uniq f*", "uniq data/*", "uniq -c x?", "uniq a[12]", "curl --url @urls.txt", "wget https://example.com/x", "wget -O -nv - https://example.com/x"])(
     "does not classify %s as a read",
     (command) => {
-      expect(classifyCommand(command).category).not.toBe("read");
+      expect(classifyCommand(command).effectCategory).not.toBe("read");
     },
   );
 });
