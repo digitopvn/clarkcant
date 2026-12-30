@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 
 import {
   isPersonOnlyRoute,
+  AGENT_SHELL_VARIABLE,
   MACHINE_SURFACE_HEADER,
   type MessageBlock,
   messageBlocksAsText,
@@ -49,6 +50,8 @@ export interface CliIo {
   checkout?: string;
   /** Whether this runs in the node's container, where the person who reads the answer is not. */
   inDocker?: boolean;
+  /** Whether a process above this one carries the node's mark, for a command that dropped it from its own. */
+  markedAncestor?: () => boolean;
 }
 
 /** The data folder onboarding offers, from the checkout's own folder. */
@@ -205,6 +208,10 @@ function isOnThisMachine(url: string, ownAddresses: CliIo["ownAddresses"]): bool
   if (host === "localhost" || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host)) return true;
   return ownAddresses?.().includes(host) ?? false;
 }
+
+const SIGN_IN_CODE_IS_YOURS =
+  "only you can ask for a sign-in code. This command was started by Clark, so nothing was sent to the node. " +
+  "Run clarkcant web code yourself, in a terminal of your own outside ClarkCant";
 
 class CliError extends Error {}
 
@@ -371,6 +378,10 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
         return result.status < 400 ? 0 : 1;
       }
       case "web": {
+        // Making a code is the person's (`isPersonOnlyRoute`), and a turn of Clark's can run this from a shell.
+        if (rest[0] === "code" && ((io.env[AGENT_SHELL_VARIABLE] ?? "") !== "" || io.markedAncestor?.() === true)) {
+          throw new CliError(SIGN_IN_CODE_IS_YOURS);
+        }
         const named = (name: string): string | undefined => {
           const value = flags.get(name);
           return typeof value === "string" ? value : undefined;

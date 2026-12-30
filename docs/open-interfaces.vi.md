@@ -2586,7 +2586,7 @@ các tệp cục bộ theo một hợp đồng mở, còn `backup` và `status -
 | `clarkcant api <METHOD> <path> [jsonBody]` | gọi route bất kỳ, trừ quyết định của con người và việc cài gói |
 | `clarkcant mcp` | MCP qua stdio |
 | `clarkcant discover` | discovery document |
-| `clarkcant web code [--label <tên>] [--origin <url>]` | một liên kết và một mã cho một trình duyệt đăng nhập, một lần, trong 10 phút |
+| `clarkcant web code [--label <tên>] [--origin <url>]` | một liên kết và một mã cho một trình duyệt đăng nhập, một lần, trong 10 phút. Chỉ dành cho người dùng: trong shell do Clark mở, lệnh bị từ chối và không gửi gì ([chi tiết](installation.vi.md#cho-trình-duyệt-đăng-nhập-và-đăng-xuất)) |
 | `clarkcant web sessions` | các trình duyệt đang đăng nhập |
 | `clarkcant web revoke <id>` / `--all` | đăng xuất một trình duyệt, hoặc tất cả |
 | `clarkcant backup [--to <thư mục>]` / `list` / `check <tên>` / `restore <tên>` | chép thư mục dữ liệu của một node, kể cả khi nó đang chạy; liệt kê, kiểm tra và khôi phục các bản sao ([sao lưu](installation.vi.md#sao-lưu-và-khôi-phục)) |

@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 
+import { AGENT_SHELL_VARIABLE } from "@clarkcant/contracts";
 import { confineLaunch, type ExecutionScope, realPath, SHELL_STARTUP_FILES } from "@clarkcant/execution-supervisor";
 
 import { terminalEnvironment } from "./child-env.ts";
@@ -643,6 +644,8 @@ export function createTerminalRegistry(options: {
       env.COLORTERM = "truecolor";
       env.TERM_PROGRAM = "ClarkCant";
       env.CLARKCANT_TERMINAL = "1";
+      // Every terminal here has two drivers, so none of them counts as the person's own for what only they may do.
+      env[AGENT_SHELL_VARIABLE] = "1";
       if (env.LANG === undefined || env.LANG === "") env.LANG = "C.UTF-8";
       const mark = randomBytes(12).toString("hex");
       env.CC_TERMINAL_MARK = mark;

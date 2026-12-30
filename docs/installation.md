@@ -252,6 +252,13 @@ From a checkout, `pnpm clarkcant` runs these, in Clark's folder. With Docker, pu
 The command finds a node whose data is in `~/.clarkcant` or in the checkout's own `.data`. For any other, add the node's
 `--data-dir`, and `--url` if it does not listen on `http://127.0.0.1:8765`.
 
+Only you can ask for a code, so run `web code` in a terminal of your own, outside ClarkCant. Clark's commands, its
+agents and the terminals inside ClarkCant are marked with `CLARKCANT_AGENT_SHELL`: `web code` run there is refused and
+asks the node for nothing, also when one of those terminals is the one you are typing in. On Linux, removing the variable
+does not help a script started from such a shell. This guards the command, not the token: a program that can read
+`identity.json` can still ask the node for a code itself. Where the machine holds Clark's commands to one project, they
+cannot read the data directory.
+
 - A browser is signed out after 7 days without use, and after 30 days in any case.
 - Signing a browser out closes what it has open at once: the answer being written, voice and terminals. The work itself
   stays on the node.

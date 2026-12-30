@@ -111,6 +111,12 @@ describe.skipIf(process.platform === "win32")("a terminal on this node", () => {
     expect(ok.status === "finished" && ok.record.output).toBe("b");
   }, 30_000);
 
+  it("starts its shell with the node's mark, so the CLI there gives no sign-in code", async () => {
+    const id = await openShell();
+    const result = await registry.run(id, "echo mark=$CLARKCANT_AGENT_SHELL", { waitMs: 10_000 });
+    expect(result.status === "finished" ? result.record.output : "").toContain("mark=1");
+  });
+
   it("refuses a second command while one is running, and records the first when it ends", async () => {
     const id = await openShell();
     const slow = await registry.run(id, "sleep 1; echo done", { waitMs: 100 });

@@ -2557,7 +2557,7 @@ with `node apps/cli/src/main.ts` or `pnpm clarkcant`.
 | `clarkcant api <METHOD> <path> [jsonBody]` | any route except a person's decision or installing a package |
 | `clarkcant mcp` | MCP over stdio |
 | `clarkcant discover` | the discovery document |
-| `clarkcant web code [--label <name>] [--origin <url>]` | a link and a code that sign one browser in, once, within 10 minutes |
+| `clarkcant web code [--label <name>] [--origin <url>]` | a link and a code that sign one browser in, once, within 10 minutes. The person's only: refused, with nothing sent, in a shell Clark started ([details](installation.md#signing-browsers-in-and-out)) |
 | `clarkcant web sessions` | the browsers signed in |
 | `clarkcant web revoke <id>` / `--all` | sign one browser out, or every one |
 | `clarkcant backup [--to <folder>]` / `list` / `check <name>` / `restore <name>` | copies a node's data directory, also while it runs; lists, checks and puts back copies ([backing up](installation.md#backing-up-and-restoring)) |

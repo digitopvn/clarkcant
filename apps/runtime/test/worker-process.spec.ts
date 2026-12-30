@@ -198,6 +198,6 @@ describe("the runtime starts a worker of its own", () => {
     expect(env["PATH"]).toBe("/usr/bin");
     expect(env["PI_CODING_AGENT_DIR"]).toBe("/data/pi-agent");
     // The scripted worker gets the build profile and nothing a model would need.
-    expect(workerEnvironment("fake", "/data/pi-agent", source)).toEqual({ PATH: "/usr/bin", HOME: "/home/person" });
+    expect(workerEnvironment("fake", "/data/pi-agent", source)).toEqual({ PATH: "/usr/bin", HOME: "/home/person", CLARKCANT_AGENT_SHELL: "1" });
   });
 });

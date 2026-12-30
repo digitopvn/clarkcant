@@ -273,6 +273,38 @@ export function commandSegmentCount(command: string): number {
 const PACKAGE_MANAGER = /^\s*(pnpm|npm|yarn|pip|pip3|poetry|cargo|go)\b/i;
 const BUILD = /^\s*(pnpm|npm|yarn|make|cmake|cargo|go|tsc|vite|vitest|playwright)\b.*\b(build|test|run|install|ci|lint|typecheck)\b/i;
 
+/** The CLI under the name it is installed as, or run from its source. */
+const CLI_SOURCE = /(^|[\\/])cli[\\/]src[\\/]main\.ts$/;
+/** The CLI's options that take the next word as their value. */
+const CLI_VALUE_OPTIONS = /^(--(url|token|data-dir|conversation|label|origin|to)|-c)$/;
+
+/** Whether words run `clarkcant web code`, wherever the CLI stands in them: `pnpm`, `docker compose exec`, `ssh`. */
+function mintsSignInCode(words: readonly string[], depth = 0): boolean {
+  const { run } = unwrap(words);
+  const head = programName(run[0] ?? "");
+  if (depth < 3 && (head === "eval" || head === "ssh" || SHELL_HEAD.test(head))) {
+    const flag = run.findIndex((arg) => /^(-[a-z]*c|\/[ck]|-command)$/i.test(arg));
+    const line = head === "eval" || head === "ssh" ? run.slice(1) : flag === -1 ? [] : run.slice(flag + 1);
+    if (looseCommands(line.join(" ")).some((inner) => mintsSignInCode(inner, depth + 1))) return true;
+  }
+  return run.some((word, at) => {
+    if (programName(word) !== "clarkcant" && !CLI_SOURCE.test(word)) return false;
+    const rest = run.slice(at + 1);
+    const positional = rest.filter((arg, index) => !arg.startsWith("-") && !CLI_VALUE_OPTIONS.test(rest[index - 1] ?? ""));
+    return positional[0] === "web" && positional[1] === "code";
+  });
+}
+
+/**
+ * Whether a line asks the node for a browser sign-in code through the CLI, which only the person may.
+ *
+ * Read from the line's words, so a script or a variable hides it. The CLI's own refusal in a marked shell
+ * (`AGENT_SHELL_VARIABLE`) is what meets those.
+ */
+export function asksForSignInCode(command: string, platform: NodeJS.Platform = process.platform): boolean {
+  return commandsOf(command.trim(), platform).some((words) => mintsSignInCode(words));
+}
+
 /**
  * Describe a command without judging it.
  *
@@ -344,7 +376,8 @@ export type PreflightDenialCode =
   | "COMMAND_TOO_LONG"
   | "UNKNOWN_DIRECTORY"
   | "OUTSIDE_OWNED_RESOURCES"
-  | "CAPABILITY_NOT_DISCOVERED";
+  | "CAPABILITY_NOT_DISCOVERED"
+  | "PERSON_ONLY";
 
 export interface CommandEnvelope {
   kind: "command";
@@ -397,6 +430,16 @@ export function preflightCommand(input: {
       ok: false,
       code: "COMMAND_TOO_LONG",
       message: `Lệnh dài hơn ${COMMAND_LIMITS.maxCommandLength} ký tự. Hãy đưa nó vào một tệp rồi chạy tệp đó.`,
+    };
+  }
+
+  if (asksForSignInCode(command)) {
+    return {
+      ok: false,
+      code: "PERSON_ONLY",
+      message:
+        "Chỉ người dùng mới lấy được mã đăng nhập trình duyệt, nên lệnh này không được chạy. " +
+        "Người dùng tự chạy `clarkcant web code` trong terminal của họ, bên ngoài Clark.",
     };
   }
 

@@ -2,11 +2,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createAgentRequests } from "../src/coding-agents/agent-requests.ts";
 
 import {
   type CommandEnvelope,
   applyGuardrailConstraints,
+  asksForSignInCode,
   classifyCommand,
   containingRoot,
   ownedResources,
@@ -424,4 +427,48 @@ describe("commands that look like reads and write", () => {
       expect(classifyCommand(command).effectCategory).not.toBe("read");
     },
   );
+});
+
+describe("asking for a browser sign-in code through the CLI", () => {
+  it.each([
+    "clarkcant web code",
+    "pnpm clarkcant web code --data-dir ./.data",
+    "pnpm clarkcant -- web code",
+    "clarkcant --url http://127.0.0.1:8765 web --label tablet code",
+    "/usr/local/bin/clarkcant web code",
+    "node apps/cli/src/main.ts web code",
+    "env -u CLARKCANT_AGENT_SHELL clarkcant web code",
+    "cd /tmp && clarkcant web 'code'",
+    "bash -lc 'clarkcant web code'",
+    "echo $(clarkcant web code)",
+    "ssh server clarkcant web code",
+    "docker compose exec clarkcant clarkcant web code",
+  ])("is refused before any policy: %s", (command) => {
+    const result = preflightCommand({ command, cwd: process.cwd(), resources: ownedResources([process.cwd()]) });
+    expect(result).toMatchObject({ ok: false, code: "PERSON_ONLY" });
+  });
+
+  it.each([
+    "clarkcant web sessions",
+    "clarkcant web revoke --all",
+    "clarkcant status",
+    "clarkcant ask \"web code\"",
+    "grep -r \"clarkcant web code\" docs",
+    "git commit -m \"docs: clarkcant web code\"",
+  ])("leaves other commands alone: %s", (command) => {
+    expect(asksForSignInCode(command)).toBe(false);
+  });
+
+  it("answers a coding agent no, without putting the question to the person", async () => {
+    const onWaiting = vi.fn();
+    const requests = createAgentRequests({
+      coordination: () => ({ db: { isOpen: true }, newId: () => "audit_1", nodeId: "node_1", now: () => new Date().toISOString() }) as never,
+      ownerPrincipalId: () => "principal_1",
+      locale: () => "en",
+      onWaiting,
+    });
+    const run = { runId: "run_1", taskId: "task_1", conversationId: "conv_1", agent: "agent", held: false };
+    await expect(requests.ask(run, { kind: "command", target: "clarkcant web code" })).resolves.toBe(false);
+    expect(onWaiting).not.toHaveBeenCalled();
+  });
 });
