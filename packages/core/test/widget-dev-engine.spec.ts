@@ -22,7 +22,7 @@ import {
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 
 /** A folder whose `stat` fails with this code, as an antivirus or indexer holding it on Windows makes it fail. */
-const statFailure = vi.hoisted(() => ({ path: undefined as string | undefined, code: "EPERM" }));
+const statFailure = vi.hoisted(() => ({ path: undefined as string | undefined, code: "EPERM", once: false }));
 /** A folder whose file id reads as another one, as a FUSE mount without stable inode numbers reports a folder still there. */
 const statNewId = vi.hoisted(() => ({ path: undefined as string | undefined, flap: false, shift: 0n, step: 1n }));
 
@@ -44,6 +44,7 @@ vi.mock("node:fs", async (importOriginal) => {
   }) as typeof actual.readFileSync;
   const statSync = ((path: fs.PathLike, options?: fs.StatSyncOptions) => {
     if (statFailure.path !== undefined && resolve(String(path)) === statFailure.path) {
+      if (statFailure.once) statFailure.path = undefined;
       throw Object.assign(new Error(`${statFailure.code}: operation not permitted, stat '${String(path)}'`), { code: statFailure.code });
     }
     const stat = actual.statSync(path, options);
@@ -159,6 +160,7 @@ afterEach(() => {
   beforeRead.path = undefined;
   beforeRead.run = undefined;
   statFailure.path = undefined;
+  statFailure.once = false;
   statNewId.path = undefined;
   statNewId.flap = false;
   statNewId.shift = 0n;
@@ -977,6 +979,31 @@ describe("the dev engine", () => {
       expect(written.join("")).toContain("a build failed while the watched folder was unknown (EPERM); first diagnostic: a file is not valid JSON\n");
       expect(written.join("")).not.toContain(engine.root);
       expect(written.join("")).not.toContain("not json");
+    } finally {
+      stderr.mockRestore();
+    }
+  });
+
+  it("says why a build failed when the folder was back again before the failure was reported", async () => {
+    const root = tempDir("dev-engine-");
+    writePackage(root, "<p>one</p>");
+    const engine = startDevEngine({ root, watch: true, debounceMs: 30, rootCheckMs: 10_000 });
+    engines.push(engine);
+    expect((await engine.ready).kind).toBe("generation");
+    await new Promise((done) => setTimeout(done, DEV_ENGINE_WATCH_CATCH_UP_MS + 100));
+    const written: string[] = [];
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => written.push(String(chunk)) > 0);
+    try {
+      writeFileSync(join(engine.root, "clarkcant.json"), "{ not json");
+      // The folder cannot be looked at only while this build fails: the next look finds it there again.
+      beforeRead.path = join(engine.root, "clarkcant.json");
+      beforeRead.run = () => {
+        statFailure.path = engine.root;
+        statFailure.once = true;
+      };
+      expect((await engine.rebuild()).kind).toBe("failed");
+      expect(written.join("")).toContain("a build failed while the watched folder was unknown (EPERM); first diagnostic: a file is not valid JSON\n");
+      expect(written.join("")).not.toContain(engine.root);
     } finally {
       stderr.mockRestore();
     }
