@@ -112,6 +112,7 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     "/node",
     "/packages",
     "/peers",
+    "/permission-grants",
     "/pi-settings",
     "/preferences",
     "/previews",
