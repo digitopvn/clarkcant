@@ -86,10 +86,10 @@ export function spokenActionRefusal(label: string, refusal: SpokenRefusal, local
           ? "Hộp thư sẽ hỏi bạn nó đã có hiệu lực chưa."
           : "Your inbox asks whether it did."
         : locale === "vi"
-          ? "Trước khi thử lại, bạn cho tôi biết nó đã có hiệu lực chưa nhé."
+          ? "Trước khi thử lại, bạn cho tui biết nó đã có hiệu lực chưa nhé."
           : "Tell me whether it did before trying again.";
     return locale === "vi"
-      ? `“${label}” đã được gửi đi nhưng chưa rõ đã thực hiện hay chưa. Tôi không chạy lại.${keptSentence} ${next}`
+      ? `“${label}” đã được gửi đi nhưng chưa rõ đã thực hiện hay chưa. Tui không chạy lại.${keptSentence} ${next}`
       : `“${label}” was sent, but whether it took effect is unknown. I did not run it again.${keptSentence} ${next}`;
   }
   if (detail.outcome === "partial") {
@@ -143,11 +143,11 @@ export function spokenActionWaiting(
   }
   if (waiting === "background") {
     return locale === "vi"
-      ? `Tôi đang làm “${label}” ở nền. Kết quả sẽ có trong cuộc trò chuyện khi xong.`
+      ? `Tui đang làm “${label}” ở nền. Kết quả sẽ có trong cuộc trò chuyện khi xong.`
       : `I am doing “${label}” in the background. The result will appear in the conversation when it is done.`;
   }
   return locale === "vi"
-    ? `“${label}” cần bạn duyệt trước. Tôi đã đặt thẻ duyệt trong cuộc trò chuyện.${invite}`
+    ? `“${label}” cần bạn duyệt trước. Tui đã đặt thẻ duyệt trong cuộc trò chuyện.${invite}`
     : `“${label}” needs your approval first. I placed the approval card in the conversation.${invite}`;
 }
 
@@ -168,7 +168,7 @@ export function spokenApprovalQuestion(description: string, locale: SpeechLocale
 /** What voice says when a spoken widget action failed before it could answer: nothing is claimed about the widget. */
 export function spokenActionFailed(label: string, locale: SpeechLocale): string {
   return locale === "vi"
-    ? `Tôi không xử lý được “${label}” vì một lỗi trên máy này. Bạn kiểm tra cuộc trò chuyện trước khi thử lại nhé.`
+    ? `Tui không xử lý được “${label}” vì một lỗi trên máy này. Bạn kiểm tra cuộc trò chuyện trước khi thử lại nhé.`
     : `I could not handle “${label}” because of an error on this machine. Check the conversation before trying again.`;
 }
 

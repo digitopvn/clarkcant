@@ -24,7 +24,7 @@ const TAKEN_BACK = new RegExp(
     [
       "(?:à|a|ơ|ấy|ủa|ờ|ừm) (?:không phải|không|khong|nhầm rồi|nhầm|nham|lộn|quên)",
       "(?:nhầm rồi|nhầm|nói nhầm|nói lộn)(?=\\s*,)",
-      "(?:ý|y) (?:tôi|toi|mình|minh|em|anh|chị|tớ) (?:nói |noi )?(?:là|la)",
+      "(?:ý|y) (?:tôi|toi|mình|minh|tui|em|anh|chị|tớ) (?:nói |noi )?(?:là|la)",
       "ý là|nói lại là|sửa lại là",
       "(?:no|oh|oops|sorry|wait)(?:,? (?:no|wait|sorry|i mean|i meant))+",
       "i mean|i meant|scratch that|make that|or rather|oops",

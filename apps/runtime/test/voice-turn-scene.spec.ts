@@ -642,7 +642,7 @@ describe("the same sentence typed", () => {
 
   it("is found by its name, corrected and taken back the same way, and a program that says so takes nothing back", async () => {
     expect(await type("delete ảnh biển please", snapshot())).toMatchObject({ appIntent: { intent: { kind: "canvas.remove", canvasItemIds: ["sitem_sea"] }, readBack: expect.stringContaining("“Ảnh biển”") } });
-    expect(await type("no, ảnh núi", snapshot(ITEMS.slice(1)))).toMatchObject({ appIntent: { intent: { canvasItemIds: ["sitem_hill"], canvasInstead: true }, readBack: expect.stringMatching(/^(?:Undoing that|Tôi hoàn tác việc vừa rồi)\. .*“Ảnh núi”/u) } });
+    expect(await type("no, ảnh núi", snapshot(ITEMS.slice(1)))).toMatchObject({ appIntent: { intent: { canvasItemIds: ["sitem_hill"], canvasInstead: true }, readBack: expect.stringMatching(/^(?:Undoing that|Tui hoàn tác việc vừa rồi)\. .*“Ảnh núi”/u) } });
     const program = await call("POST", `/conversations/${TALK}/messages`, { text: "undo" });
     expect((program.body as Frame)["appIntent"]).toBeUndefined();
     expect(await type("hoàn tác", undefined)).toMatchObject({ appIntent: { intent: { kind: "canvas.undo" } } });

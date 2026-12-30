@@ -19,6 +19,7 @@ export {
   type PersonalInstructionsInput,
 } from "./personal-instructions.ts";
 export { providerErrorReason } from "./provider-error.ts";
+export { SELF_WORD_INSTRUCTION } from "./self-word.ts";
 export { type ContextGuard } from "./context-guard-overrides.ts";
 export { DEFAULT_FAKE_SKILLS, FakePiAdapter, fakeSkillRevision, type FakeSkill, type ScriptedTurn } from "./fake.ts";
 export {

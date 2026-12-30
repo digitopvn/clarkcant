@@ -43,7 +43,7 @@ export function canvasOffered(deps: Pick<CanvasIntentDeps, "db" | "principalId" 
 export function canvasOffRefusal(locale: AppIntentLocale): string {
   return locale === "en"
     ? "The canvas is turned off, so I have not opened it. Everything still works here in the chat, and you can turn the canvas on in Settings › Experience."
-    : "Canvas đang tắt nên tôi chưa mở. Mọi việc vẫn làm được ngay trong cuộc trò chuyện này, và bạn bật lại canvas ở Cài đặt › Trải nghiệm.";
+    : "Canvas đang tắt nên tui chưa mở. Mọi việc vẫn làm được ngay trong cuộc trò chuyện này, và bạn bật lại canvas ở Cài đặt › Trải nghiệm.";
 }
 
 /** The canvas as the node holds it now, or `undefined` when nothing was ever put on it. */
@@ -169,7 +169,7 @@ export function resolveCanvasFocus(deps: CanvasIntentDeps, intent: AppIntent, lo
       say:
         locale === "en"
           ? `More than one thing on the canvas could be “${asked}”${could === "" ? "" : `: ${could}`}. I have not moved anything.`
-          : `Trên canvas có hơn một mục có thể là “${asked}”${could === "" ? "" : `: ${could}`}. Tôi chưa di chuyển gì cả.`,
+          : `Trên canvas có hơn một mục có thể là “${asked}”${could === "" ? "" : `: ${could}`}. Tui chưa di chuyển gì cả.`,
     };
   }
   const closest = first === undefined ? undefined : titled(first.itemId);
@@ -180,7 +180,7 @@ export function resolveCanvasFocus(deps: CanvasIntentDeps, intent: AppIntent, lo
       say:
         locale === "en"
           ? `Nothing on the canvas answers all of “${asked}”. The closest is “${closest}”. I have not moved anything.`
-          : `Trên canvas không có mục nào khớp hết “${asked}”. Gần nhất là “${closest}”. Tôi chưa di chuyển gì cả.`,
+          : `Trên canvas không có mục nào khớp hết “${asked}”. Gần nhất là “${closest}”. Tui chưa di chuyển gì cả.`,
     };
   }
   return {
@@ -189,7 +189,7 @@ export function resolveCanvasFocus(deps: CanvasIntentDeps, intent: AppIntent, lo
     say:
       locale === "en"
         ? `Nothing on the canvas matches “${asked}”, so I have not moved anything.`
-        : `Trên canvas không có mục nào khớp “${asked}”, nên tôi chưa di chuyển gì cả.`,
+        : `Trên canvas không có mục nào khớp “${asked}”, nên tui chưa di chuyển gì cả.`,
   };
 }
 
@@ -203,7 +203,7 @@ export function resolveCanvasItems(deps: CanvasIntentDeps, intent: AppIntent, lo
   if (asked.length === 0 || asked.some((itemId) => !items.has(itemId))) {
     return {
       ok: false,
-      say: locale === "en" ? "Something you meant is no longer on the canvas, so I have not changed anything." : "Có mục bạn nói tới không còn trên canvas, nên tôi chưa thay đổi gì cả.",
+      say: locale === "en" ? "Something you meant is no longer on the canvas, so I have not changed anything." : "Có mục bạn nói tới không còn trên canvas, nên tui chưa thay đổi gì cả.",
     };
   }
   const only = asked.length === 1 ? canvasCandidates(deps).find((entry) => entry.itemId === asked[0]) : undefined;

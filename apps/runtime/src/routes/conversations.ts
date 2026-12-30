@@ -904,7 +904,7 @@ export async function answerQuestionForNode(
       ...(owner ? { messageId: folderRetryId(services.projects, input.questionId) } : {}),
       text: english
         ? "I couldn't verify that folder. Please repeat the request with an indexed project in an approved folder."
-        : "Mình chưa xác minh được vị trí này. Hãy gửi lại yêu cầu với dự án đã lập chỉ mục trong thư mục được phép.",
+        : "Tui chưa xác minh được vị trí này. Hãy gửi lại yêu cầu với dự án đã lập chỉ mục trong thư mục được phép.",
     };
     return { messageId: verifiedLookupId(services.projects, FOLDER_RETRY, input.questionId), text: english
       ? `Verified “${location}” in the approved folder. No work started.`
@@ -1506,7 +1506,7 @@ async function readSentMessage(
           current.projectId === original.projectId && current.name === original.name) return;
       return services.conductor.locale?.(principal.principalId) === "en"
         ? "The conversation changed. I skipped that correction. Ask me to find the project again."
-        : "Cuộc trò chuyện đã thay đổi. Mình đã bỏ qua lời đính chính. Hãy yêu cầu tìm lại dự án.";
+        : "Cuộc trò chuyện đã thay đổi. Tui đã bỏ qua lời đính chính. Hãy yêu cầu tìm lại dự án.";
     },
   };
 }
@@ -1692,7 +1692,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
         (() => (control.answering?.() ?? control.running()).includes(conversationId));
       const changed = () => fail(409, "TURN_FAILED", services.conductor.locale?.(principal.principalId) === "en"
         ? "The earlier reply ended. I skipped this message. Check the conversation before sending it again."
-        : "Lượt trả lời trước đã kết thúc. Mình đã bỏ qua tin nhắn này. Hãy kiểm tra cuộc trò chuyện trước khi gửi lại.");
+        : "Lượt trả lời trước đã kết thúc. Tui đã bỏ qua tin nhắn này. Hãy kiểm tra cuộc trò chuyện trước khi gửi lại.");
       const decided = await decideTurnAction(
         {
           jev: services.jev.deps,

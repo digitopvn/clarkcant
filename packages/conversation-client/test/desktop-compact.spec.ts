@@ -120,6 +120,13 @@ describe("the session the shell hands over", () => {
     });
   });
 
+  it("carries the home the token belongs to, which is whose drafts this window may read", async () => {
+    const scope = scopeWith({
+      getSession: async () => ({ ok: true, session: { baseUrl: "http://127.0.0.1:9999", token: "from-bridge", homeId: "node_a" } }),
+    });
+    expect((await sessionFromBridge(scope))?.homeId).toBe("node_a");
+  });
+
   it("a bridge that refuses the session leaves the token field empty rather than inventing one", async () => {
     const scope = scopeWith({ getSession: async () => ({ ok: false, refused: "no identity to read" }) });
     expect(await sessionFromBridge(scope)).toBeUndefined();

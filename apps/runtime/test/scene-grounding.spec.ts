@@ -188,7 +188,7 @@ describe("a thing that is said another way", () => {
   });
 
   it("leaves everything alone when the request is taken back in the same breath, and does not ask which one", () => {
-    for (const text of ["xóa cái bên trái, à mà thôi", "xóa ảnh biển, thôi khỏi", "xóa cái này, thôi đừng xóa"]) expect(say(text, chosen("hill")), text).toEqual({ kind: "say", say: "Được, tôi giữ nguyên mọi thứ.", marks: { state: "none", targets: [] } });
+    for (const text of ["xóa cái bên trái, à mà thôi", "xóa ảnh biển, thôi khỏi", "xóa cái này, thôi đừng xóa"]) expect(say(text, chosen("hill")), text).toEqual({ kind: "say", say: "Được, tui giữ nguyên mọi thứ.", marks: { state: "none", targets: [] } });
     expect(say("delete the left one, never mind", seen(GRID), "en")).toMatchObject({ say: "OK, I left everything as it is." });
     expect(say("đừng xóa cái bên trái", seen(GRID)), "nothing to choose between").toEqual({ kind: "none" });
   });

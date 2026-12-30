@@ -67,14 +67,14 @@ const NOT_THERE = /(?:^| )(?:(?:(?<!why )(?:not|don['’]?t|do not)|never|đừn
  * say it only with nothing before them: “build không chạy trên main” tells what is wrong there.
  */
 const NOT_DONE_THERE = new RegExp("(?:(?:^| )(?<!(?:^| )(?:à|a|ừ|ủa|sao) )không (?:được |nên |muốn |cần )?(?:làm|sửa|dùng|đụng|chạm)" +
-  "|^(?:(?:nhưng|mà|và|thì|nhớ|tôi|mình|em|anh) )*không (?:được |nên |muốn |cần )?(?:động|chạy)" +
+  "|^(?:(?:nhưng|mà|và|thì|nhớ|tôi|mình|tui|em|anh) )*không (?:được |nên |muốn |cần )?(?:động|chạy)" +
   // Typed without its marks. “Dung” alone is as often “dùng”, so it counts only with what is not to be done.
   "|(?:^| )(?:dung|(?<!(?:^| )(?:a|u|ua|sao) )khong) (?:duoc |nen |muon |can )?(?:lam|sua|dung|cham))(?: (?:gì|việc|thẳng|trực tiếp|gi|viec|thang|truc tiep))?$", "u");
 /** “The app does not build on main”, “test không chạy trên dev”: what is broken there, and no word against working there. */
 const BROKEN_THERE = new RegExp("(?:^| )(?:" +
   "(?:(?:does|did|can|could) not|cannot|(?:they|these|those|[a-z]+s) (?:don['’]?t|do not)) (?:even |really |always )?(?:run|work|build|pass|compile|start|load|show|render|open|deploy)" +
   "|(?<!(?:^| )(?:we|you|i|am) )(?:is|are|was|were) not (?:even |really |always )?(?:running|working|building|passing|compiling|starting|loading|showing|rendering|opening|deploying)" +
-  "|(?<!^|(?:^| )(?:à|a|ừ|ủa|nhưng|mà|và|thì|nhớ|tôi|mình|em|anh) )không (?:còn )?(?:chạy|động|hoạt động|build|pass|lên|hiện))(?: \\S+){0,3}$" +
+  "|(?<!^|(?:^| )(?:à|a|ừ|ủa|nhưng|mà|và|thì|nhớ|tôi|mình|tui|em|anh) )không (?:còn )?(?:chạy|động|hoạt động|build|pass|lên|hiện))(?: \\S+){0,3}$" +
   `|^${typedEitherWay(`${APP_PART} không làm gì`)}$`, "u");
 /** Said of the very name that follows, and of nothing done to it. */
 const NOT_THIS = /(?:^| )(?:not|không phải(?: là)?|khong phai(?: la)?|instead of|thay vì|thay vi|thay cho)$/u;

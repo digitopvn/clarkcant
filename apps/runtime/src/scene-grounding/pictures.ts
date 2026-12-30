@@ -17,7 +17,7 @@ export function whichPictures(locale: Locale, sentence: string, refs: readonly A
   const say = locale === "en"
     ? `I can't tell from their names which pictures show “${about}”, so I have not used any. ` +
       (refs.length === 1 ? "Is it this one? Say “yes” or “no”." : `Which of these ${many} do you mean? Answer with a number, like “number 2”, or “all of them”.`)
-    : `Tên các ảnh không cho tôi biết chắc ảnh nào là “${about}”, nên tôi chưa dùng ảnh nào. ` +
+    : `Tên các ảnh không cho tui biết chắc ảnh nào là “${about}”, nên tui chưa dùng ảnh nào. ` +
       (refs.length === 1 ? "Có phải ảnh này không? Bạn trả lời “phải” hoặc “không”." : `Bạn muốn nói tới ảnh nào trong ${many} ảnh này? Bạn trả lời bằng số, ví dụ “số 2”, hoặc “tất cả”.`);
   const text = (content: string): MessageBlock => ({ type: "text", format: "plain", content, streaming: false });
   return { say, shown: refs.flatMap((attachment, at): MessageBlock[] => [text(`${locale === "en" ? "Number" : "Số"} ${String(at + 1)}`), { type: "attachment", attachment }]) };

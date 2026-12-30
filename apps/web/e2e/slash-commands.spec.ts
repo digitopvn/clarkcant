@@ -269,7 +269,7 @@ test("/settings opens the one Settings dialog over the conversation, on a named 
   await expect(settings).toHaveCount(0);
   await expect(composer).toBeFocused();
   // The conversation is still the one it was, with the host's read-back added to it.
-  await expect(page.locator('.cc-row[data-role="assistant"]').last()).toContainText("Tôi mở Cài đặt nhé.");
+  await expect(page.locator('.cc-row[data-role="assistant"]').last()).toContainText("Tui mở Cài đặt nhé.");
   expect(await rows.count()).toBeGreaterThan(before);
   await expect(lastCard(page, "sessions")).toBeVisible();
 

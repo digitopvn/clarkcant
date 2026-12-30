@@ -169,7 +169,7 @@ describe("what voice says after a widget action", () => {
       "I could not handle “Save” because of an error on this machine. Check the conversation before trying again.",
     );
     expect(spokenActionFailed("Lưu", "vi")).toBe(
-      "Tôi không xử lý được “Lưu” vì một lỗi trên máy này. Bạn kiểm tra cuộc trò chuyện trước khi thử lại nhé.",
+      "Tui không xử lý được “Lưu” vì một lỗi trên máy này. Bạn kiểm tra cuộc trò chuyện trước khi thử lại nhé.",
     );
   });
 });

@@ -53,13 +53,13 @@ export function editAdditionReply(result: Result, en: boolean): string {
       : "Pi đã nhận yêu cầu bổ sung chỉ cho tệp đã chọn. Hãy xem bản vá để kiểm tra kết quả.";
     case "ambiguous": return en
       ? "Name one exact file in the running edits. I sent nothing."
-      : "Hãy nêu đúng tên một tệp đang sửa. Mình chưa gửi yêu cầu.";
+      : "Hãy nêu đúng tên một tệp đang sửa. Tui chưa gửi yêu cầu.";
     case "unknown": return en
       ? "I couldn't verify delivery. Check the task before trying again."
-      : "Mình chưa xác minh được việc gửi. Hãy kiểm tra tác vụ trước khi thử lại.";
+      : "Tui chưa xác minh được việc gửi. Hãy kiểm tra tác vụ trước khi thử lại.";
     case "skipped": return en
       ? "I skipped that addition. Check the running edit and any earlier requests."
-      : "Mình đã bỏ qua yêu cầu bổ sung. Hãy kiểm tra việc đang sửa và các yêu cầu trước đó.";
+      : "Tui đã bỏ qua yêu cầu bổ sung. Hãy kiểm tra việc đang sửa và các yêu cầu trước đó.";
   }
 }
 

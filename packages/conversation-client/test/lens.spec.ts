@@ -104,7 +104,7 @@ describe("a number is only ever the thing it was given to", () => {
     change();
     vi.advanceTimersByTime(300);
     expect(standing()).toEqual([...Array(30).keys()].map((index) => index + 1).filter((number) => number !== 4));
-    expect(() => choose(3, 4)).toThrow("Số 4 không còn chỉ đúng mục lúc đầu nữa nên tôi chưa chọn gì. Đang có số 1 đến 3 và 5 đến 30.");
+    expect(() => choose(3, 4)).toThrow("Số 4 không còn chỉ đúng mục lúc đầu nữa nên tui chưa chọn gì. Đang có số 1 đến 3 và 5 đến 30.");
     expect(lens.getState().view?.chosen, "nothing of it was carried out").toEqual([]);
     expect(refOf(5)).toBe("item:sitem_5");
   });
@@ -138,7 +138,7 @@ describe("a number is only ever the thing it was given to", () => {
     }
     vi.advanceTimersByTime(2_000);
     const gone = heard.filter((said) => said.includes("không còn"));
-    expect(gone).toEqual(["Số 4 và 5 không còn trên màn hình như lúc đầu nên tôi đã cất đi. Các số khác vẫn giữ nguyên."]);
+    expect(gone).toEqual(["Số 4 và 5 không còn trên màn hình như lúc đầu nên tui đã cất đi. Các số khác vẫn giữ nguyên."]);
 
     bounds = all;
     vi.advanceTimersByTime(2_000);

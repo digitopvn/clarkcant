@@ -26,7 +26,7 @@ const VI: SampleText = {
   lineChart: "Biểu đồ đường trên **dữ liệu mẫu**. Nói \"ghim lại\" nếu bạn muốn giữ nó trong khung chat.",
   barChart: "Biểu đồ cột trên **dữ liệu mẫu**.",
   defaultChart:
-    "Đây là thứ tui có thể làm ngay mà không cần bạn kết nối gì cả: một biểu đồ trên **dữ liệu mẫu**. Muốn làm việc thật thì mình cần cài thêm capability — cứ nói việc bạn muốn làm.",
+    "Đây là thứ tui có thể làm ngay mà không cần bạn kết nối gì cả: một biểu đồ trên **dữ liệu mẫu**. Muốn làm việc thật thì tui cần cài thêm capability — cứ nói việc bạn muốn làm.",
   noteTitle: "Ghi chú của tui",
   note: "Đây là một ghi chú chạy hoàn toàn trên máy bạn. Không có mạng, không có model. Bạn có thể ghim nó lại bằng cách nói \"ghim cái này\".",
   tableTitle: "Bảng dữ liệu mẫu",

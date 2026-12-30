@@ -908,7 +908,7 @@ function settleQuestionCards(turn: Turn, language: "en" | "vi", replied: boolean
       ? language === "en" ? "The form was not sent." : "Biểu mẫu chưa được gửi."
       : !restricted ? undefined : language === "en"
         ? "I couldn't use that form for this lookup. Please repeat the request with the exact project name in an approved folder."
-        : "Mình không thể dùng biểu mẫu đó để tìm dự án. Hãy gửi lại yêu cầu kèm tên chính xác của dự án trong thư mục được phép.";
+        : "Tui không thể dùng biểu mẫu đó để tìm dự án. Hãy gửi lại yêu cầu kèm tên chính xác của dự án trong thư mục được phép.";
     if (refused) segments[index] = { kind: "text", text: refused };
     if (receipt?.kind !== "block" || receipt.block.type !== "tool-activity" || receipt.block.name !== "ask_user") continue;
     const { toolCallId, result } = receipt.block;

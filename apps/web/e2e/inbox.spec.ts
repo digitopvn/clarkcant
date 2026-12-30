@@ -746,7 +746,7 @@ test("dismissing the latest notification, typed, is done by the node on the noti
 
   // The read-back names the notice the node chose, so a person who hears the wrong one knows it, and says how long the
   // undo it promises lasts.
-  const readBack = `Tôi bỏ thông báo “${title}” khỏi hộp thư nhé. Bạn có thể hoàn tác trong 5 phút.`;
+  const readBack = `Tui bỏ thông báo “${title}” khỏi hộp thư nhé. Bạn có thể hoàn tác trong 5 phút.`;
   await expect(page.locator('[data-role="assistant"]').last()).toContainText(readBack, { timeout: 20_000 });
   // Held by its words, since later replies become the last one.
   const reply = page.locator('[data-role="assistant"]', { hasText: readBack });
@@ -834,7 +834,7 @@ test("undoing a dismissal, said in words, brings back the notice most recently d
 
   await composer.fill("hoàn tác bỏ thông báo");
   await composer.press("Enter");
-  await expect(page.locator('[data-role="assistant"]').last()).toContainText(`Tôi hoàn tác việc bỏ thông báo “${title}” nhé.`, { timeout: 20_000 });
+  await expect(page.locator('[data-role="assistant"]').last()).toContainText(`Tui hoàn tác việc bỏ thông báo “${title}” nhé.`, { timeout: 20_000 });
   await expect(page.locator("[data-intent-notice]")).toContainText("Đã đưa thông báo trở lại.", { timeout: 20_000 });
   // The Undo left under the dismissal no longer offers what the sentence already did.
   await expect(undoRow).toHaveAttribute("data-notice-undo", "restored");

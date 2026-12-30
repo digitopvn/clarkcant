@@ -33,7 +33,7 @@ export function spokenAnswer(blocks: readonly MessageBlock[], english: boolean):
     }
     return english
       ? "I couldn't finish answering. Your request is in Chat. Check the details there before trying again."
-      : "Mình chưa trả lời được. Yêu cầu của bạn vẫn còn trong cuộc trò chuyện. Hãy xem chi tiết ở đó trước khi thử lại.";
+      : "Tui chưa trả lời được. Yêu cầu của bạn vẫn còn trong cuộc trò chuyện. Hãy xem chi tiết ở đó trước khi thử lại.";
   }
 
   // A visual can be the entire answer. Read its accessible summary, never the command,

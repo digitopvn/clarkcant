@@ -79,6 +79,8 @@ function namedGateway(): string | null {
 
 /** The conversation this tab is on. An empty value is a start screen the person chose; null is a tab that never had one. */
 const CONVERSATION_KEY = "cc_conversation";
+/** The home of the desktop window this tab is, as the shell named it. */
+const HOME_KEY = "cc_home";
 
 export function App(): ReactElement {
   /*
@@ -112,6 +114,8 @@ export function App(): ReactElement {
    * leaves the URL and session storage exactly as they were.
    */
   const [bridgeOrUrlToken, setToken] = useState(readToken);
+  /* The desktop's home, kept beside its token so that a reload has both at once. */
+  const [homeId, setHomeId] = useState(() => window.sessionStorage.getItem(HOME_KEY) ?? undefined);
   /*
    * A browser that was given nothing asks the node that served this page whether it is signed in. A page that names a
    * gateway or already holds a token has said where to go, and the desktop window waits for its bridge.
@@ -128,6 +132,9 @@ export function App(): ReactElement {
     void sessionFromBridge().then((session) => {
       if (cancelled || session === undefined) return;
       window.sessionStorage.setItem("cc_token", session.token);
+      if (session.homeId === undefined) window.sessionStorage.removeItem(HOME_KEY);
+      else window.sessionStorage.setItem(HOME_KEY, session.homeId);
+      setHomeId(session.homeId);
       setToken(session.token);
     });
     return () => {
@@ -161,7 +168,7 @@ export function App(): ReactElement {
       </LocaleProvider>
     );
   }
-  return <Workspace client={client} connected={token !== ""} isWebSession={isWebSession} />;
+  return <Workspace client={client} connected={token !== ""} isWebSession={isWebSession} homeId={isWebSession ? undefined : homeId} />;
 }
 
 interface WorkspaceProps {
@@ -170,9 +177,11 @@ interface WorkspaceProps {
   connected: boolean;
   /** Whether this browser was signed in by the node that served the page, rather than handed the node's token. */
   isWebSession: boolean;
+  /** The home the desktop shell handed this window over for. */
+  homeId: string | undefined;
 }
 
-function Workspace({ client, connected, isWebSession }: WorkspaceProps): ReactElement {
+function Workspace({ client, connected, isWebSession, homeId }: WorkspaceProps): ReactElement {
   const language = useLocale();
   const { t } = language;
   useNodeLanguage(client, connected, language.locale);
@@ -392,6 +401,7 @@ function Workspace({ client, connected, isWebSession }: WorkspaceProps): ReactEl
       // Spread rather than passing undefined: with exactOptionalPropertyTypes an optional
       // prop may be absent, but may not be explicitly undefined.
       {...(existing === undefined ? {} : { conversationId: existing })}
+      {...(homeId === undefined ? {} : { homeId })}
       onConversationReady={(conversationId) => window.sessionStorage.setItem(CONVERSATION_KEY, conversationId)}
       // Remembering the conversation and forgetting it belong in the same place. Without this the
       // start screen would appear and the next reload would pull the old conversation back. A signed-in browser keeps
