@@ -3,7 +3,7 @@ import { z } from "zod";
 import { declaredReachSchema } from "./declared-reach.ts";
 import { reachChangeViewSchema } from "./reach-change.ts";
 import { riskLaneSchema, unreadListingFieldsSchema } from "./directory.ts";
-import { UNLOADED_FACET_KINDS } from "./install.ts";
+import { UNLOADED_FACET_KINDS, directorySourceRefSchema } from "./install.ts";
 import { effectCategorySchema, instantSchema } from "./primitives.ts";
 
 /**
@@ -439,6 +439,11 @@ export const waitingItemSchema = z.discriminatedUnion("kind", [
     version: z.string().min(1),
     displayName: z.string().min(1),
     riskTier: riskLaneSchema,
+    /**
+     * The directory source that lists this artifact, which the question is bound to: approving records it, and the
+     * package's updates come from it.
+     */
+    directorySource: directorySourceRefSchema.optional(),
     /** The listing's own summary of what the package asks for; the manifest inside the artifact is the authority. */
     permissions: z.array(z.string()),
     /**

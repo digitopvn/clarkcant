@@ -7,7 +7,6 @@ import {
   type NoticeAction,
   type NoticeActionUnavailable,
   type NoticeCategory,
-  type NoticeOperationResponse,
   type NoticeSeverity,
   type NoticeSourceKind,
   type NoticeSubject,
@@ -275,7 +274,10 @@ export function noticeRefusalReason(cause: unknown, t: (key: MessageKey) => stri
  * What an installed update runs without, after the sentence that says it was installed: "installed" alone would read
  * as "installed with everything it asked for". Empty when it got everything.
  */
-export function capabilitiesSay(answer: NoticeOperationResponse, t: (key: MessageKey) => string): string {
+export function capabilitiesSay(
+  answer: { pendingCapabilities?: number | undefined; deniedCapabilities?: number | undefined },
+  t: (key: MessageKey) => string,
+): string {
   const pending = answer.pendingCapabilities ?? 0;
   const denied = answer.deniedCapabilities ?? 0;
   return (

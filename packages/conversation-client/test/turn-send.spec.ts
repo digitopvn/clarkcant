@@ -49,11 +49,11 @@ vi.mock("react", () => ({
   },
 }));
 
-const { useTurnSend } = await import("../src/use-turn-send.ts");
+const { restoredDraft, useTurnSend } = await import("../src/use-turn-send.ts");
 const { useInboxNoticeActions } = await import("../src/inbox/use-inbox-notice-actions.ts");
 type Deps = Parameters<typeof useTurnSend>[0];
 type Chip = Deps["chips"][number];
-type StreamHandlers = { onEvent: (event: ReplyStreamEvent) => void; onDone: (result: unknown) => void };
+type StreamHandlers = { signal?: AbortSignal; onEvent: (event: ReplyStreamEvent) => void; onDone: (result: unknown) => void };
 
 /** Each stream waits until the test ends it, so a send can be held in flight across a restart. */
 function harness(
@@ -141,7 +141,7 @@ function harness(
         draft.value = "";
       },
       readDraft: () => draft.value,
-      onSendFailed: (text) => (draft.value = text),
+      onSendFailed: (text) => (draft.value = restoredDraft(draft.value, text)),
       onCutOff: () => cutOff.push(1),
       t: (key) => key,
     });
@@ -986,5 +986,85 @@ describe("a file that has not left this browser", () => {
     expect(messages).toHaveLength(1);
     expect(messages[0]?.attachmentIds ?? []).toEqual([]);
     expect(dispatched.filter((action) => (action as { type: string }).type === "sent" && (action as { chipIds: string[] }).chipIds.length > 0)).toEqual([]);
+  });
+});
+
+describe("leaving a reply behind", () => {
+  it("stops reading it on a restart", async () => {
+    let signal: AbortSignal | undefined;
+    const { render, streams } = harness([], undefined, {
+      stream: async (handlers) => {
+        signal = handlers.signal;
+        await new Promise<void>((done) => streams.push(done));
+      },
+    });
+    const sending = render().send("kể chuyện dài");
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+    expect(signal?.aborted).toBe(false);
+    render().restartSession();
+    expect(signal?.aborted).toBe(true);
+    streams[0]?.();
+    await sending;
+  });
+});
+
+describe("files with no words", () => {
+  it("are a message of their own", async () => {
+    const { render, streams, messages, dispatched } = harness([READY]);
+    const sending = render().send("");
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+    expect(render().pendingUser).toMatchObject({ text: "", files: ["a.png"] });
+    streams[0]?.();
+    await sending;
+    expect(messages[0]).toMatchObject({ attachmentIds: ["att_1"] });
+    expect(dispatched).toContainEqual({ type: "sent", chipIds: ["chip_1"] });
+  });
+
+  it("send nothing without a file that is ready", async () => {
+    for (const chips of [[], [{ ...READY, state: "failed" } as Chip], [{ ...READY, pinned: true }]]) {
+      const { render, messages } = harness(chips);
+      await render().send("  ");
+      expect(messages).toEqual([]);
+    }
+  });
+});
+
+describe("a file kept for every message", () => {
+  it("goes with the words, and with another file, but is no message by itself", async () => {
+    const kept: Chip = { ...READY, pinned: true };
+    for (const [chips, text] of [[[kept], "tóm tắt"], [[kept, FILE], ""]] as const) {
+      const { render, streams, messages } = harness(chips);
+      const sending = render().send(text);
+      await vi.waitFor(() => expect(streams).toHaveLength(1));
+      streams[0]?.();
+      await sending;
+      expect(messages[0]?.attachmentIds).toContain("att_1");
+    }
+  });
+});
+
+describe("a send that fails after more was typed", () => {
+  const refused = async (): Promise<void> => {
+    throw new GatewayError(503, "E2E_REFUSED", "the node refused this send");
+  };
+
+  it.each([
+    ["files alone leave the newer text", [READY], "", "gõ tiếp", "gõ tiếp"],
+    ["a text keeps both, the older one first", [], "câu đầu", "gõ tiếp", "câu đầu\ngõ tiếp"],
+    ["a text returns to an empty composer", [], "câu đầu", "", "câu đầu"],
+  ] as const)("%s", async (_name, chips, text, typed, left) => {
+    let fail: () => void = () => {};
+    const { render, draft, streams } = harness(chips, undefined, {
+      stream: async () => {
+        await new Promise<void>((done) => streams.push((fail = done)));
+        await refused();
+      },
+    });
+    const sending = render().send(text);
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+    draft.value = typed;
+    fail();
+    await sending;
+    expect(draft.value).toBe(left);
   });
 });

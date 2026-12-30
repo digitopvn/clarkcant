@@ -288,6 +288,12 @@ function Workspace({ client, connected, isWebSession, homeId }: WorkspaceProps):
       answer === undefined ? known ?? { model: false, credentials: [] } : known?.model === answer.model ? known : answer);
   }, [client]);
   useEffect(() => void readSetup(), [onboarded, readSetup]);
+  // A model pick, a finished sign-in or a saved key changes the answer while the page is open.
+  useEffect(() => {
+    const read = (): void => void readSetup();
+    const stops = [client.onModelChange(read), client.onCredentialsChange(read)];
+    return () => stops.forEach((stop) => stop());
+  }, [client, readSetup]);
 
   /*
    * What somebody sees the first time.

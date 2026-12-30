@@ -943,6 +943,12 @@ The origin stays with the work it started:
 - Each time the node reads an attachment for a prompt, `read_attachment`, a media view or a download, it checks the
   bytes against the stored size and SHA-256. If the file has changed or disappeared, `GET /attachments/{id}/content`
   returns `410 BLOB_MISSING`. The metadata stays available at `GET /attachments/{id}`. Attach the file again to use it.
+- Files can be the whole message: `text` may be empty when `attachmentIds` names at least one available file. The
+  message is stored with the files and no text block, no command is read from it, and while a turn is answering it
+  waits for its own turn instead of joining or replacing the running one. Empty `text` with no file is
+  `400 INVALID_SCHEMA`. `text` itself is still required, as a string.
+- Closing the connection to `/messages/stream` does not stop the turn: the answer goes on being written and stored. The
+  node sends a caller that has gone no `widget-perform` or `host-control` request.
 - On both `/messages` and `/messages/stream`, `attachmentIds` is checked before anything else acts on the message. A
   file that is not available, or an `attachmentIds` that is not a list of ids, is refused with
   `400 ATTACHMENT_NOT_AVAILABLE` on every path: a slash command, a typed app command, or on `/messages` a message sent
@@ -1034,7 +1040,18 @@ sender's account maps to, never from a display name or anything the message says
   thread, a view or a question put in it) stays autonomous; any other tool call runs only when a standing grant on the binding covers that tool
   (`grantRefs`, each `tool:<name>`) or the owner approved that exact call. Otherwise the call is held, nothing runs,
   and the owner is asked on an approval card in the conversation; approving it carries on as the participant's turn and
-  lets that one call through once. Deciding an approval is never opened to a participant.
+  lets that one call through once. Deciding an approval is never opened to a participant. Clark's answer after an
+  approved call goes back to the chat it was asked in; the approval card says so.
+
+A grant covers a tool and not its arguments, so only tools that read one fixed listing can be granted
+(`list_automations`, `list_peers`, `list_work`, `search_directory`). A grant on any other tool is refused when the
+binding is written and covers nothing if it is already stored.
+
+What a participant's turn leaves on screen keeps that sender's standing when the owner acts on it. Answering its
+question, approving its card or pressing its `agent` button starts a participant's turn again, not an owner's. The
+reply carries `participantBindingId`, set only by the node. A participant's turn cannot show a form, a button that
+calls a capability or runs a workflow, or a view of a dataset this node keeps, and is not told which datasets exist.
+In the owner's later turns, what a participant said and was answered is labelled as not the owner's instruction.
 
 The default binding audience admits everyone in the bound space; the rules above are what keep that safe. Such a user
 message also carries `authorPrincipalId` (the principal the channel's sender maps to, so the
@@ -1852,7 +1869,8 @@ file `CC_DIRECTORY_INDEX` names, each feed in `CC_DIRECTORY_MARKETPLACES`, and t
 `origin: { kind, label }` on each row when the card holds several sources (`kind` is `local-file`,
 `custom-marketplace` or `official-marketplace`), and `sources: [{ kind, label, state, fetchedAt?, reason? }]` for each
 source that did not fully answer (`state` is `stale`, `not-fetched`, `unreachable`, `unsupported` or `unreadable`).
-Each row also carries `sourceId` (`local`, `official` or `custom-<hash>`), which the Install button sends back.
+Each row also carries `sourceId` (`local`, `official` or `custom-<hash>`), which the Install button sends back. A
+custom feed's hash leaves the query of its address out, so changing a token keeps the id.
 `search_directory` takes an optional `packageId` and then lists every version of that package with its details.
 `POST /packages/install` refreshes a remote source once when the listing is missing from the node's copy, answers
 `404 NOT_IN_DIRECTORY` naming any source that did not answer, and `409 DIRECTORY_UNREADABLE` when no source could be
@@ -1970,7 +1988,9 @@ the same field; both leave it out when every part loads.
 When the person's execution mode asks before installing, it answers `202` with
 `{ "code": "APPROVAL_REQUIRED", "approvalId" }` and installs nothing. The question then waits in `GET /inbox` under
 `waiting` as `{ "kind": "install-approval", approvalId, packageId, version, displayName, riskTier, permissions,
-description, operationDigest, requestedAt, expiresAt, reach?, reachChange?, unreadFields?, notLoaded? }`: `permissions` is what the listing says the package asks for,
+description, operationDigest, requestedAt, expiresAt, directorySource?, reach?, reachChange?, unreadFields?,
+notLoaded? }`: `directorySource` (`{ id, kind, label }`) is the source that lists the artifact, which the question is
+bound to, `permissions` is what the listing says the package asks for,
 `reach` what it reaches outside its sandbox, `reachChange` (for an update of an installed package) what that version
 adds to or drops from the installed one's reach, in the same shape as on the update notice, `unreadFields`
 (`{ count, names }`) the fields the listing carries that this node does not read and dropped, counted in full and named only as plain identifier paths, at most 8 (the same

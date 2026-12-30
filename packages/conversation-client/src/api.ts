@@ -1685,6 +1685,10 @@ export class GatewayClient {
       onDone: (result: SendMessageResult) => void;
       /** What the message was taken to point at, for the screen to show. */
       onTargets?: (marks: Pick<TurnTargets, "state" | "targets">) => void;
+      /**
+       * Stops listening to the reply. It never cancels the request: the node has the message once it was sent, and it
+       * goes on answering and storing it. Only the reading ends, and the connection is released.
+       */
       signal?: AbortSignal;
     },
     options: MessageOptions = {},
@@ -1702,7 +1706,6 @@ export class GatewayClient {
         [WIDGET_PERFORM_HEADER]: String(WIDGET_PERFORM_VERSION),
       },
       body: JSON.stringify(messageBody(conversationId, text, options)),
-      ...(listeners.signal === undefined ? {} : { signal: listeners.signal }),
     });
 
     if (!response.ok) {
@@ -1726,12 +1729,19 @@ export class GatewayClient {
     let buffer = "";
     let finished = false;
 
+    const signal = listeners.signal;
+    const leave = (): void => void reader.cancel().catch(() => undefined);
+    if (signal?.aborted === true) leave();
+    else signal?.addEventListener("abort", leave, { once: true });
+
     for (;;) {
       const chunk = await reader.read().catch((cause: unknown): never => {
-        if (listeners.signal?.aborted === true) throw cause;
+        if (signal?.aborted === true) throw cause;
         // The node took the message before the connection dropped, which "it never reached the node" would deny.
         throw new GatewayError(response.status, "STREAM_INCOMPLETE", "the connection dropped before the answer was finished");
       });
+      // Nothing that arrives after the caller left is acted on.
+      signal?.throwIfAborted();
       if (chunk.done) break;
       buffer += decoder.decode(chunk.value, { stream: true });
       const parsed = parseSseChunk(buffer);
@@ -2873,7 +2883,13 @@ export class GatewayClient {
   decideInstallApproval(
     approval: { approvalId: string; operationDigest: string },
     decision: "granted" | "denied",
-  ): Promise<{ decision: "granted" | "denied"; installed?: { packageId: string; version: string }; generationId?: string }> {
+  ): Promise<{
+    decision: "granted" | "denied";
+    installed?: { packageId: string; version: string };
+    generationId?: string;
+    pendingCapabilities?: readonly { ref: string; approvalId: string }[];
+    deniedCapabilities?: readonly string[];
+  }> {
     return this.#changedPackages(
       this.#call("POST", `/packages/approvals/${encodeURIComponent(approval.approvalId)}/decision`, {
         decision,
@@ -2930,6 +2946,9 @@ export class GatewayClient {
     generationId?: string;
     /** What the node actually checked. `digest-only` means the plan was bound to a published digest. */
     verified?: string;
+    /** Permissions the package asked for that it runs without: waiting in the inbox, or refused by the policy. */
+    pendingCapabilities?: readonly { ref: string; approvalId: string }[];
+    deniedCapabilities?: readonly string[];
   }> {
     return this.#changedPackages(
       this.#call("POST", "/packages/install", {

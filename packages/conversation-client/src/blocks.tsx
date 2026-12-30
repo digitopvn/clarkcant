@@ -586,6 +586,8 @@ export interface PackageInstallState {
   verified?: string;
   /** The inbox item the install waits on, when the execution policy asked first. */
   approvalId?: string;
+  /** For `installed`: the first permission still waiting in the inbox, so the person can go and decide it. */
+  reviewApprovalId?: string;
   /**
    * For `stale`: the `contentDigest` the refused press sent. Only a row that shows this same digest is out of date; a
    * row from a newer search shows the files as they are now and offers Install again.
@@ -3118,6 +3120,17 @@ function InstallControl({
           onClick={() => actions.onOpenInbox?.(`install-approval:${attempt.approvalId ?? ""}`)}
         >
           {t("blocks.marketplace.openInbox")}
+        </button>
+      )}
+      {/* Installed, but not with everything it asked for: the waiting permissions are decided in the inbox too. */}
+      {attempt?.status === "installed" && attempt.reviewApprovalId !== undefined && actions.onOpenInbox !== undefined && (
+        <button
+          type="button"
+          className="cc-action"
+          data-install-review-permissions={attempt.reviewApprovalId}
+          onClick={() => actions.onOpenInbox?.(`capability-approval:${attempt.reviewApprovalId ?? ""}`)}
+        >
+          {t("blocks.marketplace.reviewPermissions")}
         </button>
       )}
     </div>

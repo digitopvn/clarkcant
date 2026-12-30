@@ -1195,6 +1195,12 @@ export const messageRecordSchema = z.strictObject({
   authorPrincipalId: z.string().min(1).max(128).optional(),
   /** The message in this conversation this one answers, when its channel said so. Set only by the host. */
   inReplyToMessageId: z.string().min(1).max(128).optional(),
+  /**
+   * Set by the host on a reply written in a turn whose sender was not the owner: the channel binding it was asked on.
+   * Whatever the reply offers — a question, an approval card, a button — carries on with that sender's standing, not
+   * the standing of whoever answers or presses it. Never from a body or a model.
+   */
+  participantBindingId: z.string().min(1).max(128).optional(),
 });
 export type MessageRecord = z.infer<typeof messageRecordSchema>;
 

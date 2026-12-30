@@ -664,7 +664,7 @@ function appendAssistant(
   deps: ConductorDeps,
   conversationId: ConversationId,
   blocks: MessageBlock[],
-  options: { taskId?: string; at: Instant; messageId?: string },
+  options: { taskId?: string; at: Instant; messageId?: string; participant?: { bindingId: string; inReplyTo: string } },
 ): MessageRecord {
   const message: MessageRecord = {
     messageId: (options.messageId ?? deps.newId("msg")) as MessageRecord["messageId"],
@@ -675,6 +675,9 @@ function appendAssistant(
     ...(options.taskId === undefined ? {} : { taskId: options.taskId as MessageRecord["taskId"] }),
     createdAt: options.at,
     delivery: "accepted",
+    ...(options.participant === undefined
+      ? {}
+      : { participantBindingId: options.participant.bindingId, inReplyToMessageId: options.participant.inReplyTo }),
   };
   appendMessage(deps.db, message, nextMessageSequence(deps.db, conversationId));
   touchConversation(deps.db, conversationId, options.at);
@@ -739,8 +742,9 @@ function appendUser(
     // Attachments follow the text in the same message rather than becoming messages of their own: one
     // thing a person sent is one turn, and two rows would make the model answer the file instead of the
     // request.
+    // A message that is only files carries no empty text block.
     blocks: [
-      { type: "text", format: "markdown", content: text, streaming: false },
+      ...(text === "" && extraBlocks.length > 0 ? [] : [{ type: "text" as const, format: "markdown" as const, content: text, streaming: false }]),
       ...extraBlocks,
     ],
     authorNodeId: deps.nodeId as MessageRecord["authorNodeId"],
@@ -892,6 +896,7 @@ export async function handleUserMessage(
   // A host composer gets the first look, and only when one is configured. In production there is
   // none, so nothing about the ordering below changes.
   const participant = input.channelAuthority?.standing === "participant";
+  const wordless = input.text.trim() === "";
   if (deps.composeFromIntent !== undefined && !participant) {
     // The id is allocated once and used for the message that is appended. Allocating a second one
     // inside `appendAssistant` would leave the snapshot the composer captured — which records the
@@ -936,7 +941,8 @@ export async function handleUserMessage(
   // A package service's capabilities are left to the model's tools: without this, installing one package with a service
   // would turn every message into a "task" handed to whichever of its capabilities sorted first.
   const usable = listCapabilitySummaries(deps, { usableOnly: true, taskRunnersOnly: true });
-  const executionNode = participant ? undefined : await chooseExecutionNode(deps, input.text, usable);
+  // Files with no words ask for nothing a task could be made of: they are the model's to read.
+  const executionNode = participant || wordless ? undefined : await chooseExecutionNode(deps, input.text, usable);
 
   // A scripted recipe is only considered when nothing installed can answer, so an
   // installed integration is never shadowed by a demo.
@@ -963,9 +969,18 @@ export async function handleUserMessage(
     return runModelTurn(deps, { ...input, at }, userMessage.messageId, answer, locale);
   }
 
+  // A task made now could be picked up later by a runner that acts as the owner, so a participant gets none.
+  if (participant) {
+    const message = appendAssistant(deps, input.conversationId,
+      [{ type: "text", format: "plain", content: say.noModel.text, streaming: false }],
+      { at, participant: { bindingId: input.channelAuthority?.bindingId ?? "", inReplyTo: userMessage.messageId } });
+    return { messages: [message], taskId: undefined, resolution: "clarification" };
+  }
+
   const task = createTask(deps, {
     conversationId: input.conversationId,
-    goal: input.text,
+    // Only the no-model path reaches here without words, and a task still needs a goal: the files name it.
+    goal: wordless ? (input.attachmentRefs ?? []).map((ref) => ref.filename).join(", ").slice(0, 4000) : input.text,
     principal: input.principal,
     ...(input.origin === undefined
       ? {}
@@ -1128,6 +1143,10 @@ async function runModelTurn(
   // conversation, but don't let it reopen a question superseded while awaiting the model.
   const receiptId = () => retryId && latestMessages(deps.db, input.conversationId, 1)[0]?.messageId !== userMessageId
     ? deps.newId("msg") : messageId;
+  // Stored on the reply, so what it offers is later acted on with this sender's standing and not the answerer's.
+  const participant = input.channelAuthority?.standing === "participant"
+    ? { participant: { bindingId: input.channelAuthority.bindingId, inReplyTo: userMessageId } }
+    : {};
   try {
     reply = await answer({
       conversationId: input.conversationId,
@@ -1179,7 +1198,7 @@ async function runModelTurn(
           updatedAt: input.at,
         },
       ],
-      { at: input.at, ...(retryId ? { messageId: receiptId() } : {}) },
+      { at: input.at, ...participant, ...(retryId ? { messageId: receiptId() } : input.channelAuthority ? { messageId } : {}) },
     );
     return { messages: [message], taskId: undefined, resolution: "model-failed" };
   }
@@ -1211,7 +1230,7 @@ async function runModelTurn(
       }),
       modelReplyCard(deps, reply, input.at, locale),
     ],
-    { at: input.at, messageId: savedId },
+    { at: input.at, messageId: savedId, ...participant },
   );
 
   return { messages: [message], taskId: undefined, resolution: "model", ...(reply.stopped ? { stopped: true as const } : {}) };

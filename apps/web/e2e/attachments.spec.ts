@@ -663,3 +663,19 @@ test("a chip whose upload failed is not sent with the message", async ({ page })
   await expect(chips(page)).toHaveCount(1);
   await expect(chips(page).first()).toHaveAttribute("data-attachment-state", "failed");
 });
+
+test("a file kept for every message is not sent again by Enter on an empty composer", async ({ page }) => {
+  await openApp(page);
+  await attach(page, [TEXT]);
+  await chips(page).first().locator('[data-attachment-pin="off"]').click();
+  await expect(chips(page).first().locator('[data-attachment-pin="on"]')).toBeVisible();
+
+  await expect(page.locator("[data-send]")).toBeDisabled();
+  await page.locator("[data-composer]").press("Enter");
+  await expect(page.locator('[data-role="user"]')).toHaveCount(0);
+
+  // With words it goes, and it stays for the next message.
+  await send(page, "gửi kèm tệp đã giữ");
+  await expect(page.locator("[data-attachment-block]")).toHaveCount(1, { timeout: 20_000 });
+  await expect(chips(page)).toHaveCount(1);
+});

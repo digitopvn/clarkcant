@@ -961,6 +961,12 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
 - Mỗi lần đọc tệp đính kèm để đưa vào lời nhắc, chạy `read_attachment`, hiển thị nội dung hoặc tải xuống, node đối chiếu
   dữ liệu với kích thước và mã băm SHA-256 đã lưu. Nếu tệp đã thay đổi hoặc bị mất, `GET /attachments/{id}/content`
   trả về `410 BLOB_MISSING`. Vẫn có thể xem thông tin tệp qua `GET /attachments/{id}`. Hãy đính kèm lại tệp để sử dụng.
+- Chỉ riêng tệp cũng là một tin nhắn: `text` được để trống khi `attachmentIds` nêu ít nhất một tệp còn dùng được. Tin
+  nhắn được lưu cùng các tệp, không có khối văn bản, không có lệnh nào được đọc từ nó, và khi đang có một lượt trả lời
+  thì nó chờ lượt riêng của mình thay vì nhập vào hay thế chỗ lượt đang chạy. `text` trống mà không có tệp thì nhận
+  `400 INVALID_SCHEMA`. Trường `text` vẫn bắt buộc, kiểu chuỗi.
+- Đóng kết nối tới `/messages/stream` không dừng lượt đang chạy: câu trả lời vẫn được viết tiếp và lưu lại. Node không
+  gửi yêu cầu `widget-perform` hay `host-control` nào cho bên gọi đã rời đi.
 - Trên cả `/messages` và `/messages/stream`, `attachmentIds` được kiểm tra trước mọi thứ khác xử lý tin nhắn. Một tệp
   không còn dùng được, hoặc một `attachmentIds` không phải danh sách id, bị từ chối với `400 ATTACHMENT_NOT_AVAILABLE`
   trên mọi đường đi: lệnh gạch chéo (slash command), lệnh ứng dụng gõ bằng chữ, hay trên `/messages` một tin nhắn gửi
@@ -1056,7 +1062,19 @@ này, và việc lượt đó được làm gì tùy vào người đó là ai. 
   (`grantRefs`, mỗi mục dạng `tool:<tên>`) hoặc chủ sở hữu đã duyệt đúng lời gọi đó. Nếu không, lời gọi bị giữ lại,
   không có gì chạy, và chủ sở hữu được hỏi bằng một thẻ duyệt trong cuộc trò chuyện; duyệt thì lượt tiếp tục dưới tư
   cách người tham gia và cho đúng lời gọi đó chạy một lần. Việc quyết định một yêu cầu duyệt không bao giờ được mở cho
-  người tham gia.
+  người tham gia. Câu trả lời của Clark sau một lời gọi đã duyệt được gửi lại vào đúng cuộc trò chuyện đã hỏi; thẻ
+  duyệt nói rõ điều đó.
+
+Một quyền thường trực bao gồm một công cụ chứ không bao gồm tham số của nó, nên chỉ cấp được cho công cụ đọc một danh
+sách cố định (`list_automations`, `list_peers`, `list_work`, `search_directory`). Quyền cho công cụ khác bị từ chối khi
+ghi binding, và nếu đã được lưu từ trước thì không bao gồm gì cả.
+
+Những gì lượt của người tham gia để lại trên màn hình vẫn giữ tư cách của người đó khi chủ sở hữu thao tác lên nó. Trả
+lời câu hỏi, duyệt thẻ hay bấm nút `agent` của lượt đó lại mở một lượt của người tham gia, không phải lượt của chủ sở
+hữu. Câu trả lời mang `participantBindingId`, chỉ node đặt. Lượt của người tham gia không hiện được biểu mẫu, nút gọi
+thẳng một capability hay chạy workflow, hay khung xem một dataset mà node đang giữ, và không được cho biết có những
+dataset nào. Trong các lượt sau của chủ sở hữu, điều người tham gia nói và được trả lời được gắn nhãn không phải chỉ
+dẫn của chủ sở hữu.
 
 Đối tượng mặc định của binding nhận mọi người trong không gian đã gắn; các quy tắc trên là thứ giữ cho điều đó an toàn.
 Tin nhắn người dùng như vậy còn mang `authorPrincipalId` (principal mà người gửi trên kênh
@@ -1878,7 +1896,8 @@ trừ khi `CC_OFFICIAL_MARKETPLACE=off`); thứ tự ưu tiên, cách làm mới
 `origin: { kind, label }` trên mỗi dòng khi card chứa nhiều nguồn (`kind` là `local-file`, `custom-marketplace` hoặc
 `official-marketplace`), và `sources: [{ kind, label, state, fetchedAt?, reason? }]` cho mỗi nguồn chưa trả lời đầy
 đủ (`state` là `stale`, `not-fetched`, `unreachable`, `unsupported` hoặc `unreadable`). Mỗi dòng còn mang `sourceId`
-(`local`, `official` hoặc `custom-<hash>`), được nút Cài gửi lại. `search_directory` nhận thêm `packageId` tuỳ chọn và
+(`local`, `official` hoặc `custom-<hash>`), được nút Cài gửi lại. Hash của feed tự cấu hình không tính phần query của
+địa chỉ, nên đổi token vẫn giữ nguyên id. `search_directory` nhận thêm `packageId` tuỳ chọn và
 khi đó liệt kê mọi version của gói đó kèm thông tin chi tiết. `POST /packages/install` làm mới một nguồn từ xa một lần
 khi listing không có trong bản sao của node, trả `404 NOT_IN_DIRECTORY` có nêu tên nguồn nào chưa trả lời, và
 `409 DIRECTORY_UNREADABLE` khi không đọc được nguồn nào hoặc file index bị hỏng. Route nhận thêm `sourceId` tuỳ chọn:
@@ -1991,7 +2010,8 @@ cùng trường đó; cả hai bỏ trường này khi mọi phần đều đư�
 Khi chế độ thực thi của người dùng yêu cầu hỏi trước khi cài, route trả `202` với
 `{ "code": "APPROVAL_REQUIRED", "approvalId" }` và không cài gì. Câu hỏi đó chờ trong `GET /inbox`, ở `waiting`, dưới
 dạng `{ "kind": "install-approval", approvalId, packageId, version, displayName, riskTier, permissions, description,
-operationDigest, requestedAt, expiresAt, reach?, reachChange?, unreadFields?, notLoaded? }`: `permissions` là những quyền mà listing nói gói xin,
+operationDigest, requestedAt, expiresAt, directorySource?, reach?, reachChange?, unreadFields?, notLoaded? }`:
+`directorySource` (`{ id, kind, label }`) là nguồn liệt kê artifact, câu hỏi được gắn với nguồn đó; `permissions` là những quyền mà listing nói gói xin,
 `reach` là những gì gói tiếp cận ngoài vùng cách ly, `reachChange` (với bản cập nhật của gói đã cài) là những gì phiên
 bản đó thêm hoặc bỏ so với bản đang cài, cùng dạng như trên thông báo cập nhật, `unreadFields` (`{ count, names }`) là
 các trường listing mang mà node này không đọc được và đã bỏ đi, được đếm đủ và chỉ nêu tên khi là đường dẫn định danh thuần, tối đa 8 tên (cùng trường này có trên mỗi dòng

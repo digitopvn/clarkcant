@@ -3,6 +3,7 @@ import {
   HOST_API_VERSION,
   LOCAL_DIRECTORY_SOURCE_ID,
   PRE_SOURCES_DIRECTORY_SOURCE,
+  originIsSource,
   originOf,
   readDirectory,
   refreshDirectory,
@@ -88,8 +89,8 @@ const NOTICE_SOURCE_LABEL_MAX = 120;
  * or, for a package installed before sources were recorded, the index file (`PRE_SOURCES_DIRECTORY_SOURCE`).
  */
 function fromInstalledSource(candidate: Pick<UpdateCandidate, "origin">, installed: InstalledForUpdate): boolean {
-  const pinned = (installed.directorySource ?? PRE_SOURCES_DIRECTORY_SOURCE).id;
-  return (candidate.origin?.id ?? LOCAL_DIRECTORY_SOURCE_ID) === pinned;
+  const pinned = installed.directorySource ?? PRE_SOURCES_DIRECTORY_SOURCE;
+  return candidate.origin === undefined ? pinned.id === LOCAL_DIRECTORY_SOURCE_ID : originIsSource(candidate.origin, pinned);
 }
 
 function noticeSourceLabel(origin: DirectoryOrigin | undefined): { sourceLabel?: string } {

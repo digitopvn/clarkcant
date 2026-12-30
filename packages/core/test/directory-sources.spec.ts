@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,6 +10,8 @@ import { readDirectoryIndex, unreadFieldsOf } from "../src/directory-index.ts";
 import {
   OFFICIAL_MARKETPLACE_LABEL,
   composeDirectory,
+  originHasId,
+  originIsSource,
   customMarketplaceDirectory,
   directoryProblems,
   directoryProviders,
@@ -22,10 +24,13 @@ import {
 } from "../src/directory-sources.ts";
 import {
   DIRECTORY_FEED_FORMAT,
+  UNSHOWABLE_ADDRESS,
+  customFeedId,
   feedLabel,
   feedUrlProblem,
   fetchDirectoryFeed,
   redactedAddress,
+  wholeAddressFeedId,
   type FeedFetch,
 } from "../src/marketplace-directory.ts";
 
@@ -350,6 +355,93 @@ describe("the bounds of one fetch", () => {
     }
     expect(feedUrlProblem("catalog.acme.example/feed?token=SECRET123")).toBe("catalog.acme.example/feed is not a URL");
     expect(redactedAddress("?token=SECRET123")).toBe("an address with no host");
+  });
+
+  it("shows no part of a password that holds an unencoded # or ?", () => {
+    // Built here so that no address carrying a password is written in the source.
+    const [head, tail] = [`he${"ad"}-part`, `ta${"il"}-part`];
+    const addresses = ["#", "?"].flatMap((mark) => [
+      `me:${head}${mark}${tail}@catalog.acme.example/feed`,
+      `https://me:${head}${mark}${tail}@catalog.acme.example/feed`,
+      // All digits before the mark: this parses, with `me` as the host and the digits as its port.
+      `https://me:4321${mark}${tail}@catalog.acme.example/feed`,
+      `https://${head}${mark}${tail}@catalog.acme.example/feed`,
+    ]);
+    for (const raw of addresses) {
+      expect(redactedAddress(raw)).toBe(UNSHOWABLE_ADDRESS);
+      expect(feedLabel(raw)).toBe(UNSHOWABLE_ADDRESS);
+      const state = composeDirectory([customMarketplaceDirectory(raw, tempDir())]);
+      for (const secret of [head, tail, "4321"]) expect(JSON.stringify([state, feedUrlProblem(raw)])).not.toContain(secret);
+    }
+    // Without an `@` after the mark there is only one reading.
+    expect(redactedAddress(`me:${head}@catalog.acme.example/feed?page=1`)).toBe("catalog.acme.example/feed");
+  });
+
+  it("shows no part of a password that holds an unencoded /", async () => {
+    const [head, tail] = [`he${"ad"}-part`, `ta${"il"}-part`];
+    // Each of these parses, with what comes before the slash as the host.
+    const addresses = [
+      `https://${head}/${tail}@catalog.acme.example/x`,
+      `https://me:4321/${tail}@catalog.acme.example/x`,
+      `https://me:4321/${tail}/@catalog.acme.example/x`,
+    ];
+    for (const raw of addresses) {
+      expect(feedLabel(raw)).toBe(UNSHOWABLE_ADDRESS);
+      const state = composeDirectory([customMarketplaceDirectory(raw, tempDir())]);
+      // A network error names the host it could not reach, so none of it is repeated.
+      const fetched = await fetchDirectoryFeed(raw, {
+        fetch: () => Promise.reject(new Error(`getaddrinfo ENOTFOUND ${new URL(raw).hostname}`)),
+      });
+      expect(fetched.ok).toBe(false);
+      for (const secret of [head, tail, "4321"]) expect(JSON.stringify([state, fetched])).not.toContain(secret);
+    }
+    // A scope segment is an ordinary path.
+    expect(feedLabel("https://catalog.acme.example/@acme/feed.json")).toBe("catalog.acme.example/@acme/feed.json");
+  });
+});
+
+describe("the id of a custom feed", () => {
+  const withToken = (token: string): string => `${FEED}?token=${token}`;
+  const sources = (dataDir: string, ...urls: string[]) =>
+    directoryProviders({ env: { CC_DIRECTORY_MARKETPLACES: urls.join(" "), CC_OFFICIAL_MARKETPLACE: "off" }, dataDir });
+
+  it("stays the same when the token in its address changes, and stays what it was for an address without one", () => {
+    expect(customFeedId(withToken("first"))).toBe(customFeedId(withToken("second")));
+    expect(customFeedId(FEED)).toBe(wholeAddressFeedId(FEED));
+    expect(customFeedId(FEED)).not.toBe(customFeedId(FEED_B));
+  });
+
+  it("still knows a source recorded under the whole address, before and after the token changes", () => {
+    const [origin] = sources(tempDir(), withToken("second")).map((provider) => provider.origin);
+    if (origin === undefined) throw new Error("no source");
+    const recorded = (url: string) => ({ id: wholeAddressFeedId(url), kind: "custom-marketplace" as const, label: feedLabel(url) });
+    expect(originHasId(origin, wholeAddressFeedId(withToken("second")))).toBe(true);
+    expect(originIsSource(origin, recorded(withToken("second")))).toBe(true);
+    expect(originIsSource(origin, recorded(withToken("first")))).toBe(true);
+    expect(originIsSource(origin, recorded(FEED_B))).toBe(false);
+  });
+
+  it("tells apart two feeds that differ only in their query", () => {
+    const origins = sources(tempDir(), withToken("team-a"), withToken("team-b")).map((provider) => provider.origin);
+    expect(origins.map((origin) => origin.id)).toEqual([wholeAddressFeedId(withToken("team-a")), wholeAddressFeedId(withToken("team-b"))]);
+    const gone = { id: wholeAddressFeedId(withToken("old")), kind: "custom-marketplace" as const, label: feedLabel(FEED) };
+    expect(origins.some((origin) => originIsSource(origin, gone))).toBe(false);
+  });
+
+  it("keeps the copy fetched under the earlier id, and fetches again in the background after the token changes", async () => {
+    const dataDir = tempDir();
+    const env = (url: string) => ({ CC_DIRECTORY_MARKETPLACES: url, CC_OFFICIAL_MARKETPLACE: "off" });
+    const listed = () => json([entry({ packageId: "com.acme.theirs" })]);
+    const { fetch, calls } = fakeFetch({ [withToken("first")]: listed, [withToken("second")]: listed });
+    await refreshDirectory({ env: env(withToken("first")), dataDir }, { fetch });
+    // The copy as a node that named it by the whole address left it.
+    const cache = join(dataDir, "directory-cache");
+    renameSync(join(cache, `${customFeedId(withToken("first"))}.json`), join(cache, `${wholeAddressFeedId(withToken("first"))}.json`));
+    expect(readDirectory({ env: env(withToken("first")), dataDir }).kind).toBe("configured");
+
+    await refreshDirectory({ env: env(withToken("second")), dataDir }, { fetch, onlyIfCached: true });
+    expect(calls.map((call) => call.url)).toEqual([withToken("first"), withToken("second")]);
+    expect(readDirectory({ env: env(withToken("second")), dataDir }).kind).toBe("configured");
   });
 });
 

@@ -184,6 +184,26 @@ describe("the marketplace card search_directory builds", () => {
     expect(empty.text).not.toContain(remote.packageId);
   });
 
+  it("fetches nothing for a channel participant's search, which reads the copies the node has", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cc-search-participant-"));
+    temporary.push(dir);
+    const asked: string[] = [];
+    let participant = true;
+    const tool = createSearchDirectoryTool({
+      directory: { env: { CC_DIRECTORY_MARKETPLACES: "https://catalog.example.com/feed", CC_OFFICIAL_MARKETPLACE: "off" }, dataDir: dir },
+      newId: () => "market_participant",
+      host: { platform: "web", hostApi: 1 },
+      participantTurn: () => participant,
+      refresh: { fetch: (url) => (asked.push(url), Promise.resolve(Response.json([lookupListing()]))) },
+    });
+
+    await tool.execute({ query: "" });
+    expect(asked).toEqual([]);
+    participant = false;
+    await tool.execute({ query: "" });
+    expect(asked).toEqual(["https://catalog.example.com/feed"]);
+  });
+
   it("parses when a listing repeats facets and platforms beyond the card's bounds", async () => {
     const listing = {
       ...lookupListing(),

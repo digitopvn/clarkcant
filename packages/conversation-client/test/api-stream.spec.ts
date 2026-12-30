@@ -223,3 +223,22 @@ describe("streaming a message", () => {
     expect(chunks.join("")).toBe("ok");
   });
 });
+
+describe("a caller that stops listening", () => {
+  it("lets go of the reply without cancelling the request the node already has", async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({ cancel: () => void (cancelled = true) });
+    const recorded: { url?: string; init?: RequestInit | undefined } = {};
+    const client = clientFor(new Response(body, { status: 200 }), recorded);
+    const leaving = new AbortController();
+    const events: unknown[] = [];
+    const reading = client.streamMessage("conv_1", "hello", { signal: leaving.signal, onEvent: (event) => events.push(event), onDone: () => events.push("done") });
+    await Promise.resolve();
+    leaving.abort();
+    await expect(reading).rejects.toMatchObject({ name: "AbortError" });
+    expect(cancelled).toBe(true);
+    expect(events).toEqual([]);
+    // Aborting the fetch could stop a message still being uploaded, so the signal never reaches it.
+    expect(recorded.init?.signal).toBeUndefined();
+  });
+});

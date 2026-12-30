@@ -303,9 +303,12 @@ function writeResult(response: ServerResponse, result: GatewayResponse, warn: (l
 
     void (async () => {
       try {
-        await result.stream?.run((chunk) => {
-          if (!clientGone) response.write(chunk);
-        });
+        await result.stream?.run(
+          (chunk) => {
+            if (!clientGone) response.write(chunk);
+          },
+          () => clientGone,
+        );
       } finally {
         clearInterval(keepAlive);
         response.end();
