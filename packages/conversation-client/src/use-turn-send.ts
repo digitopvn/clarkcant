@@ -47,6 +47,8 @@ export interface TurnSendState {
   pendingUser: { text: string; files?: string[] } | undefined;
   /** The reply as it arrives, in the order the turn produces it. */
   live: LiveSegment[];
+  /** The reply still has a row of its own to be drawn in: busy, and not yet stored. */
+  writing: boolean;
   /**
    * Sends a message. With `references`, the message is a standalone one a surface composed — "Ask Clark" about a
    * notice — carrying exactly those references and leaving the composer as it was: the draft, its chips and its
@@ -212,6 +214,8 @@ export function useTurnSend({
   }, [chips]);
   const [pendingUser, setPendingUser] = useState<{ text: string; files?: string[]; after: number } | undefined>(undefined);
   const [live, setLive] = useState<LiveSegment[]>([]);
+  /** The node's record of the reply is in the timeline, though the stream it came on may not have closed yet. */
+  const [replyStored, setReplyStored] = useState(false);
   /** Set by a reply that was cut off, until the node's record of its message has been read again. */
   const cutOff = useRef(false);
   useEffect(() => {
@@ -422,6 +426,7 @@ export function useTurnSend({
       followBottom.current = true;
       if (scroller.current !== null) reported.current = reportScroll(scroller.current);
       setLive([]);
+      setReplyStored(false);
       beginHeroExit();
       const generation = sessionGeneration.current;
       /** The node's answer, read once the stream has ended: it says whether a message was stored or a command answered. */
@@ -481,6 +486,9 @@ export function useTurnSend({
               applyTimeline(result.timeline);
               setPendingUser(undefined);
               setLive([]);
+              // Busy lasts until the stream closes; the row standing in for the reply must not, or an empty
+              // "thinking" row follows the stored reply.
+              setReplyStored(true);
               // `/thinking high` changed what the next turn runs with; the statusline names it, so it reads it again.
               if (parseSlashCommand(trimmed)?.command === "thinking") client.notifyModelChange();
             },
@@ -610,5 +618,5 @@ export function useTurnSend({
   // Once a read has brought the stored message, that one is the message on screen.
   const shownPending = pendingUser !== undefined && !holdsSent(timeline, pendingUser) ? pendingUser : undefined;
 
-  return { busy, error, setError, chipsKept, pendingUser: shownPending, live, send, stop, restartSession, watchNewStart, scroller, followsBottomNow };
+  return { busy, error, setError, chipsKept, pendingUser: shownPending, live, writing: busy && !replyStored, send, stop, restartSession, watchNewStart, scroller, followsBottomNow };
 }

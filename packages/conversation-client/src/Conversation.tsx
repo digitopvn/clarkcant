@@ -402,6 +402,7 @@ export function Conversation({
     chipsKept,
     pendingUser,
     live,
+    writing,
     send: sendNow,
     stop,
     restartSession,
@@ -1183,7 +1184,7 @@ export function Conversation({
                 </article>
               )}
 
-              {busy && <ConversationLiveReplyRow live={live} />}
+              {writing && <ConversationLiveReplyRow live={live} />}
               {awaited && !voiceOpen && !voiceReply && (
                 <>
                   <ConversationLiveReplyRow live={[]} />

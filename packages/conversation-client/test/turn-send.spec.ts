@@ -1068,3 +1068,23 @@ describe("a send that fails after more was typed", () => {
     expect(draft.value).toBe(left);
   });
 });
+
+describe("the row a reply is written in", () => {
+  it("goes when the stored reply arrives, though the stream is still open", async () => {
+    let done: () => void = () => undefined;
+    let close: () => void = () => undefined;
+    const { render } = harness([], undefined, {
+      stream: (handlers) => {
+        done = () => handlers.onDone({ resolution: "model", timeline: { messages: [] } });
+        return new Promise<void>((resolve) => (close = resolve));
+      },
+    });
+    const sending = render().send("xem diff");
+    await vi.waitFor(() => expect(render().writing).toBe(true));
+    done();
+    expect(render()).toMatchObject({ busy: true, writing: false });
+    close();
+    await sending;
+    expect(render()).toMatchObject({ busy: false, writing: false });
+  });
+});
