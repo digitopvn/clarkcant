@@ -904,7 +904,9 @@ Widget đang focus publish semantic summary:
 
 Gắn cụm “cái này” với lựa chọn, thiết bị, cảnh và phiên bản ngay lúc nói. Bản ghi đến trễ hoặc bố cục thay đổi không được làm đổi đối tượng. Đánh dấu mục dự định thao tác và hỏi lại khi tham chiếu đã cũ hoặc chưa rõ. Chỉ thực hiện một lần theo ý định cuối cùng sau khi sửa.
 
-Ngắt lời chỉ dừng phát âm thanh. Khi hủy việc, nêu rõ lượt chạy và báo kết quả thực tế. Giữ nút dừng khẩn cấp riêng, luôn dùng được qua ứng dụng chủ.
+Ngắt lời chỉ dừng phát âm thanh. Khi hủy việc, nêu rõ lượt chạy và báo kết quả thực tế. Giữ nút dừng khẩn cấp riêng, luôn dùng được qua ứng dụng chủ. Dừng khẩn cấp vẫn giữ nguyên: cuộc trò chuyện nói rõ việc gì đang bị giữ và có một nút để chạy tiếp.
+
+Thẻ phê duyệt chỉ đề nghị ghi nhớ câu trả lời khi ứng dụng chủ thực hiện được điều đó, nêu chính xác sẽ cho phép gì, và mặc định vẫn là "một lần". Quyền đã lưu gỡ được bằng một lần bấm.
 
 ### 7.5 Khay ngữ cảnh và câu trả lời trên Orb
 
