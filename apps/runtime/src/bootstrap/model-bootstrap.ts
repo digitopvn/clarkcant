@@ -585,7 +585,11 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           conversationId: turn.conversationId,
         },
         // Always passed: an unconfigured directory is something the tool reports, not a reason to hide it.
-        directory: { directory: { env: deps.env, dataDir: deps.dataDir }, newId: deps.services().conductor.newId },
+        directory: {
+          directory: { env: deps.env, dataDir: deps.dataDir },
+          newId: deps.services().conductor.newId,
+          participantTurn: turn.participantTurn,
+        },
         // Remembering is scoped to the turn's conversation the same way, and the id comes from the node's own
         // generator: the model supplies what to remember, never who it belongs to.
         memory: {

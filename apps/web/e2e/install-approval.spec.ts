@@ -104,6 +104,7 @@ async function askFromMarketplace(page: Page): Promise<{ approvalId: string }> {
   await expect(item).toHaveAttribute("data-inbox-target", "true");
   await expect(item).toContainText("Cài Dashboard 1.0.0?");
   await expect(item.locator("[data-inbox-install-permissions]")).toContainText("Không xin quyền nào");
+  await expect(item.locator("[data-inbox-install-source]")).toContainText("Nguồn liệt kê: ");
   return { approvalId };
 }
 

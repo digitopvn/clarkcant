@@ -18,6 +18,7 @@ import { allRows, oneRow } from "@clarkcant/storage";
 
 import {
   approvalSourceRefusal,
+  directorySourceRecordOf,
   auditInstallApproval,
   findInstallApprovalRequest,
   installPackage,
@@ -112,6 +113,7 @@ export function listPendingInstallApprovals(
         version: entry.version,
         displayName: entry.displayName,
         riskTier: entry.riskTier,
+        ...(origin === undefined ? {} : { directorySource: directorySourceRecordOf(origin) }),
         permissions: [...entry.permissionsSummary],
         ...(entry.declaredReach === undefined || declaredReachIsEmpty(entry.declaredReach)
           ? {}

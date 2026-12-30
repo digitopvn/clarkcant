@@ -53,6 +53,8 @@ import {
   directoryProblems,
   originOf,
   sourcesUnreadBefore,
+  originHasId,
+  originIsSource,
   effectCategoryForLane,
   fetchGitArtifact,
   fetchNpmArtifact,
@@ -510,6 +512,11 @@ function installedDirectorySource(deps: PackageInstallDeps, packageId: string): 
   return recorded.success ? recorded.data : PRE_SOURCES_DIRECTORY_SOURCE;
 }
 
+/** A directory source as a generation records it and an approval card shows it. */
+export function directorySourceRecordOf(origin: DirectoryOrigin): DirectorySourceRef {
+  return { id: origin.id, kind: origin.kind, label: origin.label.slice(-DIRECTORY_SOURCE_LABEL_MAX) };
+}
+
 /**
  * Whether an approved install is refused because another source owns the listing than the one that owned it when the
  * person was asked. The bytes are pinned by digest either way, but the source decides where the package's updates come
@@ -523,7 +530,8 @@ export function approvalSourceRefusal(input: {
   askedSourceId: string | undefined;
 }): { status: 409; code: "DIRECTORY_SOURCE_CHANGED"; message: string } | undefined {
   const { packageId, version, origin, askedSourceId } = input;
-  if ((origin?.id ?? LOCAL_DIRECTORY_SOURCE_ID) === (askedSourceId ?? LOCAL_DIRECTORY_SOURCE_ID)) return undefined;
+  const asked = askedSourceId ?? LOCAL_DIRECTORY_SOURCE_ID;
+  if (origin === undefined ? asked === LOCAL_DIRECTORY_SOURCE_ID : originHasId(origin, asked)) return undefined;
   return {
     status: 409,
     code: "DIRECTORY_SOURCE_CHANGED",
@@ -544,7 +552,7 @@ export function approvalSourceRefusal(input: {
 export function sourceRefusal(input: {
   packageId: string;
   version: string;
-  origin: DirectorySourceRef | undefined;
+  origin: DirectoryOrigin | undefined;
   unreadBefore: readonly DirectorySourceStatus[];
   installedFrom: DirectorySourceRef | undefined;
   chosenSourceId: string | undefined;
@@ -552,7 +560,7 @@ export function sourceRefusal(input: {
   const { packageId, version, origin, unreadBefore, installedFrom, chosenSourceId } = input;
   const listing = `${packageId}@${version}`;
   if (chosenSourceId !== undefined) {
-    if (origin === undefined || origin.id === chosenSourceId) return undefined;
+    if (origin === undefined || originHasId(origin, chosenSourceId)) return undefined;
     return {
       kind: "refused",
       status: 409,
@@ -563,7 +571,7 @@ export function sourceRefusal(input: {
   if (origin === undefined) return undefined;
   if (installedFrom !== undefined) {
     // The person chose this package's source when they installed it; that choice holds, and nothing else stands in for it.
-    if (installedFrom.id === origin.id) return undefined;
+    if (originIsSource(origin, installedFrom)) return undefined;
     return {
       kind: "refused",
       status: 409,
@@ -1239,7 +1247,7 @@ async function installHolding(
     // Where it came from, so its updates are taken from that source only. A long index path keeps its end, the file name.
     ...(origin === undefined
       ? {}
-      : { directorySource: { id: origin.id, kind: origin.kind, label: origin.label.slice(-DIRECTORY_SOURCE_LABEL_MAX) } }),
+      : { directorySource: directorySourceRecordOf(origin) }),
   });
 
   if (!outcome.ok) {
