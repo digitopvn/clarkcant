@@ -548,7 +548,7 @@ test("withdrawing a spoken image request starts no job until a fresh request", a
     await page.locator("[data-voice-end]").click();
     expect(await readJobIds(page)).toEqual(before);
     expect(fake().requests).toHaveLength(asked);
-    expect(reply).toContain("Mình chưa làm gì");
+    expect(reply).toContain("Tui chưa làm gì");
     await expect(widget.locator("[data-image-prompt]")).toHaveValue(prompt);
   }
 

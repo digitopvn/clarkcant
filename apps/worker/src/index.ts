@@ -48,10 +48,13 @@ import {
   CAPABILITY_PROJECT_CODE_CHANGE,
   CAPABILITY_PROJECT_READ,
   createPinnedFileTools,
+  ProbeMiss,
+  ToolRefusal,
   LIST_PROJECT_FILES_TOOL,
   READ_PROJECT_FILE_TOOL,
   WRITE_PROJECT_FILE_TOOL,
 } from "./tools.ts";
+import { createRunFailures, operationOf } from "./run-failures.ts";
 
 /** Evidence is capped by the contract; one slot is reserved for a truncation note. */
 const MAX_EVIDENCE = 64;
@@ -305,19 +308,33 @@ export async function runWorker(
 
   // Rule 2: evidence is captured where the tool result exists, so the digest is of real output.
   const observed: Evidence[] = [];
-  const failures: Evidence[] = [];
+  const failures = createRunFailures();
   // Keyed by path, so a file written twice is reported once with what it holds now.
   const outputs = new Map<string, string>();
 
-  const recordFailure = (toolName: string, ref: string, message: string): void => {
-    failures.push({
+  const recordFailure = (
+    toolName: string,
+    ref: string,
+    message: string,
+    how: { operation?: string | undefined; secret?: string; permanent?: boolean; unstarted?: boolean } = {},
+  ): void => {
+    failures.record(toolName, {
       kind: "log-excerpt",
       ref,
       summary: `${toolName} failed: ${truncate(redactSecrets(message, deps.secrets), SUMMARY_OUTPUT_CHARS)}`,
       verdict: "contradicted",
       observedAt: now(),
-    });
+    }, how);
   };
+  /** Calls this run's own wrapper saw fail, so the adapter's `tool-end` for the same call is not a second failure. */
+  const wrapperFailed = new Map<string, string | undefined>();
+  /** What this run wrote, by resolved path: not finding it again is a finding about the work, not an empty look. */
+  const written = new Set<string>();
+  /**
+   * The latest look that found nothing, until a later call verifies something. Left at the end of a run it is reported
+   * as not verified: `grep newName` after an edit that did not land finds nothing too.
+   */
+  let unanswered: Evidence | undefined;
 
   // Filled in once the session exists. A tool is only ever called after the prompt, which is after that.
   let sessionId = "";
@@ -361,28 +378,57 @@ export async function runWorker(
     description: tool.description,
     parameters: tool.parameters,
     ...(tool.promptSnippet === undefined ? {} : { promptSnippet: tool.promptSnippet }),
-    execute: async (params: Record<string, unknown>) => {
+    execute: async (params: Record<string, unknown>, callId?: string) => {
       const ref = `worker:${sessionId}:${tool.name}`;
+      const operation = operationOf(tool.name, params, stableJson);
+      const secret = typeof params["secretRef"] === "string" ? params["secretRef"].trim() : "";
       try {
         const { wrote, ...result } = await tool.execute(params);
         if (wrote !== undefined && (outputs.has(wrote.path) || outputs.size < MAX_OUTPUTS)) {
           outputs.set(wrote.path, wrote.sha256);
         }
+        if (wrote !== undefined) written.add(wrote.path);
+        unanswered = undefined;
         const withheld = withheldClass(result.text);
+        // What failed earlier on this same operation was put right by this call; say so on the success rather than
+        // letting the earlier attempt settle the whole run.
+        const corrected = failures.supersede(tool.name, operation, secret);
+        const correctedNote = corrected === 0 ? "" : ` (succeeded after ${String(corrected)} earlier failed attempt${corrected === 1 ? "" : "s"})`;
         observed.push({
           kind: tool.proves,
           ref,
           digest: digestOf([tool.name, stableJson(params), result.text]),
           summary:
-            withheld === undefined
+            (withheld === undefined
               ? `${tool.name} reported: ${truncate(redactSecrets(result.text, deps.secrets), SUMMARY_OUTPUT_CHARS)}`
-              : `${tool.name} reported ${withheld} data, withheld from the model`,
+              : `${tool.name} reported ${withheld} data, withheld from the model`) + correctedNote,
           verdict: "verified",
           observedAt: now(),
         });
         return result;
       } catch (cause) {
-        recordFailure(tool.name, ref, describe(cause));
+        // A look that found nothing is the model's to read; on its own it neither proves nor disproves the work.
+        if (cause instanceof ProbeMiss && (cause.path === undefined || !written.has(cause.path))) {
+          unanswered = {
+            kind: "log-excerpt",
+            ref,
+            summary:
+              `${tool.name} found nothing, and nothing was verified afterwards: ` +
+              truncate(redactSecrets(describe(cause), deps.secrets), SUMMARY_OUTPUT_CHARS),
+            verdict: "not-verified",
+            observedAt: now(),
+          };
+          wrapperFailed.set(callId ?? tool.name, operation);
+          throw cause;
+        }
+        const message = describe(cause);
+        recordFailure(tool.name, ref, message, {
+          operation,
+          secret,
+          // A refusal is a decision about the request, not a step that can be got right by trying again.
+          permanent: cause instanceof ToolRefusal || /^refused\b/i.test(message),
+        });
+        wrapperFailed.set(callId ?? tool.name, operation);
         throw cause;
       }
     },
@@ -453,7 +499,12 @@ export async function runWorker(
       if (budgetStop === undefined) recordFailure("session", `worker:${handle.sessionId}`, event.message);
     }
     if (event.type === "tool-end" && event.isError && permittedNames.has(event.toolName)) {
-      recordFailure(event.toolName, `worker:${handle.sessionId}:${event.toolCallId}`, "tool reported an error");
+      // Already recorded with its reason by the wrapper. Otherwise the call was turned down before the tool ran.
+      if (!wrapperFailed.delete(event.toolCallId) && !wrapperFailed.delete(event.toolName)) {
+        recordFailure(event.toolName, `worker:${handle.sessionId}:${event.toolCallId}`, "tool reported an error", {
+          unstarted: true,
+        });
+      }
     }
     if (event.type === "turn-end" && budgetStop === undefined) {
       const spent = overTokenBudget();
@@ -529,7 +580,7 @@ export async function runWorker(
   unsubscribe();
   await deps.adapter.dispose(handle.sessionId);
 
-  const evidence: Evidence[] = [...observed, ...failures];
+  const evidence: Evidence[] = [...observed, ...failures.all(), ...(unanswered === undefined ? [] : [unanswered])];
 
   if (evidence.length > EVIDENCE_LIMIT) {
     // Truncation is reported rather than silent: a caller that cannot see the dropped evidence

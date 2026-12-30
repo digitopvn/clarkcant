@@ -93,7 +93,7 @@ export const UNDOING = phrases(
 );
 export const BRINGING_BACK = phrases("mở lại, thêm lại, đưa lại, đặt lại, cho lại, open, reopen, bring back, put back, get back, restore, undelete");
 /** What these are said of: what was just done, and not another thing. */
-export const JUST_DONE = phrases("cái vừa xóa, cái vừa xoá, cái vừa bỏ, cái mình vừa xóa, cái mình vừa xoá, cái tôi vừa xóa, cái tôi vừa xoá, cái vừa rồi, cái đó, việc vừa rồi, lúc nãy, nó, what i just deleted, the one i just deleted, that one, that, it");
+export const JUST_DONE = phrases("cái vừa xóa, cái vừa xoá, cái vừa bỏ, cái mình vừa xóa, cái mình vừa xoá, cái tôi vừa xóa, cái tôi vừa xoá, cái tui vừa xóa, cái tui vừa xoá, cái vừa rồi, cái đó, việc vừa rồi, lúc nãy, nó, what i just deleted, the one i just deleted, that one, that, it");
 
 /** Before a verb these refuse it. */
 export const REFUSING = phrases("đừng có, đừng, chớ, khoan hãy, khoan đã, khoan, khỏi cần, khỏi, không cần, không được, không nên, không, chưa, don t, dont, do not, never, no need to, not");
@@ -101,7 +101,7 @@ export const JOINS = ["và", "với", "cùng", "and", "with"] as const;
 
 export const VERBS: readonly (readonly [TurnVerb, string[][]])[] = [
   ["remove", phrases("xóa bỏ, xoá bỏ, xóa, xoá, gỡ bỏ, gỡ, loại bỏ, dẹp bỏ, dẹp, bỏ, delete, remove, take away, get rid of")],
-  ["open", phrases("mở to, mở ra, mở, phóng to, cho tôi xem, cho mình xem, cho xem, xem, coi, open up, open, show me, show, zoom in on, focus on, go to, bring up, pull up")],
+  ["open", phrases("mở to, mở ra, mở, phóng to, cho tôi xem, cho mình xem, cho tui xem, cho xem, xem, coi, open up, open, show me, show, zoom in on, focus on, go to, bring up, pull up")],
   ["select", phrases("chọn lấy, chọn, select, pick, choose")],
   ["group", phrases("gom nhóm, gom, nhóm, gộp, group")],
 ];
@@ -143,7 +143,7 @@ export const HESITATIONS = phrases("à, ờ, ừ, ừm, ờm, ơ, ủa, um, uh, 
 export const POLITE_BEFORE = [
   ...phrases(
     "clark ơi, này clark, hey clark, ok clark, okay clark, clark, bạn ơi, em ơi, anh ơi, bạn, hãy, giúp tôi, giúp mình, giúp tui, giúp anh, giúp chị, giúp em, làm ơn, vui lòng, nhờ bạn, nhờ em, được rồi, vậy thì, vậy, thế thì, thế, bây giờ, giờ, rồi, " +
-      "tôi muốn, mình muốn, tui muốn, em muốn, anh muốn, chị muốn, tôi cần, mình cần, bạn có thể, có thể, " +
+      "tôi muốn, mình muốn, tui muốn, em muốn, anh muốn, chị muốn, tôi cần, mình cần, tui cần, bạn có thể, có thể, " +
       "please, can you, could you, would you, will you, can we, i want to, i want you to, i d like to, i d like you to, i need to, i need you to, let s, lets, just, go ahead and, all right, alright, so, now, then",
   ),
   ...HESITATIONS,

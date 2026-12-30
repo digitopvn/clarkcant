@@ -43,7 +43,7 @@ import { resumeArtifactIntake } from "../delegated-artifacts.ts";
 import { createMemoryReader, type MemoryReader } from "../memory-reader.ts";
 import { taskDispatchReports } from "../task-reporting.ts";
 import { startMemory } from "./memory-bootstrap.ts";
-import { createSecretBroker } from "../secret-broker.ts";
+import { createSecretBroker, nodeSecretBroker } from "../secret-broker.ts";
 import { type RequestSecretDeps } from "../request-secret.ts";
 import { detectServiceEngine, readEngineCapacity } from "../service-container.ts";
 import { createServiceHost, engineContainers, packageRootFrom, resourceProfilePolicy } from "../service-host.ts";
@@ -276,21 +276,11 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
      * secret passes through `withSecret` or `environmentFor`, so this is the one place an audit entry cannot be
      * forgotten.
      */
-    broker: createSecretBroker({
+    broker: nodeSecretBroker({
       db: deps.services.runtime.db,
       principalId: deps.services.runtime.identity.ownerPrincipalId,
-      now: () => new Date().toISOString() as Instant,
-      audit: (event) =>
-        appendAuditEvent(deps.services.runtime.db, {
-          auditId: deps.services.conductor.newId("audit"),
-          principalId: deps.services.runtime.identity.ownerPrincipalId,
-          nodeId: deps.services.runtime.identity.nodeId,
-          kind: "secret-use",
-          summary: event.summary,
-          outcome: "done",
-          ref: event.ref,
-          at: new Date().toISOString() as Instant,
-        }),
+      nodeId: deps.services.runtime.identity.nodeId,
+      newId: (prefix) => deps.services.conductor.newId(prefix),
     }),
     newId: () => deps.services.conductor.newId("run"),
     // Where a finished command is written down. The trail is the node's, and the sink is how a tool that does not know

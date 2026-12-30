@@ -562,7 +562,7 @@ describe("what Clark is asked to do on the canvas", () => {
     const on = await opened();
     await withNotes(on, "Một", "Hai", "Ba");
     const before = picture(on);
-    expect(await asked(on, { do: "remove", items: on.items().map((item) => item.itemId) })).toBe("Tôi đã dọn 3 thứ khỏi canvas. Nói “hoàn tác” để lấy lại.");
+    expect(await asked(on, { do: "remove", items: on.items().map((item) => item.itemId) })).toBe("Tui đã dọn 3 thứ khỏi canvas. Nói “hoàn tác” để lấy lại.");
     expect(on.items()).toEqual([]);
     // Clark's reply says what was done. The canvas only offers the way back.
     expect(on.canvas.getState().said).toMatchObject({ text: vi_["canvas.change.ok"], undoable: true });
@@ -628,7 +628,7 @@ describe("what Clark is asked to do on the canvas", () => {
       { do: "pin", items: [note] },
       { do: "remove", items: [draft] },
       { do: "view", view: "all" },
-    )).toBe("Tôi đã đổi tên “Bảng giá” thành “Ngân sách”, gom 2 thứ thành nhóm “Đi chơi”, viết một ghi chú lên canvas, ghim “mua sữa”, bỏ “Nháp” khỏi canvas và cho bạn thấy cả canvas. Nói “hoàn tác” để trở lại như cũ.");
+    )).toBe("Tui đã đổi tên “Bảng giá” thành “Ngân sách”, gom 2 thứ thành nhóm “Đi chơi”, viết một ghi chú lên canvas, ghim “mua sữa”, bỏ “Nháp” khỏi canvas và cho bạn thấy cả canvas. Nói “hoàn tác” để trở lại như cũ.");
     await on.synced();
     const after = picture(on);
     expect(titled("Ngân sách").itemId).toBe(price);
@@ -680,7 +680,7 @@ describe("what Clark is asked to do on the canvas", () => {
     expect(titled("Một").size).toEqual(size);
     canvas.pin([titled("Hai").itemId], true);
     const undoable = canvas.getState().undoable;
-    expect(await asked(on, { do: "pin", items: [titled("Hai").itemId] })).toBe("Mọi thứ trên canvas đã như vậy rồi nên tôi không đổi gì.");
+    expect(await asked(on, { do: "pin", items: [titled("Hai").itemId] })).toBe("Mọi thứ trên canvas đã như vậy rồi nên tui không đổi gì.");
     expect(canvas.getState()).toMatchObject({ undoable, said: { undoable: false } });
   });
 
@@ -701,7 +701,7 @@ describe("what Clark is asked to do on the canvas", () => {
     await withNotes(on, "Bảng giá", "Ghi chú");
     const { canvas, titled } = on;
     const price = titled("Bảng giá").itemId;
-    expect(await asked(on, { do: "open", item: price }, { do: "remove", items: [titled("Ghi chú").itemId] })).toBe("Tôi đã mở “Bảng giá” và bỏ “Ghi chú” khỏi canvas. Nói “hoàn tác” để lấy lại.");
+    expect(await asked(on, { do: "open", item: price }, { do: "remove", items: [titled("Ghi chú").itemId] })).toBe("Tui đã mở “Bảng giá” và bỏ “Ghi chú” khỏi canvas. Nói “hoàn tác” để lấy lại.");
     expect(canvas.getState().store?.view.focusItemId).toBe(price);
     expect(canvas.undo()).toBe(true);
     expect(canvas.getState().store?.view.focusItemId, "it goes on showing what was opened").toBe(price);
@@ -710,7 +710,7 @@ describe("what Clark is asked to do on the canvas", () => {
     canvas.undo();
     expect(canvas.getState().store?.view.focusItemId ?? null).toBeNull();
     for (let nearer = 0; nearer < 20; nearer += 1) canvas.zoomBy(2);
-    expect(await asked(on, { do: "pin", items: [price] }, { do: "view", view: "in" })).toBe(`Tôi đã ghim “Bảng giá”. ${vi_["canvas.problem.nearest"] ?? ""} Nói “hoàn tác” để trở lại như cũ.`);
+    expect(await asked(on, { do: "pin", items: [price] }, { do: "view", view: "in" })).toBe(`Tui đã ghim “Bảng giá”. ${vi_["canvas.problem.nearest"] ?? ""} Nói “hoàn tác” để trở lại như cũ.`);
     await expect(asked(on, { do: "view", view: "in" })).rejects.toThrow(vi_["canvas.problem.nearest"]);
   });
 });

@@ -569,7 +569,7 @@ test.describe("with a service", () => {
     const said = editor.locator('[data-photo-service="allowed"]');
     await test.step("the question says that a copy leaves, to whom, how large it is and what it may cost", async () => {
       await expect(allow).toBeEnabled();
-      await expect(offer).toContainText("Ảnh bai-bien.jpg: gửi một bản sao PNG tôi tạo từ toàn bộ “Bản sửa 1”, 320 × 480,");
+      await expect(offer).toContainText("Ảnh bai-bien.jpg: gửi một bản sao PNG tui tạo từ toàn bộ “Bản sửa 1”, 320 × 480,");
       await expect(offer).toContainText(`Gửi tới ${new URL(service.origin).host}: ảnh trên`);
       await expect(offer).toContainText("Giá niêm yết khoảng");
       await page.screenshot({ path: test.info().outputPath("copy-offer.png") });
@@ -585,7 +585,7 @@ test.describe("with a service", () => {
       await allow.click();
       await editor.locator("[data-photo-brightness]").fill("30");
       release();
-      await expect(editor.getByText("đã đổi sau khi bạn bấm gửi, nên tôi chưa gửi gì")).toBeVisible();
+      await expect(editor.getByText("đã đổi sau khi bạn bấm gửi, nên tui chưa gửi gì")).toBeVisible();
       await page.unroute("**/preferences/images.editProvider");
       await editor.locator("[data-photo-undo]").click();
       expect(service.submissions).toHaveLength(0);
@@ -599,7 +599,7 @@ test.describe("with a service", () => {
       // What was agreed to stands, so it is not asked for a second time.
       await said.locator("[data-photo-service-send]").click();
       const refused = editor.locator('[data-photo-service-code="IMAGE_EDIT_SOURCE_MISMATCH"]');
-      await expect(refused).toContainText("không khớp với ảnh đã đính kèm, nên tôi chưa gửi gì");
+      await expect(refused).toContainText("không khớp với ảnh đã đính kèm, nên tui chưa gửi gì");
       await page.unroute("**/image-edits");
       expect(service.submissions).toHaveLength(0);
       await refused.locator("[data-photo-service-mark]").click();
@@ -608,7 +608,7 @@ test.describe("with a service", () => {
     await test.step("what is sent is the copy whose size was shown", async () => {
       const send = said.locator("[data-photo-service-send]");
       await expect(send).toBeEnabled();
-      await expect(said).toContainText(`Gửi tới Black Forest Labs (${new URL(service.origin).host}): một bản sao PNG tôi tạo từ toàn bộ “Bản sửa 1”`);
+      await expect(said).toContainText(`Gửi tới Black Forest Labs (${new URL(service.origin).host}): một bản sao PNG tui tạo từ toàn bộ “Bản sửa 1”`);
       const words = await said.innerText();
       await send.click();
       await expect.poll(() => service.submissions.length).toBe(1);

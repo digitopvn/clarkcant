@@ -17,6 +17,7 @@ import { asksOnlyForIsolation } from "./isolation-question.ts";
 import { decideGuardrailForCommand, scopesFor, type CommandToolDeps } from "./node-tools.ts";
 import { changesSomethingOutside, commandSegmentCount, ownedResources, preflightCommand } from "./preflight.ts";
 import { commandDigest, refusingNewCommands, runGuardedCommand, type CommandOutcome } from "./run-command.ts";
+import { defaultSecretEnvVar } from "./secret-env-var.ts";
 
 /**
  * Commands a task's worker asks the host to run.
@@ -367,7 +368,7 @@ export function createWorkerCommandBroker(input: {
       const executable = guarded.command.split(/\s+/)[0] ?? "";
       const built = deps.broker.environmentFor(
         { name: request.secretRef, consumer: `command:${executable}` },
-        request.secretEnvVar ?? request.secretRef.toUpperCase(),
+        request.secretEnvVar ?? defaultSecretEnvVar(request.secretRef),
       );
       if (!built.ok) return refuse(`refused: ${built.message}`);
       env = built.env;

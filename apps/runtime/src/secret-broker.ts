@@ -1,5 +1,7 @@
 import type { Instant } from "@clarkcant/contracts";
 import { choosePackageSecret, packageConsumer } from "@clarkcant/core";
+import { appendAuditEvent } from "@clarkcant/storage";
+import { secretEnvVarRefusal } from "./secret-env-var.ts";
 import {
   type Database,
   type SecretMetadata,
@@ -50,7 +52,8 @@ export type SecretDenialCode =
   | "SECRET_NOT_FOUND"
   | "CONSUMER_NOT_ALLOWED"
   | "EXPOSURE_NOT_ALLOWED"
-  | "BACKEND_UNAVAILABLE";
+  | "BACKEND_UNAVAILABLE"
+  | "ENV_VAR_NOT_ALLOWED";
 
 export type SecretDenial = { ok: false; code: SecretDenialCode; message: string };
 
@@ -237,6 +240,9 @@ export function createSecretBroker(deps: SecretBrokerDeps): SecretBroker {
       return { ok: true, result: use(found.value, found.metadata) };
     },
     environmentFor: (request, variable) => {
+      // Checked here, where every path that injects a secret comes through, before the value is read.
+      const refused = secretEnvVarRefusal(variable);
+      if (refused !== undefined) return { ok: false, code: "ENV_VAR_NOT_ALLOWED", message: refused };
       const found = resolve(deps, { ...request, exposure: "process-env" });
       if (!found.ok) return found;
       return { ok: true, env: { [variable]: found.value } };
@@ -247,6 +253,33 @@ export function createSecretBroker(deps: SecretBrokerDeps): SecretBroker {
       return { ok: true, headers: { [header]: found.value } };
     },
   };
+}
+
+/** The node owner's broker, with every use written to the node's trail by name and consumer. */
+export function nodeSecretBroker(input: {
+  db: SecretBrokerDeps["db"];
+  principalId: string;
+  nodeId: string;
+  newId: (prefix: string) => string;
+  now?: () => Instant;
+}): SecretBroker {
+  const now = input.now ?? ((): Instant => new Date().toISOString() as Instant);
+  return createSecretBroker({
+    db: input.db,
+    principalId: input.principalId,
+    now,
+    audit: (event) =>
+      appendAuditEvent(input.db, {
+        auditId: input.newId("audit"),
+        principalId: input.principalId,
+        nodeId: input.nodeId,
+        kind: "secret-use",
+        summary: event.summary,
+        outcome: "done",
+        ref: event.ref,
+        at: now(),
+      }),
+  });
 }
 
 /**

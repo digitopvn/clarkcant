@@ -64,7 +64,7 @@ import { SECRET_REQUEST_MESSAGE, asksForSecret, buildQuestionCard } from "./inte
 import type { SecretBroker } from "./secret-broker.ts";
 import type { OperationGuardInput, OperationGuardOutcome } from "./jev-decider.ts";
 import { extractPdfText } from "./pdf-text.ts";
-import { commandDigest, runGuardedCommand, type CommandOutcome } from "./run-command.ts";
+import { commandDigest, runGuardedCommand, type CommandOutcome, type CommandSecret } from "./run-command.ts";
 import {
   createExecutionScopes,
   privateStartFolder,
@@ -123,6 +123,7 @@ import { createSearchDirectoryTool, type SearchDirectoryToolInput } from "./sear
 export { createSearchDirectoryTool } from "./search-directory-tool.ts";
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { keepDone } from "./scene-grounding/questions.ts";
+import { defaultSecretEnvVar, secretEnvVarRefusal } from "./secret-env-var.ts";
 import { hostText } from "./host-text.ts";
 import type { ThemeRegistry } from "./application/themes.ts";
 
@@ -586,10 +587,10 @@ export function controlAppRefusalSay(kind: string, issues: readonly string[]): s
 }
 
 const NO_ACTIVE_HOST_SURFACE_SAY =
-  "Không có màn hình nào đang mở cuộc trò chuyện này để tôi thực hiện lệnh, nên tôi chưa làm gì cả.";
+  "Không có màn hình nào đang mở cuộc trò chuyện này để tui thực hiện lệnh, nên tui chưa làm gì cả.";
 
 const CANVAS_NOT_THEIRS_SAY: Record<AppIntentLocale, string> = {
-  vi: "Tôi chỉ đổi những gì trên canvas khi chính bạn nói với tôi ở đây, nên tôi chưa thay đổi gì cả.",
+  vi: "Tui chỉ đổi những gì trên canvas khi chính bạn nói với tui ở đây, nên tui chưa thay đổi gì cả.",
   en: "I only change what is on the canvas when you ask me here yourself, so nothing was changed.",
 };
 
@@ -599,9 +600,9 @@ const CANVAS_CHOICE_SAY =
   "If two or more could be meant, name them and ask which one. If none fits, say so.";
 
 const DEFERRED_SAY =
-  "Lệnh đã được gửi kèm câu trả lời này; màn hình sẽ thực hiện khi nhận được, nên tôi chưa xác nhận được là nó đã chạy.";
+  "Lệnh đã được gửi kèm câu trả lời này; màn hình sẽ thực hiện khi nhận được, nên tui chưa xác nhận được là nó đã chạy.";
 
-const TIMEOUT_SAY = "Lệnh đã được gửi tới màn hình nhưng tôi chưa nhận được xác nhận là nó đã chạy.";
+const TIMEOUT_SAY = "Lệnh đã được gửi tới màn hình nhưng tui chưa nhận được xác nhận là nó đã chạy.";
 
 /**
  * Let the agent do what a click or a spoken command already can, through the one shared app-intent
@@ -1375,7 +1376,8 @@ export function createRunCommandTool(
       "already know the exact directory. Use it for work that needs a shell: git clone, a build, a test run. " +
       "A command sees one project: its folder, system programs, package caches, and a home folder and /tmp of its own " +
       "that are not the user's. Other folders are not there, and background processes end with it. When the work really " +
-      "needs more, ask for it with `alsoRead` or `wholeMachine`; the user decides each time, for that one command.",
+      "needs more, ask for it with `alsoRead` or `wholeMachine`; the user decides each time, for that one command." +
+      (process.platform === "win32" ? " The shell is Windows cmd.exe: write a variable as %NAME%, not $NAME." : ""),
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -1412,7 +1414,9 @@ export function createRunCommandTool(
         },
         secretEnvVar: {
           type: "string",
-          description: "The environment variable to put it in. Defaults to the secret's name in upper case.",
+          description:
+            "The environment variable to put it in, as a plain name. Defaults to the secret's name in upper case. " +
+            "Variables that change how a command runs, such as PATH or NODE_OPTIONS, are refused.",
         },
       },
     },
@@ -1567,6 +1571,24 @@ export function createRunCommandTool(
       const settled = guarded.cwd === envelope.cwd ? reached : reachFrom(guarded.cwd);
       if (!settled.ok) return { text: settled.message };
       const { reach } = settled;
+      // Named before the card or the run, so both carry the same secret: its name and variable, never its value.
+      const secretRef = typeof params.secretRef === "string" ? params.secretRef.trim() : "";
+      const secret: CommandSecret | undefined =
+        secretRef === ""
+          ? undefined
+          : {
+              ref: secretRef,
+              envVar:
+                typeof params.secretEnvVar === "string" && params.secretEnvVar.trim() !== ""
+                  ? params.secretEnvVar.trim()
+                  : defaultSecretEnvVar(secretRef),
+            };
+      // Before any card is raised: the name would be part of the host's own sentence on it.
+      const refusedName = secret === undefined ? undefined : secretEnvVarRefusal(secret.envVar);
+      if (refusedName !== undefined) return { text: `Not run: ${refusedName}.` };
+      if (secret !== undefined && input.broker === undefined) {
+        return { text: "Máy này chưa nối secret broker, nên không inject được secret cho lệnh này." };
+      }
       if (decision.kind === "ask") {
         if (input.approvals === undefined) {
           return {
@@ -1590,7 +1612,7 @@ export function createRunCommandTool(
          * The digest is taken from the envelope the command will run under, not from the one the preflight produced:
          * a guardrail may have narrowed the directory, and the approval has to be bound to what actually runs.
          */
-        const runDigest = commandDigest(guarded.command, guarded.cwd, reach.terms);
+        const runDigest = commandDigest(guarded.command, guarded.cwd, reach.terms, secret);
         const approvedDigest = (asking === undefined ? undefined : isolationCardDigest(asking, runDigest)) ?? runDigest;
         /*
          * The payload is what runs on approval, and the digest above is what proves it is unchanged. It carries the
@@ -1606,6 +1628,7 @@ export function createRunCommandTool(
           timeoutMs: guarded.budget.timeoutMs,
           maxOutputBytes: guarded.budget.maxOutputBytes,
           ...(reach.terms === undefined ? {} : { terms: reach.terms }),
+          ...(secret === undefined ? {} : { secretRef: secret.ref, secretEnvVar: secret.envVar }),
         });
         const language = input.language?.();
         const words = hostText(language).approvals;
@@ -1613,7 +1636,8 @@ export function createRunCommandTool(
         // The host's own sentences first, and never shortened: what a person is granting may not be what falls off the end.
         const said =
           (reach.terms?.newFolder === true ? words.commandCardNewFolder(guarded.cwd) : words.commandCard(guarded.cwd)) +
-          (reaches === "" ? "" : `. ${reaches}`);
+          (reaches === "" ? "" : `. ${reaches}`) +
+          (secret === undefined ? "" : `. ${words.commandSecret(secret.ref, secret.envVar)}`);
         if (payload.length > APPROVAL_PAYLOAD_MAX || said.length > APPROVAL_DESCRIPTION_MAX) {
           return {
             text:
@@ -1665,17 +1689,9 @@ export function createRunCommandTool(
        * environment and exists nowhere else — not in the receipt, not in the tool result, not in the turn.
        */
       let env: Record<string, string> | undefined;
-      const secretRef = typeof params.secretRef === "string" ? params.secretRef.trim() : "";
-      if (secretRef !== "") {
-        if (input.broker === undefined) {
-          return { text: "Máy này chưa nối secret broker, nên không inject được secret cho lệnh này." };
-        }
+      if (secret !== undefined && input.broker !== undefined) {
         const executable = guarded.command.split(/\s+/)[0] ?? "";
-        const variable =
-          typeof params.secretEnvVar === "string" && params.secretEnvVar.trim() !== ""
-            ? params.secretEnvVar.trim()
-            : secretRef.toUpperCase();
-        const built = input.broker.environmentFor({ name: secretRef, consumer: `command:${executable}` }, variable);
+        const built = input.broker.environmentFor({ name: secret.ref, consumer: `command:${executable}` }, secret.envVar);
         if (!built.ok) return { text: `${built.message} Lệnh không chạy.` };
         env = built.env;
       }

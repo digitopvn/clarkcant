@@ -294,7 +294,7 @@ function byNumber(deps: GroundingDeps, conversationId: string, text: string, evi
 /** "Quay lại ảnh hồi nãy" is the canvas's own action, and the screen knows better which one the person had open. */
 function goesBack(text: string, read: NonNullable<ReturnType<typeof readTurnWords>>): boolean {
   if (!read.references.every((reference) => reference.by === "before")) return false;
-  return /^(?:quay lai|tro lai|dua toi ve|go back to|return to|back to|take me back to) /.test(foldRecallText(text)) || ((read.verb === "open" || read.verb === null) && read.references.some((reference) => reference.named !== ""));
+  return /^(?:quay lai|tro lai|dua (?:toi|minh|tui) ve|go back to|return to|back to|take me back to) /.test(foldRecallText(text)) || ((read.verb === "open" || read.verb === null) && read.references.some((reference) => reference.named !== ""));
 }
 
 function describer(deps: GroundingDeps): Describe {
@@ -512,10 +512,10 @@ export const CAPTURES_NOTE = [
 /** Why "the pictures I just took" could not be used. Nothing older or from anywhere else is offered in their place. */
 export function captureRefusal(locale: "vi" | "en", refused: Exclude<TurnCaptureRefusal, "unsure">): string {
   const [vi, en] = {
-    off: ["Tôi chưa được phép xem thư mục ảnh chụp màn hình nên chưa lấy ảnh nào. Bạn bật quyền này trong mục “Từ máy của bạn” cạnh ô nhập nhé.", "I am not allowed to look in your screenshots folder, so I have not taken any picture. You can allow it under “From your computer” beside the message box."],
-    none: ["Tôi không thấy ảnh nào vừa chụp trong thư mục bạn đã cho phép.", "I see no picture taken just now in the folder you allowed."],
-    unsupported: ["Tôi chỉ lấy được ảnh vừa chụp khi bạn dùng ứng dụng ClarkCant trên máy tính. Ở đây bạn đính kèm ảnh giúp tôi nhé.", "I can only pick up new screenshots in the ClarkCant desktop app. Please attach the picture here."],
-    failed: ["Tôi chưa lấy được ảnh vừa chụp. Bạn thử lại hoặc đính kèm ảnh giúp tôi nhé.", "I could not read the pictures you just took. Please try again or attach them."],
+    off: ["Tui chưa được phép xem thư mục ảnh chụp màn hình nên chưa lấy ảnh nào. Bạn bật quyền này trong mục “Từ máy của bạn” cạnh ô nhập nhé.", "I am not allowed to look in your screenshots folder, so I have not taken any picture. You can allow it under “From your computer” beside the message box."],
+    none: ["Tui không thấy ảnh nào vừa chụp trong thư mục bạn đã cho phép.", "I see no picture taken just now in the folder you allowed."],
+    unsupported: ["Tui chỉ lấy được ảnh vừa chụp khi bạn dùng ứng dụng ClarkCant trên máy tính. Ở đây bạn đính kèm ảnh giúp tui nhé.", "I can only pick up new screenshots in the ClarkCant desktop app. Please attach the picture here."],
+    failed: ["Tui chưa lấy được ảnh vừa chụp. Bạn thử lại hoặc đính kèm ảnh giúp tui nhé.", "I could not read the pictures you just took. Please try again or attach them."],
   }[refused];
   return (locale === "en" ? en : vi) ?? "";
 }
@@ -547,12 +547,12 @@ function words({ locale }: Pick<GroundingDeps, "locale">): Words {
     };
   }
   return {
-    leftAlone: "Được, tôi giữ nguyên mọi thứ.",
-    otherScreen: "Việc đó làm ở màn hình kia, nên tôi chưa hoàn tác gì ở đây. Bạn nói ở màn hình đó nhé.",
+    leftAlone: "Được, tui giữ nguyên mọi thứ.",
+    otherScreen: "Việc đó làm ở màn hình kia, nên tui chưa hoàn tác gì ở đây. Bạn nói ở màn hình đó nhé.",
     verb: (verb) => (verb === "remove" ? "bỏ khỏi canvas" : verb === "open" ? "mở" : verb === "group" ? "gom lại" : verb === "select" ? "chọn" : "nói tới"),
-    which: (options, verb) => (options.length === 0 ? `Bạn muốn ${verb} mục nào? Bạn bấm vào nó hoặc nói tên nhé.` : `${options.length === 1 ? "Tôi thấy" : "Có thể là"} ${listed(options)}. Bạn muốn ${verb} mục nào?`),
-    gone: (label, verb) => `${quoted(label)} không còn ở đó nữa nên tôi chưa làm gì. Bạn có muốn ${verb} mục khác không?`,
-    goneAgain: (label) => `${quoted(label)} không còn ở đó nữa. Tôi chưa làm gì cả.`,
+    which: (options, verb) => (options.length === 0 ? `Bạn muốn ${verb} mục nào? Bạn bấm vào nó hoặc nói tên nhé.` : `${options.length === 1 ? "Tui thấy" : "Có thể là"} ${listed(options)}. Bạn muốn ${verb} mục nào?`),
+    gone: (label, verb) => `${quoted(label)} không còn ở đó nữa nên tui chưa làm gì. Bạn có muốn ${verb} mục khác không?`,
+    goneAgain: (label) => `${quoted(label)} không còn ở đó nữa. Tui chưa làm gì cả.`,
     changed: (label, verb) => `${quoted(label)} vừa thay đổi. Bạn vẫn muốn ${verb} nó chứ?`,
     moved: (targets, verb) => `Mọi thứ đang dịch chuyển đúng lúc đó. Có phải bạn muốn ${verb} ${listed(targets).replace(/số \d+ /g, "")} không?`,
   };

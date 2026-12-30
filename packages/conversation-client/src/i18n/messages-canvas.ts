@@ -1,7 +1,7 @@
 /** Canvas strings: the view itself, its list, its editors and what it announces. */
 
 export const MESSAGES_CANVAS_VI = {
-  "shell.intent.notCanvas": "Bản dựng này không có canvas để mở, nên tôi chưa làm gì cả.",
+  "shell.intent.notCanvas": "Bản dựng này không có canvas để mở, nên tui chưa làm gì cả.",
   "canvas.region": "Canvas",
   "canvas.map": "Bản đồ canvas",
   "canvas.tools.label": "Công cụ canvas",
@@ -141,15 +141,15 @@ export const MESSAGES_CANVAS_VI = {
   "canvas.problem.notAdded": "Chưa đặt được kết quả lên canvas. Kết quả vẫn còn trong chat.",
   "canvas.problem.notMoved": "Chưa chuyển được “{title}” sang chat vì máy chưa nhận yêu cầu. Mục này vẫn ở trên canvas như cũ, bạn thử lại nhé.",
   "canvas.problem.empty": "Canvas chưa có gì.",
-  "canvas.problem.notFound": "Tôi không tìm thấy mục nào như vậy trên canvas.",
+  "canvas.problem.notFound": "Tui không tìm thấy mục nào như vậy trên canvas.",
   "canvas.problem.nothingChosen": "Chưa chọn mục nào để nhóm. Hãy chọn trước rồi thử lại.",
   "canvas.problem.noLayout": "Không có lần sắp xếp nào để hoàn tác.",
   "canvas.problem.nothingGrouped": "Mục đang chọn không nằm trong nhóm nào. Hãy chọn một mục trong nhóm rồi thử lại.",
   "canvas.problem.nearest": "Canvas đã ở mức gần nhất.",
   "canvas.problem.furthest": "Canvas đã ở mức xa nhất.",
-  "canvas.problem.nothingThere": "Phía đó không còn mục nào nên tôi giữ nguyên chỗ đang xem.",
+  "canvas.problem.nothingThere": "Phía đó không còn mục nào nên tui giữ nguyên chỗ đang xem.",
   "canvas.problem.noEarlier": "Không có mục nào trước đó để quay lại.",
-  "canvas.problem.off": "Canvas đang tắt nên tôi chưa mở. Bạn bật lại ở Cài đặt › Trải nghiệm.",
+  "canvas.problem.off": "Canvas đang tắt nên tui chưa mở. Bạn bật lại ở Cài đặt › Trải nghiệm.",
   "canvas.settings.label": "Dùng canvas",
   "canvas.settings.description": "Một chỗ rộng để đặt kết quả và ghi chú cạnh nhau. Khi tắt, mọi việc làm trong chat như bình thường; những gì đã đặt trên canvas vẫn được giữ.",
   "canvas.said.noteFull": "Một ghi chú giữ được 8.000 ký tự. Phần dài hơn chưa được đưa vào.",

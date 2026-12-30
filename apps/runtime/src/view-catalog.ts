@@ -393,13 +393,16 @@ export function buildViewCatalog(
   );
   // Only with somewhere to keep files: an audio player and a document preview are placed from bytes the node holds.
   if (media !== undefined) simple.push(audioView(deps, media), documentView(deps, media));
-  if (compose === undefined) return simple;
+  // Only a view whose definition takes a `datasetRef` draws rows; `show_view` refuses data for the rest before keeping it.
+  const drawing = new Set(CATALOG_WIDGETS.filter((definition) => takesDatasetRef(definition)).map(({ id }) => id));
+  const described = simple.map((view) => ({ ...view, readsDatasetRef: drawing.has(view.id) }));
+  if (compose === undefined) return described;
 
   const overview = OVERVIEW;
   const leaves = layoutLeafWidgets(compose.registry);
   const supportsAdjustments = compose.registry.has(overview.id) && leaves.includes(INPUT.id) && leaves.includes(DETAILS.id);
   return [
-    ...simple,
+    ...described,
     {
       id: overview.id,
       label: overview.semanticDescription,
@@ -486,6 +489,11 @@ export function buildViewCatalog(
       },
     },
   ];
+}
+
+function takesDatasetRef({ propsSchema }: WidgetDefinition): boolean {
+  const { properties } = propsSchema as { properties?: Record<string, unknown> };
+  return properties !== undefined && "datasetRef" in properties;
 }
 
 /** The context-reference grammar, as the model is told it (`application/action-context.ts`). */

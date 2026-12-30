@@ -210,9 +210,9 @@ const VI: MeshTexts = {
   nothingSaidYet: (label) => `${label} chưa báo gì về việc này.`,
   wentSilent: ({ label, work, last }) =>
     `${label} không còn trả lời trong khi giữ việc ${work}. ${last} ` +
-    "Tôi không gửi lại việc này và không chuyển nó sang dịch vụ hay máy khác, vì nó có thể đã chạy rồi.",
+    "Tui không gửi lại việc này và không chuyển nó sang dịch vụ hay máy khác, vì nó có thể đã chạy rồi.",
   silentTitle: (label) => `${label} không còn trả lời`,
-  silentChoices: "Bạn có thể đợi máy đó trở lại, bảo tôi hỏi lại nó, hoặc dừng việc.",
+  silentChoices: "Bạn có thể đợi máy đó trở lại, bảo tui hỏi lại nó, hoặc dừng việc.",
   answersAgain: (label, work, last) => `${label} đã trả lời lại về việc ${work}. ${last}`,
   reconciled: (label, outcome, message) =>
     `Đã đối chiếu với ${label}: ${outcome === "succeeded" ? "việc đã xong" : outcome === "failed" ? "việc không xong" : "việc đã dừng"}. ${message}`,
@@ -227,8 +227,8 @@ const VI: MeshTexts = {
   noSuchTask: "Không tìm thấy việc đó trên máy này.",
   couldNotStart: "Máy này không bắt đầu được việc đó, nên chưa có gì chạy.",
   alreadyStarted: "Việc này đã được bắt đầu rồi, nên không bắt đầu lần nữa.",
-  stopToRepeat: "Nếu bạn vẫn muốn chạy lại, hãy bảo tôi dừng việc đó trước. Tôi cần máy kia xác nhận đã dừng và chưa gửi yêu cầu nào ra ngoài.",
-  checkBeforeRepeating: (label) => `Hãy kiểm tra việc gốc và biên nhận dịch vụ (nếu có) trên ${label}. Khi hai máy kết nối được với nhau, hãy bảo tôi đối chiếu kết quả của việc đó.`,
+  stopToRepeat: "Nếu bạn vẫn muốn chạy lại, hãy bảo tui dừng việc đó trước. Tui cần máy kia xác nhận đã dừng và chưa gửi yêu cầu nào ra ngoài.",
+  checkBeforeRepeating: (label) => `Hãy kiểm tra việc gốc và biên nhận dịch vụ (nếu có) trên ${label}. Khi hai máy kết nối được với nhau, hãy bảo tui đối chiếu kết quả của việc đó.`,
   noLongerWaiting: "Việc đó không còn chờ được giao nữa, nên không có gì được gửi thêm.",
   nothingToStop: "Không có việc nào trên máy khác để dừng.",
 };

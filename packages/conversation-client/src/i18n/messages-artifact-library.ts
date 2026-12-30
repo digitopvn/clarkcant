@@ -48,7 +48,7 @@ export const MESSAGES_ARTIFACT_LIBRARY_VI = {
   "artifacts.preview.failed": "Chưa đọc được tệp này.",
   "artifacts.preview.none": "Không xem trước được tệp này ở đây. Tải xuống để mở.",
   "artifacts.preview.clipped": "Chỉ hiện phần đầu của tệp.",
-  "artifacts.intent.unavailable": "Bản dựng này không mở được thư viện, nên tôi chưa làm gì cả.",
+  "artifacts.intent.unavailable": "Bản dựng này không mở được thư viện, nên tui chưa làm gì cả.",
 } as const;
 
 export const MESSAGES_ARTIFACT_LIBRARY_EN = {

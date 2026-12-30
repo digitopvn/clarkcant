@@ -170,6 +170,7 @@ export const REQUIRED_SDK_EXPORTS = [
 ] as const;
 
 import { composePersonalInstructions } from "./personal-instructions.ts";
+import { withSelfWord } from "./self-word.ts";
 import { providerErrorReason } from "./provider-error.ts";
 
 export interface RealPiAdapterOptions {
@@ -701,6 +702,16 @@ export class RealPiAdapter implements PiAdapter {
             delete event.systemPromptOptions.model;
             return { systemPrompt: event.systemPrompt };
           });
+        },
+      });
+    }
+    // Before the personal instructions, which are always the last section and may ask for another word.
+    if (!textOnly) {
+      extensionFactories.push({
+        name: "clark-self-word",
+        hidden: true,
+        factory: (api) => {
+          api.on("before_agent_start", (event) => ({ systemPrompt: withSelfWord(event.systemPrompt) }));
         },
       });
     }

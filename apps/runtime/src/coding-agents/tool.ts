@@ -21,7 +21,7 @@ import { agentWork, followUpsIn, openAgentWork, startHeldAnyway, waitFor, type A
 import { chooseInputs } from "./inputs.ts";
 import { branchNamedIn, rulesOutBranch } from "./named-branch.ts";
 import { handedReview, latestReview } from "./review-feedback.ts";
-import { inputRefusalOf, type CodingAgentHost, type RunningAgent } from "./run.ts";
+import { REVIEW_GOAL_CHARS, inputRefusalOf, type CodingAgentHost, type RunningAgent } from "./run.ts";
 import { HANDED_OVER, launch, refuse, start, written, type AgentRequest, type ToolAnswer } from "./start.ts";
 import { codingAgentOf, type CodingAgentWork } from "./task-scope.ts";
 import { agentTexts, codingAgentProblemMessage } from "./texts.ts";
@@ -356,7 +356,10 @@ async function steer(call: Call): Promise<{ text: string }> {
   const { agent } = target.one;
   const guidance = await withFeedback(call, instructions, codingAgentRun(services.conductor.db, agent.runId)?.checkoutTaskId);
   if (guidance === undefined) return refuse(NO_REVIEW);
-  switch (await agent.steer(guidance.words)) {
+  // A reviewer of this work is told what was added, never the words of another agent's review that went with it.
+  const added = guidance.words === instructions ? instructions
+    : [instructions, "(It was also asked to act on an earlier review, whose words are not repeated here.)"].filter(Boolean).join("\n");
+  switch (await agent.steer(guidance.words, added)) {
     case "accepted":
       return { text: `${agent.name} has it: “${instructions}”. It is still working.${guidance.left} ${HANDED_OVER}` };
     case "sent":
@@ -535,7 +538,7 @@ async function review(call: Call): Promise<{ text: string }> {
   }
   const text = agentTexts(ownerLocale(services.runtime));
   const outcome = await launch(call, {
-    agent: asked, path, goal: [text.reviewGoal(run.runtimeName, task.goal.slice(0, 300)), instructions].filter(Boolean).join("\n").slice(0, 4_000),
+    agent: asked, path, goal: [text.reviewGoal(run.runtimeName, task.goal.slice(0, REVIEW_GOAL_CHARS)), instructions].filter(Boolean).join("\n").slice(0, 4_000),
     head: work.head, pinnedBranch: work.pinnedBranch,
     review: { taskId: taskIdSchema.parse(task.taskId), runId: runIdSchema.parse(binding.runId), headSha: now.headSha, digest: now.digest },
   });

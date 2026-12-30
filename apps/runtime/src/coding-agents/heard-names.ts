@@ -28,7 +28,7 @@ const led = (words: string): RegExp => new RegExp(`(?:(?:^|[\\s,;:.!?…(])${typ
 const LED_TO = led(LEADS_TO_IT);
 const GIVEN_TO = led(GIVES);
 
-const HELPERS = "(?:,? (?:to|please|hãy|đi|giúp|hộ|giùm|(?:giúp|hộ|giùm|cho) (?:tôi|mình|tớ|em|anh)|tiếp tục|has|is|will|can|should|and|đã|cũng|cứ|sẽ|also))*";
+const HELPERS = "(?:,? (?:to|please|hãy|đi|giúp|hộ|giùm|(?:giúp|hộ|giùm|cho) (?:tôi|mình|tui|tớ|em|anh)|tiếp tục|has|is|will|can|should|and|đã|cũng|cứ|sẽ|also))*";
 const DOES = "làm|sửa|viết|rà|xem|kiểm|review|đọc|thêm|chạy|tiếp|xong|hoàn (?:thành|tất)|thử|tìm|tạo|xoá|xóa|đổi|refactor|nối|nhận|lo|dừng|" +
   "fix|write|check|add|read|go|do|does|done|finish(?:ed|es)?|make|look|find|update|change|build|test|implement|carry|continue|take|work|stop";
 const WORKS = new RegExp(`^${typedEitherWay(HELPERS)} ${typedEitherWay(`(?:${DOES})`)}(?![\\p{L}\\p{N}])`, "u");

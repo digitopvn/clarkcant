@@ -366,7 +366,7 @@ class SilentProvider implements VoiceProviderAdapter {
   }
 }
 
-const WIDGET_CHANGED = "Tiện ích hoặc vùng chọn đã thay đổi. Mình chưa thực hiện thao tác. Hãy chọn lại rồi nói lại yêu cầu.";
+const WIDGET_CHANGED = "Tiện ích hoặc vùng chọn đã thay đổi. Tui chưa thực hiện thao tác. Hãy chọn lại rồi nói lại yêu cầu.";
 
 /** A pong after the focus frame means the gateway has read it. */
 async function focusWidget(ws: WebSocket, instanceId: string | undefined): Promise<void> {
@@ -1428,9 +1428,9 @@ describe("pressing a widget and answering its confirmation or approval card out 
     const { provider, frames, waitFor, said } = await session(placed, spokenWidgetAction);
     provider.fragment(label, false);
     provider.fragment(", à không, thôi", true);
-    const confirmation = said(`Tôi hiểu là bạn muốn ${label}. Hành động này cần bạn xác nhận. Bạn xác nhận chứ?`);
+    const confirmation = said(`Tui hiểu là bạn muốn ${label}. Hành động này cần bạn xác nhận. Bạn xác nhận chứ?`);
     await waitFor((frame) => frame["type"] === "transcript" && frame["role"] === "assistant", "the withdrawal");
-    expect(provider.spoken).toEqual([expect.stringContaining("Mình chưa làm gì")]);
+    expect(provider.spoken).toEqual([expect.stringContaining("Tui chưa làm gì")]);
     expect(frames.some(confirmation)).toBe(false);
     expect(rows("SELECT invocation_id FROM action_invocations")).toEqual([]);
     expect(rows("SELECT pin_id FROM pins")).toEqual([]);
@@ -1447,7 +1447,7 @@ describe("pressing a widget and answering its confirmation or approval card out 
     const { placed, label } = placeSheetWithPin();
     const { provider, frames, waitFor, said } = await session(placed, spokenWidgetAction);
     provider.hear(label);
-    await waitFor(said(`Tôi hiểu là bạn muốn ${label}. Hành động này cần bạn xác nhận. Bạn xác nhận chứ?`), "the widget confirmation");
+    await waitFor(said(`Tui hiểu là bạn muốn ${label}. Hành động này cần bạn xác nhận. Bạn xác nhận chứ?`), "the widget confirmation");
     bumpRevision(services.conductor, placed.instanceId, "data");
     provider.hear("đồng ý");
 
@@ -1466,8 +1466,8 @@ describe("pressing a widget and answering its confirmation or approval card out 
     // Both sentences start before the gateway has processed the first one.
     provider.hear(label);
     provider.hear("đồng ý");
-    await waitFor(said(`Tôi hiểu là bạn muốn ${label}. Hành động này cần bạn xác nhận. Bạn xác nhận chứ?`), "the widget confirmation");
-    const skipped = said("Câu hỏi đã thay đổi khi bạn đang nói. Mình đã bỏ qua câu trả lời đó. Hãy kiểm tra câu hỏi hiện tại và trả lời lại.");
+    await waitFor(said(`Tui hiểu là bạn muốn ${label}. Hành động này cần bạn xác nhận. Bạn xác nhận chứ?`), "the widget confirmation");
+    const skipped = said("Câu hỏi đã thay đổi khi bạn đang nói. Tui đã bỏ qua câu trả lời đó. Hãy kiểm tra câu hỏi hiện tại và trả lời lại.");
     await waitFor((frame) => skipped(frame) || frame["type"] === "widget-action-result", "the response to the early yes");
     expect(frames.some((frame) => frame["type"] === "widget-action-result")).toBe(false);
 
@@ -2518,10 +2518,10 @@ describe("a spoken sentence that names none of the focused widget's offered acti
   });
 
   it.each([
-    ["vi", "Đừng định dạng vùng đang chọn", "Mình chưa làm gì. Bạn có thể nói lại"],
+    ["vi", "Đừng định dạng vùng đang chọn", "Tui chưa làm gì. Bạn có thể nói lại"],
     ["en", "Don't định dạng vùng đang chọn", "I didn't make any changes. Ask again"],
     ["en", "Định dạng vùng đang chọn, actually, something else", "I didn't make any changes. Ask again"],
-    ["vi", "Định dạng vùng đang chọn hay ghi chú vào ô", "Mình chưa làm gì. Bạn muốn chọn mục nào?"],
+    ["vi", "Định dạng vùng đang chọn hay ghi chú vào ô", "Tui chưa làm gì. Bạn muốn chọn mục nào?"],
     ["en", "Ghi chú vào ô or định dạng vùng đang chọn", "I didn't make any changes. Which one"],
   ] as const)("ends %s request “%s” without a press, approval or agent turn", async (locale, words, reply) => {
     const placed = placeSheet();

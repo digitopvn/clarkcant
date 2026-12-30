@@ -133,6 +133,11 @@ describe("which machine a person's words name", () => {
     expect(machineNamed("my laptop", [desk, gpu])).toMatchObject({ kind: "one", machine: { label: "Desktop" } });
     expect(machineNamed("laptop này", [desk, machine("Laptop")])).toMatchObject({ kind: "one", machine: { label: "Desktop" } });
   });
+
+  it('keeps "túi" (bag) as a telling word of a name, unlike "tui" (me)', () => {
+    const bag = machine("Laptop túi");
+    expect(machineNamed("máy túi", [machine("Desktop", true), bag])).toMatchObject({ kind: "one", machine: { label: "Laptop túi" } });
+  });
 });
 
 describe("whether a person's words ask for a stop", () => {

@@ -19,16 +19,18 @@ export function foldWords(text: string): string {
 
 /** Words that say "a machine" and nothing about which. */
 const ANY_MACHINE = new Set(
-  "may tinh tram con cai cua toi ban minh tren o ben kia khac do nay machine computer node box station the my our your on at that this other one a pc".split(" "),
+  "may tinh tram con cai cua toi ban minh tui tren o ben kia khac do nay machine computer node box station the my our your on at that this other one a pc".split(" "),
 );
 
 /** The parts of a name that tell one machine from another. */
 function tellingWords(name: string): string[] {
-  return [...new Set(foldWords(name).split(" ").filter((word) => word !== "" && !ANY_MACHINE.has(word)))];
+  // "túi" (bag) folds to "tui" (me), so it is set aside as one word before the marks are taken off.
+  const bags = /(?<![\p{L}\p{M}])túi(?![\p{L}\p{M}])/giu.test(name.normalize("NFC"));
+  return [...new Set(foldWords(name).split(" ").filter((word) => word !== "" && (!ANY_MACHINE.has(word) || (bags && word === "tui"))))];
 }
 
-const MINE = /^(?:(?:tren |o )?(?:may|may tinh|laptop|pc) (?:cua toi|minh)|(?:on )?my (?:machine|computer|laptop|pc|mac|device))$/u;
-const THIS_MACHINE = /^(?:(?:tren |o )?(?:may|may tinh|laptop|pc) (?:nay|cua toi|minh)|(?:o|tai) day|(?:on )?(?:this|my) (?:machine|computer|laptop|pc|mac|device)|here|local|locally)$/u;
+const MINE = /^(?:(?:tren |o )?(?:may|may tinh|laptop|pc) (?:cua (?:toi|minh|tui)|minh|tui)|(?:on )?my (?:machine|computer|laptop|pc|mac|device))$/u;
+const THIS_MACHINE = /^(?:(?:tren |o )?(?:may|may tinh|laptop|pc) (?:nay|cua (?:toi|minh|tui)|minh|tui)|(?:o|tai) day|(?:on )?(?:this|my) (?:machine|computer|laptop|pc|mac|device)|here|local|locally)$/u;
 const THE_OTHER = /^(?:(?:tren |o )?may (?:kia|khac|con lai)|(?:on )?the other (?:machine|computer|laptop|pc|one))$/u;
 
 export interface NamedMachine {
@@ -272,7 +274,7 @@ const KEEP = [
 ];
 
 /** What may follow "máy này" in a request to leave the files there. Anything else makes it talk about them. */
-const STAYS_THERE = "(?=$| (?:thoi|nhe|nha|luon|di|a|chu|duoc khong|giup|cho (?:toi|minh)|khong|dung|va|nhe nha)\\b)(?! (?:khong|dung) (?:de|giu) )";
+const STAYS_THERE = "(?=$| (?:thoi|nhe|nha|luon|di|a|chu|duoc khong|giup|cho (?:toi|minh|tui)|khong|dung|va|nhe nha)\\b)(?! (?:khong|dung) (?:de|giu) )";
 /** "Để file ở máy này", "video này phải ở lại máy này". Said as a question, these ask where the files are. */
 const KEEP_STATED = [
   new RegExp(`(?<!\\b(?:khong|dung|khoi|chang)(?: \\w+)? )\\bde (?:(?:nguyen|yen) )?${FILES_VI}(?: \\w+){0,2} ${HERE_VI}${STAYS_THERE}`, "u"),

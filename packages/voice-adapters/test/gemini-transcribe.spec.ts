@@ -7,7 +7,9 @@ import {
   GEMINI_TRANSCRIBE_LIVE_MODEL,
   GEMINI_TRANSCRIBE_MAX_VOCABULARY,
   GeminiTranscribeLiveAdapter,
+  type TranscribeOrigin,
   buildTranscribeSetupMessage,
+  describeTranscribeOrigin,
   parseTranscribeMessage,
   transcribeVocabulary,
   vocabularyBias,
@@ -70,7 +72,7 @@ class FakeSocket implements LiveSocket {
 const CREDENTIAL = "test-transcribe-credential";
 const CONTEXT = buildRecognitionContext({ symbols: ["useVoiceSession"], packages: ["@clarkcant/voice-adapters"] });
 
-function harness(options: { model?: string; maxReopens?: number; setupTimeoutMs?: number; carryTimeoutMs?: number } = {}) {
+function harness(options: { model?: string; maxReopens?: number; setupTimeoutMs?: number; carryTimeoutMs?: number; onOrigin?: (origin: TranscribeOrigin) => void } = {}) {
   const sockets: FakeSocket[] = [];
   const urls: string[] = [];
   let created: (() => void) | undefined;
@@ -96,7 +98,7 @@ function harness(options: { model?: string; maxReopens?: number; setupTimeoutMs?
   return { adapter, sockets, urls, utterances, states, nextSocket };
 }
 
-async function started(options: { model?: string; maxReopens?: number; carryTimeoutMs?: number } = {}) {
+async function started(options: Parameters<typeof harness>[0] = {}) {
   const h = harness(options);
   const socketCreated = h.nextSocket();
   const starting = h.adapter.start({ sessionId: "voice-1", tokenProvider: async () => CREDENTIAL, context: CONTEXT });
@@ -289,6 +291,48 @@ describe("a transcription session", () => {
     expect(utterances).toMatchObject([{ model, provider: "gemini-transcribe", isFinal: true, settledBy: "provider", contextApplied: true }]);
     await adapter.stop();
     expect(socket.closed).toBe(true);
+  });
+
+  const REFUSAL = "I'm just a language model and can't help with that.";
+  const MODEL_OUTPUT_FRAMES = [
+    { serverContent: { modelTurn: { parts: [{ text: REFUSAL }] } } },
+    { serverContent: { outputTranscription: { text: REFUSAL, finished: true } } },
+    { serverContent: { modelTurn: { role: "model", parts: [{ text: REFUSAL }] }, turnComplete: true } },
+  ];
+
+  it("never turns what the model produced into an utterance, and keeps the heard words beside it", async () => {
+    const { socket, utterances } = await started();
+    for (const frame of MODEL_OUTPUT_FRAMES) socket.deliver(frame);
+    expect(utterances).toEqual([]);
+
+    socket.deliver({
+      serverContent: {
+        inputTranscription: { text: "chụp ảnh trang Multix" },
+        modelTurn: { parts: [{ text: REFUSAL }] },
+        outputTranscription: { text: REFUSAL },
+      },
+    });
+    expect(utterances.map((utterance) => utterance.text)).toEqual(["chụp ảnh trang Multix"]);
+  });
+
+  it("records which channel a final came from, by field names only", async () => {
+    const origins: TranscribeOrigin[] = [];
+    const { socket, adapter } = await started({ onOrigin: (origin) => origins.push(origin) });
+    socket.deliver(MODEL_OUTPUT_FRAMES[0]);
+    socket.deliver({ serverContent: { turnCompleteReason: REFUSAL, "not a field name": 1 } });
+    socket.deliver({ serverContent: { inputTranscription: { text: "private words" } } });
+    socket.deliver({ serverContent: { inputTranscription: { text: "more private words" } } });
+    socket.deliver(MODEL_OUTPUT_FRAMES[1]);
+    await adapter.stop();
+
+    expect(origins).toEqual([
+      { utteranceId: "voice-1:s0", channel: "inputTranscription", modelOutput: ["modelTurn"], unknownFields: ["turnCompleteReason"] },
+      { utteranceId: "voice-1:s1", channel: "inputTranscription", modelOutput: [], unknownFields: [] },
+      { utteranceId: "voice-1:s2", channel: "no-final", modelOutput: ["outputTranscription"], unknownFields: [] },
+    ]);
+    const lines = origins.map(describeTranscribeOrigin).join("\n");
+    expect(lines).not.toContain("private");
+    expect(lines).not.toContain("language model");
   });
 
   it("reports interim revisions and then one final per utterance, with fresh ids for the next", async () => {

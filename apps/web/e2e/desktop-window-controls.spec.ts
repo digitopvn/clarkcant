@@ -416,7 +416,7 @@ test("a newer spoken return to the conversation cancels a pending Settings openi
   await scriptVoice(request, "quay lại cuộc trò chuyện");
   await page.locator("button[data-voice-open]").click();
   await whilePaused(() => pressSettingsAsWindowCollapses(page));
-  await expect(page.locator("[data-voice-transcript-agent]")).toContainText("Tôi quay lại cuộc trò chuyện", { timeout: 20_000 });
+  await expect(page.locator("[data-voice-transcript-agent]")).toContainText("Tui quay lại cuộc trò chuyện", { timeout: 20_000 });
   await page.locator("[data-voice-mute]").click();
   await releaseExpand(page);
   await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "normal");
@@ -996,7 +996,7 @@ test("saying “phóng to toàn màn hình” reaches the same verb as the butto
   await page.locator('[data-voice-open="true"]').click();
   await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
 
-  await expect(page.getByText("Tôi phóng to cửa sổ ra toàn màn hình").first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Tui phóng to cửa sổ ra toàn màn hình").first()).toBeVisible({ timeout: 20_000 });
   await expect.poll(() => windowCalls(page), { timeout: 20_000 }).toContainEqual(["setFullScreen", true]);
   await expect(fullScreen(page)).toHaveAttribute("aria-pressed", "true");
 });

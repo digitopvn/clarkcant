@@ -69,7 +69,7 @@ test("a thing asked for by its name goes, and the words after it take that back,
   await send(page, "à nhầm, cái bên trái");
   await left("Thực đơn", "Ảnh biển");
   await send(page, "xóa ảnh biển, à mà thôi");
-  await expect(page.locator(".cc-canvas-reply-words")).toHaveText("Được, tôi giữ nguyên mọi thứ.");
+  await expect(page.locator(".cc-canvas-reply-words")).toHaveText("Được, tui giữ nguyên mọi thứ.");
   await left("Thực đơn", "Ảnh biển");
 });
 
@@ -115,7 +115,7 @@ test("a whole request goes to Clark, is done in one go, said once, and one undo 
   await send(page, "mở bảng giá rồi xóa ghi chú họp");
   await expect.poll(() => items(bench), { timeout: 20_000 }).toEqual(["sitem_guests", "sitem_prices"]);
   await expect(presented).toBeVisible();
-  await expect(page.locator(".cc-canvas-reply-words")).toHaveText("Tôi đã mở bảng giá và xóa ghi chú họp.");
+  await expect(page.locator(".cc-canvas-reply-words")).toHaveText("Tui đã mở bảng giá và xóa ghi chú họp.");
   await send(page, "hoàn tác");
   await expect.poll(() => items(bench), { timeout: 20_000 }).toHaveLength(3);
 
@@ -131,7 +131,7 @@ test("a whole request goes to Clark, is done in one go, said once, and one undo 
   // Everything goes without a question first, because one press brings everything back where it was.
   await send(page, "xóa hết mọi thứ trên canvas");
   await expect.poll(() => items(bench), { timeout: 20_000 }).toEqual([]);
-  await expect(page.locator(".cc-canvas-reply-words")).toHaveText("Tôi đã dọn 3 thứ khỏi canvas.");
+  await expect(page.locator(".cc-canvas-reply-words")).toHaveText("Tui đã dọn 3 thứ khỏi canvas.");
   await page.locator("[data-canvas-undo]").click();
   await expect.poll(async () => (await scene(bench)).items.map(({ itemId, title, position }) => ({ itemId, title, position })).toSorted((a, b) => a.itemId.localeCompare(b.itemId)), { timeout: 20_000 })
     .toEqual(before.toSorted((a, b) => a.itemId.localeCompare(b.itemId)));

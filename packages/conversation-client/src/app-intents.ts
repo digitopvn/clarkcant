@@ -210,7 +210,7 @@ export const NOT_DESKTOP_SAY =
 
 /** Said when an intent is understood and this build has no widget library to open. */
 export const NOT_LIBRARY_SAY =
-  "Bản dựng này không mở được thư viện widget, nên tôi chưa làm gì cả.";
+  "Bản dựng này không mở được thư viện widget, nên tui chưa làm gì cả.";
 
 function missingCapabilitySay(intent: AppIntent): string {
   const catalog = CATALOGS[readStoredLocale()];

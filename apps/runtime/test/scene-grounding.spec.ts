@@ -188,7 +188,7 @@ describe("a thing that is said another way", () => {
   });
 
   it("leaves everything alone when the request is taken back in the same breath, and does not ask which one", () => {
-    for (const text of ["xóa cái bên trái, à mà thôi", "xóa ảnh biển, thôi khỏi", "xóa cái này, thôi đừng xóa"]) expect(say(text, chosen("hill")), text).toEqual({ kind: "say", say: "Được, tôi giữ nguyên mọi thứ.", marks: { state: "none", targets: [] } });
+    for (const text of ["xóa cái bên trái, à mà thôi", "xóa ảnh biển, thôi khỏi", "xóa cái này, thôi đừng xóa"]) expect(say(text, chosen("hill")), text).toEqual({ kind: "say", say: "Được, tui giữ nguyên mọi thứ.", marks: { state: "none", targets: [] } });
     expect(say("delete the left one, never mind", seen(GRID), "en")).toMatchObject({ say: "OK, I left everything as it is." });
     expect(say("đừng xóa cái bên trái", seen(GRID)), "nothing to choose between").toEqual({ kind: "none" });
   });
@@ -205,7 +205,7 @@ describe("what is said right after something was done", () => {
     return seen(now);
   };
 
-  it.each(["Hoàn tác", "hoan tac di", "Hoàn tác giúp mình nhé", "à nhầm", "đừng xóa", "thôi đừng xóa cái đó", "mở lại cái mình vừa xóa", "khôi phục cái vừa xóa", "undo", "undo that please", "put it back", "never mind"])("“%s” takes it back", (text) => {
+  it.each(["Hoàn tác", "hoan tac di", "Hoàn tác giúp mình nhé", "à nhầm", "đừng xóa", "thôi đừng xóa cái đó", "mở lại cái mình vừa xóa", "mở lại cái tui vừa xóa", "hoàn tác cái tui vừa xoá", "khôi phục cái vừa xóa", "undo", "undo that please", "put it back", "never mind"])("“%s” takes it back", (text) => {
     expect(did(say("xóa ảnh biển", seen(TWO)))).toEqual(["canvas.remove", ["sitem_sea"]]);
     // Words that name the removed thing ask for it, whatever was done since. The rest take back the latest step, which it is.
     const removal = /vừa xóa/.test(text) ? { canvasRemoval: true } : {};

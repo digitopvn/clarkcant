@@ -1654,7 +1654,7 @@ export function performReceipt(locale: "vi" | "en", rawLabel: string, result: Wi
     return {
       text: locale === "en"
         ? `Approved “${label}”. I couldn't verify the original widget and selection. Nothing was sent. Check the selection and ask again.`
-        : `Đã duyệt “${label}”. Mình không xác minh được tiện ích và vùng chọn ban đầu. Không có gì được gửi. Hãy kiểm tra vùng chọn rồi yêu cầu lại.`,
+        : `Đã duyệt “${label}”. Tui không xác minh được tiện ích và vùng chọn ban đầu. Không có gì được gửi. Hãy kiểm tra vùng chọn rồi yêu cầu lại.`,
       succeeded: false,
     };
   }

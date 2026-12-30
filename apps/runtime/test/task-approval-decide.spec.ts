@@ -511,3 +511,47 @@ describe("deciding an approval a dispatched task raised", () => {
     expect(getTask(node.conductor.db, task.taskId)?.state).toBe("succeeded");
   });
 });
+
+describe("the decision and the task move together", () => {
+  it("records neither when the task cannot be moved, so the approval is still there to give", async () => {
+    node = testNode();
+    const task = dispatchedTask(node.conductor, node.runtime.identity.nodeId);
+    const dispatcher = createTaskDispatcher({
+      conductor: node.conductor,
+      projectRoots: () => [],
+      ownedRoots: () => [],
+      ownerPrincipalId: () => PRINCIPAL.principalId,
+      onSettled: () => undefined,
+      runWorker: async () => fakeWorkerResult([]),
+    });
+    dispatcher.dispatch({ taskId: task.taskId, capabilityRef: CAPABILITY_REF, executionNodeId: node.runtime.identity.nodeId });
+    await vi_flush();
+    const raised = pendingApprovalFor(node, task.taskId);
+    let dispatched = 0;
+    let writes = 0;
+
+    // The node fails while writing the second move, as a crash between the writes would.
+    expect(() =>
+      decideTaskApprovalForNode(
+        {
+          coordination: {
+            db: node!.runtime.db, nodeId: node!.runtime.identity.nodeId, now: () => AT,
+            newId: (prefix) => {
+              if (prefix === "evt" && (writes += 1) === 2) throw new Error("the node went down");
+              return node!.conductor.newId(prefix);
+            },
+          },
+          dispatch: () => { dispatched += 1; return true; },
+        },
+        {
+          taskId: task.taskId, approvalId: raised.approval_id, decision: "granted",
+          decidingPrincipal: PRINCIPAL, seenOperationDigest: raised.operation_digest,
+        },
+      ),
+    ).toThrow("the node went down");
+
+    expect(dispatched).toBe(0);
+    expect(pendingApprovalFor(node, task.taskId).approval_id).toBe(raised.approval_id);
+    expect(getTask(node.conductor.db, task.taskId)?.state).toBe("waiting_approval");
+  });
+});

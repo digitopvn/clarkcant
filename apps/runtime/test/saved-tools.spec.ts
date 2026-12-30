@@ -480,7 +480,7 @@ describe("asking for a saved tool by command", () => {
       { text: "mở công cụ đã lưu Khảo sát hiện trường", source: "voice" },
       { kind: "tools.open", savedToolId: tool.toolId, source: "click" },
     ]) {
-      expect(await ask(first, request), JSON.stringify(request)).toMatchObject({ kind: "intent", intent: named, readBack: "Tôi mở công cụ đã lưu “Khảo sát hiện trường” nhé." });
+      expect(await ask(first, request), JSON.stringify(request)).toMatchObject({ kind: "intent", intent: named, readBack: "Tui mở công cụ đã lưu “Khảo sát hiện trường” nhé." });
     }
     // Sent as a message, the command is answered by the host: no reply is written by a model, which this node refuses to run.
     const typed = await first.call<{ appIntent?: { intent: unknown } }>("POST", "/conversations/conv_first/messages", { text: "/tools" });
@@ -531,7 +531,7 @@ describe("asking for a saved tool by command", () => {
   it("means the mini-app that is open by “this”, however it is said, and says when that one is gone", async () => {
     const opened = compose(first, surveyMiniApp);
     compose(first, surveyMiniApp);
-    const meant = { kind: "intent", intent: { kind: "tools.save", savedToolSource: opened }, readBack: "Tôi mở phần lưu widget này thành công cụ nhé. Chưa có gì được lưu cho đến khi bạn bấm Lưu." };
+    const meant = { kind: "intent", intent: { kind: "tools.save", savedToolSource: opened }, readBack: "Tui mở phần lưu widget này thành công cụ nhé. Chưa có gì được lưu cho đến khi bạn bấm Lưu." };
     for (const request of [{ text: "lưu cái này thành công cụ" }, { text: "save this as a tool", source: "voice" }, { text: "/tools save" }, { kind: "tools.save", source: "click" }]) {
       expect(await ask(first, { ...request, openMiniApp: opened }), JSON.stringify(request)).toMatchObject(meant);
     }
@@ -558,7 +558,7 @@ describe("asking for a saved tool by command", () => {
     const tool = await saveSurvey(first);
     await first.call("DELETE", `/saved-tools/${tool.toolId}`);
     expect(await ask(first, { kind: "tools.open", savedToolId: tool.toolId, source: "click" })).toEqual({
-      kind: "refused", say: "Công cụ đã lưu đó không còn ở đây, nên tôi chưa mở gì cả. Gõ /tools để xem các công cụ đang có.",
+      kind: "refused", say: "Công cụ đã lưu đó không còn ở đây, nên tui chưa mở gì cả. Gõ /tools để xem các công cụ đang có.",
     });
     expect((await ask(first, { text: "/tools Khảo sát hiện trường" })).kind).toBe("refused");
     expect(audited(first)).toEqual([]);

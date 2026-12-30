@@ -19,6 +19,8 @@ import {
   GeminiTranscribeLiveAdapter,
   type VoiceProviderAdapter,
   recognizerRetry,
+  describeTranscribeOrigin,
+  type TranscribeOrigin,
 } from "@clarkcant/voice-adapters";
 import type { AppIntentDecision, RecognitionProvenance } from "@clarkcant/contracts";
 import { catalogFamilies, catalogName, libraryEntries } from "@clarkcant/widget-catalog";
@@ -277,10 +279,10 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
         const say =
           outcome.code === "CONFIRMATION_EXPIRED"
             ? "Lời xác nhận đã quá hạn. Bạn nói lại câu lệnh nhé."
-            : "Tôi không còn lời xác nhận nào đang chờ.";
+            : "Tui không còn lời xác nhận nào đang chờ.";
         return { kind: "refused", say };
       }
-      if (decision === "denied") return { kind: "refused", say: "Tôi đã bỏ qua câu lệnh đó." };
+      if (decision === "denied") return { kind: "refused", say: "Tui đã bỏ qua câu lệnh đó." };
       if (outcome.intent.kind === "conversation.delete") {
         const principalId = deps.services.runtime.identity.ownerPrincipalId;
         return grantConversationDeletion({...intentDeps, principalId}, outcome.intent, preferredAppIntentLocale(intentDeps, principalId));
@@ -362,7 +364,7 @@ export async function answerSpokenQuestion(
     const deps = interactionDepsFor(services, conversationId);
     const ok = cancelQuestion(deps, questionId);
     const en = deps.language?.() === "en";
-    if (ok && workChoice) return { ok, message: en ? "Skipped. I didn't cancel any jobs." : "Đã bỏ qua. Mình không hủy việc nào." };
+    if (ok && workChoice) return { ok, message: en ? "Skipped. I didn't cancel any jobs." : "Đã bỏ qua. Tui không hủy việc nào." };
     return { ok, message: ok
       ? en ? "Skipped. No work started." : "Đã bỏ qua. Chưa chạy tác vụ."
       : en ? "This question is closed." : "Câu hỏi đã đóng." };
@@ -431,7 +433,7 @@ function spokenLookupResult(outcome: ConductorOutcome, english: boolean): VoiceQ
   const reply = blocks.flatMap((block) => block.type === "text" ? [block.content] : []).join("\n").trim();
   const retry = english
     ? "I saved your answer but couldn't finish the lookup. Please repeat the request with the exact project name in an approved folder."
-    : "Mình đã ghi câu trả lời nhưng chưa tìm xong dự án. Hãy gửi lại yêu cầu kèm tên chính xác của dự án trong thư mục được phép.";
+    : "Tui đã ghi câu trả lời nhưng chưa tìm xong dự án. Hãy gửi lại yêu cầu kèm tên chính xác của dự án trong thư mục được phép.";
   return { ok: true, message: reply ? redactSecrets(redactLocalPaths(reply)) : retry, lookup };
 }
 
@@ -654,6 +656,9 @@ export function recognitionWiring(input: {
   const onRecognition = (provenance: RecognitionProvenance): void => {
     console.error(describeRecognition(provenance));
   };
+  const onOrigin = (origin: TranscribeOrigin): void => {
+    console.error(describeTranscribeOrigin(origin));
+  };
   const chosen = input.env[VOICE_RECOGNIZER_ENV]?.trim();
   if (chosen === undefined || chosen === "" || input.fixture) return { recognitionContext, onRecognition };
   const model = DEDICATED_RECOGNIZERS.get(chosen);
@@ -672,9 +677,9 @@ export function recognitionWiring(input: {
   return {
     recognitionContext,
     onRecognition,
-    createRecognizer: () => new GeminiTranscribeLiveAdapter({ model }),
+    createRecognizer: () => new GeminiTranscribeLiveAdapter({ model, onOrigin }),
     // A retry is one utterance on a fresh connection, so it is not reopened: it either answers in time or is skipped.
-    utteranceRetry: recognizerRetry({ createRecognizer: () => new GeminiTranscribeLiveAdapter({ model, maxReopens: 0 }), tokenProvider }),
+    utteranceRetry: recognizerRetry({ createRecognizer: () => new GeminiTranscribeLiveAdapter({ model, maxReopens: 0, onOrigin }), tokenProvider }),
   };
 }
 
@@ -831,7 +836,7 @@ async function runSpokenWidgetAction(
     return {
       ok: false,
       say: locale === "vi"
-        ? `Tôi không bấm “${action.label}” bằng giọng nói được. Bạn nhờ Clark làm việc đó trong cuộc trò chuyện nhé; chưa có gì được gửi.`
+        ? `Tui không bấm “${action.label}” bằng giọng nói được. Bạn nhờ Clark làm việc đó trong cuộc trò chuyện nhé; chưa có gì được gửi.`
         : `I can't press “${action.label}” by voice. Ask Clark to do it in the conversation instead; nothing was sent.`,
     };
   }

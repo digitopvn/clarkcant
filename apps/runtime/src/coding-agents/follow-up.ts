@@ -23,7 +23,7 @@ import type { InstalledAgent } from "./discovery.ts";
 import { followUpTexts, type HeldBecause } from "./follow-up-texts.ts";
 import { isInUse } from "./kept-copies.ts";
 import { handedReview, latestReview } from "./review-feedback.ts";
-import { earlierCheckout, prepareAgent, type CodingAgentHost } from "./run.ts";
+import { REVIEW_GOAL_CHARS, earlierCheckout, prepareAgent, type CodingAgentHost } from "./run.ts";
 import { agentTaskId, launch, leftBehind, refuse, type AgentRequest, type LaunchInput, type ToolAnswer } from "./start.ts";
 import { CODING_AGENT_TASK_PREFIX, codingAgentOf, type CodingAgentWork } from "./task-scope.ts";
 import { agentTexts, codingAgentProblemMessage } from "./texts.ts";
@@ -322,7 +322,7 @@ async function inputFor(services: Services, host: CodingAgentHost, one: TaskFoll
     if (made !== undefined && binding !== undefined && now !== undefined && now.status !== "unavailable") {
       if (isEmptyDiff({ kind: "file-diff", verdict: "verified", digest: now.digest, observedAt: now.observedAt, summary: "" })) return { nothing: true };
       return {
-        ...asked, ...base, goal: [agentTexts(locale).reviewGoal(author, made.task.goal.slice(0, 300)), request.goal].filter(Boolean).join("\n").slice(0, 4_000),
+        ...asked, ...base, goal: [agentTexts(locale).reviewGoal(author, made.task.goal.slice(0, REVIEW_GOAL_CHARS)), request.goal].filter(Boolean).join("\n").slice(0, 4_000),
         review: { taskId: taskIdSchema.parse(made.task.taskId), runId: runIdSchema.parse(binding.runId), headSha: now.headSha, digest: now.digest },
       };
     }

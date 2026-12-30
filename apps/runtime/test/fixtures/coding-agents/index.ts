@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -70,7 +70,8 @@ export function installFakeAgents(dir: string, which: readonly ("claude" | "code
     reached: (agent: Agent, name: string) => existsSync(kept(agent, `at-${name}`)),
     release(agent: Agent, name: string) { writeFileSync(kept(agent, `go-${name}`), ""); },
     /** `open-sandbox`: the sandbox Codex has of its own does not start where it runs. `deaf`: it hears a stop and goes on. */
-    set(agent: Agent, flag: "signed-out" | "open-sandbox" | "deaf" | "refuses-to-start") { writeFileSync(kept(agent, flag), ""); },
+    set(agent: Agent, flag: "signed-out" | "open-sandbox" | "deaf" | "refuses-to-start" | "mute" | "old-protocol") { writeFileSync(kept(agent, flag), ""); },
+    unset(agent: Agent, flag: "mute" | "old-protocol" | "signed-out") { rmSync(kept(agent, flag), { force: true }); },
     /** What it does with words that carry no script of their own, as a sentence a person speaks does not. */
     script(agent: Agent, steps: string) { writeFileSync(kept(agent, "script"), steps); },
     /** What it answers to `--version` from now on. */

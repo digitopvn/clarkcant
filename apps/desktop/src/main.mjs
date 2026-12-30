@@ -463,7 +463,7 @@ function readNodeSession() {
     return { ok: false, refused: "the window's address is not a URL, so there is no node to point at" };
   }
   if (origin === "null") return { ok: false, refused: "the window is not loaded from a node" };
-  return { ok: true, baseUrl: origin, token };
+  return { ok: true, baseUrl: origin, token, homeId: typeof identity.nodeId === "string" ? identity.nodeId : undefined };
 }
 
 /**
@@ -621,7 +621,7 @@ function registerHandlers() {
   handle("desktop:getSession", async () => {
     const session = readNodeSession();
     if (!session.ok) return session;
-    return { ok: true, session: { baseUrl: session.baseUrl, token: session.token } };
+    return { ok: true, session: { baseUrl: session.baseUrl, token: session.token, homeId: session.homeId } };
   });
 
   handle("desktop:notify", async (input) => {

@@ -190,11 +190,14 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
    * capability is usable, and it may only name one of the candidates it was given: a decider that
    * returns an unknown id is ignored in favour of the deterministic order. Lease and dispatch
    * semantics are untouched — whatever is chosen here goes through the same authorization path.
+   *
+   * `"none"` is the decider saying the request is about none of them: the model answers it when there is one. `undefined`
+   * is no decision, which keeps the deterministic order.
    */
   chooseExecutionNode?: (input: {
     intent: string;
     candidates: readonly { capabilityRef: string; executionNodeId: string; effectCategory: string }[];
-  }) => Promise<{ capabilityRef: string; executionNodeId: string } | undefined>;
+  }) => Promise<{ capabilityRef: string; executionNodeId: string } | "none" | undefined>;
   /**
    * Told when a card a host tool built during a model turn fails its own contract and is left out of the reply.
    *
@@ -380,6 +383,11 @@ export interface ModelTurnReply {
   elapsedMs: number;
   /** What the provider reported about the turn, when it reported anything. */
   metrics?: TurnMetrics;
+  /**
+   * Present when the model's provider failed after the turn had already done something: the reply ends there, and the
+   * message is not run again. `model` and `reason` are what a fallback needs for the next one.
+   */
+  incomplete?: { model: string; reason: string };
   /**
    * Present when a person stopped the turn. The segments are what it had said by then, possibly nothing, and the
    * record says it was stopped on request rather than that it finished or failed.
@@ -697,6 +705,8 @@ async function chooseExecutionNode(
     effectCategory: summary.effectCategory,
   }));
   const chosen = await decide({ intent, candidates });
+  // Without a model there is nobody else to answer, so the request still goes to the first capability.
+  if (chosen === "none") return deps.respondWithModel === undefined ? first : undefined;
   if (chosen === undefined) return first;
   // Both halves have to match. The same capability can be registered on two nodes, and naming only
   // the capability would leave the choice ambiguous — which is the case this hook exists for.
@@ -1231,7 +1241,8 @@ export function modelReplyCard(
     subject: "connection",
     // A stopped turn says so on the one line that is always visible, so the partial reply above it is not read
     // as the whole answer.
-    title: reply.stopped === true ? say.stoppedTitle : fallback !== undefined ? say.fallbackTitle : say.answeredTitle,
+    title: reply.stopped === true ? say.stoppedTitle : reply.incomplete !== undefined ? say.incompleteTitle
+      : fallback !== undefined ? say.fallbackTitle : say.answeredTitle,
     status: "done",
     detail:
       (reply.stopped === true
@@ -1243,6 +1254,7 @@ export function modelReplyCard(
       (reply.stopped !== true && reply.withheldNote !== undefined ? ` ${reply.withheldNote}` : ""),
     fields: [
       ...(reply.stopped === true ? [{ label: say.endedLabel, value: say.endedValue }] : []),
+      ...(reply.incomplete === undefined ? [] : [{ label: say.endedLabel, value: say.incompleteValue }]),
       ...(fallback === undefined ? [] : [{ label: say.chosenModelLabel, value: fallback.from }]),
       { label: "Provider", value: reply.provider },
       {

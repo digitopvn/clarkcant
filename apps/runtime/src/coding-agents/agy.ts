@@ -2,7 +2,7 @@ import { runtimeIdSchema } from "@clarkcant/contracts";
 
 import { agyActivity, locatedFiles } from "./agy-activity.ts";
 import {
-  MAX_AGENT_TEXT, NOBODY_ANSWERS, atLeast, count, record, text, versionIn, whole,
+  MAX_AGENT_TEXT, NOBODY_ANSWERS, UNREADABLE_REQUEST, atLeast, count, record, text, versionIn, whole,
   type AgentChannel, type AgentLaunch, type AgentObserver, type AgentOutcome, type AgentQuestion, type AgentSession,
   type AgentSettings, type AgentUsage, type CodingAgentAdapter, type SteerResult,
 } from "./protocol.ts";
@@ -144,7 +144,8 @@ async function greet(rpc: Rpc): Promise<string | undefined> {
   const answer = await rpc.ask("initialize", {
     protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: CLIENT,
   });
-  if (answer.protocolVersion !== 1) throw new Refused();
+  // Another protocol version is one this node cannot read, as much as a request it refuses to read.
+  if (answer.protocolVersion !== 1) throw new Refused(-32602);
   return text(record(answer.agentInfo).version, 80);
 }
 
@@ -207,14 +208,18 @@ export const agy: CodingAgentAdapter = {
     if (version === undefined) return { state: "unknown" };
     if (!atLeast(version, AGY_MINIMUM)) return { state: "unsupported", version };
     try {
-      const ready = await tools.exchange<boolean>(["acp"], (channel, done) => {
+      const ready = await tools.exchange<boolean | "unreadable">(["acp"], (channel, done) => {
         const rpc = new Rpc(channel);
-        void signedIn(rpc).then(done, () => { channel.finish(); });
+        void signedIn(rpc).then(done, (cause: unknown) => {
+          if (cause instanceof Refused && cause.code !== undefined && UNREADABLE_REQUEST.has(cause.code)) done("unreadable");
+          else channel.finish();
+        });
         return (message) => { rpc.answered(message); };
       });
+      if (ready === "unreadable") return { state: "unsupported", version };
       return { state: ready ? "available" : "not-signed-in", version };
     } catch {
-      return { state: "unsupported", version };
+      return { state: "unknown", version };
     }
   },
 
