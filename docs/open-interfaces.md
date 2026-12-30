@@ -1852,7 +1852,8 @@ file `CC_DIRECTORY_INDEX` names, each feed in `CC_DIRECTORY_MARKETPLACES`, and t
 `origin: { kind, label }` on each row when the card holds several sources (`kind` is `local-file`,
 `custom-marketplace` or `official-marketplace`), and `sources: [{ kind, label, state, fetchedAt?, reason? }]` for each
 source that did not fully answer (`state` is `stale`, `not-fetched`, `unreachable`, `unsupported` or `unreadable`).
-Each row also carries `sourceId` (`local`, `official` or `custom-<hash>`), which the Install button sends back.
+Each row also carries `sourceId` (`local`, `official` or `custom-<hash>`), which the Install button sends back. A
+custom feed's hash leaves the query of its address out, so changing a token keeps the id.
 `search_directory` takes an optional `packageId` and then lists every version of that package with its details.
 `POST /packages/install` refreshes a remote source once when the listing is missing from the node's copy, answers
 `404 NOT_IN_DIRECTORY` naming any source that did not answer, and `409 DIRECTORY_UNREADABLE` when no source could be
@@ -1970,7 +1971,9 @@ the same field; both leave it out when every part loads.
 When the person's execution mode asks before installing, it answers `202` with
 `{ "code": "APPROVAL_REQUIRED", "approvalId" }` and installs nothing. The question then waits in `GET /inbox` under
 `waiting` as `{ "kind": "install-approval", approvalId, packageId, version, displayName, riskTier, permissions,
-description, operationDigest, requestedAt, expiresAt, reach?, reachChange?, unreadFields?, notLoaded? }`: `permissions` is what the listing says the package asks for,
+description, operationDigest, requestedAt, expiresAt, directorySource?, reach?, reachChange?, unreadFields?,
+notLoaded? }`: `directorySource` (`{ id, kind, label }`) is the source that lists the artifact, which the question is
+bound to, `permissions` is what the listing says the package asks for,
 `reach` what it reaches outside its sandbox, `reachChange` (for an update of an installed package) what that version
 adds to or drops from the installed one's reach, in the same shape as on the update notice, `unreadFields`
 (`{ count, names }`) the fields the listing carries that this node does not read and dropped, counted in full and named only as plain identifier paths, at most 8 (the same
