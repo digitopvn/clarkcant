@@ -151,8 +151,8 @@ test("the first browser signed in to a new node sees the Orb, and is told when i
     await expect(page.locator("[data-onboarding-start]")).toBeVisible({ timeout: 20_000 });
     await expect(page.locator("[data-onboarding] .cc-hero-orb canvas"), "the first screen has its Orb").toBeVisible();
 
+    // The node closes the page's event stream with the session, so it is told there and then, with nothing pressed.
     await fresh.cli("web", "revoke", "--all");
-    await page.locator("[data-onboarding-start]").click();
     await expect(page.locator('[data-web-session-ended="revoked"]')).toBeVisible();
   } finally {
     await fresh.stop();
