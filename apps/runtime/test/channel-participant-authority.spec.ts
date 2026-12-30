@@ -27,13 +27,14 @@ import { askQuestionAgain } from "../src/interactions.ts";
 import { createModelTurn } from "../src/model-turn.ts";
 import { invokeWidgetAction } from "../src/application/widget-actions.ts";
 import { buildViewCatalog } from "../src/view-catalog.ts";
+import { executionScopesOf } from "../src/execution-scope.ts";
 import { createRunCommandTool } from "../src/node-tools.ts";
 import { ownedResources } from "../src/preflight.ts";
 import { answerQuestionForNode, decideApprovalForNode, interactionDepsFor } from "../src/routes/conversations.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { type FakeChannelAdapter, createFakeChannelAdapter, fakeDelivery } from "./fake-channel-adapter.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
-import { isolatingScopes } from "./scope-fixtures.ts";
+import { RUNS_ANYWHERE, isolatingScopes } from "./scope-fixtures.ts";
 
 /**
  * Whose authority a channel message acts with, on the real model turn and the real command tool.
@@ -71,13 +72,22 @@ function setup() {
 }
 
 /** The node, its model turn on a scripted model, the real `run_command` (its process replaced), and a fake channel. */
-async function start(script: ScriptedTurn[], grantRefs: string[] = [], mode: "autonomous" | "ask" = "autonomous"): Promise<void> {
+/**
+ * `runsForReal` is for a test that approves a command card: the node then starts the command itself, so the card must be
+ * worded from what this machine can really do, or a machine that cannot isolate (Windows) refuses the approval.
+ */
+async function start(
+  script: ScriptedTurn[],
+  grantRefs: string[] = [],
+  mode: "autonomous" | "ask" = "autonomous",
+  runsForReal = false,
+): Promise<void> {
   model = new FakePiAdapter({ script });
   const runCommand = createRunCommandTool({
     approvals: coordination,
-    autonomy: () => ({ ...DEFAULT_EXECUTION_POLICY_CONFIG, mode }),
+    autonomy: () => ({ ...DEFAULT_EXECUTION_POLICY_CONFIG, mode, ...(runsForReal ? RUNS_ANYWHERE : {}) }),
     resources: () => ownedResources([work]),
-    scopes: isolatingScopes({ resources: () => ownedResources([work]) }),
+    scopes: runsForReal ? executionScopesOf(services) : isolatingScopes({ resources: () => ownedResources([work]) }),
     fallbackCwd: () => work,
     guardrails: async () => ({ status: "allow" }),
     newId: () => services.conductor.newId("run"),
@@ -339,7 +349,7 @@ describe("what the owner does with what a guest's turn left on screen", () => {
 
   it("carries on after a command card from a guest's turn with the guest's standing", async () => {
     const harmless = { name: "run_command", params: { command: "node -e 0", why: "check" } };
-    await start([{ callTool: harmless, reply: "Chờ duyệt." }, { callTool: harmless, reply: "Chờ duyệt lần nữa." }, runIt], [], "ask");
+    await start([{ callTool: harmless, reply: "Chờ duyệt." }, { callTool: harmless, reply: "Chờ duyệt lần nữa." }, runIt], [], "ask", true);
     await say("u-guest", "run node", "Guest");
     await decide(approvalCards()[0]!);
     // The approved channel call asked again under "ask me first": a command card, written in the guest's turn.
