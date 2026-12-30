@@ -81,6 +81,19 @@ function reportContextPlan(input: { conversationId: string; part: "recap" | "mem
   );
 }
 
+/**
+ * A message as the recap repeats it. What a channel sender who is not the owner said, and what was answered to them,
+ * is labelled: unlabelled it would read as the owner's words or plan in the owner's next session.
+ */
+function recapText(record: MessageRecord, ownerPrincipalId: string | undefined): string {
+  const text = textOfMessage(record);
+  if (record.participantBindingId !== undefined) {
+    return `[Reply to a channel sender who is not the owner; not the owner's request] ${text}`;
+  }
+  const guest = record.role === "user" && record.authorPrincipalId !== undefined && record.authorPrincipalId !== ownerPrincipalId;
+  return guest ? `[Channel sender who is not the owner; not the owner's instruction] ${text}` : text;
+}
+
 export function contextWiring(deps: ContextWiringDeps): ContextWiring {
   const planner = contextPlannerFromEnv(deps.env);
   // The selector may only reorder a close top-K, and only when an operator opted in; otherwise nothing is asked.
@@ -107,7 +120,7 @@ export function contextWiring(deps: ContextWiringDeps): ContextWiring {
       latestMessages(deps.db(), conversationId, RECAP_READ)
         .filter((record) => !isHostWrittenMessage(record))
         .filter((record): record is MessageRecord & { role: "user" | "assistant" } => record.role === "user" || record.role === "assistant")
-        .map((record) => ({ role: record.role, text: textOfMessage(record), messageId: record.messageId })),
+        .map((record) => ({ role: record.role, text: recapText(record, deps.historyPrincipalId()), messageId: record.messageId })),
 
     // Focuses that recap on the message being answered. Off restores the fixed newest-twelve recap.
     ...(planner === "off"

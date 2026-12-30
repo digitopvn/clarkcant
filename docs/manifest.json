@@ -130,13 +130,13 @@
     },
     {
       "path": "system-architecture.md",
-      "bytes": 207996,
-      "sha256": "392ffe5b04ba49bf9d3d1e48941717cbda41b413cc8b6d3faee123485bfe5dfe"
+      "bytes": 208387,
+      "sha256": "f7370c61797f6b62eabfa8ae4922ea71a9b97b27b1b4af1cc326f5e65705f9a9"
     },
     {
       "path": "system-architecture.vi.md",
-      "bytes": 254264,
-      "sha256": "c0039016226baec78153bbd050f033f6e47faedc2fcf60d7300ce58968db2796"
+      "bytes": 254708,
+      "sha256": "8c8a3485d006e60411651e3d527e1079316138584542425b08b7aec6ef8587a3"
     },
     {
       "path": "widget-development.md",

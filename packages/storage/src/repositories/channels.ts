@@ -5,6 +5,7 @@ import type {
   ExternalIdentity,
   ExternalMessageLink,
   Instant,
+  MessageRecord,
 } from "@clarkcant/contracts";
 
 import { type Database, allRows, oneRow, parseJson, toJson } from "../db.ts";
@@ -455,4 +456,47 @@ export function channelDeliveryReceiptsInState(
     state,
     limit,
   ).map((row) => parseJson<ChannelDeliveryReceipt>(row.document, "channel_delivery_receipts.document"));
+}
+
+/* ------------------------------------------------------------------ *
+ * Replies written for a sender who is not the owner
+ * ------------------------------------------------------------------ */
+
+/** The conversation's replies from turns whose sender was not the owner (`MessageRecord.participantBindingId`). */
+export function participantReplies(db: Database, conversationId: string): MessageRecord[] {
+  return allRows<{ document: string }>(
+    db,
+    `SELECT document FROM messages
+       WHERE conversation_id = ? AND json_extract(document, '$.participantBindingId') IS NOT NULL ORDER BY sequence`,
+    conversationId,
+  ).map((row) => parseJson<MessageRecord>(row.document, "messages.document"));
+}
+
+/** The binding a widget instance was first offered on, when a turn for someone who is not the owner drew it. */
+export function participantBindingOfInstance(db: Database, instanceId: string): string | undefined {
+  return oneRow<{ binding_id: string }>(
+    db,
+    `SELECT json_extract(m.document, '$.participantBindingId') AS binding_id
+       FROM widget_snapshots s JOIN messages m ON m.message_id = s.message_id
+       WHERE s.instance_id = ? AND json_extract(m.document, '$.participantBindingId') IS NOT NULL LIMIT 1`,
+    instanceId,
+  )?.binding_id;
+}
+
+/** The id of the question that was asked again as this one, from the record "Ask again" wrote. */
+export function questionAskedAgainAs(db: Database, conversationId: string, questionId: string): string | undefined {
+  const rows = allRows<{ document: string }>(
+    db,
+    "SELECT document FROM messages WHERE conversation_id = ? AND instr(document, ?) > 0",
+    conversationId,
+    `"askedAs":${JSON.stringify(questionId)}`,
+  );
+  for (const row of rows) {
+    for (const block of parseJson<MessageRecord>(row.document, "messages.document").blocks) {
+      if (block.type === "tool-activity" && block.args.askedAs === questionId && typeof block.args.questionId === "string") {
+        return block.args.questionId;
+      }
+    }
+  }
+  return undefined;
 }

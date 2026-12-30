@@ -1056,7 +1056,19 @@ này, và việc lượt đó được làm gì tùy vào người đó là ai. 
   (`grantRefs`, mỗi mục dạng `tool:<tên>`) hoặc chủ sở hữu đã duyệt đúng lời gọi đó. Nếu không, lời gọi bị giữ lại,
   không có gì chạy, và chủ sở hữu được hỏi bằng một thẻ duyệt trong cuộc trò chuyện; duyệt thì lượt tiếp tục dưới tư
   cách người tham gia và cho đúng lời gọi đó chạy một lần. Việc quyết định một yêu cầu duyệt không bao giờ được mở cho
-  người tham gia.
+  người tham gia. Câu trả lời của Clark sau một lời gọi đã duyệt được gửi lại vào đúng cuộc trò chuyện đã hỏi; thẻ
+  duyệt nói rõ điều đó.
+
+Một quyền thường trực bao gồm một công cụ chứ không bao gồm tham số của nó, nên chỉ cấp được cho công cụ đọc một danh
+sách cố định (`list_automations`, `list_peers`, `list_work`, `search_directory`). Quyền cho công cụ khác bị từ chối khi
+ghi binding, và nếu đã được lưu từ trước thì không bao gồm gì cả.
+
+Những gì lượt của người tham gia để lại trên màn hình vẫn giữ tư cách của người đó khi chủ sở hữu thao tác lên nó. Trả
+lời câu hỏi, duyệt thẻ hay bấm nút `agent` của lượt đó lại mở một lượt của người tham gia, không phải lượt của chủ sở
+hữu. Câu trả lời mang `participantBindingId`, chỉ node đặt. Lượt của người tham gia không hiện được biểu mẫu, nút gọi
+thẳng một capability hay chạy workflow, hay khung xem một dataset mà node đang giữ, và không được cho biết có những
+dataset nào. Trong các lượt sau của chủ sở hữu, điều người tham gia nói và được trả lời được gắn nhãn không phải chỉ
+dẫn của chủ sở hữu.
 
 Đối tượng mặc định của binding nhận mọi người trong không gian đã gắn; các quy tắc trên là thứ giữ cho điều đó an toàn.
 Tin nhắn người dùng như vậy còn mang `authorPrincipalId` (principal mà người gửi trên kênh
