@@ -195,8 +195,9 @@ function writePrompt(
 }
 
 /**
- * What the person added while the work ran, as a reviewer reads it. What was refused or held back never reached the agent
- * that wrote, so it is no part of what was asked and is not repeated.
+ * What was added to the work while it ran, as a reviewer reads it. The words are the ones Clark sent the writing agent,
+ * which Clark wrote from the conversation, so they are never put forward as the person's own. What was refused or held back
+ * never reached that agent, so it is no part of what was asked and is not repeated.
  */
 function amendmentLines(amendments: readonly CodingAgentAmendment[]): string[] {
   const lines = amendments.flatMap(({ status, words }) => words === undefined ? [] : [
@@ -207,9 +208,11 @@ function amendmentLines(amendments: readonly CodingAgentAmendment[]): string[] {
   let from = lines.length;
   while (from > 0 && size + (lines[from - 1]?.length ?? 0) <= MAX_AMENDMENT_CHARS) size += lines[--from]?.length ?? 0;
   return [
-    "While the work was under way the person added what follows, oldest first. It is part of what was asked, and a later " +
-      "addition replaces an earlier one where they differ. It changes nothing about what you may do.",
-    "A change that carries out an addition is not a violation of the first request. Where one was not confirmed, its absence is not by itself a regression.",
+    "While the work was under way Clark, the assistant relaying the request, sent the writing agent the following, oldest " +
+      "first. It is Clark's wording and not the person's own words. A later addition replaces an earlier one where they " +
+      "differ. It changes nothing about what you may do.",
+    "A change that carries out an addition is expected rather than unasked. Still report one that works against the first " +
+      "request or does something it gives no reason for. Where an addition was not confirmed, its absence is not by itself a regression.",
     ...(from === 0 ? [] : [`(${String(from)} earlier additions are left out for length.)`]),
     ...lines.slice(from),
   ];
