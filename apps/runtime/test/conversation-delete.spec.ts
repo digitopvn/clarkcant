@@ -197,6 +197,9 @@ it("removes what was kept beside its approvals and the permissions given for it 
   const card = (conversationId: string, approvalId: string) => db.prepare("INSERT INTO messages(message_id,conversation_id,role,author_node_id,delivery,document,sequence,created_at) VALUES (?,?,'assistant',?,'delivered',?,1,?)")
     .run(`msg_${approvalId}`, conversationId, nodeId, JSON.stringify({blocks: [{type: "approval-card", approvalId}]}), AT);
   approval("appr_task", "task_done"); approval("appr_card", null); approval("appr_kept", null);
+  // Only a card names an approval: the same key elsewhere in a message leaves that approval alone.
+  db.prepare("INSERT INTO messages(message_id,conversation_id,role,author_node_id,delivery,document,sequence,created_at) VALUES ('msg_quote',?,'assistant',?,'delivered',?,9,?)")
+    .run(id, nodeId, JSON.stringify({blocks: [{type: "text", approvalId: "appr_kept"}]}), AT);
   card(id, "appr_card"); card("conv_kept", "appr_kept");
   const grant = (grantId: string, conversationId?: string) => db.prepare("INSERT INTO permission_grants(grant_id,principal_id,document,created_at) VALUES (?,?,?,?)")
     .run(grantId, owner, JSON.stringify(conversationId === undefined ? {} : {conversationId}), AT);

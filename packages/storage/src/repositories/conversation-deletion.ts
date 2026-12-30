@@ -41,8 +41,8 @@ export function deleteConversationRows(db: Database, id: string, artifactInstanc
   // Approvals are named by a task of this conversation or by a card in its messages (a command or tool question has
   // no task). What was kept beside them holds command words and goal text, so it goes before the rows that name it.
   const approvals = `SELECT approval_id FROM approvals WHERE task_id IN (${tasks})
-    UNION SELECT card.atom FROM messages, json_tree(messages.document) AS card
-      WHERE messages.conversation_id = ? AND card.key = 'approvalId'`;
+    UNION SELECT json_extract(card.value, '$.approvalId') FROM messages, json_tree(messages.document) AS card
+      WHERE messages.conversation_id = ? AND card.type = 'object' AND json_extract(card.value, '$.type') = 'approval-card'`;
   for (const table of ["approval_intents", "permission_grant_offers", "approvals"]) {
     db.prepare(`DELETE FROM ${table} WHERE approval_id IN (${approvals})`).run(id, id);
   }
