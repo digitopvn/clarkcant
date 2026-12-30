@@ -113,8 +113,10 @@ function fold(text: string): string {
 /** The subject-bearing terms of a text, at most `cap` of them. */
 export function contextTerms(text: string, cap: number = CONTEXT_LIMITS.queryTerms): Set<string> {
   const terms = new Set<string>();
-  for (const term of fold(text).split(/[^\p{L}\p{N}]+/u)) {
-    if (term.length < 2 || STOPWORDS.has(term)) continue;
+  for (const written of text.normalize("NFC").split(/[^\p{L}\p{M}\p{N}]+/u)) {
+    const term = fold(written);
+    // "tui" says who is speaking; "túi" is a bag, and only its marks tell them apart.
+    if (term.length < 2 || (STOPWORDS.has(term) && written.toLowerCase() !== "túi")) continue;
     terms.add(term);
     if (terms.size >= cap) break;
   }

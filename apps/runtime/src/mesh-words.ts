@@ -24,7 +24,9 @@ const ANY_MACHINE = new Set(
 
 /** The parts of a name that tell one machine from another. */
 function tellingWords(name: string): string[] {
-  return [...new Set(foldWords(name).split(" ").filter((word) => word !== "" && !ANY_MACHINE.has(word)))];
+  // "túi" (bag) folds to "tui" (me), so it is set aside as one word before the marks are taken off.
+  const bags = /(?<![\p{L}\p{M}])túi(?![\p{L}\p{M}])/giu.test(name.normalize("NFC"));
+  return [...new Set(foldWords(name).split(" ").filter((word) => word !== "" && (!ANY_MACHINE.has(word) || (bags && word === "tui"))))];
 }
 
 const MINE = /^(?:(?:tren |o )?(?:may|may tinh|laptop|pc) (?:cua (?:toi|minh|tui)|minh|tui)|(?:on )?my (?:machine|computer|laptop|pc|mac|device))$/u;

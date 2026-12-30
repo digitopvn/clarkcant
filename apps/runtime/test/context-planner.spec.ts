@@ -582,3 +582,9 @@ describe("the model turn hands the turn's text to the planner", () => {
     expect(asked).toHaveLength(4);
   });
 });
+describe("a bag is not the speaker", () => {
+  it('drops "tui" (me) as a stop word and keeps "túi" (bag) as a subject', () => {
+    expect([...contextTerms("tui mua cái túi")]).toEqual(["mua", "cai", "tui"]);
+    expect([...contextTerms("tui mua")]).toEqual(["mua"]);
+  });
+});

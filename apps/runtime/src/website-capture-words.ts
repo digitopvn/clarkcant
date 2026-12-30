@@ -85,6 +85,8 @@ export function readCaptureWords(text: string, name: string | undefined): Captur
   }
   // “ảnh” is a picture and “anh” a person, but only somebody who writes the marks makes that difference.
   said = said.replaceAll(/(?<!\p{L})ảnh(?!\p{L})/gu, " _picture ").replaceAll(/(?<!\p{L})hãy(?!\p{L})/gu, " ");
+  // Likewise "túi" is a bag, and "tui" the person speaking.
+  said = said.replaceAll(/(?<!\p{L})túi(?!\p{L})/gu, " bag ");
   const marked = /[^\p{ASCII}]/u.test(text);
   said = " " + fold(said).replaceAll(/["'“‘]@["'”’]/gu, "@").replaceAll(/@['’]s(?![\p{L}])/gu, "@").replaceAll(/\bi['’]d like\b/gu, "i would like")
     .replaceAll(/\bwould you mind (?:taking|capturing|getting|grabbing)\b/gu, "would you take") + " ";
