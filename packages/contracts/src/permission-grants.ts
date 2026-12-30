@@ -28,7 +28,7 @@ export const SESSION_GRANT_TTL_MS = 12 * 60 * 60_000;
 export const grantSubjectSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("command"),
-    /** The folder, and every folder inside it, the command may run in. */
+    /** The folder the command may run in: that one only, not the folders inside it. */
     root: z.string().min(1).max(1000),
     /** The command's words: these and no others, in this order. */
     words: z.array(z.string().max(4000)).min(1).max(64),

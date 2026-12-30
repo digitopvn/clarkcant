@@ -2528,7 +2528,7 @@ các tệp cục bộ theo một hợp đồng mở, còn `backup` và `status -
 | `clarkcant status --private` | đóng thư mục dữ liệu của một node trên máy này với các tài khoản khác của máy, không hỏi node ([các tài khoản khác](installation.vi.md#các-tài-khoản-khác-trên-cùng-máy)) |
 | `clarkcant conversations` / `new [title]` / `read <id>` | hội thoại |
 | `clarkcant stop` | dừng khẩn cấp; việc tự động và tác vụ mới chờ đến khi được cho chạy lại |
-| `clarkcant resume` | cho việc mới chạy lại sau khi dừng |
+| `clarkcant resume` | không gửi gì: chỉ người dùng cho chạy lại, trong ứng dụng |
 | `clarkcant api <METHOD> <path> [jsonBody]` | gọi route bất kỳ, trừ quyết định của con người và việc cài gói |
 | `clarkcant mcp` | MCP qua stdio |
 | `clarkcant discover` | discovery document |
