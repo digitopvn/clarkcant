@@ -24,6 +24,7 @@ import {
   createBrowserTools,
   createCodeChangeTools,
   createCommandTools,
+  isSearchMiss,
   createContextTool,
   createHostRequester,
   createPinnedFileTools,
@@ -1095,10 +1096,48 @@ describe("a failure the run put right no longer decides it", () => {
   });
 
   it.each(['grep -rn "old|older" src', "rg oldName", "git grep -n oldName -- src 2>/dev/null"])(
-    "does not count a search that found nothing: %s",
+    "does not count a search that found nothing once something verifies after it: %s",
     async (command) => {
-      const result = await commandRun([passed, failed], [{ command: "pnpm test" }, { command }]);
+      const result = await commandRun([failed, passed], [{ command }, { command: "pnpm test" }]);
       expect(result.record.evidence.map((piece) => piece.verdict)).toEqual(["verified"]);
+    },
+  );
+
+  it.each(["grep -rn newSymbol src", "rg -c newSymbol src/a.ts", "grep -v old list.txt"])(
+    "never settles a run verified when the last look found nothing: %s",
+    async (command) => {
+      const result = await commandRun([passed, failed], [{ command: "pnpm build" }, { command }]);
+      expect(result.record.evidence.map((piece) => piece.verdict)).toEqual(["verified", "not-verified"]);
+      expect(result.record.evidence[1]?.summary).toContain("found nothing, and nothing was verified afterwards");
+      const alone = await commandRun([failed], [{ command }]);
+      expect(alone.record.evidence.map((piece) => piece.verdict)).toEqual(["not-verified"]);
+    },
+  );
+
+  it.each([
+    "grep don\\'t src/a && pnpm test -t 'x'",
+    "grep don src/a # isn't it\npnpm test -t 'x'",
+    "grep x src\npnpm test",
+    "grep x src\rpnpm test",
+    "grep $'a\\'' src && pnpm test -t 'x'",
+    "grep \"$(pnpm test)\" src",
+    "grep `pnpm test` src",
+    "findstr x src ^& pnpm test",
+    "findstr %QUERY% src",
+    "grep 'a && pnpm test' src",
+    "findstr 'x & pnpm test' src",
+    "grep '\"' \"& pnpm test\"",
+    "grep \"unclosed src",
+    "grep \"-q\" newName src",
+    "grep --quiet newName src",
+  ])("takes no line a shell may read another way for a lone search: %j", (command) => {
+    expect(isSearchMiss(command, 1)).toBe(false);
+  });
+
+  it.each(["grep -n 'a b' src", 'rg "it\'s" docs 2>&1', "findstr /s name *.ts 2>nul"])(
+    "takes a plain quoted search for a lone search: %s",
+    (command) => {
+      expect(isSearchMiss(command, 1)).toBe(true);
     },
   );
 
@@ -1145,13 +1184,21 @@ describe("a failure the run put right no longer decides it", () => {
       [WRITE_PROJECT_FILE_TOOL, { path: "kept.txt", contents: "ok" }],
       [READ_PROJECT_FILE_TOOL, { path: "optional.json" }],
       [LIST_PROJECT_FILES_TOOL, { path: "no-such-folder" }],
+      [READ_PROJECT_FILE_TOOL, { path: "kept.txt" }],
     ]);
-    expect(probed.record.evidence.map((piece) => piece.verdict)).toEqual(["verified"]);
-    const gone = await fileRun(
-      [[WRITE_PROJECT_FILE_TOOL, { path: "made.txt", contents: "ok" }], [READ_PROJECT_FILE_TOOL, { path: "made.txt" }]],
-      () => rm(join(root, "made.txt")),
-    );
-    expect(gone.record.evidence.some((piece) => piece.verdict === "contradicted")).toBe(true);
+    expect(probed.record.evidence.map((piece) => piece.verdict)).toEqual(["verified", "verified"]);
+    const unmade = await fileRun([
+      [WRITE_PROJECT_FILE_TOOL, { path: "kept.txt", contents: "ok" }],
+      [READ_PROJECT_FILE_TOOL, { path: "never-made.txt" }],
+    ]);
+    expect(unmade.record.evidence.map((piece) => piece.verdict)).toEqual(["verified", "not-verified"]);
+    for (const again of ["made.txt", "./made.txt", join(root, "made.txt")]) {
+      const gone = await fileRun(
+        [[WRITE_PROJECT_FILE_TOOL, { path: "made.txt", contents: "ok" }], [READ_PROJECT_FILE_TOOL, { path: again }]],
+        () => rm(join(root, "made.txt")),
+      );
+      expect(gone.record.evidence.some((piece) => piece.verdict === "contradicted")).toBe(true);
+    }
   });
 
   it("does not let an unrelated write answer for a refused read", async () => {

@@ -328,8 +328,13 @@ export async function runWorker(
   };
   /** Calls this run's own wrapper saw fail, so the adapter's `tool-end` for the same call is not a second failure. */
   const wrapperFailed = new Map<string, string | undefined>();
-  /** What this run wrote: not finding it again is a finding about the work, not a look that came up empty. */
-  const written = new Set<string | undefined>();
+  /** What this run wrote, by resolved path: not finding it again is a finding about the work, not an empty look. */
+  const written = new Set<string>();
+  /**
+   * The latest look that found nothing, until a later call verifies something. Left at the end of a run it is reported
+   * as not verified: `grep newName` after an edit that did not land finds nothing too.
+   */
+  let unanswered: Evidence | undefined;
 
   // Filled in once the session exists. A tool is only ever called after the prompt, which is after that.
   let sessionId = "";
@@ -382,7 +387,8 @@ export async function runWorker(
         if (wrote !== undefined && (outputs.has(wrote.path) || outputs.size < MAX_OUTPUTS)) {
           outputs.set(wrote.path, wrote.sha256);
         }
-        if (wrote !== undefined) written.add(operation);
+        if (wrote !== undefined) written.add(wrote.path);
+        unanswered = undefined;
         const withheld = withheldClass(result.text);
         // What failed earlier on this same operation was put right by this call; say so on the success rather than
         // letting the earlier attempt settle the whole run.
@@ -401,8 +407,17 @@ export async function runWorker(
         });
         return result;
       } catch (cause) {
-        // A look that found nothing is the model's to read; it neither proves nor disproves the work.
-        if (cause instanceof ProbeMiss && !written.has(operation)) {
+        // A look that found nothing is the model's to read; on its own it neither proves nor disproves the work.
+        if (cause instanceof ProbeMiss && (cause.path === undefined || !written.has(cause.path))) {
+          unanswered = {
+            kind: "log-excerpt",
+            ref,
+            summary:
+              `${tool.name} found nothing, and nothing was verified afterwards: ` +
+              truncate(redactSecrets(describe(cause), deps.secrets), SUMMARY_OUTPUT_CHARS),
+            verdict: "not-verified",
+            observedAt: now(),
+          };
           wrapperFailed.set(callId ?? tool.name, operation);
           throw cause;
         }
@@ -565,7 +580,7 @@ export async function runWorker(
   unsubscribe();
   await deps.adapter.dispose(handle.sessionId);
 
-  const evidence: Evidence[] = [...observed, ...failures.all()];
+  const evidence: Evidence[] = [...observed, ...failures.all(), ...(unanswered === undefined ? [] : [unanswered])];
 
   if (evidence.length > EVIDENCE_LIMIT) {
     // Truncation is reported rather than silent: a caller that cannot see the dropped evidence

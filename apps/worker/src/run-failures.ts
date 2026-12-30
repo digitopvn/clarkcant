@@ -4,7 +4,8 @@
  * A coding run normally fails on the way to succeeding: the tests fail, the code is fixed, the tests pass. Only a
  * failure nothing put right may decide what the run is reported as. "Put right" means the same operation succeeded
  * afterwards. A refusal is never put right, and neither is a failure of another operation. A read-only look that found
- * nothing (`ProbeMiss`) is never recorded here at all.
+ * nothing (`ProbeMiss`) is never recorded here: the run loop keeps it apart, as not verified unless something was
+ * verified after it.
  */
 import type { Evidence } from "@clarkcant/contracts";
 

@@ -281,31 +281,58 @@ export class ToolRefusal extends Error {}
 
 /**
  * A read-only look that found nothing: a file or folder that is not there, or a search with no match. The model reads it
- * as the tool's error, and it says nothing about whether the work succeeded.
+ * as the tool's error. It is not a failure of the work, and it is no proof of it either: a run whose last look found
+ * nothing is not verified.
  */
-export class ProbeMiss extends Error {}
+export class ProbeMiss extends Error {
+  /** The resolved path that was not there, when the look was at a file or folder. */
+  readonly path: string | undefined;
+
+  constructor(message: string, options?: ErrorOptions & { path?: string | undefined }) {
+    super(message, options);
+    this.path = options?.path;
+  }
+}
 
 /** A file system "not there" as a probe that found nothing; anything else as it came. */
 function notThere(cause: unknown): never {
-  if ((cause as NodeJS.ErrnoException).code === "ENOENT") throw new ProbeMiss((cause as Error).message, { cause });
+  const { code, path } = cause as NodeJS.ErrnoException;
+  if (code === "ENOENT") throw new ProbeMiss((cause as Error).message, { cause, path });
   throw cause;
 }
 
-/** Quoted text, and the two usual ways to discard errors: neither joins one command to another. */
-const HARMLESS_SHELL_TEXT = /"(?:\\.|[^"\\])*"|'[^']*'|2>&1|2>\s*(?:\/dev\/null|nul\b)/giu;
+/** Quoted text, and the two usual ways to discard errors: the parts of a lone search that join it to nothing. */
+const HARMLESS_SHELL_TEXT = /"[^"]*"|'[^']*'|2>&1|2>\s*(?:\/dev\/null|nul\b)/giu;
+
+/**
+ * Escapes, comments, line breaks and expansions. Any of them lets a shell read a line differently from the rules below,
+ * so a line holding one is never taken for a lone search, wherever in the line it stands.
+ */
+const SHELL_SYNTAX = /[\\#\r\n$`^%]/u;
 
 /**
  * Whether a command is one search that looked and found nothing: exit status 1 from grep, ripgrep, `git grep` or
  * findstr, run on its own. A quiet search (`-q`) is an assertion about the files rather than a look at them, and a line
- * that joins commands has another command's status, so both stay failures.
+ * that joins commands has another command's status, so both stay failures. It errs towards "failure": this is not a
+ * shell parser, and Windows `cmd.exe` does not treat single quotes as quotes, so an operator or a double quote inside
+ * them counts as one outside.
  */
 export function isSearchMiss(command: string, exitCode: number | null): boolean {
-  if (exitCode !== 1) return false;
-  const bare = command.replace(HARMLESS_SHELL_TEXT, " _ ").trim();
+  if (exitCode !== 1 || SHELL_SYNTAX.test(command)) return false;
+  let plain = true;
+  const bare = command
+    .replace(HARMLESS_SHELL_TEXT, (part) => {
+      if (part.startsWith("'") && /["|;&<>]/u.test(part)) plain = false;
+      return " _ ";
+    })
+    .trim();
   return (
+    plain &&
     /^(?:git\s+grep|grep|egrep|fgrep|rg|findstr)(?:\s|$)/u.test(bare) &&
-    !/[|;&<>`\n]|\$\(/u.test(bare) &&
-    !/\s(?:-[A-Za-z]*q[A-Za-z]*|--quiet|--silent)(?=\s|=|$)/u.test(bare)
+    // A quote left over is one that never closed.
+    !/["'|;&<>]/u.test(bare) &&
+    // Read with the quotes taken out, as the shell hands `"-q"` to the search.
+    !/\s(?:-[A-Za-z]*q[A-Za-z]*|--q[a-z-]*|--sil[a-z-]*)(?=\s|=|$)/u.test(command.replace(/["']/gu, ""))
   );
 }
 
