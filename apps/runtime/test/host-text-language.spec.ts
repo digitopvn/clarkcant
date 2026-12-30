@@ -120,6 +120,16 @@ describe("a sample turn's host-written words follow the interface language", () 
     expect(JSON.stringify(instances.map((instance) => instance.props))).toMatch(VIETNAMESE_LETTER);
   });
 
+  it.each([["vi", "Ghim lại", /nói cho tui|muốn xem gì/u], ["en", "Pin", /tell me/iu]] as const)(
+    "points the %s table sample at its Pin button rather than at talking, which needs a model",
+    async (language, button, invitation) => {
+      await request("PUT", "/preferences/experience.language", { value: language });
+      const written = JSON.stringify((await sampleTurn("cho tui xem bảng dữ liệu")).blocks);
+      expect(written).toContain(`\\"${button}\\"`);
+      expect(written).not.toMatch(invitation);
+    },
+  );
+
   it("stays Vietnamese when no language was ever chosen", async () => {
     const { blocks } = await sampleTurn("cho tui xem bảng");
     expect(blocks.find((block) => block.type === "system-card")).toMatchObject({ title: "Dữ liệu mẫu / demo tương tác" });
