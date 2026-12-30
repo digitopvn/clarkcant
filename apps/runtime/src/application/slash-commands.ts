@@ -256,7 +256,7 @@ function policyAnswer(services: SlashServices, at: () => Instant, say: Say, card
   const grants = listPermissionGrants(services.runtime.db, services.runtime.identity.ownerPrincipalId, at());
   const clip = (value: string, max: number): string => (value.length > max ? `${value.slice(0, max - 1)}…` : value);
   const covered = (subject: PermissionGrant["subject"]): string => {
-    if (subject.kind === "capability") return say(`Công cụ ${subject.capabilityRef}`, `The ${subject.capabilityRef} tool`);
+    if (subject.kind === "capability") return say(`Công cụ ${subject.capabilityRef}, với bất kỳ người nhận hay nội dung nào`, `The ${subject.capabilityRef} tool, with any recipient or content`);
     return subject.words.join(" ");
   };
   const shown = grants.slice(0, 60);
