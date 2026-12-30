@@ -754,7 +754,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     }
 
     // The turn the answer opens. Without this the request would wait for a model that is not there.
-    if (/Trả lời cho câu hỏi/i.test(input.text)) {
+    if (/Trả lời cho câu hỏi|Answer to the question/i.test(input.text)) {
       const reply = "Fixture: tui đã nhận câu trả lời và tiếp tục công việc.";
       return { text: reply, block: { type: "text", format: "plain", content: reply, streaming: false } };
     }

@@ -330,7 +330,7 @@ export function answerQuestion(
   const folder = folderAnswer(interaction, answer);
   const note = folder
     ? deps.language?.() === "en" ? "I selected a folder." : "Mình đã chọn thư mục."
-    : answerNote(interaction, answer);
+    : answerNote(interaction, answer, deps.language?.());
   const blocks: MessageBlock[] = [
     {
       type: "tool-activity",
