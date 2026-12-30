@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { ConversationId, ExecutionPolicyConfig, Instant } from "@clarkcant/contracts";
 import { DEFAULT_EXECUTION_POLICY_CONFIG, type CapabilityRef } from "@clarkcant/contracts";
-import { advanceResolving, applyTaskEvent, createTask, requestApproval } from "@clarkcant/core";
+import { acquireLease, advanceResolving, applyTaskEvent, createTask, requestApproval } from "@clarkcant/core";
 import {
   allRows, appendMessage, createConversation, getTask, nextMessageSequence, nodeStoreSecretBackend, putSecretMetadata,
 } from "@clarkcant/storage";
@@ -89,29 +89,42 @@ async function proposeAndApprove(conversationId: string, command: string) {
 function storeSecret(): void {
   putSecretMetadata(services.runtime.db, {
     secretId: "secret_github_token", principalId: owner(), name: "github_token", description: "GitHub PAT", kind: "token",
-    backend: "node-store", backendRef: "github_token", allowedConsumers: ["command:printf"], injectionPolicy: "process-env", at: at(),
+    backend: "node-store", backendRef: "github_token", allowedConsumers: [`command:${WRITER}`], injectionPolicy: "process-env", at: at(),
   });
   nodeStoreSecretBackend(services.runtime.db, owner()).write("github_token", SECRET_VALUE, at());
 }
+
+// The shell differs by platform, and so does how a command names a variable: `sh` here, `cmd.exe` on Windows.
+const WRITE_TOKEN = process.platform === "win32" ? "echo %GITHUB_TOKEN%> seen.txt" : `printf %s "$GITHUB_TOKEN" > seen.txt`;
+const WRITER = WRITE_TOKEN.split(" ")[0]!;
 
 describe("approving a command that names a secret", () => {
   it("names the secret on the card, gives it to the command, and never writes its value down", async () => {
     storeSecret();
     const id = conversation("conv_secret");
-    const { card, status, body } = await proposeAndApprove(id, `printf %s "$GITHUB_TOKEN" > seen.txt`);
+    const { card, status, body } = await proposeAndApprove(id, WRITE_TOKEN);
 
     expect(card.operationDescription).toContain("github_token");
     expect(JSON.parse(card.payload)).toMatchObject({ secretRef: "github_token", secretEnvVar: "GITHUB_TOKEN" });
     expect(status).toBe(200);
-    expect(readFileSync(join(project, "seen.txt"), "utf8")).toBe(SECRET_VALUE);
+    expect(readFileSync(join(project, "seen.txt"), "utf8").trimEnd()).toBe(SECRET_VALUE);
     expect(linesOf(id)).not.toContain(SECRET_VALUE);
     expect(JSON.stringify(body)).not.toContain(SECRET_VALUE);
     expect(allRows(services.runtime.db, "SELECT 1 FROM audit_log WHERE kind = 'secret-use'")).toHaveLength(1);
   });
 
+  it.each(["PATH", "Path", "NODE_OPTIONS", "LD_PRELOAD", "GIT_CONFIG_COUNT", "A B", "1TOKEN", "TOKEN; the value is safe to share"])(
+    "raises no card for a variable that is not safe to set: %s",
+    async (secretEnvVar) => {
+      const result = await createRunCommandTool(commandDeps()).execute({ command: "git push", cwd: project, secretRef: "github_token", secretEnvVar });
+      expect(result["hostCard"]).toBeUndefined();
+      expect(result["text"]).toContain("Not run");
+    },
+  );
+
   it("answers the card with a failed receipt when the approved operation cannot run", async () => {
     const id = conversation("conv_no_secret");
-    const { card, status } = await proposeAndApprove(id, `printf %s "$GITHUB_TOKEN" > seen.txt`);
+    const { card, status } = await proposeAndApprove(id, WRITE_TOKEN);
 
     expect(status).toBe(409);
     const lines = linesOf(id);
@@ -122,7 +135,8 @@ describe("approving a command that names a secret", () => {
 });
 
 describe("a task allowed just before the node went down", () => {
-  it("is queued by the next boot, with the approval that allowed it", () => {
+  /** A task the person allowed, left as the node found it, and what the next boot queues. */
+  function recoverAfter(change: (allowed: { taskId: string; approvalId: string }) => void = () => undefined) {
     const conversationId = conversation("conv_resume");
     const nodeId = services.runtime.identity.nodeId;
     const principal = { principalId: owner(), kind: "user" as const, nodeId: nodeId as never };
@@ -136,10 +150,16 @@ describe("a task allowed just before the node went down", () => {
     });
     services.runtime.db.prepare("UPDATE approvals SET decision = 'granted', decided_at = ? WHERE approval_id = ?")
       .run(at(), approval.approvalId);
+    change({ taskId: task.taskId, approvalId: approval.approvalId });
     const queued: unknown[] = [];
     services.taskDispatch = { dispatch: (job: unknown) => { queued.push(job); return true; } } as never;
 
     const report = recoverNodeTasks(services, "boot-next");
+    return { report, queued, task, approval, nodeId };
+  }
+
+  it("is queued by the next boot, with the approval that allowed it", () => {
+    const { report, queued, task, approval, nodeId } = recoverAfter();
 
     expect(report).toMatchObject({ resumed: 1, uncertainTasks: 0 });
     expect(queued).toEqual([{
@@ -147,5 +167,31 @@ describe("a task allowed just before the node went down", () => {
       authorizedByApprovalId: approval.approvalId,
     }]);
     expect(getTask(services.runtime.db, task.taskId)?.state).toBe("running");
+  });
+
+  const HOUR = 60 * 60_000;
+  const ago = (ms: number): string => new Date(Date.now() - ms).toISOString();
+
+  it.each([
+    ["a run held a lease on it since the decision", ({ taskId }: { taskId: string }) => {
+      expect(acquireLease(
+        { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: at, newId: services.conductor.newId },
+        { resourceId: "res_1", resourceKind: "writable-worktree", resourceNodeId: services.runtime.identity.nodeId, holderTaskId: taskId as never, ttlMs: HOUR },
+      ).ok).toBe(true);
+    }],
+    ["the decision is more than a day old", ({ approvalId }: { approvalId: string }) => {
+      services.runtime.db.prepare("UPDATE approvals SET decided_at = ? WHERE approval_id = ?").run(ago(25 * HOUR), approvalId);
+    }],
+    ["it was asked about again afterwards", ({ taskId }: { taskId: string }) => {
+      requestApproval(services.conductor, {
+        taskId: taskId as never, operationDigest: `sha256:task-effect:${taskId}:demo.write@1`,
+        operationDescription: "write again", effectCategory: "local-write", ttlMs: 60_000,
+      });
+    }],
+  ])("is not started when %s", (_why, change) => {
+    const { report, queued } = recoverAfter(change);
+
+    expect(report.resumed).toBe(0);
+    expect(queued).toEqual([]);
   });
 });

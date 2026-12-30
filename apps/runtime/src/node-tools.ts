@@ -123,6 +123,7 @@ import { createSearchDirectoryTool, type SearchDirectoryToolInput } from "./sear
 export { createSearchDirectoryTool } from "./search-directory-tool.ts";
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { keepDone } from "./scene-grounding/questions.ts";
+import { defaultSecretEnvVar, secretEnvVarRefusal } from "./secret-env-var.ts";
 import { hostText } from "./host-text.ts";
 import type { ThemeRegistry } from "./application/themes.ts";
 
@@ -1375,7 +1376,8 @@ export function createRunCommandTool(
       "already know the exact directory. Use it for work that needs a shell: git clone, a build, a test run. " +
       "A command sees one project: its folder, system programs, package caches, and a home folder and /tmp of its own " +
       "that are not the user's. Other folders are not there, and background processes end with it. When the work really " +
-      "needs more, ask for it with `alsoRead` or `wholeMachine`; the user decides each time, for that one command.",
+      "needs more, ask for it with `alsoRead` or `wholeMachine`; the user decides each time, for that one command." +
+      (process.platform === "win32" ? " The shell is Windows cmd.exe: write a variable as %NAME%, not $NAME." : ""),
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -1412,7 +1414,9 @@ export function createRunCommandTool(
         },
         secretEnvVar: {
           type: "string",
-          description: "The environment variable to put it in. Defaults to the secret's name in upper case.",
+          description:
+            "The environment variable to put it in, as a plain name. Defaults to the secret's name in upper case. " +
+            "Variables that change how a command runs, such as PATH or NODE_OPTIONS, are refused.",
         },
       },
     },
@@ -1577,8 +1581,11 @@ export function createRunCommandTool(
               envVar:
                 typeof params.secretEnvVar === "string" && params.secretEnvVar.trim() !== ""
                   ? params.secretEnvVar.trim()
-                  : secretRef.toUpperCase(),
+                  : defaultSecretEnvVar(secretRef),
             };
+      // Before any card is raised: the name would be part of the host's own sentence on it.
+      const refusedName = secret === undefined ? undefined : secretEnvVarRefusal(secret.envVar);
+      if (refusedName !== undefined) return { text: `Not run: ${refusedName}.` };
       if (secret !== undefined && input.broker === undefined) {
         return { text: "Máy này chưa nối secret broker, nên không inject được secret cho lệnh này." };
       }

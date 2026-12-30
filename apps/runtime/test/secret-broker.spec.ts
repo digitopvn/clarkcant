@@ -25,6 +25,8 @@ import { agentContextSecret, createSecretBroker } from "../src/secret-broker.ts"
  * inside the callback's stack and nowhere in the value this module hands back.
  */
 const AT = "2026-09-19T10:00:00.000Z" as Instant;
+import { defaultSecretEnvVar } from "../src/secret-env-var.ts";
+
 const SECRET_VALUE = "fixture-value-that-must-not-escape";
 
 let dir: string;
@@ -135,6 +137,18 @@ describe("the envelope each exposure builds", () => {
     seed({ policy: "process-env" });
     const outcome = broker().environmentFor({ name: "github_token", consumer: "command:git" }, "GITHUB_TOKEN");
     expect(outcome).toEqual({ ok: true, env: { GITHUB_TOKEN: SECRET_VALUE } });
+  });
+
+  it.each(["PATH", "Path", "HOME", "NODE_OPTIONS", "DYLD_INSERT_LIBRARIES", "GIT_SSH_COMMAND", "HTTPS_PROXY", "npm_config_script_shell", "A=B", "MY-TOKEN"])(
+    "puts no secret in a variable that is not safe to set: %s",
+    (variable) => {
+      seed({ policy: "process-env" });
+      expect(broker().environmentFor({ name: "github_token", consumer: "command:git" }, variable)).toMatchObject({ ok: false, code: "ENV_VAR_NOT_ALLOWED" });
+    },
+  );
+
+  it("names the default variable as an identifier", () => {
+    expect([defaultSecretEnvVar("github_token"), defaultSecretEnvVar("my-api.key"), defaultSecretEnvVar("2fa")]).toEqual(["GITHUB_TOKEN", "MY_API_KEY", "_2FA"]);
   });
 
   it("builds request headers, when the policy allows it", () => {
