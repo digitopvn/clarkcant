@@ -272,19 +272,20 @@ describe("show_view draws rows the model passes", () => {
     expect(discarded).toEqual([{ principalId: "p_owner", datasetId: "dataset_kept" }]);
   });
 
-  it("removes the rows kept before another set could not be saved", async () => {
-    const discarded: { principalId: string; datasetId: string }[] = [];
-    const { tool } = await chartTool((input) => {
-      if (input.dataset.name === "second") throw new Error("disk full");
-      return `dataset_${input.dataset.name}`;
-    }, { discard: (input) => discarded.push(input) });
+  it("refuses a second set named deeper in the props, where a standalone view reads nothing", async () => {
+    const kept: StatedDatasetInput[] = [];
+    const { tool, built } = await chartTool((input) => {
+      kept.push(input);
+      return "dataset_kept";
+    });
     const result = await tool.execute({
       view: "canvas.bar@1",
-      props: { layout: "stacked", datasetRef: "first", other: { datasetRef: "second" } },
+      props: { datasetRef: "first", other: { datasetRef: "second" } },
       data: { first: { rows: [{ a: 1 }] }, second: { rows: [{ a: 2 }] } },
     });
-    expect(result.text).toContain("could not be kept: disk full");
-    expect(discarded).toEqual([{ principalId: "p_owner", datasetId: "dataset_first" }]);
+    expect(result.text).toContain("data.second is unused");
+    expect(kept).toEqual([]);
+    expect(built).toEqual([]);
   });
 
   it("offers no data where the node keeps none, and refuses data passed anyway", async () => {

@@ -136,6 +136,8 @@ export interface ViewDescriptor {
    * names it may use will invent one, and the refusal then costs the user a turn.
    */
   notes?: string;
+  /** False for a view that reads no `props.datasetRef`, so it can draw none of the rows a call states. */
+  readsDatasetRef?: boolean;
   /** The host can compose a numeric input with reversible changes and linked results. */
   supportsAdjustments?: boolean;
   /**
@@ -2057,9 +2059,11 @@ export async function createModelTurn(options: {
           return { text: `The view "${requested}" was not shown: data.${blank}.rows is empty, and only a table in props.tables can start empty.` };
         }
         // A layout refuses data nothing names when it compiles; a standalone view has to here, before the rows are kept.
-        const unused = overview ? undefined : unusedStatedData(stated.datasets, given);
+        const drawsRows = descriptor.readsDatasetRef !== false;
+        const unused = overview ? undefined : unusedStatedData(stated.datasets, given, drawsRows);
         if (unused !== undefined) {
-          return { text: `The view "${requested}" was not shown: data.${unused} is unused. Name it in props.datasetRef or remove it.` };
+          const fix = drawsRows ? "Name it in props.datasetRef or remove it." : "This view draws no rows, so remove data.";
+          return { text: `The view "${requested}" was not shown: data.${unused} is unused. ${fix}` };
         }
         // Standalone views read by stored id during build. A layout resolves names only against this
         // call, then captures its datasets and presentation together in the same transaction.

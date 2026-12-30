@@ -386,6 +386,18 @@ describe("show_view with rows in a layout", () => {
     expect(findCompositionByMessage(services.runtime.db, MESSAGE, principal.principalId)).toBeUndefined();
   });
 
+  it("keeps nothing for a standalone view that reads no rows, even when its props name them", async () => {
+    const tool = await showView();
+    const drawing = buildViewCatalog(services.conductor, services.compose)
+      .filter((entry) => entry.readsDatasetRef === true).map((entry) => entry.id).sort();
+    expect(drawing).toEqual(["canvas.area@1", "canvas.bar@1", "canvas.calendar@1", "canvas.donut@1", "canvas.line@1", "canvas.metrics@1", "canvas.scatter@1", "canvas.table@1"]);
+    for (const other of ["canvas.status@1", "canvas.list@1", "canvas.note@1"]) {
+      const refused = await tool.execute({ view: other, data, props: { datasetRef: "locatedPhotos" } });
+      expect(refused.text).toContain("This view draws no rows, so remove data");
+    }
+    expect(savedIds()).toEqual([]);
+  });
+
   it("does not allow an existing dataset id to stand in for a name in this call", async () => {
     const tool = await showView();
     for (const principalId of [principal.principalId, "another_principal"]) {
