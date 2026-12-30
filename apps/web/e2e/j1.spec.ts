@@ -153,6 +153,18 @@ test("pinning and unpinning keeps the widget data", async ({ page }) => {
   await expect(page.locator('[data-widget-role="chart"]').first()).toBeVisible();
 });
 
+test("the Pin button's own words, typed, pin what was shown without a model", async ({ page }) => {
+  await openApp(page);
+  await page.locator("[data-suggestion]").first().click();
+  await expect(page.locator("[data-pin-instance]").first()).toBeVisible();
+
+  await page.locator("[data-composer]").fill("ghim lại");
+  await page.locator("[data-composer]").press("Enter");
+
+  await expect(page.locator("[data-pin-shelf='true'] [data-pin-id]")).toHaveCount(1);
+  await expect(page.getByText("Ghim rồi nhé.")).toBeVisible();
+});
+
 test("reopening the app resumes the same conversation", async ({ page }) => {
   await openApp(page);
   await page.locator("[data-suggestion]").first().click();

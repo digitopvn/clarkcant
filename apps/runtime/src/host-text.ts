@@ -395,6 +395,8 @@ export interface HostText {
    * The start screen's suggestions. `label` is the chip, `text` what pressing it sends, `source` the line under it.
    * `recency` is how long ago, in words computed from the instant.
    */
+  /** The reply to typed words that ask to pin what was last shown. */
+  pinWords: { pinned: string; already: string; full: string };
   suggestions: {
     recency: { unknown: string; today: string; yesterday: string; thisWeek: string; earlier: string };
     /** What a "continue this" offer puts in front of the task's goal. */
@@ -1051,6 +1053,11 @@ const VI: HostText = {
       disabled: (name, project) => `Đã tắt hướng dẫn của gói ${name} cho dự án ${project}; từ lượt sau không còn nêu nữa`,
     },
   },
+  pinWords: {
+    pinned: "Ghim rồi nhé. Muốn bỏ thì bấm \"Bỏ ghim\" ở khung đã ghim.",
+    already: "Cái này đã được ghim rồi nên không có gì thay đổi.",
+    full: "Cuộc trò chuyện này đã ghim đủ số lượng cho phép nên chưa ghim thêm. Hãy bỏ ghim một mục rồi thử lại.",
+  },
   suggestions: {
     recency: { unknown: "gần đây", today: "hôm nay", yesterday: "hôm qua", thisWeek: "trong tuần này", earlier: "trước đó" },
     continuePrefix: "Tiếp tục việc: ",
@@ -1622,6 +1629,11 @@ const EN: HostText = {
       enabled: (name, project) => `Turned on ${name}'s instructions for the project ${project}; they apply from the next turn`,
       disabled: (name, project) => `Turned off ${name}'s instructions for the project ${project}; they are not stated from the next turn`,
     },
+  },
+  pinWords: {
+    pinned: "Pinned. To undo it, press \"Unpin\" on the pinned view.",
+    already: "That one is already pinned, so nothing changed.",
+    full: "This conversation already holds as many pins as it can, so nothing was pinned. Unpin one and try again.",
   },
   suggestions: {
     recency: { unknown: "recently", today: "today", yesterday: "yesterday", thisWeek: "this week", earlier: "earlier" },
