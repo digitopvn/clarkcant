@@ -14,6 +14,7 @@ could make, so the checks, refusals and audit trail are identical everywhere.
 |---|---|---|---|
 | REST API | HTTP/JSON, OpenAPI 3.1 | `/openapi.json` | `apps/runtime/src/routes/*` |
 | Streaming | Server-Sent Events | `POST /conversations/{id}/messages/stream` | `routes/conversations.ts` |
+| Events | Server-Sent Events, or a `/ws` subscription | `GET /events` | `routes/events.ts`, `node-events.ts` |
 | MCP | Model Context Protocol, Streamable HTTP | `POST /mcp` | `routes/mcp.ts` |
 | MCP (stdio) | Model Context Protocol, stdio | `clarkcant mcp` | `apps/cli/src/cli.ts` |
 | WebSocket | JSON frames, `clarkcant.ws.v1` | `/ws` | `apps/runtime/src/api-socket.ts` |
@@ -182,6 +183,43 @@ stores that as the message's `surface`; a spoken message is stored with `surface
 message posted without the header (MCP, the WebSocket relay, `clarkcant api`, a script) is stored without a surface.
 Only a message with a surface counts as the person's own words where that matters, such as which sites a browser task
 may act on; any other value of the header is ignored.
+
+### What changed: the node's event stream
+
+`GET /events` is one Server-Sent Events stream for a whole page or program, so nothing has to ask every few seconds.
+It says that something changed, never what: the reader reads the ordinary route again. A frame carries at most a
+conversation id.
+
+```
+id: 3f9c01aa-4
+event: ready
+data: {"v":1,"resumed":false,"cursor":"3f9c01aa-4"}
+
+id: 3f9c01aa-5
+event: conversation.updated
+data: {"v":1,"type":"conversation.updated","conversationId":"conv_…"}
+```
+
+| Event | Read again |
+|---|---|
+| `inbox.changed` | `/inbox`, `/inbox/summary` |
+| `work.changed` | `/work`, `/background-sessions`, `/terminals` |
+| `conversation.updated` | the timeline of `conversationId`, or of every open conversation when there is none |
+| `model.changed` | `/node`, `/readiness` |
+| `readiness.changed` | `/readiness`, and whether a widget's service is still there |
+| `emergency-stop.changed` | what was running |
+
+- `ready` comes first. With `resumed: false` read everything again. A reconnect sends the last `id` it read as
+  `Last-Event-ID` (or `?after=`); when the node still holds what came after it (512 events, kept while somebody listened
+  in the last minute, never across a restart) it answers `resumed: true` and replays them.
+- A comment frame every 15 s keeps the connection alive. Changes are gathered for about 0.3 s; what only time changes,
+  such as a snooze ending or an approval expiring, is noticed within about 5 s.
+- Only the owner's token or a signed-in browser may read it, and a browser's stream ends with its session. Another
+  node's token is refused. A node holds at most 64 streams (`TOO_MANY_EVENT_STREAMS`).
+- A relayed request (`clarkcant api`, MCP) is refused with `403 EVENT_STREAM_NOT_RELAYED`, since it would never be
+  answered. A program on `/ws` [subscribes](#websocket) instead.
+- The web app holds one stream. It asks on a timer only while it has none, such as against an older node, and lets the
+  stream of a hidden page go unless that page may still show a notification.
 
 ### Internal work controls on the node
 
@@ -2488,6 +2526,10 @@ stdio, for clients that launch a process (the bridge reads the token from `~/.cl
 - A refused request (`INVALID_FRAME`, `TOO_MANY_REQUESTS`) gets an `error` frame carrying its `id` instead of a
   `response`; that frame is the last one for the `id`.
 - A route that answers with bytes (attachments, images) returns `415 USE_HTTP`.
+- `{ "type": "subscribe", "after": "<cursor>" }` starts the [node's event stream](#what-changed-the-nodes-event-stream):
+  `subscribed { v, resumed, cursor }`, then `node-event { cursor, data }` with the same data as `GET /events`, until
+  `{ "type": "unsubscribe" }` (answered `unsubscribed`) or the socket closes. It holds none of the 16 request places. A
+  `request` frame for `/events` gets `USE_SUBSCRIBE`.
 - `ping` → `pong`. No auth within 10 s, or a wrong token: an `error` frame and close code `4401`.
 
 ## CLI

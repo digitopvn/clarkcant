@@ -15,6 +15,7 @@ logic thứ hai: một MCP tool, một frame WebSocket hay một lệnh CLI đ�
 |---|---|---|---|
 | REST API | HTTP/JSON, OpenAPI 3.1 | `/openapi.json` | `apps/runtime/src/routes/*` |
 | Streaming | Server-Sent Events | `POST /conversations/{id}/messages/stream` | `routes/conversations.ts` |
+| Sự kiện | Server-Sent Events, hoặc đăng ký trên `/ws` | `GET /events` | `routes/events.ts`, `node-events.ts` |
 | MCP | Model Context Protocol, Streamable HTTP | `POST /mcp` | `routes/mcp.ts` |
 | MCP (stdio) | Model Context Protocol, stdio | `clarkcant mcp` | `apps/cli/src/cli.ts` |
 | WebSocket | frame JSON, `clarkcant.ws.v1` | `/ws` | `apps/runtime/src/api-socket.ts` |
@@ -187,6 +188,43 @@ này thành `surface` của tin nhắn; một tin nhắn nói bằng giọng đ�
 gửi không kèm header (MCP, relay WebSocket, `clarkcant api`, một script) được lưu mà không có surface. Chỉ tin nhắn có
 surface mới được tính là lời của chính người dùng ở những chỗ điều đó quan trọng, chẳng hạn các trang mà một việc trên
 trình duyệt được phép thao tác; mọi giá trị khác của header đều bị bỏ qua.
+
+### Có gì thay đổi: luồng sự kiện của node
+
+`GET /events` là một luồng Server-Sent Events duy nhất cho cả một trang hay một chương trình, để không nơi nào phải hỏi
+vài giây một lần. Nó chỉ nói rằng có thứ đã đổi, không nói đổi gì: bên đọc đọc lại route thông thường. Một frame mang
+nhiều nhất là id của một hội thoại.
+
+```
+id: 3f9c01aa-4
+event: ready
+data: {"v":1,"resumed":false,"cursor":"3f9c01aa-4"}
+
+id: 3f9c01aa-5
+event: conversation.updated
+data: {"v":1,"type":"conversation.updated","conversationId":"conv_…"}
+```
+
+| Sự kiện | Đọc lại |
+|---|---|
+| `inbox.changed` | `/inbox`, `/inbox/summary` |
+| `work.changed` | `/work`, `/background-sessions`, `/terminals` |
+| `conversation.updated` | timeline của `conversationId`, hoặc của mọi hội thoại đang mở khi không có |
+| `model.changed` | `/node`, `/readiness` |
+| `readiness.changed` | `/readiness`, và dịch vụ của widget còn đó hay không |
+| `emergency-stop.changed` | những việc đang chạy |
+
+- `ready` đến đầu tiên. Với `resumed: false` thì đọc lại mọi thứ. Khi kết nối lại, gửi `id` cuối cùng đã đọc trong
+  `Last-Event-ID` (hoặc `?after=`); nếu node còn giữ những gì xảy ra sau đó (512 sự kiện, giữ khi trong phút vừa qua
+  còn người nghe, không bao giờ qua lần khởi động lại) thì nó trả `resumed: true` và phát lại.
+- Cứ 15 giây có một frame chú thích để giữ kết nối. Thay đổi được gom trong khoảng 0,3 giây; những gì chỉ thời gian làm
+  đổi, như hết hạn tạm ẩn hay một yêu cầu phê duyệt hết hạn, được nhận ra trong khoảng 5 giây.
+- Chỉ token của chủ sở hữu hoặc trình duyệt đã đăng nhập được đọc, và luồng của trình duyệt kết thúc cùng phiên của nó.
+  Token của node khác bị từ chối. Một node giữ nhiều nhất 64 luồng (`TOO_MANY_EVENT_STREAMS`).
+- Request chuyển tiếp (`clarkcant api`, MCP) bị từ chối với `403 EVENT_STREAM_NOT_RELAYED`, vì nó sẽ không bao giờ được
+  trả lời. Chương trình trên `/ws` thì [đăng ký](#websocket).
+- Ứng dụng web giữ một luồng. Nó chỉ hỏi theo nhịp khi không có luồng, chẳng hạn với node cũ, và thả luồng của trang
+  đang ẩn trừ khi trang đó còn có thể hiện thông báo.
 
 ### Điều khiển công việc nội bộ trên máy
 
@@ -2517,6 +2555,10 @@ socket `/voice` và `/terminal`:
 - Request bị từ chối (`INVALID_FRAME`, `TOO_MANY_REQUESTS`) nhận một frame `error` mang `id` của nó thay cho
   `response`; đó là frame cuối cùng của `id` đó.
 - Route trả về bytes (attachment, ảnh) trả `415 USE_HTTP`.
+- `{ "type": "subscribe", "after": "<cursor>" }` bắt đầu [luồng sự kiện của node](#có-gì-thay-đổi-luồng-sự-kiện-của-node):
+  `subscribed { v, resumed, cursor }`, rồi `node-event { cursor, data }` với dữ liệu giống `GET /events`, đến khi
+  `{ "type": "unsubscribe" }` (được trả `unsubscribed`) hoặc socket đóng. Nó không chiếm chỗ nào trong 16 request. Frame
+  `request` tới `/events` nhận `USE_SUBSCRIBE`.
 - `ping` → `pong`. Không xác thực trong 10 giây, hoặc sai token: frame `error` và close code `4401`.
 
 ## CLI
