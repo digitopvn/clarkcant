@@ -191,7 +191,18 @@ giả (bên dưới), trong `clarkcant instructions check`, trong các trường
 của package trong `GET /packages`; câu trả lời khi cài và thẻ cài đặt hiện chưa hiển thị nó. Node không bao giờ chạy,
 liệt kê hay cấp gì cho facet đó. Generation ghi lại facet (loại, id và isolation đã khai báo), và mọi nơi đọc một package
 đã cài đều để facet đó ra ngoài trong generation ấy, nên một host sau này được cập nhật để hiểu loại đó vẫn giữ facet
-không hoạt động. Cài lại cùng version khi nó đang chạy sẽ nhập vào lần cài đó và giữ bản ghi, còn khôi phục một package đã gỡ thì mang bản ghi của nó trở lại; chỉ một lần cập nhật lên version khác, hoặc gỡ cài đặt rồi cài mới, mới cài package lại từ đầu với sự đồng ý mới (cài lại một package được liệt kê bằng đường dẫn mà tệp đã thay đổi cũng vậy). Bản ghi mà node không phân tích được sẽ giữ lại mọi facet của package, và package khi đó được coi là không đọc được.
+không hoạt động cho tới khi người dùng bật nó.
+
+**Bật phần mới sau khi nâng cấp.** Khi host đã biết và nạp được loại của một facet từng bị bỏ qua, lượt kiểm tra cập
+nhật của nó (lúc khởi động và vài giờ một lần) đặt một thông báo vào hộp thư cho gói đó: "Có phần mới để bật". Thông báo
+cho thấy từng phần, lane nó chạy và những gì nó tiếp cận, và chưa có gì thay đổi cho tới khi người dùng đồng ý. **Bật
+phần mới** (hoặc nói "bật các phần mới" rồi xác nhận) cài lại version đang cài thành một generation mới, qua đúng đường
+cài đặt thông thường: chính sách thực thi quyết định, và câu hỏi nó đưa ra cho thấy cùng các phần đó. Các capability đã
+cấp cho generation vẫn được giữ. Chỉ được đưa ra khi thư mục gói còn liệt kê đúng những tệp đang cài, và chỉ dành cho
+người dùng: agent, MCP, relay và `clarkcant api` bị từ chối. Loại mà chưa host nào nạp (`skills`, `prompts`, `setup`,
+`driver`, `voice`) thì không được đưa ra.
+
+Ngoài ra, cài lại cùng version khi nó đang chạy sẽ nhập vào lần cài đó và giữ bản ghi, còn khôi phục một package đã gỡ thì mang bản ghi của nó trở lại; chỉ một lần cập nhật lên version khác, hoặc gỡ cài đặt rồi cài mới, mới cài package lại từ đầu với sự đồng ý mới (cài lại một package được liệt kê bằng đường dẫn mà tệp đã thay đổi cũng vậy). Bản ghi mà node không phân tích được sẽ giữ lại mọi facet của package, và package khi đó được coi là không đọc được.
 
 `isolation` mà facet khai báo được tính vào lane dùng để cấp các capability package yêu cầu, và facet không nêu lane nào
 host biết thì được tính là `trusted-native`, nên facet này chỉ có thể làm việc cấp quyền khó hơn. Lane quyết định cách

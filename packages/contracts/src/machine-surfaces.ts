@@ -179,8 +179,9 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
       // looking at. Only the host chrome that mounted the frame asks for one; a machine surface would be asking for a
       // credential to keep.
       if (first === "conversations" && third === "widgets" && fifth === "browser-tokens") return true;
-      // POST /inbox/notices/:id/actions/update: installing the version an update notice names.
-      return first === "inbox" && second === "notices" && fourth === "actions" && fifth === "update";
+      // POST /inbox/notices/:id/actions/update or turn-on-parts: installing the version an update notice names, or
+      // turning on the parts an install left out.
+      return first === "inbox" && second === "notices" && fourth === "actions" && (fifth === "update" || fifth === "turn-on-parts");
     case 6:
       // POST /workspace/scenes/:sceneId/conflicts/:conflictId/resolve: which of two people's words stay on the scene.
       if (first === "workspace" && second === "scenes" && fourth === "conflicts" && sixth === "resolve") return true;

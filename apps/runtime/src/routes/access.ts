@@ -73,6 +73,7 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     "person",
     "/web-sessions",
     "/environment",
+    "/events",
     "/activity",
     "/app-intents",
     "/appearance",

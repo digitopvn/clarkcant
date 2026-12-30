@@ -26,6 +26,11 @@ export interface NoticeText {
     /** `from` names the directory source the update is listed by, when known. */
     body: (current: string, next: string, source: string, lane: string, from?: string) => string;
   };
+  /** A notice that parts an install left out can be turned on now. `parts` are their kinds as the package names them. */
+  packageParts: {
+    title: (packageId: string) => string;
+    body: (version: string, parts: string, lane: string) => string;
+  };
   peerOutage: {
     title: Record<PeerOutageSituation, string>;
     /** `time` is already worded by `readableTime`; `atLeast` when this node was not watching before it. */
@@ -141,6 +146,11 @@ const VI: NoticeText = {
     },
     body: (current, next, source, lane, from) =>
       `${current} → ${next} · ${from === undefined ? `nguồn ${source}` : `từ ${from} (${source})`} · ${lane}`,
+  },
+  packageParts: {
+    title: (packageId) => `Có phần mới để bật: ${packageId}`,
+    body: (version, parts, lane) =>
+      `Bản ${version} đang cài có phần Clark trước đây chưa đọc được: ${parts} (${lane}). Chưa có gì thay đổi cho đến khi bạn bật.`,
   },
   peerOutage: {
     title: {
@@ -356,6 +366,11 @@ const EN: NoticeText = {
     },
     body: (current, next, source, lane, from) =>
       `${current} → ${next} · ${from === undefined ? `source ${source}` : `from ${from} (${source})`} · ${lane}`,
+  },
+  packageParts: {
+    title: (packageId) => `New parts to turn on: ${packageId}`,
+    body: (version, parts, lane) =>
+      `The installed ${version} has parts Clark could not read before: ${parts} (${lane}). Nothing changes until you turn them on.`,
   },
   peerOutage: {
     title: {

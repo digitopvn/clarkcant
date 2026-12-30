@@ -22,6 +22,11 @@ export function LocaleProvider({
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
 }
 
+const UNPROVIDED: Record<LocaleChoice, (key: MessageKey) => string> = {
+  vi: (key) => CATALOGS.vi[key],
+  en: (key) => CATALOGS.en[key],
+};
+
 /**
  * The translator for the current UI language.
  *
@@ -31,11 +36,9 @@ export function LocaleProvider({
  */
 export function useT(): (key: MessageKey) => string {
   const state = useContext(LocaleContext);
-  if (state === undefined) {
-    const catalog = CATALOGS[readStoredLocale()];
-    return (key) => catalog[key];
-  }
-  return state.t;
+  // The same function for every render: a caller may hold it in a callback's or an effect's dependencies, and a new
+  // one each time would run that effect again after each thing it draws.
+  return state === undefined ? UNPROVIDED[readStoredLocale()] : state.t;
 }
 
 /**

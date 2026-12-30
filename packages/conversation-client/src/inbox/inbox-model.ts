@@ -1,3 +1,4 @@
+import type { InboxRead } from "../api.ts";
 import {
   type ComposerReference,
   type EffectCategory,
@@ -64,6 +65,23 @@ export function inboxMarkState(summary: InboxSummary): "waiting" | "unread" | "e
  */
 export function noticeIdsToMarkRead(notices: readonly Notice[]): string[] {
   return notices.filter((notice) => notice.readAt === undefined).map((notice) => notice.noticeId);
+}
+
+/**
+ * `next` with the notices `previous` still drew as unread kept that way, when `marked` says reading them was this
+ * opening's own doing: a list read again under the person's eyes does not quietly turn them read.
+ */
+export function stillUnread(next: InboxRead, previous: InboxRead, marked: ReadonlySet<string>): InboxRead {
+  const unread = new Set(noticeIdsToMarkRead(previous.notices).filter((noticeId) => marked.has(noticeId)));
+  return {
+    ...next,
+    notices: next.notices.map((notice) => {
+      if (!unread.has(notice.noticeId)) return notice;
+      // The node offers "mark unread" for what it holds as read; what is drawn as unread offers the other one.
+      const { readAt: _readAt, ...rest } = notice;
+      return { ...rest, actions: notice.actions?.map((action) => (action.id === "mark-unread" ? { ...action, id: "mark-read" as const } : action)) };
+    }),
+  };
 }
 
 /** A notice's badge tone, in the badge vocabulary the rest of the surface already uses. */
@@ -225,6 +243,8 @@ export const UNAVAILABLE_KEYS = {
   "work-gone": "inbox.action.workGone",
   "package-gone": "inbox.action.packageGone",
   "already-current": "inbox.action.alreadyCurrent",
+  "already-on": "inbox.action.alreadyOn",
+  "listing-changed": "inbox.action.listingChanged",
 } as const satisfies Record<NoticeActionUnavailable, MessageKey>;
 
 /**
@@ -600,6 +620,7 @@ function noticeSubjectKindAndId(subject: NoticeSubject): { key: MessageKey; id: 
     case "task":
       return { key: "inbox.subject.task", id: subject.taskId };
     case "package":
+    case "package-parts":
       return { key: "inbox.subject.package", id: subject.packageId };
     case "pi-update":
       return { key: "inbox.subject.piUpdate", id: subject.packageName };

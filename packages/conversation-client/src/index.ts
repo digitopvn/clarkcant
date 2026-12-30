@@ -172,6 +172,7 @@ export {
   type TimelineMessage,
 } from "./api.ts";
 export * from "./workspace/index.ts";
+export { useNodeEvents } from "./use-node-events.ts";
 // What a lens, a spoken target, a phone view or an export builds on, so that none of them reads the canvas's markup.
 export { CANVAS_CHROME, boundsOf, visibleBounds, type BoundsOptions, type BoundsSpace, type SemanticBounds } from "./canvas/semantic-bounds.ts";
 export { inOrder, selectFromWords, selectLasso, selectRange, toggleSelected } from "./canvas/selection.ts";

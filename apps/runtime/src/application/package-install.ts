@@ -83,9 +83,11 @@ import {
   type DirectoryOrigin,
   type DirectorySourceStatus,
 } from "@clarkcant/core";
-import { type Database, allRows, appendEvent, oneRow, parseJson, toJson, transaction } from "@clarkcant/storage";
+import { type Database, allRows, appendEvent, dismissNotificationsByKeyPrefix, oneRow, parseJson, toJson, transaction } from "@clarkcant/storage";
 
 import { hostText, ownerLocale } from "../host-text.ts";
+import { packagePartsKeyPrefix } from "../notices.ts";
+import { newPartsOf, type NewParts } from "../package-new-parts.ts";
 import { forgetPackageInstructionsQuietly } from "./package-instructions.ts";
 import { packageName, packageRefusalText } from "./package-refusal-text.ts";
 import { installedRoots, installedWidgetIdsReader, instanceOwnership } from "./package-widget-ids.ts";
@@ -608,6 +610,11 @@ interface InstallOptions {
    * policy decides it as Clark's own proposal rather than as the person's request.
    */
   intent?: ExecutionIntent;
+  /**
+   * Install the installed version again to turn on the parts its install left out, which this node now understands.
+   * Refused unless that is exactly what there is to do (`newPartsOf`). Only the person's own surface passes it.
+   */
+  turnOnParts?: boolean;
 }
 
 /**
@@ -712,6 +719,24 @@ async function installHolding(
    * A package id is put into sentences the person and their agent read, so a new package needs a plain one. A package
    * installed here before that rule keeps its id and goes on updating.
    */
+  /*
+   * Turning on parts installs what is installed again, so there must still be an installed generation of this version
+   * holding parts back, and the listing must still name exactly it. An approval answered after an uninstall or an update
+   * must not install anything.
+   */
+  let turningOn: Extract<NewParts, { state: "offered" }> | undefined;
+  if (options.turnOnParts === true) {
+    const parts = newPartsOf(runtime, entry.packageId, index);
+    if (parts.state !== "offered" || parts.generation.version !== version) {
+      return {
+        kind: "refused",
+        status: 409,
+        code: "PARTS_NOT_OFFERED",
+        message: `${packageId}@${version} has no new parts that can be turned on now, so nothing changed`,
+      };
+    }
+    turningOn = parts;
+  }
   const idRefusal = (id: string): PackageInstallOutcome | undefined =>
     isPlainPackageId(id) || packageGenerations(coordination, entry.packageId).length > 0
       ? undefined
@@ -842,7 +867,7 @@ async function installHolding(
    */
   let snapshot: { path: string; digest: string } | undefined;
   if (entry.source.kind === "local") {
-    const expectedDigest = approved?.localDigest ?? request.contentDigest;
+    const expectedDigest = approved?.localDigest ?? turningOn?.generation.snapshotDigest ?? request.contentDigest;
     const taken = await snapshotLocalPackage({
       path: entry.source.path,
       cacheRoot,
@@ -928,6 +953,7 @@ async function installHolding(
       // A question asked about another source's listing of the same bytes is another question.
       const asked = findInstallApprovalRequest(runtime.db, runtime.identity.nodeId, row.approval_id);
       return (
+        (asked?.turnOnParts === true) === (turningOn !== undefined) &&
         approvalSourceRefusal({ packageId, version, origin, askedSourceId: asked?.sourceId }) === undefined &&
         (localDigest === undefined || asked?.localDigest === localDigest)
       );
@@ -943,9 +969,16 @@ async function installHolding(
         const created = requestApproval(coordination, {
           operationDigest,
           operationDescription:
-            options.consentScope === undefined
-              ? hostText(ownerLocale(runtime)).approvals.installCard(entry.displayName, entry.version, entry.riskTier)
-              : hostText(ownerLocale(runtime)).approvals.devSessionCard(entry.displayName, entry.version, entry.riskTier),
+            turningOn !== undefined
+              ? hostText(ownerLocale(runtime)).approvals.turnOnPartsCard(
+                  entry.displayName,
+                  entry.version,
+                  [...new Set(turningOn.view.parts.map((part) => part.kind))].join(", "),
+                  riskLaneFor([entry.riskTier, turningOn.view.lane]),
+                )
+              : options.consentScope === undefined
+                ? hostText(ownerLocale(runtime)).approvals.installCard(entry.displayName, entry.version, entry.riskTier)
+                : hostText(ownerLocale(runtime)).approvals.devSessionCard(entry.displayName, entry.version, entry.riskTier),
           effectCategory: "local-write",
           ttlMs: INSTALL_APPROVAL_TTL_MS,
         });
@@ -957,6 +990,7 @@ async function installHolding(
           ...(localDigest === undefined ? {} : { localDigest }),
           ...(options.consentScope === undefined ? {} : { consentScope: options.consentScope }),
           ...(origin === undefined ? {} : { sourceId: origin.id }),
+          ...(turningOn === undefined ? {} : { turnOnParts: true }),
           result: "asked",
         });
         return created.approvalId;
@@ -1165,6 +1199,11 @@ async function installHolding(
             `${scope}:`,
           ).map((row) => row.operation_digest.slice(scope.length + 1)),
         );
+  /*
+   * Turning on parts runs the same files again, so a capability the person already granted this generation stays
+   * granted. Only one the policy would ask about; one it denies now stays denied.
+   */
+  if (turningOn !== undefined) for (const ref of turningOn.generation.grantedCapabilities) grantedForScope.add(ref);
   const grant = {
     granted: [...derived.granted, ...derived.needsApproval.filter((ref) => grantedForScope.has(ref))],
     needsApproval: derived.needsApproval.filter((ref) => !grantedForScope.has(ref)),
@@ -1244,6 +1283,8 @@ async function installHolding(
     ...(snapshot === undefined ? {} : { snapshotDigest: snapshot.digest }),
     // What it left out, so those facets stay inert for this generation even on a host that understands them later.
     ...(skippedFacets.length === 0 ? {} : { skippedFacets: recordSkippedFacets(skippedFacets) }),
+    // The same bytes are already running; a new generation of them is what consent to the new parts makes.
+    ...(turningOn === undefined ? {} : { replaceFinishedPlan: true }),
     // Where it came from, so its updates are taken from that source only. A long index path keeps its end, the file name.
     ...(origin === undefined
       ? {}
@@ -1255,6 +1296,14 @@ async function installHolding(
     return outcome.heldBy === undefined
       ? { kind: "refused", status: 400, code: outcome.code, message: outcome.message }
       : widgetIdTaken(ownerLocale(runtime), entry, index.entries, outcome.heldBy);
+  }
+  if (turningOn !== undefined) {
+    // What the notice asked about is done, whether it was pressed there or approved from the question it raised.
+    dismissNotificationsByKeyPrefix(runtime.db, {
+      principalId,
+      dedupKeyPrefix: packagePartsKeyPrefix(entry.packageId),
+      at: nowInstant(),
+    });
   }
   deps.packagesChanged?.();
   // New code is running: tokens its frames were given under the code it replaced, and the declaration that allowed
@@ -1312,6 +1361,8 @@ export interface InstallApprovalEvent {
   consentScope?: string;
   /** The id of the directory source that owned the listing when the question was asked. */
   sourceId?: string;
+  /** Set when the question was about turning on parts of the installed version; see `InstallOptions.turnOnParts`. */
+  turnOnParts?: boolean;
   result: InstallApprovalResult;
   code?: string;
   generationId?: string;
@@ -1366,6 +1417,7 @@ export function findInstallApprovalRequest(
   localDigest?: string;
   consentScope?: string;
   sourceId?: string;
+  turnOnParts?: boolean;
 } | undefined {
   const row = oneRow<{ document: string }>(
     db,
@@ -1386,6 +1438,7 @@ export function findInstallApprovalRequest(
     ...(event.localDigest === undefined ? {} : { localDigest: event.localDigest }),
     ...(event.consentScope === undefined ? {} : { consentScope: event.consentScope }),
     ...(typeof event.sourceId === "string" ? { sourceId: event.sourceId } : {}),
+    ...(event.turnOnParts === true ? { turnOnParts: true } : {}),
   };
 }
 

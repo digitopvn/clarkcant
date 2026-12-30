@@ -47,11 +47,13 @@ import {
   type SettingsTab,
   NOTICE_DISMISS_UNDO_WINDOW_MS,
   appIntentSchema,
+  askToConfirmNoticeParts,
   askToConfirmNoticeUpdate,
   describeAppIntent,
   describeNoticeAction,
   isPersonOnlyNoticeOperation,
   parseSlashCommand,
+  pointToNoticeParts,
   pointToNoticeUpdate,
 } from "@clarkcant/contracts";
 import {
@@ -74,7 +76,7 @@ import {
   listSnoozedNotifications,
 } from "@clarkcant/storage";
 
-import { noticeActionsFor } from "./notice-actions.ts";
+import { noticeActionContext, noticeActionsFor } from "./notice-actions.ts";
 
 import { checkThemeChoice, themeTargets } from "./application/appearance-intents.ts";
 import { canvasOffRefusal, canvasOffered, canvasRecall, isCanvasIntent, resolveCanvasFocus, resolveCanvasItems } from "./application/canvas-intents.ts";
@@ -559,6 +561,14 @@ function resolveNoticeTarget(
   if (action === undefined) return { kind: "refused", say: APP_INTENT_NOT_UNDERSTOOD };
   const source = input.request.source;
   if (isPersonOnlyNoticeOperation(action) && (source === "agent" || source === "voice-agent")) {
+    if (action === "turn-on-parts") {
+      return {
+        kind: "refused",
+        say: en
+          ? "Turning on new parts is yours to decide, so I have not turned anything on. Press “Turn on new parts” on the notice in the inbox."
+          : "Bật phần mới là việc bạn quyết định, nên tui chưa bật gì cả. Bạn bấm “Bật phần mới” ở thông báo trong hộp thư nhé.",
+      };
+    }
     return {
       kind: "refused",
       say: en
@@ -568,7 +578,7 @@ function resolveNoticeTarget(
   }
   const now = deps.now();
   if (action === "restore") return resolveRestoreTarget(deps, input, resolution.intent.noticeId, locale);
-  const context = { nodeId: deps.nodeId, now };
+  const context = noticeActionContext(deps, now);
   const offer = (notice: Notice): NoticeAction | undefined =>
     action === "mark-read" || action === "mark-unread"
       ? { id: action, placement: "menu" }
@@ -622,7 +632,7 @@ function resolveNoticeTarget(
       return {
         kind: "needs-confirmation",
         intent: { kind: "notice.act", noticeId: notice.noticeId, noticeAction: action },
-        readBack: askToConfirmNoticeUpdate(locale, notice.title),
+        readBack: (action === "turn-on-parts" ? askToConfirmNoticeParts : askToConfirmNoticeUpdate)(locale, notice.title),
         // Replaced by a stored token in `decideAppIntent`; this one is only the shape.
         confirmationToken: randomUUID() as ConfirmationToken,
       };
@@ -631,7 +641,7 @@ function resolveNoticeTarget(
       kind: "intent",
       intent: { kind: "inbox.open", inboxTarget: `notice:${notice.noticeId}` },
       requiresConfirmation: false,
-      readBack: pointToNoticeUpdate(locale, notice.title),
+      readBack: (action === "turn-on-parts" ? pointToNoticeParts : pointToNoticeUpdate)(locale, notice.title),
     };
   }
   return {
@@ -697,6 +707,7 @@ const NOTICE_ACTION_LABEL_VI: Record<NoticeOperationId, string> = {
   update: "cài bản cập nhật",
   "skip-version": "bỏ qua phiên bản",
   "ask-again": "hỏi lại câu hỏi đã hết hạn",
+  "turn-on-parts": "bật các phần mới",
 };
 
 const NOTICE_ACTION_LABEL_EN: Record<NoticeOperationId, string> = {
@@ -712,12 +723,15 @@ const NOTICE_ACTION_LABEL_EN: Record<NoticeOperationId, string> = {
   update: "install its update",
   "skip-version": "skip its version",
   "ask-again": "ask its expired question again",
+  "turn-on-parts": "turn on its new parts",
 };
 
 const UNAVAILABLE_VI: Record<NoticeActionUnavailable, string> = {
   "conversation-gone": "cuộc trò chuyện của nó không còn",
   "work-gone": "Clark không còn bản ghi của việc đó",
   "package-gone": "gói đó không còn được cài",
+  "already-on": "các phần đó đã được bật rồi",
+  "listing-changed": "thư mục gói không còn liệt kê đúng bản đang cài",
   "already-current": "gói đã ở phiên bản đó rồi",
 };
 
@@ -726,6 +740,8 @@ const UNAVAILABLE_EN: Record<NoticeActionUnavailable, string> = {
   "work-gone": "Clark no longer has a record of that work",
   "package-gone": "that package is no longer installed",
   "already-current": "the package is already at that version",
+  "already-on": "those parts are already on",
+  "listing-changed": "the directory no longer lists exactly what is installed",
 };
 
 /** The sentence for the one refusal that comes from a request naming no tab. */

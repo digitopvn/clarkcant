@@ -17,6 +17,7 @@ import {
   distanceFromBottom,
   followScrollBehavior,
   followsAfterScroll,
+  glidingDown,
   noteLayoutScroll,
   reportScroll,
   scrollAsTranscript,
@@ -266,7 +267,14 @@ function VirtualTranscriptComponent(props: VirtualTranscriptProps): ReactElement
     const slot = held === undefined ? undefined : slotById(rows, held.id);
     if (held !== undefined && slot !== undefined) {
       const delta = slot.getBoundingClientRect().top - node.getBoundingClientRect().top - held.offset;
-      if (Math.abs(delta) >= 1) scrollAsTranscript(node, { top: node.scrollTop + delta, behavior: "instant" });
+      if (Math.abs(delta) >= 1) {
+        const gliding = glidingDown(node);
+        scrollAsTranscript(node, { top: node.scrollTop + delta, behavior: "instant" });
+        // Holding the place ends a glide the browser was making. A reader it was taking to the bottom still follows.
+        if (gliding && latest.current.props.followsBottomNow()) {
+          scrollAsTranscript(node, { top: node.scrollHeight, behavior: followScrollBehavior(node) });
+        }
+      }
     }
     if (pulled) anchor.current = captureAnchor(node, rows);
     anchoredTop.current = node.scrollTop;

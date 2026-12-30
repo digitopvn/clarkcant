@@ -15,9 +15,12 @@ import type { ViewRef } from "./typed-undo.ts";
 import { viewChanges } from "./view-changes.ts";
 import { watchWorkingView } from "./views-on-screen.ts";
 import { readScreenShape } from "../workspace/projection/screen-shape.ts";
+import { useNodeEvents } from "../use-node-events.ts";
 
 /** How often another screen's edits are looked for while the canvas is on screen. The node does not push yet. */
+/** How often each is read while there is no event stream. */
 const LOOK_MS = { scene: 4_000, contents: 20_000 } as const;
+const DESCRIBE_REST_MS = 2_000;
 /** The room an item's name takes above the widget. */
 const HEAD = 40;
 const ITEM_SIZE = { least: { width: 300, height: 180 }, most: { width: 720, height: 640 } } as const;
@@ -152,21 +155,40 @@ export function useCanvas(client: GatewayClient, conversationId: string | undefi
   }, []);
   const workingView = useCallback(() => working.current?.current(), []);
 
+  // The scene is read when the node says it changed, and on a timer only while the node's stream is down. A read
+  // that fails here is kept by the scene's own store, which tries again itself.
+  useNodeEvents(client, {
+    topics: ["workspace.changed"],
+    enabled: open,
+    fallbackMs: LOOK_MS.scene,
+    load: () => controller.refresh(),
+  });
+  // What the items show comes from records anywhere on the node. It is the whole scene each time, and a reply that is
+  // being written changes records several times a second, so one read is followed by a rest.
+  useNodeEvents(client, {
+    topics: ["workspace.changed", "conversation.updated", "work.changed", "readiness.changed"],
+    enabled: open,
+    fallbackMs: LOOK_MS.contents,
+    load: async () => {
+      const read = await controller.describe();
+      await new Promise((resolve) => setTimeout(resolve, DESCRIBE_REST_MS));
+      if (!read) throw new Error("what the canvas shows could not be read");
+    },
+  });
+
   useEffect(() => {
     if (!open) return;
     const look = (what: "refresh" | "describe") => (): void => {
-      if (document.visibilityState === "visible") controller[what]();
+      if (document.visibilityState === "visible") void controller[what]();
     };
     const both = (): void => {
       look("refresh")();
       look("describe")();
     };
-    const timers = [setInterval(look("refresh"), LOOK_MS.scene), setInterval(look("describe"), LOOK_MS.contents)];
     document.addEventListener("visibilitychange", both);
     window.addEventListener("focus", both);
     window.addEventListener("online", both);
     return () => {
-      for (const timer of timers) clearInterval(timer);
       document.removeEventListener("visibilitychange", both);
       window.removeEventListener("focus", both);
       window.removeEventListener("online", both);

@@ -13,6 +13,7 @@ import {
 import type { PackageChange, PackageChangeOutcome } from "./application/package-lifecycle.ts";
 import { readNodeDirectory } from "./application/widget-dev-store.ts";
 import type { PackageConnectionBroker } from "./package-connections.ts";
+import { newPartsOf } from "./package-new-parts.ts";
 import { installedManifest } from "./package-resources.ts";
 
 /**
@@ -100,7 +101,19 @@ function describeList(deps: PackageInstallDeps): string {
   const restorable = listRestorablePackages(core);
   const approvals = listPendingCapabilityApprovals(deps);
   const index = readNodeDirectory(deps.runtime.dataDir);
+  // Parts an install left out that this node understands now: offered in the inbox, turned on by the person only.
+  const newParts = installed.flatMap((entry) => {
+    const parts = newPartsOf(deps.runtime, entry.packageId, index);
+    return parts.state === "offered"
+      ? [`${entry.packageId} ${entry.version}: ${parts.view.parts.map((part) => `${part.kind} (${part.lane})`).join(", ")}`]
+      : [];
+  });
   const lines = [
+    ...(newParts.length === 0
+      ? []
+      : [
+          `Có phần mới người dùng có thể bật từ thông báo trong hộp thư (nút “Bật phần mới”; công cụ này không bật được): ${newParts.join("; ")}.`,
+        ]),
     installed.length === 0
       ? "Chưa cài gói nào."
       : `Đang cài: ${installed

@@ -7,7 +7,7 @@ import {
 } from "@clarkcant/contracts";
 import { type ModelTurnReply, readExecutionPolicy } from "@clarkcant/core";
 import { allRows, appendMessage, createConversation, nextMessageSequence } from "@clarkcant/storage";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { writePolicyPreference } from "../src/autonomy-settings.ts";
@@ -16,6 +16,24 @@ import { type CommandToolDeps, createRunCommandTool } from "../src/node-tools.ts
 import { ownedResources } from "../src/preflight.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { isolatingScopes } from "./scope-fixtures.ts";
+
+/*
+ * An approved command is started by the route, not by the tool a test builds. It is held to the same faked isolation
+ * here, and never really started: a machine that cannot isolate (Windows) would refuse a card worded as isolated.
+ */
+vi.mock("../src/run-command.ts", async (original) => {
+  const real = await original<typeof import("../src/run-command.ts")>();
+  const { isolatingScopes: isolating } = await import("./scope-fixtures.ts");
+  return {
+    ...real,
+    runApprovedCommand: (input: Parameters<typeof real.runApprovedCommand>[0]) =>
+      real.runApprovedCommand({
+        ...input,
+        scopes: isolating({ resources: () => input.resources }),
+        run: async () => ({ exitCode: 0, stdout: "", stderr: "", durationMs: 1, timedOut: false }),
+      }),
+  };
+});
 
 /**
  * A yes a person asks to have remembered, from the card to the next command and back again when they revoke it.

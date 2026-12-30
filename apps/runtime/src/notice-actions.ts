@@ -21,12 +21,31 @@ import {
 } from "@clarkcant/storage";
 
 import { askAgainState } from "./interactions.ts";
+import { readNodeDirectory } from "./application/widget-dev-store.ts";
+import { newPartsOf, type NewParts } from "./package-new-parts.ts";
 import { isNewerVersion } from "./update-checks.ts";
 
 /** What the resolver needs to know about the node besides its database: whose packages, and what time it is. */
 export interface NoticeActionContext {
   nodeId: string;
   now: Instant;
+  /** What can be turned on for a package (`newPartsOf`), which reads the node's installed files. */
+  newParts?: (packageId: string) => NewParts;
+}
+
+/** The context for a caller that has no directory read of its own: it is read only if a notice asks about parts. */
+export function noticeActionContext(
+  node: { db: Database; nodeId: string; dataDir?: string | undefined },
+  now: Instant,
+): NoticeActionContext {
+  const { db, nodeId, dataDir } = node;
+  return {
+    nodeId,
+    now,
+    ...(dataDir === undefined
+      ? {}
+      : { newParts: (packageId) => newPartsOf({ db, dataDir, identity: { nodeId } }, packageId, readNodeDirectory(dataDir)) }),
+  };
 }
 
 /**
@@ -189,6 +208,20 @@ function subjectOperations(
       if (subject.source === "local") return { lead: ["review-update"], menu: ["skip-version"], unavailable: [] };
       return { lead: ["update", "review-update"], menu: ["skip-version"], unavailable: [] };
     }
+    case "package-parts": {
+      const gone = (unavailable: "package-gone" | "already-on" | "listing-changed"): SubjectOperations => ({
+        lead: [],
+        menu: [],
+        unavailable: [{ id: "turn-on-parts", placement: "menu", unavailable }],
+      });
+      const parts = context.newParts?.(subject.packageId);
+      // Without a way to read the installed files, nothing is offered rather than guessed.
+      if (parts === undefined) return NONE;
+      if (parts.state === "not-installed") return gone("package-gone");
+      if (parts.state === "none") return gone("already-on");
+      if (parts.state === "listing-changed") return gone("listing-changed");
+      return { lead: ["turn-on-parts"], menu: [], unavailable: [] };
+    }
     case "pi-update":
       // Nothing to decide: the SDK arrives with the next ClarkCant release. "Dismiss" leads, "Skip this version" is the
       // button beside it.
@@ -280,6 +313,7 @@ export function conversationOf(db: Database, notice: Notice): string | undefined
     case "conversation":
       return subject.conversationId;
     case "package":
+    case "package-parts":
     case "pi-update":
     case "peer":
       return notice.conversationId;

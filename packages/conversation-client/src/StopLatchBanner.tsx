@@ -1,10 +1,8 @@
-import { useCallback, useEffect, useState, type ReactElement } from "react";
+import { useCallback, useState, type ReactElement } from "react";
 
 import type { GatewayClient } from "./api.ts";
 import { useT } from "./i18n/locale-context.tsx";
-
-/** How often the node is asked whether an emergency stop still holds: a stop can come from the CLI or another screen. */
-const CHECK_EVERY_MS = 10_000;
+import { useNodeEvents } from "./use-node-events.ts";
 
 /**
  * Said for as long as an emergency stop holds back new work, with the one press that lifts it.
@@ -18,19 +16,14 @@ export function StopLatchBanner({ client, refreshKey }: { client: GatewayClient;
   const [resuming, setResuming] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  const check = useCallback(() => {
-    // Absent on a client that cannot ask, which shows nothing.
-    client.stopState?.().then(
-      (state) => setStopped(state.stopped),
-      () => undefined,
-    );
-  }, [client]);
+  // Absent on a client that cannot ask, which shows nothing.
+  const check = useCallback(
+    () => client.stopState?.().then((state) => setStopped(state.stopped)),
+    [client],
+  );
 
-  useEffect(() => {
-    check();
-    const timer = setInterval(check, CHECK_EVERY_MS);
-    return () => clearInterval(timer);
-  }, [check, refreshKey]);
+  // A stop can come from the CLI or another screen, so the node says when to ask again.
+  useNodeEvents(client, { topics: ["emergency-stop.changed"], refreshKey, load: check });
 
   if (!stopped) return null;
   const resume = (): void => {
@@ -44,7 +37,7 @@ export function StopLatchBanner({ client, refreshKey }: { client: GatewayClient;
       () => {
         setResuming(false);
         setFailed(true);
-        check();
+        check()?.catch(() => undefined);
       },
     );
   };

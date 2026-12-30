@@ -71,6 +71,8 @@ import { handleWorkspaceScreenRoutes } from "./routes/workspace-screens.ts";
 import { handleSavedToolRoutes } from "./routes/saved-tools.ts";
 import { handleLibraryRoutes } from "./routes/library.ts";
 import { handleMcpRoute } from "./routes/mcp.ts";
+import { handleEventsRoute } from "./routes/events.ts";
+import { openNodeEventHub } from "./node-event-hub.ts";
 import { handleConversationRoutes, handleRawCommand, letIsolationWaitersGo } from "./routes/conversations.ts";
 
 /*
@@ -307,6 +309,9 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
     const refusal = personOnlyRefusal(markedBy, request.method, request.path);
     return fail(403, refusal.code, refusal.message, { surface: refusal.surface });
   }
+
+  const eventsResponse = handleEventsRoute({ request, hub: () => openNodeEventHub(services) });
+  if (eventsResponse !== undefined) return eventsResponse;
 
   // The browsers signed in to this node, and what this node has to offer one, kept apart from what the browser has.
   const webSessionsResponse = handleWebSessionsRoutes({ services, request, segments, caller, servesPage: servesWebApp() });

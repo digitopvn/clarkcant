@@ -62,6 +62,7 @@ import { AgentAvatarProvider } from "./AgentAvatar.tsx";
 import { LocaleProvider } from "./i18n/locale-context.tsx";
 import { StopLatchBanner } from "./StopLatchBanner.tsx";
 import { useConnectionStatus } from "./use-connection-status.ts";
+import { useNodeEvents } from "./use-node-events.ts";
 import { ConnectionNotice } from "./connection-notice.tsx";
 import { useActiveModel } from "./use-active-model.ts";
 import { useModelAlias } from "./use-model-alias.ts";
@@ -451,6 +452,27 @@ export function Conversation({
   const awaited = elsewhere.running && !busy;
   useLookForReply(awaited, refreshTimeline);
   useRefreshOnReturn(client.isWebSession && !busy, refreshTimeline);
+  /*
+   * What the node or another surface writes here - a command line, an automation, a channel, another tab - is read as
+   * it happens. While this page's own reply streams it is left until the reply is done.
+   */
+  const writtenMeanwhile = useRef(false);
+  useNodeEvents(client, {
+    topics: ["conversation.updated"],
+    enabled: conversationId !== undefined,
+    readOnStart: false,
+    fallbackMs: 0,
+    accepts: (event) => event.conversationId === undefined || event.conversationId === conversationId,
+    load: () => {
+      if (busy) writtenMeanwhile.current = true;
+      else refreshTimeline();
+    },
+  });
+  useEffect(() => {
+    if (busy || !writtenMeanwhile.current) return;
+    writtenMeanwhile.current = false;
+    refreshTimeline();
+  }, [busy, refreshTimeline]);
   const send = useSendWithFiles({
     chips,
     uploadHeld,

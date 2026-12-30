@@ -294,9 +294,14 @@ describe("read-only classification reads every command in a line", () => {
     "ps aux", "df -h", "du -sh .", "env", "printenv HOME", "gh repo view", "gh pr view 3", "gh api repos/a/b",
     "git -C sub status", "git log --oneline | head -5", "rg x | sort | uniq", "cd src && ls", "cat a 2>/dev/null",
     "grep foo a.txt 2>&1", "sed -n '1,20p' file", "sed 's/a/b/g' file", "curl -s https://example.com", "ls $HOME",
-    "rg 'a > b' src",
   ])("reads: %s", (command) => {
     expect(category(command)).toBe("read");
+  });
+
+  it("takes single quotes as the shell that would run the line does", () => {
+    // cmd.exe has no single quotes, so there the `>` writes a file.
+    expect(classifyCommand("rg 'a > b' src", "linux").effectCategory).toBe("read");
+    expect(classifyCommand("rg 'a > b' src", "win32").effectCategory).toBe("local-write");
   });
 
   it.each([

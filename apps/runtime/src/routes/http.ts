@@ -71,7 +71,7 @@ export interface GatewayResponse {
   stream?: {
     contentType: string;
     /** `gone` answers whether the client has hung up, after which nothing sent reaches it. */
-    run: (send: (chunk: string) => void, gone?: () => boolean) => Promise<void>;
+    run: (send: (chunk: string) => void, gone?: () => boolean, closed?: AbortSignal) => Promise<void>;
   };
   /**
    * Bytes to send verbatim instead of a JSON body.

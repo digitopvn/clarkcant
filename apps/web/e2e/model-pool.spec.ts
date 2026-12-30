@@ -77,6 +77,19 @@ test("the hotkey moves to the next profile and the label follows", async ({ page
   expect(fieldBox!.x + fieldBox!.width).toBeLessThanOrEqual(tableBox!.x + tableBox!.width);
   expect(fieldBox!.width).toBeLessThan(140);});
 
+test("a failed first read of the pool is asked again, so the label still appears", async ({ page }) => {
+  let reads = 0;
+  await page.route("**/model-pool", async (route) => {
+    reads += 1;
+    if (reads === 1) await route.abort("connectionreset");
+    else await route.continue();
+  });
+  await openApp(page);
+  // Whichever profile an earlier journey left the node on: what matters is that one is named.
+  await expect(page.locator("[data-model-label]").first()).toBeVisible({ timeout: 15_000 });
+  expect(reads).toBeGreaterThan(1);
+});
+
 test("a touch phone is told which model it is on, without a key chord it has no keys for", async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();

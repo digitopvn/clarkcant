@@ -14,6 +14,7 @@ could make, so the checks, refusals and audit trail are identical everywhere.
 |---|---|---|---|
 | REST API | HTTP/JSON, OpenAPI 3.1 | `/openapi.json` | `apps/runtime/src/routes/*` |
 | Streaming | Server-Sent Events | `POST /conversations/{id}/messages/stream` | `routes/conversations.ts` |
+| Events | Server-Sent Events, or a `/ws` subscription | `GET /events` | `routes/events.ts`, `node-events.ts` |
 | MCP | Model Context Protocol, Streamable HTTP | `POST /mcp` | `routes/mcp.ts` |
 | MCP (stdio) | Model Context Protocol, stdio | `clarkcant mcp` | `apps/cli/src/cli.ts` |
 | WebSocket | JSON frames, `clarkcant.ws.v1` | `/ws` | `apps/runtime/src/api-socket.ts` |
@@ -182,6 +183,49 @@ stores that as the message's `surface`; a spoken message is stored with `surface
 message posted without the header (MCP, the WebSocket relay, `clarkcant api`, a script) is stored without a surface.
 Only a message with a surface counts as the person's own words where that matters, such as which sites a browser task
 may act on; any other value of the header is ignored.
+
+### What changed: the node's event stream
+
+`GET /events` is one Server-Sent Events stream for a whole page or program, so nothing has to ask every few seconds.
+It says that something changed, never what: the reader reads the ordinary route again. A frame carries at most a
+conversation id.
+
+The web and desktop client follows the same stream with a `subscribe` frame on [`/ws`](#websocket), not with this route:
+a browser allows six HTTP/1.1 connections to one origin across all its tabs and windows, so six pages each holding
+`GET /events` would leave every other request waiting. A reverse proxy in front of a node therefore has to pass
+WebSocket upgrades on `/ws`; without them the page asks on a timer.
+
+```
+id: 3f9c01aa-4
+event: ready
+data: {"v":1,"resumed":false,"cursor":"3f9c01aa-4"}
+
+id: 3f9c01aa-5
+event: conversation.updated
+data: {"v":1,"type":"conversation.updated","conversationId":"conv_…"}
+```
+
+| Event | Read again |
+|---|---|
+| `inbox.changed` | `/inbox`, `/inbox/summary` |
+| `work.changed` | `/work`, `/background-sessions`, `/terminals` |
+| `conversation.updated` | the timeline of `conversationId`, or of every open conversation when there is none |
+| `workspace.changed` | the workspace scene on the canvas (`/workspace/scenes/:sceneId`) and its `contents` |
+| `model.changed` | `/node`, `/readiness` |
+| `readiness.changed` | `/readiness`, and whether a widget's service is still there |
+| `emergency-stop.changed` | `GET /stop`, and what was running |
+
+- `ready` comes first. With `resumed: false` read everything again. A reconnect sends the last `id` it read as
+  `Last-Event-ID` (or `?after=`); when the node still holds what came after it (512 events, kept while somebody listened
+  in the last minute, never across a restart) it answers `resumed: true` and replays them.
+- A comment frame every 15 s keeps the connection alive. Changes are gathered for about 0.3 s; what only time changes,
+  such as a snooze ending or an approval expiring, is noticed within about 5 s.
+- Only the owner's token or a signed-in browser may read it, and a browser's stream ends with its session. Another
+  node's token is refused. A node holds at most 64 streams (`TOO_MANY_EVENT_STREAMS`).
+- A relayed request (`clarkcant api`, MCP) is refused with `403 EVENT_STREAM_NOT_RELAYED`, since it would never be
+  answered. A program on `/ws` [subscribes](#websocket) instead.
+- The web app holds one stream. It asks on a timer only while it has none, such as against an older node, and lets the
+  stream of a hidden page go unless that page may still show a notification.
 
 ### Internal work controls on the node
 
@@ -1632,7 +1676,12 @@ stored as given, not provenance; who answered is the authenticated principal. A 
 also offer operations on the thing itself, each backed by a route: `retry` is `POST /work/:id/retry` (runs failed,
 stopped or interrupted background work once more in the same conversation if the request text was saved), `ask-again` is
 `POST /conversations/:id/questions/:questionId/ask-again` (asks an expired question again as a new one), `update` is
-the ordinary `POST /packages/install` with the version the notice names, and `review-update` opens Settings. A package
+the ordinary `POST /packages/install` with the version the notice names, and `review-update` opens Settings.
+`turn-on-parts` (on a notice whose subject is `{ kind: "package-parts", packageId, version }`) installs the installed
+version again so the facets its install skipped are turned on. It is person-only like `update`, goes through the same
+execution policy, and is unavailable as `package-gone`, `already-on` or `listing-changed`. That notice, and an
+`install-approval` item it raises, carry `newParts`: `{ parts: [{ kind, id, lane }], lane, reach? }`. A package
+
 update notice also carries `reachChange` when the package is installed: what the named version's listing reaches
 compared with the installed manifest, as `{ verdict: "wider" | "narrower" | "unchanged", profile?, gpu?, origins, secrets,
 keyDestinations, browserTokens, connectionScopes, connectionEndpoints }`, each set as `{ added, removed, addedMore?,
@@ -1714,7 +1763,7 @@ against this node's themes and refused with a sentence when it cannot be drawn. 
 `POST /inbox/notices/:id/actions/:action` is the one route for a notice's own actions, whoever asks: the inbox panel,
 a typed or spoken sentence, the main and voice agent, MCP's `act_on_notice` and `clarkcant api`. The action is one of
 `mark-read`, `mark-unread`, `dismiss`, `restore`, `snooze`, `unsnooze`, `suppress`, `unsuppress`, `retry`, `update`,
-`skip-version` or `ask-again` (`NOTICE_OPERATION_IDS`), matched as sent: the segment is never percent-decoded, so an
+`skip-version`, `ask-again` or `turn-on-parts` (`NOTICE_OPERATION_IDS`), matched as sent: the segment is never percent-decoded, so an
 encoded name such as `%75pdate` is `400 UNKNOWN_ACTION`, not `update`. The body is `{}`, or carries `until` (an ISO
 instant, for `snooze` only and required there) and `source` (`click`, `chat` or `voice`: how the person asked, recorded
 with the action; a label, not provenance). Apart from `mark-read` and `mark-unread`, the node checks the action against
@@ -1727,7 +1776,7 @@ that is gone, dismissed or another principal's, `409 ACTION_NOT_OFFERED` when th
 when it is listed but cannot be taken now; a client words that reason for its reader, and the English `message` is
 for logs. `restore` is the undo of `dismiss`: it brings back a notice dismissed within the last five minutes
 (`NOTICE_DISMISS_UNDO_WINDOW_MS`), answers `done` for a notice that is not dismissed, and `409 UNDO_EXPIRED` once the
-window has passed. **`update` is person-only**: it installs code and grants what the package asks for, so the
+window has passed. **`update` and `turn-on-parts` are person-only**: they install code and grant what the package asks for, so the
 WebSocket relay, `clarkcant api` and MCP refuse the route with `403 PERSON_ONLY` (`isPersonOnlyRoute`), MCP's
 `act_on_notice` does not offer it, and the node refuses it with the same code when an agent's `act_on_notice` names it.
 The person's own page reaches it from the notice's Update button, or from a spoken request they confirmed. A second
@@ -1737,7 +1786,8 @@ person's execution mode asks before installing; nothing is installed then, and a
 is still pending answers the same `approvalId`. That approval waits in the inbox as an `install-approval` item, where
 the person decides it (below). Otherwise `200` with
 `{ noticeId, action, outcome: "done" }` plus what the action produced (`snoozedUntil`, `workId` with `state` and
-`position`, `version` with `pendingCapabilities` and `deniedCapabilities` for an installed update, `questionId`);
+`position`, `version` with `pendingCapabilities` and `deniedCapabilities` for an installed update or turned-on parts,
+`questionId`);
 `retry` and `ask-again` take the old notice out, so asking twice answers `404` the second time. Every action, refused
 or not, is recorded as an `inbox.notice-action` event with the surface it came from and its result. The per-action
 routes above still answer as before.
@@ -2313,7 +2363,7 @@ ways (`readNodeView` and `readNodeViewList` in `packages/contracts/src/node-view
 
 | Answer | Read | What stays strict, and what the app says |
 |---|---|---|
-| `GET /inbox`: the answer, each notice and each snoozed notice | tolerant | Each waiting item stays strict and is left out and counted when it does not read, as before. A notice's `subject`, `actions`, `reachChange` and `unreadFields` stay strict; a notice they refuse is left out and counted. The inbox says the node is newer and that some of what it said is not shown. |
+| `GET /inbox`: the answer, each notice and each snoozed notice | tolerant | Each waiting item stays strict and is left out and counted when it does not read, as before. A notice's `subject`, `actions`, `reachChange`, `unreadFields` and `newParts` stay strict; a notice they refuse is left out and counted. The inbox says the node is newer and that some of what it said is not shown. |
 | `GET /inbox/summary` | tolerant | Both counts. Not said in the header mark; the inbox it opens says it. |
 | `POST /inbox/notices/{id}/actions/{action}` | tolerant | `action`, `outcome` and `state`. Not said that the node is newer when only a field is left out. A refusal says the node answered but the app can't read what it did; for an update, it says to check the inbox, where an install that waits for approval shows. |
 | `POST /effects/{id}/reconcile` | tolerant | `outcome` and `settled`. Not said when only a field is left out. A refusal says the node recorded the answer but the app can't read the rest of its reply. |
@@ -2482,6 +2532,11 @@ stdio, for clients that launch a process (the bridge reads the token from `~/.cl
 - A refused request (`INVALID_FRAME`, `TOO_MANY_REQUESTS`) gets an `error` frame carrying its `id` instead of a
   `response`; that frame is the last one for the `id`.
 - A route that answers with bytes (attachments, images) returns `415 USE_HTTP`.
+- `{ "type": "subscribe", "after": "<cursor>" }` starts the [node's event stream](#what-changed-the-nodes-event-stream):
+  `subscribed { v, resumed, cursor }`, then `node-event { cursor, data }` with the same data as `GET /events`, until
+  `{ "type": "unsubscribe" }` (answered `unsubscribed`) or the socket closes. It holds none of the 16 request places. A
+  `request` frame for `/events` gets `USE_SUBSCRIBE`. A subscribed socket is also sent `{ "type": "keepalive" }`
+  every 15 s.
 - `ping` → `pong`. No auth within 10 s, or a wrong token: an `error` frame and close code `4401`.
 
 ## CLI

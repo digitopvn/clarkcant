@@ -133,6 +133,13 @@ export function scrollAsTranscript(node: ScrollMetrics & { scrollTo(options: Scr
 	if (Math.abs(target - node.scrollTop) >= 1) glides.set(node, { target, landed: node.scrollTop });
 }
 
+/** Whether a glide of the transcript's down towards the bottom has not arrived yet. */
+export function glidingDown(node: ScrollMetrics & object): boolean {
+	landGlide(node);
+	const glide = glides.get(node);
+	return glide !== undefined && glide.target > glide.landed;
+}
+
 /** What a scroll event said: where the view was, and how far the layout had moved it by then. */
 export interface ScrollReport {
 	top: number;

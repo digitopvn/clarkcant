@@ -101,6 +101,8 @@ export interface InstallFromSourceInput {
    * (`PackageGeneration.skippedFacets`).
    */
   skippedFacets?: readonly RecordedSkippedFacet[];
+  /** Activate a new generation even though these same bytes are already running; see `joinOrCreatePlan`. */
+  replaceFinishedPlan?: boolean;
   /**
    * The source the directory listed, when `source` is this node's fetched copy of it. It names where the package came
    * from (`sourceTier`, `rationale`) and nothing else: the bytes installed and checked are still `source`'s.
@@ -224,7 +226,7 @@ export function installFromSource(deps: InstallDeps, input: InstallFromSourceInp
     expiresAt: input.expiresAt,
   };
 
-  const joined = joinOrCreatePlan(deps, plan);
+  const joined = joinOrCreatePlan(deps, plan, { replaceFinished: input.replaceFinishedPlan === true });
   if (joined.status === "joined-existing") {
     /*
      * Somebody is already installing this, and joining is what the unique index is for. But joining a plan whose

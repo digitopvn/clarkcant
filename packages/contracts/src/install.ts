@@ -403,6 +403,20 @@ export function withoutFacetsSkippedAtInstall<M extends { facets: readonly { kin
 }
 
 /**
+ * The facets of a manifest that a generation's install skipped and this build both knows and loads, so turning them on
+ * would do something. A kind still unknown, or one no host loads yet (`UNLOADED_FACET_KINDS`), is not offered.
+ */
+export function facetsNowUnderstood<F extends { kind: string; id: string }>(
+  facets: readonly F[],
+  recorded: readonly RecordedSkippedFacet[],
+): F[] {
+  const unloaded: readonly string[] = UNLOADED_FACET_KINDS;
+  return facets.filter(
+    (facet) => KNOWN_FACET_KINDS.includes(facet.kind) && !unloaded.includes(facet.kind) && wasSkippedAtInstall(facet, recorded),
+  );
+}
+
+/**
  * A generation's record of skipped facets that is there but cannot be read. Nobody can tell which facets it held back,
  * so a reader holds back the whole package rather than run a facet the person never consented to.
  */

@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { GatewayError, type GatewayClient } from "./api.ts";
 import type { MessageKey } from "./i18n/messages.ts";
+
+/** How long after each failed read of the model pool it is asked again; after the last, the composer names no model. */
+export const MODEL_ALIAS_RETRY_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 16_000];
 
 export interface ModelAliasState {
   /**
@@ -51,17 +54,38 @@ export function useModelAlias(client: GatewayClient, t: (key: MessageKey) => str
   const [modelAlias, setModelAlias] = useState<string | undefined>(undefined);
   const [modelNote, setModelNote] = useState<string>("");
 
+  // How many switches the node has answered, so a read asked before one cannot put the older alias back.
+  const switches = useRef(0);
+
+  // Nothing else reads the alias again, so a read that failed is retried: one refused or dropped request would
+  // otherwise leave the composer naming no model until the page is loaded again.
   useEffect(() => {
-    client
-      .modelPool()
-      .then((answer) => setModelAlias(answer.currentAlias))
-      .catch(() => undefined);
+    let left = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const read = (attempt: number): void => {
+      const asked = switches.current;
+      client
+        .modelPool()
+        .then((answer) => {
+          if (!left && switches.current === asked) setModelAlias(answer.currentAlias);
+        })
+        .catch(() => {
+          const delay = MODEL_ALIAS_RETRY_MS[attempt];
+          if (!left && delay !== undefined) retry = setTimeout(() => read(attempt + 1), delay);
+        });
+    };
+    read(0);
+    return () => {
+      left = true;
+      clearTimeout(retry);
+    };
   }, [client]);
 
   const applySwitch = useCallback(
     async (switched: Promise<{ alias: string }>): Promise<string> => {
       try {
         const answer = await switched;
+        switches.current += 1;
         const note = t("shell.model.nextGeneration").replace("{alias}", answer.alias);
         setModelAlias(answer.alias);
         setModelNote(note);
