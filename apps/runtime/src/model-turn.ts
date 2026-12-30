@@ -79,6 +79,7 @@ import { readmePlacement } from "./readme-images-tool.ts";
 import { type ImageToolScope, imageToolScope, localProjectRequest, withheldForImages } from "./tool-disclosure.ts";
 import { FOCUSED_WIDGET_NOTE } from "./widget-perform-tool.ts";
 import { namedTimerFields } from "./scheduled-project-scope.ts";
+import { replayable } from "./replayable-tools.ts";
 import { COMMAND_LIMIT_REFUSAL, allowedWithoutCommands, commandLimitNote, forbidsCommands } from "./turn-command-limit.ts";
 import { wordsBesideReferences } from "./composer-references.ts";
 import { canonicalJson, channelToolWords } from "./channels/channel-tool-gate.ts";
@@ -481,6 +482,8 @@ interface Turn {
   projectLookups: { unresolved: number; lookupOnly: boolean; projects?: ProjectFinderDeps; attachmentIds?: ReadonlySet<string> };
   /** Tools called during the turn that ran last, so the next turn keeps their families. */
   toolsUsed: Set<string>;
+  /** This message's turn made a call another model must not make again (`replayable-tools.ts`). */
+  committed: boolean;
   /**
    * Settles once the running turn has read what its prompt needs, while it is doing so.
    *
@@ -1024,6 +1027,7 @@ function withActivity(
       if (tool.name === "draft_readme_images") turn.imageScope = "readme";
       if (tool.name === "capture_project_homepage") turn.imageScope = "website";
       turn.toolsUsed.add(tool.name);
+      turn.committed ||= !replayable(tool.name, params);
       const toolCallId = toolReceipt(turn, tool.name, params, sdkCallId);
       const startedAt = new Date().toISOString() as Instant;
       // Text written before the call belongs above it, and the call belongs above whatever the model
@@ -1651,6 +1655,7 @@ export async function createModelTurn(options: {
   const discloseTools = async (turn: Turn, conversationId: string, text: string, focusedWidget: boolean): Promise<void> => {
     const usedLastTurn = [...turn.toolsUsed];
     turn.toolsUsed.clear();
+    turn.committed = false;
     if (turn.registeredTools.length === 0) return;
     let planned = turn.plannedTools;
     if (options.toolDisclosure !== undefined) {
@@ -2207,6 +2212,7 @@ export async function createModelTurn(options: {
       voiceAdditions: undefined,
       projectLookups: { unresolved: 0, lookupOnly: false },
       toolsUsed: new Set(),
+      committed: false,
       preparing: undefined,
       touched: [],
       stated: new Set(),
@@ -3167,6 +3173,8 @@ export async function createModelTurn(options: {
        */
       let replied = false;
       let drainFailed = false;
+      /** Why a turn that had already done something stopped, said on its reply instead of replaying it elsewhere. */
+      let interrupted: string | undefined;
       const runAndDrain = async (): Promise<void> => {
         await adapter.prompt(promptedSession, promptText);
         replied = true;
@@ -3228,9 +3236,19 @@ export async function createModelTurn(options: {
           if (turn.providerError !== undefined) {
             const reason = redactSecrets(redactLocalPaths(turn.providerError));
             const model = describe(input.conversationId);
-            throw new ProviderRefusal(turnFailed(model, reason), model, reason);
+            // A spoken request or a browser request already dispatched is never replayed, and fails as it did before.
+            if (!turn.committed || attempt?.dispatched === true || turn.homepage?.issued === true) {
+              throw new ProviderRefusal(turnFailed(model, reason), model, reason);
+            }
+            // Something already happened in this turn, so another model must not run the message again. What was done
+            // stays in the reply, followed by why it stops here.
+            interrupted =
+              language() === "vi"
+                ? `${model} gặp lỗi giữa chừng: ${reason}. Những việc đã làm ở trên vẫn được giữ và không bị làm lại; hãy nhắn tiếp nếu muốn làm nốt.`
+                : `${model} failed part-way: ${reason}. What was already done above is kept and was not repeated; send another message to finish the rest.`;
+          } else {
+            throw cause;
           }
-          throw cause;
         }
       } finally {
         if (timer !== undefined) clearTimeout(timer);
@@ -3253,6 +3271,18 @@ export async function createModelTurn(options: {
       // Trailing prose after the last view, and reasoning that never got closed by a later block.
       flushText(turn);
       flushReasoning(turn);
+      if (interrupted !== undefined) {
+        turn.segments.push({ kind: "text", text: interrupted });
+        input.onEvent?.({ type: "text-delta", text: interrupted });
+        const said = turn.segments.flatMap((segment) => (segment.kind === "text" ? [segment.text] : [])).join("\n").trim();
+        return {
+          text: said,
+          segments: [...turn.segments],
+          provider: runsOn().provider,
+          model: runsOn().id,
+          elapsedMs: Date.now() - startedAt,
+        };
+      }
       const segments = [...turn.segments];
       const elapsedMs = Date.now() - startedAt;
       const text = segments

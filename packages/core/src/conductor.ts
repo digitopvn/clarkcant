@@ -190,11 +190,14 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
    * capability is usable, and it may only name one of the candidates it was given: a decider that
    * returns an unknown id is ignored in favour of the deterministic order. Lease and dispatch
    * semantics are untouched — whatever is chosen here goes through the same authorization path.
+   *
+   * `"none"` is the decider saying the request is about none of them: the model answers it when there is one. `undefined`
+   * is no decision, which keeps the deterministic order.
    */
   chooseExecutionNode?: (input: {
     intent: string;
     candidates: readonly { capabilityRef: string; executionNodeId: string; effectCategory: string }[];
-  }) => Promise<{ capabilityRef: string; executionNodeId: string } | undefined>;
+  }) => Promise<{ capabilityRef: string; executionNodeId: string } | "none" | undefined>;
   /**
    * Told when a card a host tool built during a model turn fails its own contract and is left out of the reply.
    *
@@ -697,6 +700,8 @@ async function chooseExecutionNode(
     effectCategory: summary.effectCategory,
   }));
   const chosen = await decide({ intent, candidates });
+  // Without a model there is nobody else to answer, so the request still goes to the first capability.
+  if (chosen === "none") return deps.respondWithModel === undefined ? first : undefined;
   if (chosen === undefined) return first;
   // Both halves have to match. The same capability can be registered on two nodes, and naming only
   // the capability would leave the choice ambiguous — which is the case this hook exists for.
