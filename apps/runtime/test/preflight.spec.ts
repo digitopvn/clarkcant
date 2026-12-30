@@ -443,6 +443,19 @@ describe("asking for a browser sign-in code through the CLI", () => {
     "echo $(clarkcant web code)",
     "ssh server clarkcant web code",
     "docker compose exec clarkcant clarkcant web code",
+    "npx clarkcant web code",
+    "sudo -u clark clarkcant web code",
+    "timeout -s KILL 5 clarkcant web code",
+    "ssh -i key.pem server clarkcant web code",
+    "sh -c 'cd /tmp && clarkcant web code'",
+    "if true; then clarkcant web code; fi",
+    "find . -maxdepth 0 -exec clarkcant web code \\;",
+    "sh <<EOF\nclarkcant web code\nEOF",
+    "cat <<'EOF' | bash\nclarkcant web code\nEOF",
+    "cat <<EOF\n$(clarkcant web code)\nEOF",
+    "cat <<EOF\ntext\nEOF\nclarkcant web code",
+    "echo '<<EOF'\nclarkcant web code\nEOF",
+    "echo \"# not a comment\"; clarkcant web code",
   ])("is refused before any policy: %s", (command) => {
     const result = preflightCommand({ command, cwd: process.cwd(), resources: ownedResources([process.cwd()]) });
     expect(result).toMatchObject({ ok: false, code: "PERSON_ONLY" });
@@ -455,6 +468,17 @@ describe("asking for a browser sign-in code through the CLI", () => {
     "clarkcant ask \"web code\"",
     "grep -r \"clarkcant web code\" docs",
     "git commit -m \"docs: clarkcant web code\"",
+    "grep clarkcant web code README.md",
+    "echo clarkcant web code",
+    "man clarkcant web code",
+    "ls # clarkcant web code",
+    "# then run; clarkcant web code\nls",
+    "cat <<EOF\nclarkcant web code\nEOF",
+    "cat > notes.md <<'EOF'\nRun `clarkcant web code` yourself.\nclarkcant web code\nEOF",
+    "sh -c 'echo clarkcant web code'",
+    "ssh server echo clarkcant web code",
+    "docker compose exec clarkcant grep clarkcant web code notes",
+    "sudo -u clark echo clarkcant web code",
   ])("leaves other commands alone: %s", (command) => {
     expect(asksForSignInCode(command)).toBe(false);
   });
