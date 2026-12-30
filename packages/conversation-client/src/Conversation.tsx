@@ -60,6 +60,7 @@ import { useTheme } from "./use-theme.ts";
 import { useLocale } from "./i18n/use-locale.ts";
 import { AgentAvatarProvider } from "./AgentAvatar.tsx";
 import { LocaleProvider } from "./i18n/locale-context.tsx";
+import { StopLatchBanner } from "./StopLatchBanner.tsx";
 import { useConnectionStatus } from "./use-connection-status.ts";
 import { ConnectionNotice } from "./connection-notice.tsx";
 import { useActiveModel } from "./use-active-model.ts";
@@ -1080,6 +1081,7 @@ export function Conversation({
         onOpenInbox={() => appIntents.clickIntent("inbox.open")}
         canvasMark={<CanvasMark canvas={canvas} />}
       />
+      <StopLatchBanner client={client} refreshKey={`${inboxTick}:${connection.state}`} />
       <ConnectionNotice
         status={connection}
         onCheckNow={connection.checkNow}

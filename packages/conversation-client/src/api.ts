@@ -2315,6 +2315,16 @@ export class GatewayClient {
    * that was displayed, so a payload that changed between display and decision is refused rather than
    * executed. This is the only route that can start a command, and it takes a decision from a user.
    */
+  /** Whether an emergency stop is still holding new work back. */
+  stopState(): Promise<{ stopped: boolean; requestedAt?: string }> {
+    return this.#call("GET", "/stop");
+  }
+
+  /** Lets new work start again after an emergency stop. Nothing that was stopped is restarted. */
+  resumeAfterStop(): Promise<{ stopped: boolean; resumed: boolean }> {
+    return this.#call("POST", "/stop/resume");
+  }
+
   /** The permissions the person asked to have remembered. */
   permissionGrants(): Promise<{ grants: PermissionGrant[] }> {
     return this.#call("GET", "/permission-grants");

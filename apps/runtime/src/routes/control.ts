@@ -6,7 +6,7 @@ import {
 import { listPermissionGrants, revokePermissionGrant } from "@clarkcant/core";
 import { appendAuditEvent, getWorkRun } from "@clarkcant/storage";
 
-import { performEmergencyStop } from "../application/emergency-stop.ts";
+import { performEmergencyStop, resumeAfterEmergencyStop, stopHolding } from "../application/emergency-stop.ts";
 import { checkGitObservation, previewSelectedPatch } from "../git-observation.ts";
 import { previewReadmeDraft, reviewReadmeDraft, undoReadmeDraft } from "../readme-review.ts";
 import { agentNameOf, bringAgentChanges, canBringIn, readAgentChanges, takeOutAgentChanges } from "../coding-agents/bring.ts";
@@ -78,6 +78,21 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       memoryLearning: services.memoryLearning,
     });
     return json(200, { ok: true, stopped });
+  }
+
+  // Whether a stop is still holding new work back, and lifting it. Lifting is the person's alone (`isPersonOnlyRoute`).
+  if (request.method === "GET" && request.path === "/stop") {
+    const holding = stopHolding(runtime.db, runtime.identity.nodeId);
+    return json(200, holding === undefined ? { stopped: false } : { stopped: true, ...holding });
+  }
+  if (request.method === "POST" && request.path === "/stop/resume") {
+    const resumed = resumeAfterEmergencyStop({
+      db: runtime.db,
+      ownerPrincipalId: runtime.identity.ownerPrincipalId,
+      nodeId: runtime.identity.nodeId,
+      newId: services.conductor.newId,
+    });
+    return json(200, { stopped: false, resumed });
   }
 
   /*
@@ -386,6 +401,10 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       const words = agentTexts(ownerLocale(runtime));
       appendHostReply(services, { conversationId, at, text: (decision === "granted" ? words.requestGranted : words.requestDenied)(agent) });
       return json(200, { decision, taskId, redispatched: false, timeline: buildTimeline(services, { conversationId }) });
+    }
+    // Refused before the approval is used, so it is still there to answer once new work is allowed again.
+    if (decision === "granted" && stopHolding(runtime.db, runtime.identity.nodeId) !== undefined) {
+      return fail(409, "EMERGENCY_STOPPED", "an emergency stop is holding new work back; nothing was decided, so resume first");
     }
     const decided = decideTaskApprovalForNode(
       {

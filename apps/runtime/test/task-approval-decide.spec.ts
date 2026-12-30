@@ -18,6 +18,7 @@ import {
   applyTaskEvent,
   createTask,
   registerCapability,
+  requestEmergencyStop,
   writeRegisteredPreference,
   type ConductorDeps,
 } from "@clarkcant/core";
@@ -509,6 +510,34 @@ describe("deciding an approval a dispatched task raised", () => {
     expect(workerCalls).toBe(1);
     expect(settled).toEqual([{ outcome: "succeeded", message: "đã ghi file" }]);
     expect(getTask(node.conductor.db, task.taskId)?.state).toBe("succeeded");
+  });
+});
+
+describe("an emergency stop", () => {
+  it("lets no worker start for any task until it is lifted", async () => {
+    node = testNode();
+    const settled: { outcome: string; message: string }[] = [];
+    let workerCalled = false;
+    const dispatcher = createTaskDispatcher({
+      conductor: node.conductor,
+      projectRoots: () => [],
+      ownedRoots: () => [],
+      ownerPrincipalId: () => PRINCIPAL.principalId,
+      onSettled: (input) => settled.push({ outcome: input.outcome, message: input.message }),
+      runWorker: async () => {
+        workerCalled = true;
+        return fakeWorkerResult([]);
+      },
+    });
+    const task = dispatchedTask(node.conductor, node.runtime.identity.nodeId);
+    requestEmergencyStop(node.conductor, { scope: "all", reason: "test" });
+
+    dispatcher.dispatch({ taskId: task.taskId, capabilityRef: CAPABILITY_REF, executionNodeId: node.runtime.identity.nodeId });
+    await vi_flush();
+
+    expect(workerCalled).toBe(false);
+    expect(settled).toEqual([expect.objectContaining({ outcome: "failed", message: expect.stringContaining("emergency stop") })]);
+    expect(oneRow(node.runtime.db, "SELECT approval_id FROM approvals WHERE task_id = ?", task.taskId)).toBeUndefined();
   });
 });
 

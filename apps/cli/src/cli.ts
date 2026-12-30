@@ -70,7 +70,8 @@ Commands:
   conversations                        List conversations
   new [title]                          Create a conversation
   read <conversationId>                Print a conversation
-  stop                                 Emergency stop: interrupt turns, kill running work
+  stop                                 Emergency stop: interrupt turns, kill running work, hold new work
+  resume                               Let new automations and tasks start again after a stop
   web code [--label <name>] [--origin <url>]
                                        A single-use link that signs a browser in to this node
   web sessions                         Browsers signed in to this node
@@ -335,7 +336,12 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       }
       case "stop": {
         const stopped = expectOk(await call("POST", "/stop"));
-        print(stopped, () => "Stopped. Running turns, commands and background work on the node were asked to end.");
+        print(stopped, () => "Stopped. Running turns, commands and background work on the node were asked to end. New automations and tasks wait until you run: clarkcant resume");
+        return 0;
+      }
+      case "resume": {
+        const resumed = expectOk(await call("POST", "/stop/resume")) as { resumed?: boolean };
+        print(resumed, () => (resumed.resumed === true ? "Resumed. New automations and tasks can start again." : "Nothing was stopped."));
         return 0;
       }
       case "api": {

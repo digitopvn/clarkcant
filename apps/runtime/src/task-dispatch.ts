@@ -24,6 +24,7 @@ import {
 } from "@clarkcant/contracts";
 import {
   acquireLease,
+  emergencyStopActive,
   applyTaskEvent,
   approvalAuthorizes,
   cancelTask,
@@ -930,6 +931,11 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     // Asked to stop while it waited for a slot: it never gets a worker, and the stop is confirmed by the refusal.
     if (task.state === "cancel_requested") {
       await refuse(job, { code: "stopped-before-start" });
+      return;
+    }
+    // Every run passes here, whoever asked for it: a timer, a signal, a peer, an approval or a sentence.
+    if (emergencyStopActive(coordination()).active) {
+      await refuse(job, { code: "emergency-stopped" });
       return;
     }
     reported.delete(job.taskId);

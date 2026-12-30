@@ -780,10 +780,21 @@ export function openApiDocument(): Record<string, unknown> {
         },
       },
       "/stop": {
+        get: {
+          summary: "Whether an emergency stop is holding new work back",
+          responses: { "200": ok("{ stopped, requestedAt? }"), ...refusals },
+        },
         post: {
           summary: "Emergency stop",
-          description: "Kills running commands, interrupts turns and stops background work and package jobs on this node.",
+          description: "Kills running commands, interrupts turns and stops background work and package jobs on this node. New automations and tasks are refused until resumed.",
           responses: { "200": ok("{ ok, stopped }"), ...refusals },
+        },
+      },
+      "/stop/resume": {
+        post: {
+          summary: "Allow new work again after an emergency stop",
+          description: "The person's own surface only. It restarts nothing that was stopped.",
+          responses: { "200": ok("{ stopped, resumed }"), ...refusals },
         },
       },
     },

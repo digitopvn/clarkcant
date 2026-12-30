@@ -152,6 +152,9 @@ export interface HostText {
     refused: (summary: string, because: string, refusal: string) => string;
     refusedTitle: string;
     notStartedTitle: string;
+    /** A run that came due while an emergency stop was holding new work back. */
+    heldByStop: (summary: string, because: string) => string;
+    heldByStopTitle: string;
     /** The error itself goes to the node's log and the run's record, never into this sentence. */
     notStarted: (summary: string | undefined, because: string) => string;
     remind: (summary: string, message: string) => string;
@@ -787,6 +790,9 @@ const VI: HostText = {
     refused: (summary, because, refusal) => `Việc tự động "${summary}" không chạy cho ${because}: ${refusal}.`,
     refusedTitle: "Việc tự động bị từ chối",
     notStartedTitle: "Việc tự động không bắt đầu được",
+    heldByStop: (summary, because) =>
+      `Việc tự động "${summary}" không chạy cho ${because} vì bạn đã dừng mọi việc và chưa cho chạy lại. Lần này sẽ không chạy bù; việc tự động vẫn được giữ nguyên.`,
+    heldByStopTitle: "Việc tự động bị giữ vì đang dừng",
     notStarted: (summary, because) =>
       summary === undefined
         ? `Lần chạy cho ${because} không bắt đầu được vì có lỗi. Lần này sẽ không chạy lại.`
@@ -1359,6 +1365,9 @@ const EN: HostText = {
     refused: (summary, because, refusal) => `The automation "${summary}" did not run for ${because}: ${refusal}.`,
     refusedTitle: "An automation was refused",
     notStartedTitle: "An automation could not start",
+    heldByStop: (summary, because) =>
+      `The automation "${summary}" did not run for ${because}: you stopped everything and have not resumed yet. This run will not be made up later; the automation itself is kept.`,
+    heldByStopTitle: "An automation was held by a stop",
     notStarted: (summary, because) =>
       summary === undefined
         ? `The run for ${because} could not start because something went wrong. It will not be retried.`
