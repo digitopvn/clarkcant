@@ -17,13 +17,16 @@ export function DraftedWidget({
   conversationId,
   instanceId,
   onReturn,
+  savedRevision,
   children,
 }: {
   store: DraftStore;
   conversationId: string;
   instanceId: string;
-  /** Called when the person comes back to the page, to read what another window may have changed. */
+  /** Called when what another window may have changed is to be read again: the page is returned to, or a note was saved. */
   onReturn?: (() => void) | undefined;
+  /** The saved version a note is drawn over. The node can say it changed while the person never leaves the page. */
+  savedRevision?: unknown;
   children: (held: HeldDraft) => ReactElement;
 }): ReactElement {
   const t = useT();
@@ -44,6 +47,10 @@ export function DraftedWidget({
       document.removeEventListener("visibilitychange", back);
     };
   }, []);
+  // A save made elsewhere drops the node's one draft, so words still held here have to be kept there again.
+  useEffect(() => {
+    if (savedRevision !== undefined) returned.current?.();
+  }, [savedRevision]);
 
   if (held.status === "loading") {
     return (

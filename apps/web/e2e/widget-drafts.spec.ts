@@ -84,16 +84,18 @@ test("a Save typed over an older note is held for the person, and neither window
   kept = draftKept(other);
   await otherNote.locator("textarea").fill("Chữ mới hơn ở cửa sổ hai");
   await kept;
+  // That save drops the node's one draft, so the first window keeps its own words there again.
+  const keptAgain = draftKept(page);
   await otherNote.getByRole("button", { name: "Lưu", exact: true }).click();
   await expect(otherNote.locator("[data-note-status]")).toHaveAttribute("data-note-status", "saved");
 
-  // The first window has not read anything since, so it still offers Save over the older note.
-  await note.getByRole("button", { name: "Lưu", exact: true }).click();
+  // The node tells the first window of that save, with no press or reload: it shows both and offers no plain Save.
   await expect(note.locator("[data-note-status]")).toHaveAttribute("data-note-status", "conflict");
   await expect(note.locator("[data-note-newer]")).toContainText("Chữ mới hơn ở cửa sổ hai");
   await expect(area).toHaveValue("Chữ cũ ở cửa sổ một");
   await expect(note.getByRole("button", { name: "Lưu", exact: true })).toHaveCount(0);
   // The node keeps one draft per widget, so the second window reads the held words beside the note it saved.
+  await keptAgain;
   await other.reload();
   await expect(otherNote.locator("textarea")).toHaveValue("Chữ cũ ở cửa sổ một", { timeout: 20_000 });
   await expect(otherNote.locator("[data-note-newer]")).toContainText("Chữ mới hơn ở cửa sổ hai");

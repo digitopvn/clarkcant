@@ -136,16 +136,16 @@ test("Save pressed twice does not carry on to save over a note that was saved el
   await other.close();
 
   await page.bringToFront();
-  await note.locator("textarea").hover();
-  await page.mouse.wheel(0, 4_000);
-  await page.waitForTimeout(500);
-  const spot = middle(await box(note.getByRole("button", { name: "Lưu", exact: true })));
-  await page.mouse.click(spot.x, spot.y);
-  await page.waitForTimeout(400);
+  // The node has told this window of that save, so where Save stood the choice to save over it now does. Pressed twice,
+  // as somebody who had been reaching for Save would, neither press replaces the newer words.
   const mine = note.getByRole("button", { name: "Lưu bản của tôi" });
-  await expect(mine).toBeVisible();
-  // Where the choice stands depends on the fonts of the machine; a second press reaching it too soon does nothing wherever it is.
+  await expect(mine).toBeVisible({ timeout: 20_000 });
+  // The transcript follows its end as the card grows, without being scrolled there.
+  await expect(mine).toBeInViewport({ ratio: 1 });
+  await page.waitForTimeout(500);
   const choice = middle(await box(mine));
+  await page.mouse.click(choice.x, choice.y);
+  await page.waitForTimeout(400);
   await page.mouse.click(choice.x, choice.y);
   await page.waitForTimeout(1_000);
   await expect(note.locator("[data-note-status]")).toHaveAttribute("data-note-status", "conflict");

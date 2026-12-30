@@ -1046,6 +1046,7 @@ export function useSurfaceRenderer({
               store={drafts}
               conversationId={conversationId}
               instanceId={instance.instanceId}
+              savedRevision={isNote ? instance.state?.revision : undefined}
               onReturn={() => {
                 // With nothing typed there is nothing whose standing could have changed.
                 if (drafts.snapshot(conversationId, instance.instanceId).draft === undefined) return;
