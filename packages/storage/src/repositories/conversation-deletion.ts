@@ -38,10 +38,19 @@ export function deleteConversationRows(db: Database, id: string, artifactInstanc
     UNION SELECT instance_id FROM widget_semantic_state WHERE conversation_id = ?`).all(id, id, id) as {instance_id: string}[];
   const tasks = "SELECT task_id FROM tasks WHERE conversation_id = ?";
   const runs = `SELECT run_id FROM runs WHERE task_id IN (${tasks})`;
+  // Approvals are named by a task of this conversation or by a card in its messages (a command or tool question has
+  // no task). What was kept beside them holds command words and goal text, so it goes before the rows that name it.
+  const approvals = `SELECT approval_id FROM approvals WHERE task_id IN (${tasks})
+    UNION SELECT card.atom FROM messages, json_tree(messages.document) AS card
+      WHERE messages.conversation_id = ? AND card.key = 'approvalId'`;
+  for (const table of ["approval_intents", "permission_grant_offers", "approvals"]) {
+    db.prepare(`DELETE FROM ${table} WHERE approval_id IN (${approvals})`).run(id, id);
+  }
+  // A permission for this conversation alone can never apply again. A standing one is the person's and stays.
+  db.prepare("DELETE FROM permission_grants WHERE json_extract(document, '$.conversationId') = ?").run(id);
   db.prepare("DELETE FROM conditional_documents WHERE document_id IN (SELECT ? || task_id FROM tasks WHERE conversation_id = ?)")
     .run(README_RECOVERY_PREFIX, id);
   for (const sql of [
-    `DELETE FROM approvals WHERE task_id IN (${tasks})`,
     `DELETE FROM evidence WHERE run_id IN (${runs})`,
     `DELETE FROM task_artifacts WHERE task_id IN (${tasks})`,
     `DELETE FROM task_routes WHERE task_id IN (${tasks})`,
