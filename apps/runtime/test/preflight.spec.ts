@@ -482,7 +482,8 @@ describe("asking for a browser sign-in code through the CLI", () => {
     "docker compose exec clarkcant grep clarkcant web code notes",
     "sudo -u clark echo clarkcant web code",
   ])("leaves other commands alone: %s", (command) => {
-    expect(asksForSignInCode(command)).toBe(false);
+    // These are POSIX shell lines; Windows reads comments and here-documents differently.
+    expect(asksForSignInCode(command, "linux")).toBe(false);
   });
 
   it("answers a coding agent no, without putting the question to the person", async () => {
