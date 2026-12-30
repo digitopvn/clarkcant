@@ -1,4 +1,4 @@
-import { isAbsolute, relative, resolve } from "node:path";
+import { relative, resolve } from "node:path";
 
 import {
   GRANTABLE_EFFECT_CATEGORIES,
@@ -15,7 +15,7 @@ import {
 import { type Database, allRows, oneRow } from "@clarkcant/storage";
 
 import { type ExecutionQuestion, type PolicyDecision, decideExecution, grantMayAnswer } from "./execution-policy.ts";
-import { programName, readShellLine } from "./shell-words.ts";
+import { readShellLine } from "./shell-words.ts";
 
 /**
  * Remembered permission: offered on a host card, stored by the person's answer, and read at the moment of the next
@@ -50,36 +50,16 @@ export function commandGrantSubject(command: string, cwd: string, platform: Node
   return { kind: "command", root: resolve(cwd), words: [...words] };
 }
 
-function inside(root: string, target: string): boolean {
-  const rel = relative(root, resolve(target));
-  return rel === "" || (rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\") && !isAbsolute(rel));
-}
-
-/** Programs whose other words name the file they run. */
-const INTERPRETERS = /^(sh|bash|zsh|dash|ksh|fish|source|\.|node|deno|bun|python[\d.]*|ruby|perl|php|pwsh|powershell|cmd)$/;
-
-/**
- * Whether these words name a file by where they run, so that the same words in a folder below mean another file.
- * cmd.exe also looks for a bare program name in the current folder before anywhere else.
- */
-function dependsOnFolder(words: readonly string[], platform: NodeJS.Platform): boolean {
-  const program = words[0] ?? "";
-  const located = isAbsolute(program) || program.startsWith("~/") || (platform === "win32" && /^[a-z]:[\\/]/i.test(program));
-  if (!located && (platform === "win32" || /[/\\]/.test(program) || program.startsWith("~"))) return true;
-  if (INTERPRETERS.test(programName(program))) return true;
-  return words.slice(1).some((word) => /(^|=)\.\.?([/\\]|$)/.test(word));
-}
-
 /** Whether a grant's subject covers what is about to run. */
 export function grantCovers(subject: GrantSubject, use: GrantUse, platform: NodeJS.Platform = process.platform): boolean {
   if (subject.kind === "capability") {
     return use.kind === "capability" && use.capabilityRef === subject.capabilityRef && use.generation === subject.generation;
   }
-  if (use.kind !== "command" || !inside(subject.root, use.cwd)) return false;
+  // The same folder only: the same words elsewhere can run another script, package or Makefile.
+  if (use.kind !== "command" || relative(subject.root, resolve(use.cwd)) !== "") return false;
   const words = plainWords(use.command, platform);
   if (words === undefined || words.length !== subject.words.length) return false;
-  if (!subject.words.every((word, index) => words[index] === word)) return false;
-  return !dependsOnFolder(words, platform) || relative(subject.root, resolve(use.cwd)) === "";
+  return subject.words.every((word, index) => words[index] === word);
 }
 
 /**

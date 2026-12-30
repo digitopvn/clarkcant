@@ -51,10 +51,11 @@ const decide = (command: string, change: Partial<ExecutionQuestion> = {}, conver
   decideWithGrants({ db, principalId: PRINCIPAL, now, conversationId }, question(category, change), { kind: "command", command, cwd }).kind;
 
 describe("what a remembered command covers", () => {
-  it("covers the same words in that folder and below, and nothing else", () => {
+  it("covers the same words in that folder, and nothing else", () => {
     remember("git push origin main", "standing");
     expect(decide("git push origin main")).toBe("execute");
-    expect(decide("git  push 'origin' main 2>&1", {}, "conv_b", `${REPO}/packages/one`)).toBe("execute");
+    expect(decide("git  push 'origin' main 2>&1", {}, "conv_b")).toBe("execute");
+    expect(decide("git push origin main", {}, "conv_a", `${REPO}/packages/one`)).toBe("ask");
     for (const other of [
       "git push origin feature",
       "git push evil.example:steal main",
@@ -75,12 +76,13 @@ describe("what a remembered command covers", () => {
     ["docker push example.com/img", "docker push evil.example.com/img"],
     ["npm publish", "npm publish ../other-project"],
     ["node deploy.js --env staging", "node deploy.js --env staging --force"],
+    ["make deploy", "make deploy prod"],
   ])("does not stretch %s to %s", (answered, other) => {
     remember(answered, "standing");
     expect(decide(other)).toBe("ask");
   });
 
-  it.each(["./deploy.sh", "scripts/deploy.sh --now", "bash ./deploy.sh", "bash deploy.sh", "node deploy.js", "npm publish ../pkg"])(
+  it.each(["./deploy.sh", "scripts/deploy.sh --now", "bash deploy.sh", "sudo sh deploy.sh", "env bash x.sh", "nohup node server.js", "make deploy", "npm publish"])(
     "keeps %s to the folder it was answered in, where those words name that file",
     (command) => {
       const subject = commandGrantSubject(command, REPO, "linux")!;
@@ -88,12 +90,6 @@ describe("what a remembered command covers", () => {
       expect(grantCovers(subject, { kind: "command", command, cwd: `${REPO}/sub` }, "linux")).toBe(false);
     },
   );
-
-  it("keeps a bare program name to its folder on Windows, which looks there first", () => {
-    const subject = commandGrantSubject("git push", REPO, "win32")!;
-    expect(grantCovers(subject, { kind: "command", command: "git push", cwd: `${REPO}/sub` }, "win32")).toBe(false);
-    expect(grantCovers(subject, { kind: "command", command: "git push", cwd: `${REPO}/sub` }, "linux")).toBe(true);
-  });
 
   it("offers nothing for a line that is not one plain command", () => {
     for (const command of [

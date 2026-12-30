@@ -235,6 +235,8 @@ const CURL_READ: FlagSpec = {
 
 /** A value that names a file to send, or a format that writes one. */
 const curlValueActs = ([name, value]: [string, string]): boolean =>
+  // `--url @file` requests every line of the file.
+  (name === "url" && value.startsWith("@")) ||
   ((name === "H" || name === "header") && value.startsWith("@")) ||
   ((name === "w" || name === "write-out") && (value.startsWith("@") || value.includes("%output")));
 
@@ -246,7 +248,9 @@ const WGET_READ: FlagSpec = {
 };
 
 /** wget's `-nv`, `-nc` and the like are one flag each, not a bundle. */
-const wgetArgs = (args: readonly string[]): readonly string[] => args.filter((arg) => !/^-n[vcdHp]$/.test(arg));
+const wgetArgs = (args: readonly string[]): readonly string[] =>
+  // After `-O` the same word is the name of the file to write.
+  args.filter((arg, index) => !/^-n[vcdHp]$/.test(arg) || /^(-[a-zA-Z]*O|--output-document)$/.test(args[index - 1] ?? ""));
 
 /** Whether a fetch prints or saves what it got and sends nothing of this machine's. */
 export function savesAFetch(words: readonly string[]): boolean {
@@ -309,9 +313,10 @@ export function onlyReads(segment: ShellSegment, platform: NodeJS.Platform): boo
     case "find":
       return findReads(args);
     case "tree":
-      return readArgs(args, {
+      // tree takes the value of -L, -I and -P from the next word and reads on through the bundle, so `-Po name` writes
+      // a file. Only the lone flag and its value are understood.
+      return readArgs(args.filter((arg, index) => !/^-[LIP]$/.test(arg) && !(/^-[LIP]$/.test(args[index - 1] ?? "") && !arg.startsWith("-"))), {
         short: "aAdfFghinpsuxCDJNSl",
-        shortValue: "LIP",
         long: "dirsfirst prune gitignore noreport",
         longValue: "filelimit",
       }) !== undefined;
@@ -329,7 +334,8 @@ export function onlyReads(segment: ShellSegment, platform: NodeJS.Platform): boo
         }) !== undefined
       );
     case "uniq": {
-      // A second name is the file it writes to.
+      // A second name is the file it writes to, and a pattern can become two names.
+      if (segment.expands) return false;
       const read = readArgs(args, {
         short: "cdDiuz",
         shortValue: "fsw",
@@ -376,9 +382,11 @@ export function onlyReads(segment: ShellSegment, platform: NodeJS.Platform): boo
       return read !== undefined && !read.values.some(curlValueActs);
     }
     case "wget": {
-      // A plain fetch is a read, as this node has always counted it; naming a file to write is not.
+      // wget saves what it fetches unless it is told to print it, or only to look.
       const read = readArgs(wgetArgs(args), WGET_READ);
-      return read !== undefined && read.values.every(([name, value]) => (name !== "O" && name !== "output-document") || value === "-");
+      if (read === undefined) return false;
+      const outputs = read.values.filter(([name]) => name === "O" || name === "output-document");
+      return outputs.length === 0 ? args.includes("--spider") : outputs.every(([, value]) => value === "-");
     }
     default:
       return false;

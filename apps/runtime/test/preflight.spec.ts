@@ -156,7 +156,9 @@ describe("what a command looks like", () => {
     // The family is still worth knowing: it says what the command reaches, not what it changes.
     expect(fetched.commandClass).toBe("network");
 
-    expect(classifyCommand("wget -q https://example.com/page").effectCategory).toBe("read");
+    expect(classifyCommand("wget -qO- https://example.com/page").effectCategory).toBe("read");
+    // Without that, wget saves a file.
+    expect(classifyCommand("wget -q https://example.com/page").effectCategory).toBe("local-write");
 
     // Sending something is still a write, in every spelling a person or a model reaches for.
     expect(classifyCommand("curl -X POST -d @body.json https://example.com").effectCategory).toBe("external-write");
@@ -408,4 +410,13 @@ describe("a command the reader cannot follow is neither a read nor hides a delet
   ])("still reads: %j", (command) => {
     expect(category(command)).toBe("read");
   });
+});
+
+describe("commands that look like reads and write", () => {
+  it.each(["tree -Po zz victim", "tree -Io zz victim", "uniq f*", "uniq data/*", "uniq -c x?", "uniq a[12]", "curl --url @urls.txt", "wget https://example.com/x", "wget -O -nv - https://example.com/x"])(
+    "does not classify %s as a read",
+    (command) => {
+      expect(classifyCommand(command).category).not.toBe("read");
+    },
+  );
 });
