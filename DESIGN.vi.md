@@ -506,6 +506,11 @@ Trang mở từ một node chỉ cần một thứ trước tiên: mã lấy t�
 
 Các tương tác dưới đây áp dụng khi mở chat. Giữ lịch sử, bản nháp, tệp đính kèm và lệnh dùng được khi tắt giọng nói. Mở chat để tiếp tục cùng công việc mà không lặp lại thao tác.
 
+Tin nhắn đã gõ mà chưa gửi vẫn còn sau khi ứng dụng desktop thoát rồi mở lại. Nó chỉ hiện lại đúng trên home và cuộc trò
+chuyện nơi nó được viết, và trên màn hình bắt đầu nếu đó là tin nhắn đầu tiên. Nó nằm trong hồ sơ ứng dụng trên máy đó:
+không có gì được tải lên hay gửi đi vì nó, và chỉ tên tệp được giữ, không bao giờ giữ đường dẫn hay nội dung. Tin nhắn đã
+gửi hoặc đã xóa thì không quay lại.
+
 ### 6.1 Header
 
 Header mặc định chỉ nên có:

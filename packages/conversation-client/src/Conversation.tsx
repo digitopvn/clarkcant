@@ -127,6 +127,11 @@ export interface ConversationProps {
   client: GatewayClient;
   /** Pre-existing conversation, or `undefined` to create one on first send. */
   conversationId?: string;
+  /**
+   * The home the desktop shell handed this window over for. With it, the message being written is kept in this profile
+   * through a restart, for this home only. A browser is not handed one.
+   */
+  homeId?: string;
   /** Injected so tests can assert behaviour without waiting on a wall clock. */
   onTimelineChange?: (timeline: Timeline) => void;
   /** Called once a conversation exists, so the host can remember it across reloads. */
@@ -195,6 +200,7 @@ export function Conversation({
   client,
   localPhotos,
   conversationId: initialConversationId,
+  homeId,
   onTimelineChange,
   onConversationReady,
   onSessionReset,
@@ -288,8 +294,9 @@ export function Conversation({
   const [inboxTick, setInboxTick] = useState(0);
   /** Bumped when a notice changed from outside the inbox panel (a sentence), so an open panel reads again. */
   const [inboxPanelRefresh, setInboxPanelRefresh] = useState(0);
-  /** What a browser signed in from another computer was writing here before it was reloaded or signed in again. */
-  const remembered = useRememberedDraft(client.isWebSession, initialConversationId);
+  /** What was being written here before a reload, a sign-in or a restart of the desktop app. */
+  const keeping = { webSession: client.isWebSession, homeId };
+  const remembered = useRememberedDraft(keeping, initialConversationId);
   const [draft, setDraft] = useState(remembered.text);
   /** The draft as last drawn, for a send whose late answer has to know whether it was edited since (`readDraft`). */
   const draftNow = useRef(draft);
@@ -357,7 +364,7 @@ export function Conversation({
   /** When the command being carried out was sent or began to be said: it is about the tray as it was then. */
   const trayAskedAt = useRef<number | undefined>(undefined);
 
-  useSavedDraft({ enabled: client.isWebSession, client, conversationId, text: draft, chips, remembered: remembered.chips, dispatchChips });
+  useSavedDraft({ keeping, client, conversationId, text: draft, chips, remembered: remembered.chips, dispatchChips });
 
   /** The chips as last drawn, for a send whose late answer has to know which were attached since (`readChips`). */
   const chipsNow = useRef(chips);

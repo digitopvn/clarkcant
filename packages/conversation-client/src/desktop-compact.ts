@@ -53,6 +53,8 @@ export type WindowStateAnswer =
 export interface SessionHandover {
   baseUrl: string;
   token: string;
+  /** The home the token belongs to. A shell from before this field does not say, and no draft is then kept. */
+  homeId?: string;
 }
 
 /**
@@ -354,10 +356,10 @@ function readSession(answer: unknown): SessionHandover | undefined {
 
   const session = envelope.session;
   if (typeof session !== "object" || session === null) return undefined;
-  const { baseUrl, token } = session as { baseUrl?: unknown; token?: unknown };
+  const { baseUrl, token, homeId } = session as { baseUrl?: unknown; token?: unknown; homeId?: unknown };
   if (typeof baseUrl !== "string" || baseUrl.length === 0) return undefined;
   if (typeof token !== "string" || token.length === 0) return undefined;
-  return { baseUrl, token };
+  return { baseUrl, token, ...(typeof homeId === "string" && homeId !== "" ? { homeId } : {}) };
 }
 
 /**

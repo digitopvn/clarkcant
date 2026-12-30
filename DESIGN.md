@@ -508,6 +508,11 @@ A page opened from a node needs one thing first: a code from the computer Clark 
 
 The following interactions apply when chat is open. Keep its history, drafts, attachments and commands usable without voice. Opening chat returns to the same work without repeating any action.
 
+A message written and not sent is still there after the desktop app exits and starts again. It comes back only on the home
+and conversation it was written in, and in the start screen for a first message. It stays in that computer's app profile:
+nothing is uploaded or sent because of it, and only the names of its files are kept, never a path or the contents. A
+message sent or cleared does not come back.
+
 ### 6.1 Header
 
 The default header should only have:
