@@ -16,7 +16,10 @@ import {
 } from "@clarkcant/contracts";
 import {
   type ApprovalRecord,
-  decideExecution,
+  type ExecutionQuestion,
+  decideWithGrants,
+  grantOfferFor,
+  saveGrantOffer,
   getCapability,
   readExecutionPolicy,
   recordEffectExecution,
@@ -451,7 +454,7 @@ export async function invokeCapability(
   const operationDigest = capabilityDigest(request.ref, request.args, context);
   const description = `${descriptor.summary} (${request.ref}, ${request.source})`;
   const policy = readExecutionPolicy({ db: deps.db, now }, deps.principalId);
-  const policyDecision = decideExecution({
+  const policyQuestion: ExecutionQuestion = {
     policy,
     action: { kind: "effect", category: descriptor.effectCategory, operationDigest },
     // A click, a sentence or a spoken command is the person asking; the policy still decides whether that is
@@ -463,7 +466,12 @@ export async function invokeCapability(
         : request.origin === undefined
           ? { kind: "interactive" }
           : { kind: "interactive", origin: request.origin },
-  });
+  };
+  const policyDecision = decideWithGrants(
+    { db: deps.db, principalId: deps.principalId, now, ...(request.conversationId === undefined ? {} : { conversationId: request.conversationId }) },
+    policyQuestion,
+    { kind: "capability", capabilityRef: request.ref, generation: served.generationId },
+  );
   // An approval answers the policy's question; it does not outrank a refusal the person set after the card was shown.
   const decided =
     approvedBy === undefined || policyDecision.kind === "deny"
@@ -514,6 +522,8 @@ export async function invokeCapability(
           ttlMs: APPROVAL_TTL_MS,
         },
       );
+      const offer = grantOfferFor(policyQuestion, { kind: "capability", capabilityRef: request.ref, generation: served.generationId });
+      if (offer !== undefined) saveGrantOffer(deps.db, { approvalId: approval.approvalId, principalId: deps.principalId, offer });
       return {
         approval,
         card: {
@@ -528,6 +538,7 @@ export async function invokeCapability(
           decider: approval.decider,
           decision: approval.decision,
           ...(request.origin === undefined ? {} : { origin: request.origin }),
+          ...(offer === undefined ? {} : { remember: offer }),
         } as Extract<MessageBlock, { type: "approval-card" }>,
       };
     };

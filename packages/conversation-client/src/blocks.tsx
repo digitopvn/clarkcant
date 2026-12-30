@@ -8,7 +8,7 @@ import {
   modelNoteSchema,
   referenceBlockSchema,
   referenceToken,
-  type ApprovalStanding,
+  type ApprovalStanding, type GrantScope,
   type AttachmentRef,
   type CommandCardAction,
   type DiagnosticLine,
@@ -53,6 +53,7 @@ import { FeedbackCardBlock } from "./feedback-card.tsx";
 import { StandingAnswerButton, StandingAnswerNote } from "./approval-standing.tsx";
 import { PackageReach, readReach } from "./package-reach.tsx";
 import { askedByKey } from "./turn-origin-words.ts";
+import { RememberAnswerButtons, RememberAnswerNote } from "./approval-remember.tsx";
 import { effectCategoryLabels } from "./inbox/inbox-model.ts";
 import { UnloadedPartsNote } from "./unloaded-parts.tsx";
 import { UnreadListingFieldsNote, readUnreadFields } from "./unread-listing-fields.tsx";
@@ -606,7 +607,7 @@ export interface BlockActions extends ModelPickerPort {
   websitePreview?: WebsitePreviewActions;
   /** Opens Settings where a model is added or its key replaced. Absent, a card that needs one only says so. */
   onOpenModelSettings?: () => void;
-  onApprovalDecide?: (input: { approvalId: string; digest: string; decision: "granted" | "denied"; standing?: ApprovalStanding }) => void;
+  onApprovalDecide?: (input: { approvalId: string; digest: string; decision: "granted" | "denied"; standing?: ApprovalStanding; remember?: GrantScope }) => void;
   /**
    * A secret the person typed, on its way to the node and nowhere else.
    *
@@ -1178,6 +1179,7 @@ export function ApprovalCardBlock({
           </p>
         ) : null}
         {decision === "pending" && !decided && !held ? <StandingAnswerNote digest={digest} /> : null}
+        {decision === "pending" && !decided && !held ? <RememberAnswerNote offer={block.remember} /> : null}
         {decided ? null : <NotShownHere missing={missing} />}
         {decision === "pending" && !decided ? (
           <div className="cc-card-actions">
@@ -1199,6 +1201,11 @@ export function ApprovalCardBlock({
               digest={digest}
               disabled={!canDecide || deciding || held}
               onAnswer={(standing) => actions?.onApprovalDecide?.({ approvalId, digest, decision: "granted", standing })}
+            />
+            <RememberAnswerButtons
+              offer={block.remember}
+              disabled={!canDecide || deciding || held}
+              onAnswer={(remember) => actions?.onApprovalDecide?.({ approvalId, digest, decision: "granted", remember })}
             />
             <button
               type="button"

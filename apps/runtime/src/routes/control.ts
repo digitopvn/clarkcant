@@ -1,9 +1,10 @@
 import {
   bringCodingAgentChangesSchema, codingAgentChangesRequestSchema, codingAgentChangesResponseSchema, gitObservationBindingSchema,
-  type Principal, machineSurfaceOf, movedCodingAgentChangesSchema, nowInstant, personOnlyRefusal,
+  type Instant, type Principal, machineSurfaceOf, movedCodingAgentChangesSchema, nowInstant, personOnlyRefusal,
   legacyBringCodingAgentChangesSchema, readmeReviewBindingSchema, selectedPatchRequestSchema, takeOutCodingAgentChangesSchema,
 } from "@clarkcant/contracts";
-import { getWorkRun } from "@clarkcant/storage";
+import { listPermissionGrants, revokePermissionGrant } from "@clarkcant/core";
+import { appendAuditEvent, getWorkRun } from "@clarkcant/storage";
 
 import { performEmergencyStop } from "../application/emergency-stop.ts";
 import { checkGitObservation, previewSelectedPatch } from "../git-observation.ts";
@@ -77,6 +78,28 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       memoryLearning: services.memoryLearning,
     });
     return json(200, { ok: true, stopped });
+  }
+
+  /*
+   * The permissions the person asked to have remembered. There is no route that creates one: only an answer on a host
+   * card does. Listing and revoking only ever narrow what may run unasked.
+   */
+  if (segments[0] === "permission-grants") {
+    const principalId = runtime.identity.ownerPrincipalId;
+    if (request.method === "GET" && segments.length === 1) {
+      return json(200, { grants: listPermissionGrants(runtime.db, principalId, deps.at() as Instant) });
+    }
+    if (request.method === "DELETE" && segments.length === 2) {
+      const grantId = segments[1] as string;
+      if (!revokePermissionGrant(runtime.db, { grantId, principalId, at: deps.at() as Instant })) {
+        return fail(404, "RESOURCE_NOT_FOUND", "there is no saved permission with that id");
+      }
+      appendAuditEvent(runtime.db, {
+        auditId: services.conductor.newId("audit"), principalId, nodeId: runtime.identity.nodeId, kind: "approval",
+        summary: `revoked saved permission ${grantId}`, outcome: "done", ref: grantId, at: deps.at() as Instant,
+      });
+      return json(200, { revoked: true });
+    }
   }
 
   /*

@@ -6,13 +6,14 @@ import {
   type FeedbackKind,
   type Instant,
   type MessageBlock,
+  type PermissionGrant,
   type Principal,
   type SlashCommand,
   type TypedSlashCommand,
   THINKING_LEVELS,
   appIntentNotUnderstood,
 } from "@clarkcant/contracts";
-import { readThinkingLevel, writeRegisteredPreference } from "@clarkcant/core";
+import { listPermissionGrants, readThinkingLevel, writeRegisteredPreference } from "@clarkcant/core";
 import { appendAuditEvent, getConversation, listConversations } from "@clarkcant/storage";
 
 import { type PageNow, preferredAppIntentLocale } from "../app-intents.ts";
@@ -61,6 +62,7 @@ const NOTES: Record<SlashCommand, Record<Locale, string>> = {
   tools: { vi: "Mở công cụ đã lưu, hoặc lưu widget mới nhất: /tools save", en: "Open your saved tools, or save the newest widget: /tools save" },
   tray: { vi: "Đổi những gì sẽ đi cùng tin nhắn: /tray remove 2, /tray clear", en: "Change what goes with your message: /tray remove 2, /tray clear" },
   library: { vi: "Mở thư viện những gì bạn và Clark đã tạo", en: "Open the library of what you and Clark made" },
+  policy: { vi: "Xem và thu hồi các quyền đã nhớ", en: "See and revoke remembered permissions" },
 };
 
 /** What the composer's picker says beside a command, in the person's language. */
@@ -211,6 +213,8 @@ export async function answerSlashCommand(
       return appIntentAnswer(services, input, locale);
     case "model":
       return modelAnswer(services, argument, say, card);
+    case "policy":
+      return policyAnswer(services, input.at, say, card);
   }
 }
 
@@ -242,6 +246,51 @@ function appIntentAnswer(
       // carry out, so it says so rather than claiming the screen changed.
       return { text: appIntentNotUnderstood(locale) };
   }
+}
+
+/**
+ * `/policy`: the permissions remembered for the person, each revoked with a press. Nothing is granted from here: a
+ * permission is only ever remembered from the approval card of the effect it covers.
+ */
+function policyAnswer(services: SlashServices, at: () => Instant, say: Say, card: CardOf): SlashCommandAnswer {
+  const grants = listPermissionGrants(services.runtime.db, services.runtime.identity.ownerPrincipalId, at());
+  const clip = (value: string, max: number): string => (value.length > max ? `${value.slice(0, max - 1)}…` : value);
+  const covered = (subject: PermissionGrant["subject"]): string => {
+    if (subject.kind === "capability") return say(`Công cụ ${subject.capabilityRef}`, `The ${subject.capabilityRef} tool`);
+    const command = subject.executablePrefix.join(" ");
+    return subject.exact ? command : `${command} …`;
+  };
+  const shown = grants.slice(0, 60);
+  return {
+    text:
+      grants.length === 0
+        ? say("Chưa nhớ quyền nào, nên mọi việc cần hỏi vẫn được hỏi.", "No permissions are remembered, so everything that needs asking is still asked.")
+        : say(
+            `Đang nhớ ${grants.length} quyền. Bấm “Thu hồi” để lần sau được hỏi lại.`,
+            `${grants.length} remembered permission${grants.length === 1 ? "" : "s"}. Press "Revoke" to be asked again next time.`,
+          ),
+    card: card("policy", {
+      title: say("Quyền đã nhớ", "Saved permissions"),
+      ...(grants.length > shown.length
+        ? { detail: say(`Hiện ${shown.length} quyền đầu; xem tất cả trong Cài đặt → Kiểm soát.`, `Showing the first ${shown.length}; see all in Settings → Control.`) }
+        : {}),
+      rows: shown.map((grant) => ({
+        rowId: grant.grantId,
+        label: clip(covered(grant.subject), 300),
+        note: clip(
+          [
+            ...(grant.subject.kind === "command" ? [grant.subject.root] : []),
+            grant.scope === "session"
+              ? say("trong một cuộc trò chuyện, tối đa 12 giờ", "one conversation, at most 12 hours")
+              : say("luôn cho phép", "always"),
+          ].join(" · "),
+          500,
+        ),
+        actions: [{ actionId: "revoke", label: say("Thu hồi", "Revoke"), tone: "danger" as const, action: { kind: "revoke-permission" as const, grantId: grant.grantId } }],
+      })),
+      ...(grants.length === 0 ? { empty: say("Chưa nhớ quyền nào.", "No saved permissions.") } : {}),
+    }),
+  };
 }
 
 /**

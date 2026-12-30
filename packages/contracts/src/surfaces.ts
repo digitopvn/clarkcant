@@ -1,3 +1,4 @@
+import { grantOfferSchema } from "./permission-grants.ts";
 import { z } from "zod";
 
 import { attachmentRefSchema } from "./attachments.ts";
@@ -482,6 +483,11 @@ export const approvalCardBlockSchema = z.strictObject({
    * together, and there is no second copy to drift.
    */
   payload: z.string().min(1).max(4000).optional(),
+  /**
+   * What the node offers to remember with a yes. Written by the host; the node holds its own copy and acts only on that
+   * one, so this is what the card shows and not what is granted.
+   */
+  remember: grantOfferSchema.optional(),
   effectCategory: z.enum([
     "read",
     "local-write",

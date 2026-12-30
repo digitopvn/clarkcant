@@ -8,6 +8,7 @@ import {
   type AppIntentDecision,
   type AppIntentResolution,
   type ApprovalStanding,
+  type GrantScope,
   type AttachmentRef,
   type DirectoryEntry,
   type Instant,
@@ -199,6 +200,7 @@ import { answerSlashCommand, reportArgument, slashCommandBlocks, type SlashComma
 import { indexMessages, textOfMessage } from "../session-search.ts";
 import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from "./http.ts";
 import { STANDING_NOT_OFFERED, mayAnswerForGood, readStanding } from "./approval-standing.ts";
+import { REMEMBER_NOT_OFFERED, mayRemember, readRemember, rememberApproval } from "./approval-remember.ts";
 import { exportTableCsv } from "./table-export.ts";
 import { recordTableView } from "../widget-view-reports.ts";
 import { devSessionRunning, readNodeDirectory } from "../application/widget-dev-store.ts";
@@ -1991,6 +1993,9 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     const given = readStanding(request, parsed.value.standing);
     if (!given.ok) return given.response;
     const { standing } = given;
+    const kept = readRemember(request, parsed.value.remember);
+    if (!kept.ok) return kept.response;
+    const { remember } = kept;
 
     /*
      * An approved widget action is performed by the frame on the deciding page, which is waiting for this answer and
@@ -2016,6 +2021,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       digest,
       principal,
       ...(standing === undefined ? {} : { standing }),
+      ...(remember === undefined ? {} : { remember }),
       at: at() as never,
       ...(perform === undefined ? {} : { perform }),
     });
@@ -2692,6 +2698,8 @@ export async function decideApprovalForNode(
     at: Instant;
     /** The person's answer for every later question of this kind, given with their yes on a card that offers it. */
     standing?: ApprovalStanding;
+    /** How long to remember what this card offered. The node's own stored offer says what that is. */
+    remember?: GrantScope;
     /**
      * The page that decided, when it can hand an approved widget action to the frame it shows (`WidgetPerformer`).
      * Without it an approved perform is answered "approved, nothing sent": only a live screen reaches a frame.
@@ -2741,6 +2749,7 @@ export async function decideApprovalForNode(
   const askedByRecord = askedBy === undefined ? {} : { origin: askedBy };
 
   if (input.standing !== undefined && !mayAnswerForGood(services, input)) return STANDING_NOT_OFFERED;
+  if (input.remember !== undefined && !mayRemember(services, input)) return REMEMBER_NOT_OFFERED;
   const decided = decideApproval(coordination, {
     approvalId: input.approvalId as never,
     decision: input.decision,
@@ -2749,6 +2758,13 @@ export async function decideApprovalForNode(
   });
   if (!decided.ok) return { ok: false, code: decided.code, message: decided.message };
   if (input.standing !== undefined) answerIsolationForGood(services, input);
+  if (input.remember !== undefined) {
+    const grant = rememberApproval(services, { ...input, scope: input.remember });
+    if (grant !== undefined) {
+      const words = ownerHostText(services.runtime).approvals;
+      appendHostReply(services, { conversationId: input.conversationId, text: words.permissionRemembered(grant.scope), at: input.at });
+    }
+  }
 
   /*
    * The approval is spent from here on. Whatever stops the operation, its card gets a receipt: without one it keeps

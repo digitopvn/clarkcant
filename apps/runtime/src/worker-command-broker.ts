@@ -6,6 +6,7 @@ import {
   type TaskServiceDeps,
   decideExecution,
   guardrailCovers,
+  decideWithGrants,
   markEffectUnknown,
   prepareEffect,
   recordEffectExecution,
@@ -324,11 +325,18 @@ export function createWorkerCommandBroker(input: {
       intent: input.intent,
       reach: reach.kind,
     };
+    const memory = deps.grants?.();
     const onlyIsolation = input.unisolated !== undefined && asksOnlyForIsolation(question);
     const allowed = onlyIsolation && input.unisolated?.allowed() === true;
     const decision: PolicyDecision = allowed
       ? { kind: "execute", reason: "the person allowed this task to run commands without isolation", audit: true }
-      : decideExecution(question);
+      : memory === undefined
+        ? decideExecution(question)
+        : decideWithGrants(
+            { ...memory, conversationId: input.conversationId },
+            question,
+            request.secretRef === undefined ? { kind: "command", command: envelope.command, cwd: envelope.cwd } : undefined,
+          );
     if (decision.kind === "deny") return refuse(`refused: ${decision.reason}; nothing was run`);
 
     let guarded = envelope;

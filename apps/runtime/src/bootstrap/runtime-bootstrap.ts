@@ -255,6 +255,11 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
     // that checkout by a person. How far it may go from there is `scopes`.
     resources: () => workFoldersOf(deps.services),
     scopes,
+    grants: () => ({
+      db: deps.services.runtime.db,
+      principalId: deps.services.runtime.identity.ownerPrincipalId,
+      now: () => new Date().toISOString() as Instant,
+    }),
     fallbackCwd: () => scopes.startFolder(process.cwd()),
     // The owner's interface language, read per command, for the card's description and the row a command leaves.
     language: () => ownerLocale(deps.services.runtime),

@@ -764,6 +764,21 @@ export function openApiDocument(): Record<string, unknown> {
           responses: { ...refusals, "200": ok("{ ended: true, revoked }: how many tokens were withdrawn"), "400": ok("INVALID_SCHEMA"), "404": ok("RESOURCE_NOT_FOUND") },
         },
       },
+      "/permission-grants": {
+        get: {
+          summary: "Saved permissions",
+          description: "What the person asked to have remembered from an approval card. No route creates one.",
+          responses: { "200": ok("{ grants }"), ...refusals },
+        },
+      },
+      "/permission-grants/{grantId}": {
+        delete: {
+          summary: "Revoke a saved permission",
+          description: "The next matching effect is asked about again.",
+          parameters: [{ name: "grantId", in: "path", required: true, schema: { type: "string" } }],
+          responses: { ...refusals, "200": ok("{ revoked: true }"), "404": ok("RESOURCE_NOT_FOUND") },
+        },
+      },
       "/stop": {
         post: {
           summary: "Emergency stop",

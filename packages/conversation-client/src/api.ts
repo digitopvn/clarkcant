@@ -89,7 +89,7 @@ import {
   artifactRefSchema,
   attachmentRefSchema,
   type ArtifactRef,
-  type ApprovalStanding,
+  type ApprovalStanding, type GrantScope, type PermissionGrant,
   type AttachmentRef,
   composerSuggestionsResponseSchema,
   effectReconcileResponseSchema,
@@ -2315,10 +2315,20 @@ export class GatewayClient {
    * that was displayed, so a payload that changed between display and decision is refused rather than
    * executed. This is the only route that can start a command, and it takes a decision from a user.
    */
+  /** The permissions the person asked to have remembered. */
+  permissionGrants(): Promise<{ grants: PermissionGrant[] }> {
+    return this.#call("GET", "/permission-grants");
+  }
+
+  /** Takes one back. The next effect it covered asks again. */
+  revokePermissionGrant(grantId: string): Promise<unknown> {
+    return this.#call("DELETE", `/permission-grants/${encodeURIComponent(grantId)}`);
+  }
+
   async decideApproval(
     conversationId: string,
     approvalId: string,
-    decision: { decision: "granted" | "denied"; digest: string; standing?: ApprovalStanding },
+    decision: { decision: "granted" | "denied"; digest: string; standing?: ApprovalStanding; remember?: GrantScope },
   ): Promise<{ decision: string; timeline: Timeline; outcome?: string }> {
     const answered = await this.#call<{ decision: string; timeline: Timeline; outcome?: string; perform?: unknown }>(
       "POST",

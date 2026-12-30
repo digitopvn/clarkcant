@@ -328,6 +328,8 @@ export interface HostText {
     isolationAlreadyAsked: string;
     /** The line left where the person answered it for good. */
     isolationRemembered: string;
+    /** The line left where the person asked for an answer to be remembered. */
+    permissionRemembered: (scope: "session" | "standing") => string;
     /** A command's stderr when isolation worked for this node and then did not for this command. */
     isolationFailed: string;
     /** Names a file a command left in its private home folder, which goes with the command; the name follows. */
@@ -961,6 +963,10 @@ const VI: HostText = {
       "và họ chưa trả lời. Đừng gọi thêm lệnh trong lượt này. Khi họ duyệt thẻ đó, cuộc trò chuyện tự tiếp tục và bạn đề xuất lại lệnh này.",
     isolationRemembered:
       "Từ giờ Clark chạy lệnh trên máy này mà không hỏi lại về việc cô lập. Bạn đổi lại được trong Cài đặt → Kiểm soát.",
+    permissionRemembered: (scope) =>
+      (scope === "session"
+        ? "Đã ghi nhớ quyền này cho cuộc trò chuyện này, tối đa 12 giờ."
+        : "Đã ghi nhớ quyền này.") + " Bạn thu hồi được bằng /policy hoặc trong Cài đặt → Kiểm soát.",
     isolationFailed: "máy này không cô lập được lệnh trong thư mục dự án như đã định, nên không có gì được chạy",
     strayHomeFile: "Lưu ý: lệnh đã ghi vào thư mục home riêng của nó, và tệp này không được giữ lại:",
     terminalScope: (project) =>
@@ -1522,6 +1528,9 @@ const EN: HostText = {
       "and they have not answered. Do not call more commands in this turn. Once they approve that card the conversation goes on by itself, and you propose this command again.",
     isolationRemembered:
       "From now on Clark runs commands on this machine without asking about isolation again. You can change this in Settings → Control.",
+    permissionRemembered: (scope) =>
+      (scope === "session" ? "Remembered for this conversation, for up to 12 hours." : "Remembered.") +
+      " You can revoke it with /policy or in Settings → Control.",
     isolationFailed: "this machine could not keep the command inside its project folder as intended, so nothing was run",
     strayHomeFile: "Note: the command wrote to its private home folder, and this file was not kept:",
     terminalScope: (project) => `Clark opened this terminal, and it sees only the project ${project}. To use the whole machine, open a terminal of your own.`,

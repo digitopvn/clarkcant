@@ -37,6 +37,7 @@ import {
   type EffectCategory,
   type ExecutionMode,
   type ExecutionPolicyConfig,
+  GRANTABLE_EFFECT_CATEGORIES,
   type Instant,
   type IntentOrigin,
   type RegisteredPreference,
@@ -509,6 +510,25 @@ export function decideExecution(question: ExecutionQuestion): PolicyDecision {
         refusal: { code: "unknown-mode", mode: String(question.policy.mode) },
       };
   }
+}
+
+/**
+ * Whether a permission the person saved may answer this question, when the policy would ask.
+ *
+ * Only the question their chosen mode puts to them. Everything that is asked for another reason stays asked: a
+ * prohibition or a rule of theirs, "ask every time", a consent owned by someone else, a command reaching past its
+ * project, and anything a widget, a peer, an automation, the node itself or a program on a machine surface is behind.
+ * The effects that cannot be taken back, spend money, speak or record for them are never answered this way.
+ */
+export function grantMayAnswer(question: ExecutionQuestion): boolean {
+  const { action, intent, policy } = question;
+  if (action.kind !== "effect" || !(GRANTABLE_EFFECT_CATEGORIES as readonly string[]).includes(action.category)) return false;
+  if (policy.prohibition !== "none" || (policy.mode !== "guarded" && policy.mode !== "autonomous")) return false;
+  if (question.hardBoundary !== undefined) return false;
+  if (question.reach === "wider" || (question.reach === "unisolated" && policy.unisolatedCommands !== "run")) return false;
+  if (policy.rules.some((rule) => rule.effectCategory === action.category && rule.decision !== "execute")) return false;
+  if (intent.kind !== "interactive" && intent.kind !== "proposed") return false;
+  return intent.origin === undefined || intent.origin === "person";
 }
 
 /**
