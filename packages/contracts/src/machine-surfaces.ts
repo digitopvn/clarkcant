@@ -283,3 +283,12 @@ export function policyGatedWidgetArtifactWrite(method: string, path: string): Wi
       return undefined;
   }
 }
+
+/**
+ * Set on every shell and agent process the node starts for a model to drive, and inherited by what they start.
+ *
+ * It only ever makes a command do less (`clarkcant web code` sends nothing when it finds it), so faking it gains nothing.
+ * A process can remove it, so it is not a boundary against one that means to: a process that can read the node's token
+ * can call the node without the CLI.
+ */
+export const AGENT_SHELL_VARIABLE = "CLARKCANT_AGENT_SHELL";

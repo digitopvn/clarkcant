@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { posix, resolve } from "node:path";
 
-import { DEFAULT_RESOURCE_PROFILE, type EngineCapacity, RESOURCE_PROFILES, type ResourceProfile } from "@clarkcant/contracts";
+import { AGENT_SHELL_VARIABLE, DEFAULT_RESOURCE_PROFILE, type EngineCapacity, RESOURCE_PROFILES, type ResourceProfile } from "@clarkcant/contracts";
 
 /**
  * The container a package's service facet runs in.
@@ -443,6 +443,9 @@ export function serviceRunArgs(spec: ServiceContainerSpec): string[] {
     "HOME=/data",
     "--env",
     "NODE_ENV=production",
+    // The server is code this node did not write: it and what it starts are not the person.
+    "--env",
+    `${AGENT_SHELL_VARIABLE}=1`,
     spec.image ?? SERVICE_IMAGE,
     "node",
     entry,

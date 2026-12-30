@@ -245,6 +245,13 @@ Từ một checkout, chạy các lệnh này bằng `pnpm clarkcant` trong thư 
 `docker compose exec clarkcant` ở phía trước. Lệnh tự tìm được node có dữ liệu ở `~/.clarkcant` hoặc ở `.data` của chính
 checkout đó. Với node khác, thêm `--data-dir` của node, và thêm `--url` nếu node không nghe ở `http://127.0.0.1:8765`.
 
+Chỉ bạn mới xin được mã, nên hãy chạy `web code` trong terminal của riêng bạn, bên ngoài ClarkCant. Lệnh của Clark, các
+agent của nó và các terminal bên trong ClarkCant đều được đánh dấu bằng `CLARKCANT_AGENT_SHELL`: `web code` chạy ở đó bị
+từ chối và không gửi gì tới node, kể cả khi chính bạn đang gõ trong terminal đó. Trên Linux, script được gọi từ một shell
+như vậy có xoá biến này cũng không qua được. Lớp này bảo vệ câu lệnh, không bảo vệ token: chương trình nào đọc được
+`identity.json` vẫn tự xin mã từ node được. Ở máy giữ được lệnh của Clark trong một dự án, các lệnh đó không đọc được thư
+mục dữ liệu.
+
 - Trình duyệt bị đăng xuất sau 7 ngày không dùng, và sau 30 ngày trong mọi trường hợp.
 - Đăng xuất một trình duyệt sẽ đóng ngay những gì nó đang mở: câu trả lời đang viết, giọng nói và terminal. Công việc
   vẫn còn trên node.

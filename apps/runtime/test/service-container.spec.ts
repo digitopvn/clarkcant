@@ -72,7 +72,7 @@ describe("the service container's command line", () => {
     ]);
     // Nothing of the node's own environment is passed through; the service gets exactly these.
     const env = serviceRunArgs(SPEC).flatMap((value, index, all) => (all[index - 1] === "--env" ? [value] : []));
-    expect(env).toEqual(["HOME=/data", "NODE_ENV=production"]);
+    expect(env).toEqual(["HOME=/data", "NODE_ENV=production", "CLARKCANT_AGENT_SHELL=1"]);
   });
 
   it("refuses a folder whose path the engine would read as more than one mount field", () => {

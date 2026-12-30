@@ -2,6 +2,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { DEFAULT_EXECUTION_POLICY_CONFIG } from "@clarkcant/contracts";
 
 import { box, composer, middle, send, test, type Bench } from "./canvas-bench.ts";
+import { holdNodeEvents } from "./node-events-hold.ts";
 
 /**
  * A host button that would refuse a press says so, and one that replaces somebody's words takes only a deliberate one.
@@ -109,7 +110,8 @@ test("a held Delete conversation button looks held", async ({ bench }) => {
   expect(await opacity(remove)).toBe(1);
 });
 
-test("Save pressed twice does not carry on to save over a note that was saved elsewhere", async ({ bench }) => {
+/** A note with words in one window, saved over by newer words in another, leaving the first window in front. */
+async function noteSavedElsewhere(bench: Bench, beforeSave?: () => void): Promise<Locator> {
   const { page } = bench;
   // Short enough that the card does not fit, so the transcript follows its end as a long conversation's does.
   await page.setViewportSize({ width: 1440, height: 560 });
@@ -131,11 +133,45 @@ test("Save pressed twice does not carry on to save over a note that was saved el
   kept = draftKept(other);
   await otherNote.locator("textarea").fill("Chữ mới hơn ở cửa sổ hai");
   await kept;
+  beforeSave?.();
   await otherNote.getByRole("button", { name: "Lưu", exact: true }).click();
   await expect(otherNote.locator("[data-note-status]")).toHaveAttribute("data-note-status", "saved");
   await other.close();
 
   await page.bringToFront();
+  return note;
+}
+
+test("Save pressed twice does not carry on to save over a note that was saved elsewhere", async ({ bench }) => {
+  const { page } = bench;
+  const note = await noteSavedElsewhere(bench);
+  // The node has told this window of that save, so where Save stood the choice to save over it now does. Pressed twice,
+  // as somebody who had been reaching for Save would, neither press replaces the newer words.
+  const mine = note.getByRole("button", { name: "Lưu bản của tôi" });
+  await expect(mine).toBeVisible({ timeout: 20_000 });
+  // The transcript follows its end as the card grows, without being scrolled there.
+  await expect(mine).toBeInViewport({ ratio: 1 });
+  await page.waitForTimeout(500);
+  const choice = middle(await box(mine));
+  await page.mouse.click(choice.x, choice.y);
+  await page.waitForTimeout(400);
+  await page.mouse.click(choice.x, choice.y);
+  await page.waitForTimeout(1_000);
+  await expect(note.locator("[data-note-status]")).toHaveAttribute("data-note-status", "conflict");
+  await expect(note.locator("[data-note-newer]")).toContainText("Chữ mới hơn ở cửa sổ hai");
+
+  // The person reads both, then chooses with one press.
+  await page.waitForTimeout(A_PAUSE_MS);
+  await expect(mine).not.toHaveAttribute("aria-disabled", "true");
+  await mine.click();
+  await expect(note.locator("[data-note-status]")).toHaveAttribute("data-note-status", "saved");
+  await expect(note.locator("textarea")).toHaveValue("Chữ cũ ở cửa sổ một");
+});
+
+test("a plain Save pressed before the window is told of a save elsewhere does not save over it", async ({ bench }) => {
+  const { page } = bench;
+  const events = await holdNodeEvents(page);
+  const note = await noteSavedElsewhere(bench, () => events.hold());
   await note.locator("textarea").hover();
   await page.mouse.wheel(0, 4_000);
   await page.waitForTimeout(500);
@@ -150,11 +186,6 @@ test("Save pressed twice does not carry on to save over a note that was saved el
   await page.waitForTimeout(1_000);
   await expect(note.locator("[data-note-status]")).toHaveAttribute("data-note-status", "conflict");
   await expect(note.locator("[data-note-newer]")).toContainText("Chữ mới hơn ở cửa sổ hai");
-
-  // The person reads both, then chooses with one press.
-  await page.waitForTimeout(A_PAUSE_MS);
-  await expect(mine).not.toHaveAttribute("aria-disabled", "true");
-  await mine.click();
-  await expect(note.locator("[data-note-status]")).toHaveAttribute("data-note-status", "saved");
-  await expect(note.locator("textarea")).toHaveValue("Chữ cũ ở cửa sổ một");
+  events.release();
+  await expect(note.locator("[data-note-status]")).toHaveAttribute("data-note-status", "conflict");
 });

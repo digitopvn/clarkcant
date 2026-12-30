@@ -273,6 +273,117 @@ export function commandSegmentCount(command: string): number {
 const PACKAGE_MANAGER = /^\s*(pnpm|npm|yarn|pip|pip3|poetry|cargo|go)\b/i;
 const BUILD = /^\s*(pnpm|npm|yarn|make|cmake|cargo|go|tsc|vite|vitest|playwright)\b.*\b(build|test|run|install|ci|lint|typecheck)\b/i;
 
+/** The CLI under the name it is installed as, or run from its source. */
+const CLI_SOURCE = /(^|[\\/])cli[\\/]src[\\/]main\.ts$/;
+/** The CLI's options that take the next word as their value. */
+const CLI_VALUE_OPTIONS = /^(--(url|token|data-dir|conversation|label|origin|to)|-c)$/;
+
+/** Programs that start another program their arguments name, so the CLI may stand further along. */
+const RUNNER = /^(pnpm|npm|npx|yarn|bun|bunx|corepack|node|tsx|docker|docker-compose|podman|kubectl|find|parallel|watch|flock|su|runuser|script|chroot|nsenter|unshare|ionice|taskset|sshpass|wsl|start|systemd-run|strace|ltrace)$/;
+/** Programs that only show or look up the words they are given, so a CLI named after one is not run. */
+const ONLY_MENTIONS = /^(echo|printf|grep|egrep|fgrep|rg|ag|man|cat|less|which|whereis|type|ls|git|sed|awk)$/;
+/** ssh's options that take the next word as their value. */
+const SSH_VALUE_OPTIONS = /^-[46AaCfGgKkMNnqsTtVvXxYy]*[BbcDEeFIiJLlmOoPpQRSWw]$/;
+
+/** The line `ssh` hands to the other side: what follows its options and the host. */
+function sshLine(args: readonly string[]): readonly string[] {
+  let index = 0;
+  while (index < args.length && (args[index] as string).startsWith("-")) index += SSH_VALUE_OPTIONS.test(args[index] as string) ? 2 : 1;
+  return args.slice(index + 1);
+}
+
+/**
+ * Whether words run `clarkcant web code`: the CLI is the program, or a runner such as `pnpm`, `docker compose exec` or
+ * `ssh` starts it. A line that only mentions it, such as a search or an `echo`, does not run it.
+ */
+function mintsSignInCode(words: readonly string[], depth = 0): boolean {
+  const { run, flagged } = unwrap(words);
+  const head = programName(run[0] ?? "");
+  if (depth < 3 && (head === "eval" || head === "ssh" || SHELL_HEAD.test(head))) {
+    const flag = run.findIndex((arg) => /^(-[a-z]*c|\/[ck]|-command)$/i.test(arg));
+    const line = head === "eval" ? run.slice(1) : head === "ssh" ? sshLine(run.slice(1)) : flag === -1 ? [] : run.slice(flag + 1);
+    if (looseCommands(line.join(" ")).some((inner) => mintsSignInCode(inner, depth + 1))) return true;
+  }
+  // A wrapper's option may take a value this does not know, so a later word may be the program it runs.
+  const further = flagged || RUNNER.test(head) || head.startsWith("$");
+  return run.some((word, at) => {
+    if (programName(word) !== "clarkcant" && !CLI_SOURCE.test(word)) return false;
+    if (at > 0 && (!further || run.slice(0, at).some((before) => ONLY_MENTIONS.test(programName(before))))) return false;
+    const rest = run.slice(at + 1);
+    const positional = rest.filter((arg, index) => !arg.startsWith("-") && !CLI_VALUE_OPTIONS.test(rest[index - 1] ?? ""));
+    return positional[0] === "web" && positional[1] === "code";
+  });
+}
+
+/**
+ * A line without what a POSIX shell never runs: comments, and the body of a here-document that no shell reads.
+ *
+ * Only for the sign-in question, which the CLI's own refusal backs; a permission decision keeps every word.
+ */
+function withoutUnrunText(command: string): string {
+  let out = "";
+  let quote: "'" | '"' | undefined;
+  /** Here-documents opened on the current line, in order. */
+  let open: { end: string; literal: boolean; tabs: boolean }[] = [];
+  let lineStart = 0;
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index] as string;
+    if (char === "\\" && quote !== "'") {
+      out += command.slice(index, index + 2);
+      index += 1;
+      continue;
+    }
+    if (quote !== undefined) {
+      if (char === quote) quote = undefined;
+    } else if (char === "'" || char === '"') {
+      quote = char;
+    } else if (char === "#" && (index === 0 || /[\s;&|()]/.test(command[index - 1] as string))) {
+      const end = command.indexOf("\n", index);
+      index = (end === -1 ? command.length : end) - 1;
+      continue;
+    } else if (char === "<" && command[index + 1] === "<" && command[index - 1] !== "<") {
+      const here = /^<<(-?)[ \t]*(['"]?)([A-Za-z_][\w.-]*)\2/.exec(command.slice(index));
+      if (here !== null) {
+        open.push({ end: here[3] as string, literal: here[2] !== "", tabs: here[1] === "-" });
+        out += here[0];
+        index += here[0].length - 1;
+        continue;
+      }
+    } else if (char === "\n") {
+      // `sh <<EOF` and `cat <<EOF | sh` run the body.
+      const run = looseCommands(out.slice(lineStart)).some((words) => SHELL_HEAD.test(programName(unwrapped(words)[0] ?? "")));
+      out += char;
+      for (const doc of open) {
+        const lines = command.slice(index + 1).split("\n");
+        const last = lines.findIndex((line) => (doc.tabs ? line.replace(/^\t+/, "") : line) === doc.end);
+        // Never closed: nothing is certain about where it ends, so every word stays.
+        if (last === -1) break;
+        const body = lines.slice(0, last).join("\n");
+        // An unquoted body still runs what it substitutes.
+        if (run) out += `${body}\n`;
+        else if (!doc.literal) out += (body.match(/\$\([^)]*\)|`[^`]*`/g) ?? []).map((part) => `${part}\n`).join("");
+        index += lines.slice(0, last + 1).join("\n").length + 1;
+      }
+      open = [];
+      lineStart = out.length;
+      continue;
+    }
+    out += char;
+  }
+  return out;
+}
+
+/**
+ * Whether a line asks the node for a browser sign-in code through the CLI, which only the person may.
+ *
+ * Read from the line's words, so a script or a variable hides it. The CLI's own refusal in a marked shell
+ * (`AGENT_SHELL_VARIABLE`) is what meets those.
+ */
+export function asksForSignInCode(command: string, platform: NodeJS.Platform = process.platform): boolean {
+  const run = platform === "win32" ? command : withoutUnrunText(command);
+  return commandsOf(run.trim(), platform).some((words) => mintsSignInCode(words));
+}
+
 /**
  * Describe a command without judging it.
  *
@@ -344,7 +455,8 @@ export type PreflightDenialCode =
   | "COMMAND_TOO_LONG"
   | "UNKNOWN_DIRECTORY"
   | "OUTSIDE_OWNED_RESOURCES"
-  | "CAPABILITY_NOT_DISCOVERED";
+  | "CAPABILITY_NOT_DISCOVERED"
+  | "PERSON_ONLY";
 
 export interface CommandEnvelope {
   kind: "command";
@@ -397,6 +509,16 @@ export function preflightCommand(input: {
       ok: false,
       code: "COMMAND_TOO_LONG",
       message: `Lệnh dài hơn ${COMMAND_LIMITS.maxCommandLength} ký tự. Hãy đưa nó vào một tệp rồi chạy tệp đó.`,
+    };
+  }
+
+  if (asksForSignInCode(command)) {
+    return {
+      ok: false,
+      code: "PERSON_ONLY",
+      message:
+        "Chỉ người dùng mới lấy được mã đăng nhập trình duyệt, nên lệnh này không được chạy. " +
+        "Người dùng tự chạy `clarkcant web code` trong terminal của họ, bên ngoài Clark.",
     };
   }
 

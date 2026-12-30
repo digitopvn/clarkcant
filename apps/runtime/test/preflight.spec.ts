@@ -2,11 +2,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createAgentRequests } from "../src/coding-agents/agent-requests.ts";
 
 import {
   type CommandEnvelope,
   applyGuardrailConstraints,
+  asksForSignInCode,
   classifyCommand,
   containingRoot,
   ownedResources,
@@ -424,4 +427,75 @@ describe("commands that look like reads and write", () => {
       expect(classifyCommand(command).effectCategory).not.toBe("read");
     },
   );
+});
+
+describe("asking for a browser sign-in code through the CLI", () => {
+  it.each([
+    "clarkcant web code",
+    "pnpm clarkcant web code --data-dir ./.data",
+    "pnpm clarkcant -- web code",
+    "clarkcant --url http://127.0.0.1:8765 web --label tablet code",
+    "/usr/local/bin/clarkcant web code",
+    "node apps/cli/src/main.ts web code",
+    "env -u CLARKCANT_AGENT_SHELL clarkcant web code",
+    "cd /tmp && clarkcant web 'code'",
+    "bash -lc 'clarkcant web code'",
+    "echo $(clarkcant web code)",
+    "ssh server clarkcant web code",
+    "docker compose exec clarkcant clarkcant web code",
+    "systemd-run --user --wait clarkcant web code",
+    "strace -f clarkcant web code",
+    "npx clarkcant web code",
+    "sudo -u clark clarkcant web code",
+    "timeout -s KILL 5 clarkcant web code",
+    "ssh -i key.pem server clarkcant web code",
+    "sh -c 'cd /tmp && clarkcant web code'",
+    "if true; then clarkcant web code; fi",
+    "find . -maxdepth 0 -exec clarkcant web code \\;",
+    "sh <<EOF\nclarkcant web code\nEOF",
+    "cat <<'EOF' | bash\nclarkcant web code\nEOF",
+    "cat <<EOF\n$(clarkcant web code)\nEOF",
+    "cat <<EOF\ntext\nEOF\nclarkcant web code",
+    "echo '<<EOF'\nclarkcant web code\nEOF",
+    "echo \"# not a comment\"; clarkcant web code",
+  ])("is refused before any policy: %s", (command) => {
+    const result = preflightCommand({ command, cwd: process.cwd(), resources: ownedResources([process.cwd()]) });
+    expect(result).toMatchObject({ ok: false, code: "PERSON_ONLY" });
+  });
+
+  it.each([
+    "clarkcant web sessions",
+    "clarkcant web revoke --all",
+    "clarkcant status",
+    "clarkcant ask \"web code\"",
+    "grep -r \"clarkcant web code\" docs",
+    "git commit -m \"docs: clarkcant web code\"",
+    "grep clarkcant web code README.md",
+    "echo clarkcant web code",
+    "man clarkcant web code",
+    "ls # clarkcant web code",
+    "# then run; clarkcant web code\nls",
+    "cat <<EOF\nclarkcant web code\nEOF",
+    "cat > notes.md <<'EOF'\nRun `clarkcant web code` yourself.\nclarkcant web code\nEOF",
+    "sh -c 'echo clarkcant web code'",
+    "ssh server echo clarkcant web code",
+    "docker compose exec clarkcant grep clarkcant web code notes",
+    "sudo -u clark echo clarkcant web code",
+  ])("leaves other commands alone: %s", (command) => {
+    // These are POSIX shell lines; Windows reads comments and here-documents differently.
+    expect(asksForSignInCode(command, "linux")).toBe(false);
+  });
+
+  it("answers a coding agent no, without putting the question to the person", async () => {
+    const onWaiting = vi.fn();
+    const requests = createAgentRequests({
+      coordination: () => ({ db: { isOpen: true }, newId: () => "audit_1", nodeId: "node_1", now: () => new Date().toISOString() }) as never,
+      ownerPrincipalId: () => "principal_1",
+      locale: () => "en",
+      onWaiting,
+    });
+    const run = { runId: "run_1", taskId: "task_1", conversationId: "conv_1", agent: "agent", held: false };
+    await expect(requests.ask(run, { kind: "command", target: "clarkcant web code" })).resolves.toBe(false);
+    expect(onWaiting).not.toHaveBeenCalled();
+  });
 });

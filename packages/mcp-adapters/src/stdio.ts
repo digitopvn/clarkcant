@@ -18,6 +18,8 @@
 
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
+import { AGENT_SHELL_VARIABLE } from "@clarkcant/contracts";
+
 import { type McpToolMetadata, mcpToolMetadataSchema, normalizeMcpToolResult, type McpToolResult, type McpTransport } from "./index.ts";
 
 export interface StdioMcpTransportOptions {
@@ -208,7 +210,8 @@ export class StdioMcpTransport implements McpTransport {
 
     const child = spawn(this.#options.command, [...(this.#options.args ?? [])], {
       stdio: ["pipe", "pipe", "pipe"],
-      env: { ...(this.#options.inheritEnv === false ? {} : process.env), ...(this.#options.env ?? {}) },
+      // Marked last, so no setting names over it: a server is not the person, and gets no sign-in code from the CLI.
+      env: { ...(this.#options.inheritEnv === false ? {} : process.env), ...(this.#options.env ?? {}), [AGENT_SHELL_VARIABLE]: "1" },
       // A server is a background process; on Windows it must not flash a console window at the person.
       windowsHide: true,
     });

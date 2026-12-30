@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, test, type APIRequestContext, type FrameLocator, type Page } from "@playwright/test";
+import { holdNodeEvents } from "./node-events-hold.ts";
 import { closePageAfterEach } from "./close-page.ts";
 
 closePageAfterEach();
@@ -147,11 +148,13 @@ test("a spoken command runs the widget's action through the same host path", asy
 
 test("a killed service shows as unavailable with its reason, the frame stays usable, and it comes back", async ({ page }) => {
   test.setTimeout(240_000);
+  const events = await holdNodeEvents(page);
   await openApp(page);
   const widget = await openNotes(page);
 
   const running = serviceContainers();
   expect(running.length, "the node should be running the notes service in a container").toBeGreaterThan(0);
+  events.hold();
   execFileSync("docker", ["kill", ...running]);
   // Long enough for the node to see the process end, and well inside the one-second wait before it restarts.
   await page.waitForTimeout(300);
@@ -161,6 +164,7 @@ test("a killed service shows as unavailable with its reason, the frame stays usa
   const output = widget.locator("[data-notes-output]");
   await expect(output).toHaveAttribute("data-notes-state", "refused", { timeout: 15_000 });
   await expect(output).toContainText("stopped");
+  events.release();
   // The host says it too, with the node's reason, and the widget is still there to read and type into.
   const notice = page.locator("[data-unavailable-capabilities]");
   await expect(notice).toBeVisible({ timeout: 10_000 });
