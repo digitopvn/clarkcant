@@ -210,9 +210,10 @@ data: {"v":1,"type":"conversation.updated","conversationId":"conv_…"}
 | `inbox.changed` | `/inbox`, `/inbox/summary` |
 | `work.changed` | `/work`, `/background-sessions`, `/terminals` |
 | `conversation.updated` | the timeline of `conversationId`, or of every open conversation when there is none |
+| `workspace.changed` | the workspace scene on the canvas (`/workspace/scenes/:sceneId`) and its `contents` |
 | `model.changed` | `/node`, `/readiness` |
 | `readiness.changed` | `/readiness`, and whether a widget's service is still there |
-| `emergency-stop.changed` | what was running |
+| `emergency-stop.changed` | `GET /stop`, and what was running |
 
 - `ready` comes first. With `resumed: false` read everything again. A reconnect sends the last `id` it read as
   `Last-Event-ID` (or `?after=`); when the node still holds what came after it (512 events, kept while somebody listened

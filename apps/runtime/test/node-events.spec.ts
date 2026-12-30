@@ -11,7 +11,7 @@ import { nodeEventSchema, parseSseChunk, type Instant, type NodeEvent } from "@c
 import { appendMessage, nextMessageSequence } from "@clarkcant/storage";
 
 import { attachApiSocket, type ApiSocket } from "../src/api-socket.ts";
-import { closeNodeEvents } from "../src/node-events.ts";
+import { closeNodeEvents, TABLES, UNWATCHED_TABLES } from "../src/node-events.ts";
 import { openNodeEventHub } from "../src/node-event-hub.ts";
 import { recordNodeNotice } from "../src/notices.ts";
 import { createNodeServer } from "../src/server.ts";
@@ -322,5 +322,45 @@ describe("what no write shows", () => {
     state = "ready";
     hub.flush();
     expect(seen).toContain("readiness.changed");
+  });
+});
+
+describe("which tables are told of", () => {
+  it("has every table of the node either watched or left out on purpose", () => {
+    const tables = (services.runtime.db.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'table'").all() as { name: string; sql: string | null }[]);
+    // A virtual table and the ones SQLite keeps under it are a search index, which no trigger can watch.
+    const indexes = tables.filter((table) => table.sql?.startsWith("CREATE VIRTUAL TABLE") === true).map((table) => table.name);
+    const own = tables
+      .map((table) => table.name)
+      .filter((name) => !name.startsWith("sqlite_") && !indexes.some((index) => name === index || name.startsWith(`${index}_`)));
+    const watched = Object.keys(TABLES);
+    expect(watched.filter((name) => UNWATCHED_TABLES.has(name))).toEqual([]);
+    expect(own.filter((name) => TABLES[name] === undefined && !UNWATCHED_TABLES.has(name))).toEqual([]);
+    expect([...watched, ...UNWATCHED_TABLES].filter((name) => !own.includes(name))).toEqual([]);
+  });
+
+  it("tells of a coding agent's progress and of a composed surface's records", async () => {
+    const listening = await stream();
+    await until(() => listening.frames.length > 0);
+    const { db } = services.runtime;
+    db.prepare("INSERT INTO coding_agent_progress (run_id) VALUES ('run_told')").run();
+    await until(() => types(listening.frames).includes("work.changed"));
+
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.prepare(
+      `INSERT INTO surface_compositions (composition_id, instance_id, owner_principal_id, message_id, conversation_id,
+         template_id, template_version, catalog_digest, section_count, document, created_at)
+       VALUES ('comp_told', 'wi_told', 'p', 'm', 'conv_told', 't', '1', 'd', 0, '{}', '2026-01-01T00:00:00Z')`,
+    ).run();
+    db.exec("PRAGMA foreign_keys = ON");
+    await until(() => listening.frames.some((frame) => frame.event === "conversation.updated" && frame.data["conversationId"] === "conv_told"));
+  });
+
+  it("tells of a change to the workspace scene", async () => {
+    await fetch(`${base}/workspace`, { headers: auth() });
+    const listening = await stream();
+    await until(() => listening.frames.length > 0);
+    services.runtime.db.prepare("UPDATE workspace_scenes SET revision = revision + 1").run();
+    await until(() => types(listening.frames).includes("workspace.changed"));
   });
 });

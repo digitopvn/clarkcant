@@ -215,9 +215,10 @@ data: {"v":1,"type":"conversation.updated","conversationId":"conv_…"}
 | `inbox.changed` | `/inbox`, `/inbox/summary` |
 | `work.changed` | `/work`, `/background-sessions`, `/terminals` |
 | `conversation.updated` | timeline của `conversationId`, hoặc của mọi hội thoại đang mở khi không có |
+| `workspace.changed` | scene của workspace trên canvas (`/workspace/scenes/:sceneId`) và `contents` của nó |
 | `model.changed` | `/node`, `/readiness` |
 | `readiness.changed` | `/readiness`, và dịch vụ của widget còn đó hay không |
-| `emergency-stop.changed` | những việc đang chạy |
+| `emergency-stop.changed` | `GET /stop`, và những việc đang chạy |
 
 - `ready` đến đầu tiên. Với `resumed: false` thì đọc lại mọi thứ. Khi kết nối lại, gửi `id` cuối cùng đã đọc trong
   `Last-Event-ID` (hoặc `?after=`); nếu node còn giữ những gì xảy ra sau đó (512 sự kiện, giữ khi trong phút vừa qua

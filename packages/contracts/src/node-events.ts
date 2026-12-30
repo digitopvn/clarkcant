@@ -16,6 +16,7 @@ export const NODE_EVENT_TYPES = [
   "inbox.changed",
   "work.changed",
   "conversation.updated",
+  "workspace.changed",
   "model.changed",
   "readiness.changed",
   "emergency-stop.changed",
