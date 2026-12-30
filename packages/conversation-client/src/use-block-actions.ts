@@ -198,6 +198,7 @@ const APPROVAL_REFUSAL_KEYS: Readonly<Record<string, MessageKey>> = {
   TASK_NOT_WAITING: "inbox.decideFailed.taskNotWaiting",
   TASK_NOT_FOUND: "inbox.decideFailed.taskNotFound",
   EMERGENCY_STOPPED: "stopLatch.decideRefused",
+  INTENT_CHANGED: "blocks.approval.changed",
 };
 
 /** Question refusals this client words itself, by the node's code; the node's own sentence is in one language only. */

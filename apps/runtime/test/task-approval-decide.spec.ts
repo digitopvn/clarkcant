@@ -611,6 +611,39 @@ describe("guardrails and the lease around a task", () => {
   });
 });
 
+describe("an approval whose work changed while it waited", () => {
+  it("approves nothing and stops the task when the goal behind it is no longer the one asked about", async () => {
+    node = testNode();
+    let workerCalled = false;
+    const dispatcher = createTaskDispatcher({
+      conductor: node.conductor,
+      projectRoots: () => [],
+      ownedRoots: () => [],
+      ownerPrincipalId: () => PRINCIPAL.principalId,
+      onSettled: () => undefined,
+      runWorker: async () => {
+        workerCalled = true;
+        return fakeWorkerResult([]);
+      },
+    });
+    const task = dispatchedTask(node.conductor, node.runtime.identity.nodeId);
+    dispatcher.dispatch({ taskId: task.taskId, capabilityRef: CAPABILITY_REF, executionNodeId: node.runtime.identity.nodeId });
+    await vi_flush();
+    const pending = pendingApprovalFor(node, task.taskId);
+    node.runtime.db.prepare("UPDATE approval_intents SET goal = ? WHERE approval_id = ?").run("a different goal", pending.approval_id);
+
+    const decided = decideTaskApprovalForNode(
+      { coordination: node.conductor, dispatch: (input) => dispatcher.dispatch(input) },
+      { taskId: task.taskId, approvalId: pending.approval_id, decision: "granted", decidingPrincipal: PRINCIPAL, seenOperationDigest: pending.operation_digest },
+    );
+    await vi_flush();
+
+    expect(decided).toMatchObject({ ok: false, code: "INTENT_CHANGED" });
+    expect(workerCalled).toBe(false);
+    expect(getTask(node.conductor.db, task.taskId)?.state).not.toBe("waiting_approval");
+  });
+});
+
 describe("the decision and the task move together", () => {
   it("records neither when the task cannot be moved, so the approval is still there to give", async () => {
     node = testNode();

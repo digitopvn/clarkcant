@@ -121,6 +121,8 @@ export interface HostText {
     workAmbiguous: string;
     workStopFailed: string;
     approvalExpired: string;
+    /** The work a task was waiting to be allowed to do changed while it waited. */
+    approvalOutdated: string;
     approvalDenied: string;
     approvalRerunning: string;
     /** Approved, and started once the task that uses the same executor has ended. */
@@ -736,6 +738,7 @@ const VI: HostText = {
     workNotFound: "Không tìm thấy việc có mã này trên máy này.",
     workAmbiguous: "Nhiều việc có cùng mã. Chưa gửi yêu cầu dừng. Hãy kiểm tra lại danh sách việc đang chạy.",
     workStopFailed: "Chưa thể xác nhận yêu cầu dừng. Hãy kiểm tra trạng thái hiện tại trước khi thử lại.",
+    approvalOutdated: "Việc này đã được đổi, tạm dừng hoặc xoá trong lúc chờ duyệt, nên lần duyệt này không còn đúng và việc đã dừng, không chạy gì. Lần chạy sau sẽ hỏi lại.",
     approvalExpired: "Yêu cầu duyệt đã hết hạn trước khi được quyết định, nên việc này đã dừng và không chạy gì. Bạn có thể yêu cầu lại.",
     approvalDenied: "Đã từ chối. Việc này đã dừng và không chạy gì.",
     approvalRerunning: "Đã duyệt. Việc này đang được chạy lại với quyền vừa cấp.",
@@ -1311,6 +1314,7 @@ const EN: HostText = {
     workNotFound: "No work with this ID was found on this computer.",
     workAmbiguous: "More than one item has this ID. No stop was sent. Check the current work list.",
     workStopFailed: "Could not confirm the stop request. Check the current status before trying again.",
+    approvalOutdated: "What this work was for was changed, paused or removed while it waited, so that approval no longer fits and the task stopped without running anything. The next run asks again.",
     approvalExpired: "The approval request expired before anyone decided, so this stopped and nothing ran. You can ask again.",
     approvalDenied: "Denied. This stopped and nothing ran.",
     approvalRerunning: "Approved. This is running again with the permission just granted.",

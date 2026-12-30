@@ -82,6 +82,7 @@ import { runWebsiteCapture, validWebsiteTask } from "./website-capture-task.ts";
 import { websiteCaptureGoal } from "./website-capture-tool.ts";
 import { verifyProject, type ProjectFinderDeps } from "./project-finder.ts";
 import { runReadmeUndo } from "./readme-undo.ts";
+import { approvalStillMeant, recordApprovalGoal } from "./approval-intent.ts";
 import { guardrailRefusal, type OperationGuard } from "./operation-guard.ts";
 import { signalTree, stopTree } from "./process-tree.ts";
 import { stopCommandsForTask } from "./run-command.ts";
@@ -550,7 +551,10 @@ function authorizingGrant(
   job: Pick<QueuedRun, "taskId" | "authorizedByApprovalId">,
   operationDigest: string,
 ): boolean {
+  const task = getTask(db, job.taskId);
+  if (task === undefined) return false;
   if (job.authorizedByApprovalId !== undefined) {
+    if (!approvalStillMeant(db, job.authorizedByApprovalId, task)) return false;
     const carried = oneRow<{ decision: string; operation_digest: string }>(
       db,
       `SELECT decision, operation_digest FROM approvals WHERE approval_id = ? AND task_id = ?`,
@@ -577,7 +581,7 @@ function authorizingGrant(
     job.taskId,
     operationDigest,
   );
-  if (priorGrant === undefined) return false;
+  if (priorGrant === undefined || !approvalStillMeant(db, priorGrant.approval_id, task)) return false;
   return approvalAuthorizes(coordination, priorGrant.approval_id as ApprovalId, operationDigest).authorized;
 }
 
@@ -1334,6 +1338,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
             effectCategory: descriptor.effectCategory,
             ttlMs: DEFAULT_APPROVAL_TTL_MS,
           });
+          recordApprovalGoal(deps.conductor.db, approval.approvalId, task);
           deps.onWaitingApproval?.({
             taskId: job.taskId,
             conversationId: task.conversationId,
@@ -1913,6 +1918,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       effectCategory: asked.category,
       ttlMs: ISOLATION_WAIT_MS,
     });
+    recordApprovalGoal(deps.conductor.db, approval.approvalId, task);
     deps.onWaitingApproval?.({
       taskId: job.taskId,
       conversationId: task.conversationId,
@@ -2294,6 +2300,17 @@ export function decideTaskApprovalForNode(
    * not leave a spent approval on a task that nothing will ever resume. The dispatch itself follows the commit; a node
    * that goes down before the run starts finds the allowed task at its next boot (`work-recovery.ts`).
    */
+  // The work behind the question changed while it waited: the yes would be for something else, so the task stops.
+  if (input.decision === "granted" && !approvalStillMeant(deps.coordination.db, input.approvalId, task)) {
+    applyTaskEvent(deps.coordination, input.taskId, "run.approval_expired");
+    return {
+      ok: false,
+      code: "INTENT_CHANGED",
+      message: "what this work was for changed since it asked, so nothing was approved and the task stopped",
+      conversationId: task.conversationId,
+    };
+  }
+
   let resumable: string | undefined;
   let waitsItsTurn = false;
   const decided = transaction(deps.coordination.db, () => {

@@ -424,12 +424,13 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       // The approval's own deadline passed before this decision landed. Nobody decided anything, but the
       // task was already settled by that expiry (`decideTaskApprovalForNode`'s own `run.approval_expired`);
       // the conversation gets to hear that honestly rather than staying silent because the HTTP call failed.
-      if (decided.code === "APPROVAL_EXPIRED" && decided.conversationId !== undefined) {
+      if ((decided.code === "APPROVAL_EXPIRED" || decided.code === "INTENT_CHANGED") && decided.conversationId !== undefined) {
         answerPeer(taskId, "expired");
+        const words = ownerHostText(runtime).tasks;
         appendHostReply(services, {
           conversationId: decided.conversationId,
           at,
-          text: ownerHostText(runtime).tasks.approvalExpired,
+          text: decided.code === "INTENT_CHANGED" ? words.approvalOutdated : words.approvalExpired,
         });
       }
       return fail(decided.code === "TASK_NOT_FOUND" ? 404 : 409, decided.code, decided.message);
