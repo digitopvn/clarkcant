@@ -384,6 +384,11 @@ export interface ModelTurnReply {
   /** What the provider reported about the turn, when it reported anything. */
   metrics?: TurnMetrics;
   /**
+   * Present when the model's provider failed after the turn had already done something: the reply ends there, and the
+   * message is not run again. `model` and `reason` are what a fallback needs for the next one.
+   */
+  incomplete?: { model: string; reason: string };
+  /**
    * Present when a person stopped the turn. The segments are what it had said by then, possibly nothing, and the
    * record says it was stopped on request rather than that it finished or failed.
    */
@@ -648,6 +653,8 @@ export interface ConductorOutcome {
   messages: MessageRecord[];
   /** A stopped model's partial reply stays in the timeline but must not start new playback. */
   stopped?: true;
+  /** The model failed part-way through its turn: what it had done is in the timeline, and the request is not finished. */
+  incomplete?: true;
   /** Set when a durable task was created rather than answered immediately. */
   taskId: string | undefined;
   /** How the utterance was resolved, for tests and for the UI's honest labelling. */
@@ -1209,7 +1216,11 @@ async function runModelTurn(
     { at: input.at, messageId: savedId },
   );
 
-  return { messages: [message], taskId: undefined, resolution: "model", ...(reply.stopped ? { stopped: true as const } : {}) };
+  return {
+    messages: [message], taskId: undefined, resolution: "model",
+    ...(reply.stopped ? { stopped: true as const } : {}),
+    ...(reply.incomplete === undefined ? {} : { incomplete: true as const }),
+  };
 }
 
 /**
@@ -1236,7 +1247,8 @@ export function modelReplyCard(
     subject: "connection",
     // A stopped turn says so on the one line that is always visible, so the partial reply above it is not read
     // as the whole answer.
-    title: reply.stopped === true ? say.stoppedTitle : fallback !== undefined ? say.fallbackTitle : say.answeredTitle,
+    title: reply.stopped === true ? say.stoppedTitle : reply.incomplete !== undefined ? say.incompleteTitle
+      : fallback !== undefined ? say.fallbackTitle : say.answeredTitle,
     status: "done",
     detail:
       (reply.stopped === true
@@ -1248,6 +1260,7 @@ export function modelReplyCard(
       (reply.stopped !== true && reply.withheldNote !== undefined ? ` ${reply.withheldNote}` : ""),
     fields: [
       ...(reply.stopped === true ? [{ label: say.endedLabel, value: say.endedValue }] : []),
+      ...(reply.incomplete === undefined ? [] : [{ label: say.endedLabel, value: say.incompleteValue }]),
       ...(fallback === undefined ? [] : [{ label: say.chosenModelLabel, value: fallback.from }]),
       { label: "Provider", value: reply.provider },
       {

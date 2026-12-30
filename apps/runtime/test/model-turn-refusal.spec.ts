@@ -832,7 +832,7 @@ describe("a refusal after the turn already did something", () => {
     });
     if (turn === undefined) throw new Error("the model turn was not built");
     const reply = await turn.answer({ conversationId: CONVERSATION, principal: PRINCIPAL, text: "do it", messageId: "msg_1" });
-    return { reply, ran: () => ran, prompted: adapter.prompted };
+    return { turn, reply, ran: () => ran, prompted: adapter.prompted };
   }
 
   it("does not run an effectful call again on another model, and keeps what was done", async () => {
@@ -841,6 +841,15 @@ describe("a refusal after the turn already did something", () => {
     expect(prompted).toBe(1);
     expect(reply.text).toContain("was not repeated");
     expect(reply.segments?.some((segment) => segment.kind === "block")).toBe(true);
+  });
+
+  it("marks that reply as unfinished and passes the failed model over for the next message", async () => {
+    const { turn, reply } = await run("run_command");
+    expect(reply.incomplete).toEqual({ model: "anthropic/claude-opus-5-5", reason: expect.any(String) });
+    const next = await turn.answer({ conversationId: CONVERSATION, principal: PRINCIPAL, text: "finish it", messageId: "msg_2" });
+    expect(`${next.provider}/${next.model}`).toBe("openai/gpt-x");
+    expect(next.fallback?.from).toBe("anthropic/claude-opus-5-5");
+    expect(next.incomplete).toBeUndefined();
   });
 
   it("still answers on another model when the call only read", async () => {

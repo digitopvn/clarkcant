@@ -27,6 +27,8 @@ export interface ConductorText {
     stoppedTitle: string;
     fallbackTitle: string;
     answeredTitle: string;
+    incompleteTitle: string;
+    incompleteValue: string;
     stoppedDetail: string;
     fallbackDetail: (from: string, reason: string, answeredBy: string) => string;
     answeredDetail: string;
@@ -69,6 +71,8 @@ const VI: ConductorText = {
     stoppedTitle: "Đã dừng theo yêu cầu",
     fallbackTitle: "Trả lời bằng model dự phòng",
     answeredTitle: "Trả lời bằng model",
+    incompleteTitle: "Trả lời chưa xong",
+    incompleteValue: "model gặp lỗi giữa chừng",
     stoppedDetail:
       "Bạn đã dừng lượt trả lời này. Phần ở trên là những gì model đã viết trước khi dừng; sau đó không có thêm chữ hay công cụ nào chạy.",
     fallbackDetail: (from, reason, answeredBy) =>
@@ -112,6 +116,8 @@ const EN: ConductorText = {
     stoppedTitle: "Stopped on request",
     fallbackTitle: "Answered by a fallback model",
     answeredTitle: "Answered by a model",
+    incompleteTitle: "Reply not finished",
+    incompleteValue: "the model failed part-way",
     stoppedDetail:
       "You stopped this reply. What is above is what the model wrote before it stopped; no more text or tools ran after that.",
     fallbackDetail: (from, reason, answeredBy) =>

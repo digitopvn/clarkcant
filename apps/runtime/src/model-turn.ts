@@ -3178,7 +3178,7 @@ export async function createModelTurn(options: {
       let replied = false;
       let drainFailed = false;
       /** Why a turn that had already done something stopped, said on its reply instead of replaying it elsewhere. */
-      let interrupted: string | undefined;
+      let interrupted: { say: string; model: string; reason: string } | undefined;
       const runAndDrain = async (): Promise<void> => {
         await adapter.prompt(promptedSession, promptText);
         replied = true;
@@ -3246,10 +3246,14 @@ export async function createModelTurn(options: {
             }
             // Something already happened in this turn, so another model must not run the message again. What was done
             // stays in the reply, followed by why it stops here.
-            interrupted =
-              language() === "vi"
-                ? `${model} gặp lỗi giữa chừng: ${reason}. Những việc đã làm ở trên vẫn được giữ và không bị làm lại; hãy nhắn tiếp nếu muốn làm nốt.`
-                : `${model} failed part-way: ${reason}. What was already done above is kept and was not repeated; send another message to finish the rest.`;
+            interrupted = {
+              model,
+              reason,
+              say:
+                language() === "vi"
+                  ? `${model} gặp lỗi giữa chừng: ${reason}. Những việc đã làm ở trên vẫn được giữ và không bị làm lại; hãy nhắn tiếp nếu muốn làm nốt.`
+                  : `${model} failed part-way: ${reason}. What was already done above is kept and was not repeated; send another message to finish the rest.`,
+            };
           } else {
             throw cause;
           }
@@ -3276,8 +3280,8 @@ export async function createModelTurn(options: {
       flushText(turn);
       flushReasoning(turn);
       if (interrupted !== undefined) {
-        turn.segments.push({ kind: "text", text: interrupted });
-        input.onEvent?.({ type: "text-delta", text: interrupted });
+        turn.segments.push({ kind: "text", text: interrupted.say });
+        input.onEvent?.({ type: "text-delta", text: interrupted.say });
         const said = turn.segments.flatMap((segment) => (segment.kind === "text" ? [segment.text] : [])).join("\n").trim();
         return {
           text: said,
@@ -3285,6 +3289,7 @@ export async function createModelTurn(options: {
           provider: runsOn().provider,
           model: runsOn().id,
           elapsedMs: Date.now() - startedAt,
+          incomplete: { model: interrupted.model, reason: interrupted.reason },
         };
       }
       const segments = [...turn.segments];
@@ -3714,6 +3719,12 @@ export async function createModelTurn(options: {
           if (attempt?.revision.signal.aborted && !attempt.dispatched) continue;
           if (attempt?.signal.aborted && !attempt.dispatched) return stopped();
           attempt?.flush();
+          // It failed with work already done, so this message is not run again; the next one passes the model over.
+          if (reply.incomplete !== undefined) {
+            refusals.set(reply.incomplete.model, { reason: reply.incomplete.reason, untilMs: Date.now() + REFUSAL_COOLDOWN_MS });
+            const chain = await readFallbackChain(stop, attempt && input.voiceRevision);
+            if (chain !== "stopped") fallbackChain = chain;
+          }
           // Answered on another model while the chosen one is paused: said on the reply, never left to be guessed.
           const preferred = options.model?.() ?? selection;
           const refusal = refusalOf(preferred);
