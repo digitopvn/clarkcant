@@ -1335,6 +1335,12 @@ export function InboxPanel({
                                   ? t("inbox.install.asksNothing")
                                   : t("inbox.install.asks").replace("{permissions}", item.permissions.join(", "))}
                               </p>
+                              {/* Which directory lists it: approving records it, and updates come from there. */}
+                              {item.directorySource === undefined ? null : (
+                                <p style={{ margin: 0, overflowWrap: "anywhere" }} data-inbox-install-source={item.directorySource.kind}>
+                                  {t("inbox.install.listedBy").replace("{source}", item.directorySource.label)}
+                                </p>
+                              )}
                               {/* Each origin, key and browser-token provider approving agrees to; the install refuses anything else. */}
                               <PackageReach reach={item.reach} />
                               {/* For an update: what this version adds to or drops from what the installed one reaches. */}

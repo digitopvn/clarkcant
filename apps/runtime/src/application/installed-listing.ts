@@ -1,5 +1,5 @@
 import { platformForHost, type DirectoryEntry, type Platform } from "@clarkcant/contracts";
-import { PRE_SOURCES_DIRECTORY_SOURCE, originOf, type DirectoryIndexState } from "@clarkcant/core";
+import { PRE_SOURCES_DIRECTORY_SOURCE, originIsSource, originOf, type DirectoryIndexState } from "@clarkcant/core";
 
 import { isNewerVersion, isUpdateFor, type InstalledForUpdate } from "../update-checks.ts";
 
@@ -29,7 +29,10 @@ export function installedListing(input: {
     entries.find((entry) => entry.source.kind === "local" && entry.source.path === installed.packageId) ??
     entries.find((entry) => entry.packageId === installed.packageId);
   const listingId = listed?.packageId ?? installed.packageId;
-  const sourceId = (installed.directorySource ?? PRE_SOURCES_DIRECTORY_SOURCE).id;
+  const recorded = installed.directorySource ?? PRE_SOURCES_DIRECTORY_SOURCE;
+  // Named by the id the source has now, which is what a search row carries.
+  const sources = index.kind === "configured" ? (index.sources ?? []) : [];
+  const sourceId = sources.find((status) => originIsSource(status.origin, recorded))?.origin.id ?? recorded.id;
   const displayName = input.manifestName ?? listed?.displayName;
   const platform = "platform" in input ? input.platform : platformForHost(process.platform, process.arch);
 

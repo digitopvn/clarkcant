@@ -16,6 +16,7 @@ import {
   DIRECTORY_FEED_FORMAT,
   EXECUTION_POLICY_PREFERENCE_KEY,
   customFeedId,
+  feedLabel,
   listInstalledPackages,
   refreshDirectory,
   writeRegisteredPreference,
@@ -273,6 +274,40 @@ describe("which source a package is installed from", () => {
       expect(refusal["code"]).toBe("DIRECTORY_SOURCE_CHANGED");
       expect(String(refusal["message"])).toContain("was installed from 127.0.0.1");
       expect(installedSource(entry.packageId)).toMatchObject({ id: customFeedId(mine.url) });
+    } finally {
+      await registry.close();
+    }
+  });
+
+  it("keeps the source after the feed's token changes, on the card, the update check and another install", async () => {
+    const { entry, tarball } = await authorPackage();
+    const registry = await startFakeNpmRegistry({ name: "quick-notes", version: entry.version, tarball });
+    try {
+      askBeforeInstalling();
+      const feed = await startFeed([entry]);
+      // Built here: a token that changes between the two addresses of one feed.
+      const addressed = (turn: string) => `${feed.url}?token=${turn}-${String(Date.now())}`;
+      const before = addressed("before");
+      setEnv("CC_DIRECTORY_MARKETPLACES", before);
+      setEnv("CC_NPM_REGISTRY_URL", registry.url);
+      const asked = await install(entry, customFeedId(before));
+      expect(asked.status).toBe(202);
+      const inbox = inboxResponseSchema.parse((await call("GET", "/inbox")).body);
+      const [question] = inbox.waiting.filter((item) => item.kind === "install-approval");
+      expect(question?.kind === "install-approval" ? question.directorySource : undefined).toEqual({
+        id: customFeedId(before),
+        kind: "custom-marketplace",
+        label: feedLabel(before),
+      });
+      expect(JSON.stringify(inbox)).not.toContain("token=");
+
+      setEnv("CC_DIRECTORY_MARKETPLACES", addressed("after"));
+      const approvalId = (asked.body as { approvalId: string }).approvalId;
+      // The new address has not been fetched yet; installing asks it, and the question is still about the same source.
+      expect((await install(entry)).status).toBe(202);
+      const granted = await call("POST", `/packages/approvals/${approvalId}/decision`, { decision: "granted", digest: entry.digest });
+      expect(granted.status).toBe(200);
+      expect(installedSource(entry.packageId)).toMatchObject({ id: customFeedId(before) });
     } finally {
       await registry.close();
     }
