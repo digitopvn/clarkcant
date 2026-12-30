@@ -668,6 +668,7 @@ export function Conversation({
     heroPhase === "shown",
     canOpenOtherConversation(switchGuard),
     onOpenConversation,
+    localeState.locale,
   );
   const appIntents = useAppIntentSurfaces({
     requestMode: desktop.ask,

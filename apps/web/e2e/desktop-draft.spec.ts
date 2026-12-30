@@ -31,7 +31,7 @@ async function launch(context: BrowserContext, options: { homeId?: string; recen
   await page.addInitScript((session) => {
     (window as unknown as Record<string, unknown>).clarkcant = { getSession: async () => ({ ok: true, session }) };
   }, { baseUrl: GATEWAY, token: localToken, homeId: options.homeId ?? nodeId });
-  await page.route("**/suggestions", (route) =>
+  await page.route("**/suggestions?language=*", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",

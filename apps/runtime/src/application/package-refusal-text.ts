@@ -12,6 +12,8 @@ export interface PackageRefusalText {
   widgetIdTaken(change: "install" | "restore" | "rollback", subject: string, holder: string, conflict: WidgetClaimConflict): string;
   /** An install refused because the listing takes the package from another npm name or git repository. */
   sourceChanged(subject: string, installed: InstalledSourceIdentity, listed: InstalledSourceIdentity): string;
+  /** The package's registry or repository could not be read. The transport's own words go to the node's log. */
+  sourceUnreachable(subject: string): string;
   /** A folder on this machine past one of the bounds the node copies or digests within. */
   folderTooLarge(subject: string, limit: PackageLimit): string;
   /** A new package whose id is not a plain name. The id is not repeated, since it may read as words of its own. */
@@ -29,6 +31,9 @@ const VI: PackageRefusalText = {
   },
   sourceChanged(subject, installed, listed) {
     return `Chưa cài ${subject}: gói đang cài lấy từ ${viSource(installed)}, còn danh sách này lấy từ ${viSource(listed)}, nên đó là một gói khác trùng tên. Chưa có gì thay đổi. Muốn chuyển sang nguồn mới, hãy gỡ ${subject} trong Cài đặt → Tiện ích trước, rồi cài lại từ nguồn đó. Widget của gói đang cài và dữ liệu chúng đã lưu vẫn thuộc về nó: gói từ nguồn mới không nhận được, còn cài lại từ nguồn cũ thì chúng trở lại.`;
+  },
+  sourceUnreachable(subject) {
+    return `Chưa cài ${subject}: máy này không tải được gói từ nguồn của nó. Chưa có gì thay đổi. Hãy kiểm tra kết nối mạng rồi thử cài lại; nếu vẫn lỗi, có thể nguồn đang gặp sự cố hoặc phiên bản này không còn ở đó.`;
   },
   folderTooLarge(subject, limit) {
     const reason = {
@@ -55,6 +60,9 @@ const EN: PackageRefusalText = {
   },
   sourceChanged(subject, installed, listed) {
     return `${subject} was not installed: the installed package comes from ${enSource(installed)}, and this listing takes it from ${enSource(listed)}, so it is a different package under the same name. Nothing was changed. To switch, uninstall ${subject} in Settings → Extensions first, then install it from the new source. The installed package's widgets and what they saved stay with it: the new source does not get them, and installing from the old source again brings them back.`;
+  },
+  sourceUnreachable(subject) {
+    return `${subject} was not installed: this machine could not download it from its source. Nothing was changed. Check the network connection and try again; if it still fails, the source may be down or no longer hold this version.`;
   },
   folderTooLarge(subject, limit) {
     const reason = {

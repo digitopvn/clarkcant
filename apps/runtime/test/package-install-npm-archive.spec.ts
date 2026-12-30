@@ -187,6 +187,24 @@ describe("installing an archive the CLI packed, from an npm registry", () => {
     }
   });
 
+  it("says a registry it cannot reach in the person's words, keeping the transport's own for the log", async () => {
+    const { entry } = await authorPackage();
+    const indexPath = join(dir, "directory.json");
+    writeFileSync(indexPath, JSON.stringify([entry]));
+    setEnv("CC_DIRECTORY_INDEX", indexPath);
+    // Nothing listens on port 9 of this machine, so the connection is refused at once.
+    setEnv("CC_NPM_REGISTRY_URL", "http://127.0.0.1:9");
+    const logged = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+    const response = await install(entry);
+
+    const body = response.body as { code: string; message: string };
+    expect(body.code).toBe("NPM_FETCH_FAILED");
+    expect(body.message).toContain("không tải được gói từ nguồn của nó");
+    expect(body.message).not.toMatch(/could not reach|TypeError|fetch failed/);
+    expect(logged.mock.calls.join("")).toContain("could not reach");
+  });
+
   it("refuses an entry whose digest is not the archive's, and installs nothing", async () => {
     const { entry, tarball } = await authorPackage();
     const registry = await startFakeNpmRegistry({ name: "quick-notes", version: entry.version, tarball });

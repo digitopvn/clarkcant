@@ -1192,7 +1192,7 @@ function runGit(
 
     child.on("error", (cause) => {
       clearTimeout(timer);
-      resolvePromise({ ok: false, code: "GIT_FETCH_FAILED", message: `git ${fullArgs.join(" ")} could not start: ${String(cause)}` });
+      resolvePromise({ ok: false, code: "GIT_FETCH_FAILED", message: `git ${fullArgs.join(" ")} could not start: ${redactCredentialsInText(String(cause))}` });
     });
     child.on("close", (code) => {
       clearTimeout(timer);
@@ -1428,7 +1428,7 @@ export async function fetchNpmArtifact(input: {
   try {
     tarRes = await fetch(versionMeta.dist.tarball, { signal: AbortSignal.timeout(timeoutMs) });
   } catch (cause) {
-    return { ok: false, code: "NPM_FETCH_FAILED", message: `could not fetch tarball: ${String(cause)}` };
+    return { ok: false, code: "NPM_FETCH_FAILED", message: `could not fetch tarball: ${redactCredentialsInText(String(cause))}` };
   }
   if (!tarRes.ok) {
     return { ok: false, code: "NPM_FETCH_FAILED", message: `tarball fetch returned ${String(tarRes.status)}` };

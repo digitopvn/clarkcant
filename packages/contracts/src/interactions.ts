@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { instantSchema, type Instant } from "./primitives.ts";
+import type { AppIntentLocale } from "./app-intents.ts";
 
 /**
  * What the host is waiting for.
@@ -207,20 +208,29 @@ export function normalizeAnswer(
  * Deliberately not "the user clicked option 2". The model has to continue a task, and the fact it needs is
  * the choice itself, in the same words the person saw — with the question's own text alongside it so that
  * an answer arriving ten minutes later still says what it answers.
+ *
+ * It is also the message the person sees as their own, so it is written in their interface language and carries no
+ * internal id: the question's id travels in the answer's tool record.
  */
 export function answerNote(
-  interaction: { questionId: string; prompt: string; options: readonly QuestionOption[] },
+  interaction: { prompt: string; options: readonly QuestionOption[] },
   answer: QuestionAnswer,
+  locale: AppIntentLocale = "vi",
 ): string {
   const label = (id: string): string => interaction.options.find((option) => option.id === id)?.label ?? id;
   let said: string;
-  if (answer.kind === "confirm") said = answer.confirmed === true ? "Đồng ý" : "Không đồng ý";
+  if (answer.kind === "confirm") {
+    const [yes, no] = locale === "en" ? ["Yes", "No"] : ["Đồng ý", "Không đồng ý"];
+    said = answer.confirmed === true ? yes : no;
+  }
   else if (answer.kind === "text") said = answer.text ?? "";
   else {
     const ids = answer.optionIds ?? [];
-    said = ids.length === 0 ? "Không chọn lựa chọn nào" : ids.map(label).join(", ");
+    const none = locale === "en" ? "No option chosen" : "Không chọn lựa chọn nào";
+    said = ids.length === 0 ? none : ids.map(label).join(", ");
   }
-  return `Trả lời cho câu hỏi ${interaction.questionId} (“${interaction.prompt}”): ${said}.`;
+  const lead = locale === "en" ? "Answer to the question" : "Trả lời cho câu hỏi";
+  return `${lead} “${interaction.prompt}”: ${said}.`;
 }
 
 /** Whether an interaction still wants an answer. The one predicate every surface shares. */

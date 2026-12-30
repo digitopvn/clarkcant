@@ -55,6 +55,7 @@ import {
   reviewIpcCall,
   reviewNotificationTarget,
   withContentSecurityPolicy,
+  normalizeRendererUrl,
 } from "./security.mjs";
 import {
   BROKER_RELAY_VERBS,
@@ -122,7 +123,7 @@ const smokeTest = argv.includes("--smoke-test");
 const rendererUrlFlag = argv.indexOf("--renderer-url");
 const rendererUrl =
   rendererUrlFlag >= 0 && argv[rendererUrlFlag + 1] !== undefined
-    ? argv[rendererUrlFlag + 1]
+    ? normalizeRendererUrl(argv[rendererUrlFlag + 1])
     : // `pathToFileURL` rather than string interpolation: `file://` plus a Windows path gives
       // `file://D:\...`, which is not the URL the sender frame reports and made every IPC call look
       // like it came from somewhere else. The review then refused all of them, which is a working

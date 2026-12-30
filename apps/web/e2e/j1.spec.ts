@@ -65,7 +65,7 @@ async function openApp(page: Page): Promise<void> {
   // be in .data/e2e - so a test that clicked the first chip would be testing whatever the database happened to
   // hold. Asking the node for none is how this suite keeps testing the chip it means to test; the dynamic list has
   // its own journey.
-  await page.route("**/suggestions", (route) =>
+  await page.route("**/suggestions?language=*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }),
   );
   await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);

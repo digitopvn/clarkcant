@@ -472,6 +472,9 @@ function localSourceUnreadable(
   };
 }
 
+/** The fetch failures whose own message is git's or the HTTP client's text. */
+const TRANSPORT_FAILURES: ReadonlySet<string> = new Set(["NPM_FETCH_FAILED", "GIT_FETCH_FAILED", "GIT_TIMEOUT"]);
+
 /** The refusal for a listing that would install another source's files over the installed package. */
 function sourceChanged(locale: AppIntentLocale, entry: DirectoryEntry, installedFrom: InstalledSourceIdentity): PackageInstallOutcome {
   return {
@@ -1018,7 +1021,15 @@ async function installHolding(
     snapshot === undefined
       ? await fetchRemoteArtifact(entry, cacheRoot)
       : { ok: true, entry: { ...entry, source: { kind: "local", path: snapshot.path } } };
-  if (!fetched.ok) return { kind: "refused", status: fetched.status, code: fetched.code, message: fetched.message };
+  if (!fetched.ok) {
+    let message = fetched.message;
+    if (TRANSPORT_FAILURES.has(fetched.code)) {
+      // git's and fetch's own words, in English whatever the person reads: for the log, not the refusal.
+      process.stderr.write(`packages: could not fetch ${entry.packageId}@${entry.version} (${fetched.code}): ${message}\n`);
+      message = packageRefusalText(ownerLocale(runtime)).sourceUnreachable(entry.displayName);
+    }
+    return { kind: "refused", status: fetched.status, code: fetched.code, message };
+  }
   const { entry: resolvedEntry, localDigest: fetchedLocalDigest } = fetched;
   if (snapshot === undefined && resolvedEntry.source.kind === "local") {
     const claimed = claimRefusal(resolvedEntry.source.path);
