@@ -632,10 +632,14 @@ export function useBlockActions({
           decision: input.decision, digest: input.digest, ...(input.standing === undefined ? {} : { standing: input.standing }),
         })
         .then((result) => applyTimeline(result.timeline))
-        .catch((cause: unknown) => setError(approvalRefusalText(cause, t)))
+        .catch((cause: unknown) => {
+          setError(approvalRefusalText(cause, t));
+          // The node wrote what became of an approval it used, so the card is read again rather than left open.
+          refreshTimeline?.();
+        })
         .finally(() => setDecidingApprovalId(undefined));
     },
-    [applyTimeline, client, conversationId, setError, t],
+    [applyTimeline, client, conversationId, refreshTimeline, setError, t],
   );
 
   /**

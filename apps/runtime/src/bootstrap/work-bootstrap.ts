@@ -1,9 +1,9 @@
 import { nowInstant, type Instant, type Principal } from "@clarkcant/contracts";
-import { getPreference, readExecutionPolicy, settleDispatchedTask } from "@clarkcant/core";
+import { applyTaskEvent, getPreference, readExecutionPolicy, settleDispatchedTask } from "@clarkcant/core";
 import { getTask, imageEditOfTask, listSecretMetadata } from "@clarkcant/storage";
 
 import { withholdFromChildren } from "../child-env.ts";
-import { answerUncertain } from "../delegation-handlers.ts";
+import { answerApprovalDecision, answerUncertain } from "../delegation-handlers.ts";
 import { releaseFollowUps } from "../coding-agents/follow-up.ts";
 import { interruptedAgentText, recoverCodingAgentRuns } from "../coding-agents/recovery.ts";
 import { ownerHostText, ownerLocale } from "../host-text.ts";
@@ -18,7 +18,8 @@ import type { NodeServices } from "../services.ts";
 import { taskDispatchReports } from "../task-reporting.ts";
 import { dispatchRefusalMessage } from "../task-settled-text.ts";
 import { createWorkJournal, type NodeWorkJournal } from "../work-journal.ts";
-import { recoverUnfinishedWork, type WorkRecoveryReport } from "../work-recovery.ts";
+import { capabilityAllowedBy, resumeParkedTask } from "../task-dispatch.ts";
+import { recoverUnfinishedWork, type AllowedTask, type WorkRecoveryReport } from "../work-recovery.ts";
 import {
   backgroundDeadlineFromEnv,
   configureNodeWork,
@@ -213,6 +214,9 @@ export function recoverNodeTasks(services: NodeServices, nodeBootId: string): Wo
       taskDispatchReports(services).onSettled({ taskId, conversationId, outcome, message, reason, ran: false });
       return true;
     },
+    ...(services.taskDispatch === undefined
+      ? {}
+      : { resumeAllowed: (task) => resumeAllowedTask(services, task) }),
     // A task a peer handed over is answered too, or that peer's own task would wait for an answer that never comes.
     onUncertain: answerUncertain(services, () => nowInstant()),
     // A photo edit is looked into right after this, and its place above the composer says how that went.
@@ -221,4 +225,26 @@ export function recoverNodeTasks(services: NodeServices, nodeBootId: string): Wo
   // How everything ended is known now, so what waited for some of it can be started or asked about.
   releaseFollowUps(services);
   return report;
+}
+
+/** Queue a task the person allowed before the node went down, and say so where they asked for it. */
+function resumeAllowedTask(services: NodeServices, allowed: AllowedTask): boolean {
+  const { runtime, conductor, taskDispatch } = services;
+  const task = getTask(runtime.db, allowed.taskId);
+  const capabilityRef = capabilityAllowedBy(allowed.taskId, allowed.operationDigest);
+  if (taskDispatch === undefined || task?.executionNodeId === undefined || capabilityRef === undefined) return false;
+  const coordination = { db: runtime.db, nodeId: runtime.identity.nodeId, now: () => nowInstant(), newId: conductor.newId };
+  const job = { taskId: task.taskId, capabilityRef, executionNodeId: task.executionNodeId, authorizedByApprovalId: allowed.approvalId };
+  const dispatch = (next: typeof job): boolean => taskDispatch.dispatch(next);
+  let accepted: boolean;
+  if (allowed.state === "waiting_approval") {
+    accepted = resumeParkedTask({ coordination, dispatch }, job);
+  } else {
+    if (allowed.state === "dispatched" && !applyTaskEvent(coordination, task.taskId, "dispatch.acknowledged").ok) return false;
+    accepted = dispatch(job);
+  }
+  if (!accepted) return false;
+  answerApprovalDecision(services, () => nowInstant())(task.taskId, "granted");
+  appendHostReply(services, { conversationId: task.conversationId, text: ownerHostText(runtime).tasks.approvalRerunning, at: nowInstant() });
+  return true;
 }

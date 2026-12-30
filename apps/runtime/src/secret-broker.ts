@@ -1,5 +1,6 @@
 import type { Instant } from "@clarkcant/contracts";
 import { choosePackageSecret, packageConsumer } from "@clarkcant/core";
+import { appendAuditEvent } from "@clarkcant/storage";
 import {
   type Database,
   type SecretMetadata,
@@ -247,6 +248,33 @@ export function createSecretBroker(deps: SecretBrokerDeps): SecretBroker {
       return { ok: true, headers: { [header]: found.value } };
     },
   };
+}
+
+/** The node owner's broker, with every use written to the node's trail by name and consumer. */
+export function nodeSecretBroker(input: {
+  db: SecretBrokerDeps["db"];
+  principalId: string;
+  nodeId: string;
+  newId: (prefix: string) => string;
+  now?: () => Instant;
+}): SecretBroker {
+  const now = input.now ?? ((): Instant => new Date().toISOString() as Instant);
+  return createSecretBroker({
+    db: input.db,
+    principalId: input.principalId,
+    now,
+    audit: (event) =>
+      appendAuditEvent(input.db, {
+        auditId: input.newId("audit"),
+        principalId: input.principalId,
+        nodeId: input.nodeId,
+        kind: "secret-use",
+        summary: event.summary,
+        outcome: "done",
+        ref: event.ref,
+        at: now(),
+      }),
+  });
 }
 
 /**

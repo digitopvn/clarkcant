@@ -64,7 +64,7 @@ import { SECRET_REQUEST_MESSAGE, asksForSecret, buildQuestionCard } from "./inte
 import type { SecretBroker } from "./secret-broker.ts";
 import type { OperationGuardInput, OperationGuardOutcome } from "./jev-decider.ts";
 import { extractPdfText } from "./pdf-text.ts";
-import { commandDigest, runGuardedCommand, type CommandOutcome } from "./run-command.ts";
+import { commandDigest, runGuardedCommand, type CommandOutcome, type CommandSecret } from "./run-command.ts";
 import {
   createExecutionScopes,
   privateStartFolder,
@@ -1567,6 +1567,21 @@ export function createRunCommandTool(
       const settled = guarded.cwd === envelope.cwd ? reached : reachFrom(guarded.cwd);
       if (!settled.ok) return { text: settled.message };
       const { reach } = settled;
+      // Named before the card or the run, so both carry the same secret: its name and variable, never its value.
+      const secretRef = typeof params.secretRef === "string" ? params.secretRef.trim() : "";
+      const secret: CommandSecret | undefined =
+        secretRef === ""
+          ? undefined
+          : {
+              ref: secretRef,
+              envVar:
+                typeof params.secretEnvVar === "string" && params.secretEnvVar.trim() !== ""
+                  ? params.secretEnvVar.trim()
+                  : secretRef.toUpperCase(),
+            };
+      if (secret !== undefined && input.broker === undefined) {
+        return { text: "Máy này chưa nối secret broker, nên không inject được secret cho lệnh này." };
+      }
       if (decision.kind === "ask") {
         if (input.approvals === undefined) {
           return {
@@ -1590,7 +1605,7 @@ export function createRunCommandTool(
          * The digest is taken from the envelope the command will run under, not from the one the preflight produced:
          * a guardrail may have narrowed the directory, and the approval has to be bound to what actually runs.
          */
-        const runDigest = commandDigest(guarded.command, guarded.cwd, reach.terms);
+        const runDigest = commandDigest(guarded.command, guarded.cwd, reach.terms, secret);
         const approvedDigest = (asking === undefined ? undefined : isolationCardDigest(asking, runDigest)) ?? runDigest;
         /*
          * The payload is what runs on approval, and the digest above is what proves it is unchanged. It carries the
@@ -1606,6 +1621,7 @@ export function createRunCommandTool(
           timeoutMs: guarded.budget.timeoutMs,
           maxOutputBytes: guarded.budget.maxOutputBytes,
           ...(reach.terms === undefined ? {} : { terms: reach.terms }),
+          ...(secret === undefined ? {} : { secretRef: secret.ref, secretEnvVar: secret.envVar }),
         });
         const language = input.language?.();
         const words = hostText(language).approvals;
@@ -1613,7 +1629,8 @@ export function createRunCommandTool(
         // The host's own sentences first, and never shortened: what a person is granting may not be what falls off the end.
         const said =
           (reach.terms?.newFolder === true ? words.commandCardNewFolder(guarded.cwd) : words.commandCard(guarded.cwd)) +
-          (reaches === "" ? "" : `. ${reaches}`);
+          (reaches === "" ? "" : `. ${reaches}`) +
+          (secret === undefined ? "" : `. ${words.commandSecret(secret.ref, secret.envVar)}`);
         if (payload.length > APPROVAL_PAYLOAD_MAX || said.length > APPROVAL_DESCRIPTION_MAX) {
           return {
             text:
@@ -1665,17 +1682,9 @@ export function createRunCommandTool(
        * environment and exists nowhere else — not in the receipt, not in the tool result, not in the turn.
        */
       let env: Record<string, string> | undefined;
-      const secretRef = typeof params.secretRef === "string" ? params.secretRef.trim() : "";
-      if (secretRef !== "") {
-        if (input.broker === undefined) {
-          return { text: "Máy này chưa nối secret broker, nên không inject được secret cho lệnh này." };
-        }
+      if (secret !== undefined && input.broker !== undefined) {
         const executable = guarded.command.split(/\s+/)[0] ?? "";
-        const variable =
-          typeof params.secretEnvVar === "string" && params.secretEnvVar.trim() !== ""
-            ? params.secretEnvVar.trim()
-            : secretRef.toUpperCase();
-        const built = input.broker.environmentFor({ name: secretRef, consumer: `command:${executable}` }, variable);
+        const built = input.broker.environmentFor({ name: secret.ref, consumer: `command:${executable}` }, secret.envVar);
         if (!built.ok) return { text: `${built.message} Lệnh không chạy.` };
         env = built.env;
       }
