@@ -186,10 +186,21 @@ describe("after an approval card is answered", () => {
     const card = await proposeTiles();
     expect((await request("POST", "/stop", {})).status).toBe(200);
 
-    expect((await decide(card, decision)).status).toBe(200);
+    const answer = await decide(card, decision);
+    // A yes is refused unused; a refusal is still recorded.
+    expect(answer.status).toBe(decision === "granted" ? 409 : 200);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(asked).toHaveLength(1);
     expect(messages().some((message) => message.hostWritten !== undefined)).toBe(false);
+  });
+
+  it("keeps a yes refused during a stop answerable after resume", async () => {
+    const card = await proposeTiles();
+    await request("POST", "/stop", {});
+    const refused = await decide(card, "granted");
+    expect(JSON.stringify(refused.body)).toContain("EMERGENCY_STOPPED");
+    await request("POST", "/stop/resume", {});
+    expect((await decide(card, "granted")).status).toBe(200);
   });
 });
 

@@ -2771,6 +2771,10 @@ export async function decideApprovalForNode(
 
   if (input.standing !== undefined && !mayAnswerForGood(services, input)) return STANDING_NOT_OFFERED;
   if (input.remember !== undefined && !mayRemember(services, input)) return REMEMBER_NOT_OFFERED;
+  // Refused before the approval is used, so it is still there to answer once new work is allowed again.
+  if (input.decision === "granted" && stopHolding(services.runtime.db, services.runtime.identity.nodeId) !== undefined) {
+    return { ok: false, code: "EMERGENCY_STOPPED", message: "an emergency stop is holding new work back; nothing was decided, so resume first" };
+  }
   const decided = decideApproval(coordination, {
     approvalId: input.approvalId as never,
     decision: input.decision,
