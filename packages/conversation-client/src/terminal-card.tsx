@@ -24,6 +24,7 @@ import {
   PlainTerminalAddressError,
   renderPiEntry,
 } from "./terminal-socket.ts";
+import { useNodeEvents } from "./use-node-events.ts";
 
 /**
  * The terminal card: a real shell on the node, drawn with xterm.js, inside the conversation.
@@ -781,27 +782,23 @@ function ProcessPanel({
   const [reloadKey, setReloadKey] = useState(0);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
 
-  useEffect(() => {
-    let stopped = false;
-    const load = (): void => {
-      client
-        .terminals()
-        .then((value) => {
-          if (stopped) return;
+  useNodeEvents(client, {
+    topics: ["work.changed"],
+    refreshKey: reloadKey,
+    fallbackMs: 3_000,
+    load: (live) =>
+      client.terminals().then(
+        (value) => {
+          if (!live()) return;
           setOverview(value);
           setError(undefined);
-        })
-        .catch((reason: unknown) => {
-          if (!stopped) setError(refusalReason(reason));
-        });
-    };
-    load();
-    const timer = setInterval(load, 3_000);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
-    };
-  }, [client, reloadKey]);
+        },
+        (reason: unknown) => {
+          if (live()) setError(refusalReason(reason));
+          throw reason;
+        },
+      ),
+  });
   const reload = (): void => setReloadKey((key) => key + 1);
 
   useEffect(() => {

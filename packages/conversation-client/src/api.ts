@@ -63,6 +63,7 @@ import type {
   WidgetDraftWriteRequest,
   PinRefreshAnswer,
 } from "@clarkcant/contracts";
+import { createNodeEvents, type NodeEvents } from "./node-events.ts";
 
 import {
   desktopShotRequestSchema,
@@ -1271,6 +1272,23 @@ export class GatewayClient {
     this.#call(method, path, body, { signal: AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS) }),
   );
 
+  /** What the node says has changed, over one stream for the whole page (`use-node-events.ts`). */
+  readonly events: NodeEvents = createNodeEvents({
+    open: (cursor, signal) =>
+      this.#fetch(`${this.#baseUrl}/events`, {
+        headers: {
+          authorization: `Bearer ${this.#token}`,
+          accept: "text/event-stream",
+          ...(cursor === undefined ? {} : { "last-event-id": cursor }),
+        },
+        signal,
+      }),
+    // A stream that drops is the first sign the node has gone, so the connection is checked at once.
+    onLost: () => {
+      for (const listener of this.#lostListeners) listener();
+    },
+  });
+
   readonly #appVersion: string | undefined;
   readonly #session: BrowserSession | undefined;
   /** The node's version as last asked: a lookup in flight, or one that answered. A failed lookup is never kept. */
@@ -1322,6 +1340,7 @@ export class GatewayClient {
 
   /** Called by whatever watches the connection (`useConnectionStatus`). */
   noteReconnected(): void {
+    this.events.retry();
     for (const listener of this.#reconnectListeners) listener();
   }
 

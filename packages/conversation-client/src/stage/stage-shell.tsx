@@ -17,6 +17,7 @@ import { Orb } from "../Orb.tsx";
 import type { ResolvedOrbProfile } from "../orb-profile.ts";
 import type { ConnectionState } from "../use-connection-status.ts";
 import { ORB_RADIUS } from "../use-hero-orb-layout.ts";
+import { useNodeEvents } from "../use-node-events.ts";
 import { auraState, runningSatellites } from "./orb-state.ts";
 import { loadShell, showStageView, useShownShell } from "./shell-store.ts";
 import { StageLinks } from "./stage-links.tsx";
@@ -102,31 +103,23 @@ function useWindowFit(chatOpen: boolean, hero: boolean): { diameter: number; roo
 }
 
 /**
- * The work running on the node, one satellite each. Read every few seconds, and at once when `refreshKey` changes, so a
- * piece that was just started does not wait for the next read.
+ * The work running on the node, one satellite each. Read again when the node says work changed, and at once when
+ * `refreshKey` changes, so a piece that was just started does not wait to be told.
  */
 function useRunningWork(client: GatewayClient, refreshKey: number): readonly OrbSatellite[] {
   const [running, setRunning] = useState<readonly OrbSatellite[]>([]);
-  useEffect(() => {
-    let following = true;
-    const load = (): void => {
-      client
-        .work()
-        .then((work) => {
+  useNodeEvents(client, {
+    topics: ["work.changed"],
+    refreshKey,
+    load: (live) =>
+      client.work().then(
+        (work) => {
+          if (!live()) return;
           const next = runningSatellites(work);
-          if (following) setRunning((current) => (current.map((entry) => entry.id).join() === next.map((entry) => entry.id).join() ? current : next));
-        })
-        .catch(() => {
-          // Nothing to orbit when the node cannot say what is running.
-        });
-    };
-    load();
-    const timer = setInterval(load, 5000);
-    return () => {
-      following = false;
-      clearInterval(timer);
-    };
-  }, [client, refreshKey]);
+          setRunning((current) => (current.map((entry) => entry.id).join() === next.map((entry) => entry.id).join() ? current : next));
+        },
+      ),
+  });
   return running;
 }
 

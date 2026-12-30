@@ -12,6 +12,8 @@ import { useHostObjectUrls } from "./use-image-urls.ts";
 import type { ObjectUrls } from "./use-object-urls.ts";
 
 const NONE_ELSEWHERE: readonly string[] = [];
+const REFRESH_RETRY_MS = 2_000;
+const REFRESH_RETRY_MAX_MS = 8_000;
 
 /** How a view other than the transcript reads the conversation. */
 export interface TimelineReach {
@@ -170,13 +172,24 @@ export function useConversationTimeline(
    * conversation from disagreeing until someone reloads the page. It reads the newest page, which merges into the held
    * window instead of replacing it.
    */
+  const refreshRetry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(refreshRetry.current), []);
   const refreshTimeline = useCallback((): void => {
     if (conversationId === undefined) return;
-    void readNewest(conversationId)
-      .then((loaded) => {
-        if (shownConversation.current === conversationId) applyTimeline(loaded);
-      })
-      .catch(() => undefined);
+    clearTimeout(refreshRetry.current);
+    const read = (wait: number): void => {
+      void readNewest(conversationId)
+        .then((loaded) => {
+          if (shownConversation.current === conversationId) applyTimeline(loaded);
+        })
+        .catch(() => {
+          // What was written is told once, so a read that fails is tried again a few times rather than left.
+          if (wait <= REFRESH_RETRY_MAX_MS && shownConversation.current === conversationId) {
+            refreshRetry.current = setTimeout(() => read(wait * 2), wait);
+          }
+        });
+    };
+    read(REFRESH_RETRY_MS);
   }, [applyTimeline, conversationId, readNewest]);
 
   /**

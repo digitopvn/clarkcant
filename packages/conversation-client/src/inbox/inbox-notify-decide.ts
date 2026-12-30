@@ -22,7 +22,7 @@ import { effectCategoryLabels, timeLeft, waitingKey } from "./inbox-model.ts";
  */
 
 /** How close to expiry a waiting item has to be before it earns its one reminder. */
-const NEAR_EXPIRY_MS = 60_000;
+export const NEAR_EXPIRY_MS = 60_000;
 
 /**
  * Which group a notice belongs to, in the product's own words rather than the wire's.

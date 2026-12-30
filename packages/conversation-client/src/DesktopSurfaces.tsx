@@ -49,6 +49,7 @@ import { useImageUrls } from "./use-image-urls.ts";
 import { offscreenPlayback } from "./offscreen-playback.ts";
 import { pagePinnedRefresh } from "./pinned-refresh.ts";
 import { type LiveLeaseRefresh, refreshLiveLease } from "./live-lease-refresh.ts";
+import { useNodeEvents } from "./use-node-events.ts";
 
 export interface MenuBarPopoverProps {
   nodeLabel: string;
@@ -593,11 +594,13 @@ export function PinnedLiveSurface({
   // An app is re-read too: after its package is updated or removed, or its service stops, it is not left running.
   const watchesServices =
     active && (live?.kind === "mcp-app" || (live?.kind === "isolated-frame" && live.bindings.some((entry) => entry.available !== undefined)));
-  useEffect(() => {
-    if (!watchesServices) return;
-    const timer = setInterval(() => void load(), SERVICE_AVAILABILITY_MS);
-    return () => clearInterval(timer);
-  }, [watchesServices, load]);
+  useNodeEvents(client, {
+    topics: ["readiness.changed"],
+    enabled: watchesServices,
+    readOnStart: false,
+    fallbackMs: SERVICE_AVAILABILITY_MS,
+    load: () => load(),
+  });
 
   // The node announces no change of a surface's own rows, so a screen that only reads them asks.
   const follows = active && ownership === "elsewhere" && live?.kind === "composition" && live.data !== undefined;

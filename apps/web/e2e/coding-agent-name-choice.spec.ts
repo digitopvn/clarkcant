@@ -125,6 +125,14 @@ test("a name asked for at the desk is chosen by touch on the phone, and neither 
       const place = await chosen.boundingBox();
       if (place === null) throw new Error("the choice is not on the phone's screen");
       const [x, y] = [place.x + place.width / 2, place.y + place.height / 2];
+      // The desk is told of the answer as it happens. Its reads are held, so the press below is made on what it showed
+      // before being told, which is when a late press can still happen.
+      let release = (): void => undefined;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await bench.page.route(/\/timeline\?/u, async (route) => {
+        await held;
+        await route.continue();
+      });
       await phone.page.touchscreen.tap(x, y);
       await phone.page.touchscreen.tap(x, y);
       const expectClosed = async (page: Page): Promise<void> => {
@@ -132,9 +140,10 @@ test("a name asked for at the desk is chosen by touch on the phone, and neither 
         await expect(question(page).locator("[data-question-option]")).toHaveCount(0);
       };
       await expectClosed(phone.page);
-      // The desk has not looked again since, so both are still there. The other one, pressed now, comes too late.
+      // Both are still there on the desk. The other one, pressed now, comes too late.
       await optionOf(bench.page, /getUserId/u).click();
       await expect(bench.page.getByText("Câu hỏi này đã được trả lời hoặc đã bỏ qua.")).toBeVisible();
+      release();
       await expectClosed(bench.page);
       await bench.oneRunOn("getUserID");
     } finally {

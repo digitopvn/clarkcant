@@ -548,7 +548,7 @@ test("an approval from another conversation is decided from the inbox without le
 });
 
 // The node can ask after the page last read the conversation: a spoken task whose question is posted once the
-// person has ended Voice, or anything started from somewhere else. The inbox poll is what tells the open page.
+// person has ended Voice, or anything started from somewhere else. The node's event stream is what tells the open page.
 test("a question the node asks by itself appears in the open conversation, and is read for only there", async ({ page }) => {
   await openApp(page);
   await drainWaiting(page);
@@ -561,9 +561,6 @@ test("a question the node asks by itself appears in the open conversation, and i
     const asked = await page.request.post(`${GATEWAY}/conversations/${conversationId}/messages`, { headers, data: { text: "hỏi tôi" } });
     expect(asked.ok()).toBe(true);
   };
-  const polls = async (count: number): Promise<void> => {
-    for (let seen = 0; seen < count; seen += 1) await page.waitForResponse((response) => response.url().endsWith("/inbox"));
-  };
   const reads: string[] = [];
   page.on("request", (request) => {
     if (request.url().includes("/timeline?")) reads.push(request.url());
@@ -573,17 +570,21 @@ test("a question the node asks by itself appears in the open conversation, and i
   const card = page.locator('[data-host-card="question"]');
   await expect(card).toHaveCount(0);
 
+  const told = page.waitForResponse((response) => response.url().endsWith("/inbox"));
   await ask(elsewhere);
-  await polls(2);
+  await told;
+  await page.waitForTimeout(2_000);
   expect(reads.filter((url) => url.includes(elsewhere))).toEqual([]);
   await expect(card).toHaveCount(0);
 
-  // The first read for it fails; a later poll asks again.
+  // The first read for it fails; it is asked again.
   await page.route(/\/timeline\?/u, (route) => route.abort(), { times: 1 });
   await ask(here);
   await expect(card).toContainText("Bạn muốn tôi mở dự án nào?", { timeout: 30_000 });
+  // What was already under way or due to be tried again finishes first.
+  await page.waitForTimeout(3_000);
   const readsOnceShown = reads.length;
-  await polls(2);
+  await page.waitForTimeout(6_000);
   expect(reads.length, "a card on screen is not read for again, which would move the page").toBe(readsOnceShown);
 });
 

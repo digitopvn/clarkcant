@@ -147,12 +147,13 @@ export function useVoiceSession({
   const voiceRefreshTimer = useRef<number | undefined>(undefined);
 
   const scheduleVoiceRefresh = useCallback((): void => {
-    if (voiceRefreshTimer.current !== undefined) return;
+    // The node says when the conversation is written to; this is for while it cannot.
+    if (client.events.status() === "open" || voiceRefreshTimer.current !== undefined) return;
     voiceRefreshTimer.current = window.setTimeout(() => {
       voiceRefreshTimer.current = undefined;
       refreshTimeline();
     }, VOICE_REFRESH_INTERVAL_MS);
-  }, [refreshTimeline]);
+  }, [client, refreshTimeline]);
 
   useEffect(
     () => () => {

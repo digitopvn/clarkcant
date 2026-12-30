@@ -27,6 +27,7 @@ import {
   useLocale,
   useNodeLanguage,
   useLocalPhotos,
+  useNodeEvents,
   useOrbProfile,
   useWebAccess,
 } from "@clarkcant/conversation-client";
@@ -294,6 +295,15 @@ function Workspace({ client, connected, isWebSession, homeId }: WorkspaceProps):
     const stops = [client.onModelChange(read), client.onCredentialsChange(read)];
     return () => stops.forEach((stop) => stop());
   }, [client, readSetup]);
+
+  // The same answer changed by another surface: a key saved or a model picked from the command line or another tab.
+  useNodeEvents(client, {
+    topics: ["readiness.changed", "model.changed"],
+    enabled: connected,
+    readOnStart: false,
+    fallbackMs: 0,
+    load: readSetup,
+  });
 
   /*
    * What somebody sees the first time.

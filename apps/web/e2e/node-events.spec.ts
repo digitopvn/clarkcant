@@ -1,0 +1,106 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { expect, test, type Page } from "@playwright/test";
+
+/**
+ * The page's one event stream, in a real browser: an idle conversation asks nothing on a timer, what another surface
+ * writes appears without a reload, and without the stream the page asks as it used to.
+ */
+
+const DATA_DIR = join(process.cwd(), ".data", "e2e");
+const NODE_PORT = process.env.CC_E2E_NODE_PORT;
+if (NODE_PORT === undefined || NODE_PORT === "") {
+  throw new Error("CC_E2E_NODE_PORT is not set; run this suite through playwright.config.ts");
+}
+const GATEWAY = `http://127.0.0.1:${NODE_PORT}`;
+
+function token(): string {
+  return (JSON.parse(readFileSync(join(DATA_DIR, "identity.json"), "utf8")) as { localToken: string }).localToken;
+}
+
+const auth = (): { authorization: string } => ({ authorization: `Bearer ${token()}` });
+
+async function openApp(page: Page): Promise<void> {
+  await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
+  await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });
+}
+
+/** Every request this page makes to the node, by path. */
+function watchNode(page: Page): string[] {
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.origin === GATEWAY && request.method() === "GET") asked.push(url.pathname);
+  });
+  return asked;
+}
+
+const POLLED = /^\/(inbox|inbox\/summary|work|background-sessions|terminals|preferences|readiness)$|\/timeline$/u;
+
+test("an idle conversation holds one stream, asks nothing on a timer and shows what is written elsewhere", async ({ page }) => {
+  const asked = watchNode(page);
+  await openApp(page);
+  await page.locator("[data-composer]").fill("chào bạn");
+  await page.locator("[data-send]").click();
+  await expect(page.locator("[data-composer]")).toHaveValue("");
+  const conversationId = await page.evaluate(() => window.sessionStorage.getItem("cc_conversation"));
+  const id = conversationId ?? (await page.evaluate(() => Object.values(window.sessionStorage).find((value) => String(value).startsWith("conv_"))));
+  expect(id).toBeTruthy();
+
+  // Let the turn and what it wrote settle.
+  await page.waitForTimeout(8_000);
+  const before = asked.length;
+  await page.waitForTimeout(12_000);
+  expect(asked.slice(before).filter((path) => POLLED.test(path))).toEqual([]);
+  expect(asked.filter((path) => path === "/events")).toHaveLength(1);
+
+  // Another surface: the same node, a request this page did not make.
+  const words = `viết từ nơi khác ${String(Date.now())}`;
+  const sent = await page.request.post(`${GATEWAY}/conversations/${String(id)}/messages`, { headers: auth(), data: { text: words } });
+  expect(sent.ok()).toBe(true);
+  await expect(page.getByText(words).first()).toBeVisible({ timeout: 10_000 });
+});
+
+test("asks on a timer while there is no stream, and stops once there is one", async ({ page }) => {
+  await page.route(`${GATEWAY}/events`, (route) => route.abort());
+  const asked = watchNode(page);
+  await openApp(page);
+  const summaries = (): number => asked.filter((path) => path === "/inbox/summary").length;
+  await expect.poll(summaries, { timeout: 20_000 }).toBeGreaterThanOrEqual(3);
+
+  await page.unroute(`${GATEWAY}/events`);
+  const stream = page.waitForResponse((response) => new URL(response.url()).pathname === "/events" && response.ok(), { timeout: 45_000 });
+  await stream;
+  await page.waitForTimeout(3_000);
+  const before = summaries();
+  await page.waitForTimeout(12_000);
+  expect(summaries() - before).toBe(0);
+});
+
+test("an approval decided elsewhere settles in the open conversation and the inbox mark", async ({ page }) => {
+  await openApp(page);
+  await page.locator("[data-composer]").fill("chạy lệnh thử");
+  await page.locator("[data-send]").click();
+  const card = page.locator('[data-host-card="approval"][data-decision="pending"]').last();
+  await expect(card).toBeVisible({ timeout: 20_000 });
+  const approvalId = await card.getAttribute("data-approval-id");
+
+  const inbox = (await (await page.request.get(`${GATEWAY}/inbox`, { headers: auth() })).json()) as {
+    waiting: { approvalId?: string; conversationId?: string; operationDigest?: string }[];
+  };
+  const item = inbox.waiting.find((entry) => entry.approvalId === approvalId);
+  expect(item).toBeDefined();
+  const mark = page.locator("[data-inbox-mark]");
+  const waiting = Number(await mark.getAttribute("data-inbox-waiting"));
+  const decided = await page.request.post(`${GATEWAY}/conversations/${String(item?.conversationId)}/approvals/${String(approvalId)}/decide`, {
+    headers: auth(),
+    data: { decision: "denied", digest: item?.operationDigest },
+  });
+  expect(decided.ok()).toBe(true);
+
+  const settled = page.locator(`[data-approval-id="${String(approvalId)}"]`).first();
+  await expect(settled).toContainText("đã từ chối", { timeout: 10_000 });
+  await expect(settled.locator("[data-approve]")).toHaveCount(0);
+  await expect.poll(async () => Number(await mark.getAttribute("data-inbox-waiting")), { timeout: 10_000 }).toBeLessThan(Math.max(1, waiting));
+});
