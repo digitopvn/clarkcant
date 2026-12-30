@@ -1647,6 +1647,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (pendingInterim?.text.trim() && !pendingInterim.pathRetryId) {
         const leftover = canonicalWithoutRetry(pendingInterim.text, `${sessionId}:leftover`, now(), recognizer ?? liveSource());
         keepUnanswered(leftover, pendingInterim.onset);
+        // Said so a kept sentence can be told apart from a finalized one. Never the words.
+        process.stderr.write("voice: a hypothesis that never became final was kept in the conversation without acting on it\n");
       }
       pendingInterim = undefined;
       // With an agent in the path every answered utterance is already a message in the conversation,

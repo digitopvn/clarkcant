@@ -19,6 +19,8 @@ import {
   GeminiTranscribeLiveAdapter,
   type VoiceProviderAdapter,
   recognizerRetry,
+  describeTranscribeOrigin,
+  type TranscribeOrigin,
 } from "@clarkcant/voice-adapters";
 import type { AppIntentDecision, RecognitionProvenance } from "@clarkcant/contracts";
 import { catalogFamilies, catalogName, libraryEntries } from "@clarkcant/widget-catalog";
@@ -654,6 +656,9 @@ export function recognitionWiring(input: {
   const onRecognition = (provenance: RecognitionProvenance): void => {
     console.error(describeRecognition(provenance));
   };
+  const onOrigin = (origin: TranscribeOrigin): void => {
+    console.error(describeTranscribeOrigin(origin));
+  };
   const chosen = input.env[VOICE_RECOGNIZER_ENV]?.trim();
   if (chosen === undefined || chosen === "" || input.fixture) return { recognitionContext, onRecognition };
   const model = DEDICATED_RECOGNIZERS.get(chosen);
@@ -672,9 +677,9 @@ export function recognitionWiring(input: {
   return {
     recognitionContext,
     onRecognition,
-    createRecognizer: () => new GeminiTranscribeLiveAdapter({ model }),
+    createRecognizer: () => new GeminiTranscribeLiveAdapter({ model, onOrigin }),
     // A retry is one utterance on a fresh connection, so it is not reopened: it either answers in time or is skipped.
-    utteranceRetry: recognizerRetry({ createRecognizer: () => new GeminiTranscribeLiveAdapter({ model, maxReopens: 0 }), tokenProvider }),
+    utteranceRetry: recognizerRetry({ createRecognizer: () => new GeminiTranscribeLiveAdapter({ model, maxReopens: 0, onOrigin }), tokenProvider }),
   };
 }
 

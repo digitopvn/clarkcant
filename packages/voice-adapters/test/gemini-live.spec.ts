@@ -925,6 +925,18 @@ describe("parsing", () => {
     expect(events).toEqual([{ kind: "turnComplete" }, { kind: "goAway", timeLeftMs: 179_001 }]);
   });
 
+  it("gives a user role only to the provider's input transcription, never to what the model produced", () => {
+    const said = "I'm just a language model and can't help with that.";
+    for (const serverContent of [
+      { modelTurn: { parts: [{ text: said }] } },
+      { outputTranscription: { text: said, finished: true } },
+      { modelTurn: { parts: [{ text: said }] }, turnComplete: true },
+    ]) {
+      const events = parseServerMessage(JSON.stringify({ serverContent }));
+      expect(events.filter((event) => event.kind === "transcript" && event.role === "user")).toEqual([]);
+    }
+  });
+
   it("reports an unparseable frame rather than dropping it", () => {
     expect(parseServerMessage("not json")).toEqual([{ kind: "unrecognised", keys: ["unparseable"] }]);
   });

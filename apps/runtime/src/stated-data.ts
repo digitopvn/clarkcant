@@ -128,16 +128,14 @@ export function blankOutsideTables(datasets: readonly StatedDataset[], tables: u
   return datasets.find((dataset) => dataset.rows.length === 0 && !filled.has(dataset.name))?.name;
 }
 
-/** The first stated dataset no `datasetRef` in a standalone view's props names: kept, its rows would be drawn by nothing. */
-export function unusedStatedData(datasets: readonly StatedDataset[], props: unknown): string | undefined {
-  const named = new Set(datasetRefsIn(props));
-  return datasets.find((dataset) => !named.has(dataset.name))?.name;
-}
-
-function datasetRefsIn(value: unknown): unknown[] {
-  if (Array.isArray(value)) return value.flatMap(datasetRefsIn);
-  if (typeof value !== "object" || value === null) return [];
-  return Object.entries(value).flatMap(([key, item]) => (key === "datasetRef" ? [item] : datasetRefsIn(item)));
+/**
+ * The first stated dataset a standalone view would not draw: kept, its rows would be drawn by nothing.
+ *
+ * A standalone view reads only its own top-level `datasetRef`, so a name anywhere deeper in the props draws nothing,
+ * and `drawsRows: false` says this view reads no `datasetRef` at all.
+ */
+export function unusedStatedData(datasets: readonly StatedDataset[], props: Record<string, unknown>, drawsRows = true): string | undefined {
+  return datasets.find((dataset) => !drawsRows || dataset.name !== props.datasetRef)?.name;
 }
 
 function readOne(name: string, value: unknown): StatedDataset | string {
