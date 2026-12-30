@@ -444,6 +444,15 @@ export function devRootState(root: string, identity?: DevRootIdentity): "present
   return lookAtDevRoot(root, identity).state;
 }
 
+/** What kind of failure a diagnostic is, in words that carry no path and nothing a file holds. */
+const kindOfDiagnostic = (diagnostic: WidgetDevDiagnostic | undefined): string => {
+  if (diagnostic === undefined) return "none";
+  if (diagnostic.code !== undefined) return diagnostic.code;
+  if (diagnostic.message.endsWith(" does not exist")) return "a file does not exist";
+  if (diagnostic.message.includes(" is not valid JSON: ")) return "a file is not valid JSON";
+  return "other";
+};
+
 /** Whether two failed builds failed the same way: the same diagnostics, so a second one tells nobody anything new. */
 const sameFailure = (before: WidgetDevBuild | undefined, after: WidgetDevBuild): boolean =>
   before !== undefined &&
@@ -740,6 +749,19 @@ export function startDevEngine(options: DevEngineOptions): DevEngine {
     return stillAwaited(look);
   };
 
+  /**
+   * Say on stderr that a failed build is being reported while the watched folder could not be seen there, so a failure on
+   * a runner can be told from one in the package's files: the folder's state, its lookup error code and the kind of the
+   * first diagnostic only, never a path or anything a file holds.
+   */
+  const noteFailureOffFolder = (event: DevEngineEvent): void => {
+    if (event.kind !== "failed" || closed || watcher === undefined) return;
+    const look = lookAtDevRoot(root, identity, canonical);
+    if (look.state === "present") return;
+    const state = look.state === "unknown" ? `unknown (${look.code})` : look.state === "gone" && look.missing === true ? "gone (missing)" : look.state;
+    process.stderr.write(`widget dev: a build failed while the watched folder was ${state}; first diagnostic: ${kindOfDiagnostic(event.build.diagnostics[0])}\n`);
+  };
+
   /** Build, unless the folder is being made again; a build that failed because it was is held rather than reported. */
   const attempt = async (trigger: WidgetDevTrigger): Promise<Attempt> => {
     if (recreating()) return hold(trigger);
@@ -753,6 +775,7 @@ export function startDevEngine(options: DevEngineOptions): DevEngine {
       last = before;
       return hold(trigger, event);
     }
+    noteFailureOffFolder(event);
     const ends = held;
     held = undefined;
     return ends === undefined ? { event } : { event, ends };
