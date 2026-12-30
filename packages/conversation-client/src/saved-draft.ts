@@ -109,6 +109,24 @@ export function forgetDraft({ storage, key }: DraftSlot): void {
   }
 }
 
+/** A deleted conversation keeps no draft: neither the profile's, on whichever home, nor the tab's. */
+export function forgetConversationDraft(
+  conversationId: string,
+  profile = profileStorage(),
+  tab = tabStorage(),
+): void {
+  try {
+    const suffix = `:${encodeURIComponent(conversationId)}`;
+    const keys = Array.from({ length: profile?.length ?? 0 }, (_, index) => profile?.key?.(index));
+    for (const key of keys) {
+      if (key?.startsWith(DEVICE_PREFIX) === true && key.endsWith(suffix)) profile?.removeItem(key);
+    }
+    if (readSavedDraft(conversationId, tab) !== undefined) tab?.removeItem(KEY);
+  } catch {
+    // Blocked, so nothing was kept either.
+  }
+}
+
 /** What was being written in this conversation, or undefined when it was another one, nothing, or not readable. */
 export function readSavedDraft(conversationId: string | undefined, storage = tabStorage(), key = KEY): SavedDraft | undefined {
   try {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { AttachmentChip } from "../src/attachments.ts";
-import { deviceDraftSlot, forgetDraft, readSavedDraft, rememberedChips, saveDraft } from "../src/saved-draft.ts";
+import { deviceDraftSlot, forgetConversationDraft, forgetDraft, readSavedDraft, rememberedChips, saveDraft } from "../src/saved-draft.ts";
 import { forgetEverythingKept } from "../src/workspace/offline-cache.ts";
 
 /** The message being written, through a reload or a sign-in. */
@@ -130,6 +130,24 @@ describe("a draft kept in the desktop's profile", () => {
 
     expect(read(storage, "node_a", "conv_1")).toBeUndefined();
     expect(read(storage, "node_a", "conv_2")).toBe("hai");
+  });
+
+  it("goes with its conversation when that is deleted, on every home, and the others stay", () => {
+    const storage = profile();
+    write(storage, "node_a", "conv_1", "một");
+    write(storage, "node_b", "conv_1", "hai");
+    write(storage, "node_a", "conv_11", "ba");
+    write(storage, "node_a", undefined, "lượt đầu chưa gửi");
+    const tab = profile();
+    saveDraft({ conversationId: "conv_1", text: "trong tab", chips: [] }, tab);
+
+    forgetConversationDraft("conv_1", storage, tab);
+
+    expect(read(storage, "node_a", "conv_1")).toBeUndefined();
+    expect(read(storage, "node_b", "conv_1")).toBeUndefined();
+    expect(read(storage, "node_a", "conv_11")).toBe("ba");
+    expect(read(storage, "node_a", undefined)).toBe("lượt đầu chưa gửi");
+    expect(tab.length).toBe(0);
   });
 
   it("goes when this screen lets go of everything it kept", () => {
