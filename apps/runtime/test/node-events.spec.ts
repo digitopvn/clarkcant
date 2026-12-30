@@ -244,7 +244,7 @@ describe("over the WebSocket", () => {
     return { ws, frames };
   }
 
-  it("subscribes, resumes and unsubscribes, and takes no token but the owner's", async () => {
+  it("subscribes, resumes and unsubscribes, and takes no token but the owner's", { timeout: 30_000 }, async () => {
     const refused = await connect("nope");
     await new Promise((resolve) => refused.ws.once("close", resolve));
     refused.ws.removeAllListeners();
@@ -261,6 +261,8 @@ describe("over the WebSocket", () => {
     await until(() => client.frames.some((frame) => (frame["data"] as NodeEvent | undefined)?.conversationId === conversationId));
     expect(JSON.stringify(client.frames)).not.toContain("over the socket");
 
+    // A quiet node still says it is there.
+    await until(() => client.frames.some((frame) => frame["type"] === "keepalive"), 17_000);
     client.ws.send(JSON.stringify({ type: "unsubscribe" }));
     await until(() => client.frames.some((frame) => frame["type"] === "unsubscribed"));
     const count = client.frames.length;

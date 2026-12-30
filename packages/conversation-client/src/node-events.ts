@@ -1,7 +1,7 @@
 import { NODE_EVENTS_VERSION, nodeEventSchema, parseSseChunk, type NodeEvent, type NodeEventType } from "@clarkcant/contracts";
 
 /**
- * One connection to the node's event stream (`GET /events`), shared by everything on the page.
+ * One connection to the node's event stream (what `GET /events` says), shared by everything on the page.
  *
  * `down` is the only state in which a surface asks on a timer again: the node is older, the stream was refused, or it
  * dropped and is being tried again with a growing wait. `idle` is a hidden page that needs nothing told to it.

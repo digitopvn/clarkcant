@@ -195,6 +195,11 @@ trình duyệt được phép thao tác; mọi giá trị khác của header đ�
 vài giây một lần. Nó chỉ nói rằng có thứ đã đổi, không nói đổi gì: bên đọc đọc lại route thông thường. Một frame mang
 nhiều nhất là id của một hội thoại.
 
+Client web và desktop theo dõi cùng luồng này bằng frame `subscribe` trên [`/ws`](#websocket), không dùng route này:
+trình duyệt chỉ cho sáu kết nối HTTP/1.1 tới một origin, tính chung mọi tab và cửa sổ, nên sáu trang cùng giữ
+`GET /events` sẽ khiến mọi request khác phải chờ. Vì vậy reverse proxy đứng trước node phải chuyển tiếp nâng cấp
+WebSocket trên `/ws`; nếu không, trang sẽ hỏi theo chu kỳ.
+
 ```
 id: 3f9c01aa-4
 event: ready
@@ -2558,7 +2563,8 @@ socket `/voice` và `/terminal`:
 - `{ "type": "subscribe", "after": "<cursor>" }` bắt đầu [luồng sự kiện của node](#có-gì-thay-đổi-luồng-sự-kiện-của-node):
   `subscribed { v, resumed, cursor }`, rồi `node-event { cursor, data }` với dữ liệu giống `GET /events`, đến khi
   `{ "type": "unsubscribe" }` (được trả `unsubscribed`) hoặc socket đóng. Nó không chiếm chỗ nào trong 16 request. Frame
-  `request` tới `/events` nhận `USE_SUBSCRIBE`.
+  `request` tới `/events` nhận `USE_SUBSCRIBE`. Socket đã đăng ký còn được gửi `{ "type": "keepalive" }` mỗi 15
+  giây.
 - `ping` → `pong`. Không xác thực trong 10 giây, hoặc sai token: frame `error` và close code `4401`.
 
 ## CLI

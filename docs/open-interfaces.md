@@ -190,6 +190,11 @@ may act on; any other value of the header is ignored.
 It says that something changed, never what: the reader reads the ordinary route again. A frame carries at most a
 conversation id.
 
+The web and desktop client follows the same stream with a `subscribe` frame on [`/ws`](#websocket), not with this route:
+a browser allows six HTTP/1.1 connections to one origin across all its tabs and windows, so six pages each holding
+`GET /events` would leave every other request waiting. A reverse proxy in front of a node therefore has to pass
+WebSocket upgrades on `/ws`; without them the page asks on a timer.
+
 ```
 id: 3f9c01aa-4
 event: ready
@@ -2529,7 +2534,8 @@ stdio, for clients that launch a process (the bridge reads the token from `~/.cl
 - `{ "type": "subscribe", "after": "<cursor>" }` starts the [node's event stream](#what-changed-the-nodes-event-stream):
   `subscribed { v, resumed, cursor }`, then `node-event { cursor, data }` with the same data as `GET /events`, until
   `{ "type": "unsubscribe" }` (answered `unsubscribed`) or the socket closes. It holds none of the 16 request places. A
-  `request` frame for `/events` gets `USE_SUBSCRIBE`.
+  `request` frame for `/events` gets `USE_SUBSCRIBE`. A subscribed socket is also sent `{ "type": "keepalive" }`
+  every 15 s.
 - `ping` → `pong`. No auth within 10 s, or a wrong token: an `error` frame and close code `4401`.
 
 ## CLI

@@ -26,6 +26,15 @@ async function openApp(page: Page): Promise<void> {
   await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });
 }
 
+/** Every event socket this page opens to the node. */
+function watchSockets(page: Page): string[] {
+  const opened: string[] = [];
+  page.on("websocket", (socket) => {
+    if (new URL(socket.url()).pathname === "/ws") opened.push(socket.url());
+  });
+  return opened;
+}
+
 /** Every request this page makes to the node, by path. */
 function watchNode(page: Page): string[] {
   const asked: string[] = [];
@@ -40,6 +49,7 @@ const POLLED = /^\/(inbox|inbox\/summary|work|background-sessions|terminals|pref
 
 test("an idle conversation holds one stream, asks nothing on a timer and shows what is written elsewhere", async ({ page }) => {
   const asked = watchNode(page);
+  const sockets = watchSockets(page);
   await openApp(page);
   await page.locator("[data-composer]").fill("chào bạn");
   await page.locator("[data-send]").click();
@@ -53,7 +63,8 @@ test("an idle conversation holds one stream, asks nothing on a timer and shows w
   const before = asked.length;
   await page.waitForTimeout(12_000);
   expect(asked.slice(before).filter((path) => POLLED.test(path))).toEqual([]);
-  expect(asked.filter((path) => path === "/events")).toHaveLength(1);
+  expect(sockets).toHaveLength(1);
+  expect(asked.filter((path) => path === "/events")).toEqual([]);
 
   // Another surface: the same node, a request this page did not make.
   const words = `viết từ nơi khác ${String(Date.now())}`;
@@ -63,15 +74,26 @@ test("an idle conversation holds one stream, asks nothing on a timer and shows w
 });
 
 test("asks on a timer while there is no stream, and stops once there is one", async ({ page }) => {
-  await page.route(`${GATEWAY}/events`, (route) => route.abort());
+  let refused = true;
+  let subscribed = false;
+  await page.routeWebSocket((url) => url.pathname === "/ws", (socket) => {
+    if (refused) {
+      void socket.close();
+      return;
+    }
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      if (String(message).includes('"subscribed"')) subscribed = true;
+      socket.send(message);
+    });
+  });
   const asked = watchNode(page);
   await openApp(page);
   const summaries = (): number => asked.filter((path) => path === "/inbox/summary").length;
   await expect.poll(summaries, { timeout: 20_000 }).toBeGreaterThanOrEqual(3);
 
-  await page.unroute(`${GATEWAY}/events`);
-  const stream = page.waitForResponse((response) => new URL(response.url()).pathname === "/events" && response.ok(), { timeout: 45_000 });
-  await stream;
+  refused = false;
+  await expect.poll(() => subscribed, { timeout: 45_000 }).toBe(true);
   await page.waitForTimeout(3_000);
   const before = summaries();
   await page.waitForTimeout(12_000);
@@ -103,4 +125,32 @@ test("an approval decided elsewhere settles in the open conversation and the inb
   await expect(settled).toContainText("đã từ chối", { timeout: 10_000 });
   await expect(settled.locator("[data-approve]")).toHaveCount(0);
   await expect.poll(async () => Number(await mark.getAttribute("data-inbox-waiting")), { timeout: 10_000 }).toBeLessThan(Math.max(1, waiting));
+});
+
+test("seven pages of one browser still reach the node, and all of them hear it", async ({ context }) => {
+  // More pages than the six HTTP/1.1 connections a browser allows one origin.
+  test.setTimeout(120_000);
+  const pages: Page[] = [];
+  const sockets: string[][] = [];
+  for (let count = 0; count < 7; count += 1) {
+    const page = await context.newPage();
+    sockets.push(watchSockets(page));
+    await openApp(page);
+    pages.push(page);
+  }
+  const first = pages[0] as Page;
+
+  // A plain request from a page is answered while all seven streams are held.
+  const answered = await first.evaluate(
+    async ([url, bearer]) => (await fetch(`${String(url)}/inbox/summary`, { headers: { authorization: `Bearer ${String(bearer)}` }, signal: AbortSignal.timeout(5_000) })).status,
+    [GATEWAY, token()],
+  );
+  expect(answered).toBe(200);
+  const last = pages.at(-1) as Page;
+  await last.locator("[data-composer]").fill("trang thứ bảy");
+  await last.locator("[data-send]").click();
+  await expect(last.locator("[data-composer]")).toHaveValue("");
+  await expect(last.getByText("trang thứ bảy").first()).toBeVisible({ timeout: 15_000 });
+  for (const opened of sockets) expect(opened).toHaveLength(1);
+  for (const page of pages) await page.close();
 });
