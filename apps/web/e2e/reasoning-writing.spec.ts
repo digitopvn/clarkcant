@@ -46,6 +46,11 @@ async function scriptReply(page: Page): Promise<void> {
     const original = window.fetch;
     window.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      // SAFETY: the record `finishReply` leaves here, read only by this patch.
+      const recorded = (window as unknown as { __scriptedRecord?: { conversationId: string } }).__scriptedRecord;
+      if (recorded !== undefined && url.includes(`/conversations/${encodeURIComponent(recorded.conversationId)}/timeline`)) {
+        return Promise.resolve(Response.json(recorded));
+      }
       const match = /\/conversations\/([^/]+)\/messages\/stream/u.exec(url);
       if (match === null) return original(input, init);
       const encoder = new TextEncoder();
@@ -97,6 +102,22 @@ async function endReply(page: Page): Promise<void> {
     if (seam === undefined) throw new Error("the scripted reply was never opened, so the stream is not under test");
     seam.end();
   });
+}
+
+/**
+ * Finish the turn with the node's record of it, in the `done` frame and in every later read of the conversation.
+ *
+ * The page reads the conversation again when the node says it changed, and the real node never saw this scripted turn:
+ * left to answer, it would replace the record with an empty conversation whenever its word arrived before `done`.
+ */
+async function finishReply(page: Page, blocks: Record<string, unknown>[]): Promise<void> {
+  const record = timeline(await requestedConversation(page), blocks);
+  await page.evaluate((stored) => {
+    // SAFETY: read by the patch `scriptReply` installed.
+    (window as unknown as { __scriptedRecord?: unknown }).__scriptedRecord = stored;
+  }, record);
+  await frame(page, "done", { resolution: "answered", taskId: null, messageIds: ["m-2"], timeline: record });
+  await endReply(page);
 }
 
 /** The conversation the app asked for, read off the request it made for the stream. */
@@ -160,16 +181,10 @@ test("the reasoning block says it is still being written, and stops when the wri
   await expect(block).not.toHaveAttribute("data-writing", "true");
   await expect(block.locator(".cc-reasoning-writing")).toHaveCount(0);
 
-  await frame(page, "done", {
-    resolution: "answered",
-    taskId: null,
-    messageIds: ["m-2"],
-    timeline: timeline(await requestedConversation(page), [
-      { type: "reasoning", content: "Cân nhắc xem nên trả lời thế nào và thêm một bước nữa" },
-      { type: "text", format: "markdown", content: "Xong." },
-    ]),
-  });
-  await endReply(page);
+  await finishReply(page, [
+    { type: "reasoning", content: "Cân nhắc xem nên trả lời thế nào và thêm một bước nữa" },
+    { type: "text", format: "markdown", content: "Xong." },
+  ]);
 
   // The live view is replaced by the node's record, so nothing on screen is left claiming to be arriving.
   await expect(page.locator("[data-live]")).toHaveCount(0);
@@ -182,17 +197,10 @@ test("a reasoning block the node recorded never claims to be still being written
   await send(page, "kiểm tra suy luận đã ghi lại");
 
   await frame(page, "reasoning", { text: "Suy luận đã xong" });
-  const conversationId = await requestedConversation(page);
-  await frame(page, "done", {
-    resolution: "answered",
-    taskId: null,
-    messageIds: ["m-2"],
-    timeline: timeline(conversationId, [
-      { type: "reasoning", content: "Suy luận đã xong" },
-      { type: "text", format: "markdown", content: "Đáp án." },
-    ]),
-  });
-  await endReply(page);
+  await finishReply(page, [
+    { type: "reasoning", content: "Suy luận đã xong" },
+    { type: "text", format: "markdown", content: "Đáp án." },
+  ]);
 
   const stored = page.locator('[data-reasoning="true"]');
   await expect(stored).toBeVisible();
