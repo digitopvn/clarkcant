@@ -10,6 +10,7 @@ import {
   reviewBrowserLink,
   reviewCredentialRequest,
   reviewDevServerUrl,
+  normalizeRendererUrl,
   reviewIpcCall,
   reviewNotificationTarget,
   withContentSecurityPolicy,
@@ -534,5 +535,19 @@ describe("a credential prompt has to explain itself", () => {
     for (const input of [null, undefined, "req", 7]) {
       expect(reviewCredentialRequest(input).allowed).toBe(false);
     }
+  });
+});
+
+describe("a renderer URL typed without a trailing slash", () => {
+  it("is compared in the form the document reports", () => {
+    const rendererUrl = normalizeRendererUrl("http://127.0.0.1:5173");
+    const event = { senderFrame: { url: "http://127.0.0.1:5173/", parent: null } };
+
+    expect(rendererUrl).toBe("http://127.0.0.1:5173/");
+    expect(reviewIpcCall(event, "desktop:getSession", rendererUrl).allowed).toBe(true);
+  });
+
+  it("leaves a value that is not a URL as it was", () => {
+    expect(normalizeRendererUrl("not a url")).toBe("not a url");
   });
 });

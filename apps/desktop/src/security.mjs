@@ -351,6 +351,19 @@ function isWidgetFrame(value, nodeOrigin) {
   }
 }
 
+/**
+ * The renderer URL in the form a document reports it (`senderFrame.url`), so the IPC review compares like with like:
+ * `http://127.0.0.1:5173` loads as `http://127.0.0.1:5173/`, and compared as typed every call was refused. A value that
+ * is not a URL is left as it was, for the load to fail on.
+ */
+export function normalizeRendererUrl(value) {
+  try {
+    return new URL(value).href;
+  } catch {
+    return value;
+  }
+}
+
 /** The hosts a dev server may be on: this machine and nothing else. */
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
