@@ -96,6 +96,12 @@ for await (const message of lines()) {
   const answer = (result) => send({ id, result });
   switch (method) {
     case "initialize":
+      // `mute`: too slow to answer while anybody waits. `old-protocol`: it cannot read this request.
+      if (existsSync(state(home, "mute"))) break;
+      if (existsSync(state(home, "old-protocol"))) {
+        await send({ id, error: { code: -32601, message: "unknown method" } });
+        break;
+      }
       await answer({ userAgent: "fake" });
       break;
     case "account/read":

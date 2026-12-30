@@ -1536,7 +1536,9 @@ one in its newest row only. A sign-in is in memory and is given up after ten min
 `{ posture, isolation, agents: [{ descriptor, state, held? }] }` ([contract](../packages/contracts/src/coding-agents.ts)). `descriptor` is a
 `RuntimeDescriptor`; a trait it marks `unknown` has not been established and must not be offered. `state` is `available`,
 `not-installed`, `not-signed-in`, `unsupported` (installed, but not a version or form the node can run) or `unknown`
-(installed, but it did not answer). The look asks each program for its version and whether it is signed in, starts no
+(installed, but it did not answer: too slow, ended early or failed). Only a version below the minimum or an answer that
+says the request cannot be read makes it `unsupported`. An `unknown` result is not reused, so the next request looks
+again. The look asks each program for its version and whether it is signed in, starts no
 session and reads no sign-in. A node without a task dispatcher answers `503 CODING_AGENTS_UNAVAILABLE`. `posture` is how
 much the next run may touch: `restricted`, `own-copy` (free inside its own copy) or `full-access`. It is the preference
 `execution.codingAgentPosture`, and only the person writes or undoes it. `isolation` says whether this machine can keep a

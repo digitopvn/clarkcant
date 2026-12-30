@@ -1560,7 +1560,9 @@ phút không có câu trả lời.
 `{ posture, isolation, agents: [{ descriptor, state, held? }] }` ([contract](../packages/contracts/src/coding-agents.ts)). `descriptor` là
 một `RuntimeDescriptor`; khả năng ghi `unknown` là chưa xác lập và không được đưa ra cho người dùng. `state` là
 `available`, `not-installed`, `not-signed-in`, `unsupported` (đã cài nhưng không phải phiên bản hoặc dạng node chạy được)
-hoặc `unknown` (đã cài nhưng không trả lời). Lần tìm chỉ hỏi từng chương trình về phiên bản và đã đăng nhập hay chưa,
+hoặc `unknown` (đã cài nhưng không trả lời: quá chậm, thoát sớm hoặc gặp lỗi). Chỉ phiên bản thấp hơn mức tối thiểu,
+hoặc câu trả lời cho biết không đọc được yêu cầu, mới là `unsupported`. Kết quả `unknown` không được dùng lại, nên lần
+hỏi sau sẽ tìm lại. Lần tìm chỉ hỏi từng chương trình về phiên bản và đã đăng nhập hay chưa,
 không mở phiên nào và không đọc thông tin đăng nhập. Node không có bộ chạy task trả `503 CODING_AGENTS_UNAVAILABLE`.
 `posture` là mức lượt chạy kế tiếp được chạm tới: `restricted`, `own-copy` (tự do trong bản sao của nó) hoặc
 `full-access`. Đó là preference `execution.codingAgentPosture`, chỉ người dùng mới ghi hoặc hoàn tác được. `isolation` cho

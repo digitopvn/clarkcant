@@ -41,6 +41,8 @@ export interface AgentHolds {
 }
 
 const NO_HOLD: AgentHolds = { restricted: false, ownCopy: false };
+/** A held look that got no answer says nothing either way, so it holds nothing now and is made again next time. */
+const NOT_LEARNED: { holds: AgentHolds; learned: boolean } = { holds: NO_HOLD, learned: false };
 
 /**
  * Where the command is on this node's PATH.
@@ -163,7 +165,13 @@ export class InstalledAgent implements AgentRuntimeAdapter {
     const at = Date.now();
     if (!fresh && this.#checked !== undefined && at - this.#checked.at < FRESH_MS) return this.#checked.status;
     const status = this.#look(fresh);
-    this.#checked = { at, status };
+    const checked = { at, status };
+    this.#checked = checked;
+    // No answer is not an answer to reuse: asking again has to look again. Callers already waiting share this one.
+    const forget = (): void => {
+      if (this.#state === "unknown" && this.#checked === checked) this.#checked = undefined;
+    };
+    void status.then(forget, forget);
     return status;
   }
 
@@ -183,8 +191,9 @@ export class InstalledAgent implements AgentRuntimeAdapter {
       this.#holds = NO_HOLD;
       this.#holdsChecked = undefined;
     } else if (fresh || this.#holdsChecked?.of !== of || Date.now() - this.#holdsChecked.at > HOLDS_MS) {
-      this.#holds = await this.#checkHolds(source).catch(() => NO_HOLD);
-      this.#holdsChecked = { of, at: Date.now() };
+      const { holds, learned } = await this.#checkHolds(source).catch(() => NOT_LEARNED);
+      this.#holds = holds;
+      this.#holdsChecked = learned ? { of, at: Date.now() } : undefined;
     }
     return {
       state: this.#state === "available" ? "available" : this.#state === "unknown" ? "unknown" : "unavailable",
@@ -196,27 +205,33 @@ export class InstalledAgent implements AgentRuntimeAdapter {
    * Run the agent's own status commands held to a throwaway folder: whether it starts there, still finds its sign-in, and
    * can start the sandbox it has of its own. No session, and nothing that is sent anywhere.
    */
-  async #checkHolds(source: NodeJS.ProcessEnv): Promise<AgentHolds> {
+  async #checkHolds(source: NodeJS.ProcessEnv): Promise<{ holds: AgentHolds; learned: boolean }> {
     const scratch = await mkdtemp(join(tmpdir(), "clarkcant-agent-check-"));
     try {
       const at = { folder: join(scratch, "copy"), tempDir: join(scratch, "temp"), caches: join(scratch, "caches"), mode: "write" } as const;
       for (const folder of [at.folder, at.tempDir]) mkdirSync(folder);
       const answer = this.hold({ ...at, strict: false });
-      if (!answer.ok || this.#executable === undefined) return NO_HOLD;
-      let works = false;
+      if (!answer.ok || this.#executable === undefined) return { holds: NO_HOLD, learned: true };
+      let state: AgentProbe["state"];
       let nests = true;
+      let learned = true;
       try {
         const tools = probeTools(this.adapter, this.#executable, at.folder, source, answer.hold);
-        works = (await this.adapter.probe(tools)).state === "available";
-        if (works && this.adapter.ownSandboxHolds !== undefined) nests = await this.adapter.ownSandboxHolds(tools).catch(() => false);
+        state = (await this.adapter.probe(tools)).state;
+        if (state === "available" && this.adapter.ownSandboxHolds !== undefined) {
+          nests = await this.adapter.ownSandboxHolds(tools).catch(() => {
+            learned = false;
+            return false;
+          });
+        }
       } finally {
         answer.hold.release();
       }
-      if (!works) return NO_HOLD;
+      if (state !== "available") return { holds: NO_HOLD, learned: state !== "unknown" };
       const strict = this.hold({ ...at, strict: true });
       if (strict.ok) strict.hold.release();
       const restricted = this.adapter.needsHold === true ? strict.ok : nests;
-      return { restricted, ownCopy: strict.ok, ...(strict.ok || strict.names === undefined ? {} : { linked: strict.names }) };
+      return { holds: { restricted, ownCopy: strict.ok, ...(strict.ok || strict.names === undefined ? {} : { linked: strict.names }) }, learned };
     } finally {
       await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
     }
