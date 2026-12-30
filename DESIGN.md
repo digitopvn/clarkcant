@@ -680,6 +680,10 @@ Shipped:
   reports it as such — no item is left hanging "waiting" forever. Waiting items are described in readable sentences, no
   internal codes. Approve/Deny in the inbox goes through the card's own route (or a dedicated route when there's no
   card); a question only offers "Open conversation", because the answer belongs to the conversation that asked it.
+- **A secret Clark is asking for is a waiting item too**, with "Open conversation" only: the value is typed into the
+  card, never into the inbox. When its time runs out it is reported once and the card says it expired.
+- **Answering a card never leaves Clark stalled.** Approve, Deny (with an optional reason, closed until asked for) and
+  saving a secret each carry the conversation on, shown as one quiet line from the host.
 - **Waiting items are always derived at read time**, from cards and the approval record, so the inbox can never say an
   item is still waiting after it's already been decided on the card, or after it expired.
 - **Clark can answer "is there anything waiting for me?"** via the read-only tool `read_inbox`, using the same data as

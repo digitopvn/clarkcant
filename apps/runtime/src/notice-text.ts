@@ -69,7 +69,7 @@ export interface NoticeText {
     photo: (filename: string) => string;
   };
   /** What expired with nobody answering (`expiry-notices.ts`). The body is the request's own description or prompt. */
-  expired: { install: string; approval: string; question: string };
+  expired: { install: string; approval: string; question: string; credential: string };
   /** A package job's result (`bootstrap/work-bootstrap.ts`); the body is the job's own note. */
   packageJob: Record<"completed" | "cancelled" | "other", string>;
   /**
@@ -242,6 +242,7 @@ const VI: NoticeText = {
     install: "Yêu cầu cài đặt đã hết hạn, chưa có gì được cài",
     approval: "Yêu cầu duyệt đã hết hạn, không có gì được chạy",
     question: "Câu hỏi đã hết hạn, không có ai trả lời",
+    credential: "Yêu cầu nhập khoá đã hết hạn, chưa có gì được lưu",
   },
   packageJob: {
     completed: "Việc của một gói đã xong",
@@ -462,6 +463,7 @@ const EN: NoticeText = {
     install: "An install request expired; nothing was installed",
     approval: "An approval request expired; nothing was run",
     question: "A question expired with nobody answering",
+    credential: "A request for a secret expired; nothing was saved",
   },
   packageJob: {
     completed: "A package finished its work",

@@ -4,6 +4,7 @@ import { allRows, getTask, parseJson } from "@clarkcant/storage";
 
 import { expireInstallApprovals } from "./application/install-approval.ts";
 import { QUESTION_TTL_MS, expireQuestions, interactionFromBlock } from "./interactions.ts";
+import { sweepExpiredCredentialRequests } from "./credential-requests.ts";
 import { releaseFollowUps } from "./coding-agents/follow-up.ts";
 import { releaseIsolationWaiters } from "./isolation-release.ts";
 import { appendHostReply, interactionDepsFor } from "./routes/conversations.ts";
@@ -268,6 +269,7 @@ export function sweepExpired(services: ExpiryNoticeServices, now: Instant): void
   releaseFollowUps(services);
   sweepExpiredApprovals(services, now);
   sweepExpiredQuestions(services, now);
+  sweepExpiredCredentialRequests(services, now);
 }
 
 /**

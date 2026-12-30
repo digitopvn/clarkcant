@@ -99,6 +99,8 @@ function waitingTitle(item: WaitingItem, t: (key: MessageKey) => string): string
       return t("inbox.task.title").replace("{capability}", effectCategoryLabels(t)[item.effectCategory]);
     case "question":
       return t("inbox.question.title");
+    case "credential-request":
+      return t("inbox.credential.title");
   }
 }
 
@@ -116,7 +118,7 @@ function waitingBody(item: WaitingItem, now: string, t: (key: MessageKey) => str
       item.permissions.length === 0 ? t("inbox.install.asksNothing") : t("inbox.install.asks").replace("{permissions}", item.permissions.join(", "));
     return boundedText(asks, NOTICE_BODY_MAX);
   }
-  const text = item.kind === "question" ? item.prompt : item.description;
+  const text = item.kind === "question" || item.kind === "credential-request" ? item.prompt : item.description;
   return text.length === 0 ? undefined : boundedText(text, NOTICE_BODY_MAX);
 }
 

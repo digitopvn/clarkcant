@@ -2190,6 +2190,16 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
       return { text: reply, block: { type: "text", format: "plain", content: reply, streaming: false } };
     }
 
+    /* The turns that follow the other decisions on a card, for the same reason. */
+    const carriedOn = /Người dùng đã từ chối thao tác được đề xuất/u.test(input.text)
+        ? "Fixture: đã rõ là bạn từ chối, tui không thử lại và làm phần còn lại."
+        : /Thao tác đã được duyệt và đã thực hiện/u.test(input.text)
+          ? "Fixture: thao tác đã xong, tui tiếp tục công việc."
+          : undefined;
+    if (carriedOn !== undefined) {
+      return { text: carriedOn, block: { type: "text", format: "plain", content: carriedOn, streaming: false } };
+    }
+
     /*
      * A spoken sentence, answered.
      *

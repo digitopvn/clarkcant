@@ -23,12 +23,16 @@ import {
 export function participantOffer(
   db: Database,
   conversationId: string,
-  offer: { questionId: string } | { approvalId: string },
+  offer: { questionId: string } | { approvalId: string } | { requestId: string },
 ): MessageRecord | undefined {
   const replies = participantReplies(db, conversationId);
   if ("approvalId" in offer) {
     return replies.find((message) =>
       message.blocks.some((block) => block.type === "approval-card" && block.approvalId === offer.approvalId));
+  }
+  if ("requestId" in offer) {
+    return replies.find((message) =>
+      message.blocks.some((block) => block.type === "credential-card" && block.requestId === offer.requestId));
   }
   // A question asked again is a new card with the same words, so it is still the sender's.
   const seen = new Set<string>();

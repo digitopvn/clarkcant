@@ -114,7 +114,9 @@ test("a pending approval raises the mark, and denying it from the inbox answers 
   // refusal on the card itself produces, because it went through the same route.
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await expect(page.locator('[data-role="assistant"]').last()).toContainText("Đã từ chối", { timeout: 10_000 });
+  await expect(page.locator('[data-tool-name="decide_approval"]').last()).toContainText("Đã từ chối", { timeout: 10_000 });
+  // Clark hears it and carries on.
+  await expect(page.locator('[data-role="assistant"]').last()).toContainText("tui không thử lại", { timeout: 10_000 });
   // Nothing ran, so there is no receipt.
   await expect(page.locator('[data-tool-name="run_command"]')).toHaveCount(0);
 });

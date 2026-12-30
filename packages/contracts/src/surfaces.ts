@@ -435,6 +435,18 @@ export const systemCardBlockSchema = z.strictObject({
     }),
   ).max(64),
   /**
+   * What the host offers after a message was not sent for its data class: send that message again on a model of the
+   * person's pool that may receive it (when one exists), or open AI & Routing. The node accepts only what it wrote here.
+   */
+  recovery: z
+    .strictObject({
+      kind: z.literal("data-class"),
+      messageId: z.string().min(1).max(128),
+      dataClass: z.string().min(1).max(40),
+      model: z.strictObject({ provider: z.string().min(1).max(128), id: z.string().min(1).max(200) }).optional(),
+    })
+    .optional(),
+  /**
    * The same numbers as `fields`, typed, for interfaces that draw a statusline of their own.
    *
    * The card shows them as rows for a reader; the composer shows a subset of them on one line. Reading the
@@ -1140,9 +1152,10 @@ export function assertBlockProvenance(
 /**
  * What kind of user-role message the host wrote itself, rather than the person (`MessageRecord.hostWritten`).
  *
- * - `host-continuation`: after a person approves a command on a card, the node runs it and opens a new turn so the
- *   model reads the outcome and carries on. That turn needs a user message to exist, but nobody typed it, so a client
- *   draws it as a quiet line from the host — in its own words and language — and never as the person's bubble.
+ * - `host-continuation`: after a person answers a host card (approve, deny, or save a secret), the node opens a new
+ *   turn so the model reads what happened and carries on. That turn needs a user message to exist, but nobody typed it,
+ *   so a client draws it as a quiet line from the host — in its own words and language — and never as the person's
+ *   bubble. `cause` picks that line when it was not an approval: `denied` or `secret-saved`.
  *
  * Versioned: a record written now says `version: 1`. A reader that meets a version or kind it does not know still
  * treats the message as host-written, so a newer node's marker never turns back into words put in the person's mouth.
@@ -1152,6 +1165,7 @@ export const HOST_WRITTEN_MESSAGE_KINDS = ["host-continuation"] as const;
 export const hostWrittenMessageSchema = z.strictObject({
   kind: z.enum(HOST_WRITTEN_MESSAGE_KINDS),
   version: z.literal(HOST_WRITTEN_MESSAGE_VERSION),
+  cause: z.enum(["denied", "secret-saved"]).optional(),
 });
 export type HostWrittenMessage = z.infer<typeof hostWrittenMessageSchema>;
 

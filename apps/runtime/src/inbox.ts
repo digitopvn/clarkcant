@@ -24,6 +24,7 @@ import {
 
 import { listPendingInstallApprovals } from "./application/install-approval.ts";
 import { listPendingCapabilityApprovals } from "./application/package-install.ts";
+import { pendingCredentialRequests } from "./credential-requests.ts";
 import { QUESTION_TTL_MS, pendingForConversation } from "./interactions.ts";
 import { noticeActionsFor } from "./notice-actions.ts";
 import { newPartsOf } from "./package-new-parts.ts";
@@ -290,6 +291,7 @@ export function waitingItems(services: InboxServices, now: Instant): WaitingItem
     ...listPendingInstallApprovals(services, now),
     ...pendingTaskApprovals(services, now),
     ...pendingQuestions(services, now),
+    ...pendingCredentialRequests(services, now).map((request): WaitingItem => ({ kind: "credential-request", ...request })),
   ];
   return askedOnce(items.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)));
 }

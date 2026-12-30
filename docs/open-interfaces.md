@@ -1073,6 +1073,13 @@ The owner can give the same answer together with a yes. An approval that exists 
 STANDING_NOT_OFFERED` and decides nothing; a request marked by a machine surface answers `403 PERSON_ONLY`. The task route
 answers `waitsItsTurn: true` when the task was allowed and starts once the task that uses the same executor has ended.
 
+A denial may carry `"note"`, the person's reason (at most 500 characters), which reaches the model in the turn that
+follows. An answered approval a model's turn asked for starts that turn. `POST /credentials` with the `requestId` of an
+open credential card answers `resumed: true` when it started one. A message that was not sent for its data class can be
+sent again on the model its recovery card names with `POST /conversations/{id}/messages/{messageId}/retry-with-model`
+and `{"provider", "id"}`; it answers `409` with `RETRY_NOT_OFFERED`, `RETRY_SUPERSEDED`, `RETRY_MODEL_CHANGED` or
+`TURN_RUNNING`. The inbox lists an open credential card as a waiting item of kind `credential-request`.
+
 A `channel` turn is different from the machine surfaces: its sender is someone on an external channel, not a holder of
 this node's token, and what the turn may do depends on who that is. The node decides it from the principal the
 sender's account maps to, never from a display name or anything the message says:

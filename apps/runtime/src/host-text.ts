@@ -279,6 +279,10 @@ export interface HostText {
    * a parked task gives, and the label of the receipt an approved command or capability call writes.
    */
   approvals: {
+    credential: {
+      saved: (names: string) => string;
+      expired: (names: string) => string;
+    };
     /** An effect category as a person reads it, for a capability that has no summary of its own. */
     effectCategory: Record<EffectCategory, string>;
     /** What a task needs approval for when its capability says nothing more than its effect category. */
@@ -925,6 +929,10 @@ const VI: HostText = {
     queryTooLong: (most) => `Chuỗi tìm trên cả máy dài tối đa ${String(most)} ký tự. Chưa tìm gì cả; hãy rút ngắn rồi thử lại.`,
   },
   approvals: {
+    credential: {
+      saved: (names) => `Đã lưu khoá “${names}”. Giá trị không nằm trong cuộc trò chuyện.`,
+      expired: (names) => `Yêu cầu nhập khoá “${names}” đã hết hạn, chưa có gì được lưu từ thẻ này.`,
+    },
     effectCategory: VI_EFFECT_CATEGORY,
     categoryEffect: (category) => `một thao tác ${VI_EFFECT_CATEGORY[category]}`,
     needsApproval: (effect) =>
@@ -1495,6 +1503,10 @@ const EN: HostText = {
     queryTooLong: (most) => `A search of the whole computer takes at most ${String(most)} characters. Nothing was searched; shorten the text and try again.`,
   },
   approvals: {
+    credential: {
+      saved: (names) => `Saved “${names}”. The value is not in the conversation.`,
+      expired: (names) => `The request for “${names}” expired; nothing was saved from this card.`,
+    },
     effectCategory: EN_EFFECT_CATEGORY,
     categoryEffect: (category) => `an action to ${EN_EFFECT_CATEGORY[category]}`,
     needsApproval: (effect) =>

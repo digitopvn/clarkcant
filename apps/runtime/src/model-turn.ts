@@ -1595,7 +1595,11 @@ export async function createModelTurn(options: {
    * The model a conversation's next session runs: the person's choice, unless it refused a turn moments ago — then the
    * first fallback that has not. Nothing usable left is the choice again, so its own error is what the person reads.
    */
-  const chosenModel = (): ModelSelection | undefined => {
+  /** The model one message alone is answered on (`turnModel`), while it is. */
+  const turnModels = new Map<string, ModelSelection>();
+  const chosenModel = (conversationId?: string): ModelSelection | undefined => {
+    const once = conversationId === undefined ? undefined : turnModels.get(conversationId);
+    if (once !== undefined) return once;
     const preferred = options.model?.();
     const base = preferred ?? selection;
     if (refusalOf(base) === undefined) return preferred;
@@ -2149,7 +2153,7 @@ export async function createModelTurn(options: {
     const held = turns.get(conversationId);
     // It holds a note that went while Pi was moving it, so nothing more is asked of it.
     const existing = held !== undefined && letGoIfOutdated(held) ? undefined : held;
-    const preferred = chosenModel();
+    const preferred = chosenModel(conversationId);
     const preferredModel = preferred === undefined ? undefined : `${preferred.provider}/${preferred.id}`;
 
     /*
@@ -2278,7 +2282,7 @@ export async function createModelTurn(options: {
     // Recorded on the turn once a session holds these tools: a handoff that fails leaves the previous generation's.
     const registeredTools = customTools.map((tool) => tool.name);
 
-    const chosen = chosenModel();
+    const chosen = chosenModel(conversationId);
 
     /**
      * The brief this conversation's session is created with — and re-created with after a model change.
@@ -2420,7 +2424,7 @@ export async function createModelTurn(options: {
 
     // Taken on by a handoff as well, so a later rebuild creates the session with this generation's tools.
     const rebuild = async (audience: SessionAudience = turn.sessionAudience): Promise<boolean> => {
-      const model = chosenModel();
+      const model = chosenModel(conversationId);
       const { brief, withheld } = briefFor(model, audience);
       const handle = await adapter.createWorkerSession(brief);
       // A Stop while the fresh session was being created ended this turn: the old session is the stop's to dispose,
@@ -2711,6 +2715,7 @@ export async function createModelTurn(options: {
     origin: TurnOrigin | undefined,
     personAsked: boolean,
     stop: AbortSignal,
+    once?: ModelSelection,
   ): Promise<Claim> {
     for (let pending = preparing.get(conversationId); pending !== undefined; pending = preparing.get(conversationId)) {
       const settled = pending.then(
@@ -2725,6 +2730,12 @@ export async function createModelTurn(options: {
     setups.set(conversationId, { controller, startedAtMs: Date.now() });
     const setup = AbortSignal.any([controller.signal, stop]);
     const work = (async (): Promise<Claim> => {
+      // Set before the session is found, and only when no turn is running whose session it could change.
+      // Cleared for every other message, so a setup that ended early never leaves one message's model to the next.
+      if (turns.get(conversationId)?.inFlight !== true) {
+        if (once === undefined) turnModels.delete(conversationId);
+        else turnModels.set(conversationId, once);
+      }
       const turn = await turnFor(conversationId, principal, setup);
       // Ended while the session was being found: nothing is claimed, so nothing is left looking busy.
       if (setup.aborted) return { kind: "stopped" };
@@ -2742,6 +2753,7 @@ export async function createModelTurn(options: {
           if (done) return;
           done = true;
           turn.inFlight = false;
+          turnModels.delete(conversationId);
           turn.streaming = false;
           turn.widgetTarget = undefined;
           turn.viewInFront = undefined;
@@ -2836,8 +2848,9 @@ export async function createModelTurn(options: {
       (input.data ?? "") === "" &&
       input.dataAtStart === undefined &&
       input.attached !== true &&
+      input.turnModel === undefined &&
       input.channel !== "voice";
-    let claimed = await claimTurn(input.conversationId, input.principal, input.origin, input.personAsked === true, stop);
+    let claimed = await claimTurn(input.conversationId, input.principal, input.origin, input.personAsked === true, stop, input.turnModel);
     /*
      * A turn is already running. A second prompt on a session that is answering is refused by Pi, and it would make
      * two replies out of one conversation, so bare words of the same origin join the running turn the way a steer
@@ -2859,7 +2872,7 @@ export async function createModelTurn(options: {
       }
       const ended = running.ended.then(() => "ended" as const);
       if ((await Promise.race([ended, untilAborted(stop, ended)])) === "stopped") return stoppedBeforeStart();
-      claimed = await claimTurn(input.conversationId, input.principal, input.origin, input.personAsked === true, stop);
+      claimed = await claimTurn(input.conversationId, input.principal, input.origin, input.personAsked === true, stop, input.turnModel);
     }
     // Read now that this turn holds the conversation: what it describes may have changed while it waited. A hook that
     // throws gives no data rather than an error here, before the run's `finally`, that would keep the conversation busy.
@@ -3720,7 +3733,7 @@ export async function createModelTurn(options: {
             const chain = await readFallbackChain(stop, attempt && input.voiceRevision);
             if (chain === "stopped" || stop.aborted) return stopped();
             fallbackChain = chain;
-            const next = chosenModel() ?? selection;
+            const next = input.turnModel ?? chosenModel() ?? selection;
             // Nothing left that has not refused, or as many models as one message may cost: the person hears all of it.
             if (refusalOf(next) !== undefined || tried.length >= MAX_MODELS_PER_MESSAGE) {
               throw tried.length === 1 ? cause : new Error(noModelAnswered(tried), { cause });

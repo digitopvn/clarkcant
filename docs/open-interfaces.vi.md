@@ -1093,6 +1093,13 @@ Chủ sở hữu có thể đưa ra cùng câu trả lời đó kèm theo lời 
 `409 STANDING_NOT_OFFERED` và không quyết định gì; yêu cầu được một bề mặt máy đánh dấu trả về `403 PERSON_ONLY`. Route
 của task trả về `waitsItsTurn: true` khi task đã được cho phép và sẽ chạy khi task đang dùng cùng executor kết thúc.
 
+Khi từ chối có thể gửi kèm `"note"`, lý do của người dùng (tối đa 500 ký tự), lý do này đến model trong lượt tiếp theo.
+Một yêu cầu duyệt do lượt của model đưa ra, khi được trả lời, sẽ mở lượt đó. `POST /credentials` kèm `requestId` của một
+thẻ khoá đang mở trả `resumed: true` khi đã mở một lượt. Tin nhắn không gửi được vì lớp dữ liệu có thể gửi lại bằng model
+mà thẻ khôi phục nêu qua `POST /conversations/{id}/messages/{messageId}/retry-with-model` với `{"provider", "id"}`; route
+trả `409` kèm `RETRY_NOT_OFFERED`, `RETRY_SUPERSEDED`, `RETRY_MODEL_CHANGED` hoặc `TURN_RUNNING`. Hộp thư liệt kê thẻ
+khoá đang mở là việc chờ loại `credential-request`.
+
 Lượt `channel` khác với các bề mặt máy: người gửi là một người trên kênh bên ngoài, không phải người giữ token của node
 này, và việc lượt đó được làm gì tùy vào người đó là ai. Node quyết định điều này từ principal mà tài khoản của người gửi
 được ánh xạ tới, không bao giờ từ tên hiển thị hay nội dung tin nhắn:

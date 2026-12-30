@@ -427,6 +427,44 @@ export function readModelNote(value: unknown): { elapsedMs: number; fallbackFrom
 }
 
 /**
+ * The two ways on from a message that was not sent for its data class: send it again, once, on a model that may receive
+ * it, or open AI & Routing. Drawn from the card's own record; the node checks the offer again before sending anything.
+ */
+function recoveryActions(value: unknown, t: (key: MessageKey) => string, actions: BlockActions | undefined): ReactElement | null {
+  const recovery = value as { kind?: unknown; messageId?: unknown; model?: { provider?: unknown; id?: unknown } } | undefined;
+  if (recovery?.kind !== "data-class" || typeof recovery.messageId !== "string") return null;
+  const { messageId, model } = recovery;
+  const offered =
+    typeof model?.provider === "string" && typeof model.id === "string" && actions?.onRetryWithModel !== undefined &&
+    actions.supersededRecoveries?.includes(messageId) !== true
+      ? { provider: model.provider, id: model.id }
+      : undefined;
+  const openSettings = actions?.onOpenModelSettings;
+  if (offered === undefined && openSettings === undefined) return null;
+  return (
+    <div className="cc-card-actions" data-data-class-recovery="true">
+      {offered !== undefined && (
+        <button
+          type="button"
+          className="cc-action"
+          data-emphasis="primary"
+          data-retry-with-model={`${offered.provider}/${offered.id}`}
+          disabled={actions?.retryingMessageId === messageId}
+          onClick={() => actions?.onRetryWithModel?.({ messageId, model: offered })}
+        >
+          {fillMessage(t("blocks.recovery.switch"), { model: offered.id })}
+        </button>
+      )}
+      {openSettings !== undefined && (
+        <button type="button" className="cc-action" data-open-model-settings="true" onClick={openSettings}>
+          {t("blocks.recovery.openRouting")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
  * Host-owned system card.
  *
  * `owner` must be `"host"`. A card that claims host ownership without it is refused
@@ -538,7 +576,7 @@ export function SystemCardBlock({
         <p style={{ margin: 0 }}>{detail}</p>
         {plainFields.length > 0 && cardFields(plainFields, t)}
         {/* No model to answer with, or one that could not be called. A card about another missing part names it in a field. */}
-        {status === "blocked" && (subject === "connection" || (subject === "capability" && plainFields.length === 0)) &&
+        {status === "blocked" && block.recovery === undefined && (subject === "connection" || (subject === "capability" && plainFields.length === 0)) &&
           actions?.onOpenModelSettings !== undefined && (
           <div className="cc-actions">
             <button type="button" className="cc-action" data-open-model-settings="true" onClick={actions.onOpenModelSettings}>
@@ -546,6 +584,7 @@ export function SystemCardBlock({
             </button>
           </div>
         )}
+        {recoveryActions(block.recovery, t, actions)}
         {referenceFields.length > 0 && (
           <details className="cc-text-alt" data-card-references="true">
             <summary>{t("inbox.capability.details")}</summary>
@@ -607,7 +646,13 @@ export interface BlockActions extends ModelPickerPort {
   websitePreview?: WebsitePreviewActions;
   /** Opens Settings where a model is added or its key replaced. Absent, a card that needs one only says so. */
   onOpenModelSettings?: () => void;
-  onApprovalDecide?: (input: { approvalId: string; digest: string; decision: "granted" | "denied"; standing?: ApprovalStanding; remember?: GrantScope }) => void;
+  onApprovalDecide?: (input: { approvalId: string; digest: string; decision: "granted" | "denied"; standing?: ApprovalStanding; remember?: GrantScope; note?: string }) => void;
+  /** Sends a message that was not sent for its data class again, on the model its recovery card offered. */
+  onRetryWithModel?: (input: { messageId: string; model: { provider: string; id: string } }) => void;
+  /** The message being sent again, so its recovery button cannot be pressed twice. */
+  retryingMessageId?: string;
+  /** Messages a later one of the person's has followed: their recovery button is gone, since nothing would be sent. */
+  supersededRecoveries?: readonly string[];
   /**
    * A secret the person typed, on its way to the node and nowhere else.
    *
@@ -625,6 +670,8 @@ export interface BlockActions extends ModelPickerPort {
    * replaces a newer one. One entry per card, so two cards saving at once each keep their own answer.
    */
   credentialStatus?: Readonly<Record<string, CredentialSaveStatus>>;
+  /** What became of each credential card, from the node's record: a stored card never changes. */
+  credentialOutcomes?: Readonly<Record<string, "saved" | "expired">>;
   /** Which approval is waiting on the node, so its own card says so rather than all of them. */
   decidingApprovalId?: string;
   /**
@@ -1112,6 +1159,7 @@ export function ApprovalCardBlock({
 }): ReactElement | null {
   const t = useT();
   const shape = useScreenShape();
+  const [denyReason, setDenyReason] = useState("");
   if (block.owner !== "host") return null;
   const description = typeof block.operationDescription === "string" ? block.operationDescription : "";
   const digest = typeof block.operationDigest === "string" ? block.operationDigest : "";
@@ -1181,6 +1229,16 @@ export function ApprovalCardBlock({
         {decision === "pending" && !decided && !held ? <StandingAnswerNote digest={digest} /> : null}
         {decision === "pending" && !decided && !held ? <RememberAnswerNote offer={block.remember} /> : null}
         {decided ? null : <NotShownHere missing={missing} />}
+        {/* Optional, and closed until asked for: denying stays one press. Above the buttons, which stay where they were. */}
+        {decision === "pending" && !decided ? (
+          <details className="cc-text-alt" data-deny-reason={approvalId}>
+            <summary>{t("blocks.approval.denyReason.summary")}</summary>
+            <label className="cc-credential-field">
+              <span>{t("blocks.approval.denyReason.label")}</span>
+              <input type="text" maxLength={500} value={denyReason} onChange={(event) => setDenyReason(event.target.value)} />
+            </label>
+          </details>
+        ) : null}
         {decision === "pending" && !decided ? (
           <div className="cc-card-actions">
             {/*
@@ -1212,7 +1270,10 @@ export function ApprovalCardBlock({
               className="cc-action"
               data-deny={approvalId}
               disabled={!canDecide || deciding}
-              onClick={() => actions?.onApprovalDecide?.({ approvalId, digest, decision: "denied" })}
+              onClick={() => {
+                const note = denyReason.trim();
+                actions?.onApprovalDecide?.({ approvalId, digest, decision: "denied", ...(note === "" ? {} : { note }) });
+              }}
             >
               {t("blocks.approval.deny")}
             </button>
@@ -1383,9 +1444,13 @@ export function CredentialCardBlock({
   const complete = fields.length > 0 && fields.every((field) => (values[field.name] ?? "") !== "");
   const saves = actions?.credentialStatus;
   const status = saves !== undefined && Object.hasOwn(saves, requestId) ? saves[requestId] : undefined;
+  const outcomes = actions?.credentialOutcomes;
+  const recorded = outcomes !== undefined && Object.hasOwn(outcomes, requestId) ? outcomes[requestId] : undefined;
+  const expired = typeof block.expiresAt === "string" && Date.parse(block.expiresAt) <= Date.now();
+  const closed = recorded ?? (expired ? "expired" : undefined);
 
   return (
-    <section className="cc-card" data-host-card="credential" data-owner="host">
+    <section className="cc-card" data-host-card="credential" data-owner="host" {...(closed === undefined ? {} : { "data-credential-outcome": closed })}>
       <header className="cc-card-head">
         <span className="cc-card-title">{t("blocks.credential.needed")}</span>
       </header>
@@ -1416,7 +1481,12 @@ export function CredentialCardBlock({
             {t("blocks.credential.vaultLabel")}: {destination}
           </p>
         </details>
-        {fields.length === 0 ? null : (
+        {closed !== undefined && (
+          <p style={{ margin: 0 }} data-credential-closed={closed}>
+            {t(closed === "saved" ? "blocks.credential.savedClosed" : "blocks.credential.expiredClosed")}
+          </p>
+        )}
+        {fields.length === 0 || closed !== undefined ? null : (
           <form
             className="cc-credential-form"
             onSubmit={(event) => {

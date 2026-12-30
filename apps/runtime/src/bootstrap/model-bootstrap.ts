@@ -321,6 +321,21 @@ export async function nodeFallbackModels(
 }
 
 /**
+ * A model to send a message on when the chosen one may not receive its data class: one of the person's enabled,
+ * credentialed profiles that may, as `provider/id`. Nothing is switched; the send boundary checks it again when used.
+ */
+export async function nodeModelForDataClass(
+  services: NodeServices,
+  env: NodeJS.ProcessEnv,
+  input: { dataClass: string; blocked: string },
+): Promise<{ provider: string; id: string } | undefined> {
+  const eligible = await nodeFallbackModels(services, env);
+  return eligible.find((model) =>
+    `${model.provider}/${model.id}` !== input.blocked &&
+    nodeAllowedDataClasses(services, model).some((allowed) => allowed === input.dataClass));
+}
+
+/**
  * The node's route, with a failure answered as a fallback rather than thrown: the work goes to the configured model,
  * the same as when nothing is eligible — and, the same as then, only if that model may receive it — and the failure is
  * said once on stderr — that it failed, never what with — the same way the data-class fallback is. The services are asked for inside the same guard, so a node that cannot give them

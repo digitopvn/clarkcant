@@ -26,6 +26,7 @@ export function notShown(item: WaitingItem): NotShown | undefined {
       return item.unreadFields === undefined ? undefined : "fields";
     case "capability-approval":
     case "question":
+    case "credential-request":
       return undefined;
   }
 }

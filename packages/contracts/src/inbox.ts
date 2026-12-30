@@ -518,6 +518,15 @@ export const waitingItemSchema = z.discriminatedUnion("kind", [
     requestedAt: instantSchema,
     expiresAt: instantSchema.optional(),
   }),
+  /** A secret asked for on a credential card. Answered only on that card: the inbox never takes a value. */
+  z.strictObject({
+    kind: z.literal("credential-request"),
+    requestId: z.string().min(1),
+    conversationId: z.string().min(1),
+    prompt: z.string(),
+    requestedAt: instantSchema,
+    expiresAt: instantSchema,
+  }),
   z.strictObject({
     kind: z.literal("task-approval"),
     approvalId: z.string().min(1),

@@ -18,6 +18,7 @@ import {
   type WidgetDefinition,
   type WidgetPerformRequest,
   ContractViolation,
+  MODEL_DATA_CLASS_UNAVAILABLE,
   MODEL_NOTE_VERSION,
   assertBlockProvenance,
   attachmentRefSchema,
@@ -129,6 +130,11 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
    * Scoped project requests bypass both so that only the restricted tools can answer.
    */
   respondWithModel?: (input: ModelTurnInput) => Promise<ModelTurnReply>;
+  /**
+   * A model of the person's pool, enabled and with a key, that may receive this data class, for the recovery card of a
+   * message that was not sent. `blocked` is `provider/id` of the one that refused. Nothing is switched by asking.
+   */
+  dataClassRecovery?: (input: { dataClass: string; blocked: string }) => Promise<{ provider: string; id: string } | undefined>;
   /** Read a correction against the preceding host reply before a private path can enter the transcript. */
   resolveProjectCorrection?: (input: UserMessageInput, locale: AppIntentLocale) =>
     { text: string; messageId?: string; userText?: string } | undefined;
@@ -268,6 +274,8 @@ export type PointedThing = ResourceReference | { label: string };
 
 /** What a model turn is asked to answer. */
 export interface ModelTurnInput {
+  /** See `UserMessageInput.turnModel`. The send boundary holds for it as for any model. */
+  turnModel?: UserMessageInput["turnModel"];
   /** See UserMessageInput.projectLookupOnly. */
   projectLookupOnly?: true;
   /** Host-only binding for a file-only timer. Recheck on dispatch, even after a queued turn or retry. */
@@ -468,6 +476,8 @@ interface AcceptedReply {
 }
 
 export interface UserMessageInput {
+  /** Answer this message alone on this model of the person's pool, without changing their choice. Set only by the host. */
+  turnModel?: { provider: string; id: string };
   /** Only the host sets this, after validating an answer to a scoped project question. */
   projectLookupOnly?: true;
   /** Binds a local correction to the owner's original host question, including after a provider failure. */
@@ -1126,6 +1136,25 @@ function formatTokens(count: number): string {
   return `${(count / 1_000_000).toFixed(2)}M`;
 }
 
+/**
+ * What to offer for a message that was not sent for its data class. A model to retry on is offered only for the owner's
+ * own message: a host sentence or a participant's words are not theirs to send again.
+ */
+async function dataClassRecoveryFor(
+  deps: ConductorDeps,
+  input: UserMessageInput,
+  messageId: string,
+  error: { detail?: Record<string, unknown> | undefined },
+): Promise<Extract<MessageBlock, { type: "system-card" }>["recovery"]> {
+  const dataClass = error.detail?.["dataClass"];
+  const blocked = error.detail?.["model"];
+  if (typeof dataClass !== "string" || typeof blocked !== "string") return undefined;
+  const own = input.hostWritten === undefined && input.channelAuthority === undefined &&
+    (input.origin ?? "person") === "person";
+  const model = own ? await deps.dataClassRecovery?.({ dataClass, blocked }).catch(() => undefined) : undefined;
+  return { kind: "data-class", messageId, dataClass, ...(model === undefined ? {} : { model }) };
+}
+
 async function runModelTurn(
   deps: ConductorDeps,
   input: UserMessageInput & { at: Instant },
@@ -1159,6 +1188,7 @@ async function runModelTurn(
       ...(input.elsewhere ? { elsewhere: true as const } : {}),
       ...(input.voiceRevision ? { voiceRevision: input.voiceRevision } : {}),
       ...(projectTimer ? { projectTimer } : {}),
+      ...(input.turnModel === undefined ? {} : { turnModel: input.turnModel }),
       ...(input.note === undefined ? {} : { note: input.note }),
       ...(input.data === undefined ? {} : { data: input.data }),
       ...(input.dataAtStart === undefined ? {} : { dataAtStart: input.dataAtStart }),
@@ -1181,6 +1211,9 @@ async function runModelTurn(
     // A typed refusal keeps its code on the card and its own sentence as the detail (a message that was never sent to a
     // model because of its data class says so); anything else is a failed model turn.
     const typed = cause instanceof ContractViolation ? cause.contract : undefined;
+    const recovery = typed?.code === MODEL_DATA_CLASS_UNAVAILABLE
+      ? await dataClassRecoveryFor(deps, input, userMessageId, typed)
+      : undefined;
     const message = appendAssistant(
       deps,
       input.conversationId,
@@ -1194,6 +1227,7 @@ async function runModelTurn(
           status: "blocked",
           detail: typed?.message ?? (cause instanceof Error ? cause.message : String(cause)),
           fields: [{ label: say.modelFailed.kindLabel, value: typed?.code ?? "model-turn-failed" }],
+          ...(recovery === undefined ? {} : { recovery }),
           cancellable: false,
           updatedAt: input.at,
         },

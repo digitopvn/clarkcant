@@ -139,7 +139,8 @@ export function effectCategoryLabels(t: (key: MessageKey) => string): Record<Eff
 
 /** A stable key for a waiting item, for React and for the busy state of its buttons. */
 export function waitingKey(item: WaitingItem): string {
-  return item.kind === "question" ? `question:${item.questionId}` : `${item.kind}:${item.approvalId}`;
+  if (item.kind === "question") return `question:${item.questionId}`;
+  return `${item.kind}:${item.kind === "credential-request" ? item.requestId : item.approvalId}`;
 }
 
 /**
@@ -157,10 +158,13 @@ export function waitingWithoutCard(
     for (const block of message.blocks) {
       if (block.type === "question-card") held.add(`question:${String(block.questionId)}`);
       else if (block.type === "approval-card") held.add(`command-approval:${String(block.approvalId)}`);
+      else if (block.type === "credential-card") held.add(`credential-request:${String(block.requestId)}`);
     }
   }
   return waiting
-    .filter((item) => (item.kind === "question" || item.kind === "command-approval") && item.conversationId === conversationId)
+    .filter((item) =>
+      (item.kind === "question" || item.kind === "command-approval" || item.kind === "credential-request") &&
+      item.conversationId === conversationId)
     .map(waitingKey)
     .filter((key) => !held.has(key));
 }

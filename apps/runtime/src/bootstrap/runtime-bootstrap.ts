@@ -16,7 +16,7 @@ import { interactionDepsFor } from "../gateway.ts";
 import { nodeOperationGuard } from "../operation-guard.ts";
 import { type InteractionDeps } from "../interactions.ts";
 import { createModelCatalogue, type ModelTurn, type ViewDescriptor } from "../model-turn.ts";
-import { nodeAllowedDataClasses, nodeConditionalInstructions, workerModelCandidates } from "./model-bootstrap.ts";
+import { nodeAllowedDataClasses, nodeConditionalInstructions, nodeModelForDataClass, workerModelCandidates } from "./model-bootstrap.ts";
 import { type CommandToolDeps } from "../node-tools.ts";
 import { executionScopesOf, workFoldersOf } from "../execution-scope.ts";
 import { ownedResources } from "../preflight.ts";
@@ -409,6 +409,9 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
    * route would race against.
    */
   deps.services.expirySweep = startExpiryNoticeSweep(deps.services);
+
+  // A message not sent for its data class offers a model of the pool that may receive it.
+  deps.services.conductor.dataClassRecovery = (input) => nodeModelForDataClass(deps.services, process.env, input);
 
   // Keeping useful things the owner says, once they turn that on, and the names they corrected.
   startMemory(deps.services, memoryReader);
