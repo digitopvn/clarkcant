@@ -158,6 +158,20 @@ describe("what Codex asks for", () => {
   });
 });
 
+describe("guidance Codex is given", () => {
+  it("is refused when it says so, and only unconfirmed when nothing answers", async () => {
+    const refused = await workingCodex();
+    const first = refused.session.steer("Keep the name.");
+    refused.session.receive({ id: refused.sent.at(-1)?.id, error: { code: -32600, message: "no such active turn" } });
+    expect(await first).toBe("refused");
+
+    const gone = await workingCodex();
+    const second = gone.session.steer("Keep the name.");
+    gone.session.ended();
+    expect(await second).toBe("sent");
+  });
+});
+
 describe("what Codex says besides its answer", () => {
   it("asks the person in words, is answered as nobody's choice, and told to the person", async () => {
     const { ask, seen, session } = await workingCodex("full-access");

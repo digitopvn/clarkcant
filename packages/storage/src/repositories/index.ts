@@ -30,6 +30,7 @@ export * from "./learned-names.ts";
 export * from "./work-runs.ts";
 export * from "./coding-agent-runs.ts";
 export * from "./coding-agent-activity.ts";
+export * from "./coding-agent-amendments.ts";
 export * from "./task-follow-ups.ts";
 export * from "./skipped-versions.ts";
 export * from "./notifications.ts";

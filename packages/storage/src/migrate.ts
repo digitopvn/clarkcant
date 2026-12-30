@@ -2635,6 +2635,34 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 64,
+    name: "coding_agent_amendments",
+    // Only a new table, which an older build never reads; its rows go with their run through the trigger.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- What a person added to a coding agent's work while it ran, so that whoever reviews the work is told of it.
+        -- Words are kept only of guidance that did or may have reached the agent: none of what was refused or held back
+        -- as a secret.
+        CREATE TABLE coding_agent_amendments (
+          seq     INTEGER PRIMARY KEY AUTOINCREMENT,
+          run_id  TEXT NOT NULL,
+          words   TEXT,
+          status  TEXT NOT NULL CHECK (status IN ('accepted', 'unconfirmed', 'refused', 'secret')),
+          at      TEXT NOT NULL,
+          CHECK (words IS NULL OR status IN ('accepted', 'unconfirmed'))
+        );
+        CREATE INDEX idx_coding_agent_amendments_run ON coding_agent_amendments(run_id);
+
+        -- Whatever removes a run, a deleted conversation included, removes what was added to it. A later step that makes
+        -- coding_agent_runs again has to make this trigger again with it.
+        CREATE TRIGGER coding_agent_amendments_go_with_their_run AFTER DELETE ON coding_agent_runs BEGIN
+          DELETE FROM coding_agent_amendments WHERE run_id = old.run_id;
+        END;
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

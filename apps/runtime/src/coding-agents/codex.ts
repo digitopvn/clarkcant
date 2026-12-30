@@ -282,8 +282,9 @@ class CodexSession implements AgentSession {
         threadId, expectedTurnId: turnId, input: [{ type: "text", text: words }],
       });
       return answer.turnId === turnId ? "accepted" : "refused";
-    } catch {
-      return "refused";
+    } catch (cause) {
+      // Only an error it answered with refuses. With no answer it may still have the guidance.
+      return cause instanceof Refused && cause.code !== undefined ? "refused" : "sent";
     }
   }
 
