@@ -260,19 +260,21 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     return store;
   }
 
-  /** What each item is showing now. A node that cannot say leaves the names and states already known. */
-  async function describe(): Promise<void> {
+  /**
+   * What each item is showing now. A node that cannot say leaves the names and states already known, and answers false.
+   */
+  async function describe(): Promise<boolean> {
     const sceneId = scene()?.sceneId;
-    if (sceneId === undefined || closed) return;
+    if (sceneId === undefined || closed) return true;
     if (describing) {
       describeAgain = true;
-      return;
+      return true;
     }
     describing = true;
     const ids = (scene()?.items ?? []).map((item) => item.itemId).sort().join(" ");
     try {
       const answer = await api.contents(sceneId);
-      if (closed) return;
+      if (closed) return true;
       describedIds = ids;
       const next = new Map(
         answer.items.map((entry) => {
@@ -282,8 +284,10 @@ export function createCanvasController(deps: CanvasControllerDeps) {
         }),
       );
       if (next.size !== state.contents.size || [...next].some(([itemId, entry]) => state.contents.get(itemId) !== entry)) set({ contents: next });
+      return true;
     } catch {
-      // Asked again with the next reading of the scene.
+      // Asked again by whoever follows the node, or with the next reading of the scene.
+      return false;
     } finally {
       describing = false;
       if (describeAgain) {
@@ -1174,12 +1178,12 @@ export function createCanvasController(deps: CanvasControllerDeps) {
       reveal(item.itemId);
       askFocus(item.itemId);
     },
-    refresh: (): void => void store?.refresh(),
+    refresh: (): Promise<void> => store?.refresh() ?? Promise.resolve(),
     /** Look once, without opening it, whether another of the person's screens put something on it. */
     glance(): void {
       if (state.offered && !state.open && state.known === 0) void ensureStore().refresh();
     },
-    describe: (): void => void describe(),
+    describe,
     setArea(area: SceneSize): void {
       if (sameSize(area, state.area)) return;
       set({ area });

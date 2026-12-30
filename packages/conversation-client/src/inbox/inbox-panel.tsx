@@ -22,6 +22,7 @@ import { PackageReachChange } from "../package-reach-change.tsx";
 import { UnloadedPartsNote } from "../unloaded-parts.tsx";
 import { UnreadListingFieldsNote } from "../unread-listing-fields.tsx";
 import { useLocaleState, useT } from "../i18n/locale-context.tsx";
+import { useNodeEvents } from "../use-node-events.ts";
 import { nodeViewRefusalText } from "../node-view-refusal.ts";
 import { useScreenShape } from "../workspace/projection/screen-shape.ts";
 import { NotShownHere, heldBack, notShown } from "../workspace/projection/shown-in-full.tsx";
@@ -50,6 +51,7 @@ import {
   snoozePresetKey,
   snoozePresets,
   snoozeUntil,
+  stillUnread,
   suppressionDescription,
   timeLeft,
   updateFailureReason,
@@ -203,10 +205,13 @@ export function InboxPanel({
   const currentConversationId = useRef(conversationId);
   currentConversationId.current = conversationId;
 
+  // Numbers each read, so one that was overtaken is not drawn over a newer answer.
+  const reads = useRef(0);
   const read = useCallback(async (): Promise<InboxResponse | undefined> => {
+    const mine = ++reads.current;
     try {
       const inbox = await client.inbox();
-      setLoad({ state: "ready", inbox });
+      if (mine === reads.current) setLoad({ state: "ready", inbox });
       return inbox;
     } catch (cause) {
       if (cause instanceof Error && cause.name === "ZodError") {
@@ -220,6 +225,31 @@ export function InboxPanel({
       return undefined;
     }
   }, [client, t]);
+
+  // What opening the panel marked read. A read the node asked for keeps drawing those as unread, as they were.
+  const markedOnOpen = useRef<ReadonlySet<string>>(new Set());
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [liveRead, setLiveRead] = useState(0);
+
+  // Something changed while the panel is open, such as an approval decided elsewhere. The list is read again; the
+  // status line and whatever is on screen stay, also when that read fails (it is asked again).
+  useNodeEvents(client, {
+    topics: ["inbox.changed"],
+    enabled: open,
+    readOnStart: false,
+    load: async () => {
+      const mine = ++reads.current;
+      const inbox = await client.inbox();
+      if (mine !== reads.current) return;
+      setLoad((previous) => ({ state: "ready", inbox: previous.state === "ready" ? stillUnread(inbox, previous.inbox, markedOnOpen.current) : inbox }));
+      setLiveRead((count) => count + 1);
+    },
+  });
+
+  // The row that held focus may be gone with that read: focus stays in the panel rather than falling to the page.
+  useEffect(() => {
+    if (liveRead > 0 && document.activeElement === document.body) heading.current?.focus();
+  }, [liveRead]);
 
   // Every row a notification can point at, keyed the way a target names it: `notice:<id>`, or the waiting item's key.
   const targetRows = useRef(new Map<string, HTMLLIElement>());
@@ -257,6 +287,7 @@ export function InboxPanel({
       openRead.current = true;
       if (targetNow.current !== undefined) showTarget(inbox, targetNow.current);
       const shown = noticeIdsToMarkRead(inbox.notices);
+      markedOnOpen.current = new Set(shown);
       if (shown.length === 0) return;
       void client
         .markInboxRead(shown)
@@ -1222,7 +1253,7 @@ export function InboxPanel({
             )}
 
             <section className="cc-inbox-section" aria-labelledby="cc-inbox-waiting">
-              <h3 id="cc-inbox-waiting" className="cc-inbox-heading">
+              <h3 id="cc-inbox-waiting" ref={heading} tabIndex={-1} className="cc-inbox-heading">
                 {t("inbox.waiting.heading")}
               </h3>
               {load.inbox.waiting.length === 0 ? (

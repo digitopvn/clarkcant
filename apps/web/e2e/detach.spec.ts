@@ -1391,3 +1391,64 @@ test("asked out loud, Clark edits the text selected in an editor open in its own
 });
 
 const EDITOR_TEXT = "Dòng một.\nhãy viết hoa câu này.\nDòng ba.\n";
+
+test("a detached widget reads again when the desktop says something changed, and not on a timer", async ({ page }) => {
+  // No frame document: a mounted frame reads again for reasons of its own, such as renewing its address.
+  await stubFrameBridge(
+    page,
+    frameLive(null, { bindings: [{ actionBindingId: "refresh", label: "Refresh", effectCategory: "read", bindingDigest: "sha256:binding", available: true }] }),
+  );
+  await page.addInitScript(() => {
+    const host = window as unknown as { clarkcantDetached: Record<string, unknown>; __tell: () => void };
+    host.clarkcantDetached["onPackagesChanged"] = (listener: () => void) => {
+      host.__tell = listener;
+      return () => undefined;
+    };
+  });
+  await page.clock.install();
+  await page.goto("/?detached=1");
+  await expect(page.locator("[data-detached-surface='true']")).toHaveAttribute("data-detached-frame", "true");
+  const reads = (): Promise<number> =>
+    page.evaluate(() => (window as unknown as { __detachedCalls: unknown[] }).__detachedCalls.filter((call) => typeof call === "object" && call !== null && "frameRead" in call).length);
+  await expect.poll(reads).toBeGreaterThan(0);
+  const before = await reads();
+  await page.clock.fastForward(30_000);
+  expect(await reads()).toBe(before);
+  await page.evaluate(() => (window as unknown as { __tell: () => void }).__tell());
+  await expect.poll(reads).toBe(before + 1);
+});
+
+test("the conversation tells an open detached window when the node says its records changed", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (window.top !== window) return;
+    const host = window as unknown as { __told: number; clarkcant: unknown };
+    host.__told = 0;
+    host.clarkcant = {
+      detachWidget: async () => ({ ok: true }),
+      attachWidget: async () => ({ ok: true, attached: true }),
+      notifyPackagesChanged: async () => {
+        host.__told += 1;
+      },
+    };
+  });
+  await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
+  await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });
+  await say(page, "cho tui xem tổng quan công việc tuần này");
+  await expect(page.locator("[data-surface-composition]").first()).toBeVisible({ timeout: 30_000 });
+  await page.locator("[data-open-live]").first().click();
+  const live = page.locator("[data-pin-live]").first();
+  await expect(live.locator("[data-ownership='owner']")).toBeVisible({ timeout: 30_000 });
+  await live.locator("[data-detach-widget='true']").click();
+  await expect(live.locator("[data-ownership='elsewhere']")).toBeVisible();
+
+  await page.waitForTimeout(3_000);
+  const told = (): Promise<number> => page.evaluate(() => (window as unknown as { __told: number }).__told);
+  const before = await told();
+  const conversationId = await page.evaluate(() => Object.values(window.sessionStorage).find((value) => String(value).startsWith("conv_")));
+  const sent = await page.request.post(`${GATEWAY}/conversations/${String(conversationId)}/messages`, {
+    headers: { authorization: `Bearer ${token()}` },
+    data: { text: "chào từ nơi khác" },
+  });
+  expect(sent.ok()).toBe(true);
+  await expect.poll(told).toBeGreaterThan(before);
+});

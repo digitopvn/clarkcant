@@ -127,7 +127,7 @@ function frameBridge(bridge: DetachedBridge): DetachedFrameBridge | undefined {
   };
 }
 
-/** How often a frame whose bindings call a service re-reads, as the conversation's surface does. */
+/** How often a frame whose bindings call a service re-reads on a desktop that cannot say when something changed. */
 const SERVICE_AVAILABILITY_MS = 5_000;
 
 /**
@@ -174,7 +174,8 @@ function DetachedFrame({ bridge, instanceRef, title }: { bridge: DetachedBridge;
     void load();
   }, [load]);
 
-  // A package installed, updated or removed elsewhere: re-read, so a new build loads and a removed one says so.
+  // Told by the desktop when a package was installed, updated or removed, or the node says a service came or went:
+  // re-read, so a new build loads, a removed one says so and a stopped service is not offered.
   useEffect(() => relays?.onPackagesChanged?.(() => void load()), [relays, load]);
 
   // Clark's performs for this widget, pushed by the host: asked of the frame this window mounts, and reported back.
@@ -187,10 +188,10 @@ function DetachedFrame({ bridge, instanceRef, title }: { bridge: DetachedBridge;
 
   const watchesServices = live?.bindings.some((entry) => entry.available !== undefined) ?? false;
   useEffect(() => {
-    if (!watchesServices) return;
+    if (!watchesServices || relays?.onPackagesChanged !== undefined) return;
     const timer = setInterval(() => void load(), SERVICE_AVAILABILITY_MS);
     return () => clearInterval(timer);
-  }, [watchesServices, load]);
+  }, [watchesServices, relays, load]);
 
   // A fresh URL when the frame has to load its document again after the old grant lapsed; it refreshes the view too.
   const renewUrl = useCallback(async (): Promise<FrameSource> => {
@@ -575,12 +576,15 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
       }).finally(() => { checking = false; });
     };
     window.addEventListener("focus", check);
-    const timer = setInterval(check, PICTURE_AVAILABILITY_MS);
+    // Told by the desktop when the node says something changed; a desktop that cannot say is asked on a timer.
+    const told = bridge.onPackagesChanged?.(check);
+    const timer = told === undefined ? setInterval(check, PICTURE_AVAILABILITY_MS) : undefined;
     return () => {
       window.removeEventListener("focus", check);
+      told?.();
       clearInterval(timer);
     };
-  }, [queue, refresh, watchesPictures]);
+  }, [bridge, queue, refresh, watchesPictures]);
 
   const send: NonNullable<MiniAppSurfaceProps["onIntent"]> = (intent, onSettled) => {
     const action = actionForIntent(live.spec.actions, intent);

@@ -261,6 +261,8 @@ interface ShellDetachBridge {
   /** Close the detached window, which hands the instance back. Optional for a shell built before it existed. */
   attachWidget?(): Promise<unknown>;
   onWidgetReattached?(callback: (payload: { instanceRef?: string }) => void): (() => void) | void;
+  /** Has the detached window read its widget again. Absent on an older shell. */
+  notifyPackagesChanged?(): Promise<unknown>;
   /**
    * Hand Clark's perform for the detached instance to the host, which pushes it to the window and reports what its frame
    * answered. Optional for a shell built before it existed; such a shell answers the perform as detached.
@@ -602,13 +604,31 @@ export function PinnedLiveSurface({
     load: () => load(),
   });
 
-  // The node announces no change of a surface's own rows, so a screen that only reads them asks.
+  // A screen that only reads a surface's rows reads them again when the node says a conversation's records changed.
   const follows = active && ownership === "elsewhere" && live?.kind === "composition" && live.data !== undefined;
-  useEffect(() => {
-    if (!follows) return;
-    const timer = setInterval(() => { if (document.visibilityState === "visible") void load(); }, FOLLOW_MS);
-    return () => clearInterval(timer);
-  }, [follows, load]);
+  useNodeEvents(client, {
+    topics: ["conversation.updated"],
+    accepts: (event) => event.conversationId === undefined || event.conversationId === conversationId,
+    enabled: follows,
+    fallbackMs: FOLLOW_MS,
+    load: async () => {
+      if (!(await load())) throw new Error("the surface could not be read");
+    },
+  });
+
+  /*
+   * The detached window holds no token, so it cannot follow the node itself: this surface, which is mounted for as long
+   * as the window is open, tells it through the desktop when something it draws may have changed. A frame draws whether
+   * its services are there; a composition also draws records a conversation can change. Followed while this window is
+   * hidden, since the detached one may be the only one on screen.
+   */
+  useNodeEvents(client, {
+    topics: live?.kind === "composition" ? ["readiness.changed", "conversation.updated"] : ["readiness.changed"],
+    enabled: detachedOpen,
+    readOnStart: false,
+    whileHidden: () => true,
+    load: () => void shellDetachBridge()?.notifyPackagesChanged?.().catch(() => undefined),
+  });
 
   /*
    * A pinned view the person asked to have checked reads itself again while it is on screen, at most as often as the

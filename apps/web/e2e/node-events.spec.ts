@@ -154,3 +154,31 @@ test("seven pages of one browser still reach the node, and all of them hear it",
   for (const opened of sockets) expect(opened).toHaveLength(1);
   for (const page of pages) await page.close();
 });
+
+test("an approval decided elsewhere leaves the open inbox", async ({ page }) => {
+  await openApp(page);
+  await page.locator("[data-composer]").fill("chạy lệnh thử");
+  await page.locator("[data-send]").click();
+  const card = page.locator('[data-host-card="approval"][data-decision="pending"]').last();
+  await expect(card).toBeVisible({ timeout: 20_000 });
+  const approvalId = await card.getAttribute("data-approval-id");
+
+  await page.locator("[data-inbox-mark]").click();
+  const panel = page.locator('[data-inbox-panel="ready"]');
+  await expect(panel).toBeVisible({ timeout: 10_000 });
+  const deny = panel.locator(`[data-inbox-deny="${String(approvalId)}"]`);
+  await expect(deny).toBeVisible();
+
+  const inbox = (await (await page.request.get(`${GATEWAY}/inbox`, { headers: auth() })).json()) as {
+    waiting: { approvalId?: string; conversationId?: string; operationDigest?: string }[];
+  };
+  const item = inbox.waiting.find((entry) => entry.approvalId === approvalId);
+  const decided = await page.request.post(`${GATEWAY}/conversations/${String(item?.conversationId)}/approvals/${String(approvalId)}/decide`, {
+    headers: auth(),
+    data: { decision: "denied", digest: item?.operationDigest },
+  });
+  expect(decided.ok()).toBe(true);
+
+  await expect(deny).toHaveCount(0, { timeout: 10_000 });
+  await expect(panel).toBeVisible();
+});

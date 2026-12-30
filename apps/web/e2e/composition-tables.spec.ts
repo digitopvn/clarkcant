@@ -482,7 +482,9 @@ test("two screens show the same tables: one edits, the other follows, and it goe
 
   await first.waitForLoadState("networkidle");
   await closeLive(first);
-  // The claim is tried again on its own every half minute.
+  // Closing the view unpins it for the conversation, so the other screen's view goes with it, and opens again as its own.
+  await expect(second.locator("[data-pin-live]")).toHaveCount(0, { timeout: 20_000 });
+  await second.locator("[data-open-live]").last().click();
   const taken = other.locator("[data-ownership='owner'] [data-surface-composition]");
   await expect(taken).toBeVisible({ timeout: 45_000 });
   await expect(item(taken, "s1")).toHaveAttribute("data-duration", "8.5");
