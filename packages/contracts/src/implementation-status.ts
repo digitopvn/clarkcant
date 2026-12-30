@@ -507,7 +507,7 @@ export const IMPLEMENTATION_STATUS: readonly ImplementationStatusEntry[] = [
     ],
     externalGate: {
       reason:
-        "no container engine on any host here, so the process profile is what runs and the virtual-desktop profile's container containment has no test behind it",
+        "no container engine on any host here, so only process profiles run and a profile that asks for container or VM containment, such as virtual-desktop, is refused",
     },
   },
   {

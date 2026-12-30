@@ -1,7 +1,8 @@
-import { execFile } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
-import { availableParallelism, loadavg } from "node:os";
+import { availableParallelism, loadavg, tmpdir } from "node:os";
 import { join } from "node:path";
+
+import { BUILTIN_PROFILES, runUnderProfile, type ExecutionProfile } from "@clarkcant/execution-supervisor";
 
 /**
  * Whether this machine has power and attention to spare for work nobody is waiting for.
@@ -65,11 +66,17 @@ export function hostIsBusy(load = loadavg()[0] ?? 0, cores = availableParallelis
   return load / Math.max(1, cores) > 0.75;
 }
 
-function run(command: string, args: string[]): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile(command, args, { timeout: PROBE_TIMEOUT_MS, windowsHide: true, maxBuffer: 64 * 1024 }, (error, stdout) => {
-      if (error) reject(error);
-      else resolve(stdout);
-    });
-  });
+/** A probe reads one line about the machine, so it gets what a read-only inspection gets and no credential. */
+const PROBE_PROFILE: ExecutionProfile = {
+  ...BUILTIN_PROFILES["read-only-inspect"]!,
+  // PowerShell cannot start without knowing where Windows and its temporary folder are.
+  envAllowlist: [...BUILTIN_PROFILES["read-only-inspect"]!.envAllowlist, "SystemRoot", "windir", "SystemDrive", "TEMP", "TMP", "PSModulePath"],
+  timeoutMs: PROBE_TIMEOUT_MS,
+  maxOutputBytes: 64 * 1024,
+};
+
+async function run(command: string, args: string[]): Promise<string> {
+  const outcome = await runUnderProfile({ command, args, cwd: tmpdir(), profile: PROBE_PROFILE });
+  if (outcome.status !== "exited" || outcome.code !== 0) throw new Error(`power probe did not answer: ${outcome.status}`);
+  return outcome.stdout;
 }
