@@ -115,6 +115,18 @@ describe("what a remembered command covers", () => {
   });
 });
 
+describe("a home folder written as ~", () => {
+  it("is an expansion unless quoted, so a grant for the literal word does not cover it", () => {
+    const literal = commandGrantSubject("touch '~'", "/work", "linux");
+    expect(literal).toMatchObject({ words: ["touch", "~"] });
+    for (const command of ["touch ~", "touch ~/x", "touch ~root", "env A=~/x touch a", "make DIR=~/x", "make P=a:~/x"]) {
+      expect(commandGrantSubject(command, "/work", "linux"), command).toBeUndefined();
+    }
+    expect(grantCovers(literal!, { kind: "command", command: "touch ~", cwd: "/work" }, "linux")).toBe(false);
+    expect(commandGrantSubject("git show HEAD~1", "/work", "linux")).toBeDefined();
+  });
+});
+
 describe("what a permission can never do", () => {
   it("is offered for no destructive, financial, communication or capture effect, and honoured for none", () => {
     remember("git push origin main", "standing");

@@ -16,7 +16,7 @@ export interface ShellSegment {
   words: readonly string[];
   /** Writes a file through `>`, `>>` or similar. A copy of one stream to another (`2>&1`) and the null device are not. */
   writes: boolean;
-  /** Has a word the shell rewrites before the program sees it: a variable, braces, a glob or `!`. */
+  /** Has a word the shell rewrites before the program sees it: a variable, braces, a glob, `~` or `!`. */
   expands: boolean;
   /** One of those rewrites could produce a flag: anything but a glob that starts with an ordinary character. */
   injects: boolean;
@@ -207,6 +207,11 @@ export function readShellLine(command: string, platform: NodeJS.Platform = proce
       else if (char === "!") bang(index);
       else if ("{}".includes(char)) expand();
       else if ("*?[".includes(char)) expand(true);
+      // A home folder, at the start of a word or after `=` or `:`. It can only become a path, never a flag.
+      else if (char === "~" && (!started || /[=:]$/.test(word))) {
+        expands = true;
+        wordExpands = true;
+      }
       if (windows && (char === "^" || (char === "@" && !started))) opaque = true;
       word += char;
       started = true;
