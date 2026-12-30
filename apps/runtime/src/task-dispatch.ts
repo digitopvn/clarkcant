@@ -27,7 +27,7 @@ import {
   applyTaskEvent,
   approvalAuthorizes,
   cancelTask,
-  decideApproval,
+  decideApprovalWithinTransaction,
   decideExecution,
   decideScheduledEdit,
   executionIntentOf,
@@ -62,7 +62,7 @@ import {
   type ManagedDiffStatus,
   type ManagedWorktree,
 } from "@clarkcant/project-work";
-import { appendAuditEvent, getTask, oneRow, parseJson, recordRun, type Database } from "@clarkcant/storage";
+import { appendAuditEvent, getTask, oneRow, parseJson, recordRun, transaction, type Database } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { fitHead } from "./card-text.ts";
@@ -2229,48 +2229,85 @@ export function decideTaskApprovalForNode(
     };
   }
 
-  const decided = decideApproval(deps.coordination, {
-    approvalId: input.approvalId as ApprovalId,
-    decision: input.decision,
-    decidingPrincipal: input.decidingPrincipal,
-    seenOperationDigest: input.seenOperationDigest,
+  /*
+   * The decision and the task's move out of `waiting_approval` commit together: a node that goes down between them must
+   * not leave a spent approval on a task that nothing will ever resume. The dispatch itself follows the commit; a node
+   * that goes down before the run starts finds the allowed task at its next boot (`work-recovery.ts`).
+   */
+  let resumable: string | undefined;
+  let waitsItsTurn = false;
+  const decided = transaction(deps.coordination.db, () => {
+    const result = decideApprovalWithinTransaction(deps.coordination, {
+      approvalId: input.approvalId as ApprovalId,
+      decision: input.decision,
+      decidingPrincipal: input.decidingPrincipal,
+      seenOperationDigest: input.seenOperationDigest,
+    });
+    if (!result.ok) {
+      // The approval expired between the person opening it and deciding it. Nobody decided anything, but the task must
+      // not be left waiting on a deadline that has already passed - it is settled the same way a denial is.
+      if (result.code === "APPROVAL_EXPIRED") applyTaskEvent(deps.coordination, input.taskId, "run.approval_expired");
+      return result;
+    }
+    if (input.decision === "denied") {
+      // Terminal, not parked: there is no path left to resume this task on, and leaving it `waiting_approval`
+      // after the one thing it was waiting for was refused would strand it there for good.
+      applyTaskEvent(deps.coordination, input.taskId, "run.approval_denied");
+      return result;
+    }
+    const capabilityRef = capabilityAllowedBy(input.taskId, result.approval.operationDigest);
+    if (capabilityRef === undefined || deps.dispatch === undefined || task.executionNodeId === undefined) return result;
+    if (readIsolationQuestion(result.approval.operationDigest) !== undefined && deps.ready?.(capabilityRef) === false) {
+      waitsItsTurn = true;
+      return result;
+    }
+    if (markAllowed(deps.coordination, input.taskId)) resumable = capabilityRef;
+    return result;
   });
   if (!decided.ok) {
-    // The approval expired between the person opening it and deciding it. Nobody decided anything, but the
-    // task must not be left waiting on a deadline that has already passed - it is settled the same way a
-    // denial is, just without a decision to record.
-    if (decided.code === "APPROVAL_EXPIRED") {
-      applyTaskEvent(deps.coordination, input.taskId, "run.approval_expired");
-      return { ok: false, code: decided.code, message: decided.message, conversationId: task.conversationId };
-    }
-    return { ok: false, code: decided.code, message: decided.message };
+    return {
+      ok: false,
+      code: decided.code,
+      message: decided.message,
+      ...(decided.code === "APPROVAL_EXPIRED" ? { conversationId: task.conversationId } : {}),
+    };
   }
 
-  if (input.decision === "denied") {
-    // Terminal, not parked: there is no path left to resume this task on, and leaving it `waiting_approval`
-    // after the one thing it was waiting for was refused would strand it there for good.
-    applyTaskEvent(deps.coordination, input.taskId, "run.approval_denied");
+  if (waitsItsTurn) return { ok: true, conversationId: task.conversationId, redispatched: false, waitsItsTurn: true };
+  if (resumable === undefined || deps.dispatch === undefined || task.executionNodeId === undefined) {
     return { ok: true, conversationId: task.conversationId, redispatched: false };
   }
-
-  // The gate wrote this digest as `sha256:task-effect:<taskId>:<capabilityRef>`; read the capability back out of
-  // it rather than storing it a second time anywhere. What follows a `#` says how far a coding agent was to reach.
-  const prefix = `sha256:task-effect:${input.taskId}:`;
-  const capabilityRef = decided.approval.operationDigest.startsWith(prefix)
-    ? decided.approval.operationDigest.slice(prefix.length).split("#")[0]
-    : readIsolationQuestion(decided.approval.operationDigest)?.covers;
-
-  if (capabilityRef === undefined || deps.dispatch === undefined || task.executionNodeId === undefined) {
-    return { ok: true, conversationId: task.conversationId, redispatched: false };
-  }
-  if (readIsolationQuestion(decided.approval.operationDigest) !== undefined && deps.ready?.(capabilityRef) === false) {
-    return { ok: true, conversationId: task.conversationId, redispatched: false, waitsItsTurn: true };
-  }
-  const accepted = resumeParkedTask(
-    { coordination: deps.coordination, dispatch: deps.dispatch },
-    { taskId: input.taskId, capabilityRef, executionNodeId: task.executionNodeId, authorizedByApprovalId: input.approvalId },
-  );
+  const accepted = deps.dispatch({
+    taskId: input.taskId,
+    capabilityRef: resumable,
+    executionNodeId: task.executionNodeId,
+    authorizedByApprovalId: input.approvalId,
+  });
   return { ok: true, conversationId: task.conversationId, redispatched: accepted };
+}
+
+/**
+ * The capability a granted task approval lets run. The gate wrote the digest as
+ * `sha256:task-effect:<taskId>:<capabilityRef>`, so it is read back out of it rather than stored a second time; what
+ * follows a `#` says how far a coding agent was to reach. An isolation question names what it covers instead.
+ */
+export function capabilityAllowedBy(taskId: string, operationDigest: string): string | undefined {
+  const prefix = `sha256:task-effect:${taskId}:`;
+  return operationDigest.startsWith(prefix)
+    ? operationDigest.slice(prefix.length).split("#")[0]
+    : readIsolationQuestion(operationDigest)?.covers;
+}
+
+/**
+ * Move a task the person allowed from `waiting_approval` back to `running`, ready to be queued. The gate parked it
+ * without touching its run, so it goes back through `dispatched`. Either step can legally fail - the task moved on
+ * while the approval sat pending - which is "granted but not re-run", never a failed decision.
+ */
+function markAllowed(coordination: CoordinationDeps, taskId: string): boolean {
+  return (
+    applyTaskEvent(coordination, taskId, "run.approval_granted").ok &&
+    applyTaskEvent(coordination, taskId, "dispatch.acknowledged").ok
+  );
 }
 
 /** Send a task the person allowed back to its executor. False when it has moved on, or the dispatcher refused it. */
@@ -2278,12 +2315,6 @@ export function resumeParkedTask(
   deps: { coordination: CoordinationDeps; dispatch: TaskDispatcher["dispatch"] },
   job: { taskId: string; capabilityRef: string; executionNodeId: string; authorizedByApprovalId: string },
 ): boolean {
-  // The gate parked this task in `waiting_approval` without touching its run; resume it back through
-  // `dispatched` so the worker it already had a lease for can be re-queued, rather than resolving it a
-  // second time. Either replay can legally fail — the task moved on while the approval sat pending (it
-  // was cancelled, or somehow already resumed) — and that is reported as "granted but not re-run", the
-  // same as any other reason a grant cannot be turned into a run, never as a failed decision.
-  if (!applyTaskEvent(deps.coordination, job.taskId, "run.approval_granted").ok) return false;
-  if (!applyTaskEvent(deps.coordination, job.taskId, "dispatch.acknowledged").ok) return false;
+  if (!transaction(deps.coordination.db, () => markAllowed(deps.coordination, job.taskId))) return false;
   return deps.dispatch(job);
 }

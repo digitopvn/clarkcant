@@ -682,6 +682,7 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
         },
       );
 
+      if (decision.status === "none") return "none";
       if (decision.status !== "selected") return undefined;
       return pairs.get(decision.id);
     },

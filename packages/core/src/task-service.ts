@@ -34,6 +34,7 @@ import {
   nextOutboundSequence,
   replaceOutbox,
   transaction,
+  inTransaction,
   upsertEffect,
   upsertTask,
 } from "@clarkcant/storage";
@@ -101,7 +102,7 @@ function withEvent(
   payload: Record<string, unknown>,
   write: () => void,
 ): number {
-  return transaction(deps.db, () => {
+  const commit = (): number => {
     write();
     return appendEvent(deps.db, {
       eventId: deps.newId("evt"),
@@ -113,7 +114,9 @@ function withEvent(
       document: { taskId: task.taskId, state: task.state, revision: task.revision, ...payload },
       occurredAt: deps.now(),
     });
-  });
+  };
+  // Inside a caller's transaction the row and its event land with the rest of that caller's writes.
+  return inTransaction(deps.db) ? commit() : transaction(deps.db, commit);
 }
 
 export type ApplyEventResult =

@@ -271,6 +271,12 @@ function writeTools(
   ];
 }
 
+/**
+ * The host, or a tool's own limits, would not do what was asked, or nobody can say whether it was done. Unlike a command
+ * that ran and failed, a later success of the same call does not answer for it.
+ */
+export class ToolRefusal extends Error {}
+
 /** A command request as the host reads it, and the host's answer. */
 export interface HostCommandRequest {
   command: string;
@@ -301,18 +307,47 @@ type HostRequester = (kind: HostRequestKind, request: unknown) => Promise<unknow
 let hostRequester: HostRequester | undefined;
 
 /**
+ * How long each kind of request waits for its answer. Longer than the host may honestly take (a command's own limit is
+ * two minutes, plus the decision before it), so only a reply that is never coming ends on it.
+ */
+export const HOST_REPLY_TIMEOUT_MS: Record<HostRequestKind, number> = { command: 10 * 60_000, browser: 10 * 60_000, context: 60_000 };
+
+/** The part of `process` the channel uses. */
+export interface HostPort {
+  send?: NodeJS.Process["send"] | undefined;
+  connected?: boolean;
+  channel?: { ref(): void; unref(): void } | null | undefined;
+  on(event: "message" | "disconnect", listener: (message?: unknown) => void): unknown;
+}
+
+/**
  * One requester over this process's IPC channel, shared by every kind of request.
  *
  * Shared because the channel is one: it is held open while any request waits and let go only when none does, and two
  * counters would let one kind's last answer release the channel under the other kind's request still waiting.
  */
 function processHostRequester(): HostRequester | undefined {
-  if (hostRequester !== undefined) return hostRequester;
-  const send = process.send?.bind(process);
+  hostRequester ??= createHostRequester(process as unknown as HostPort);
+  return hostRequester;
+}
+
+export function createHostRequester(
+  port: HostPort,
+  timeouts: Record<HostRequestKind, number> = HOST_REPLY_TIMEOUT_MS,
+): HostRequester | undefined {
+  const send = port.send?.bind(port);
   if (send === undefined) return undefined;
   const pending = new Map<string, (reply: unknown) => void>();
   let next = 0;
-  process.on("message", (message: unknown) => {
+  let gone = false;
+  const refusal = (text: string) => ({ kind: "refused", text });
+  // Nobody can answer a channel that closed: every waiting request ends now instead of at the run's wall clock.
+  port.on("disconnect", () => {
+    gone = true;
+    for (const settle of [...pending.values()]) settle(refusal("refused: the host disconnected before answering; whether it ran is unknown"));
+    pending.clear();
+  });
+  port.on("message", (message?: unknown) => {
     if (message === null || typeof message !== "object") return;
     const envelope = message as { type?: unknown; id?: unknown; reply?: unknown };
     if (typeof envelope.id !== "string") return;
@@ -321,29 +356,34 @@ function processHostRequester(): HostRequester | undefined {
     // The reply must be of the kind the id was sent as; the id says which, so another kind's reply cannot answer it.
     const kind = envelope.id.split("-")[0] as HostRequestKind;
     if (HOST_MESSAGES[kind]?.reply !== envelope.type) return;
-    pending.delete(envelope.id);
     settle(envelope.reply);
   });
   // The channel must not be what keeps a finished worker alive; it is held open only while a request waits.
-  process.channel?.unref();
-  hostRequester = (kind, request) => {
+  port.channel?.unref();
+  return (kind, request) => {
     next += 1;
     const id = `${kind}-${String(next)}`;
+    if (gone || port.connected === false) {
+      return Promise.resolve(refusal("refused: the request never reached the host: the channel is closed"));
+    }
     return new Promise<unknown>((resolve) => {
-      pending.set(id, (reply) => {
-        if (pending.size === 0) process.channel?.unref();
+      const settle = (reply: unknown): void => {
+        clearTimeout(timer);
+        pending.delete(id);
+        if (pending.size === 0) port.channel?.unref();
         resolve(reply);
-      });
-      process.channel?.ref();
+      };
+      const timer = setTimeout(() => {
+        settle(refusal(`refused: the host did not answer within ${String(timeouts[kind])} ms; whether it ran is unknown`));
+      }, timeouts[kind]);
+      pending.set(id, settle);
+      port.channel?.ref();
       send({ type: HOST_MESSAGES[kind].request, id, request }, undefined, {}, (error: Error | null) => {
         if (error === null) return;
-        pending.delete(id);
-        if (pending.size === 0) process.channel?.unref();
-        resolve({ kind: "refused", text: `the request never reached the host: ${error.message}` });
+        settle(refusal(`refused: the request never reached the host: ${error.message}`));
       });
     });
   };
-  return hostRequester;
 }
 
 /**
@@ -469,7 +509,7 @@ export function createCommandTools(channel: HostCommandChannel): WorkerTool[] {
           if (typeof value === "string" && value.trim() !== "") request[key] = value;
         }
         const reply = await channel.request(request);
-        if (reply.kind === "refused") throw new Error(reply.text);
+        if (reply.kind === "refused") throw new ToolRefusal(reply.text);
         // A command that ran and failed is not evidence that it worked: the model still reads its output, as the
         // tool's error, and the run records a failure rather than a verified exit status.
         if (reply.exitCode !== 0) throw new Error(reply.text);
@@ -548,7 +588,7 @@ export function createBrowserTools(channel: HostBrowserChannel): WorkerTool[] {
         }
         if (params["consequential"] === true) request.consequential = true;
         const reply = await channel.request(request);
-        if (reply.kind !== "done") throw new Error(reply.text);
+        if (reply.kind !== "done") throw new ToolRefusal(reply.text);
         return { text: reply.text };
       },
     },

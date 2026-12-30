@@ -290,6 +290,12 @@ export interface HostText {
     commandCard: (cwd: string) => string;
     /** The same, for a command whose folder is made first. */
     commandCardNewFolder: (cwd: string) => string;
+    /** The secret a command is given, by name, on the card that asks to run it. */
+    commandSecret: (name: string, variable: string) => string;
+    /** The receipt for an approval that was used and ran nothing; `code` says which check stopped it. */
+    approvedNotRun: (code: string) => string;
+    /** The receipt for an approval whose operation broke off part-way, so its result is not known. */
+    approvedUnfinished: string;
     /**
      * How far a command reaches beyond its project, said on the card that asks for it: what it covers, that it is this one
      * command, and that it ends with it. Follows the card's first sentence.
@@ -917,6 +923,9 @@ const VI: HostText = {
       }`,
     commandCard: (cwd) => `Chạy một lệnh trong ${cwd}`,
     commandCardNewFolder: (cwd) => `Tạo thư mục ${cwd} rồi chạy một lệnh trong đó`,
+    commandSecret: (name, variable) => `Lệnh được đưa khoá “${name}” qua biến môi trường ${variable}; giá trị của khoá không hiện ra ở đâu.`,
+    approvedNotRun: (code) => `Đã duyệt, nhưng không có gì được thực hiện (${code}). Hãy yêu cầu lại nếu bạn vẫn muốn làm việc này.`,
+    approvedUnfinished: "Đã duyệt, nhưng việc này bị ngắt giữa chừng nên chưa rõ kết quả. Hãy kiểm tra trước khi yêu cầu lại.",
     commandReach: {
       alsoRead: (folders) => `Riêng lệnh này còn được đọc: ${folders.join(", ")}. Quyền này hết khi lệnh kết thúc.`,
       wholeMachine:
@@ -1473,6 +1482,9 @@ const EN: HostText = {
       }`,
     commandCard: (cwd) => `Run a command in ${cwd}`,
     commandCardNewFolder: (cwd) => `Create the folder ${cwd} and run a command in it`,
+    commandSecret: (name, variable) => `The command is given the secret “${name}” as ${variable}; the value itself is shown nowhere.`,
+    approvedNotRun: (code) => `Approved, but nothing was done (${code}). Ask again if you still want it.`,
+    approvedUnfinished: "Approved, but it broke off part-way, so the result is not known. Check it before asking again.",
     commandReach: {
       alsoRead: (folders) => `This one command may also read: ${folders.join(", ")}. That ends when it finishes.`,
       wholeMachine:

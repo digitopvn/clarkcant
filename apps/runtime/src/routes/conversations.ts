@@ -167,6 +167,7 @@ import { retryableBackgroundRun } from "../notice-actions.ts";
 import { tryRecordNodeNotice } from "../notices.ts";
 import { releaseIsolationCards, releaseIsolationWaiters, rememberUnisolatedAnswer } from "../isolation-release.ts";
 import { receiptForModel, runApprovedCommand } from "../run-command.ts";
+import { nodeSecretBroker } from "../secret-broker.ts";
 import { isMachineSearchPayload, runApprovedMachineSearch } from "../search-files-tool.ts";
 import {
   capabilityInvokeDeps,
@@ -2702,6 +2703,38 @@ export async function decideApprovalForNode(
   if (!decided.ok) return { ok: false, code: decided.code, message: decided.message };
   if (input.standing !== undefined) answerIsolationForGood(services, input);
 
+  /*
+   * The approval is spent from here on. Whatever stops the operation, its card gets a receipt: without one it keeps
+   * offering Approve for a decision the node no longer accepts, and nothing says the operation did not happen.
+   */
+  const answerCard = (label: (words: ReturnType<typeof hostText>["approvals"]) => string): void => {
+    const answered = blocksOfConversation(services, input.conversationId).some(
+      (block) =>
+        block.type === "tool-activity" &&
+        (block.args as { approvalId?: unknown } | undefined)?.approvalId === input.approvalId,
+    );
+    if (answered) return;
+    const language = preferredAppIntentLocale({ db: services.runtime.db, now: () => input.at }, services.runtime.identity.ownerPrincipalId);
+    appendHostReply(services, {
+      conversationId: input.conversationId,
+      blocks: [
+        {
+          type: "tool-activity",
+          toolCallId: `approval-${input.approvalId}`,
+          name: "decide_approval",
+          label: label(hostText(language).approvals),
+          status: "failed",
+          args: { approvalId: input.approvalId, decision: input.decision },
+          startedAt: input.at,
+          endedAt: input.at,
+        },
+      ],
+      at: input.at,
+    });
+  };
+  type Outcome = Awaited<ReturnType<typeof decideApprovalForNode>>;
+  const carryOut = async (): Promise<Outcome> => {
+
   const capabilityCall = isCapabilityPayload(payload);
   const tilePolicyChange = isMapTilePolicyPayload(payload);
   const instructionsChange = isPackageInstructionsPayload(payload);
@@ -3086,6 +3119,12 @@ export async function decideApprovalForNode(
     resources: ownedResourcesFor(services),
     scopes: executionScopesOf(services),
     conversationId: input.conversationId,
+    broker: nodeSecretBroker({
+      db: services.runtime.db,
+      principalId: services.runtime.identity.ownerPrincipalId,
+      nodeId: services.runtime.identity.nodeId,
+      newId: (prefix) => services.conductor.newId(prefix),
+    }),
     // The row it leaves is the host's words, in the language the refusal above would have been written in.
     language: locale,
   });
@@ -3109,6 +3148,16 @@ export async function decideApprovalForNode(
 
   const continued = await carryOn("Lệnh đã được duyệt và đã chạy xong.", receiptForModel(ran.blocks));
   return { ok: true, outcome: ran.description, ...continued };
+  };
+
+  try {
+    const outcome = await carryOut();
+    if (!outcome.ok) answerCard((words) => words.approvedNotRun(outcome.code));
+    return outcome;
+  } catch (cause) {
+    answerCard((words) => words.approvedUnfinished);
+    throw cause;
+  }
 }
 
 /**

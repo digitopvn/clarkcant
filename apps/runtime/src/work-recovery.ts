@@ -1,4 +1,4 @@
-import { advanceEffect, type Instant } from "@clarkcant/contracts";
+import { ISOLATION_QUESTION_DIGEST, advanceEffect, type Instant } from "@clarkcant/contracts";
 import { applyTaskEvent } from "@clarkcant/core";
 import {
   type Database,
@@ -31,6 +31,8 @@ import { isSameProcess, signalTree } from "./process-tree.ts";
  *   - **Work with effects is never re-run.** A task this node was executing moves to `uncertain` through the ordinary
  *     state machine, which is the state that says "reconcile before believing either outcome"; a command is reported
  *     with its result unverified, and an effect the ledger still shows as handed off is marked `unknown`.
+ *   - **A task the person allowed that never started is started.** Its approval is spent and no run took a lease since,
+ *     so nothing of it has happened yet; asking again, or calling it unknown, would both be wrong.
  *   - **Work that only waited is not called unknown.** A task written down as waiting that never held anything has
  *     done nothing: it ends as not run, and the person may ask for it again.
  */
@@ -65,6 +67,11 @@ export interface WorkRecoveryDeps {
   rerun: (run: WorkRunRecord & { conversationId: string; requestText: string }) => boolean;
   /** End a task that was only waiting for a place as not run, and say so. Answers whether it did. */
   notRun?: (taskId: string) => boolean;
+  /**
+   * Queue a task the person allowed that no run ever started. False when this node cannot queue it, which then ends it
+   * as not run. Absent on a node with no dispatcher, where such a task is treated like any other it was executing.
+   */
+  resumeAllowed?: (task: AllowedTask) => boolean;
   /** A task moved to `uncertain`, for whoever else waits on it: the peer that handed it over, when one did. */
   onUncertain?: (taskId: string, message: string) => void;
   /**
@@ -77,7 +84,17 @@ export interface WorkRecoveryDeps {
   signalGroup?: (pgid: number) => void;
 }
 
+/** A task whose approval was granted and whose run never began. */
+export interface AllowedTask {
+  taskId: string;
+  state: "waiting_approval" | "dispatched" | "running";
+  approvalId: string;
+  operationDigest: string;
+}
+
 export interface WorkRecoveryReport {
+  /** Tasks the person had allowed that never started, queued now. */
+  resumed: number;
   interrupted: number;
   rerun: number;
   /** Leftover process groups that were proven to be ours and stopped. */
@@ -95,6 +112,7 @@ export function recoverUnfinishedWork(deps: WorkRecoveryDeps): WorkRecoveryRepor
   const signalGroup = deps.signalGroup ?? ((pgid) => void signalTree(pgid, "SIGKILL"));
   const mode = deps.policyMode();
   const report: WorkRecoveryReport = {
+    resumed: 0,
     interrupted: 0,
     rerun: 0,
     reaped: 0,
@@ -102,6 +120,10 @@ export function recoverUnfinishedWork(deps: WorkRecoveryDeps): WorkRecoveryRepor
     unsettledEffects: 0,
     pruned: 0,
   };
+
+  // Read before anything below moves a task or queues one.
+  const allowed = deps.resumeAllowed === undefined ? [] : allowedNeverStarted(deps, at);
+  const toResume = new Set(allowed.map((task) => task.taskId));
 
   const waited = new Set<string>();
   for (const run of unfinishedWorkRuns(deps.db, deps.nodeId, deps.nodeBootId)) {
@@ -120,7 +142,9 @@ export function recoverUnfinishedWork(deps: WorkRecoveryDeps): WorkRecoveryRepor
       if (run.kind === "command" && run.conversationId !== undefined) {
         deps.report(run.conversationId, (deps.text ?? hostText()).tasks.commandInterrupted(run.title, reaped));
       }
-      if (run.kind === "task" && run.state === "queued" && neverHeldAnything(deps.db, run)) waited.add(run.workId);
+      if (run.kind === "task" && run.state === "queued" && neverHeldAnything(deps.db, run) && !toResume.has(run.workId)) {
+        waited.add(run.workId);
+      }
       // A task's report comes from the task pass below, which is where its state actually changes.
       setWorkRunState(deps.db, run.workId, "interrupted", at);
       report.interrupted += 1;
@@ -129,11 +153,20 @@ export function recoverUnfinishedWork(deps: WorkRecoveryDeps): WorkRecoveryRepor
     }
   }
 
-  report.uncertainTasks = interruptTasks(deps, at, waited);
+  report.uncertainTasks = interruptTasks(deps, at, waited, toResume);
   // After the tasks: the task pass is what tells the conversation, and it finds a task by its state, not its effects.
   markInterruptedEffectsUnknown(deps, at);
   report.unsettledEffects = unsettledEffects(deps.db, deps.nodeId).length;
   report.pruned = pruneWorkRuns(deps.db, new Date(Date.parse(at) - WORK_RUN_RETENTION_MS).toISOString() as Instant);
+  // Last, so a run started here is never swept up by the passes above as one an earlier process left.
+  for (const task of allowed) {
+    try {
+      if (deps.resumeAllowed?.(task) === true) report.resumed += 1;
+      else deps.notRun?.(task.taskId);
+    } catch {
+      // Left as it is; the next boot finds it again.
+    }
+  }
   return report;
 }
 
@@ -187,12 +220,45 @@ function neverHeldAnything(db: Database, run: WorkRunRecord): boolean {
 }
 
 /**
+ * Tasks with a granted approval and no run since the decision. Only a recent one: a yes given long ago is not acted on
+ * out of the blue. A task still waiting on the isolation question is left to `releaseIsolationWaiters`, which holds it
+ * until its capability is free.
+ */
+function allowedNeverStarted(deps: WorkRecoveryDeps, at: Instant): AllowedTask[] {
+  return allRows<{ task_id: string; state: AllowedTask["state"]; approval_id: string; operation_digest: string }>(
+    deps.db,
+    `SELECT tasks.task_id AS task_id, tasks.state AS state, a.approval_id AS approval_id, a.operation_digest AS operation_digest
+       FROM tasks JOIN approvals a ON a.task_id = tasks.task_id
+       WHERE tasks.execution_node_id = ? AND tasks.state IN ('waiting_approval', 'dispatched', 'running')
+         AND a.decision = 'granted' AND a.decided_at >= ?
+         AND (substr(a.operation_digest, 1, 19) = 'sha256:task-effect:'
+           OR (tasks.state <> 'waiting_approval' AND substr(a.operation_digest, 1, ?) = ?))
+         AND NOT EXISTS (SELECT 1 FROM approvals later WHERE later.task_id = a.task_id AND later.rowid > a.rowid)
+         AND NOT EXISTS (SELECT 1 FROM leases l WHERE l.holder_task_id = a.task_id AND l.acquired_at >= a.decided_at)`,
+    deps.nodeId,
+    new Date(Date.parse(at) - RERUN_WINDOW_MS).toISOString(),
+    ISOLATION_QUESTION_DIGEST.length,
+    ISOLATION_QUESTION_DIGEST,
+  ).map((row) => ({
+    taskId: row.task_id,
+    state: row.state,
+    approvalId: row.approval_id,
+    operationDigest: row.operation_digest,
+  }));
+}
+
+/**
  * Tasks this node was executing when it went away.
  *
  * The process that would have reported their outcome is gone, so whether their effect happened is not known: that is
  * `uncertain`, reached through the same events a live executor would use. Reported once per task in its conversation.
  */
-function interruptTasks(deps: WorkRecoveryDeps, at: Instant, waited: ReadonlySet<string>): number {
+function interruptTasks(
+  deps: WorkRecoveryDeps,
+  at: Instant,
+  waited: ReadonlySet<string>,
+  toResume: ReadonlySet<string>,
+): number {
   const placeholders = INTERRUPTED_TASK_STATES.map(() => "?").join(",");
   const rows = allRows<{ task_id: string; conversation_id: string; state: string; goal: string }>(
     deps.db,
@@ -203,6 +269,7 @@ function interruptTasks(deps: WorkRecoveryDeps, at: Instant, waited: ReadonlySet
   const coordination = { db: deps.db, nodeId: deps.nodeId, now: () => at, newId: deps.newId };
   let moved = 0;
   for (const row of rows) {
+    if (toResume.has(row.task_id)) continue;
     try {
       if (waited.has(row.task_id) && deps.notRun?.(row.task_id) === true) continue;
     } catch {
