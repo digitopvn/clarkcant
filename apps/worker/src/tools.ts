@@ -140,7 +140,7 @@ function readTools(getRoots: ReturnType<typeof approvedRootsOf>, pinned?: Pinned
       async execute(params: Record<string, unknown>) {
         const path = stringParameter(params, "path");
         const target = pinned ? path : await resolveWithinRoots(path, getRoots);
-        const contents = pinned ? await readPinnedFile(pinned, path, MAX_READ_BYTES) : await readFile(target, "utf8");
+        const contents = pinned ? await readPinnedFile(pinned, path, MAX_READ_BYTES) : await readFile(target, "utf8").catch(notThere);
         // Bounded so one large file cannot consume the run's whole context. The truncation is
         // stated in the output rather than applied silently.
         const exceeded = contents.length > MAX_READ_BYTES;
@@ -172,7 +172,9 @@ function readTools(getRoots: ReturnType<typeof approvedRootsOf>, pinned?: Pinned
       async execute(params: Record<string, unknown>) {
         const path = stringParameter(params, "path");
         const target = pinned ? path : await resolveWithinRoots(path, getRoots);
-        const entries = pinned ? await listPinnedDirectory(pinned, path) : await readdir(target, { withFileTypes: true });
+        const entries = pinned
+          ? await listPinnedDirectory(pinned, path)
+          : await readdir(target, { withFileTypes: true }).catch(notThere);
         const names = entries.map((entry) => `${entry.isDirectory() ? "d" : "f"} ${entry.name}`);
         return { text: `${target} contains ${names.length} entries\n${names.join("\n")}` };
       },
@@ -276,6 +278,36 @@ function writeTools(
  * that ran and failed, a later success of the same call does not answer for it.
  */
 export class ToolRefusal extends Error {}
+
+/**
+ * A read-only look that found nothing: a file or folder that is not there, or a search with no match. The model reads it
+ * as the tool's error, and it says nothing about whether the work succeeded.
+ */
+export class ProbeMiss extends Error {}
+
+/** A file system "not there" as a probe that found nothing; anything else as it came. */
+function notThere(cause: unknown): never {
+  if ((cause as NodeJS.ErrnoException).code === "ENOENT") throw new ProbeMiss((cause as Error).message, { cause });
+  throw cause;
+}
+
+/** Quoted text, and the two usual ways to discard errors: neither joins one command to another. */
+const HARMLESS_SHELL_TEXT = /"(?:\\.|[^"\\])*"|'[^']*'|2>&1|2>\s*(?:\/dev\/null|nul\b)/giu;
+
+/**
+ * Whether a command is one search that looked and found nothing: exit status 1 from grep, ripgrep, `git grep` or
+ * findstr, run on its own. A quiet search (`-q`) is an assertion about the files rather than a look at them, and a line
+ * that joins commands has another command's status, so both stay failures.
+ */
+export function isSearchMiss(command: string, exitCode: number | null): boolean {
+  if (exitCode !== 1) return false;
+  const bare = command.replace(HARMLESS_SHELL_TEXT, " _ ").trim();
+  return (
+    /^(?:git\s+grep|grep|egrep|fgrep|rg|findstr)(?:\s|$)/u.test(bare) &&
+    !/[|;&<>`\n]|\$\(/u.test(bare) &&
+    !/\s(?:-[A-Za-z]*q[A-Za-z]*|--quiet|--silent)(?=\s|=|$)/u.test(bare)
+  );
+}
 
 /** A command request as the host reads it, and the host's answer. */
 export interface HostCommandRequest {
@@ -487,7 +519,8 @@ export function createCommandTools(channel: HostCommandChannel): WorkerTool[] {
         "whether it may run under this node's policy and runs it; the result says what happened, or why it was not " +
         "run. Pass `cwd` only for a subfolder of the task's folder. Pass `secretRef` when the command needs a " +
         "credential by name (for example github_token); its value goes into that command's environment and you never " +
-        "see it.",
+        "see it." +
+        (process.platform === "win32" ? " The shell is Windows cmd.exe: write a variable as %NAME%, not $NAME." : ""),
       capabilityRef: CAPABILITY_PROJECT_COMMAND,
       proves: "exit-status",
       parameters: {
@@ -497,7 +530,7 @@ export function createCommandTools(channel: HostCommandChannel): WorkerTool[] {
           cwd: { type: "string", description: "A folder inside the task's folder. Defaults to the task's folder." },
           why: { type: "string", description: "One sentence: what this is for." },
           secretRef: { type: "string", description: "Name of a secret the command needs." },
-          secretEnvVar: { type: "string", description: "Environment variable to put it in. Defaults to the name in upper case." },
+          secretEnvVar: { type: "string", description: "Environment variable to put it in, as a plain name. Defaults to the secret's name in upper case." },
         },
         required: ["command"],
         additionalProperties: false,
@@ -512,6 +545,7 @@ export function createCommandTools(channel: HostCommandChannel): WorkerTool[] {
         if (reply.kind === "refused") throw new ToolRefusal(reply.text);
         // A command that ran and failed is not evidence that it worked: the model still reads its output, as the
         // tool's error, and the run records a failure rather than a verified exit status.
+        if (isSearchMiss(request.command, reply.exitCode)) throw new ProbeMiss(reply.text);
         if (reply.exitCode !== 0) throw new Error(reply.text);
         return { text: reply.text };
       },

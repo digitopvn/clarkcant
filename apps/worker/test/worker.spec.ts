@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { link, lstat, rename, symlink, unlink } from "node:fs/promises";
+import { link, lstat, rename, symlink, unlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -1057,7 +1057,7 @@ describe("a worker reads the context its host retrieved, on demand", () => {
 
 describe("a failure the run put right no longer decides it", () => {
   /** `run_command` answering from a script, one reply per call. */
-  function commandRun(replies: HostCommandReply[], calls: { command: string; why?: string }[]) {
+  function commandRun(replies: HostCommandReply[], calls: { command: string; why?: string; secretRef?: string }[]) {
     const queue = [...replies];
     const tools = createCommandTools({ request: async () => queue.shift() as HostCommandReply });
     const adapter = new FakePiAdapter();
@@ -1092,6 +1092,66 @@ describe("a failure the run put right no longer decides it", () => {
       [{ command: "git push" }, { command: "git push" }],
     );
     expect(result.record.evidence.some((piece) => piece.verdict === "contradicted")).toBe(true);
+  });
+
+  it.each(['grep -rn "old|older" src', "rg oldName", "git grep -n oldName -- src 2>/dev/null"])(
+    "does not count a search that found nothing: %s",
+    async (command) => {
+      const result = await commandRun([passed, failed], [{ command: "pnpm test" }, { command }]);
+      expect(result.record.evidence.map((piece) => piece.verdict)).toEqual(["verified"]);
+    },
+  );
+
+  it.each(["grep -q newName src/a.ts", "grep -rn x src | wc -l", "rg x && pnpm build", "test -f out.txt", "diff a b"])(
+    "keeps the failure of a command that asserts something or is more than one search: %s",
+    async (command) => {
+      const result = await commandRun([passed, failed], [{ command: "pnpm test" }, { command }]);
+      expect(result.record.evidence.some((piece) => piece.verdict === "contradicted")).toBe(true);
+    },
+  );
+
+  it("keeps a search that failed to run, and a refused one", async () => {
+    const broken = await commandRun([{ kind: "ran", text: "grep: src: No such file", exitCode: 2 }, passed], [{ command: "grep x src" }, { command: "pnpm test" }]);
+    expect(broken.record.evidence.some((piece) => piece.verdict === "contradicted")).toBe(true);
+    const refused = await commandRun([{ kind: "refused", text: "not run" }, passed], [{ command: "grep x src" }, { command: "pnpm test" }]);
+    expect(refused.record.evidence.some((piece) => piece.verdict === "contradicted")).toBe(true);
+  });
+
+  it("lets the same command with the secret it was missing put it right, and another secret not", async () => {
+    const added = await commandRun([failed, passed], [{ command: "git push" }, { command: "git push", secretRef: "github_token" }]);
+    expect(added.record.evidence.map((piece) => piece.verdict)).toEqual(["verified"]);
+    const other = await commandRun([failed, passed], [{ command: "deploy", secretRef: "staging" }, { command: "deploy", secretRef: "production" }]);
+    expect(other.record.evidence.some((piece) => piece.verdict === "contradicted")).toBe(true);
+    const dropped = await commandRun([failed, passed], [{ command: "git push", secretRef: "github_token" }, { command: "git push" }]);
+    expect(dropped.record.evidence.some((piece) => piece.verdict === "contradicted")).toBe(true);
+  });
+
+  it("does not count a read of a file that is not there, unless this run wrote it", async () => {
+    const fileRun = async (calls: [string, Record<string, unknown>][], between?: () => Promise<void>) => {
+      const adapter = new FakePiAdapter();
+      return runWorker(
+        brief({ allowedCapabilityRefs: [CAPABILITY_READ, CAPABILITY_PROJECT_CODE_CHANGE] }),
+        deps(adapter, allWorkerTools([root]), {
+          drive: async (sessionId) => {
+            for (const [index, [tool, params]] of calls.entries()) {
+              await adapter.callTool(sessionId, tool, params).catch(() => undefined);
+              if (index === 0) await between?.();
+            }
+          },
+        }),
+      );
+    };
+    const probed = await fileRun([
+      [WRITE_PROJECT_FILE_TOOL, { path: "kept.txt", contents: "ok" }],
+      [READ_PROJECT_FILE_TOOL, { path: "optional.json" }],
+      [LIST_PROJECT_FILES_TOOL, { path: "no-such-folder" }],
+    ]);
+    expect(probed.record.evidence.map((piece) => piece.verdict)).toEqual(["verified"]);
+    const gone = await fileRun(
+      [[WRITE_PROJECT_FILE_TOOL, { path: "made.txt", contents: "ok" }], [READ_PROJECT_FILE_TOOL, { path: "made.txt" }]],
+      () => rm(join(root, "made.txt")),
+    );
+    expect(gone.record.evidence.some((piece) => piece.verdict === "contradicted")).toBe(true);
   });
 
   it("does not let an unrelated write answer for a refused read", async () => {

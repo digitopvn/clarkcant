@@ -48,6 +48,7 @@ import {
   CAPABILITY_PROJECT_CODE_CHANGE,
   CAPABILITY_PROJECT_READ,
   createPinnedFileTools,
+  ProbeMiss,
   ToolRefusal,
   LIST_PROJECT_FILES_TOOL,
   READ_PROJECT_FILE_TOOL,
@@ -315,7 +316,7 @@ export async function runWorker(
     toolName: string,
     ref: string,
     message: string,
-    how: { operation?: string | undefined; permanent?: boolean; unstarted?: boolean } = {},
+    how: { operation?: string | undefined; secret?: string; permanent?: boolean; unstarted?: boolean } = {},
   ): void => {
     failures.record(toolName, {
       kind: "log-excerpt",
@@ -327,6 +328,8 @@ export async function runWorker(
   };
   /** Calls this run's own wrapper saw fail, so the adapter's `tool-end` for the same call is not a second failure. */
   const wrapperFailed = new Map<string, string | undefined>();
+  /** What this run wrote: not finding it again is a finding about the work, not a look that came up empty. */
+  const written = new Set<string | undefined>();
 
   // Filled in once the session exists. A tool is only ever called after the prompt, which is after that.
   let sessionId = "";
@@ -373,15 +376,17 @@ export async function runWorker(
     execute: async (params: Record<string, unknown>, callId?: string) => {
       const ref = `worker:${sessionId}:${tool.name}`;
       const operation = operationOf(tool.name, params, stableJson);
+      const secret = typeof params["secretRef"] === "string" ? params["secretRef"].trim() : "";
       try {
         const { wrote, ...result } = await tool.execute(params);
         if (wrote !== undefined && (outputs.has(wrote.path) || outputs.size < MAX_OUTPUTS)) {
           outputs.set(wrote.path, wrote.sha256);
         }
+        if (wrote !== undefined) written.add(operation);
         const withheld = withheldClass(result.text);
         // What failed earlier on this same operation was put right by this call; say so on the success rather than
         // letting the earlier attempt settle the whole run.
-        const corrected = failures.supersede(tool.name, operation);
+        const corrected = failures.supersede(tool.name, operation, secret);
         const correctedNote = corrected === 0 ? "" : ` (succeeded after ${String(corrected)} earlier failed attempt${corrected === 1 ? "" : "s"})`;
         observed.push({
           kind: tool.proves,
@@ -396,9 +401,15 @@ export async function runWorker(
         });
         return result;
       } catch (cause) {
+        // A look that found nothing is the model's to read; it neither proves nor disproves the work.
+        if (cause instanceof ProbeMiss && !written.has(operation)) {
+          wrapperFailed.set(callId ?? tool.name, operation);
+          throw cause;
+        }
         const message = describe(cause);
         recordFailure(tool.name, ref, message, {
           operation,
+          secret,
           // A refusal is a decision about the request, not a step that can be got right by trying again.
           permanent: cause instanceof ToolRefusal || /^refused\b/i.test(message),
         });
