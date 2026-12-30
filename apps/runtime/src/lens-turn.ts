@@ -23,7 +23,7 @@ const ranged = (text: string): string =>
 
 const UNDO = /^(?:hoan tac|hoan tac lua chon|quay lai lua chon truoc|tra lai nhu cu|undo|undo that|undo it|undo the selection|undo the choice|back to the previous choice)$/;
 const NOTHING = /^(?:bo chon|bo chon het|bo chon tat ca|bo het|khong chon gi|chon lai tu dau|clear|clear it|clear the selection|clear the choice|deselect|deselect all|deselect everything|unselect all|unselect everything|select nothing|choose nothing|start over)$/;
-const TAKE = /^(?:(?:lay ra|lay|giu lai|giu|danh dau|to sang|chon|(?:toi |minh )?(?:muon|can)|cho (?:toi|minh|tui)|la|lai|take|keep|highlight|mark|use|dung|just|only|chi|grab|get|give me|i want|i need|i d like|i ll take|con(?= so )) )+/;
+const TAKE = /^(?:(?:lay ra|lay|giu lai|giu|danh dau|to sang|chon|(?:toi |minh |tui )?(?:muon|can)|cho (?:toi|minh|tui)|la|lai|take|keep|highlight|mark|use|dung|just|only|chi|grab|get|give me|i want|i need|i d like|i ll take|con(?= so )) )+/;
 const ADD = /^(?:lay them|chon them|them ca|them|va ca|va|ca|cho them|cho|add|also|plus|and) (.+)$/;
 const ADDED = /(?: (?:nua|vao|too|as well))+$/;
 /** Said of the choice whatever else the word can mean. */

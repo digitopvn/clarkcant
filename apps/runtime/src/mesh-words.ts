@@ -19,7 +19,7 @@ export function foldWords(text: string): string {
 
 /** Words that say "a machine" and nothing about which. */
 const ANY_MACHINE = new Set(
-  "may tinh tram con cai cua toi ban minh tren o ben kia khac do nay machine computer node box station the my our your on at that this other one a pc".split(" "),
+  "may tinh tram con cai cua toi ban minh tui tren o ben kia khac do nay machine computer node box station the my our your on at that this other one a pc".split(" "),
 );
 
 /** The parts of a name that tell one machine from another. */
@@ -27,8 +27,8 @@ function tellingWords(name: string): string[] {
   return [...new Set(foldWords(name).split(" ").filter((word) => word !== "" && !ANY_MACHINE.has(word)))];
 }
 
-const MINE = /^(?:(?:tren |o )?(?:may|may tinh|laptop|pc) (?:cua (?:toi|tui)|minh|tui)|(?:on )?my (?:machine|computer|laptop|pc|mac|device))$/u;
-const THIS_MACHINE = /^(?:(?:tren |o )?(?:may|may tinh|laptop|pc) (?:nay|cua (?:toi|tui)|minh|tui)|(?:o|tai) day|(?:on )?(?:this|my) (?:machine|computer|laptop|pc|mac|device)|here|local|locally)$/u;
+const MINE = /^(?:(?:tren |o )?(?:may|may tinh|laptop|pc) (?:cua (?:toi|minh|tui)|minh|tui)|(?:on )?my (?:machine|computer|laptop|pc|mac|device))$/u;
+const THIS_MACHINE = /^(?:(?:tren |o )?(?:may|may tinh|laptop|pc) (?:nay|cua (?:toi|minh|tui)|minh|tui)|(?:o|tai) day|(?:on )?(?:this|my) (?:machine|computer|laptop|pc|mac|device)|here|local|locally)$/u;
 const THE_OTHER = /^(?:(?:tren |o )?may (?:kia|khac|con lai)|(?:on )?the other (?:machine|computer|laptop|pc|one))$/u;
 
 export interface NamedMachine {

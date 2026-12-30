@@ -58,6 +58,11 @@ describe("which README a request names", () => {
     expect(read(text)).toMatchObject({ project, parts: expect.arrayContaining([part]) });
   });
 
+  it.each(["mình", "tôi", "tui", "minh", "toi"])("takes “giúp %s” as said kindly, not as part of the name", (word) => {
+    expect(read(`thêm mấy ảnh này vào README của atlas giúp ${word}`)).toEqual({ project: "Atlas" });
+    expect(read(`thêm mấy ảnh này vào atlas README giúp ${word}`)).toEqual({ project: "Atlas" });
+  });
+
   it("reads a package and a language together", () => {
     expect(read("Thêm mấy ảnh này vào README tiếng Việt của gói web trong Atlas")).toMatchObject({ project: "Atlas", language: "vi", parts: expect.arrayContaining(["web"]) });
   });

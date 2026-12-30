@@ -151,7 +151,7 @@ function parted(tokens: readonly Token[], from: number, to: number): [string | u
 
 /** What says that the name which follows is the right one. */
 const SAYING = phrases(
-  "mình nói là, mình nói, tôi nói là, tôi nói, tui nói, em nói, anh nói, chị nói, tên là, tên đúng là, đúng ra là, phải là, là, i said, i meant, i mean, it s, it is, its, that s, the name is, use, " +
+  "mình nói là, mình nói, tôi nói là, tôi nói, tui nói là, tui nói, em nói, anh nói, chị nói, tên là, tên đúng là, đúng ra là, phải là, là, i said, i meant, i mean, it s, it is, its, that s, the name is, use, " +
     "ý tôi là, ý mình là, ý tui là, ý em là, ý anh là, ý chị là, ý là",
 );
 

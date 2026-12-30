@@ -3,7 +3,7 @@ import { listProjects } from "@clarkcant/storage";
 import type { TaskServiceDeps } from "@clarkcant/core";
 
 /** Said at the end without changing what is asked. A project may be called such a word, so both readings are kept. */
-export const PLEASE = "(?:,? (?:nhé|nha|nhen|nhe|đi|với|luôn|please|thanks|(?:giúp|giùm|gium|hộ)(?: (?:tui|tui|tui|em|minh))?))";
+export const PLEASE = "(?:,? (?:nhé|nha|nhen|nhe|đi|với|luôn|please|thanks|(?:giúp|giùm|gium|hộ)(?: (?:mình|tôi|tui|em|minh|toi))?))";
 
 const VIETNAMESE = "(?:tiếng việt(?: nam)?|tieng viet|bản việt|vietnamese)";
 const ENGLISH = "(?:tiếng anh|tieng anh|bản anh|english)";

@@ -39,8 +39,8 @@ const WHOLE: Readonly<Record<string, CanvasIntentKind>> = Object.fromEntries(
 );
 
 /** "… trên canvas": the canvas is named, so a name it does not hold is answered rather than passed on. */
-const ON_CANVAS = /^(?:quay lai|tro lai|mo lai|mo|xem lai|xem|tim|den|dua toi den|phong vao|phong to|go back to|go to|return to|back to|open|show me|show|find|focus on|focus|zoom in on|zoom to|take me to) (.+) (?:tren canvas|trong canvas|on the canvas|on canvas|in the canvas)$/;
-const RETURN = /^(?:quay lai|tro lai|mo lai|xem lai|cho (?:toi|minh|tui) xem lai|dua toi ve|go back to|return to|back to|take me back to|reopen|show me) (.+)$/;
+const ON_CANVAS = /^(?:quay lai|tro lai|mo lai|mo|xem lai|xem|tim|den|dua (?:toi|minh|tui) den|phong vao|phong to|go back to|go to|return to|back to|open|show me|show|find|focus on|focus|zoom in on|zoom to|take me to) (.+) (?:tren canvas|trong canvas|on the canvas|on canvas|in the canvas)$/;
+const RETURN = /^(?:quay lai|tro lai|mo lai|xem lai|cho (?:toi|minh|tui) xem lai|dua (?:toi|minh|tui) ve|go back to|return to|back to|take me back to|reopen|show me) (.+)$/;
 const FROM_BEFORE = /(?: |^)(?:hoi nay|luc nay|ban nay|khi nay|vua nay|vua roi|vua xem|moi xem|gan day|truoc do|from earlier|from before|from just now|earlier|just now|a moment ago|a while ago|i was looking at|we were looking at|i just had|we just had)$/;
 
 /** "Select … on the canvas". Only with the canvas named: "chọn số 2" is how a person answers a question from Clark. */

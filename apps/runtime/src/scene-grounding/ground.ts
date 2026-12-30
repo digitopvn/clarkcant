@@ -294,7 +294,7 @@ function byNumber(deps: GroundingDeps, conversationId: string, text: string, evi
 /** "Quay lại ảnh hồi nãy" is the canvas's own action, and the screen knows better which one the person had open. */
 function goesBack(text: string, read: NonNullable<ReturnType<typeof readTurnWords>>): boolean {
   if (!read.references.every((reference) => reference.by === "before")) return false;
-  return /^(?:quay lai|tro lai|dua toi ve|go back to|return to|back to|take me back to) /.test(foldRecallText(text)) || ((read.verb === "open" || read.verb === null) && read.references.some((reference) => reference.named !== ""));
+  return /^(?:quay lai|tro lai|dua (?:toi|minh|tui) ve|go back to|return to|back to|take me back to) /.test(foldRecallText(text)) || ((read.verb === "open" || read.verb === null) && read.references.some((reference) => reference.named !== ""));
 }
 
 function describer(deps: GroundingDeps): Describe {

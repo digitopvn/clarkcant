@@ -101,7 +101,7 @@ const STOPWORDS = new Set([
   "the", "and", "or", "of", "to", "in", "on", "for", "is", "are", "was", "be", "it", "this", "that", "with", "what",
   "how", "do", "does", "can", "you", "me", "my", "we", "our", "please", "at", "as", "by", "from", "about", "so",
   "la", "va", "cua", "cho", "voi", "nay", "co", "khong", "mot", "nhung", "cac", "thi", "ma", "de", "duoc", "toi",
-  "ban", "minh", "gi", "nao", "sao", "nhe", "oi", "roi", "da", "dang", "se", "lai", "nua", "di", "ra", "vao",
+  "ban", "minh", "tui", "gi", "nao", "sao", "nhe", "oi", "roi", "da", "dang", "se", "lai", "nua", "di", "ra", "vao",
   "len", "xuong", "hay", "giup", "trong", "ve", "khi", "neu", "vay", "ah", "ok",
 ]);
 

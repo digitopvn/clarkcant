@@ -60,6 +60,7 @@ import { canvasCommandIntent, matchCanvasIntent } from "./canvas-intents.ts";
 import { matchTrayIntent, trayCommandIntent } from "./tray-intents.ts";
 import { matchLensIntent } from "./lens-intents.ts";
 import { matchPlaceIntent, saysAnotherPlaceWord } from "./place-intents.ts";
+import { selfWordForms } from "./self-words.ts";
 
 /**
  * Verbs a command to the application can open with, written **with** their tone marks.
@@ -397,7 +398,8 @@ const PHRASES: readonly {
  * A whole-sentence phrase is recognised only when it is the entire request, so "mở hộp thư" opens the inbox and
  * "mở hộp thư email của tôi" goes to the agent. These endings are the ones that do not change what was asked.
  */
-const WHOLE_SENTENCE_POLITE: readonly string[] = [" giup toi", " cho toi", " cua toi", " di", " nhe", " nha", " please", " for me"];
+const WHOLE_SENTENCE_POLITE: readonly string[] = [" giup toi", " cho toi", " cua toi", " di", " nhe", " nha", " please", " for me"]
+  .flatMap(selfWordForms);
 
 /** The request with punctuation and courtesy trimmed off its end, for comparing against a whole-sentence phrase. */
 function wholeSentenceOf(bare: string): string {
@@ -939,7 +941,7 @@ const APPEARANCE_VOCABULARY: ReadonlySet<string> = new Set([
   ..."giao dien chu de che do nen mau toi he thong tu dong mac dinh danh sach thu vien cac".split(" "),
   ..."theme themes appearance mode dark light system automatic default gallery list of available color colour scheme".split(" "),
   // Courtesy.
-  ..."giup minh nhe nha di voi ban ho".split(" "),
+  ..."giup minh tui nhe nha di voi ban ho".split(" "),
 ]);
 
 function accountedFor(bareWords: readonly string[], target: ThemeTarget | undefined): boolean {
@@ -1003,7 +1005,7 @@ const SHELL_PHRASES: Readonly<Record<ShellName, readonly string[]>> = {
 const SHELL_VOCABULARY: ReadonlySet<string> = new Set([
   ...SHELL_VERBS,
   ...[...SHELL_NOUNS, ...SHELL_PHRASES.stage, ...SHELL_PHRASES.classic].flatMap((phrase) => phrase.split(" ")),
-  ..."dung sang qua ve thanh lai cho toi minh giup nhe nha di voi".split(" "),
+  ..."dung sang qua ve thanh lai cho toi minh tui giup nhe nha di voi".split(" "),
   ..."please to the back a me my into on".split(" "),
 ]);
 

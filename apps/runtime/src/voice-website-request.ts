@@ -10,7 +10,7 @@ function words(raw: string): string {
 // A correction fills one destination slot. Do not turn a second instruction,
 // a file path or an incomplete URL into a host-generated command.
 function destination(raw: string): string | undefined {
-  const value = raw.replace(/(?: lên)? (?:đi|nhé|nha|giúp mình|giùm mình|giúp tui|please|instead)$/iu, "")
+  const value = raw.replace(/(?: lên)? (?:đi|nhé|nha|giúp (?:mình|tôi|tui)|giùm (?:mình|tôi|tui)|please|instead)$/iu, "")
     .replace(/ (?:lên|website)$/iu, "").trim();
   if (value.length > 100 || !/^[\p{L}\p{N}][\p{L}\p{N}-]*(?:[. ][\p{L}\p{N}][\p{L}\p{N}-]*){0,5}$/u.test(value)) return;
   if (/(?:^| )(?:và|rồi|thêm|cũng|nữa|không|hủy|dừng|đừng|thôi|mở|and|then|also|too|cancel|stop|not|open|instead|website|please|đi|nhé)(?: |$)/iu.test(value)) return;
@@ -49,7 +49,7 @@ function shortHomepage(text: string): string | undefined {
 
 export function websiteDestination(raw: string): string | undefined {
   const text = words(raw);
-  const match = /^(?:(?:hãy |giúp (?:mình|tui) )?mở (?:trang web|trang mạng|website|web|trang)|(?:please )?(?:open|visit) (?:the )?(?:website|site)(?: for)?) (.+)$/iu.exec(text);
+  const match = /^(?:(?:hãy |giúp (?:mình|tôi|tui) )?mở (?:trang web|trang mạng|website|web|trang)|(?:please )?(?:open|visit) (?:the )?(?:website|site)(?: for)?) (.+)$/iu.exec(text);
   if (match) return destination(match[1]!);
   const short = shortHomepage(text);
   if (short) return short;

@@ -43,6 +43,8 @@ const NOT_CLARK: Record<string, readonly string[]> = {
   "apps/runtime/src/interactions.ts": ["Mình đã chọn thư mục."],
   "apps/runtime/src/local-project-turn.ts": ["Mình đã chọn thư mục."],
   "apps/runtime/src/notice-text.ts": ["chỉ mình bạn"],
+  // PLEASE, which reads what a person says at the end of a request.
+  "apps/runtime/src/readme-target.ts": ["(?:mình|tôi|tui|em|minh|toi)"],
   "apps/runtime/src/saved-tools/text.ts": ["Công cụ của tôi"],
   "apps/runtime/src/website-capture-task.ts": ["trình duyệt của mình"],
   "packages/conversation-client/src/i18n/messages-backup.ts": ["giữ riêng cho mình"],
@@ -59,6 +61,8 @@ const NOT_CLARK: Record<string, readonly string[]> = {
     "Tôi đã kiểm tra",
     "Đoạn tôi chọn",
   ],
+  // The instruction that names the two words a model must not call itself.
+  "packages/pi-adapter/src/self-word.ts": ['Do not call yourself "tôi" or "mình"'],
   "packages/widget-cli/src/theme-cli.ts": ["Chủ đề của tôi"],
 };
 

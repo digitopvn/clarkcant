@@ -28,7 +28,7 @@ const words = (list: string) => new Set(list.split(/\s+/u).filter(Boolean));
 const AROUND = words(`
   please clark hey hi ok okay thanks thank you a an the of its it me us my our i we need needs want like would could can will now just only both
   and then also plus one two three four few some several couple bunch nice good new latest public main project from on at as well too again
-  oi giup gium ho dum minh toi em anh chi ban cau voi va cung cac nhung mot hai ba bon vai may so it cai tam buc chiec cua du an cong khai
+  oi giup gium ho dum minh toi tui em anh chi ban cau voi va cung cac nhung mot hai ba bon vai may so it cai tam buc chiec cua du an cong khai
   nhe nha nhen a nay di luon roi xong sau do can muon xin lam on cam dep moi ngay bay gio ca lan thoi them nua lai tren tu
 `);
 const ACTIONS = words("take capture grab get snap shoot chup lay");
@@ -65,7 +65,7 @@ const TAIL = "(?: (?:di|nhe|nha|voi|giup|giup minh|giup tui|please))*[ .!]*$";
  */
 function asksForNewPictures(said: string): boolean {
   const readme = "(?:the |its |our |my |file |du an |project )*(?:@(?:['’]s)? )?read ?me(?:\\.md)?";
-  const whose = "(?: (?:(?:of|for|cua)(?: the| project| du an)* @|cua (?:no|minh|tui)))?";
+  const whose = "(?: (?:(?:of|for|cua)(?: the| project| du an)* @|cua (?:no|minh|toi|tui)))?";
   const tidy = said.replaceAll(/ {2,}/gu, " ");
   return new RegExp(`^ (?:${HELP},? )*${UPDATE} (?:${SHOTS}${PAGE} (?:in|on|of|trong|o|cua) ${readme}${whose}|${readme} ${SHOTS}${whose})${TAIL}`, "u")
     .test(tidy);
@@ -105,7 +105,7 @@ export function readCaptureWords(text: string, name: string | undefined): Captur
   }
   // The README, with what is done there: “to the README”, “rồi nhét vô README”, “Multix's README needs …”.
   const other = name === undefined ? "(?:[\\p{L}\\p{N}_-]+ )?" : "";
-  const file = "(?:the |its |their |our |my |file |tep |trong |project |du an |@ )*(?:project |du an )?" + other + "read ?me(?:\\.md)?(?: file)?(?: (?:of|for|cua)(?: the| project| du an)* @(?: project)?| @| cua (?:no|minh|tui))?";
+  const file = "(?:the |its |their |our |my |file |tep |trong |project |du an |@ )*(?:project |du an )?" + other + "read ?me(?:\\.md)?(?: file)?(?: (?:of|for|cua)(?: the| project| du an)* @(?: project)?| @| cua (?:no|minh|toi|tui))?";
   const before = said;
   let readme = false;
   const place = (pattern: string) => {
