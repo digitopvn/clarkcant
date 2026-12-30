@@ -484,6 +484,9 @@ test("two screens show the same tables: one edits, the other follows, and it goe
   await closeLive(first);
   // Closing the view unpins it for the conversation, so the other screen's view goes with it, and opens again as its own.
   await expect(second.locator("[data-pin-live]")).toHaveCount(0, { timeout: 20_000 });
+  // Then the first screen itself goes. Pins are shared, so one still here would get the view the second opens and could
+  // claim it first: whichever claims first owns it, not whoever asked.
+  await first.close();
   await second.locator("[data-open-live]").last().click();
   const taken = other.locator("[data-ownership='owner'] [data-surface-composition]");
   await expect(taken).toBeVisible({ timeout: 45_000 });

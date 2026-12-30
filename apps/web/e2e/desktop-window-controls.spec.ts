@@ -830,11 +830,14 @@ test("a late startup snapshot cannot reopen a window collapsed by a newer host e
   await expect(page.locator("[data-composer]")).toBeFocused();
 });
 
-/** Script what the fixture voice provider will hear next. */
-async function scriptVoice(request: APIRequestContext, words: string): Promise<void> {
+/**
+ * Script what the fixture voice provider will hear next. With `seconds` the words are said once, after that much audio;
+ * without it, again after every second of audio.
+ */
+async function scriptVoice(request: APIRequestContext, words: string, seconds?: number): Promise<void> {
   const response = await request.post(`${GATEWAY}/voice-fixture/words`, {
     headers: { authorization: `Bearer ${token()}` },
-    data: { words },
+    data: { words, seconds },
   });
   expect(response.status()).toBe(200);
 }
@@ -848,7 +851,8 @@ async function askOrbForSettings(page: Page, request: APIRequestContext, shape: 
   await page.locator("[data-suggestion]").first().click();
   await expect(page.locator('[data-role="user"]')).toHaveCount(1);
   await page.locator("[data-composer]").fill("Keep this draft");
-  await scriptVoice(request, "mở settings");
+  // Asked once. Heard again after the host shrinks the window, it would rightly open Settings a second time.
+  await scriptVoice(request, "mở settings", 1);
   await page.locator("button[data-voice-open]").click();
   await whilePaused(async () => {
     await pushMode(page, "orb");
