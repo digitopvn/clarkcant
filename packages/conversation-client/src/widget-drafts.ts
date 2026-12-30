@@ -120,6 +120,8 @@ interface Entry {
   /** When these words were typed, as far as being let in goes (`leftDraftsEra`). */
   era: number;
   cancel: (() => void) | undefined;
+  /** A re-read that could not be made or used yet, made again once nothing is being written. */
+  due: (() => void) | undefined;
 }
 
 export function createDraftStore(
@@ -165,6 +167,13 @@ export function createDraftStore(
     }, ms);
   };
 
+  const runDue = (entry: Entry): void => {
+    const { due } = entry;
+    if (due === undefined || entry.dirty || entry.writing || entry.held.conflict !== undefined) return;
+    entry.due = undefined;
+    due();
+  };
+
   const write = (entry: Entry, how: { keepalive?: true }): void => {
     if (entry.unread !== undefined) {
       if (how.keepalive !== true) void readAgain(entry);
@@ -193,6 +202,7 @@ export function createDraftStore(
         hold(entry, { save: sending === undefined ? "idle" : "kept" });
         settled(entry);
         if (entry.dirty && entry.cancel === undefined) write(entry, {});
+        else runDue(entry);
       })
       .catch((cause: unknown) => {
         entry.writing = false;
@@ -216,20 +226,42 @@ export function createDraftStore(
       });
   };
 
-  /** Reads a draft again, and hands it on when it changed and nothing here is still to be written. */
-  const reread = (conversationId: string, instanceId: string, apply: (entry: Entry, read: WidgetDraftRead) => boolean): Promise<boolean> => {
+  /**
+   * Reads a draft again, and hands it on when it changed and nothing here is still to be written. `again` is kept when
+   * it cannot be done now: what a write in flight carried may have been dropped by a save elsewhere since.
+   */
+  const reread = (
+    conversationId: string,
+    instanceId: string,
+    apply: (entry: Entry, read: WidgetDraftRead) => boolean,
+    again?: () => void,
+  ): Promise<boolean> => {
     const entry = entries.get(keyOf(conversationId, instanceId));
-    // Words still to be written find out what changed when they are written.
     const busy = (held: Entry): boolean => held.dirty || held.writing || held.held.conflict !== undefined;
-    if (entry === undefined || entry.held.status !== "ready" || busy(entry)) return Promise.resolve(false);
+    if (entry === undefined || entry.held.status !== "ready") return Promise.resolve(false);
+    if (busy(entry)) {
+      entry.due = again;
+      return Promise.resolve(false);
+    }
     return node.read(conversationId, instanceId).then(
       (read) => {
-        if (busy(entry) || read.version === entry.version) return false;
+        if (busy(entry)) {
+          entry.due = again;
+          // The write may already have been answered, with nothing left to make it again.
+          runDue(entry);
+          return false;
+        }
+        if (read.version === entry.version) return false;
         entry.version = read.version;
         return apply(entry, read);
       },
-      // Not readable now: the next write is checked against the node's count anyway.
-      () => false,
+      (cause: unknown) => {
+        if (again !== undefined && refusedForGood(cause) === undefined) {
+          entry.due = again;
+          schedule(() => runDue(entry), RETRY_DELAY_MS);
+        }
+        return false;
+      },
     );
   };
 
@@ -342,6 +374,7 @@ export function createDraftStore(
         reading: undefined,
         era: leftDraftsEra(),
         cancel: undefined,
+        due: undefined,
       };
       entries.set(key, entry);
       const kept = left === undefined ? undefined : readLeftDraft(left, conversationId, instanceId);
@@ -403,7 +436,7 @@ export function createDraftStore(
       write(entry, {});
     },
     recheck(conversationId, instanceId, saved) {
-      void reread(conversationId, instanceId, (entry, read) => {
+      const apply = (entry: Entry, read: WidgetDraftRead): boolean => {
         if (read.draft !== undefined) return takeOrAsk(entry, { ...read, draft: read.draft });
         const mine = entry.held.draft;
         if (mine === undefined) return false;
@@ -414,7 +447,9 @@ export function createDraftStore(
         entry.dirty = true;
         write(entry, {});
         return false;
-      });
+      };
+      const again = (): void => void reread(conversationId, instanceId, apply, again);
+      again();
     },
     recheckForm(conversationId, instanceId) {
       // Words taken up and never compared with the node's are compared before they can be sent.
@@ -464,6 +499,7 @@ export function createDraftStore(
         save: "kept",
       });
       settled(entry);
+      runDue(entry);
     },
     flushAll(how = {}) {
       for (const entry of entries.values()) {
@@ -483,7 +519,10 @@ export function createDraftStore(
       }
     },
     retryFailed() {
-      for (const entry of entries.values()) if (entry.held.save === "failed") write(entry, {});
+      for (const entry of entries.values()) {
+        if (entry.held.save === "failed") write(entry, {});
+        else runDue(entry);
+      }
     },
   };
 }

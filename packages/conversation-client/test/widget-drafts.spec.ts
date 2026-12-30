@@ -278,6 +278,51 @@ describe("the draft store", () => {
     expect(store.snapshot("conv", "w1")).toMatchObject({ draft: { body: "only here" }, conflict: { draft: { body: "typed over there" } } });
   });
 
+  it("keeps words whose write was still unanswered when a save elsewhere dropped them", async () => {
+    const node = fakeNode();
+    const time = clock();
+    let answer: (() => void) | undefined;
+    const held: DraftNode = {
+      read: node.node.read,
+      async write(...args) {
+        const written = await node.node.write(...args);
+        await new Promise<void>((resolve) => (answer = resolve));
+        return written;
+      },
+    };
+    const store = createDraftStore(held, { schedule: time.schedule });
+    store.load("conv", "w1");
+    await settle();
+    store.change("conv", "w1", { body: "only here" });
+    await time.pass();
+
+    node.held.set("w1", { version: 2, draft: null });
+    store.recheck("conv", "w1", { body: "saved elsewhere" });
+    await settle();
+    answer?.();
+    await settle();
+    expect(node.held.get("w1")).toEqual({ version: 3, draft: { body: "only here" } });
+  });
+
+  it("reads again when the node could not be read after a save elsewhere", async () => {
+    const node = fakeNode();
+    const time = clock();
+    const store = createDraftStore(node.node, { schedule: time.schedule });
+    store.load("conv", "w1");
+    await settle();
+    store.change("conv", "w1", { body: "only here" });
+    await time.pass();
+
+    node.held.set("w1", { version: 2, draft: null });
+    node.offline(true);
+    store.recheck("conv", "w1", { body: "saved elsewhere" });
+    await settle();
+    node.offline(false);
+    await time.pass();
+    await settle();
+    expect(node.held.get("w1")).toEqual({ version: 3, draft: { body: "only here" } });
+  });
+
   it("keeps what waits on an approval until that has run, and leaves newer words alone", async () => {
     const node = fakeNode();
     const time = clock();

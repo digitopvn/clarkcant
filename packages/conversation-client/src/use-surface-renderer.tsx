@@ -421,15 +421,19 @@ export function useSurfaceRenderer({
   const rereadNote = useCallback(
     (conversation: string, instanceId: string): void => {
       const { page, limit } = pageForInstance(timelineNow.current, instanceId);
+      const recheck = (view: typeof timeline): void => {
+        const note = view?.instances.find((entry) => entry.instanceId === instanceId);
+        if (note === undefined) return;
+        draftStoreFor(client).recheck(conversation, instanceId, { body: String(note.state?.body ?? note.props.body ?? "") });
+      };
       void client
         .timelinePage(conversation, page, limit)
         .then((next) => {
           applyTimeline(next);
-          const note = next.instances.find((entry) => entry.instanceId === instanceId);
-          if (note === undefined) return;
-          draftStoreFor(client).recheck(conversation, instanceId, { body: String(note.state?.body ?? note.props.body ?? "") });
+          recheck(next);
         })
-        .catch(() => undefined);
+        // The words held here are still set against what the node keeps, by the saved words this page last read.
+        .catch(() => recheck(timelineNow.current));
     },
     [applyTimeline, client],
   );
