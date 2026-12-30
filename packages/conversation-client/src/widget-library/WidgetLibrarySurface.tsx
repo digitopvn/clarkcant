@@ -14,6 +14,7 @@ import type { GatewayClient } from "../api.ts";
 import { useLocale, useT } from "../i18n/locale-context.tsx";
 import type { MessageKey } from "../i18n/messages.ts";
 import { builtInLabel } from "../package-provenance.ts";
+import { keepTabIn } from "../tab-loop.ts";
 import { familyLabel } from "./family-labels.ts";
 import { resolveRenderer } from "../renderers.tsx";
 import { SavedToolsPanel } from "../saved-tools/SavedToolsPanel.tsx";
@@ -182,6 +183,9 @@ export function WidgetLibrarySurface({
   useEffect(() => {
     if (!open || typeof document === "undefined") return;
     const onKeyDown = (event: KeyboardEvent): void => {
+      // A dialog opened over this one, or a control that already took the press, has the keyboard.
+      if (event.defaultPrevented || document.querySelector('[data-modal="true"]') !== null) return;
+      if (event.key === "Tab" && dialog.current !== null) keepTabIn(event, dialog.current);
       if (event.key !== "Escape") return;
       event.preventDefault();
       // Escape unwinds one step: detail back to grid, grid closes the surface.

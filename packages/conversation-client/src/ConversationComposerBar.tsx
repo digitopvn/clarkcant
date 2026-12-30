@@ -500,7 +500,8 @@ export function ConversationComposerBar({
       onKeyDown={(event) => {
         // Escape stops a reply from anywhere in the composer, the button included. Only while one is being written,
         // so an idle Escape is left to whatever else listens for it.
-        if (event.key === "Escape" && busy) {
+        // A picker over the draft takes its own Escape first; that press does not also stop the reply.
+        if (event.key === "Escape" && busy && !event.defaultPrevented) {
           event.preventDefault();
           onStop();
         }
@@ -744,7 +745,7 @@ export function ConversationComposerBar({
               className="cc-icon-btn"
               aria-label={sendLabel}
               title={sendLabel}
-              disabled={draft.trim() === "" || tooLong || chips.some((chip) => chip.state === "checking" || chip.state === "again")}
+              disabled={(draft.trim() === "" && !chips.some((chip) => chip.state === "ready" || chip.state === "local")) || tooLong || chips.some((chip) => chip.state === "checking" || chip.state === "again")}
               data-send="true"
             >
               <LineIcon name="arrow-up">

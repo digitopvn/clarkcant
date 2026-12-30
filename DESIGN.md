@@ -560,6 +560,7 @@ Required:
 - paste/drag-drop;
 - mic/voice button;
 - send/stop in the same location;
+- a message may be files only: Send is enabled once a file is ready, and the sent message names its files;
 - file chip states;
 - status/error near the relevant field;
 - typewriter placeholder only when empty/idle;

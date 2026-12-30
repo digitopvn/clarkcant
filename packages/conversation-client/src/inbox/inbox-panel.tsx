@@ -410,10 +410,15 @@ export function InboxPanel({
     const named = (text: string) => text.replace("{name}", item.displayName).replace("{version}", item.version);
     void client
       .decideInstallApproval(item, decision)
-      .then(() =>
+      .then((answer) =>
         settle({
           tone: "done",
-          text: named(t(decision === "granted" ? "inbox.install.decided.granted" : "inbox.install.decided.denied")),
+          text:
+            named(t(decision === "granted" ? "inbox.install.decided.granted" : "inbox.install.decided.denied")) +
+            capabilitiesSay(
+              { pendingCapabilities: answer.pendingCapabilities?.length, deniedCapabilities: answer.deniedCapabilities?.length },
+              t,
+            ),
         }),
       )
       .catch((cause: unknown) => {

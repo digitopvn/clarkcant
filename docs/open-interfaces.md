@@ -943,6 +943,12 @@ The origin stays with the work it started:
 - Each time the node reads an attachment for a prompt, `read_attachment`, a media view or a download, it checks the
   bytes against the stored size and SHA-256. If the file has changed or disappeared, `GET /attachments/{id}/content`
   returns `410 BLOB_MISSING`. The metadata stays available at `GET /attachments/{id}`. Attach the file again to use it.
+- Files can be the whole message: `text` may be empty when `attachmentIds` names at least one available file. The
+  message is stored with the files and no text block, no command is read from it, and while a turn is answering it
+  waits for its own turn instead of joining or replacing the running one. Empty `text` with no file is
+  `400 INVALID_SCHEMA`. `text` itself is still required, as a string.
+- Closing the connection to `/messages/stream` does not stop the turn: the answer goes on being written and stored. The
+  node sends a caller that has gone no `widget-perform` or `host-control` request.
 - On both `/messages` and `/messages/stream`, `attachmentIds` is checked before anything else acts on the message. A
   file that is not available, or an `attachmentIds` that is not a list of ids, is refused with
   `400 ATTACHMENT_NOT_AVAILABLE` on every path: a slash command, a typed app command, or on `/messages` a message sent

@@ -655,7 +655,8 @@ export function VoiceOverlay({
           onEnded: (count) => {
             clearReply();
             setRecordedMessages(count);
-            setState("ended");
+            // A connection that dropped on its own stays "failed": "ended" would read as the person's own choice.
+            setState((current) => (current === "failed" ? current : "ended"));
             sessionRef.current = undefined;
             // A sentence the agent could not answer is still written, by the fallback, when the session
             // closes. Asking once more here is what makes that visible without a reload.

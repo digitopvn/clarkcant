@@ -50,7 +50,7 @@ body {
   --cc-safe-bottom: env(safe-area-inset-bottom, 0px); --cc-safe-left: env(safe-area-inset-left, 0px);
 }
 .cc-shell {
-  display: flex; flex-direction: column; height: 100vh; position: relative; overflow: hidden; isolation: isolate;
+  display: flex; flex-direction: column; height: 100vh; height: 100dvh; position: relative; overflow: hidden; isolation: isolate;
   padding: var(--cc-safe-top) var(--cc-safe-right) var(--cc-safe-bottom) var(--cc-safe-left);
 }
 
