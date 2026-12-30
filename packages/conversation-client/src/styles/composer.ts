@@ -593,7 +593,7 @@ div.cc-attachment { flex-wrap: wrap; }
  * Without WebGL the canvas shows a still picture as its background, which is opaque and would fill the whole drawing
  * buffer: a dark square far larger than the ball. Cut it to the ball (ORB_RADIUS of the canvas, 54% across), and put
  * the stage behind the page, since unlike the glass a painted disc would dim the transcript it lies over.
- * \`!important\` because the component sets the background inline, which resets size and position.
+ * !important because the component sets the background inline, which resets size and position.
  */
 .cc-empty-orb[data-orb="fallback"],
 .cc-onstage-orb canvas[data-orb="fallback"] {
