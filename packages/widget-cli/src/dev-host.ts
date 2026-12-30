@@ -606,12 +606,16 @@ async function audit() {
 
 document.querySelector("[data-dev-action='a11y-audit']")?.addEventListener("click", () => void audit());
 /*
- * Once the widget has had time to draw, and not while the author is typing: in a control here, or anywhere in the frame,
- * whose fields this page cannot see. The audit moves the focus, so what is typed there afterwards would be lost.
+ * Once the widget has had time to draw, and not while the author is busy: typing in a control here or anywhere in the
+ * frame, whose fields this page cannot see, or having pressed a key or a pointer here already. The audit moves the focus,
+ * so a key pressed while it runs would land in the frame. The body says when this is over, run or not.
  */
+let authorActed = false;
+for (const type of ["keydown", "pointerdown"]) window.addEventListener(type, () => { authorActed = true; }, { capture: true, once: true });
 window.addEventListener("load", () => {
-  setTimeout(() => {
-    if (!document.activeElement?.matches("input, textarea, select, iframe")) void audit();
+  setTimeout(async () => {
+    if (!authorActed && !document.activeElement?.matches("input, textarea, select, iframe")) await audit();
+    document.body.dataset.devAuditSettled = "true";
   }, 500);
 });
 
