@@ -1097,7 +1097,9 @@ Khi từ chối có thể gửi kèm `"note"`, lý do của người dùng (tố
 Một yêu cầu duyệt do lượt của model đưa ra, khi được trả lời, sẽ mở lượt đó. `POST /credentials` kèm `requestId` của một
 thẻ khoá đang mở trả `resumed: true` khi đã mở một lượt. Tin nhắn không gửi được vì lớp dữ liệu có thể gửi lại bằng model
 mà thẻ khôi phục nêu qua `POST /conversations/{id}/messages/{messageId}/retry-with-model` với `{"provider", "id"}`; route
-trả `409` kèm `RETRY_NOT_OFFERED`, `RETRY_SUPERSEDED`, `RETRY_MODEL_CHANGED` hoặc `TURN_RUNNING`. Hộp thư liệt kê thẻ
+trả `409` kèm `RETRY_NOT_OFFERED`, `RETRY_SUPERSEDED`, `RETRY_MODEL_CHANGED` hoặc `TURN_RUNNING`. Route này là của người dùng: chỉ nhận dấu composer của trang, mọi thứ khác trả `403 PERSON_ONLY`.
+Một quyết định được trả lời ngay khi thao tác xong; lượt tiếp theo xuất hiện trong hội thoại, và không lượt nào như vậy
+được mở khi lệnh dừng khẩn cấp còn hiệu lực. Hộp thư liệt kê thẻ
 khoá đang mở là việc chờ loại `credential-request`.
 
 Lượt `channel` khác với các bề mặt máy: người gửi là một người trên kênh bên ngoài, không phải người giữ token của node

@@ -9,6 +9,7 @@ import {
 import { handleUserMessage, type UserMessageInput } from "@clarkcant/core";
 import { latestMessages } from "@clarkcant/storage";
 
+import { stopHolding } from "./application/emergency-stop.ts";
 import { participantAuthority, participantOffer, participantSource } from "./channels/channel-participant.ts";
 import { fitHead } from "./card-text.ts";
 import { indexMessages, textOfMessage } from "./session-search.ts";
@@ -111,6 +112,8 @@ export async function continueConversationAfterInteraction(
 ): Promise<{ continuation?: string }> {
   const participant = participantContinuation(services, input.conversationId, input.offer);
   if (input.origin === "channel" && participant === undefined) return {};
+  // An emergency stop holds every turn the host would start by itself. What the person says next still runs.
+  if (stopHolding(services.runtime.db, services.runtime.identity.nodeId) !== undefined) return {};
   const continued = await handleUserMessage(services.conductor, {
     conversationId: input.conversationId as never,
     principal: input.principal as never,

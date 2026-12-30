@@ -1152,7 +1152,7 @@ async function dataClassRecoveryFor(
   const own = input.hostWritten === undefined && input.channelAuthority === undefined &&
     (input.origin ?? "person") === "person";
   const model = own ? await deps.dataClassRecovery?.({ dataClass, blocked }).catch(() => undefined) : undefined;
-  return { kind: "data-class", messageId, dataClass, ...(model === undefined ? {} : { model }) };
+  return { kind: "data-class", messageId, dataClass, blocked, ...(model === undefined ? {} : { model }) };
 }
 
 async function runModelTurn(

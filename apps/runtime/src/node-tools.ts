@@ -373,7 +373,7 @@ export function createNodeTools(input: {
       ...(input.command === undefined ? {} : { command: { ...input.command, ...(input.origin === undefined ? {} : { origin: input.origin }) } }),
     }),
     ...(input.interactions === undefined ? [] : [createAskUserQuestionTool(input.interactions)]),
-    ...(input.secrets === undefined ? [] : [createRequestSecretTool(input.secrets)]),
+    ...(input.secrets === undefined ? [] : [createRequestSecretTool({ ...input.secrets, ...(input.origin === undefined ? {} : { origin: input.origin }) })]),
     ...(input.command === undefined
       ? []
       : [

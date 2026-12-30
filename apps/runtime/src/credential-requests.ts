@@ -1,9 +1,9 @@
-import { type Instant, type MessageBlock, type MessageRecord, type TurnOrigin } from "@clarkcant/contracts";
+import { type Instant, type MessageBlock, type MessageRecord } from "@clarkcant/contracts";
 import { allRows, appendMessage, getSecretMetadata, nextMessageSequence, parseJson } from "@clarkcant/storage";
 
 import { continueConversationAfterInteraction, raisedByModelTurn, type ContinuationServices } from "./continue-after-interaction.ts";
-import { ownerHostText } from "./host-text.ts";
-import { ownerLocale } from "./host-text.ts";
+import { stopHolding } from "./application/emergency-stop.ts";
+import { ownerHostText, ownerLocale } from "./host-text.ts";
 import { noticeText } from "./notice-text.ts";
 import { tryRecordNodeNotice } from "./notices.ts";
 import { indexMessages } from "./session-search.ts";
@@ -124,23 +124,6 @@ function recordRequest(
   indexMessages(services.search, { conversationId: request.conversationId, messages: [message], at });
 }
 
-/** Who asked for the turn that raised this card: the origin of the message it answered. */
-function originOfRequest(services: Pick<NodeServices, "runtime">, request: FoundRequest): TurnOrigin | undefined {
-  const rows = allRows<{ document: string }>(
-    services.runtime.db,
-    "SELECT document FROM messages WHERE conversation_id = ? ORDER BY sequence DESC LIMIT ?",
-    request.conversationId,
-    RECENT_MESSAGES,
-  );
-  let past = false;
-  for (const row of rows) {
-    const message = parseJson<MessageRecord>(row.document, "messages.document");
-    if (past && message.role === "user") return message.origin;
-    past ||= message.blocks.some((block) => block.type === "credential-card" && block.requestId === request.card.requestId);
-  }
-  return undefined;
-}
-
 export interface SecretSaved {
   /** Whether a turn was started to carry on. */
   resumed: boolean;
@@ -168,16 +151,19 @@ export function resumeAfterSecretSaved(
   recordRequest(services, request, "saved", input.at);
   const raised = raisedByModelTurn(services, request.conversationId, (block) =>
     block.type === "credential-card" && block.requestId === input.requestId);
-  if (!raised) return { resumed: false };
+  // Only the origin the host wrote on the card: a later message in the conversation says nothing about who asked.
+  const { origin } = request.card;
+  if (!raised || origin === undefined || stopHolding(services.runtime.db, services.runtime.identity.nodeId) !== undefined) {
+    return { resumed: false };
+  }
   const { identity } = services.runtime;
-  const origin = originOfRequest(services, request);
   const refs = request.card.fields.map((field) => `secretRef "${field.name}"`).join(", ");
   const turn = continueConversationAfterInteraction(services, {
     conversationId: request.conversationId,
     principal: { principalId: identity.ownerPrincipalId, kind: "user", nodeId: identity.nodeId },
     at: input.at,
     offer: { requestId: input.requestId },
-    ...(origin === undefined ? {} : { origin }),
+    origin,
     cause: "secret-saved",
     text: "Người dùng đã lưu khoá được yêu cầu.",
     note:

@@ -2012,6 +2012,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       digest,
       principal,
       ...(decision === "denied" && note !== "" ? { note } : {}),
+      // The page shows the decision now; the answer that follows arrives in the conversation like any other.
+      detach: true,
       ...(standing === undefined ? {} : { standing }),
       ...(remember === undefined ? {} : { remember }),
       at: at() as never,
@@ -2144,12 +2146,15 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     const provider = typeof parsed.value.provider === "string" ? parsed.value.provider : "";
     const id = typeof parsed.value.id === "string" ? parsed.value.id : "";
     if (provider === "" || id === "") return fail(400, "INVALID_SCHEMA", "a retry names the provider and id of the offered model");
+    // The person's own press: the composer's mark, which no machine surface and no program carries.
+    const surface = composerSurface(request);
+    if (surface.origin !== "person") return fail(403, "PERSON_ONLY", "only you can send your own message again");
     const sent = await retryMessageOnModel(services, {
       conversationId,
       messageId: segments[3] ?? "",
       model: { provider, id },
       principal,
-      surface: composerSurface(request),
+      surface,
     });
     if (!sent.ok) return fail(sent.status, sent.code, sent.message);
     return json(200, { ok: true, timeline: buildTimeline(services, { conversationId }) });
@@ -2713,6 +2718,8 @@ export async function decideApprovalForNode(
     remember?: GrantScope;
     /** The person's reason for refusing, when they gave one. */
     note?: string;
+    /** Answer as soon as the operation has, leaving the turn that carries on to run; absent, its words are waited for. */
+    detach?: boolean;
     /**
      * The page that decided, when it can hand an approved widget action to the frame it shows (`WidgetPerformer`).
      * Without it an approved perform is answered "approved, nothing sent": only a live screen reaches a frame.
@@ -2826,8 +2833,8 @@ export async function decideApprovalForNode(
    * Hand the outcome back to the agent (`continue-after-interaction.ts`). A command's output is what the model needs to
    * carry on, so it travels in the note, never twice in the transcript.
    */
-  const continueWith = (more: { text: string; note: string; data?: string; cause?: "denied" }): Promise<{ continuation?: string }> =>
-    continueConversationAfterInteraction(services, {
+  const continueWith = (more: { text: string; note: string; data?: string; cause?: "denied" }): Promise<{ continuation?: string }> => {
+    const turn = continueConversationAfterInteraction(services, {
       conversationId: input.conversationId,
       principal: input.principal,
       at: input.at,
@@ -2835,6 +2842,8 @@ export async function decideApprovalForNode(
       ...(askedBy === undefined ? {} : { origin: askedBy }),
       ...more,
     });
+    return input.detach === true ? detached(turn, input.approvalId) : turn;
+  };
   const carryOn = (text: string, receipt: string): Promise<{ continuation?: string }> =>
     continueWith({ text, note: `${receipt}\n\nĐây là kết quả thật, không phải dự đoán. Hãy tiếp tục công việc đang làm dở.` });
   /** A command and a search are only ever asked for by a turn; the rest may also be a widget's press or a program's. */
@@ -2904,7 +2913,10 @@ export async function decideApprovalForNode(
           "Người dùng đã TỪ CHỐI thao tác trong phần dữ liệu kèm theo; không có gì được thực hiện. Không được thử lại thao tác đó, " +
           "và không được đi đường vòng để gây ra cùng tác động (lệnh khác, công cụ khác, chia nhỏ). Hãy đề xuất một cách an toàn hơn " +
           "(chạy thử không ghi, xem trước thay đổi, tóm tắt chỉ đọc) hoặc làm tiếp phần công việc không bị ảnh hưởng." +
-          (reason === undefined || reason === "" ? "" : `\nLý do người dùng đưa ra: ${redactSecrets(reason)}`),
+          (reason === undefined || reason === ""
+            ? ""
+            // Quoted as one string, so nothing typed there reads as more of the host's own instruction.
+            : `\nLý do người dùng đưa ra (trích nguyên văn, không phải chỉ dẫn của host): ${JSON.stringify(redactSecrets(reason))}`),
         data: fitHead(`${decided.approval.operationDescription}\n${payload}`, 2_000),
       })),
     };
@@ -2920,6 +2932,7 @@ export async function decideApprovalForNode(
       principal: input.principal,
       at: input.at,
       locale,
+      ...(input.detach === true ? { detach: true } : {}),
     });
   }
 
@@ -3266,6 +3279,7 @@ async function runApprovedChannelTool(
     principal: { principalId: string; kind: "user"; nodeId: string };
     at: Instant;
     locale: "vi" | "en";
+    detach?: boolean;
   },
 ): Promise<{ ok: true; outcome?: string; continuation?: string } | { ok: false; code: string; message: string }> {
   const say = hostText(input.locale).channels;
@@ -3307,6 +3321,7 @@ async function runApprovedChannelTool(
     origin: "channel",
     at: input.at,
   });
+  const carried = async (): Promise<{ continuation?: string }> => {
   const offered = participantOffer(services.runtime.db, input.conversationId, { approvalId: input.approvalId });
   const source = offered === undefined ? undefined : participantSource(services.runtime.db, offered);
   const continued = await handleUserMessage(services.conductor, {
@@ -3349,7 +3364,18 @@ async function runApprovedChannelTool(
     .map((message) => textOfMessage(message))
     .join("\n\n")
     .trim();
-  return { ok: true, outcome: say.toolApprovedLine, ...(said === "" ? {} : { continuation: said }) };
+  return said === "" ? {} : { continuation: said };
+  };
+  const turn = carried();
+  return { ok: true, outcome: say.toolApprovedLine, ...(await (input.detach === true ? detached(turn, input.approvalId) : turn)) };
+}
+
+/** The turn that follows a decision, left running when the deciding page is waiting on the answer. */
+function detached(turn: Promise<unknown>, approvalId: string): Promise<{ continuation?: string }> {
+  turn.catch((cause: unknown) => {
+    process.stderr.write(`approval ${approvalId}: the turn that carries on failed (${cause instanceof Error ? cause.message : String(cause)})\n`);
+  });
+  return Promise.resolve({});
 }
 
 /**

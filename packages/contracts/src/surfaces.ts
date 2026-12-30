@@ -443,6 +443,8 @@ export const systemCardBlockSchema = z.strictObject({
       kind: z.literal("data-class"),
       messageId: z.string().min(1).max(128),
       dataClass: z.string().min(1).max(40),
+      /** `provider/id` of the model that refused, so a retry looks the offer up the way it was made. */
+      blocked: z.string().max(330).optional(),
       model: z.strictObject({ provider: z.string().min(1).max(128), id: z.string().min(1).max(200) }).optional(),
     })
     .optional(),
@@ -531,6 +533,11 @@ export const credentialCardBlockSchema = z.strictObject({
   type: z.literal("credential-card"),
   owner: z.literal("host"),
   requestId: z.string().min(1).max(128),
+  /**
+   * Who asked for the turn that raised it, written by the host when the card is made. The turn that carries on after the
+   * value is saved keeps it; a card without one starts no turn.
+   */
+  origin: turnOriginSchema.optional(),
   /** What the credential is for, in plain language. */
   purpose: z.string().min(1).max(1000),
   /**

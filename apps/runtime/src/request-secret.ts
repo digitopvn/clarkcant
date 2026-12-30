@@ -1,4 +1,4 @@
-import type { Instant } from "@clarkcant/contracts";
+import type { Instant, TurnOrigin } from "@clarkcant/contracts";
 import { choosePackageSecret, packageConsumer } from "@clarkcant/core";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import {
@@ -38,6 +38,8 @@ export interface RequestSecretDeps {
   now: () => Instant;
   /** The node's own id, recorded on the card as the scope so a person knows which machine is asking. */
   nodeId?: string;
+  /** Who asked for the turn this runs in, read at call time and written on the card. */
+  origin?: () => TurnOrigin | undefined;
   /** Where a form that names a package is remembered. Without it, what is typed on such a form is refused. */
   forms?: Pick<SecretForms, "opened">;
 }
@@ -200,6 +202,7 @@ export function createRequestSecretTool(deps: RequestSecretDeps): ToolDefinition
           type: "credential-card",
           owner: "host",
           requestId,
+          ...(deps.origin === undefined ? {} : { origin: deps.origin() ?? "person" }),
           purpose: fitHead(description === "" ? `Clark cần ${label}.` : description, CARD_PROSE_MAX),
           destination: "vault-node",
           fields: [{ name, label: fitHead(label, FIELD_LABEL_MAX), masked: true, hostOwned: true }],

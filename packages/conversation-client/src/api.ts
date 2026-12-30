@@ -2506,7 +2506,9 @@ export class GatewayClient {
 
   /** Sends a message that was not sent again, on the model its recovery card offered, for that turn only. */
   retryWithModel(conversationId: string, messageId: string, model: { provider: string; id: string }): Promise<{ timeline: Timeline }> {
-    return this.#call("POST", `/conversations/${conversationId}/messages/${encodeURIComponent(messageId)}/retry-with-model`, model);
+    return this.#call("POST", `/conversations/${conversationId}/messages/${encodeURIComponent(messageId)}/retry-with-model`, model, {
+      headers: { [COMPOSER_SURFACE_HEADER]: "composer" },
+    });
   }
 
   snapshotPresentation(conversationId: string, snapshotId: string): Promise<SnapshotPresentationResponse> {

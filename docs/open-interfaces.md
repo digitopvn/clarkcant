@@ -1078,7 +1078,9 @@ follows. An answered approval a model's turn asked for starts that turn. `POST /
 open credential card answers `resumed: true` when it started one. A message that was not sent for its data class can be
 sent again on the model its recovery card names with `POST /conversations/{id}/messages/{messageId}/retry-with-model`
 and `{"provider", "id"}`; it answers `409` with `RETRY_NOT_OFFERED`, `RETRY_SUPERSEDED`, `RETRY_MODEL_CHANGED` or
-`TURN_RUNNING`. The inbox lists an open credential card as a waiting item of kind `credential-request`.
+`TURN_RUNNING`. That route is the person's: only the page's composer mark is taken, and anything else answers `403
+PERSON_ONLY`. A decision answers as soon as the operation has; the turn that follows arrives in the conversation, and no
+such turn starts while an emergency stop holds. The inbox lists an open credential card as a waiting item of kind `credential-request`.
 
 A `channel` turn is different from the machine surfaces: its sender is someone on an external channel, not a holder of
 this node's token, and what the turn may do depends on who that is. The node decides it from the principal the
