@@ -111,6 +111,7 @@ import {
 } from "@clarkcant/storage";
 
 import { type AppIntentDeps, decideAppIntent, mintConfirmation, type PageNow, preferredAppIntentLocale } from "../app-intents.ts";
+import { stopHolding } from "../application/emergency-stop.ts";
 import { deleteConversation } from "../application/conversation-delete.ts";
 import { readThemeRegistry, themeRegistryDeps } from "../application/themes.ts";
 import { themeTargets } from "../application/appearance-intents.ts";
@@ -3283,7 +3284,7 @@ async function runApprovedChannelTool(
   },
 ): Promise<{ ok: true; outcome?: string; continuation?: string } | { ok: false; code: string; message: string }> {
   const say = hostText(input.locale).channels;
-  const notRun = (code: string, why: "call-changed" | "chat-gone", reason: string): { ok: false; code: string; message: string } => {
+  const notRun = (code: string, why: "call-changed" | "chat-gone" | "stopped", reason: string): { ok: false; code: string; message: string } => {
     // The approval is spent, so the card is answered here too, or it would keep offering Approve.
     appendHostReply(services, {
       conversationId: input.conversationId,
@@ -3303,6 +3304,9 @@ async function runApprovedChannelTool(
     });
     return { ok: false, code, message: reason };
   };
+  if (stopHolding(services.runtime.db, services.runtime.identity.nodeId) !== undefined) {
+    return notRun("EMERGENCY_STOP", "stopped", "everything is stopped");
+  }
   if (channelToolDigest(input.payload) !== input.operationDigest) {
     return notRun("APPROVAL_DIGEST_MISMATCH", "call-changed", "the call changed after it was shown");
   }

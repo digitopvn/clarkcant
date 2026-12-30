@@ -174,7 +174,7 @@ describe("after an approval card is answered", () => {
     const card = await proposeTiles();
     reply = async () => [{ kind: "text", text: "Vậy tôi giữ nền cũ." }];
     const spoken = await decideSpokenApproval(services, {
-      conversationId,
+      conversationId: conversationId as never,
       approvalId: card.approvalId,
       decision: "denied",
       digest: card.operationDigest,

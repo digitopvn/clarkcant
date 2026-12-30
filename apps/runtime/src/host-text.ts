@@ -458,7 +458,7 @@ export interface HostText {
     /** The receipt when the owner refuses such a call. */
     toolRefused: string;
     /** The receipt when an approved call could not be carried on (the binding or the payload changed). */
-    toolApprovedNotRun: (why: "call-changed" | "chat-gone") => string;
+    toolApprovedNotRun: (why: "call-changed" | "chat-gone" | "stopped") => string;
     /** The host-written line the turn after an approval answers. */
     toolApprovedLine: string;
     /** A press refused because a turn for someone who is not the owner drew the widget. */
@@ -1142,7 +1142,7 @@ const VI: HostText = {
     toolCard: (provider, label, tool) => `Một người không phải bạn trên ${provider} nhờ Clark dùng “${label}” (${tool}). Nếu duyệt, câu trả lời sẽ được gửi lại vào cuộc trò chuyện đó.`,
     toolRefused: "Đã từ chối: việc người gửi trên kênh nhờ không được làm. Không có gì được chạy.",
     toolApprovedNotRun: (why) =>
-      `Đã duyệt, nhưng không làm được vì ${why === "call-changed" ? "yêu cầu đã đổi sau khi được hiện ra" : "cuộc trò chuyện đã gửi yêu cầu không còn được kết nối"}. Không có gì được chạy.`,
+      `Đã duyệt, nhưng không làm được vì ${why === "call-changed" ? "yêu cầu đã đổi sau khi được hiện ra" : why === "stopped" ? "mọi thứ đang được dừng khẩn cấp" : "cuộc trò chuyện đã gửi yêu cầu không còn được kết nối"}. Không có gì được chạy.`,
     toolApprovedLine: "Chủ của Clark đã duyệt việc người gửi nhờ.",
     buttonRefused:
       "Nút này do một người không phải bạn nhờ tạo trên kênh, nên nó không chạy trực tiếp được. Không có gì được chạy. Hãy nhờ Clark làm nếu bạn muốn.",
@@ -1713,7 +1713,7 @@ const EN: HostText = {
     toolCard: (provider, label, tool) => `Someone who is not you on ${provider} asked Clark to use “${label}” (${tool}). If you approve, the answer is sent back to that chat.`,
     toolRefused: "Refused: what the sender on the channel asked for was not done. Nothing ran.",
     toolApprovedNotRun: (why) =>
-      `Approved, but it could not go ahead because ${why === "call-changed" ? "the request changed after it was shown" : "the chat it was asked from is no longer connected"}. Nothing ran.`,
+      `Approved, but it could not go ahead because ${why === "call-changed" ? "the request changed after it was shown" : why === "stopped" ? "everything is stopped" : "the chat it was asked from is no longer connected"}. Nothing ran.`,
     toolApprovedLine: "The owner approved what the sender asked for.",
     buttonRefused:
       "Someone who is not you had this button made from a channel, so it cannot run directly. Nothing ran. Ask Clark yourself if you want it done.",
