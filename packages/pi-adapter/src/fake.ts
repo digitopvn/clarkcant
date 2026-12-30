@@ -510,7 +510,11 @@ export class FakePiAdapter implements PiAdapter {
     if (!tool) throw new Error(`tool ${toolName} is not registered on ${sessionId}`);
     const toolCallId = sdkCallId ?? `call-${toolName}`;
     this.#emit(sessionId, { type: "tool-start", sessionId, toolName, toolCallId });
-    const result = await tool.execute(params, sdkCallId);
+    // The real loop reports a tool that threw as a failed call, and hands the model the error.
+    const result = await tool.execute(params, sdkCallId).catch((cause: unknown) => {
+      this.#emit(sessionId, { type: "tool-end", sessionId, toolName, toolCallId, isError: true });
+      throw cause;
+    });
     this.#emit(sessionId, {
       type: "tool-end",
       sessionId,

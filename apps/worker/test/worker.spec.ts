@@ -25,6 +25,7 @@ import {
   createCodeChangeTools,
   createCommandTools,
   createContextTool,
+  createHostRequester,
   createPinnedFileTools,
   LIST_PROJECT_FILES_TOOL,
   READ_CONTEXT_TOOL,
@@ -1051,5 +1052,90 @@ describe("a worker reads the context its host retrieved, on demand", () => {
     expect(workerBriefEnvelopeSchema.safeParse(brief({ contextItems: 3 })).success).toBe(true);
     expect(workerBriefEnvelopeSchema.safeParse({ ...brief(), contextItems: -1 }).success).toBe(false);
     expect(workerBriefEnvelopeSchema.safeParse({ ...brief(), context: "the notes" }).success).toBe(false);
+  });
+});
+
+describe("a failure the run put right no longer decides it", () => {
+  /** `run_command` answering from a script, one reply per call. */
+  function commandRun(replies: HostCommandReply[], calls: { command: string; why?: string }[]) {
+    const queue = [...replies];
+    const tools = createCommandTools({ request: async () => queue.shift() as HostCommandReply });
+    const adapter = new FakePiAdapter();
+    return runWorker(
+      brief({ allowedCapabilityRefs: [CAPABILITY_PROJECT_COMMAND] }),
+      deps(adapter, tools, {
+        drive: async (sessionId) => {
+          for (const call of calls) await adapter.callTool(sessionId, RUN_COMMAND_TOOL, call).catch(() => undefined);
+        },
+      }),
+    );
+  }
+  const failed: HostCommandReply = { kind: "ran", text: "1 test failed", exitCode: 1 };
+  const passed: HostCommandReply = { kind: "ran", text: "all tests passed", exitCode: 0 };
+
+  it("reports only verified evidence when the same command failed and then passed", async () => {
+    const result = await commandRun([failed, passed], [{ command: "pnpm test", why: "first" }, { command: "pnpm test" }]);
+    expect(result.record.evidence.map((piece) => piece.verdict)).toEqual(["verified"]);
+    expect(result.record.evidence[0]?.summary).toContain("after 1 earlier failed attempt");
+  });
+
+  it("keeps a failure that came after the last success, and one of another command", async () => {
+    const after = await commandRun([passed, failed], [{ command: "pnpm test" }, { command: "pnpm test" }]);
+    expect(after.record.evidence.some((piece) => piece.verdict === "contradicted")).toBe(true);
+    const other = await commandRun([failed, passed], [{ command: "pnpm test" }, { command: "pnpm lint" }]);
+    expect(other.record.evidence.some((piece) => piece.verdict === "contradicted")).toBe(true);
+  });
+
+  it("never drops a refusal, even when the same call succeeds later", async () => {
+    const result = await commandRun(
+      [{ kind: "refused", text: "not run: it needs a person's approval" }, passed],
+      [{ command: "git push" }, { command: "git push" }],
+    );
+    expect(result.record.evidence.some((piece) => piece.verdict === "contradicted")).toBe(true);
+  });
+
+  it("does not let an unrelated write answer for a refused read", async () => {
+    const adapter = new FakePiAdapter();
+    const result = await runWorker(
+      brief({ allowedCapabilityRefs: [CAPABILITY_READ, CAPABILITY_PROJECT_CODE_CHANGE] }),
+      deps(adapter, allWorkerTools([root]), {
+        drive: async (sessionId) => {
+          await adapter.callTool(sessionId, READ_PROJECT_FILE_TOOL, { path: join(elsewhere, "secret.txt") }).catch(() => undefined);
+          await adapter.callTool(sessionId, WRITE_PROJECT_FILE_TOOL, { path: "fixed.txt", contents: "ok" });
+        },
+      }),
+    );
+    expect(result.record.evidence.some((piece) => piece.verdict === "contradicted")).toBe(true);
+  });
+});
+
+describe("a request the host never answers", () => {
+  function port() {
+    const listeners = new Map<string, ((message?: unknown) => void)[]>();
+    return {
+      port: {
+        send: (() => true) as unknown as NonNullable<NodeJS.Process["send"]>,
+        connected: true,
+        on: (event: string, listener: (message?: unknown) => void) => listeners.set(event, [...(listeners.get(event) ?? []), listener]),
+      },
+      emit: (event: string) => listeners.get(event)?.forEach((listener) => listener()),
+    };
+  }
+
+  it("ends as a refusal once its time runs out", async () => {
+    const requester = createHostRequester(port().port, { command: 20, browser: 20, context: 20 });
+    await expect(requester?.("command", { command: "git status" })).resolves.toMatchObject({
+      kind: "refused",
+      text: expect.stringContaining("did not answer"),
+    });
+  });
+
+  it("ends at once when the host disconnects, and so does the next one", async () => {
+    const fake = port();
+    const requester = createHostRequester(fake.port);
+    const waiting = requester?.("browser", { action: "observe" });
+    fake.emit("disconnect");
+    await expect(waiting).resolves.toMatchObject({ kind: "refused", text: expect.stringContaining("disconnected") });
+    await expect(requester?.("context", {})).resolves.toMatchObject({ kind: "refused" });
   });
 });
