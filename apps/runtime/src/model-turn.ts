@@ -1382,6 +1382,8 @@ export async function createModelTurn(options: {
     origin: () => TurnOrigin | undefined;
     /** See `ModelTurnInput.personAsked`; read the same way. */
     personAsked: () => boolean;
+    /** Whether the running turn is a channel participant's (`Turn.channelAuthority`), read at call time. */
+    participantTurn: () => boolean;
     /** The site the running turn's own message asked to see, read at call time. */
     homepage: () => HomepageLaunch | undefined;
     /** Recheck after asynchronous preflight, including requests already underway when steered. */
@@ -1609,6 +1611,7 @@ export async function createModelTurn(options: {
       signal: () => turn.abort?.signal,
       origin: () => turn.origin,
       personAsked: () => turn.personAsked,
+      participantTurn: () => turn.channelAuthority?.standing === "participant",
       homepage: () => turn.homepage,
       commandsForbidden: () => turn.stopped || turn.commandLimit.forbidden ||
         turn.projectLookups.lookupOnly || turn.projectLookups.unresolved > 0,

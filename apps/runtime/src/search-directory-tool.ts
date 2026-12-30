@@ -52,6 +52,11 @@ export const SEARCH_REFRESH_AGE_MS = 15 * 60_000;
 export interface SearchDirectoryToolInput {
   directory: DirectoryConfig;
   newId: (prefix: string) => string;
+  /**
+   * Whether the running turn is a channel participant's. Their search reads the copies this node already has: the owner
+   * may let them search, which is not letting them make the node fetch its sources.
+   */
+  participantTurn?: () => boolean;
   /** How remote sources are refreshed before a search; a test passes a fake fetch. */
   refresh?: FeedRefreshOptions;
   /** The host results are filtered for. Defaults to this process's platform and `HOST_API_VERSION`. */
@@ -214,7 +219,9 @@ export function createSearchDirectoryTool(input: SearchDirectoryToolInput): Tool
       const query = typeof params.query === "string" ? params.query.trim() : "";
       const packageId = typeof params.packageId === "string" && params.packageId.trim() !== "" ? params.packageId.trim() : undefined;
       // A search is the person asking: the remote sources that are due are fetched now, within their own bounds.
-      await refreshDirectory(input.directory, { maxAgeMs: SEARCH_REFRESH_AGE_MS, ...input.refresh });
+      if (input.participantTurn?.() !== true) {
+        await refreshDirectory(input.directory, { maxAgeMs: SEARCH_REFRESH_AGE_MS, ...input.refresh });
+      }
       const state = readDirectory(input.directory);
       if (state.kind === "not-configured") return { text: state.reason };
       if (state.kind === "unreadable") return { text: `Không đọc được directory: ${state.reason}` };
