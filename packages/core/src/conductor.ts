@@ -653,8 +653,6 @@ export interface ConductorOutcome {
   messages: MessageRecord[];
   /** A stopped model's partial reply stays in the timeline but must not start new playback. */
   stopped?: true;
-  /** The model failed part-way through its turn: what it had done is in the timeline, and the request is not finished. */
-  incomplete?: true;
   /** Set when a durable task was created rather than answered immediately. */
   taskId: string | undefined;
   /** How the utterance was resolved, for tests and for the UI's honest labelling. */
@@ -1216,11 +1214,7 @@ async function runModelTurn(
     { at: input.at, messageId: savedId },
   );
 
-  return {
-    messages: [message], taskId: undefined, resolution: "model",
-    ...(reply.stopped ? { stopped: true as const } : {}),
-    ...(reply.incomplete === undefined ? {} : { incomplete: true as const }),
-  };
+  return { messages: [message], taskId: undefined, resolution: "model", ...(reply.stopped ? { stopped: true as const } : {}) };
 }
 
 /**
