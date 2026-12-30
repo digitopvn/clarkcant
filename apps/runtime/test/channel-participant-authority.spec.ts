@@ -71,8 +71,8 @@ function setup() {
   return { db: services.runtime.db, now, newId: services.conductor.newId };
 }
 
-/** The node, its model turn on a scripted model, the real `run_command` (its process replaced), and a fake channel. */
-/**
+/** The node, its model turn on a scripted model, the real `run_command` (its process replaced), and a fake channel.
+ *
  * `runsForReal` is for a test that approves a command card: the node then starts the command itself, so the card must be
  * worded from what this machine can really do, or a machine that cannot isolate (Windows) refuses the approval.
  */
