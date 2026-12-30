@@ -162,7 +162,7 @@ export async function setNodeLanguage(page: Page, value: "en" | "vi"): Promise<v
 
 export async function openApp(page: Page, locale: "en" | "vi" = "en"): Promise<void> {
   await setNodeLanguage(page, locale);
-  await page.route("**/suggestions", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }));
+  await page.route("**/suggestions?language=*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }));
   await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
   await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });
 }

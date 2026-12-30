@@ -54,11 +54,11 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function request(method: string, path: string, body?: unknown): Promise<GatewayResponse> {
+async function request(method: string, path: string, body?: unknown, query: Record<string, string> = {}): Promise<GatewayResponse> {
   return handleRequest(deps, {
     method,
     path,
-    query: {},
+    query,
     headers: { authorization: `Bearer ${services.runtime.identity.localToken}` },
     body: body === undefined ? "" : JSON.stringify(body),
   });
@@ -270,6 +270,13 @@ describe("the start screen's chips follow the owner's interface language", () =>
       sourceLabel: "carry on where you left off",
     });
     expect(JSON.stringify(offered)).not.toMatch(VIETNAMESE_LETTER);
+  });
+
+  it("writes them in the language the screen asks in, before the preference has caught up", async () => {
+    await newConversation();
+    const response = await request("GET", "/suggestions", undefined, { language: "en" });
+
+    expect(JSON.stringify((response.body as { items: Chip[] }).items)).not.toMatch(VIETNAMESE_LETTER);
   });
 
   it("writes them in the same Vietnamese as before when no language was ever chosen", async () => {

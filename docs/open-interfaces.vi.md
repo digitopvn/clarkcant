@@ -105,6 +105,7 @@ Bề mặt ổn định là phần `/openapi.json` mô tả:
 | POST | `/signals/github` | một lần giao webhook của GitHub, ký bằng webhook secret thay cho token — xem bên dưới |
 | POST | `/signals/webhook/{source}` | `{ id, topic, payload?, subject?, occurredAt? }` ký bằng secret của nguồn đó thay cho token — xem bên dưới |
 | GET | `/automations` | – những việc tự động đã đặt trong hội thoại, kèm các lần chạy gần nhất |
+| GET | `/suggestions?language=vi\|en` | – những gì gợi ý ở màn hình bắt đầu, viết theo `language`, hoặc theo ngôn ngữ giao diện đã lưu nếu không có |
 | GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=` | – những gì ô soạn tin gợi ý sau `/` hoặc `@` |
 | POST | `/stop` | – dừng khẩn cấp |
 

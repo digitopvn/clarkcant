@@ -56,7 +56,7 @@ async function openApp(page: Page): Promise<void> {
   // chip is whatever the database happens to hold - so this suite's conversation began with a node suggestion instead
   // of the scripted one it was written against. That is why the journey below appeared to be about the fixture: the
   // words were fine, the first screen was not.
-  await page.route("**/suggestions", (route) =>
+  await page.route("**/suggestions?language=*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }),
   );
   await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);

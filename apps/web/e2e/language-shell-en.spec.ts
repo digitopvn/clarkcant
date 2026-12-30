@@ -35,7 +35,7 @@ function token(): string {
 
 /** Open the app already on a fresh onboarded session, with the sample suggestion chips suppressed. */
 async function openApp(page: Page): Promise<void> {
-  await page.route("**/suggestions", (route) =>
+  await page.route("**/suggestions?language=*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }),
   );
   await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);

@@ -1611,8 +1611,8 @@ export class GatewayClient {
    * it would render whatever an older or newer node happened to send. A node that answers with a shape this build
    * does not know is an error here, which the caller turns into the fallback chips - not a broken first screen.
    */
-  async suggestions(): Promise<Suggestion[]> {
-    const body = await this.#call<unknown>("GET", "/suggestions");
+  async suggestions(language?: "vi" | "en"): Promise<Suggestion[]> {
+    const body = await this.#call<unknown>("GET", language === undefined ? "/suggestions" : `/suggestions?language=${language}`);
     // Read known fields strictly and tolerate additions. Conversation navigation checks the offered identity
     // again before opening it. Other chips send the node's text.
     const envelope = readNodeView(suggestionsResponseSchema, { ...(isRecord(body) ? body : {}), items: [] });
