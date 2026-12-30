@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { holdNodeEvents } from "./node-events-hold.ts";
+
 /**
  * What a person typed into a note or a form and has not saved is still there after the page is loaded again, because
  * the node keeps it. Saving a note commits the words, and discarding takes the draft away.
@@ -118,6 +120,43 @@ test("a Save typed over an older note is held for the person, and neither window
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(note.locator("[data-note-status]")).toHaveAttribute("data-note-status", "saved");
   await expect(area).toHaveValue("Bản nháp chung");
+});
+
+test("a plain Save pressed before the window is told of a save elsewhere is held for the person", async ({ page, context }) => {
+  const events = await holdNodeEvents(page);
+  await openApp(page);
+  await say(page, "đặt ghi chú");
+  const note = page.locator("[data-widget-role='note']").last();
+  const area = note.locator("textarea");
+  await expect(area).toBeVisible({ timeout: 20_000 });
+  let kept = draftKept(page);
+  await area.fill("Chữ cũ ở cửa sổ một");
+  await kept;
+
+  const other = await context.newPage();
+  await openApp(other);
+  await other.getByRole("button", { name: /Mở lại cuộc trò chuyện gần nhất/u }).click();
+  const otherNote = other.locator("[data-widget-role='note']").last();
+  await expect(otherNote.locator("textarea")).toHaveValue("Chữ cũ ở cửa sổ một", { timeout: 20_000 });
+  kept = draftKept(other);
+  await otherNote.locator("textarea").fill("Chữ mới hơn ở cửa sổ hai");
+  await kept;
+  // The first window hears nothing of this save until after its own press.
+  events.hold();
+  await otherNote.getByRole("button", { name: "Lưu", exact: true }).click();
+  await expect(otherNote.locator("[data-note-status]")).toHaveAttribute("data-note-status", "saved");
+
+  const keptAgain = draftKept(page);
+  await note.getByRole("button", { name: "Lưu", exact: true }).click();
+  await expect(note.locator("[data-note-status]")).toHaveAttribute("data-note-status", "conflict");
+  await expect(note.locator("[data-note-newer]")).toContainText("Chữ mới hơn ở cửa sổ hai");
+  await expect(area).toHaveValue("Chữ cũ ở cửa sổ một");
+  await keptAgain;
+  events.release();
+  await expect(note.locator("[data-note-status]")).toHaveAttribute("data-note-status", "conflict");
+  await other.reload();
+  await expect(otherNote.locator("textarea")).toHaveValue("Chữ cũ ở cửa sổ một", { timeout: 20_000 });
+  await expect(otherNote.locator("[data-note-newer]")).toContainText("Chữ mới hơn ở cửa sổ hai");
 });
 
 test("a form sent from one window is not sent again from another that still shows its values", async ({ page, context }) => {
