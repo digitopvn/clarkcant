@@ -62,6 +62,7 @@ export const capabilityFormSchema = z.enum([
   "runtime",
   "browser",
   "computer",
+  "project",
 ]);
 export type CapabilityForm = z.infer<typeof capabilityFormSchema>;
 
@@ -323,3 +324,25 @@ export interface CapabilityProvider {
   /** What acquiring a candidate would widen, for a provider that can acquire what it finds. */
   acquisitionPlan?(candidateId: CapabilityCandidate["candidateId"]): Promise<AcquisitionPlan | undefined>;
 }
+
+/** What happened when one provider was asked, so a short answer is never mistaken for a complete one. */
+export const discoveryProviderReportSchema = z.strictObject({
+  providerId: discoveryProviderIdSchema,
+  state: z.enum(["answered", "failed", "timed-out", "skipped"]),
+  /** How many candidates it gave before the search's own bounds. */
+  found: z.int().nonnegative(),
+  note: z.string().max(300).optional(),
+});
+export type DiscoveryProviderReport = z.infer<typeof discoveryProviderReportSchema>;
+
+/** The answer to one query of the resource and capability graph. */
+export const capabilityGraphResponseSchema = z.strictObject({
+  version: z.literal(CAPABILITY_DISCOVERY_VERSION),
+  /** The need that was searched for; absent when everything known was listed. */
+  need: z.string().max(500).optional(),
+  candidates: z.array(capabilityCandidateSchema).max(100),
+  /** How many matched, which is more than `candidates` holds when the candidate budget cut the list. */
+  matched: z.int().nonnegative(),
+  providers: z.array(discoveryProviderReportSchema).max(32),
+});
+export type CapabilityGraphResponse = z.infer<typeof capabilityGraphResponseSchema>;

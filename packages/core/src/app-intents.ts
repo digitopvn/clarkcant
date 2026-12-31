@@ -667,6 +667,8 @@ export function slashCommandAppIntent(
       return layoutCommandIntent(typed.argument, locale);
     case "canvas":
       return { kind: "intent", intent: canvasCommandIntent(typed.argument) };
+    case "memory":
+      return { kind: "intent", intent: { kind: "settings.tab", tab: "memory" } };
     case "tray":
       return trayCommandIntent(typed.argument, options?.trayItems, locale);
     case "tools": {
