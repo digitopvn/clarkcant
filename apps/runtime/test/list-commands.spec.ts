@@ -110,6 +110,47 @@ describe("list commands", () => {
   });
 });
 
+describe("/terminal and /voice", () => {
+  const terminalCards = () => messagesSince(services.runtime.db, "conv_list", 0, 40)
+    .flatMap((message) => message.blocks).filter((block) => block.type === "terminal-session-card");
+
+  it("reads the whole sentence only", () => {
+    expect(sentenceSlashCommand("Open a terminal.")?.command).toBe("terminal");
+    expect(sentenceSlashCommand("mở một terminal mới")?.command).toBe("terminal");
+    expect(sentenceSlashCommand("open a terminal in the demo project")).toBeUndefined();
+  });
+
+  it("starts voice through the voice.open app intent", async () => {
+    expect((await say("/voice")).body.appIntent).toMatchObject({ intent: { kind: "voice.open" } });
+  });
+
+  it("opens nothing for a client that is not the person", async () => {
+    const response = await handleRequest(deps, {
+      method: "POST",
+      path: "/conversations/conv_list/messages",
+      query: {},
+      headers: { authorization: `Bearer ${services.runtime.identity.localToken}` },
+      body: JSON.stringify({ text: "/terminal" }),
+    });
+    expect(response.status).toBe(200);
+    expect(terminalCards()).toHaveLength(0);
+    expect(services.terminals.list()).toHaveLength(0);
+  });
+
+  it("says why when the folder does not exist, and opens nothing", async () => {
+    await say(`/terminal ${join(dir, "missing")}`);
+    expect(terminalCards()).toHaveLength(0);
+    expect(services.terminals.list()).toHaveLength(0);
+  });
+
+  it("opens a shell for the person and writes its host card, or says the node has none", async () => {
+    const available = await services.terminals.availability();
+    await say(`/terminal ${dir}`);
+    expect(terminalCards()).toHaveLength(available.ok ? 1 : 0);
+    for (const terminal of services.terminals.list()) services.terminals.kill(terminal.terminalId);
+  });
+});
+
 describe("a scheduled project edit on /automations", () => {
   async function scheduled(): Promise<{ intentId: string; path: string }> {
     await call("POST", "/conversations/conv_list/messages", { text: "every 60 minutes fix the typo in demo" });

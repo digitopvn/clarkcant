@@ -43,6 +43,7 @@ import {
   parseSlashCommand,
   sentenceSlashCommand,
   parseTimelinePageQuery,
+  pinDisplayModeRequestSchema,
   pinRefreshPolicyRequestSchema,
   semanticProposalSchema,
   surfaceCompositionSpecSchema,
@@ -80,6 +81,7 @@ import {
   mintFrameGrant,
   pinInstance,
   pollPinnedView,
+  setPinDisplayMode,
   setPinRefreshPolicy,
   prepareFrameState,
   readSnapshotForDisplay,
@@ -249,6 +251,7 @@ import { placeMcpAppView, resolveLiveMcpApp } from "../application/mcp-app.ts";
 export type ConversationServices = Pick<
   NodeServices,
   | "taskDispatch"
+  | "terminals"
   | "runtime"
   | "exposure"
   | "browser"
@@ -1501,7 +1504,7 @@ async function readSentMessage(
     return { kind: "message", attachmentRefs: attachments.refs };
   }
   if (slash !== undefined) {
-    const answer = await answerSlashCommand(services, principal, { conversationId, typed: slash, at: () => at() as never, openMiniApp, trayItems });
+    const answer = await answerSlashCommand(services, principal, { conversationId, typed: slash, at: () => at() as never, openMiniApp, trayItems, origin: input.origin });
     const appended = appendHostReply(services, { conversationId, blocks: slashCommandBlocks(answer), at: at() as never });
     return { kind: "slash", answer, messageId: appended.messageId };
   }
@@ -2634,6 +2637,18 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     const body = pinRefreshPolicyRequestSchema.safeParse(parsed.value);
     if (!body.success) return fail(400, "INVALID_SCHEMA", "refreshPolicy must be on-open or bounded-interval");
     const changed = setPinRefreshPolicy(services.conductor, { conversationId, pinId, ...body.data });
+    if (!changed) return fail(404, "RESOURCE_NOT_FOUND", "that pin is not on this conversation");
+    return json(200, { pinId, ...body.data, timeline: buildTimeline(services, { conversationId }) });
+  }
+
+  // /conversations/:id/pins/:pinId/display-mode: open a pinned view, or put it back on the shelf.
+  if (segments.length === 5 && segments[2] === "pins" && segments[4] === "display-mode" && request.method === "PUT") {
+    const pinId = segments[3] ?? "";
+    const parsed = readJson(request);
+    if (!parsed.ok) return parsed.response;
+    const body = pinDisplayModeRequestSchema.safeParse(parsed.value);
+    if (!body.success) return fail(400, "INVALID_SCHEMA", "displayMode must be compact or expanded");
+    const changed = setPinDisplayMode(services.conductor, { conversationId, pinId, ...body.data });
     if (!changed) return fail(404, "RESOURCE_NOT_FOUND", "that pin is not on this conversation");
     return json(200, { pinId, ...body.data, timeline: buildTimeline(services, { conversationId }) });
   }
