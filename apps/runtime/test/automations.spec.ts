@@ -245,6 +245,17 @@ describe("a reminder set up in the conversation", () => {
     expect((await list({})).text).toContain("until 2027-01-31T16:59:59.999Z");
   });
 
+  it("refuses an end date it cannot read rather than guessing one", async () => {
+    const { create } = tools(await createConversation());
+    for (const endAt of ["2027-02-30", "2027/01/31", "Jan 31 2027"]) {
+      const refused = await create({
+        summary: "Họp", action: "remind", message: "Họp",
+        schedule: { rrule: "FREQ=DAILY;BYHOUR=8;BYMINUTE=0", timezone: "Asia/Ho_Chi_Minh", endAt },
+      });
+      expect(refused.text).toContain("That calendar schedule is not valid: endAt");
+    }
+  });
+
   it("leaves one notice each time it comes due, pointing at its conversation", async () => {
     const conversationId = await createConversation();
     await tools(conversationId).create({
