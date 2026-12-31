@@ -505,6 +505,11 @@ export const waitingItemSchema = z.discriminatedUnion("kind", [
      * and reach. `riskTier` then counts their lane too.
      */
     newParts: newPartsViewSchema.optional(),
+    /**
+     * Set when Clark asked for this install to close a capability gap. `goal` is the model's own sentence: a surface
+     * shows it quoted and attributed to Clark, never as the node's words about the package.
+     */
+    gapRequest: z.strictObject({ goal: z.string().min(1).max(300) }).optional(),
     description: z.string(),
     operationDigest: z.string().min(1),
     requestedAt: instantSchema,

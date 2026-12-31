@@ -253,6 +253,7 @@ describe("progressive disclosure of registered conversation tools", () => {
         packages: { ...turn, packages: packageInstallDepsOf(services) },
         capabilities: { ...turn, deps: () => capabilityInvokeDeps(services) },
         findCapabilities: (ask) => queryCapabilityGraph(services, ask, now),
+        requestCapability: { ...turn, packages: packageInstallDepsOf(services), findCapabilities: (ask) => queryCapabilityGraph(services, ask, now) },
         widgets: { place: turn, perform: turn, develop: { ...turn, sessions: () => services.widgetDev } },
         work: { conversationId }, inbox: () => readInbox(services, now()), notices: { ...turn, now },
         ui: { deps: () => conductor, conversationId },

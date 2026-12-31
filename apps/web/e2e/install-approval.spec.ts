@@ -135,3 +135,32 @@ test("Approve installs exactly the version that was asked about", async ({ page,
   expect(after[0]).toMatch(/^1\.0\.0@/);
   expect(after).not.toEqual(before);
 });
+
+test("A capability gap asks once in the inbox, and the conversation goes on after the answer", async ({ page, request }) => {
+  await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
+  await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });
+  const composer = page.locator("[data-composer='true']");
+  await composer.fill("thêm khả năng vẽ biểu đồ");
+  await composer.press("Enter");
+  await expect(page.getByText("Đã hỏi người dùng trong hộp thư")).toBeVisible({ timeout: 20_000 });
+  expect(await installed(request)).toEqual([]);
+
+  const inbox = (await (await request.get(`${GATEWAY}/inbox`, { headers: headers() })).json()) as {
+    waiting: { kind: string; approvalId?: string; gapRequest?: { goal: string } }[];
+  };
+  const asked = inbox.waiting.find((item) => item.kind === "install-approval" && item.gapRequest !== undefined);
+  if (asked?.approvalId === undefined) throw new Error("the gap raised no install question");
+
+  // The inbox is opened from the keyboard and the question answered there.
+  await composer.fill("mở hộp thư");
+  await composer.press("Enter");
+  const dialog = page.getByRole("dialog");
+  const item = dialog.locator(`[data-inbox-waiting-key="install-approval:${asked.approvalId}"]`);
+  await expect(item.locator("[data-inbox-install-gap]")).toContainText("Vẽ biểu đồ cho dự án", { timeout: 20_000 });
+  await dialog.locator(`[data-inbox-install-approve="${asked.approvalId}"]`).press("Enter");
+  await expect(dialog.locator('[data-inbox-status="done"]')).toContainText("Đã cài Dashboard 1.0.0", { timeout: 30_000 });
+  expect((await installed(request))[0]).toMatch(/^1\.0\.0@/);
+  // The conversation goes on by itself, without the request being said again.
+  await dialog.press("Escape");
+  await expect(page.getByRole("article")).not.toHaveCount(2, { timeout: 30_000 });
+});

@@ -82,7 +82,10 @@ describe("a reach-expansion plan", () => {
 
   it("needs at least one step and at least one provided capability for every option", () => {
     expect(reachExpansionPlanSchema.safeParse({ ...plan, recommended: { ...recommended, actions: [] } }).success).toBe(false);
-    expect(reachExpansionPlanSchema.safeParse({ ...plan, recommended: { ...recommended, provides: [] } }).success).toBe(false);
+    // A package that does not say what it provides is identified by its source; without one the option is nothing.
+    expect(reachExpansionPlanSchema.safeParse({ ...plan, recommended: { ...recommended, provides: [] } }).success).toBe(true);
+    const { acquisition: _source, ...unnamed } = { ...recommended, provides: [], actions: [{ kind: "enable" as const, summary: "Turn it on" }] };
+    expect(reachExpansionPlanSchema.safeParse({ ...plan, recommended: unnamed }).success).toBe(false);
   });
 
   it("names the verifiable source of anything it installs", () => {

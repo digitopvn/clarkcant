@@ -74,6 +74,9 @@ import { checkForUpdates } from "../update-checks.ts";
 import { type ModelTurn, createModelTurn } from "../model-turn.ts";
 import { writeCurrentAlias, writeModelPool } from "../model-registry.ts";
 import { createAutomationTools } from "../automation-tools.ts";
+import { packageInstallDepsOf } from "../application/package-install.ts";
+import { queryCapabilityGraph } from "../capability-graph.ts";
+import { createRequestCapabilityTool } from "../request-capability-tool.ts";
 import { controlApp, createNodeTools, createRememberTool, createSearchDirectoryTool, type CommandToolDeps, type ControlAppDeps } from "../node-tools.ts";
 import { mediaPolicyFromEnv } from "../media-views.ts";
 import { extractPdfText } from "../pdf-text.ts";
@@ -2087,6 +2090,21 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
           createdAt: instantSchema.parse(new Date().toISOString()),
         },
       };
+    }
+
+    /*
+     * A capability gap closed by adding a package, through the same tool a model calls: the host asks in the inbox and
+     * installs nothing until the person answers there.
+     */
+    if (/thêm khả năng vẽ biểu đồ|add a charting capability/i.test(input.text)) {
+      const tool = createRequestCapabilityTool({
+        packages: packageInstallDepsOf(deps.services()),
+        conversationId: input.conversationId,
+        findCapabilities: (ask) =>
+          queryCapabilityGraph(deps.services(), ask, () => instantSchema.parse(new Date().toISOString())),
+      });
+      const answer = await tool.execute({ need: "charts", goal: "Vẽ biểu đồ cho dự án", packageId: "com.acme.dashboard" });
+      return { text: answer.text, block: { type: "text", format: "plain", content: answer.text, streaming: false } };
     }
 
     /*

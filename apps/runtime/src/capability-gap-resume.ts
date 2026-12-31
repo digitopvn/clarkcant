@@ -1,0 +1,81 @@
+import { isUsable, nowInstant } from "@clarkcant/contracts";
+import { activeGeneration, getCapability, packageProvidedCapabilities } from "@clarkcant/core";
+
+import type { GapAsk } from "./application/package-install.ts";
+import type { InstallApprovalDecisionOutcome } from "./application/install-approval.ts";
+import { continueConversationAfterInteraction, type ContinuationServices } from "./continue-after-interaction.ts";
+import type { NodeServices } from "./services.ts";
+
+/**
+ * Carrying a task on after the person answered the question a capability gap raised.
+ *
+ * What was installed is checked before the model is told it can go on, and a refusal or a failure is said as one, so
+ * the task never resumes on a capability that is not there.
+ */
+
+export type GapResumeServices = ContinuationServices & Partial<Pick<NodeServices, "serviceHost">>;
+
+/** Why the installed package cannot be used yet, or undefined when it can. */
+async function notReady(
+  services: GapResumeServices,
+  answer: Extract<InstallApprovalDecisionOutcome, { ok: true; decision: "granted" }>,
+): Promise<string | undefined> {
+  const { db, identity } = services.runtime;
+  const registry = { db, nodeId: identity.nodeId };
+  const active = activeGeneration(
+    { ...registry, now: nowInstant, newId: services.conductor.newId },
+    answer.packageId,
+    identity.nodeId,
+  );
+  if (active === undefined || active.version !== answer.version) return "the installed version is not the active one";
+  if (answer.pendingCapabilities.length > 0) {
+    return `the user still has to approve ${answer.pendingCapabilities.map((pending) => pending.ref).join(", ")}`;
+  }
+  await services.serviceHost?.reconcile();
+  const stopped = (services.serviceHost?.status() ?? []).find(
+    (service) => service.packageId === answer.packageId && service.state !== "running",
+  );
+  if (stopped !== undefined) return `its service is ${stopped.state}`;
+  const unusable = packageProvidedCapabilities(registry)
+    .filter((entry) => entry.generation === active.generationId)
+    .filter((entry) => {
+      const descriptor = getCapability(registry, entry.ref, identity.nodeId);
+      return descriptor === undefined || !isUsable(descriptor.readiness);
+    });
+  return unusable.length === 0 ? undefined : `${unusable.map((entry) => entry.ref).join(", ")} is not ready to use`;
+}
+
+export async function resumeAfterGapDecision(
+  services: GapResumeServices,
+  input: { approvalId: string; packageId: string; gap: GapAsk; answer: InstallApprovalDecisionOutcome },
+): Promise<void> {
+  const { runtime } = services;
+  const { gap, answer, packageId } = input;
+  let text: string;
+  let note: string;
+  if (answer.ok && answer.decision === "denied") {
+    text = `Người dùng không đồng ý cài ${packageId}.`;
+    note =
+      "Người dùng đã từ chối. Đừng xin lại gói này cho việc đang làm; làm phần làm được mà không cần nó và nói rõ phần nào chưa làm.";
+  } else if (answer.ok && answer.decision === "granted") {
+    const why = await notReady(services, answer);
+    text = `Người dùng đã đồng ý cài ${packageId}.`;
+    note =
+      why === undefined
+        ? "Gói đã cài và đã kiểm tra là dùng được. Làm tiếp việc người dùng đã yêu cầu; đừng bắt họ nói lại."
+        : `Gói đã cài nhưng chưa dùng được: ${why}. Nói đúng như vậy, đừng nhận là đã xong việc.`;
+  } else {
+    text = `Cài ${packageId} không thành công.`;
+    note = `Không cài được (${answer.ok ? "unknown" : answer.code}). Nói thật là chưa làm được và phần nào vẫn làm được.`;
+  }
+  await continueConversationAfterInteraction(services, {
+    conversationId: gap.conversationId,
+    principal: { principalId: runtime.identity.ownerPrincipalId, kind: "user", nodeId: runtime.identity.nodeId },
+    at: nowInstant(),
+    offer: { approvalId: input.approvalId },
+    ...(gap.origin === undefined ? {} : { origin: gap.origin }),
+    text,
+    note,
+    data: `Mục tiêu Clark đã nêu khi hỏi: ${gap.goal}`,
+  });
+}

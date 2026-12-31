@@ -1,7 +1,9 @@
 import {
   canonicalReach,
+  consentDoesNotCover,
   declaredReachIsEmpty,
   nowInstant,
+  reachConsentFor,
   riskLaneFor,
   unloadedFacetKinds,
   type DirectoryEntry,
@@ -27,6 +29,7 @@ import {
   localFilesUnchanged,
   type PackageInstallDeps,
 } from "./package-install.ts";
+import { acquisitionOptionFor } from "../capability-gap-plan.ts";
 import { newPartsOf } from "../package-new-parts.ts";
 import { reachChangeAgainstInstalled } from "../package-reach-change.ts";
 import { readNodeDirectory } from "./widget-dev-store.ts";
@@ -128,6 +131,7 @@ export function listPendingInstallApprovals(
         ...(reachChange === undefined ? {} : { reachChange }),
         ...(unreadFields === undefined ? {} : { unreadFields }),
         ...(notLoaded.length === 0 ? {} : { notLoaded }),
+        ...(asked.gap === undefined ? {} : { gapRequest: { goal: asked.gap.goal } }),
         description: row.operation_description,
         operationDigest: row.operation_digest,
         requestedAt: row.requested_at as InstallApprovalItem["requestedAt"],
@@ -234,6 +238,32 @@ export async function decideInstallApproval(
     if (sourceChanged !== undefined) {
       audit("refused", { code: sourceChanged.code });
       return { ok: false, ...sourceChanged };
+    }
+  }
+
+  /*
+   * A gap question is also bound to the plan it was asked with: a yes covers what that plan reached, so a listing that
+   * now reaches further is a new question even where the artifact digest did not change.
+   */
+  if (input.decision === "granted" && asked.gap !== undefined) {
+    const plan = asked.gap.plan;
+    const consent = reachConsentFor(plan, { candidateId: plan.recommended.candidateId, scope: "once", decidedAt: nowInstant() });
+    const entry = listedEntry(readNodeDirectory(runtime.dataDir), asked.packageId, asked.version);
+    const option = entry === undefined ? undefined : acquisitionOptionFor(entry, runtime.identity.nodeId);
+    const why =
+      typeof consent === "string"
+        ? consent
+        : option === undefined
+          ? "the listing can no longer be read as a plan"
+          : consentDoesNotCover(consent, { planId: plan.planId, option });
+    if (why !== undefined) {
+      audit("refused", { code: "REACH_CHANGED" });
+      return {
+        ok: false,
+        status: 409,
+        code: "REACH_CHANGED",
+        message: `${asked.packageId}@${asked.version} is no longer what you were asked about (${why}), so nothing was installed; ask again`,
+      };
     }
   }
 
