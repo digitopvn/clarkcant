@@ -15,7 +15,7 @@ import {
 } from "@clarkcant/storage";
 
 import { stopHolding } from "./application/emergency-stop.ts";
-import { sweepDeliveries } from "./delivery-router.ts";
+import { inboxQuiet, sweepDeliveries } from "./delivery-router.ts";
 import { grantCovering, queueDelegate } from "./delegation.ts";
 import { type HostText, hostText, ownerHostText, type SignalOrigin } from "./host-text.ts";
 import { peerName } from "./machine-names.ts";
@@ -337,18 +337,20 @@ export function startAutomationService(
       case "remind": {
         // Said before it is marked, so a node that stops in between says it again rather than never.
         say(prepared.intent.conversationId, words.remind(prepared.intent.summary, prepared.message));
-        tryRecordNodeNotice(services, {
-          sourceKind: "automation",
-          category: "message",
-          severity: "info",
-          title: prepared.intent.summary,
-          body: prepared.message,
-          conversationId: prepared.intent.conversationId,
-          subject: { kind: "conversation", conversationId: prepared.intent.conversationId },
-          // The run is one per (automation, signal), and a timer's signal is one per slot: one notice per time it came due.
-          dedupKey: `automation:${run.runId}`,
-          at: now(),
-        });
+        if (!inboxQuiet(prepared.intent, "reminded")) {
+          tryRecordNodeNotice(services, {
+            sourceKind: "automation",
+            category: "message",
+            severity: "info",
+            title: prepared.intent.summary,
+            body: prepared.message,
+            conversationId: prepared.intent.conversationId,
+            subject: { kind: "conversation", conversationId: prepared.intent.conversationId },
+            // The run is one per (automation, signal), and a timer's signal is one per slot: one notice per time it came due.
+            dedupKey: `automation:${run.runId}`,
+            at: now(),
+          });
+        }
         settleIntentRun(deps, run.runId, "reminded");
         return;
       }
@@ -385,17 +387,19 @@ export function startAutomationService(
         const elsewhere = prepared.executionNodeId === nodeId ? undefined : peerName(deps.db, prepared.executionNodeId, ownerHostText(services.runtime));
         const text = words.started(prepared.intent.summary, because, elsewhere);
         say(prepared.intent.conversationId, text);
-        tryRecordNodeNotice(services, {
-          sourceKind: "automation",
-          category: "message",
-          severity: "info",
-          title: prepared.intent.summary,
-          body: text,
-          conversationId: prepared.intent.conversationId,
-          subject: automationSubject(prepared.intent, prepared.taskId),
-          dedupKey: `automation:${run.runId}`,
-          at: now(),
-        });
+        if (!inboxQuiet(prepared.intent, "succeeded")) {
+          tryRecordNodeNotice(services, {
+            sourceKind: "automation",
+            category: "message",
+            severity: "info",
+            title: prepared.intent.summary,
+            body: text,
+            conversationId: prepared.intent.conversationId,
+            subject: automationSubject(prepared.intent, prepared.taskId),
+            dedupKey: `automation:${run.runId}`,
+            at: now(),
+          });
+        }
         if (prepared.executionNodeId !== deps.nodeId) {
           // Handed over in the same write that marked it started; the peer's answer settles it here.
           services.peerDelivery?.kick();

@@ -25,6 +25,7 @@ import { createChannelAdapterRegistry } from "../src/channels/channel-adapter-re
 import { startChannelService } from "../src/channels/channel-service.ts";
 import { bindChannelSpace, createExternalConnection } from "../src/channels/channel-setup.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { taskDispatchReports } from "../src/task-reporting.ts";
 import { type FakeChannelAdapter, createFakeChannelAdapter } from "./fake-channel-adapter.ts";
 
 /** A standing request's result, told to the channel its envelope names: once, only there, and truthfully. */
@@ -348,5 +349,51 @@ describe("delivery of a standing request's result", () => {
       },
     );
     expect(changed).toMatchObject({ ok: false, code: "AUTOMATION_WIDENING" });
+  });
+});
+
+describe("narrowing what a standing request leaves in the inbox", () => {
+  const settle = (outcome: "succeeded" | "failed" | "uncertain", taskId: string): void =>
+    taskDispatchReports(services).onSettled({ taskId, conversationId: CONVERSATION, outcome, message: `result of ${taskId}` });
+
+  it("keeps a reminder out of the inbox, and still says it in the conversation", async () => {
+    expect(await create(reminder([{ channel: "inbox", on: ["failed"] }]))).toContain("inbox only for failed");
+    clock += 61_000;
+    await tick();
+
+    expect(conversationText()).toContain("the private reminder text");
+    expect(notices()).toEqual([]);
+    expect(adapter.sends).toEqual([]);
+    const [intent] = listPersistentIntents(services.runtime.db, services.runtime.identity.ownerPrincipalId);
+    expect(intent?.envelope?.allowedEffects).not.toContain("communication");
+  });
+
+  it("leaves a reminder in the inbox when reports were asked for", async () => {
+    await create(reminder([{ channel: "inbox", on: ["report"] }]));
+    clock += 61_000;
+    await tick();
+    expect(notices()).toHaveLength(1);
+  });
+
+  it("drops a run's success from the inbox but never its failure or unknown outcome, and keeps the result", async () => {
+    await create(reminder([{ channel: "inbox", on: ["failed"] }]));
+    for (const index of [1, 2, 3]) insertReminded(index);
+
+    settle("succeeded", "task_past_1");
+    expect(notices()).toEqual([]);
+    expect(conversationText()).toContain("result of task_past_1");
+
+    settle("failed", "task_past_2");
+    settle("uncertain", "task_past_3");
+    expect(notices()).toHaveLength(2);
+  });
+
+  it("lets only the owner's own message narrow it, or change it afterwards", async () => {
+    expect(await create(reminder([{ channel: "inbox", on: ["failed"] }]), "cli-api")).toContain("Not set up");
+    expect(await create(reminder([{ channel: "conversation", on: ["failed"] }]))).toContain("Not set up");
+    await create(reminder([{ channel: "inbox", on: ["failed"] }]));
+    const [intent] = listPersistentIntents(services.runtime.db, services.runtime.identity.ownerPrincipalId);
+    const changed = await call("update_automation", { intentId: intent!.intentId, message: "other words" }, "cli-api");
+    expect(changed).toContain("Not changed");
   });
 });

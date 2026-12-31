@@ -3,6 +3,7 @@ import { basename, isAbsolute, posix, resolve, win32 } from "node:path";
 
 import { calendarScheduleSchema, deliveryOutcomeSchema, deliveryTargetSchema } from "@clarkcant/contracts";
 import type {
+  DeliveryOutcome,
   AutomationSchedule,
   DeliveryTarget,
   EffectCategory,
@@ -163,7 +164,9 @@ function describe(intent: PersistentIntent, runs: readonly { state: string; crea
     target.kind === "channel" ? [`${target.target} on ${target.on.join("/")} as “${target.label ?? ""}”`] : [],
   );
   const sends = channels.length === 0 ? "" : ` · sends a status line to ${channels.join(", ")}`;
-  return `- ${intent.intentId} · ${intent.state} · ${intent.summary}\n  when ${describeWhen(intent)} → ${describeDo(intent.do, Boolean(intent.namedProject))}${sends} · ${lately}${reason}${next}`;
+  const narrowed = (intent.envelope?.deliveryTargets ?? []).find((target) => target.kind === "inbox");
+  const inbox = narrowed === undefined ? "" : ` · inbox only for ${narrowed.on.join("/")}, failures and questions`;
+  return `- ${intent.intentId} · ${intent.state} · ${intent.summary}\n  when ${describeWhen(intent)} → ${describeDo(intent.do, Boolean(intent.namedProject))}${inbox}${sends} · ${lately}${reason}${next}`;
 }
 
 function readMatch(raw: unknown): { ok: true; match: MatchCondition[] } | { ok: false; text: string } {
@@ -523,18 +526,19 @@ function saysName(words: string, name: string): boolean {
 }
 
 /**
- * The channels a new automation is to tell. Only the owner asking in their own message names one, by its id, its space
+ * Where a new automation is to tell how it went. `inbox` narrows which routine outcomes leave an inbox entry, on the
+ * owner's own message. For a channel, only the owner asking in their own message names one, by its id, its space
  * or, when only one is bound there, its provider: a connected channel is not permission to send there, and a channel
  * the model picked by itself is not the owner's choice.
  */
 function readDelivery(
   deps: AutomationToolDeps,
   raw: unknown,
-): { ok: true; targets?: Extract<DeliveryTarget, { kind: "channel" }>[] } | { ok: false; text: string } {
+): { ok: true; targets?: Extract<DeliveryTarget, { kind: "channel" }>[]; inbox?: DeliveryOutcome[] } | { ok: false; text: string } {
   if (raw === undefined || (Array.isArray(raw) && raw.length === 0)) return { ok: true };
   const words = ownerAsking(deps);
   if (words === undefined) {
-    return { ok: false, text: "Not set up: only the owner, asking in their own message, can have results sent to a channel." };
+    return { ok: false, text: "Not set up: only the owner, asking in their own message, can choose where results are told. Leave deliverTo out." };
   }
   const usable = activeChannelBindings(deps.db).filter((binding) => {
     const connection = getExternalConnection(deps.db, binding.connectionRef);
@@ -546,8 +550,18 @@ function readDelivery(
       : `Bound channels: ${usable.map((binding) => `${binding.bindingId} (${binding.provider} ${binding.spaceKind} ${binding.externalSpaceId})`).join(", ")}.`;
   if (!Array.isArray(raw) || raw.length > 8) return { ok: false, text: "deliverTo is a list of up to 8 { channel, on }" };
   const targets: Extract<DeliveryTarget, { kind: "channel" }>[] = [];
+  let inbox: DeliveryOutcome[] | undefined;
   for (const entry of raw) {
     const { channel, on } = (typeof entry === "object" && entry !== null ? entry : {}) as Record<string, unknown>;
+    if (channel === "conversation") {
+      return { ok: false, text: "Not set up: this conversation always gets every result and cannot be narrowed. Leave that entry out." };
+    }
+    if (channel === "inbox") {
+      const chosen = deliveryTargetSchema.safeParse({ kind: "inbox", on });
+      if (!chosen.success) return { ok: false, text: `Not set up: on lists what to send, from ${DELIVER_OUTCOMES.join(", ")}.` };
+      inbox = [...new Set([...(inbox ?? []), ...chosen.data.on])];
+      continue;
+    }
     const binding = usable.find((candidate) => candidate.bindingId === channel);
     if (binding === undefined) return { ok: false, text: `Not set up: ${String(channel)} is not a bound channel. ${known}` };
     const soleOfProvider = usable.filter((candidate) => candidate.provider === binding.provider).length === 1;
@@ -564,7 +578,7 @@ function readDelivery(
     }
     targets.push(parsed.data);
   }
-  return { ok: true, targets };
+  return { ok: true, targets, ...(inbox && { inbox }) };
 }
 
 function projectRequest(deps: AutomationToolDeps, schedule: AutomationSchedule | undefined, action: IntentAction) {
@@ -784,14 +798,15 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
             type: "array",
             maxItems: 8,
             description:
-              "Only when the user asked for results to be sent to a messaging channel. A short status line is sent there, " +
-              "never the result itself.",
+              "Only when the user asked where to be told. channel \"inbox\" narrows which successes and reminders leave an inbox " +
+              "entry and notification (failures and questions always do; the conversation always gets the result). A bound " +
+              "messaging channel gets a short status line, never the result itself.",
             items: {
               type: "object",
               additionalProperties: false,
               required: ["channel", "on"],
               properties: {
-                channel: { type: "string", description: "The bound channel's id (chb_…). A wrong id answers with the bound ones." },
+                channel: { type: "string", description: "\"inbox\", or the bound channel's id (chb_…). A wrong id answers with the bound ones." },
                 on: { type: "array", minItems: 1, items: { type: "string", enum: [...DELIVER_OUTCOMES] }, description: "report: a reminder or a scheduled run that succeeded." },
               },
             },
@@ -878,6 +893,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           ...(localProjectRequest && { localProjectRequest }),
           ...(namedProject && { namedProject }),
           ...(delivery.targets && { channelDelivery: delivery.targets }),
+          ...(delivery.inbox && { inboxDelivery: delivery.inbox }),
           principalId: deps.principalId,
           conversationId: deps.conversationId,
           summary,
@@ -955,12 +971,13 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         const intentId = typeof params.intentId === "string" ? params.intentId.trim() : "";
         if (intentId === "") return refused("INTENT_ID_REQUIRED", "intentId is required; call list_automations to see the ids.", "Call list_automations for the ids.");
         const change: AutomationChange = {};
-        // What a delivering automation says leaves this machine, so only its owner changes it. Anyone may quiet it.
+        // Where an automation is told was the owner's choice, and what it sends to a channel leaves this machine, so only
+        // the owner changes it. Anyone may pause or remove it.
         const held = getPersistentIntent(deps.db, intentId);
         const quieting = (params.change === "pause" || params.change === "remove") &&
           ["summary", "match", "goal", "message"].every((key) => params[key] === undefined);
         if (held?.envelope?.deliveryTargets !== undefined && !quieting && ownerAsking(deps) === undefined) {
-          return refused("OWNER_ONLY", "Not changed: it sends to a channel, so only the owner, asking in their own message, can change it. It can be paused or removed.", "Pause or remove it, or ask the owner to change it.");
+          return refused("OWNER_ONLY", "Not changed: its owner chose where it is told, so only the owner, asking in their own message, can change it. It can be paused or removed.", "Pause or remove it, or ask the owner to change it.");
         }
         if (params.change === "pause") change.state = "paused";
         else if (params.change === "resume") change.state = "active";

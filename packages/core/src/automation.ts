@@ -14,6 +14,7 @@ import {
   SIGNAL_PAYLOAD_MAX_BYTES,
   automationScheduleSchema,
   envelopeWidening,
+  type DeliveryOutcome,
   type DeliveryTarget,
   executionEnvelopeSchema,
   intentActionSchema,
@@ -622,6 +623,11 @@ export interface AutomationInput {
    * the owner asked for it: naming a channel puts it, and the `communication` effect, in the envelope.
    */
   channelDelivery?: Extract<DeliveryTarget, { kind: "channel" }>[];
+  /**
+   * Which routine outcomes still leave an inbox entry, when the owner narrowed it. Absent, all of them do; failures and
+   * anything waiting for the person always do. Set only here, never by an edit.
+   */
+  inboxDelivery?: DeliveryOutcome[];
 }
 
 export type AutomationResult = { ok: true; intent: PersistentIntent } | { ok: false; code: string; message: string };
@@ -712,16 +718,21 @@ export function createAutomation(
   // Derived after validation, so only a well-formed action is ever looked up on disk.
   const reach = intentEnvelope(deps.nodeId, parsed.data.do);
   const channels = input.channelDelivery ?? [];
-  const envelope: ExecutionEnvelope =
-    channels.length === 0
-      ? reach
+  const targets: DeliveryTarget[] = [
+    ...(input.inboxDelivery === undefined ? [] : [{ kind: "inbox" as const, on: input.inboxDelivery }]),
+    // The words a channel is sent are the ones set here: an edit of the summary does not reach the channel.
+    ...channels.map((target) => ({ ...target, label: parsed.data.summary.slice(0, 200) })),
+  ];
+  const envelope: ExecutionEnvelope = {
+    ...reach,
+    ...(channels.length === 0
+      ? {}
       : {
-          ...reach,
           connections: [...new Set(channels.map((target) => target.connectionId))],
           allowedEffects: [...new Set<ExecutionEnvelope["allowedEffects"][number]>([...reach.allowedEffects, "communication"])],
-          // The words a channel is sent are the ones set here: an edit of the summary does not reach the channel.
-          deliveryTargets: channels.map((target) => ({ ...target, label: parsed.data.summary.slice(0, 200) })),
-        };
+        }),
+    ...(targets.length === 0 ? {} : { deliveryTargets: targets }),
+  };
   const unusable = envelopeProblem(envelope);
   if (unusable !== undefined) return { ok: false, code: "AUTOMATION_INVALID", message: unusable };
   const intent: PersistentIntent = { ...parsed.data, envelope };

@@ -3,12 +3,13 @@ import { createHash } from "node:crypto";
 import type { Instant, MessageBlock, MessageRecord, RouteRejectionCode } from "@clarkcant/contracts";
 
 import { managedBranchFor } from "@clarkcant/project-work";
-import { codingAgentRunForTask, getTask, messageById } from "@clarkcant/storage";
+import { codingAgentRunForTask, getIntentRunByTask, getPersistentIntent, getTask, messageById } from "@clarkcant/storage";
 
 import { releaseFollowUps } from "./coding-agents/follow-up.ts";
 import { codingAgentOf } from "./coding-agents/task-scope.ts";
 import { agentTexts } from "./coding-agents/texts.ts";
 import { offerDashboardReview } from "./dashboard-review.ts";
+import { inboxQuiet } from "./delivery-router.ts";
 import { madeReadmeDraft } from "./delegated-inputs.ts";
 import { reportDelegatedOutcome, reportDelegatedStatus } from "./delegation.ts";
 import { unknownEffectsNotice } from "./effect-notices.ts";
@@ -144,7 +145,9 @@ export function taskDispatchReports(
       } catch (cause) {
         process.stderr.write(`inbox: could not read the effects of task ${taskId} (${cause instanceof Error ? cause.message : String(cause)})\n`);
       }
-      tryRecordNodeNotice(services, effectNotice ?? workerSettledNotice({ taskId, conversationId, outcome, message: review?.summary ?? restored ?? draft + message, ...(reason === undefined || review ? {} : { reason }), at, language }));
+      const standing = outcome === "succeeded" ? getIntentRunByTask(services.runtime.db, taskId) : undefined;
+      const quiet = standing !== undefined && inboxQuiet(getPersistentIntent(services.runtime.db, standing.intentId), "succeeded");
+      if (effectNotice !== undefined || !quiet) tryRecordNodeNotice(services, effectNotice ?? workerSettledNotice({ taskId, conversationId, outcome, message: review?.summary ?? restored ?? draft + message, ...(reason === undefined || review ? {} : { reason }), at, language }));
       // A task a peer handed over is answered there too, which is how its own task settles.
       const { runtime, conductor } = services;
       // Its owner reads the answer, so it says this node's own reasons as this node's owner is told them, in English: the
