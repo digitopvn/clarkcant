@@ -107,6 +107,7 @@ The core of the stable surface is:
 | POST | `/signals/github` | a GitHub webhook delivery, signed with the webhook secret instead of the token — see below |
 | POST | `/signals/webhook/{source}` | `{ id, topic, payload?, subject?, occurredAt? }` signed with that source's secret instead of the token — see below |
 | GET | `/automations` | – the standing requests set up in conversation, each with its recent runs |
+| POST | `/automations/{intentId}/state` | `{ state: active \| paused \| removed }` – person only |
 | GET | `/suggestions?language=vi\|en` | – what to offer on the start screen, written in `language`, or in the saved interface language without it |
 | GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=` | – what the composer offers after `/` or `@` |
 | POST | `/stop` | – emergency stop |
@@ -243,6 +244,22 @@ The app uses these two routes to inspect and stop work, as do `clarkcant work` a
 |---|---|---|
 | GET | `/work` | List work on this node. Use its exact `workId` to stop one item. A terminal with no command running in it carries `idle: true`. |
 | POST | `/work/{id}/cancel` | `200 { workId, outcome }` with `requested`, `stopped`, `dequeued` or `already-ended`. `requested` means the owner accepted the signal. Refresh the work list or task status to confirm the outcome. An unknown ID returns `404 WORK_NOT_FOUND`. Multiple owners return `409 WORK_AMBIGUOUS` without signalling any of them. An unconfirmed request returns `409 WORK_STOP_FAILED`. |
+
+### What could help: the capability graph
+
+One read-only query over what a node already knows, for its owner: registered capabilities, the node's own tools, installed packages and the MCP servers they run, pi skills and extensions, indexed projects still inside an approved folder (by name, never path), coding agents installed on the node, and what paired nodes say they will run for this one. The agent's `find_capabilities` tool, `/capabilities <words>` in the composer, `clarkcant capabilities <words>` and this route all ask it.
+
+| Method | Path | Result |
+|---|---|---|
+| GET | `/capabilities/graph?need=&limit=&furthest=` | `{ version, need?, candidates, matched, providers }`. |
+
+- Each candidate is a `CapabilityCandidate`: source, form, availability, readiness when the registry holds it, what it would still require, and provenance (provider, origin, trust). Registry, tool, service and coding-agent records are `verified` (the host's own observation); package descriptions and peer answers are `publisher-claimed`; skill and extension entries are `unverified`. Project entries are `verified`.
+- Nothing in an answer grants, enables, connects or installs anything. No setting value, credential, token or file path is read into it, and secret-shaped text and machine paths (in a service error, for one) are redacted.
+- `need` is matched by words, ignoring case and Vietnamese diacritics; it is not a semantic search and does not translate. Without it, everything is listed.
+- Bounds: at most 40 candidates by default (`limit`, up to 100), 8 seconds, and `furthest` stops at a source (`granted`, `local`, `runtime`, `peer`, `package`). `providers` says which source answered, failed, timed out or was skipped, so a short list is not read as a complete one. No folder is scanned. The `/capabilities` card names each row's kind in the person's language; what a package or skill says about itself stays in its own words.
+- A paired node cannot read this route. It gets only `GET /peers/capabilities`, from its owner's allowance.
+- Relationships between entries (which resource provides what) are not stored or returned beyond `provides` and `location`.
+- Not searched yet: other host resources, local command-line tools, plugins, skills or MCP servers inside another agent runtime, the Marketplace and other directories, and the Internet.
 
 ### Workspace, scenes and references
 
@@ -1368,8 +1385,10 @@ service of your own. It is recorded before anything is matched, then answered ag
 set up by saying "when X happens, do Y" to Clark. A topic is dotted lower-case words (`build.finished`); the payload is
 at most 64 KB; the same `(source.sourceId, dedupeKey)` sent again is answered `200` with the signal already recorded,
 so a sender that retries never starts the work twice. `timer` and `system` sources are the node's own and are refused
-with `403 SOURCE_RESERVED`. Automations are created, paused, resumed and removed in conversation; `/automations` only
+with `403 SOURCE_RESERVED`. Automations are created and edited in conversation; the person can also pause, resume or remove one from the `/automations` card. `GET /automations` only
 reads them.
+
+**List commands.** `/processes`, `/automations` and `/projects` answer with a host card: running or waiting work with Stop (also on `/sessions`), automations with Pause, Resume and Remove, and indexed projects with the approved folders (read only). `/inbox` and `/memory` open the inbox and Memory settings. A whole sentence such as "show my automations" asks the same, typed or spoken. The card is what was true when it was asked for. Resume on a scheduled project edit works from the card while the message that asked for it can still be read; otherwise the card offers no Resume and says why.
 
 ```bash
 curl -X POST localhost:8765/signals -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{
@@ -2583,6 +2602,7 @@ with `node apps/cli/src/main.ts` or `pnpm clarkcant`.
 | `clarkcant conversations` / `new [title]` | list conversations, or start one |
 | `clarkcant read <id> [--window latest\|oldest] [--after <n>] [--before <n>] [--limit <n>]` | one page of a conversation, the newest unless another is asked for |
 | `clarkcant inbox` | what waits for you, and the notices; approvals are decided in the app |
+| `clarkcant capabilities [words] [--limit n]` | what is already here that could help with those words |
 | `clarkcant work [--all] [-c <id>]` / `work stop <workId>` | background work, or stop one piece of it |
 | `clarkcant answer <conversationId> <questionId> [text] [--option <id>]... [--yes \| --no]` | answers a question Clark asked, recorded as given by a program. Refused, with nothing sent, in a shell Clark started |
 | `clarkcant stop` | emergency stop; new automations and tasks wait until resumed |

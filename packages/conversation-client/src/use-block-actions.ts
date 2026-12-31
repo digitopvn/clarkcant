@@ -442,7 +442,7 @@ export function submitCredentialSave(
 
 /** What a press on a command card needs, without React: `useBlockActions` wires it to its state. */
 export interface CommandPressDeps {
-  client: Pick<GatewayClient, "writePreference" | "startWidgetDevSession" | "forgetWidgetDevFolder" | "nodeOnThisMachine" | "revokePermissionGrant">;
+  client: Pick<GatewayClient, "writePreference" | "startWidgetDevSession" | "forgetWidgetDevFolder" | "nodeOnThisMachine" | "revokePermissionGrant" | "cancelWork" | "setAutomationState">;
   conversationId: string | undefined;
   t: (key: MessageKey) => string;
   /** The next attempt: one count for every press on every card, so a later press is always a later attempt. */
@@ -570,6 +570,26 @@ export function commandPresses(deps: CommandPressDeps): CommandPresses {
         void client.forgetWidgetDevFolder(action.root).then(
           (result) => settleThis({ status: "done", message: forgetOutcomeMessage(result, t) }),
           (error: unknown) => settleThis(forgetRefused(error, t)),
+        );
+        return;
+      case "stop-work":
+        settleThis({ status: "pending" });
+        void client.cancelWork(action.workId).then(
+          // "requested" is not "stopped": the owner of the work has not confirmed its end.
+          (result) =>
+            settleThis({
+              status: "done",
+              message: t(`commandCard.work.${result.outcome}`),
+              now: result.outcome === "requested" ? "stopping" : result.outcome === "already-ended" ? "ended" : "stopped",
+            }),
+          (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.work.failed"), { reason: refusalReason(error) }) }),
+        );
+        return;
+      case "set-automation":
+        settleThis({ status: "pending" });
+        void client.setAutomationState(action.intentId, action.state).then(
+          () => settleThis({ status: "done", message: t(`commandCard.automation.${action.state}`), now: action.state }),
+          (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.automation.failed"), { reason: refusalReason(error) }) }),
         );
         return;
       case "revoke-permission":

@@ -21,7 +21,7 @@ import {
   projectInstructionsProblems,
 } from "@clarkcant/contracts";
 
-import { OPTION_SEPARATOR, answerCommand, inboxCommand, readCommand, workCommand } from "./conversation-commands.ts";
+import { OPTION_SEPARATOR, answerCommand, capabilitiesCommand, inboxCommand, readCommand, workCommand } from "./conversation-commands.ts";
 import { webCommand } from "./web-command.ts";
 
 /**
@@ -78,6 +78,7 @@ Commands:
   read <conversationId> [--window latest|oldest] [--after <n>] [--before <n>] [--limit <n>]
                                        Print a page of a conversation, the newest unless asked otherwise
   inbox                                What is waiting for you, and the notices
+  capabilities [words] [--limit n]     What is already here that could help with those words
   work [--all] [-c <id>]               Background work; --all includes what finished
   work stop <workId>                   Stop one piece of background work
   answer <conversationId> <questionId> [text] [--option <id>]... [--yes | --no]
@@ -336,8 +337,9 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       case "read":
       case "inbox":
       case "work":
+      case "capabilities":
       case "answer": {
-        const commands = { read: readCommand, inbox: inboxCommand, work: workCommand, answer: answerCommand };
+        const commands = { capabilities: capabilitiesCommand, read: readCommand, inbox: inboxCommand, work: workCommand, answer: answerCommand };
         return await commands[command]({
           rest,
           flags,

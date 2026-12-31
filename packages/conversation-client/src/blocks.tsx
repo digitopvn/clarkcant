@@ -906,7 +906,8 @@ export type FolderEntryReason = "browser" | "remote-node" | "dialog-failed";
  */
 export type CommandActionState = (
   | { status: "pending" }
-  | { status: "done"; message: string }
+  /** `now`: what the press left the row's subject as, so the card stops showing what it was. */
+  | { status: "done"; message: string; now?: "active" | "paused" | "removed" | "stopping" | "stopped" | "ended" }
   /**
    * `next: "retry"`: the press did not reach the node or got no answer in time, and sending it again is safe, so the
    * row offers Try again (`canRetry`). `root`: the folder a `/develop` start was for, so Try again starts that folder
