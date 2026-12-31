@@ -208,6 +208,12 @@ body {
 }
 /* The four suggestions land one after another instead of all at once. */
 .cc-chip-row > .cc-chip { animation-delay: calc(var(--cc-chip-index, 0) * 70ms + 120ms); }
+/*
+ * The start screen's Orb anchor does not enter. The canvas is placed and scaled from the anchor's box on screen, and an
+ * entrance transform shrinks and lowers that box, so a measurement taken during it left the Orb small. The anchor is
+ * invisible there; the first-run screen draws its Orb inside it, so that one still enters.
+ */
+.cc-shell:not([data-onboarding]) .cc-empty > .cc-hero-orb { animation: none; }
 
 /*
  * Header: identity and honest status. The gear is the only settings affordance.
