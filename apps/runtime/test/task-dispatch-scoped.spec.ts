@@ -369,6 +369,46 @@ describe("work nobody asked for in the conversation names what it may touch", ()
     expect(settled[1]).toContain("not a root this node owns");
   });
 
+  it("makes a standing run's worktree where a repository link was checked to lead, only inside what the node owns", async () => {
+    const { runtime, conductor } = testNode();
+    const owned = tempDir("cc-scoped-owned-");
+    const inside = makeRepo(owned, "target");
+    const foreign = makeRepo(tempDir("cc-scoped-foreign-"), "foreign");
+    symlinkSync(inside, join(owned, "linked"), "junction");
+    symlinkSync(foreign, join(owned, "escape"), "junction");
+    putPersistentIntent(conductor.db, {
+      intentId: "intent_1", principalId: "user_test", conversationId: "conv_1", state: "active", revision: 0,
+      when: { topic: "timer.fired" }, createdAt: conductor.now(), updatedAt: conductor.now(),
+      envelope: {
+        version: 1, allowedEffects: ["read", "local-write"],
+        resources: [inside, foreign].map((path) => ({ kind: "repository", path: realpathSync.native(path) })),
+      },
+    } as unknown as PersistentIntent);
+    const settled: string[] = [];
+    const sources: string[] = [];
+    const dispatcher = dispatcherFor({
+      conductor, projectRoots: () => [owned], ownedRoots: () => [owned],
+      worktreesDir: () => join(runtime.dataDir, "worktrees"),
+      onSettled: (input) => settled.push(input.message),
+      runWorker: async (options) => {
+        const tree = options.brief.projectRoots[0]!;
+        sources.push(realpathSync.native(git(tree, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim()));
+        return verifiedResult();
+      },
+    });
+    for (const name of ["linked", "escape"]) {
+      const task = dispatchedTask(conductor, runtime.identity.nodeId, {
+        origin: AUTOMATION, resources: [{ kind: "repository", path: join(owned, name) }],
+      });
+      const before = settled.length;
+      dispatcher.dispatch({ taskId: task.taskId, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: runtime.identity.nodeId });
+      await waitUntil(() => settled.length > before, 30_000);
+    }
+    expect(sources).toEqual([realpathSync.native(join(inside, ".git"))]);
+    expect(settled[1]).toContain("not a root this node owns");
+    expect(git(foreign, ["worktree", "list", "--porcelain"]).match(/^worktree /gm)).toHaveLength(1);
+  }, 60_000);
+
   it("keeps a person's own task on the node's folders when it named none", async () => {
     const { runtime, conductor } = testNode();
     const owned = tempDir("cc-scoped-owned-");
