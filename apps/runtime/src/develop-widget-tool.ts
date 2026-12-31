@@ -2,6 +2,7 @@ import { type TurnOrigin, type WidgetDevSessionView, widgetDevRootRefusedCode } 
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 
 import type { WidgetDevSessions } from "./application/widget-dev-sessions.ts";
+import { refused } from "./tool-outcome.ts";
 
 /**
  * "Work on the widget in ~/widgets/timer with me": a live widget authoring session from the conversation.
@@ -120,9 +121,9 @@ export function createDevelopWidgetTool(deps: DevelopWidgetToolDeps): ToolDefini
     promptSnippet: "develop_widget — live-develop a widget package from a folder, shown and reloaded in this conversation",
     execute: async (params: Record<string, unknown>): Promise<{ text: string; hostBlocks?: Record<string, unknown>[] }> => {
       const action = typeof params.action === "string" ? params.action : "";
-      if (!(ACTIONS as readonly string[]).includes(action)) return { text: `"${action}" is not an action here; use ${ACTIONS.join(", ")}.` };
+      if (!(ACTIONS as readonly string[]).includes(action)) return refused("UNKNOWN_ACTION", `"${action}" is not an action here; use ${ACTIONS.join(", ")}.`, "Call with one of the listed actions.");
       const sessions = deps.sessions();
-      if (sessions === undefined) return { text: "This node is not running widget dev sessions. Nothing was started." };
+      if (sessions === undefined) return refused("DEV_SESSIONS_UNAVAILABLE", "This node is not running widget dev sessions. Nothing was started.", "Tell the user this machine cannot run them.");
       const origin = deps.origin?.();
       // Only the person's own turn installs: a machine surface, an automation or a peer starts nothing here.
       if (PERSON_ONLY.includes(action as Action) && origin !== undefined && origin !== "person") {
@@ -156,7 +157,7 @@ export function createDevelopWidgetTool(deps: DevelopWidgetToolDeps): ToolDefini
 
       if (action === "start") {
         const root = typeof params.root === "string" ? params.root.trim() : "";
-        if (root === "") return { text: "Name the package folder as an absolute path. Nothing was started." };
+        if (root === "") return refused("FOLDER_REQUIRED", "Name the package folder as an absolute path. Nothing was started.", "Call again with an absolute path.");
         /*
          * The session places its widget in this conversation itself, once a generation runs: at once when the policy lets
          * the first build run, or later, when the person approves it in the inbox, which no turn is waiting for.
@@ -168,7 +169,7 @@ export function createDevelopWidgetTool(deps: DevelopWidgetToolDeps): ToolDefini
           ...(widgetId === undefined ? {} : { widgetId }),
         });
         if (started.ok) return { text: describeDevSession(started.value) };
-        if (started.code !== "ROOT_NOT_OWNED") return { text: `Not started: ${started.message}` };
+        if (started.code !== "ROOT_NOT_OWNED") return refused("DEV_SESSION_NOT_STARTED", `Not started: ${started.message}`, "Fix what the message names, then start again.");
         // A folder Clark may not watch is the person's to choose: the card is theirs to press, and Clark only names it.
         return {
           text:
@@ -179,7 +180,7 @@ export function createDevelopWidgetTool(deps: DevelopWidgetToolDeps): ToolDefini
       }
 
       const sessionId = typeof params.sessionId === "string" ? params.sessionId.trim() : "";
-      if (sessionId === "") return { text: "Name the session by the id start returned." };
+      if (sessionId === "") return refused("SESSION_ID_REQUIRED", "Name the session by the id start returned.", "Call again with the id start returned.");
       if (action === "status") {
         const view = sessions.get(sessionId);
         return { text: view === undefined ? `There is no widget dev session ${sessionId} on this node.` : describeDevSession(view) };
@@ -198,13 +199,13 @@ export function createDevelopWidgetTool(deps: DevelopWidgetToolDeps): ToolDefini
 
   async function place(sessions: WidgetDevSessions, sessionId: string, widgetId: string | undefined): Promise<{ text: string; hostBlocks?: Record<string, unknown>[] }> {
     const messageId = deps.messageId();
-    if (messageId === undefined) return { text: "The widget could not be placed: this turn has no message yet." };
+    if (messageId === undefined) return refused("NO_MESSAGE_YET", "The widget could not be placed: this turn has no message yet.", "Tell the user it was not placed and offer to try again.", true);
     const placed = await sessions.place(sessionId, {
       conversationId: deps.conversationId,
       messageId,
       ...(widgetId === undefined ? {} : { widgetId }),
     });
-    if (!placed.ok) return { text: `Not placed: ${placed.message}` };
+    if (!placed.ok) return refused("PLACE_FAILED", `Not placed: ${placed.message}`, "Check the session status, then place again.");
     return { text: `${placed.value.text}\n${describeDevSession(placed.value.session)}`, hostBlocks: placed.value.hostBlocks };
   }
 }

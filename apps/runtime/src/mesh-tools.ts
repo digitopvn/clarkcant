@@ -24,6 +24,7 @@ import { type MeshClient, type MeshServices, knownMachines, ownerMeshTexts, plac
 import { asksToStop, machineNamed, machinesGivenAsPlace, namesMachine } from "./mesh-words.ts";
 import { ownerProjectRequest } from "./scheduled-project-scope.ts";
 import { stopTaskForPerson } from "./task-stop.ts";
+import { refused } from "./tool-outcome.ts";
 
 /**
  * "Run this on the GPU machine" and "which machine is doing this?", typed or spoken.
@@ -49,7 +50,8 @@ const GIVABLE_EFFECTS: readonly EffectCategory[] = ["read", "local-write", "exte
 const NAMED_WITHIN_MESSAGES = 12;
 
 const HANDED_OVER = "End the turn now: the result is posted here when it comes. Do not poll, and never say it is done or start it again.";
-const refuse = (why: string): { text: string } => ({ text: `Nothing was started. ${why}` });
+const refuse = (why: string): { text: string; isError: true } =>
+  refused("MACHINE_WORK_NOT_STARTED", `Nothing was started. ${why}`, "Do what the sentence says before asking again.");
 const words = (value: unknown): string => (typeof value === "string" ? value.normalize().trim() : "");
 const now = (): Instant => new Date().toISOString() as Instant;
 
@@ -207,7 +209,7 @@ async function run(deps: MeshToolDeps, params: Record<string, unknown>): Promise
     case "asked":
       return { text: `${outcome.text} The question is waiting in their inbox. Say that nothing has started yet, and end the turn. Its id, for where_is_work only: ${outcome.taskId}.` };
     case "refused":
-      return { text: `Nothing was started. Tell the person this, as it is: ${outcome.text}` };
+      return refused("MACHINE_WORK_NOT_STARTED", `Nothing was started. Tell the person this, as it is: ${outcome.text}`, "Tell the person; do not retry unchanged.");
   }
 }
 
@@ -219,7 +221,7 @@ async function where(deps: MeshToolDeps, params: Record<string, unknown>): Promi
   if (taskId !== "") {
     const task = getTask(db, taskId);
     // Another conversation's work is only its owner's to ask about.
-    if (task === undefined || (task.conversationId !== deps.conversationId && deps.principalId !== identity.ownerPrincipalId)) return { text: say.noSuchTask };
+    if (task === undefined || (task.conversationId !== deps.conversationId && deps.principalId !== identity.ownerPrincipalId)) return refused("TASK_NOT_FOUND", say.noSuchTask, "Call where_is_work without an id to list the tasks.");
   }
   const shown = taskId === "" ? placementsIn(services, now, deps.conversationId) : [placementOf(services, now, taskId)].flatMap((one) => one ?? []);
   if (shown.length === 0) return { text: "No task of this conversation is running or was run on any machine." };
@@ -248,7 +250,7 @@ function ownersOwnMessage(deps: MeshToolDeps): string | undefined {
 /** Stop the one task another machine has, or was about to get: the same stop as the button, and as honest about it. */
 function stopThere(deps: MeshToolDeps, shown: readonly TaskPlacement[]): { text: string } {
   const services = deps.services();
-  if (ownersOwnMessage(deps) === undefined) return { text: "Nothing was stopped. Only the owner, typing or speaking to this machine, can stop work on one of their machines." };
+  if (ownersOwnMessage(deps) === undefined) return refused("OWNER_ONLY", "Nothing was stopped. Only the owner, typing or speaking to this machine, can stop work on one of their machines.", "Ask the owner to say it themselves.");
   const open = shown.filter((one) => !one.runsOn.here && !isTerminal(one.state));
   const [one, ...others] = open;
   if (one === undefined) {
@@ -257,7 +259,7 @@ function stopThere(deps: MeshToolDeps, shown: readonly TaskPlacement[]): { text:
   }
   if (others.length > 0) return { text: ["Nothing was stopped. Ask the person which one, then pass its id:", ...open.map(describe)].join("\n") };
   const outcome = stopTaskForPerson(services, now, one.taskId);
-  if (!outcome.ok) return { text: `Nothing was stopped: how it ended is not known. ${one.sentence}` };
+  if (!outcome.ok) return refused("STOP_UNCONFIRMED", `Nothing was stopped: how it ended is not known. ${one.sentence}`, "Ask again later with where_is_work.", true);
   const { tasks } = ownerHostText(services.runtime);
   const about = workOf(services.runtime.db, one.taskId);
   return { text: outcome.confirmed ? tasks.stopped(about) : tasks.stopRequested(about) };

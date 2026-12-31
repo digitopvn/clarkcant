@@ -142,7 +142,7 @@ describe("asking which machine is doing the work", { timeout: 60_000 }, () => {
   it("says so when there is no such work", async () => {
     const { home, onHome } = await twoMachines(nodes);
     expect(await useTool(home, onHome, says(home, onHome, "Máy nào đang chạy?"), "where_is_work", {})).toContain("No task of this conversation");
-    expect(await useTool(home, onHome, says(home, onHome, "Việc kia đâu?"), "where_is_work", { task: "task_nowhere" })).toBe("Không tìm thấy việc đó trên máy này.");
+    expect(await useTool(home, onHome, says(home, onHome, "Việc kia đâu?"), "where_is_work", { task: "task_nowhere" })).toContain("Không tìm thấy việc đó trên máy này.");
     expect(said(home, onHome)).toEqual([]);
   });
 });

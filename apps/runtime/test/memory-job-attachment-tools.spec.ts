@@ -112,7 +112,7 @@ describe("paging a long attachment", () => {
       mime: "text/plain", kind: "text", sizeBytes: bytes.byteLength, sha256: written.digest, blobPath: written.blobPath, createdAt: node.now(),
     });
     const tool = createReadAttachmentTool({ db: node.db as never, principalId: node.principalId, conversationId: "conv_week", dataDir });
-    expect((await tool.execute({ attachmentId: "att_emoji", limit: 1 })).text).toContain("\u{1F375}\n[đã lược bớt: tệp dài 4 ký tự, đã đọc từ 0 đến 2;");
+    expect((await tool.execute({ attachmentId: "att_emoji", limit: 1 })).text).toContain("\u{1F375}\n[truncated: the file has 4 characters, read from 0 to 2;");
   });
 
   it("reads on from the offset it reports", async () => {
@@ -124,7 +124,7 @@ describe("paging a long attachment", () => {
       mime: "text/plain", kind: "text", sizeBytes: bytes.byteLength, sha256: written.digest, blobPath: written.blobPath, createdAt: node.now(),
     });
     const tool = createReadAttachmentTool({ db: node.db as never, principalId: node.principalId, conversationId: "conv_week", dataDir });
-    expect((await tool.execute({ attachmentId: "att_page", limit: 4 })).text).toContain("abcd\n[đã lược bớt: tệp dài 10 ký tự, đã đọc từ 0 đến 4; đọc tiếp với offset 4]");
+    expect((await tool.execute({ attachmentId: "att_page", limit: 4 })).text).toContain("abcd\n[truncated: the file has 10 characters, read from 0 to 4; continue with offset 4]");
     expect((await tool.execute({ attachmentId: "att_page", offset: 4 })).text).toMatch(/:\nefghij$/);
   });
 });

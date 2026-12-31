@@ -211,7 +211,7 @@ describe("running a command under the default policy", () => {
     expect(runs).toHaveLength(0);
     expect(answer.text).toContain("nhóm network");
     // The way out, because a refusal a person cannot act on reads as a broken feature.
-    expect(answer.text).toContain("Cài đặt → Kiểm soát");
+    expect(answer.text).toContain("Settings → Control");
   });
 });
 
@@ -222,14 +222,14 @@ describe("what stops a command", () => {
 
     expect(runs).toHaveLength(0);
     expect(guardCalls()).toBe(0);
-    expect(answer.text).toContain("ngoài những thư mục Clark được dùng");
+    expect(answer.text).toContain("outside the folders Clark may use");
   });
 
   it("refuses a folder that is not there", async () => {
     const { tool, runs } = makeTool();
     const answer = await tool.execute({ command: "pnpm build", cwd: join(work, "gone") });
     expect(runs).toHaveLength(0);
-    expect(answer.text).toContain("không có trên máy đang chạy Clark");
+    expect(answer.text).toContain("is not on this machine");
   });
 
   it("refuses a class the node has switched off, and says where to switch it back on", async () => {
@@ -237,14 +237,14 @@ describe("what stops a command", () => {
     const answer = await tool.execute({ command: "pnpm build" });
     expect(runs).toHaveLength(0);
     expect(guardCalls()).toBe(0);
-    expect(answer.text).toContain("Cài đặt → Kiểm soát");
+    expect(answer.text).toContain("Settings → Control");
   });
 
   it("stops when the guardrail refuses", async () => {
     const { tool, runs } = makeTool({ guard: { status: "deny", reason: "không phù hợp" } });
     const answer = await tool.execute({ command: "rm -rf build" });
     expect(runs).toHaveLength(0);
-    expect(answer.text).toContain("Rào chắn từ chối");
+    expect(answer.text).toContain("code=GUARDRAIL_DENIED");
   });
 
   it("asks rather than running when the guardrail cannot tell which target is meant, on a node that cannot ask", async () => {
@@ -253,7 +253,7 @@ describe("what stops a command", () => {
     expect(runs).toHaveLength(0);
     // No interaction manager on this node, so the question stays with the model. The card path is the test below.
     expect(answer.text).toContain("Bạn muốn xoá project nào?");
-    expect(answer.text).toContain("Hỏi người dùng");
+    expect(answer.text).toContain("Ask the user");
   });
 
   it("refuses a narrowing the host never offered", async () => {
@@ -262,7 +262,7 @@ describe("what stops a command", () => {
     });
     const answer = await tool.execute({ command: "pnpm build" });
     expect(runs).toHaveLength(0);
-    expect(answer.text).toContain("không nêu cách nào Clark đã cho phép");
+    expect(answer.text).toContain("code=GUARDRAIL_UNKNOWN_CONSTRAINT");
   });
 });
 
@@ -284,7 +284,7 @@ describe("when the policy layer cannot be reached", () => {
     });
     const answer = await tool.execute({ command: "pnpm test" });
     expect(runs).toHaveLength(0);
-    expect(answer.text).toContain("dừng lại khi không có rào chắn");
+    expect(answer.text).toContain("code=GUARDRAIL_UNAVAILABLE");
   });
 });
 
@@ -313,7 +313,7 @@ describe("a folder the finder cannot choose between", () => {
     expect(runs).toHaveLength(0);
     expect(answer.hostBlocks?.map((block) => block.type)).toEqual(["question-card"]);
     // The model is told the turn is over, not that it has an answer.
-    expect(answer.text).toContain("Đã hỏi người dùng");
+    expect(answer.text).toContain("The user was asked");
   });
 
   it("opens a question card when the guardrail cannot tell which target is meant", async () => {
@@ -331,14 +331,14 @@ describe("a folder the finder cannot choose between", () => {
     expect(runs).toHaveLength(0);
     expect(answer.hostBlocks?.map((block) => block.type)).toEqual(["question-card"]);
     expect((answer.hostBlocks?.[0] as { prompt?: string }).prompt).toContain("Bạn muốn xoá project nào?");
-    expect(answer.text).toContain("Đừng nói là đã chạy");
+    expect(answer.text).toContain("Do not say it ran");
   });
 
   it("falls back to a question for the model when the node cannot ask", async () => {
     const { tool } = makeTool({ resolveFolder: ambiguous });
     const answer = await tool.execute({ command: "pnpm test", where: "dự án agentkit" });
     expect(answer.hostBlocks).toBeUndefined();
-    expect(answer.text).toContain("Hãy chọn một thư mục");
+    expect(answer.text).toContain("code=FOLDER_AMBIGUOUS");
   });
 });
 
@@ -437,7 +437,7 @@ describe("an asking mode consults the judgment layer before it offers the card",
       // No card: asking a person to approve something the judgment layer already refused is not a question.
       expect(answer.hostCard).toBeUndefined();
       expect(answer.hostBlocks).toBeUndefined();
-      expect(answer.text).toContain("Rào chắn từ chối");
+      expect(answer.text).toContain("code=GUARDRAIL_DENIED");
       expect(answer.text).toContain("nhóm destructive");
     } finally {
       approved.close();
@@ -474,7 +474,7 @@ describe("the confirm policy, kept whole", () => {
     const { tool, runs } = makeTool({ policy: { mode: "ask" } });
     const answer = await tool.execute({ command: "pnpm build" });
     expect(runs).toHaveLength(0);
-    expect(answer.text).toContain("không có nơi ghi quyết định");
+    expect(answer.text).toContain("nowhere to record one");
   });
 
   it("asks a person when the node can record one", async () => {
@@ -493,7 +493,7 @@ describe("the confirm policy, kept whole", () => {
 
       expect(runs).toHaveLength(0);
       expect(answer.hostCard?.type).toBe("approval-card");
-      expect(answer.text).toContain("phải bấm duyệt");
+      expect(answer.text).toContain("has to approve it");
     } finally {
       database?.close();
     }

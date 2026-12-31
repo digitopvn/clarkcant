@@ -1,5 +1,6 @@
 import type { CapabilityGraphResponse } from "@clarkcant/contracts";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
+import { refused } from "./tool-outcome.ts";
 
 /** Said first: names and descriptions come from packages, peers, directories and skill files, any of which can be written to mislead. */
 const DATA_NOT_INSTRUCTIONS =
@@ -38,7 +39,7 @@ export function createFindCapabilitiesTool(
           })),
         };
       } catch {
-        return { text: "Could not read what is available right now. Nothing was changed." };
+        return refused("CAPABILITIES_UNREADABLE", "Could not read what is available right now. Nothing was changed.", "Try once more, then tell the user.", true);
       }
     },
   };

@@ -781,7 +781,7 @@ describe("a value Clark says comes from a file", () => {
     const cells = JSON.parse('{"price":12345678901234567890}') as Record<string, unknown>;
     for (const action of ["preview", "propose", "edit"]) {
       const { text } = await tool().execute({ action, edit: { kind: "set", table: "quotes", row: "h2", cells, origin: "file" } });
-      expect(text).toBe("Not done: price has more digits than a number keeps exactly, so another number would be written. A field of text holds it, copied as it stands. Nothing was changed.");
+      expect(text).toContain("Not done: price has more digits than a number keeps exactly, so another number would be written. A field of text holds it, copied as it stands. Nothing was changed.");
     }
     expect(cell(await documentOf(instanceId), "quotes", "h2", "price")).toBe(950_000);
   });

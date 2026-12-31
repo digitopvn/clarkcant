@@ -7,11 +7,12 @@ import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import { folderName, type CommandReach } from "./execution-scope.ts";
 import { hostText } from "./host-text.ts";
 import { decideGuardrailForCommand, scopesFor, type CommandToolDeps } from "./node-tools.ts";
-import { containingRoot, preflightCommand, type CommandEnvelope } from "./preflight.ts";
+import { containingRoot, preflightCommand, preflightFailure, type CommandEnvelope } from "./preflight.ts";
 import { commandDigest } from "./run-command.ts";
 import { stripControlCharacters } from "./terminal-output.ts";
 import { COMMAND_LIMIT_REFUSAL } from "./turn-command-limit.ts";
 import type { TerminalCommandRecord, TerminalInfo, TerminalRegistry } from "./terminal-sessions.ts";
+import { refused } from "./tool-outcome.ts";
 
 /**
  * The agent's side of the terminal: open one in the conversation, type a command into it, read what it printed.
@@ -69,18 +70,18 @@ export function redactCredentials(text: string): string {
 /** A command and what it printed, as the model is handed it. */
 export function describeRecord(record: TerminalCommandRecord): string {
   const output = record.output.length > OUTPUT_FOR_MODEL ? record.output.slice(-OUTPUT_FOR_MODEL) : record.output;
-  const cut = record.truncated || record.output.length > OUTPUT_FOR_MODEL ? " (chỉ phần cuối)" : "";
+  const cut = record.truncated || record.output.length > OUTPUT_FOR_MODEL ? " (end only)" : "";
   const status =
     record.endedAt === undefined
-      ? "đang chạy"
+      ? "running"
       : record.exitCode === null
-        ? "đã xong, shell không báo exit code"
+        ? "done, the shell reports no exit code"
         : `exit ${String(record.exitCode)}`;
-  return redactCredentials(`$ ${record.command ?? "(không rõ lệnh)"} — ${status}\n\nOutput${cut}:\n${output === "" ? "(không in gì)" : output}`);
+  return redactCredentials(`$ ${record.command ?? "(unknown command)"} — ${status}\n\nOutput${cut}:\n${output === "" ? "(printed nothing)" : output}`);
 }
 
 type Gate =
-  | { kind: "refuse"; text: string }
+  | { kind: "refuse"; answer: { text: string; isError: true } }
   | { kind: "prefill"; envelope: CommandEnvelope }
   | { kind: "execute"; envelope: CommandEnvelope; record: () => void };
 
@@ -97,7 +98,7 @@ async function gateCommand(
 ): Promise<Gate> {
   // A tab completes and a ^U erases once typed into a line editor, so the line that ran would not be the line judged.
   if (stripControlCharacters(input.command) !== input.command) {
-    return { kind: "refuse", text: "Lệnh có ký tự điều khiển (tab, escape…), nên không gõ vào terminal. Viết lại lệnh chỉ bằng ký tự thường." };
+    return { kind: "refuse", answer: refused("CONTROL_CHARACTERS", "The command holds control characters (tab, escape…), so it is not typed into the terminal.", "Write the command again with ordinary characters only.") };
   }
   const preflight = preflightCommand({
     command: input.command,
@@ -105,8 +106,8 @@ async function gateCommand(
     resources: deps.resources(),
     fallbackCwd: deps.fallbackCwd(),
   });
-  if (!preflight.ok) return { kind: "refuse", text: preflight.message };
-  if (preflight.envelope.kind !== "command") return { kind: "refuse", text: "Chỉ gõ được lệnh shell vào terminal." };
+  if (!preflight.ok) return { kind: "refuse", answer: preflightFailure(preflight, { cwd: input.cwd, roots: deps.resources().roots }) };
+  if (preflight.envelope.kind !== "command") return { kind: "refuse", answer: refused("NOT_A_SHELL_COMMAND", "Only a shell command can be typed into a terminal.", "Use invoke_capability for a capability.") };
   const policy = deps.autonomy();
   const envelope = preflight.envelope;
   const origin = deps.origin?.();
@@ -129,7 +130,7 @@ async function gateCommand(
   if (decision.kind === "deny") {
     return {
       kind: "refuse",
-      text: `Clark không chạy lệnh này: ${decision.reason}. Không có gì được gõ vào terminal. Người dùng đổi lại trong Cài đặt → Kiểm soát nếu muốn.`,
+      answer: refused("POLICY_DENIED", `Clark does not run this command: ${decision.reason}. Nothing was typed into the terminal.`, "Do not send it again; the user can change this in Settings → Control."),
     };
   }
   let guarded = envelope;
@@ -137,9 +138,9 @@ async function gateCommand(
     const judgment = await decideGuardrailForCommand(deps, { policy, envelope, why: input.why, reach: input.reach });
     if (judgment.kind === "refuse") {
       deps.audit?.({ summary: judgment.text, outcome: "refused", ...(origin === undefined ? {} : { origin }) });
-      return { kind: "refuse", text: judgment.text };
+      return { kind: "refuse", answer: judgment.answer };
     }
-    if (judgment.kind === "ask") return { kind: "refuse", text: `${judgment.question} Hỏi người dùng rồi đề xuất lại. Chưa có gì được gõ.` };
+    if (judgment.kind === "ask") return { kind: "refuse", answer: refused("CLARIFICATION_NEEDED", `${judgment.question} Nothing was typed.`, "Ask the user that question, then call again with their answer in `why`.") };
     guarded = judgment.envelope;
   }
   if (decision.kind === "ask") return { kind: "prefill", envelope: guarded };
@@ -197,7 +198,7 @@ export function createTerminalTools(
 
   const unavailable = async (): Promise<string | undefined> => {
     const availability = await input.terminals.availability();
-    return availability.ok ? undefined : `Không mở được terminal trên máy này: ${availability.reason}`;
+    return availability.ok ? undefined : `A terminal cannot be opened on this machine: ${availability.reason}`;
   };
 
   const open: ToolDefinition = {
@@ -226,32 +227,32 @@ export function createTerminalTools(
     },
     promptSnippet: "terminal_open — open a real interactive terminal in the conversation, optionally prefilling or running a command",
     execute: async (params: Record<string, unknown>) => {
-      if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
+      if (input.commandsForbidden?.()) return refused("COMMANDS_NOT_ALLOWED", COMMAND_LIMIT_REFUSAL, "Answer without running a command.");
       // Reserve the folder before the PTY probe. A concurrent tool must not search while the probe waits.
       const directory = typeof params.cwd === "string" ? params.cwd.trim() : "";
       const where = typeof params.where === "string" ? params.where.trim() : "";
       const resolved = !directory && where && input.resolveFolder ? input.beginProjectLookup?.() : undefined;
       const reason = await unavailable();
-      if (reason !== undefined) return { text: reason };
+      if (reason !== undefined) return refused("TERMINAL_UNAVAILABLE", reason, "Use run_command, or tell the user.");
       // A relative directory is read from where commands run by default, not from wherever the node was started.
       let cwd = directory ? resolve(input.fallbackCwd(), directory) : undefined;
       if (cwd === undefined && where !== "" && input.resolveFolder !== undefined) {
         const found = await input.resolveFolder(where);
         if (found.status === "ask") {
           const options = found.options.length === 0 ? "" : ` Có thể là: ${found.options.join(", ")}.`;
-          return { text: `${found.message}${options} Hỏi người dùng muốn mở ở đâu rồi gọi lại.` };
+          return refused("FOLDER_AMBIGUOUS", `${found.message}${options} No terminal was opened.`, "Ask the user where to open it, then call again.");
         }
         resolved?.();
-        if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
+        if (input.commandsForbidden?.()) return refused("COMMANDS_NOT_ALLOWED", COMMAND_LIMIT_REFUSAL, "Answer without running a command.");
         cwd = found.cwd;
       }
       if (cwd !== undefined && containingRoot(input.resources(), cwd) === undefined) {
-        return { text: `${cwd} nằm ngoài các thư mục Clark được dùng, nên không mở terminal ở đó. Hỏi người dùng thư mục dự án cần mở.` };
+        return refused("OUTSIDE_OWNED_RESOURCES", `${cwd} is outside the folders Clark may use, so no terminal was opened there.`, "Ask the user which project folder to open.");
       }
       cwd ??= input.fallbackCwd();
       const scopes = scopesFor(input);
       const project = params.wholeMachine === true || !scopes.isolation().available ? undefined : scopes.forFolder(cwd);
-      if (project?.ok === false) return { text: project.message };
+      if (project?.ok === false) return refused("REACH_REFUSED", `No terminal was opened. ${project.message}`, "Open it in one project folder.");
       const reach = reachOfTerminal(input, project !== undefined);
       const command = typeof params.command === "string" ? params.command.replace(/[\r\n]+/gu, " ").trim() : "";
       const why = typeof params.why === "string" ? params.why.trim() : "";
@@ -260,13 +261,13 @@ export function createTerminalTools(
       let gate: Exclude<Gate, { kind: "refuse" }> | undefined;
       if (command !== "") {
         const decided = await gateCommand(input, { command, cwd, why, reach });
-        if (decided.kind === "refuse") return { text: decided.text };
+        if (decided.kind === "refuse") return decided.answer;
         gate = decided;
         cwd = decided.envelope.cwd;
       }
 
       const title = typeof params.title === "string" && params.title.trim() !== "" ? params.title.trim() : undefined;
-      if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
+      if (input.commandsForbidden?.()) return refused("COMMANDS_NOT_ALLOWED", COMMAND_LIMIT_REFUSAL, "Answer without running a command.");
       const opened = await input.terminals.open({
         cwd,
         ...restriction,
@@ -276,7 +277,7 @@ export function createTerminalTools(
         ...(title === undefined ? {} : { title }),
         ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
       });
-      if (!opened.ok) return { text: `Không mở được terminal: ${opened.reason}` };
+      if (!opened.ok) return refused("TERMINAL_OPEN_FAILED", `Could not open a terminal: ${opened.reason}`, "Try once more, or use run_command.", true);
       const info = opened.info;
       const leftEmpty = () => ({
         text: `Opened terminal ${info.terminalId} without typing anything. ${COMMAND_LIMIT_REFUSAL}`,
@@ -285,7 +286,7 @@ export function createTerminalTools(
 
       if (gate === undefined) {
         return {
-          text: `Đã mở terminal ${info.terminalId} (${info.shell}) trong ${info.cwd}. Người dùng thấy nó trong hội thoại và có thể gõ ngay.`,
+          text: `Opened terminal ${info.terminalId} (${info.shell}) in ${info.cwd}. The user sees it in the conversation and can type at once.`,
           hostBlocks: [terminalCard(input.newCardId, info, {})],
         };
       }
@@ -297,12 +298,12 @@ export function createTerminalTools(
         const filled = input.terminals.prefill(info.terminalId, gate.envelope.command);
         const policyNote =
           wantsRun && gate.kind === "prefill"
-            ? " Cài đặt yêu cầu người dùng xác nhận, nên lệnh chỉ được điền sẵn: người dùng nhấn Enter để chạy. Đừng nói là đã chạy."
-            : " Lệnh chỉ được điền sẵn, chưa chạy: người dùng nhấn Enter nếu muốn chạy.";
+            ? " The settings require the user to confirm, so the command is only filled in: the user presses Enter to run it. Do not say it ran."
+            : " The command is only filled in and has not run: the user presses Enter if they want it to.";
         return {
           text: filled.ok
-            ? `Đã mở terminal ${info.terminalId} trong ${info.cwd} và điền sẵn \`${gate.envelope.command}\`.${policyNote}`
-            : `Đã mở terminal ${info.terminalId} trong ${info.cwd} nhưng không điền sẵn được lệnh: ${filled.reason}`,
+            ? `Opened terminal ${info.terminalId} in ${info.cwd} and filled in \`${gate.envelope.command}\`.${policyNote}`
+            : `Opened terminal ${info.terminalId} in ${info.cwd} but could not fill in the command: ${filled.reason}`,
           hostBlocks: [terminalCard(input.newCardId, info, filled.ok ? { prefill: gate.envelope.command } : {})],
         };
       }
@@ -314,19 +315,19 @@ export function createTerminalTools(
       const card = terminalCard(input.newCardId, info, { ran: gate.envelope.command });
       if (result.status === "finished") {
         input.audit?.({ summary: `terminal: ${gate.envelope.command}`, outcome: auditOutcome(result.record), ref: info.terminalId, ...originOf(input) });
-        return { text: `Đã mở terminal ${info.terminalId} trong ${info.cwd} và chạy lệnh.\n\n${describeRecord(result.record)}`, hostBlocks: [card] };
+        return { text: `Opened terminal ${info.terminalId} in ${info.cwd} and ran the command.\n\n${describeRecord(result.record)}`, hostBlocks: [card] };
       }
       if (result.status === "running") {
         return {
           text:
-            `Đã mở terminal ${info.terminalId} trong ${info.cwd} và lệnh vẫn đang chạy sau 30 giây. Người dùng xem trực tiếp trong thẻ; ` +
-            `gọi terminal_read để xem kết quả sau.\n\n${describeRecord(result.record)}`,
+            `Opened terminal ${info.terminalId} in ${info.cwd}; the command is still running after 30 seconds. The user watches it in the card; ` +
+            `call terminal_read for the result later.\n\n${describeRecord(result.record)}`,
           hostBlocks: [card],
         };
       }
       const failure =
-        result.status === "busy" ? "terminal đang bận" : result.status === "typing" ? "người dùng đang gõ trong terminal" : "terminal đã đóng";
-      return { text: `Đã mở terminal ${info.terminalId} nhưng không chạy được lệnh (${failure}). Không có gì được gõ.`, hostBlocks: [card] };
+        result.status === "busy" ? "the terminal is busy" : result.status === "typing" ? "the user is typing in the terminal" : "the terminal is closed";
+      return { ...refused("COMMAND_NOT_TYPED", `Opened terminal ${info.terminalId} but the command did not run (${failure}). Nothing was typed.`, "Run it with terminal_run once the terminal is free.", true), hostBlocks: [card] };
     },
   };
 
@@ -351,53 +352,53 @@ export function createTerminalTools(
     },
     promptSnippet: "terminal_run — run one command in an open terminal and read its output",
     execute: async (params: Record<string, unknown>) => {
-      if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
+      if (input.commandsForbidden?.()) return refused("COMMANDS_NOT_ALLOWED", COMMAND_LIMIT_REFUSAL, "Answer without running a command.");
       const terminalId = typeof params.terminalId === "string" ? params.terminalId : "";
       const info = input.terminals.get(terminalId);
       if (info === undefined || info.status !== "running" || !visible(info)) {
-        return { text: `Không có terminal ${terminalId} đang chạy trong hội thoại này. Gọi terminal_read để xem danh sách.` };
+        return refused("TERMINAL_NOT_FOUND", `No terminal ${terminalId} is running in this conversation.`, "Call terminal_read to list them.");
       }
       const command = typeof params.command === "string" ? params.command.replace(/[\r\n]+/gu, " ").trim() : "";
-      if (command === "") return { text: "Cần một lệnh để chạy." };
+      if (command === "") return refused("COMMAND_REQUIRED", "This needs a command to run.", "Call again with `command`.");
       if (info.running !== null) {
-        return { text: `Terminal ${terminalId} đang chạy \`${redactCredentials(info.running.command ?? "một lệnh")}\`. Chờ nó xong (terminal_read) rồi chạy lệnh mới.` };
+        return refused("TERMINAL_BUSY", `Terminal ${terminalId} is running \`${redactCredentials(info.running.command ?? "a command")}\`. Nothing was typed.`, "Wait for it with terminal_read, then run the command.", true);
       }
       const why = typeof params.why === "string" ? params.why.trim() : "";
       const gate = await gateCommand(input, { command, cwd: info.cwd, why, reach: reachOfTerminal(input, info.confined) });
-      if (gate.kind === "refuse") return { text: gate.text };
-      if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
+      if (gate.kind === "refuse") return gate.answer;
+      if (input.commandsForbidden?.()) return refused("COMMANDS_NOT_ALLOWED", COMMAND_LIMIT_REFUSAL, "Answer without running a command.");
       if (gate.envelope.cwd !== info.cwd) {
-        return { text: `Guardrail yêu cầu chạy trong ${gate.envelope.cwd}, khác thư mục của terminal này. Không có gì được gõ; dùng run_command hoặc mở terminal ở đó.` };
+        return refused("GUARDRAIL_OTHER_FOLDER", `The guardrail requires this to run in ${gate.envelope.cwd}, not this terminal's folder. Nothing was typed.`, "Use run_command, or open a terminal there.");
       }
       // A shell without markers cannot say where it is now or when a command ended, so the person runs it.
       const unmarked = info.integration === "none";
       if (gate.kind === "prefill" || unmarked) {
         const filled = input.terminals.prefill(terminalId, gate.envelope.command);
         const reason = unmarked
-          ? "Shell trong terminal này không báo thư mục hiện tại và lúc lệnh kết thúc"
-          : "Cài đặt yêu cầu người dùng xác nhận";
+          ? "The shell in this terminal does not report its folder or when a command ends"
+          : "The settings require the user to confirm";
         return {
           text: filled.ok
-            ? `${reason}, nên \`${gate.envelope.command}\` chỉ được điền sẵn trong terminal ${terminalId}. Người dùng nhấn Enter để chạy. Đừng nói là đã chạy.`
-            : `Không điền sẵn được: ${filled.reason}`,
+            ? `${reason}, so \`${gate.envelope.command}\` is only filled into terminal ${terminalId}. The user presses Enter to run it. Do not say it ran.`
+            : `Could not fill it in: ${filled.reason}`,
         };
       }
       const waitSeconds = typeof params.waitSeconds === "number" ? Math.max(1, Math.min(120, params.waitSeconds)) : 30;
       const result = await input.terminals.run(terminalId, gate.envelope.command, { waitMs: waitSeconds * 1000, ...restriction });
-      if (result.status === "forbidden") return { text: COMMAND_LIMIT_REFUSAL };
+      if (result.status === "forbidden") return refused("COMMANDS_NOT_ALLOWED", COMMAND_LIMIT_REFUSAL, "Answer without running a command.");
       if (result.status === "finished" || result.status === "running") gate.record();
       if (result.status === "finished") {
         input.audit?.({ summary: `terminal: ${gate.envelope.command}`, outcome: auditOutcome(result.record), ref: terminalId, ...originOf(input) });
         return { text: describeRecord(result.record) };
       }
       if (result.status === "running") {
-        return { text: `Lệnh vẫn đang chạy sau ${String(waitSeconds)} giây; gọi terminal_read để xem tiếp.\n\n${describeRecord(result.record)}` };
+        return { text: `The command is still running after ${String(waitSeconds)} seconds; call terminal_read to see more.\n\n${describeRecord(result.record)}` };
       }
-      if (result.status === "busy") return { text: `Terminal đang chạy \`${redactCredentials(result.running.command ?? "một lệnh")}\`. Không có gì được gõ.` };
+      if (result.status === "busy") return refused("TERMINAL_BUSY", `The terminal is running \`${redactCredentials(result.running.command ?? "a command")}\`. Nothing was typed.`, "Wait for it with terminal_read, then run the command.", true);
       if (result.status === "typing") {
-        return { text: "Người dùng đang gõ dở một dòng lệnh trong terminal này, nên không có gì được gõ. Hỏi người dùng hoặc chờ họ chạy xong dòng đó." };
+        return refused("PERSON_TYPING", "The user has a half-typed line in this terminal, so nothing was typed.", "Ask the user, or wait until they have run their line.", true);
       }
-      return { text: "Terminal đã đóng. Không có gì được gõ." };
+      return refused("TERMINAL_CLOSED", "The terminal is closed. Nothing was typed.", "Open a new one with terminal_open.");
     },
   };
 
@@ -418,21 +419,21 @@ export function createTerminalTools(
       if (terminalId === "") {
         const reason = await unavailable();
         const list = input.terminals.list().filter(visible);
-        if (list.length === 0) return { text: reason ?? "Chưa có terminal nào." };
+        if (list.length === 0) return { text: reason ?? "There is no terminal yet." };
         return {
           text: list
             .map(
               (info) =>
-                `${info.terminalId} — ${info.title} — ${info.cwd} — ${info.status === "exited" ? `đã kết thúc (exit ${String(info.exitCode)})` : info.running === null ? "ở prompt" : `đang chạy: ${redactCredentials(info.running.command ?? "(không rõ lệnh)")}`}`,
+                `${info.terminalId} — ${info.title} — ${info.cwd} — ${info.status === "exited" ? `ended (exit ${String(info.exitCode)})` : info.running === null ? "at the prompt" : `running: ${redactCredentials(info.running.command ?? "(unknown command)")}`}`,
             )
             .join("\n"),
         };
       }
       const info = input.terminals.get(terminalId);
-      if (info === undefined || !visible(info)) return { text: `Không có terminal ${terminalId} trong hội thoại này.` };
+      if (info === undefined || !visible(info)) return refused("TERMINAL_NOT_FOUND", `No terminal ${terminalId} is in this conversation.`, "Call terminal_read without an id to list them.");
       const records = input.terminals.commands(terminalId).slice(-5);
-      const header = `${info.terminalId} — ${info.cwd} — ${info.status === "exited" ? "đã kết thúc" : "đang chạy"}${info.integration === "none" ? " — shell này không báo điểm bắt đầu/kết thúc lệnh, nên exit code không có" : ""}`;
-      if (records.length === 0) return { text: `${header}\nChưa có lệnh nào được chạy.` };
+      const header = `${info.terminalId} — ${info.cwd} — ${info.status === "exited" ? "ended" : "running"}${info.integration === "none" ? " — this shell does not report where commands start and end, so there are no exit codes" : ""}`;
+      if (records.length === 0) return { text: `${header}\nNo command has been run.` };
       return { text: [header, ...records.map(describeRecord)].join("\n\n---\n\n") };
     },
   };

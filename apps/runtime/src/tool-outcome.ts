@@ -20,3 +20,8 @@ export function toolFailure(input: ToolFailureInput): { text: string; isError: t
     isError: true,
   };
 }
+
+/** `toolFailure` in one line, for the common case where sending the same call again would not help. */
+export function refused(code: string, message: string, nextAction: string, retryable = false): { text: string; isError: true } {
+  return toolFailure({ code, message, retryable, nextAction });
+}

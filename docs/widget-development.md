@@ -2063,7 +2063,8 @@ The note is appended after everything else in the new turn and never rewrites ea
 prefix is unchanged. A session that has not seen a widget is told the whole document; a continuing session is told only
 what moved (`query: "" → "acme"`); a session that has seen the current revision is told nothing. The note names at most
 three widgets in about 2,400 characters and says when it left something out. The model can read the rest, for this
-conversation only, with the read-only `inspect_ui` tool. The note is marked as data from the screen, never
+conversation only, with the read-only `inspect_ui` tool, which also reads widgets nobody has changed, such as one the
+agent has just placed. The note is marked as data from the screen, never
 instructions.
 
 Who writes the document:
