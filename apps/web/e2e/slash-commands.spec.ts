@@ -75,6 +75,16 @@ test("Enter sends a command typed in full, even with the list showing it", async
   await expect(composer).toHaveValue("");
 });
 
+test("/usage answers with a card that names what is not known instead of showing zero", async ({ page }) => {
+  await openApp(page);
+  await send(page, "/usage");
+  const card = lastCard(page, "usage");
+  await expect(card).toBeVisible({ timeout: 20_000 });
+  // The scripted node runs no provider, so its provider limits cannot be read, and the card says so.
+  await expect(card).toContainText(/không đọc được|unavailable/);
+  await expect(card).not.toContainText("0%");
+});
+
 test("the thinking level is chosen from the card the command answers with", async ({ page }) => {
   await openApp(page);
   await send(page, "/thinking");

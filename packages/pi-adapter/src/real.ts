@@ -8,7 +8,7 @@ import { nowInstant } from "@clarkcant/contracts";
 import { ModelSwitchUnsureError, NotImplementedError, type ModelCatalogue, type ModelSwitch,
   type PiExtension,
   type PiSetting, type PiSkill, type PiSkillBody, type PiAdapter, type ProviderAuthEntry, type ProviderSignInInteraction,
-  type ProviderSignInMethod, type ResourceRefreshRequest, type ToolDefinition, type WorkerBrief, type WorkerEvent, type WorkerSessionHandle, type WorkerUsage } from "./types.ts";
+  type ProviderSignInMethod, type ResourceRefreshRequest, type ToolDefinition, type WorkerBrief, type ProviderBilling, type ProviderSignal, type WorkerEvent, type WorkerSessionHandle, type WorkerUsage } from "./types.ts";
 import { canonicalRoots, createScopedFsTools, SCOPED_FS_TOOL_NAMES } from "./scoped-fs.ts";
 import { guardToolResult } from "./tool-result-guard.ts";
 import { contextGuardOverrides, readSkillBody, skillCheckedText } from "./context-guard-overrides.ts";
@@ -174,6 +174,9 @@ import { withSelfWord } from "./self-word.ts";
 import { providerErrorReason } from "./provider-error.ts";
 
 export interface RealPiAdapterOptions {
+  /** Told what each provider response said about rate limits (`ProviderSignal`). */
+  onProviderSignal?: (signal: ProviderSignal) => void;
+
   /** Working directory for the worker; also the loader's discovery root. */
   cwd: string;
   /** Directory holding Pi's own configuration and credentials. */
@@ -516,6 +519,19 @@ export class RealPiAdapter implements PiAdapter {
       .sort((left, right) => Number(right.configured) - Number(left.configured) || left.name.localeCompare(right.name));
   }
 
+  async providerBilling(): Promise<readonly ProviderBilling[]> {
+    const sdk = await this.#load();
+    const runtime = await this.#runtime(sdk);
+    return runtime
+      .getProviders()
+      .filter((provider) => runtime.getProviderAuthStatus(provider.id).configured)
+      .map((provider) => ({
+        providerId: provider.id,
+        name: provider.name,
+        billing: runtime.isUsingOAuth(provider.id) && provider.auth.oauth?.isSubscription === true ? "subscription" : "api",
+      }));
+  }
+
   /**
    * The provider's own sign-in, through pi: pi opens the page or asks for the code or key, and stores what it gets
    * where it keeps credentials. What the person types passes straight through `interaction` and is never held here.
@@ -701,6 +717,24 @@ export class RealPiAdapter implements PiAdapter {
               "Use only the supplied text. You have no tools or access to local files or environment variables.";
             delete event.systemPromptOptions.model;
             return { systemPrompt: event.systemPrompt };
+          });
+        },
+      });
+    }
+    const onProviderSignal = this.#options.onProviderSignal;
+    if (onProviderSignal !== undefined) {
+      extensionFactories.push({
+        name: "clark-provider-limits",
+        hidden: true,
+        factory: (api) => {
+          api.on("after_provider_response", (event, ctx) => {
+            const providerId = ctx.model?.provider;
+            if (providerId !== undefined) onProviderSignal({ providerId, status: event.status, headers: limitHeaders(event.headers) });
+          });
+          // Codex over WebSocket has no response headers: its limits arrive as an event of their own.
+          api.on("provider_stream_event", (event) => {
+            const data = event.data as { type?: unknown; rate_limits?: unknown } | null;
+            if (data?.type === "codex.rate_limits") onProviderSignal({ providerId: event.provider, codexRateLimits: data.rate_limits });
           });
         },
       });
@@ -1430,6 +1464,15 @@ export async function sdkVersion(): Promise<string> {
 }
 
 /** Where pi says a configured credential comes from, in the adapter's smaller vocabulary. */
+function limitHeaders(headers: Readonly<Record<string, string>>): Record<string, string> {
+  const kept: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers)) {
+    const key = name.toLowerCase();
+    if (key === "retry-after" || key.startsWith("anthropic-ratelimit-unified-") || key.startsWith("x-codex-")) kept[key] = value;
+  }
+  return kept;
+}
+
 function providerAuthSource(source: string | undefined): ProviderAuthEntry["source"] {
   if (source === "stored" || source === "runtime" || source === "environment" || source === "fallback") return source;
   if (source === "models_json_key" || source === "models_json_command") return "models_json";

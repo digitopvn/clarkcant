@@ -32,6 +32,9 @@ import { instantSchema } from "./primitives.ts";
  * `/tray` changes what the person has brought to the composer: `/tray attach`, `/tray remove 2`, `/tray pin 1`,
  * `/tray clear`. The same app intents a press and a sentence reach; the files themselves stay where they are.
  *
+ * `/usage` shows what this conversation's model session has used and the 5-hour and weekly subscription limits the
+ * providers themselves reported, each with its source and time; a figure nobody reported is named unknown.
+ *
  * `/policy` lists the permissions the person asked to have remembered, each with a button that revokes it.
  *
  * The node is the one place that decides what a command means; the composer offers the same list after `/`, so a
@@ -55,6 +58,7 @@ export const SLASH_COMMANDS = [
   "tray",
   "library",
   "policy",
+  "usage",
 ] as const;
 export const slashCommandSchema = z.enum(SLASH_COMMANDS);
 export type SlashCommand = z.infer<typeof slashCommandSchema>;

@@ -16,6 +16,8 @@
  */
 
 import { type ProviderAuthPort, providerAuthPort } from "./application/provider-sign-in.ts";
+import type { UsagePort } from "./application/usage-card.ts";
+import { createProviderLimitStore } from "./provider-limits.ts";
 import { createHash, randomBytes } from "node:crypto";
 
 import {
@@ -228,6 +230,8 @@ export interface ModelTurn {
   selection: ModelSelection;
   /** The ceiling on one turn, so a caller can report what the limit was. */
   budget: ModelBudget;
+  /** What `/usage` shows: the live session's figures and the limits providers reported. Absent in a scripted turn. */
+  usage?: UsagePort;
   /** Whether a view catalog is available, so the interface can say so rather than guess. */
   viewCatalogSize: () => number;
   /**
@@ -1722,9 +1726,11 @@ export async function createModelTurn(options: {
   // What each session's run is given of the person's instructions: the value checked for it (`personalFor`, below).
   const personalPin = options.personalInstructionsPin ?? createPersonalInstructionsPin();
   const pinPersonal = personalPin.pin;
+  const providerLimits = createProviderLimitStore();
   const adapter =
     options.adapter ??
     new RealPiAdapter({
+      onProviderSignal: (signal) => providerLimits.record(signal, Date.now()),
       cwd: options.cwd,
       model: selection,
       builtinTools: [],
@@ -3411,7 +3417,23 @@ export async function createModelTurn(options: {
     budget,
     viewCatalogSize: () => readViews().length,
     catalogue: (): Promise<ModelCatalogue> => adapter.catalogue(),
-    providerAuth: providerAuthPort(adapter),
+    providerAuth: providerAuthPort(adapter, (providerId) => providerLimits.forget(providerId)),
+    usage: {
+      session: (conversationId) => {
+        const turn = turns.get(conversationId);
+        if (turn === undefined) return undefined;
+        const model = runningModel(conversationId);
+        try {
+          return { usage: adapter.usage(turn.sessionId), turns: turn.answered, model: `${model.provider}/${model.id}` };
+        } catch {
+          // The session is being let go; the figures recorded with the last reply are shown instead.
+          return undefined;
+        }
+      },
+      limits: (providerId) => providerLimits.read(providerId),
+      reportingProviders: () => providerLimits.providers(),
+      billing: async () => (await adapter.providerBilling?.()) ?? [],
+    },
     extensions: (): Promise<readonly PiExtension[]> => adapter.extensions(),
     piSettings: (): Promise<readonly PiSetting[]> => adapter.piSettings(),
     skills: (): Promise<readonly PiSkill[]> => adapter.skills(),
