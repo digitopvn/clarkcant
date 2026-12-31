@@ -87,4 +87,13 @@ describe("typed words that ask to pin what was just shown", () => {
       expect(timeline.pins, words).toEqual([]);
     }
   });
+
+  it("is an ordinary message once the talk has moved on", async () => {
+    await send("cho tui xem biểu đồ", true);
+    await send("chuyện khác nhé");
+    const { timeline, said } = await send("ghim lại");
+
+    expect(timeline.pins).toEqual([]);
+    expect(said).not.toContain("Ghim rồi");
+  });
 });

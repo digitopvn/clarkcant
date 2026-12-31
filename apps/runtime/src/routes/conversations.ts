@@ -1372,7 +1372,10 @@ function answerTypedIntent(
  * Nothing when no widget is there to pin.
  */
 function pinLatestShown(services: ConversationServices, conversationId: string): string | undefined {
-  const shown = messagePage(services.runtime.db, conversationId, { kind: "latest" }, TIMELINE_PAGE_DEFAULT_LIMIT).messages
+  const page = messagePage(services.runtime.db, conversationId, { kind: "latest" }, TIMELINE_PAGE_DEFAULT_LIMIT).messages;
+  // Only what answered the latest question counts as just shown; "pin it" after other talk means something else.
+  const shown = page
+    .slice(page.findLastIndex((message) => message.role === "user") + 1)
     .flatMap((message) => message.blocks)
     .flatMap((block) => (block.type === "widget-ref" ? [block.instanceId] : block.type === "surface" && block.snapshot.instanceId ? [block.snapshot.instanceId] : []));
   const instanceId = shown.at(-1);

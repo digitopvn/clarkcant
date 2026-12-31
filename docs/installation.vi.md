@@ -511,7 +511,7 @@ cài). Bản sao lưu chứa những thứ này ở dạng đọc được, nên
 Clark vẫn chạy được trong lúc sao lưu:
 
 ```sh
-# Từ checkout; .data là --data-dir của node
+# Từ checkout; thêm --data-dir nếu dữ liệu node không nằm ở ~/.clarkcant
 pnpm clarkcant backup
 
 # Với Docker

@@ -176,6 +176,8 @@ pnpm verify                 # invariants, typecheck, lint and the full test suit
 node apps/runtime/src/main.ts --label dev
 ```
 
+The node keeps its data in `~/.clarkcant`. If yours is already in `./.data`, add `--data-dir ./.data`.
+
 The node prints its identity on startup. Open it in a browser with the link this prints
 (`pnpm run build` first, once, so that the node has a page to serve):
 

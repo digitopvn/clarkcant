@@ -187,6 +187,10 @@ pnpm verify                 # invariants, typecheck, lint and the full test suit
 node apps/runtime/src/main.ts --label dev
 ```
 
+Node lưu dữ liệu ở `~/.clarkcant`. Nếu dữ liệu của bạn đang ở `./.data`, hãy thêm `--data-dir ./.data`.
+
+Node lưu dữ liệu ở `~/.clarkcant`. Nếu dữ liệu của bạn đang ở `./.data`, hãy thêm `--data-dir ./.data`.
+
 Node in identity của nó khi khởi động. Mở node trong trình duyệt bằng liên kết mà lệnh này in ra
 (chạy `pnpm run build` trước, một lần, để node có trang mà phục vụ):
 

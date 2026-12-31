@@ -522,7 +522,7 @@ of it.
 Clark can keep running while it is copied:
 
 ```sh
-# From the checkout; .data is the node's --data-dir
+# From the checkout; add --data-dir if your node's data is not in ~/.clarkcant
 pnpm clarkcant backup
 
 # With Docker
