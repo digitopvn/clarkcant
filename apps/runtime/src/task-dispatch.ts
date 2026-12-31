@@ -18,6 +18,7 @@ import {
   type DataClass,
   MODEL_DATA_CLASS_UNAVAILABLE,
   dataClassOfText,
+  envelopeWidening,
   isTerminal,
   runRecordSchema,
   runIdSchema,
@@ -39,6 +40,7 @@ import {
   releaseLease,
   renewLease,
   requestApproval,
+  actionEnvelope,
   resolvedFolder,
   runDispatchedTask,
   type CancelTaskResult,
@@ -391,7 +393,9 @@ export type PlacedInputs =
 
 /** What a run may touch, decided from the task before a worker exists. */
 type RootPlan =
-  | { ok: true; read: string[]; write: string[]; repositories: string[]; scoped: boolean }
+  | { ok: true; read: string[]; write: string[]; repositories: string[]; scoped: boolean;
+      /** For a standing run: where each named repository was found to lead. */
+      checkedRepositories?: ReadonlyMap<string, string> }
   | { ok: false; refusal: DispatchRefusal };
 
 export interface TaskDispatcher {
@@ -1424,14 +1428,22 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       await refuse(job, notOurs(plan.repositories[0]) ?? changedSchedule);
       return;
     }
-    const read = [...plan.read];
-    const write = [...plan.write];
+    // Followed and checked again here, after every wait for a person: what is used next is what was just looked at.
+    const checked = planRoots(task);
+    if (!checked.ok) {
+      freeLease();
+      await refuse(job, checked.refusal);
+      return;
+    }
+    const read = [...checked.read];
+    const write = [...checked.write];
     const worktrees: ManagedWorktree[] = [];
     for (const repository of undo ? [] : plan.repositories) {
       const made =
         deps.worktreesDir === undefined
           ? ({ ok: false, refusal: { code: "no-worktree-place" } } as const)
-          : await ensureManagedWorktree({ repoPath: repository, worktreesDir: deps.worktreesDir(), taskId: job.taskId,
+          : await ensureManagedWorktree({ repoPath: repository, checkedPath: checked.checkedRepositories?.get(repository),
+              worktreesDir: deps.worktreesDir(), taskId: job.taskId,
               ...(edit ? { git: draftGit, freshAt: edit.head, pinnedBranch: edit.pinnedBranch, signal: stopped }
                 : gallery ? { git: draftGit, freshAt: gallery.head, signal: stopped } : checkout) });
       if (!made.ok) {
@@ -2031,13 +2043,27 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         }
       }
     }
-    // A standing run was given real paths, so an owned folder reached through a link owns where it leads too.
+    // A standing run is followed to where its paths lead now and held to what the request was given. Its worker gets
+    // those real folders, so a link pointed elsewhere afterwards changes nothing it may touch. A repository keeps the
+    // name the task records, which its worktree and diff go by, while git is run in the folder checked here.
+    const origin = task.origin;
+    const envelope = origin?.kind === "persistent" ? getPersistentIntent(deps.conductor.db, origin.intentId)?.envelope : undefined;
+    let widened: string | undefined;
+    if (envelope !== undefined && origin?.kind === "persistent") {
+      const reach = actionEnvelope(deps.conductor.nodeId, undefined, resources, origin.allowedCategories);
+      const real = reach.resources ?? [];
+      widened = resources.find((_, index) => envelopeWidening({ ...reach, resources: real.slice(index, index + 1) }, envelope).length > 0)?.path;
+      const folders = real.filter((resource) => resource.kind === "folder");
+      plan.read = folders.map((resource) => resource.path);
+      plan.write = folders.filter((resource) => resource.access === "write").map((resource) => resource.path);
+      plan.checkedRepositories = new Map(resources.flatMap((resource, index) =>
+        resource.kind === "repository" ? [[resource.path, real[index]!.path] as const] : []));
+    }
+    // An owned folder reached through a link owns where it leads too.
     const roots = deps.ownedRoots();
     const owned = ownedResources([...roots, ...roots.map((root) => (root === undefined ? root : resolvedFolder(root)))]);
-    const named = [...plan.read, ...plan.repositories];
-    // Held to an envelope: a folder replaced by a link while the run waited is no longer the one that was checked.
-    const held = task.origin?.kind === "persistent" && getPersistentIntent(deps.conductor.db, task.origin.intentId)?.envelope !== undefined;
-    const outsideOwnership = named.find((root) => containingRoot(owned, root) === undefined || (held && resolvedFolder(root) !== root));
+    const outsideOwnership = widened ?? [...plan.read, ...plan.repositories]
+      .find((root) => containingRoot(owned, plan.checkedRepositories?.get(root) ?? root) === undefined);
     if (outsideOwnership !== undefined) {
       return {
         ok: false,

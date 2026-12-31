@@ -319,12 +319,14 @@ type CheckoutRevision =
  * after a restart, continues from what it already did instead of losing it.
  */
 export async function ensureManagedWorktree(
-  input: { repoPath: string; worktreesDir: string; taskId: string; signal?: AbortSignal } & CheckoutRevision & RepoSafetyOptions,
+  input: { repoPath: string; checkedPath?: string | undefined; worktreesDir: string; taskId: string; signal?: AbortSignal }
+    & CheckoutRevision & RepoSafetyOptions,
 ): Promise<ManagedWorktreeOutcome> {
   const gitRun: NonNullable<RepoSafetyOptions["git"]> = input.git ?? (input.freshAt !== undefined
     ? (args, cwd) => inspectionGit(args, cwd, input.signal)
     : admissionGit);
-  const repo = resolve(input.repoPath);
+  // Git is run where the caller checked the path leads, never through the name again; the worktree keeps the name.
+  const repo = resolve(input.checkedPath ?? input.repoPath);
   const pin = input.pinnedBranch === undefined ? undefined : {
     root: input.repoPath, pinnedBranch: input.pinnedBranch, expectedHead: input.freshAt, signal: input.signal,
   };
@@ -336,7 +338,7 @@ export async function ensureManagedWorktree(
       checkDestination(repo, input.worktreesDir, input.taskId);
       start = pin.expectedHead;
     } else {
-      start = (await readRepoIdentity(input.repoPath, { git: gitRun })).headSha;
+      start = (await readRepoIdentity(repo, { git: gitRun })).headSha;
     }
   } catch (cause) {
     if (pin) return { ok: false, code: "WORKTREE_FAILED", message: "The pinned project revision could not be verified." };
@@ -348,7 +350,7 @@ export async function ensureManagedWorktree(
   }
 
   const branch = managedBranchFor(input.taskId);
-  const path = managedWorktreePath(input.worktreesDir, input.taskId, repo);
+  const path = managedWorktreePath(input.worktreesDir, input.taskId, input.repoPath);
   // A task started before tasks could name several repositories has its worktree at the task's folder itself. It
   // continues there rather than in a second worktree, which git would refuse anyway: the branch is checked out there.
   const earlier = taskFolder(input.worktreesDir, input.taskId);
