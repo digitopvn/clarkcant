@@ -117,6 +117,13 @@ export function createProviderLimitStore(): ProviderLimitStore {
   return {
     record(signal, atMs) {
       const last = held.get(signal.providerId);
+      // An answer whose credential could not be read in time cannot be attributed: keep the known account's figures,
+      // and take only what it says about a refusal.
+      if (signal.account === undefined && last?.account !== undefined) {
+        const refused = failureOf(signal, atMs);
+        if (refused !== undefined) held.set(signal.providerId, { ...last, failure: refused });
+        return;
+      }
       // Another account's figures are never merged into this one's.
       const before = last !== undefined && last.account === signal.account ? last : { windows: [] };
       const windows = new Map(before.windows.map((entry) => [entry.slot, entry]));

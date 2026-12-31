@@ -86,6 +86,15 @@ describe("provider limit readings", () => {
     expect(store.read("openai-codex", undefined)?.windows).toEqual([]);
   });
 
+  it("keeps a known account's figures when an answer cannot be attributed, and still notes its refusal", () => {
+    const store = createProviderLimitStore();
+    store.record({ providerId: "anthropic", account: "a1", status: 200, headers: { "anthropic-ratelimit-unified-5h-utilization": "0.4" } }, NOW);
+    store.record({ providerId: "anthropic", status: 200, headers: { "anthropic-ratelimit-unified-5h-utilization": "0.9" } }, NOW + 1);
+    expect(store.read("anthropic", "a1")?.windows).toEqual([expect.objectContaining({ usedPercent: 40 })]);
+    store.record({ providerId: "anthropic", status: 401, headers: {} }, NOW + 2);
+    expect(store.read("anthropic", "a1")?.failure).toBeDefined();
+  });
+
   it("records a refused sign-in and a rate limit, keeps the last reading, and clears the failure on success", () => {
     const store = createProviderLimitStore();
     store.record({ providerId: "anthropic", status: 200, headers: { "anthropic-ratelimit-unified-5h-utilization": "0.9" } }, NOW);
