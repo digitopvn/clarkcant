@@ -77,8 +77,10 @@ describe("calendar schedules", () => {
     expect(zonedBound("2027-01-31", "Asia/Ho_Chi_Minh", "end")).toBe("2027-01-31T16:59:59.999Z");
     expect(zonedBound("2027-01-31", "Asia/Ho_Chi_Minh", "start")).toBe("2027-01-30T17:00:00.000Z");
     expect(zonedBound("2027-01-31T08:00", "Asia/Ho_Chi_Minh", "end")).toBe("2027-01-31T01:00:00.000Z");
-    for (const kept of ["2027-01-31T08:00:00Z", "2027-02-30", "soon"]) {
-      expect(zonedBound(kept, "Asia/Ho_Chi_Minh", "end")).toBe(kept);
+    expect(zonedBound("2027-1-31T00:00:00.000", "Asia/Ho_Chi_Minh", "start")).toBe("2027-01-30T17:00:00.000Z");
+    expect(zonedBound("2027-01-31T08:00:00Z", "Asia/Ho_Chi_Minh", "end")).toBe("2027-01-31T08:00:00Z");
+    for (const bad of ["2027-02-30", "2027-02-30T00:00:00Z", "soon"]) {
+      expect(zonedBound(bad, "Asia/Ho_Chi_Minh", "end")).toBe(`unreadable:${bad}`);
     }
   });
 
