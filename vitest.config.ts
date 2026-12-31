@@ -10,6 +10,7 @@ const root = `${import.meta.dirname}/`;
  */
 const aliases: Record<string, string> = {
   "@clarkcant/design-tokens": "packages/design-tokens/src/index.ts",
+  "@clarkcant/contracts/api": "packages/contracts/src/api/index.ts",
   "@clarkcant/contracts": "packages/contracts/src/index.ts",
   "@clarkcant/storage": "packages/storage/src/index.ts",
   "@clarkcant/core": "packages/core/src/index.ts",
