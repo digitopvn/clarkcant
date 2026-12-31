@@ -247,19 +247,20 @@ The app uses these two routes to inspect and stop work, as do `clarkcant work` a
 
 ### What could help: the capability graph
 
-One read-only query over what a node already knows, for its owner: registered capabilities, the node's own tools, installed packages and the MCP servers they run, pi skills and extensions, indexed projects still inside an approved folder (by name, never path), coding agents installed on the node, and what paired nodes say they will run for this one. The agent's `find_capabilities` tool, `/capabilities <words>` in the composer, `clarkcant capabilities <words>` and this route all ask it.
+One read-only query over what a node already knows, for its owner: registered capabilities, the node's own tools, installed packages and the MCP servers they run, pi skills and extensions, indexed projects still inside an approved folder (by name, never path), coding agents installed on the node, what paired nodes say they will run for this one, and what the configured package directories list. The agent's `find_capabilities` tool, `/capabilities <words>` in the composer, `clarkcant capabilities <words>` and this route all ask it.
 
 | Method | Path | Result |
 |---|---|---|
 | GET | `/capabilities/graph?need=&limit=&furthest=` | `{ version, need?, candidates, matched, providers }`. |
 
 - Each candidate is a `CapabilityCandidate`: source, form, availability, readiness when the registry holds it, what it would still require, and provenance (provider, origin, trust). Registry, tool, service and coding-agent records are `verified` (the host's own observation); package descriptions and peer answers are `publisher-claimed`; skill and extension entries are `unverified`. Project entries are `verified`.
+- Directory entries (`dprov_directory`) come from the same composed directory `search_directory` reads: the Marketplace, feeds in `CC_DIRECTORY_MARKETPLACES` and the `CC_DIRECTORY_INDEX` file. A feed copy older than 15 minutes is fetched again, for at most 5 seconds, and the fetch sends nothing about the need. Each package that is not installed appears once, as `publisher-claimed`. `acquisition` is set only for an exact npm version or an https git commit; a git tag, a version range, a folder on this machine, an incompatible host or, from a feed, a repository on a private address literal gives `unavailable` with the reason. Host names are not resolved here. Installing still goes through the `search_directory` Install card, which re-resolves the source and checks the digest.
 - Nothing in an answer grants, enables, connects or installs anything. No setting value, credential, token or file path is read into it, and secret-shaped text and machine paths (in a service error, for one) are redacted.
 - `need` is matched by words, ignoring case and Vietnamese diacritics; it is not a semantic search and does not translate. Without it, everything is listed.
-- Bounds: at most 40 candidates by default (`limit`, up to 100), 8 seconds, and `furthest` stops at a source (`granted`, `local`, `runtime`, `peer`, `package`). `providers` says which source answered, failed, timed out or was skipped, so a short list is not read as a complete one. No folder is scanned. The `/capabilities` card names each row's kind in the person's language; what a package or skill says about itself stays in its own words.
+- Bounds: at most 40 candidates by default (`limit`, up to 100), 8 seconds, and `furthest` stops at a source (`granted`, `local`, `runtime`, `peer`, `package`, `directory`; all of them by default). `providers` says which source answered, failed, timed out or was skipped, so a short list is not read as a complete one. No folder is scanned. The `/capabilities` card names each row's kind in the person's language; what a package or skill says about itself stays in its own words.
 - A paired node cannot read this route. It gets only `GET /peers/capabilities`, from its owner's allowance.
 - Relationships between entries (which resource provides what) are not stored or returned beyond `provides` and `location`.
-- Not searched yet: other host resources, local command-line tools, plugins, skills or MCP servers inside another agent runtime, the Marketplace and other directories, and the Internet.
+- Not searched yet: other host resources, local command-line tools, plugins, skills or MCP servers inside another agent runtime, MCP/WebMCP endpoints, OpenAPI documents, command-line package registries and the Internet. Git tags and branches are not resolved to commits.
 
 ### Workspace, scenes and references
 
