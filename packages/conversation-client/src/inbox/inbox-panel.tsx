@@ -1301,7 +1301,7 @@ export function InboxPanel({
                         tabIndex={-1}
                         aria-label={t("inbox.row.waitingAria").replace(
                           "{title}",
-                          item.kind === "question"
+                          item.kind === "question" || item.kind === "credential-request"
                             ? item.prompt
                             : item.kind === "install-approval"
                               ? t("inbox.install.title").replace("{name}", item.displayName).replace("{version}", item.version)
@@ -1478,6 +1478,17 @@ export function InboxPanel({
                                   {left}
                                 </p>
                               )}
+                              <div className="cc-card-actions">{openButton(item.conversationId)}</div>
+                            </>
+                          )}
+                          {item.kind === "credential-request" && (
+                            <>
+                              <span className="cc-card-title">{t("inbox.credential.title")}</span>
+                              <p style={{ margin: 0 }}>{item.prompt}</p>
+                              <p className="cc-freshness" style={{ margin: 0 }}>
+                                {t("inbox.credential.note")}
+                                {left === undefined ? "" : ` · ${left}`}
+                              </p>
                               <div className="cc-card-actions">{openButton(item.conversationId)}</div>
                             </>
                           )}

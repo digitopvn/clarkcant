@@ -150,6 +150,12 @@ function describeWaiting(item: WaitingItem): string {
         `question in conversation ${item.conversationId}: ${oneLine(redactSecrets(item.prompt), BODY_REPORTED)}` +
         (item.expiresAt === undefined ? "" : ` (expires ${item.expiresAt})`)
       );
+    case "credential-request":
+      // Only the person types it, on the card: said so the model points there and never asks for the value.
+      return (
+        `secret requested in conversation ${item.conversationId}: ${oneLine(redactSecrets(item.prompt), BODY_REPORTED)}` +
+        ` - only the user can enter it, on the card (expires ${item.expiresAt})`
+      );
     case "task-approval":
       return (
         `task approval for task ${item.taskId} (${item.effectCategory}): ${oneLine(redactSecrets(item.description), BODY_REPORTED)}` +

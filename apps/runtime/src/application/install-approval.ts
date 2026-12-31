@@ -30,6 +30,7 @@ import {
 import { newPartsOf } from "../package-new-parts.ts";
 import { reachChangeAgainstInstalled } from "../package-reach-change.ts";
 import { readNodeDirectory } from "./widget-dev-store.ts";
+import { stopHolding } from "./emergency-stop.ts";
 
 /**
  * An install the person's execution policy asked about, from the question to the answer.
@@ -236,6 +237,9 @@ export async function decideInstallApproval(
     }
   }
 
+  if (input.decision === "granted" && stopHolding(runtime.db, runtime.identity.nodeId) !== undefined) {
+    return { ok: false, status: 409, code: "EMERGENCY_STOPPED", message: "an emergency stop is holding new work back; nothing was decided, so resume first" };
+  }
   const decided = decideApproval(
     { db: runtime.db, nodeId: runtime.identity.nodeId, now: () => nowInstant(), newId: conductor.newId },
     {

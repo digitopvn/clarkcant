@@ -171,6 +171,9 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
       // POST /conversations/:id/approvals/:approvalId/decide (a card) and
       // POST /tasks/:id/approvals/:approvalId/decide (an approval a running task raised, which has no card)
       if ((first === "conversations" || first === "tasks") && third === "approvals" && fifth === "decide") return true;
+      // POST /conversations/:id/messages/:messageId/retry-with-model: the recovery button on a refused message. It sends
+      // the person's own words again, to a model they pick by pressing it.
+      if (first === "conversations" && third === "messages" && fifth === "retry-with-model") return true;
       // POST /conversations/:id/widgets/:instanceId/export: a table's rows written to a file for the person to
       // download. A machine surface reads the conversation instead; a whole dataset handed over as a file is not a read
       // an AI client should be able to make on the person's behalf.
@@ -197,7 +200,7 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
 export const PERSON_ONLY_REFUSAL = Object.freeze({
   code: "PERSON_ONLY",
   message:
-    "approvals, grants, trust, pairing machines and letting one work here, running a task on another machine, file exports, what is typed into a widget and not yet saved, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, the execution policy and every other setting that widens what Clark may do, removing a copy a coding agent worked in, writing, changing or bringing back what Clark remembers, storing or removing a stored credential, which of two edits stays on a workspace scene, which code in their editor their next words mean, which of their screens they talk to, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
+    "approvals, grants, trust, pairing machines and letting one work here, running a task on another machine, file exports, what is typed into a widget and not yet saved, widget browser tokens, deleting conversations, installing packages and updates, sending a refused message again on another model, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, the execution policy and every other setting that widens what Clark may do, removing a copy a coding agent worked in, writing, changing or bringing back what Clark remembers, storing or removing a stored credential, which of two edits stays on a workspace scene, which code in their editor their next words mean, which of their screens they talk to, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
 });
 
 /** How each machine surface is named in a refusal, so the caller knows which one turned the request away. */

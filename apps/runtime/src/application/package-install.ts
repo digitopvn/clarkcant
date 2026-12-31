@@ -92,6 +92,7 @@ import { forgetPackageInstructionsQuietly } from "./package-instructions.ts";
 import { packageName, packageRefusalText } from "./package-refusal-text.ts";
 import { installedRoots, installedWidgetIdsReader, instanceOwnership } from "./package-widget-ids.ts";
 import { readNodeDirectory } from "./widget-dev-store.ts";
+import { stopHolding } from "./emergency-stop.ts";
 
 /**
  * Installing a package a directory listed.
@@ -1493,7 +1494,8 @@ export type CapabilityApprovalDecisionOutcome =
         | "APPROVAL_ALREADY_DECIDED"
         | "NOT_HOME_AUTHORITY"
         | "NOT_A_CAPABILITY_APPROVAL"
-        | "NO_GENERATION_FOR_APPROVAL";
+        | "NO_GENERATION_FOR_APPROVAL"
+        | "EMERGENCY_STOPPED";
       message: string;
     };
 
@@ -1561,6 +1563,10 @@ export function decideInstallCapabilityApproval(
       code: "NOT_A_CAPABILITY_APPROVAL" as const,
       message: "this approval does not name a package capability",
     };
+  }
+  // Refused before the approval is used, so it is still there to answer once new work is allowed again.
+  if (input.decision === "granted" && stopHolding(runtime.db, runtime.identity.nodeId) !== undefined) {
+    return { ok: false as const, status: 409, code: "EMERGENCY_STOPPED" as const, message: "an emergency stop is holding new work back; nothing was decided, so resume first" };
   }
 
   /*

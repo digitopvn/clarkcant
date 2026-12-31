@@ -676,6 +676,10 @@ phải một nơi điều hướng thứ hai. Mỗi mục trỏ về hội tho�
   ngay task đó với quyền vừa cấp, không hỏi lại lần hai; từ chối, hoặc để hết hạn, thì việc dừng hẳn và hội thoại
   được báo như vậy — không để một việc treo "đang chờ" mãi. Mô tả việc chờ là câu đọc được, không có mã nội bộ. Duyệt/Từ chối trong hộp thư đi qua đúng route của thẻ (hoặc
   route riêng khi không có thẻ); câu hỏi chỉ có "Mở hội thoại", vì câu trả lời thuộc về hội thoại đã hỏi.
+- **Khoá mà Clark đang xin cũng là một việc chờ**, chỉ có "Mở hội thoại": giá trị được gõ vào thẻ, không bao giờ vào
+  hộp thư. Khi hết hạn thì được báo một lần và thẻ ghi đã hết hạn.
+- **Trả lời một thẻ không bao giờ để Clark đứng yên.** Duyệt, Từ chối (kèm lý do nếu muốn, ô này đóng cho tới khi mở)
+  và lưu khoá đều đưa hội thoại đi tiếp, hiện thành một dòng nhỏ của host.
 - **Việc chờ luôn được suy ra lúc đọc**, từ thẻ và bản ghi duyệt, nên hộp thư không thể nói một việc còn chờ sau khi
   nó đã được quyết định trên thẻ, hoặc đã hết hạn.
 - **Clark trả lời được "có gì chờ tôi không?"** bằng tool chỉ đọc `read_inbox`, cùng dữ liệu với panel; tool không

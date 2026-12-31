@@ -349,6 +349,8 @@ describe("searching the whole computer", () => {
       });
     };
     expect((await decide("denied")).ok).toBe(true);
+    // The refusal is what the model hears; nothing was walked for it.
+    expect(heard).toEqual([expect.stringContaining("TỪ CHỐI")]);
     setPreference({ db, now }, {
       principalId: runtime.identity.ownerPrincipalId, key: "execution.policy", scope: "global", source: "user",
       value: policy({ prohibition: "all" }),
@@ -356,6 +358,6 @@ describe("searching the whole computer", () => {
     const refused = await decide("granted");
     expect(refused).toMatchObject({ ok: true });
     expect(walks).toBe(0);
-    expect(heard).toEqual([]);
+    expect(heard).toHaveLength(1);
   });
 });

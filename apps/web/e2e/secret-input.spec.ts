@@ -51,13 +51,11 @@ test("a secret typed into the card is stored, and is nowhere afterwards", async 
   await field.fill(secret);
   await page.locator("[data-credential-submit='true']").click();
 
-  const status = page.locator("[data-credential-status='true']");
-  await expect(status).toContainText("Đã lưu");
+  await expect(page.locator("[data-credential-closed='saved']")).toBeVisible();
 
-  // The three places it could have been left: the field, the page, and the node's own answer.
-  await expect(field).toHaveValue("");
+  // The places it could have been left: the field (gone with the form), the page, and the node's own answer.
+  await expect(field).toHaveCount(0);
   expect(await page.locator("body").innerText()).not.toContain(secret);
-  expect(await status.innerText()).not.toContain(secret);
 
   // And the node accepts the same name again, which is what "stored" means: the route answers with the names it
   // holds and never with a value.

@@ -55,6 +55,7 @@ const PERSON_ONLY: readonly (readonly [string, string])[] = [
   ["POST", "/widget-dev/sessions/s1/rebuild"],
   ["POST", "/packages/approvals/a1/decision"],
   ["POST", "/conversations/c1/approvals/a1/decide"],
+  ["POST", "/conversations/c1/messages/m1/retry-with-model"],
   ["POST", "/tasks/t1/approvals/a1/decide"],
   ["POST", "/conversations/c1/widgets/w1/export"],
   ["POST", "/conversations/c1/widgets/w1/browser-tokens"],

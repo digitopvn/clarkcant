@@ -134,6 +134,8 @@ draw();\n`,
     await shellChange(page, () => reducedMotion.uncheck());
     await eventually(async () => shellShows(page, "data-dev-reduced-motion", "false"), "normal motion state");
 
+    // The shell's on-load audit walks the frame's tab stops, which takes the focus; let it finish before the keyboard is used.
+    await eventually(async () => page.evaluate(() => document.body.dataset.devAuditSettled === "true"), "on-load accessibility audit");
     const eventName = page.locator("[data-dev-composition-name]");
     await eventName.waitFor({ state: "visible", timeout: 5_000 });
     expect(await eventName.inputValue()).toBe("demo.changed");

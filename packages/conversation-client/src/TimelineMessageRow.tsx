@@ -37,7 +37,9 @@ export interface TimelineMessageRowProps {
  * person speaking.
  */
 export function hostWrittenLineKey(hostWritten: NonNullable<TimelineMessage["hostWritten"]>): MessageKey {
-  return hostWritten.kind === "host-continuation" ? "timeline.hostWritten.continuation" : "timeline.hostWritten.other";
+  if (hostWritten.kind !== "host-continuation") return "timeline.hostWritten.other";
+  if (hostWritten.cause === "denied") return "timeline.hostWritten.denied";
+  return hostWritten.cause === "secret-saved" ? "timeline.hostWritten.secretSaved" : "timeline.hostWritten.continuation";
 }
 
 /** Only the host's complete, single-message draft result carries a folder and branch.

@@ -738,7 +738,11 @@ export async function decideSpokenApproval(
   // `message` is what the session says, so it is what happened rather than what was hoped for: the receipt of the
   // operation — for a widget action, whether the widget did it and what it answered, as its own words — or the agent's
   // continuation after a command. Never a "running it now" said before the outcome is known.
-  if (decision === "denied") return { ok: true, message: spokenApprovalDecided("denied", locale) };
+  // A refusal is followed by what the model offers instead, which a voice user would otherwise never hear.
+  if (decision === "denied") {
+    const after = result.continuation === undefined ? "" : ` ${result.continuation}`;
+    return { ok: true, message: `${spokenApprovalDecided("denied", locale)}${after}` };
+  }
   const said = result.continuation ?? result.outcome;
   return {
     ok: true,

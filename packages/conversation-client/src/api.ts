@@ -557,7 +557,7 @@ export interface TimelineMessage {
    * Present when the host wrote this message itself so a turn could run (`MessageRecord.hostWritten`). Its text is
    * for the model; the transcript draws a quiet line from the host instead of the person's bubble.
    */
-  hostWritten?: { kind: string; version: number };
+  hostWritten?: { kind: string; version: number; cause?: string };
 }
 
 export interface TimelineInstance {
@@ -2363,7 +2363,7 @@ export class GatewayClient {
   async decideApproval(
     conversationId: string,
     approvalId: string,
-    decision: { decision: "granted" | "denied"; digest: string; standing?: ApprovalStanding; remember?: GrantScope },
+    decision: { decision: "granted" | "denied"; digest: string; standing?: ApprovalStanding; remember?: GrantScope; note?: string },
   ): Promise<{ decision: string; timeline: Timeline; outcome?: string }> {
     const answered = await this.#call<{ decision: string; timeline: Timeline; outcome?: string; perform?: unknown }>(
       "POST",
@@ -2502,6 +2502,13 @@ export class GatewayClient {
    */
   startSession(conversationId: string, text: string): Promise<StartSessionResponse> {
     return this.#call("POST", `/conversations/${conversationId}/start-session`, { text });
+  }
+
+  /** Sends a message that was not sent again, on the model its recovery card offered, for that turn only. */
+  retryWithModel(conversationId: string, messageId: string, model: { provider: string; id: string }): Promise<{ timeline: Timeline }> {
+    return this.#call("POST", `/conversations/${conversationId}/messages/${encodeURIComponent(messageId)}/retry-with-model`, model, {
+      headers: { [COMPOSER_SURFACE_HEADER]: "composer" },
+    });
   }
 
   snapshotPresentation(conversationId: string, snapshotId: string): Promise<SnapshotPresentationResponse> {

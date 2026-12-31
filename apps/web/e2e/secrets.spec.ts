@@ -62,8 +62,9 @@ test("a secret typed into the card is stored, and is nowhere afterwards", async 
   await card.locator("[data-credential-field='openai_api_key']").fill(TYPED_VALUE);
   await card.locator("[data-credential-submit='true']").click();
 
-  // Stored, and gone from the screen: the field is cleared by the card as soon as it hands the value over.
-  await expect(card.locator("[data-credential-field='openai_api_key']")).toHaveValue("", { timeout: 15_000 });
+  // Stored, and gone from the screen: the card closes on the node's record and offers no field again.
+  await expect(card.locator("[data-credential-closed='saved']")).toBeVisible({ timeout: 15_000 });
+  await expect(card.locator("[data-credential-field='openai_api_key']")).toHaveCount(0);
 
   // The negative assertion, made against the whole document rather than against a locator: a value that reached
   // any element, attribute or inline script would be a leak, and this is the only check that covers all three.

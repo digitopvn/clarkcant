@@ -7,6 +7,7 @@ import { appendAuditEvent, oneRow } from "@clarkcant/storage";
 import { asksForSignInCode, classifyCommand } from "../preflight.ts";
 import type { AgentQuestion } from "./protocol.ts";
 import { agentTexts } from "./texts.ts";
+import { stopHolding } from "../application/emergency-stop.ts";
 
 /**
  * What a running agent asks before going past its limits, put to the person through the node's own approvals.
@@ -101,6 +102,9 @@ export function createAgentRequests(deps: {
       return { ok: false, code: "TASK_NOT_WAITING", message: "the agent is no longer waiting for this answer; nothing was changed" };
     }
     const { approvalId, decision, decidingPrincipal, seenOperationDigest } = input;
+    if (decision === "granted" && stopHolding(coordination.db, coordination.nodeId) !== undefined) {
+      return { ok: false, code: "EMERGENCY_STOPPED", message: "an emergency stop is holding new work back; nothing was decided, so resume first" };
+    }
     const decided = decideApproval(coordination, { approvalId, decision, decidingPrincipal, seenOperationDigest });
     if (!decided.ok) {
       if (decided.code === "APPROVAL_EXPIRED") entry.answer(false);

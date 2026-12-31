@@ -406,6 +406,8 @@ export function submitCredentialSave(
     t: (key: MessageKey) => string;
     nextAttempt: () => number;
     update: (update: (current: RowStates<CredentialSaveStatus>) => RowStates<CredentialSaveStatus>) => void;
+    /** The node stored it: its record of the card, and the turn it may have started, are ready to be read. */
+    stored?: () => void;
   },
   input: { requestId: string; fields: { name: string; value: string; description?: string; consumer?: string }[] },
 ): void {
@@ -420,12 +422,13 @@ export function submitCredentialSave(
   settle({ phase: "pending", message: t("shell.credential.saving") });
   deps.client
     .putCredential({ requestId, fields: input.fields })
-    .then((result) =>
+    .then((result) => {
       settle({
         phase: "success",
         message: result.names.length === 0 ? t("shell.credential.sentNoName") : t("shell.credential.saved").replace("{names}", result.names.join(", ")),
-      }),
-    )
+      });
+      deps.stored?.();
+    })
     .catch((error: unknown) => {
       // The failure message says nothing about what was typed. An error that repeated the
       // value would be the leak this card exists to prevent.
@@ -596,6 +599,12 @@ function sessionOutcome(view: WidgetDevSessionView, t: (key: MessageKey) => stri
   return fillMessage(t("commandCard.develop.watching"), { folder });
 }
 
+const RETRY_REFUSALS: Record<string, MessageKey> = {
+  TURN_RUNNING: "blocks.recovery.turnRunning",
+  RETRY_SUPERSEDED: "blocks.recovery.superseded",
+  RETRY_MODEL_CHANGED: "blocks.recovery.modelChanged",
+};
+
 /**
  * Every action a card in the transcript can take, as one object.
  *
@@ -636,7 +645,7 @@ export function useBlockActions({
   useMemo(() => terminalAnnouncements.advance(conversationId, timeline), [terminalAnnouncements, conversationId, timeline]);
 
   const decideApproval = useCallback(
-    (input: { approvalId: string; digest: string; decision: "granted" | "denied"; standing?: ApprovalStanding; remember?: GrantScope }) => {
+    (input: { approvalId: string; digest: string; decision: "granted" | "denied"; standing?: ApprovalStanding; remember?: GrantScope; note?: string }) => {
       if (conversationId === undefined) return;
       setDecidingApprovalId(input.approvalId);
       setError(undefined);
@@ -646,6 +655,7 @@ export function useBlockActions({
           digest: input.digest,
           ...(input.standing === undefined ? {} : { standing: input.standing }),
           ...(input.remember === undefined ? {} : { remember: input.remember }),
+          ...(input.note === undefined ? {} : { note: input.note }),
         })
         .then((result) => applyTimeline(result.timeline))
         .catch((cause: unknown) => {
@@ -787,9 +797,56 @@ export function useBlockActions({
       requestId: string;
       fields: { name: string; value: string; description?: string; consumer?: string }[];
     }): void =>
-      submitCredentialSave({ client, t, nextAttempt: () => ++credentialAttempts.current, update: setCredentialStatus }, input),
-    [client, t],
+      submitCredentialSave(
+        {
+          client,
+          t,
+          nextAttempt: () => ++credentialAttempts.current,
+          update: setCredentialStatus,
+          ...(refreshTimeline === undefined ? {} : { stored: refreshTimeline }),
+        },
+        input,
+      ),
+    [client, refreshTimeline, t],
   );
+  /** What became of each credential card, and which recovery cards a later message of the person's has followed. */
+  const { credentialOutcomes, supersededRecoveries } = useMemo(() => {
+    const outcomes: Record<string, "saved" | "expired"> = {};
+    const offered: string[] = [];
+    const superseded: string[] = [];
+    for (const message of timeline?.messages ?? []) {
+      if (message.role === "user" && message.hostWritten === undefined) superseded.push(...offered.splice(0).filter((id) => id !== message.messageId));
+      for (const block of message.blocks) {
+        const recovery = block.type === "system-card" ? (block.recovery as { messageId?: unknown } | undefined) : undefined;
+        if (typeof recovery?.messageId === "string") offered.push(recovery.messageId);
+        if (block.type !== "tool-activity" || block.name !== "credential_request") continue;
+        const args = (block.args ?? {}) as Record<string, unknown>;
+        if (typeof args.requestId === "string") outcomes[args.requestId] = args.decision === "expired" ? "expired" : "saved";
+      }
+    }
+    return { credentialOutcomes: outcomes, supersededRecoveries: superseded };
+  }, [timeline]);
+
+  const [retryingMessageId, setRetryingMessageId] = useState<string | undefined>(undefined);
+  const retryWithModel = useCallback(
+    (input: { messageId: string; model: { provider: string; id: string } }) => {
+      if (conversationId === undefined) return;
+      setRetryingMessageId(input.messageId);
+      setError(undefined);
+      void client
+        .retryWithModel(conversationId, input.messageId, input.model)
+        .then((result) => applyTimeline(result.timeline))
+        .catch((cause: unknown) => {
+          const code = cause instanceof GatewayError ? cause.code : "";
+          const key = Object.hasOwn(RETRY_REFUSALS, code) ? RETRY_REFUSALS[code] : undefined;
+          setError(t(key ?? "blocks.recovery.failed"));
+          refreshTimeline?.();
+        })
+        .finally(() => setRetryingMessageId(undefined));
+    },
+    [applyTimeline, client, conversationId, refreshTimeline, setError, t],
+  );
+
   /**
    * Cards that may still be answered: a question's or a form's id, while nothing has come after
    * the message that asked. Derived from the transcript rather than tracked as state, because the
@@ -1133,6 +1190,10 @@ export function useBlockActions({
       ...(decidingApprovalId === undefined ? {} : { decidingApprovalId }),
       onCredentialSubmit: submitCredential,
       credentialStatus,
+      credentialOutcomes,
+      onRetryWithModel: retryWithModel,
+      supersededRecoveries,
+      ...(retryingMessageId === undefined ? {} : { retryingMessageId }),
       /*
        * A chosen answer is sent as the user's own message — the same call the composer makes — so a
        * click and a typed reply are one act. Nothing here invents a second route into the agent for
@@ -1252,7 +1313,11 @@ export function useBlockActions({
       artifactOpen,
       controlSession,
       changeBrowserSession,
+      credentialOutcomes,
       credentialStatus,
+      retryWithModel,
+      retryingMessageId,
+      supersededRecoveries,
       decideApproval,
       decidedApprovals,
       deniedApprovals,
