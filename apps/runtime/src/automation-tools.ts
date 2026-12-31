@@ -159,7 +159,7 @@ function describe(intent: PersistentIntent, runs: readonly { state: string; crea
     last.reason ? ` · ${last.reason}` : "";
   const next = intent.nextFireAt === undefined ? "" : ` · next ${intent.nextFireAt}`;
   const channels = (intent.envelope?.deliveryTargets ?? []).flatMap((target) =>
-    target.kind === "channel" ? [`${target.target} on ${target.on.join("/")}`] : [],
+    target.kind === "channel" ? [`${target.target} on ${target.on.join("/")} as “${target.label ?? ""}”`] : [],
   );
   const sends = channels.length === 0 ? "" : ` · sends a status line to ${channels.join(", ")}`;
   return `- ${intent.intentId} · ${intent.state} · ${intent.summary}\n  when ${describeWhen(intent)} → ${describeDo(intent.do, Boolean(intent.namedProject))}${sends} · ${lately}${reason}${next}`;
