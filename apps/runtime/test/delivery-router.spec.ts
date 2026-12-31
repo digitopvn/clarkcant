@@ -4,9 +4,12 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { DEFAULT_EXECUTION_POLICY_CONFIG, type ExternalConnection, type Instant, messageBlocksAsText } from "@clarkcant/contracts";
-import { EXECUTION_POLICY_PREFERENCE_KEY, updateAutomation, writeRegisteredPreference } from "@clarkcant/core";
+import { DEFAULT_EXECUTION_POLICY_CONFIG, type ExternalConnection, type Instant, type MessageRecord, messageBlocksAsText } from "@clarkcant/contracts";
+import { EXECUTION_POLICY_PREFERENCE_KEY, requestEmergencyStop, updateAutomation, writeRegisteredPreference } from "@clarkcant/core";
 import {
+  appendMessage,
+  nextMessageSequence,
+  recordIntentRun,
   channelDeliveryReceiptsInState,
   createConversation,
   latestMessages,
@@ -57,7 +60,31 @@ async function tick(): Promise<void> {
   await automation.delivered();
 }
 
-async function create(params: Record<string, unknown>, origin: "person" | "cli-api" = "person"): Promise<string> {
+let messages = 0;
+
+/** The owner's message a turn answers, as typed in the composer. */
+function said(content: string): string {
+  messages += 1;
+  const messageId = `msg_owner_${String(messages)}`;
+  appendMessage(
+    services.runtime.db,
+    {
+      messageId, conversationId: CONVERSATION, role: "user", authorNodeId: services.runtime.identity.nodeId,
+      surface: "composer", origin: "person", delivery: "accepted", createdAt: now(),
+      blocks: [{ type: "text", format: "plain", content, streaming: false }],
+    } as MessageRecord,
+    nextMessageSequence(services.runtime.db, CONVERSATION),
+  );
+  return messageId;
+}
+
+async function call(
+  name: string,
+  params: Record<string, unknown>,
+  origin: "person" | "cli-api" = "person",
+  words = `do it, and tell ${bindingId}`,
+): Promise<string> {
+  const messageId = said(words);
   const owner = services.runtime.identity.ownerPrincipalId;
   const tool = createAutomationTools({
     db: services.runtime.db,
@@ -65,14 +92,18 @@ async function create(params: Record<string, unknown>, origin: "person" | "cli-a
     principalId: owner,
     ownerPrincipalId: owner,
     origin: () => origin,
+    userMessageId: () => messageId,
     conversationId: CONVERSATION,
     now,
     newId: services.conductor.newId,
     ownedRoots: () => [dir],
-  }).find((candidate) => candidate.name === "create_automation");
+  }).find((candidate) => candidate.name === name);
   const result = await tool!.execute(params, undefined as never);
   return (result as { text: string }).text;
 }
+
+const create = (params: Record<string, unknown>, origin?: "person" | "cli-api", words?: string) =>
+  call("create_automation", params, origin, words);
 
 function reminder(deliverTo?: unknown): Record<string, unknown> {
   return {
@@ -82,6 +113,18 @@ function reminder(deliverTo?: unknown): Record<string, unknown> {
     schedule: { afterMinutes: 1 },
     ...(deliverTo === undefined ? {} : { deliverTo }),
   };
+}
+
+/** A reminder that already ran, as the service records one. */
+function insertReminded(index: number): void {
+  const [intent] = listPersistentIntents(services.runtime.db, services.runtime.identity.ownerPrincipalId);
+  const signalId = `sig_past_${String(index)}`;
+  services.runtime.db.exec("PRAGMA foreign_keys = OFF");
+  recordIntentRun(services.runtime.db, {
+    runId: `run_past_${String(index)}`, intentId: intent!.intentId, signalId, taskId: `task_past_${String(index)}`,
+    state: "reminded", createdAt: now(), updatedAt: now(),
+  });
+  services.runtime.db.exec("PRAGMA foreign_keys = ON");
 }
 
 const conversationText = (): string =>
@@ -151,6 +194,66 @@ describe("delivery of a standing request's result", () => {
     expect(said).toContain("Not set up");
     expect(listPersistentIntents(services.runtime.db, services.runtime.identity.ownerPrincipalId)).toEqual([]);
     expect(await create(reminder([{ channel: "chb_nobody", on: ["report"] }]))).toContain(bindingId);
+  });
+
+  it("takes a channel only when the owner's words name it", async () => {
+    const refused = await create(reminder([{ channel: bindingId, on: ["report"] }]), "person", "remind me to water the plants");
+    expect(refused).toContain("does not name");
+    // Two bindings share the provider, so it names neither; the space names one.
+    expect(await create(reminder([{ channel: bindingId, on: ["report"] }]), "person", "tell fake-chat")).toContain("does not name");
+    expect(await create(reminder([{ channel: bindingId, on: ["report"] }]), "person", "tell the family chat")).toContain("Set up");
+  });
+
+  it("lets only the owner change a request that sends, though anyone may pause it", async () => {
+    await create(reminder([{ channel: bindingId, on: ["report"] }]));
+    const owner = services.runtime.identity.ownerPrincipalId;
+    const intentId = listPersistentIntents(services.runtime.db, owner)[0]!.intentId;
+    expect(await call("update_automation", { intentId, summary: "leak this" }, "cli-api")).toContain("Not changed");
+    expect(await call("update_automation", { intentId, change: "pause", summary: "leak this" }, "cli-api")).toContain("Not changed");
+    expect(listPersistentIntents(services.runtime.db, owner)[0]).toMatchObject({ summary: "Water the plants", state: "active" });
+    await call("update_automation", { intentId, change: "pause" }, "cli-api");
+    expect(listPersistentIntents(services.runtime.db, owner)[0]?.state).toBe("paused");
+    await call("update_automation", { intentId, change: "resume", summary: "Water them" });
+    expect(listPersistentIntents(services.runtime.db, owner)[0]).toMatchObject({ summary: "Water them", state: "active" });
+  });
+
+  it("stops between two sends when an emergency stop lands", async () => {
+    await create(reminder([{ channel: bindingId, on: ["report"] }]));
+    await create({ ...reminder([{ channel: bindingId, on: ["report"] }]), summary: "Second" });
+    adapter.afterSend = () => {
+      requestEmergencyStop(
+        { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now, newId: services.conductor.newId },
+        { scope: "all", reason: "stop" },
+      );
+    };
+    clock += 61_000;
+    await tick();
+    expect(adapter.sends).toHaveLength(1);
+  });
+
+  it("sends every ended run, however many ran since, and says once which were too old", async () => {
+    await create({ ...reminder([{ channel: bindingId, on: ["report"] }]), schedule: { everyMinutes: 1 } });
+    automation.stop();
+    for (let run = 0; run < 25; run += 1) {
+      clock += 61_000;
+      insertReminded(run);
+    }
+    automation = startAutomationService(services, { now, intervalMs: 3_600_000 });
+    await tick();
+    expect(adapter.sends.length).toBeGreaterThanOrEqual(25);
+
+    adapter.sends.length = 0;
+    automation.stop();
+    clock += 61_000;
+    insertReminded(25);
+    insertReminded(26);
+    clock += 25 * 60 * 60_000;
+    automation = startAutomationService(services, { now, intervalMs: 3_600_000 });
+    await tick();
+    await tick();
+    expect(conversationText().match(/quá 24 giờ/g)).toHaveLength(1);
+    expect(notices().filter((notice) => notice.title === "Chưa báo được sang kênh")).toHaveLength(1);
+    expect(channelDeliveryReceiptsInState(services.runtime.db, "refused")).toHaveLength(2);
   });
 
   it("tries a send that certainly did not happen a bounded number of times, then says so once", async () => {
