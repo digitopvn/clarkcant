@@ -236,6 +236,15 @@ describe("a reminder set up in the conversation", () => {
     expect(assistantTexts(conversationId).filter((text) => text.startsWith("Nhắc bạn"))).toHaveLength(1);
   });
 
+  it("reads an end date in the schedule's time zone, including that day", async () => {
+    const { create, list } = tools(await createConversation());
+    await create({
+      summary: "Họp", action: "remind", message: "Họp",
+      schedule: { rrule: "FREQ=DAILY;BYHOUR=8;BYMINUTE=0", timezone: "Asia/Ho_Chi_Minh", endAt: "2027-01-31" },
+    });
+    expect((await list({})).text).toContain("until 2027-01-31T16:59:59.999Z");
+  });
+
   it("leaves one notice each time it comes due, pointing at its conversation", async () => {
     const conversationId = await createConversation();
     await tools(conversationId).create({

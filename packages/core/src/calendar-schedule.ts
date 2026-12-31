@@ -25,6 +25,34 @@ function instantOfWallClock(zone: Intl.DateTimeFormat, wall: number): number {
   return real.length === 0 ? wall - before : Math.min(...real);
 }
 
+function zoneClock(timeZone: string): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone, hourCycle: "h23",
+    year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric",
+  });
+}
+
+/**
+ * A schedule bound written without an offset, read on the zone's own clock rather than the node's. A date alone is its
+ * first moment as a start and its last as an end, so the named day is inside the bounds. Anything else is returned as
+ * written, for the schema to judge.
+ */
+export function zonedBound(value: string, timeZone: string, edge: "start" | "end"): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(value);
+  if (!match) return value;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const whole = match[4] === undefined && edge === "end";
+  const [hour, minute, second] = whole ? [23, 59, 59] : [Number(match[4] ?? 0), Number(match[5] ?? 0), Number(match[6] ?? 0)];
+  const wall = Date.UTC(year, month - 1, day, hour, minute, second);
+  const read = new Date(wall);
+  if (read.getUTCMonth() !== month - 1 || read.getUTCDate() !== day || hour > 23 || minute > 59 || second > 59) return value;
+  try {
+    return new Date(instantOfWallClock(zoneClock(timeZone), wall) + (whole ? 999 : 0)).toISOString();
+  } catch {
+    return value;
+  }
+}
+
 /** `day` and `anchor` are calendar dates as UTC midnights. */
 function firesOn(rule: CalendarRule, day: number, anchor: number): boolean {
   const date = new Date(day);
@@ -46,10 +74,7 @@ function firesOn(rule: CalendarRule, day: number, anchor: number): boolean {
 export function nextCalendarFire(schedule: CalendarSchedule, after: Instant): Instant | undefined {
   const rule = parseCalendarRule(schedule.rrule);
   if (typeof rule === "string") return undefined;
-  const zone = new Intl.DateTimeFormat("en-US", {
-    timeZone: schedule.timezone, hourCycle: "h23",
-    year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric",
-  });
+  const zone = zoneClock(schedule.timezone);
   const past = Math.max(Date.parse(after), schedule.startAt === undefined ? -Infinity : Date.parse(schedule.startAt) - 1);
   const end = schedule.endAt === undefined ? Infinity : Date.parse(schedule.endAt);
   const dateOf = (at: number) => Math.floor(wallClock(zone, at) / DAY_MS) * DAY_MS;

@@ -8,6 +8,9 @@ import {
   EXECUTION_ENVELOPE_VERSION,
 } from "@clarkcant/contracts";
 
+/** Marks a path that could not be followed. It is not absolute, so no envelope of real folders contains it. */
+export const UNRESOLVED = "unresolved:";
+
 /**
  * The path with every symbolic link and junction on the way to it followed, on this machine.
  *
@@ -20,9 +23,9 @@ export function resolvedFolder(path: string): string {
     return realpathSync.native(path);
   } catch {
     try {
-      if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return `unresolved:${path}`;
+      if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return `${UNRESOLVED}${path}`;
     } catch {
-      return `unresolved:${path}`;
+      return `${UNRESOLVED}${path}`;
     }
     const parent = dirname(path);
     return parent === path ? path : join(resolvedFolder(parent), basename(path));

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { instantSchema, nodeIdSchema, type AutomationSchedule, type Instant, type IntentAction } from "@clarkcant/contracts";
-import { getPersistentIntent, getTask, migrate, openDatabase, putPersistentIntent, type Database } from "@clarkcant/storage";
+import { getPersistentIntent, getSignalDelivery, getTask, migrate, openDatabase, putPersistentIntent, type Database } from "@clarkcant/storage";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createAutomation, fireDueTimers, matchDueSignals, prepareIntentRun, updateAutomation } from "../src/index.ts";
@@ -70,6 +70,16 @@ describe("calendar timers", () => {
     expect(fireDueTimers(deps()).fired).toEqual([intent.intentId]);
   });
 
+  it("fires the slot that is on time after sleeping through earlier ones, even when missed times are skipped", () => {
+    const intent = create(weekdays("skip"));
+    // Off from Friday morning until Tuesday, twenty seconds after that day's time.
+    clock = Date.parse("2027-01-05T01:00:20.000Z");
+    expect(fireDueTimers(deps()).fired).toEqual([intent.intentId]);
+    const [run] = matchDueSignals(deps()).runs;
+    expect(getSignalDelivery(db, run!.signalId)?.signal.occurredAt).toBe("2027-01-05T01:00:00.000Z");
+    expect(getPersistentIntent(db, intent.intentId)?.nextFireAt).toBe("2027-01-06T01:00:00.000Z");
+  });
+
   it("stops after endAt", () => {
     const intent = create({
       calendar: { rrule: "FREQ=DAILY;BYHOUR=8;BYMINUTE=0", timezone: "UTC", misfire: "run-once", endAt: "2027-01-01T08:00:00.000Z" as Instant },
@@ -123,6 +133,31 @@ describe("the envelope a standing task is held to", () => {
     rmSync(join(root, "given"), { recursive: true });
     symlinkSync(join(root, "gone"), join(root, "given"), "junction");
     expect(prepareIntentRun(deps(), due())).toMatchObject({ kind: "refused" });
+  });
+
+  it("gives the task the paths that were checked, so a later retarget does not move it", () => {
+    mkdirSync(join(root, "real"));
+    mkdirSync(join(root, "other"));
+    symlinkSync(join(root, "real"), join(root, "given"), "junction");
+    create(schedule, task(join(root, "given")));
+    const run = due();
+    prepareIntentRun(deps(), run);
+    rmSync(join(root, "given"));
+    symlinkSync(join(root, "other"), join(root, "given"), "junction");
+    expect(getTask(db, run.taskId)?.resources).toEqual([{ kind: "folder", path: realpathSync.native(join(root, "real")), access: "read" }]);
+    expect(prepareIntentRun(deps(), run).kind).not.toBe("refused");
+  });
+
+  it("refuses to set up a folder it could not hold a run to", () => {
+    symlinkSync(join(root, "gone"), join(root, "dangling"), "junction");
+    let deep = root;
+    for (let i = 0; i < 5; i += 1) deep = join(deep, "d".repeat(220));
+    mkdirSync(deep, { recursive: true });
+    symlinkSync(deep, join(root, "short"), "junction");
+    for (const path of [join(root, "dangling"), join(root, "short")]) {
+      expect(createAutomation(deps(), { principalId: PRINCIPAL, conversationId: "conv_1", summary: "s", schedule, do: task(path) }))
+        .toMatchObject({ ok: false, code: "AUTOMATION_INVALID" });
+    }
   });
 
   it("checks a stored action that reaches further, and cancels a task already waiting", () => {
