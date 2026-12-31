@@ -12,7 +12,7 @@ import { commandDigest } from "./run-command.ts";
 import { stripControlCharacters } from "./terminal-output.ts";
 import { COMMAND_LIMIT_REFUSAL } from "./turn-command-limit.ts";
 import type { TerminalCommandRecord, TerminalInfo, TerminalRegistry } from "./terminal-sessions.ts";
-import { refused } from "./tool-outcome.ts";
+import { folderUnclear, refused } from "./tool-outcome.ts";
 
 /**
  * The agent's side of the terminal: open one in the conversation, type a command into it, read what it printed.
@@ -239,8 +239,7 @@ export function createTerminalTools(
       if (cwd === undefined && where !== "" && input.resolveFolder !== undefined) {
         const found = await input.resolveFolder(where);
         if (found.status === "ask") {
-          const options = found.options.length === 0 ? "" : ` Có thể là: ${found.options.join(", ")}.`;
-          return refused("FOLDER_AMBIGUOUS", `${found.message}${options} No terminal was opened.`, "Ask the user where to open it, then call again.");
+          return folderUnclear(where, found.options, "No terminal was opened.");
         }
         resolved?.();
         if (input.commandsForbidden?.()) return refused("COMMANDS_NOT_ALLOWED", COMMAND_LIMIT_REFUSAL, "Answer without running a command.");

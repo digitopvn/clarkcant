@@ -15,7 +15,7 @@
  * approval, evidence and budgets live, and a conversation turn has none of them.
  */
 
-import { toolFailure } from "./tool-outcome.ts";
+import { refused, toolFailure } from "./tool-outcome.ts";
 import { type ProviderAuthPort, providerAuthPort } from "./application/provider-sign-in.ts";
 import type { UsagePort } from "./application/usage-card.ts";
 import { createProviderLimitStore } from "./provider-limits.ts";
@@ -945,31 +945,32 @@ function toolReceipt(turn: Turn, name: string, params: Record<string, unknown>, 
 }
 
 /** Recheck every live constraint after a voice hold, including a command limit set while speaking. */
-function toolRefusal(turn: Turn, tool: TurnTool, params: Record<string, unknown>): { text: string } | undefined {
-  if (turn.commandLimit.forbidden && !allowedWithoutCommands(tool.name, params)) return { text: COMMAND_LIMIT_REFUSAL };
+function toolRefusal(turn: Turn, tool: TurnTool, params: Record<string, unknown>): { text: string; isError: true } | undefined {
+  if (turn.commandLimit.forbidden && !allowedWithoutCommands(tool.name, params)) return refused("COMMANDS_NOT_ALLOWED", COMMAND_LIMIT_REFUSAL, "Answer without running a command.");
   if (turn.channelAuthority?.standing === "participant") {
     const stated = readStatedData(params.data);
-    const refused = participantArgumentRefusal(tool.name, params, stated.ok ? stated.datasets.map((dataset) => dataset.name) : []);
-    if (refused !== undefined) return { text: refused };
+    const barred = participantArgumentRefusal(tool.name, params, stated.ok ? stated.datasets.map((dataset) => dataset.name) : []);
+    if (barred !== undefined) return refused("OWNER_ONLY", barred, "Do what the sentence says instead.");
   }
   if (turn.homepage && !homepageProposal(turn.homepage, tool.name, params)) {
-    return { text: turn.homepage.issued ? "The browser request was already submitted. Do not repeat it." :
-      "Not started: only the single host-specified browser request is available. " + homepageNote(turn.homepage) };
+    return turn.homepage.issued
+      ? refused("ALREADY_SUBMITTED", "The browser request was already submitted.", "Do not repeat it.")
+      : refused("ONLY_HOST_REQUEST", "Not started: only the single host-specified browser request is available. " + homepageNote(turn.homepage), "Send that request, or none.");
   }
   const { lookupOnly, unresolved } = turn.projectLookups;
   const restrictedLookup = lookupOnly || unresolved > 0;
   if (restrictedLookup) {
     // A form is submitted as an unrelated message and has no question id to carry the scope.
     if (tool.name === "ask_user" && Array.isArray(params.fields) && params.fields.length > 0) {
-      return { text: "Use ask_user with a question to clarify the approved folder. Do not request a form." };
+      return refused("PROJECT_LOOKUP_ONLY", "No form can be shown while the folder is unclear.", "Use ask_user with a question to clarify the approved folder.");
     }
     if (tool.name === "read_attachment" && (typeof params.attachmentId !== "string" ||
       !turn.projectLookups.attachmentIds?.has(params.attachmentId))) {
-      return { text: "Only files attached to this project request can be read." };
+      return refused("PROJECT_LOOKUP_ONLY", "Only files attached to this project request can be read.", "Read one of those, or ask the user.");
     }
     if (!offeredForLookup(turn.projectLookups, tool.name)) {
-      return { text: lookupOnly ? PROJECT_LOOKUP_NOTE :
-        "The project lookup is unresolved. Ask which approved directory to use. Do not search more widely, run commands or delegate." };
+      return refused("PROJECT_LOOKUP_ONLY", lookupOnly ? PROJECT_LOOKUP_NOTE : "The project lookup is unresolved.",
+        "Ask which approved directory to use. Do not search more widely, run commands or delegate.");
     }
   }
   if (turn.projectTimer) {
@@ -977,12 +978,12 @@ function toolRefusal(turn: Turn, tool: TurnTool, params: Record<string, unknown>
     if (tool.name !== "create_automation" || params.action !== "task" || typeof params.project !== "string" ||
         params.project.trim().normalize().toLowerCase() !== name.normalize().toLowerCase() ||
         !namedTimerFields(params) || !current()) {
-      return { text: "Only the exact approved local project timer is available. No action taken. Do not search or delegate." };
+      return refused("ONLY_APPROVED_TIMER", "Only the exact approved local project timer is available. No action taken.", "Set up that timer. Do not search or delegate.");
     }
   }
   if (turn.imageScope && withheldForImages(turn.imageScope, tool.name)) {
-    if (turn.imageScope === "website") return { text: "Only the project's verified public homepage and an eligible same-site guide can be captured. Ask for clarification. Do not run another tool." };
-    return { text: "Use this message's attachments. Ask the person for any missing destination. Do not search or use a shell." };
+    if (turn.imageScope === "website") return refused("IMAGE_REQUEST_ONLY", "Only the project's verified public homepage and an eligible same-site guide can be captured.", "Ask for clarification. Do not run another tool.");
+    return refused("IMAGE_REQUEST_ONLY", "Use this message's attachments.", "Ask the person for any missing destination. Do not search or use a shell.");
   }
   return undefined;
 }
@@ -1021,7 +1022,7 @@ function withActivity(
       // already waiting for that prompt must narrow the turn before its first call.
       if (turn.preparing) await turn.preparing;
       // A call the model issued before it heard the stop is not run: stopping means nothing else happens.
-      if (turn.stopped) return { text: "Người dùng đã dừng lượt này; công cụ không được chạy." };
+      if (turn.stopped) return refused("TURN_STOPPED", "The user stopped this turn, so the tool did not run.", "Stop here.");
       const refusal = toolRefusal(turn, tool, params);
       if (refusal) return refusal;
       // Use only the address from the host's catalog, including in the approval and audit trail.
@@ -1030,7 +1031,7 @@ function withActivity(
       const heldForVoice = attempt && channelHold(turn, tool.name, label, params, rowLanguage(), gate);
       if (attempt && !heldForVoice) {
         if (!await checkVoiceRevision(turn, attempt, { name: tool.name, params }) || !canDispatch(turn, attempt)) {
-          return { text: STALE_SPOKEN_REQUEST };
+          return refused("STALE_REQUEST", STALE_SPOKEN_REQUEST, "Wait for what the user says now.");
         }
         const changed = toolRefusal(turn, tool, params);
         if (changed) return changed;
@@ -1070,7 +1071,7 @@ function withActivity(
         // A proposed id is not evidence that the person selected it. A missing id is a read-only
         // request for the choices, even if the model is retrying or supplies two calls at once.
         const unboundStop = !held && tool.name === "stop_work" && !turn.workStop?.take(params.workId);
-        if (attempt && !canDispatch(turn, attempt)) return { text: STALE_SPOKEN_REQUEST };
+        if (attempt && !canDispatch(turn, attempt)) return refused("STALE_REQUEST", STALE_SPOKEN_REQUEST, "Wait for what the user says now.");
         const answer = held ?? (await tool.execute(unboundStop ? {} : params, toolCallId));
         // A nonzero command exit returns a receipt instead of throwing. The live step
         // and the saved call must agree with the host's verdict for this run.

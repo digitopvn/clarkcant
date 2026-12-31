@@ -707,7 +707,7 @@ describe("the model turn applies the plan through the adapter", () => {
       await turn!.answer({ ...message, text: "Check status in " + where, channel, messageId: "m1", onEvent });
       expect(scans).toBe(0);
       expect(started).toEqual([name]);
-      expect(results[0]).toMatch(/thư mục|Không mở được terminal/u);
+      expect(results[0]).toMatch(/approved folder|terminal cannot be opened/u);
       expect(results.join(" ")).not.toContain("outside-marker.txt");
       await turn!.answer({ ...message, text: "Search all drives for outside-marker", channel: "chat", messageId: "m2", onEvent });
       expect(scans).toBe(1);
