@@ -1,12 +1,13 @@
 import { type AppIntentLocale, isHostWrittenMessage, type MessageRecord, suggestionIdSchema, type Suggestion } from "@clarkcant/contracts";
 import {
+  allRows,
   imageEditOfTask,
-  latestMessages,
   listActiveTasks,
   listConversations,
   listMemoryRecords,
   listPins,
   listProjects,
+  parseJson,
   type Database,
 } from "@clarkcant/storage";
 
@@ -48,16 +49,17 @@ export interface SuggestionDeps {
   language?: AppIntentLocale;
 }
 
-/** How far back a conversation is read for the sentences the host wrote itself. */
-const HOST_LINE_MESSAGES = 200;
-
 /** The sentences the host wrote to open a turn in this conversation, less any the person also said in those words. */
 function hostLines(db: Database, conversationId: string): Set<string> {
-  // SAFETY: stored messages are the node's own writes.
-  const messages = latestMessages(db, conversationId, HOST_LINE_MESSAGES) as unknown as MessageRecord[];
+  // The whole conversation, not a recent window: a task stored with a host sentence stays unfinished however long ago.
+  const messages = allRows<{ document: string }>(
+    db,
+    "SELECT document FROM messages WHERE conversation_id = ? AND json_extract(document, '$.role') = 'user'",
+    conversationId,
+  ).map((row) => parseJson<MessageRecord>(row.document, "messages.document"));
   const written = new Set(messages.filter(isHostWrittenMessage).map((message) => textOfMessage(message).trim()));
   for (const message of messages) {
-    if (message.role === "user" && !isHostWrittenMessage(message)) written.delete(textOfMessage(message).trim());
+    if (!isHostWrittenMessage(message)) written.delete(textOfMessage(message).trim());
   }
   return written;
 }

@@ -344,4 +344,28 @@ describe("sentences the host wrote itself", () => {
 
     expect(suggest().some((item) => item.source === "task")).toBe(true);
   });
+
+  it("are still recognised after a long conversation", () => {
+    conversation("conv_a");
+    const line = "Người dùng đã đồng ý cài com.example.agenda.";
+    for (let sequence = 1; sequence <= 250; sequence += 1) {
+      appendMessage(
+        db,
+        {
+          messageId: `msg_${String(sequence)}`,
+          conversationId: "conv_a",
+          role: "user",
+          authorNodeId: NODE,
+          delivery: "accepted",
+          createdAt: NOW,
+          ...(sequence === 1 ? { hostWritten: { kind: "host-continuation", version: 1 } } : {}),
+          blocks: [{ type: "text", format: "plain", content: sequence === 1 ? line : "chào", streaming: false }],
+        } as never,
+        sequence,
+      );
+    }
+    task("task_host", "conv_a", line);
+
+    expect(suggest().filter((item) => item.source === "task")).toEqual([]);
+  });
 });
