@@ -111,7 +111,7 @@ The core of the stable surface is:
 | GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=` | – what the composer offers after `/` or `@` |
 | POST | `/stop` | – emergency stop |
 
-An automation in `GET /automations` may carry `schedule.calendar` (`rrule`, `timezone`, `startAt`, `endAt`, `misfire`) and `envelope` (`resources`, `allowedEffects`, `executor.nodeIds`): see [system-architecture.md](system-architecture.md).
+An automation in `GET /automations` may carry `schedule.calendar` (`rrule`, `timezone`, `startAt`, `endAt`, `misfire`) and `envelope` (`resources`, `allowedEffects`, `executor.nodeIds`, and `connections` with channel `deliveryTargets`): see [system-architecture.md](system-architecture.md).
 
 A message carries at most 20,000 characters (UTF-16 units). A longer one is refused with `413 MESSAGE_TOO_LONG` and
 nothing of it is stored: the node never cuts a message. The description in a typed `/report` may carry at most 4,000.

@@ -15,6 +15,7 @@ import {
 } from "@clarkcant/storage";
 
 import { stopHolding } from "./application/emergency-stop.ts";
+import { sweepDeliveries } from "./delivery-router.ts";
 import { grantCovering, queueDelegate } from "./delegation.ts";
 import { type HostText, hostText, ownerHostText, type SignalOrigin } from "./host-text.ts";
 import { peerName } from "./machine-names.ts";
@@ -35,13 +36,15 @@ import type { NodeServices } from "./services.ts";
  * task says it started, and its own result is reported there by the dispatcher when it settles, the same as any task.
  */
 
-export type AutomationServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "peerDelivery" | "taskDispatch">;
+export type AutomationServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "peerDelivery" | "taskDispatch" | "channels">;
 
 export interface AutomationService {
   /** Run a tick soon, rather than waiting for the interval: after a signal arrives or an automation changes. */
   kick(): void;
   /** Run one tick now. Never throws; what failed is reported, and tried again on the next tick where it can be. */
   tick(): void;
+  /** Resolves once the channel sends the last tick started have settled; for tests. */
+  delivered(): Promise<void>;
   stop(): void;
 }
 
@@ -464,11 +467,24 @@ export function startAutomationService(
     }
   };
 
+  // One pass at a time: a slow channel never stacks passes, and what it did not reach is found by the next tick.
+  let delivering: Promise<void> | undefined;
+  const deliver = (): void => {
+    delivering ??= sweepDeliveries(services, now)
+      .catch((cause: unknown) => {
+        process.stderr.write(`automation: delivery failed (${cause instanceof Error ? cause.message : String(cause)})\n`);
+      })
+      .finally(() => {
+        delivering = undefined;
+      });
+  };
+
   const tick = (): void => {
     if (stopped) return;
     kicked = false;
     poll();
     runLocal();
+    deliver();
   };
 
   const timer = setInterval(tick, intervalMs);
@@ -481,6 +497,9 @@ export function startAutomationService(
       setImmediate(tick);
     },
     tick,
+    async delivered() {
+      await delivering;
+    },
     stop() {
       stopped = true;
       clearInterval(timer);

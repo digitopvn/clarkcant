@@ -110,6 +110,14 @@ export function getChannelBinding(db: Database, bindingId: string): ChannelBindi
   return row === undefined ? undefined : parseJson<ChannelBinding>(row.document, "external_channel_bindings.document");
 }
 
+/** Every binding not paused, oldest first. */
+export function activeChannelBindings(db: Database): ChannelBinding[] {
+  return allRows<{ document: string }>(
+    db,
+    "SELECT document FROM external_channel_bindings WHERE state = 'active' ORDER BY created_at, binding_id LIMIT 50",
+  ).map((row) => parseJson<ChannelBinding>(row.document, "external_channel_bindings.document"));
+}
+
 /** The binding a message belongs to: one for its own thread first, then one for its whole space. */
 export function findChannelBinding(
   db: Database,
