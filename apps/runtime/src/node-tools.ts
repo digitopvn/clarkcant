@@ -86,6 +86,7 @@ import {
 import type { ProjectFinderDeps } from "./project-finder.ts";
 import { createFindProjectTool } from "./project-finder.ts";
 import { createFindRuntimeTool } from "./runtime-candidates.ts";
+import { createFindCapabilitiesTool } from "./capability-graph-tool.ts";
 import { createInvokeCapabilityTool, type InvokeCapabilityToolDeps } from "./invoke-capability-tool.ts";
 import {
   type PerformWidgetActionToolDeps,
@@ -263,6 +264,8 @@ export function createNodeTools(input: {
    * Absent means `invoke_capability` is not registered. Present, it calls the same path a widget button calls.
    */
   capabilities?: InvokeCapabilityToolDeps;
+  /** Asking the resource and capability graph what could help (`capability-graph.ts`). Absent means `find_capabilities` is not registered. */
+  findCapabilities?: Parameters<typeof createFindCapabilitiesTool>[0];
   /**
    * Package widgets in the conversation, when the turn belongs to one: placing an installed widget (`place_widget`)
    * and performing the actions it offers (`perform_widget_action`), both through the node's one widget-action path.
@@ -442,6 +445,7 @@ export function createNodeTools(input: {
     ...(input.appControl === undefined ? [] : [createControlAppTool(input.appControl)]),
     ...(input.packages === undefined ? [] : [createManagePackageTool(input.packages)]),
     ...(input.capabilities === undefined ? [] : [createInvokeCapabilityTool(input.capabilities)]),
+    ...(input.findCapabilities === undefined ? [] : [createFindCapabilitiesTool(input.findCapabilities)]),
     ...(input.widgets === undefined ? [] : [createPlaceWidgetTool(input.widgets.place), createPerformWidgetActionTool(input.widgets.perform)]),
     ...(input.widgets?.develop === undefined ? [] : [createDevelopWidgetTool(input.widgets.develop)]),
     ...(input.work === undefined ? [] : createWorkTools(input.work)),

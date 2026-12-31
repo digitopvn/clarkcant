@@ -35,7 +35,15 @@ import { instantSchema } from "./primitives.ts";
  * `/usage` shows what this conversation's model session has used and the 5-hour and weekly subscription limits the
  * providers themselves reported, each with its source and time; a figure nobody reported is named unknown.
  *
+ * `/processes` lists the work running or waiting now, each with a Stop button and a way to its conversation.
+ * `/automations` lists what happens on its own, each with what it last did, and pauses, resumes or removes it.
+ * `/projects` lists the projects Clark has indexed and the folders it may work in. `/inbox` and `/memory` open the
+ * inbox and the Memory settings, through the same app intents a sentence and a click reach.
+ *
  * `/policy` lists the permissions the person asked to have remembered, each with a button that revokes it.
+ *
+ * `/capabilities <words>` lists what is already known here that could help with those words (`/capabilities`: all of
+ * it), each with where it came from and whether it is ready: the same query Clark's own `find_capabilities` asks.
  *
  * The node is the one place that decides what a command means; the composer offers the same list after `/`, so a
  * command is something a person can find rather than something they have to know.
@@ -59,9 +67,35 @@ export const SLASH_COMMANDS = [
   "library",
   "policy",
   "usage",
+  "capabilities",
+  "processes",
+  "automations",
+  "projects",
+  "inbox",
+  "memory",
 ] as const;
 export const slashCommandSchema = z.enum(SLASH_COMMANDS);
 export type SlashCommand = z.infer<typeof slashCommandSchema>;
+
+/**
+ * Whole sentences, typed or spoken, that ask for one of the list commands. Only a whole sentence counts: "show my
+ * projects from last week" is for Clark to read, not a command.
+ */
+const LIST_SENTENCES: readonly (readonly [SlashCommand, RegExp])[] = [
+  [
+    "processes",
+    /^(?:(?:show|list|open)(?: me)?(?: my| the)? (?:processes|running work|running jobs)|what(?: is|'s) running(?: now)?|(?:mở|xem|hiện|liệt kê)(?: các| danh sách)? (?:tiến trình|việc đang chạy)|(?:có )?việc gì đang chạy)$/u,
+  ],
+  ["automations", /^(?:(?:show|list|open)(?: me)?(?: my| the)? automations|(?:mở|xem|hiện|liệt kê)(?: các| danh sách)? (?:việc tự động|tự động hóa))$/u],
+  ["projects", /^(?:(?:show|list|open)(?: me)?(?: my| the)? projects|(?:mở|xem|hiện|liệt kê)(?: các| danh sách)? dự án(?: của (?:tui|tôi|mình))?)$/u],
+];
+
+/** The list command a whole sentence asks for, if it is one of them. */
+export function sentenceSlashCommand(text: string): TypedSlashCommand | undefined {
+  const words = text.normalize("NFC").trim().toLowerCase().replace(/[.!?…]+$/u, "").replace(/\s+/gu, " ");
+  const found = LIST_SENTENCES.find(([, pattern]) => pattern.test(words));
+  return found === undefined ? undefined : { command: found[0], argument: "" };
+}
 
 /** A command as typed: its name, and whatever followed it, trimmed. */
 export interface TypedSlashCommand {
@@ -116,6 +150,16 @@ export const commandCardActionSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("develop-folder-forget"), root: z.string().min(1).max(1000) }),
   /** Takes back a remembered permission, through `DELETE /permission-grants/{grantId}`. It only ever narrows. */
   z.strictObject({ kind: z.literal("revoke-permission"), grantId: idSchema }),
+  /** Stops one piece of running or waiting work, through `POST /work/{workId}/cancel`, as the panel's Stop does. */
+  z.strictObject({ kind: z.literal("stop-work"), workId: idSchema }),
+  /** Pauses, resumes or removes an automation, through `POST /automations/{intentId}/state`. */
+  z.strictObject({
+    kind: z.literal("set-automation"),
+    intentId: idSchema,
+    state: z.enum(["active", "paused", "removed"]),
+    /** Set on a Pause the card cannot undo, so no Resume is offered after it. */
+    resumable: z.literal(false).optional(),
+  }),
 ]);
 export type CommandCardAction = z.infer<typeof commandCardActionSchema>;
 
