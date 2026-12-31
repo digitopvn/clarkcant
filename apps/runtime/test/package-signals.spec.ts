@@ -229,7 +229,7 @@ describe("a package's signal source", () => {
     ]);
   });
 
-  it("reads packages once for unsigned requests, and stops answering an address that keeps being refused", async () => {
+  it("reads packages once for unsigned requests, and limits an address that keeps being refused without blocking signed deliveries", async () => {
     await storeSecret();
     const first = source();
     expect(source()).toBe(first);
@@ -237,7 +237,7 @@ describe("a package's signal source", () => {
       expect((await deliver(alert("a-1"), "a guess")).status).toBe(401);
     }
     expect((await deliver(alert("a-1"), "a guess")).status).toBe(429);
-    expect((await deliver(alert("a-1"))).status).toBe(429);
+    expect((await deliver(alert("a-1"))).status).toBe(202);
   });
 
   it("does not hand one folder's secret to another folder's package of the same id", async () => {
