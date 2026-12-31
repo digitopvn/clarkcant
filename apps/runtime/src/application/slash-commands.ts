@@ -648,7 +648,7 @@ function projectsAnswer(services: SlashServices, say: Say, card: CardOf): SlashC
  */
 function improvementsAnswer(say: Say, card: CardOf): SlashCommandAnswer {
   return {
-    text: say("Đây là những điều có thể làm tốt hơn.", "Here is what could work better."),
+    text: say("Đây là danh sách những gì nhận thấy có thể làm tốt hơn, nếu có.", "This lists anything noticed that could work better."),
     card: card("improvements", {
       title: say("Điều có thể làm tốt hơn", "What could work better"),
       detail: say("Đây chỉ là đề xuất. Chưa có gì được thay đổi.", "These are suggestions only. Nothing has been changed."),
