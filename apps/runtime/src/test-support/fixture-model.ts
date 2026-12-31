@@ -744,13 +744,14 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
           { id: "production", label: "Production" },
         ],
       });
-      const asked = answer.hostBlocks?.[0];
+      const asked = answer.hostCard;
       if (asked === undefined) {
         return { text: answer.text, block: { type: "text", format: "plain", content: answer.text, streaming: false } };
       }
       // SAFETY: the block was built by the interaction manager against the message-block union; the adapter's
       // shape is loose because it must not depend on contracts, and the node validates blocks before storing.
-      return { text: answer.text, block: asked as unknown as MessageBlock };
+      // What a model says after asking; the tool's own text is addressed to the model.
+      return { text: "Fixture: đã hỏi, lượt này kết thúc ở đây.", block: asked as unknown as MessageBlock };
     }
 
     // The turn the answer opens. Without this the request would wait for a model that is not there.
