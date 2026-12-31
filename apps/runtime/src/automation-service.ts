@@ -308,6 +308,24 @@ export function startAutomationService(
         // The person paused or removed it after it matched; they asked for it to stop, so nothing is said.
         settleIntentRun(deps, run.runId, "failed", prepared.reason);
         return;
+      case "refused": {
+        const reason = words.widened(prepared.widening.join(", "));
+        settleIntentRun(deps, run.runId, "failed", reason);
+        const text = words.refused(prepared.intent.summary, because, reason);
+        say(prepared.intent.conversationId, text);
+        tryRecordNodeNotice(services, {
+          sourceKind: "automation",
+          category: "alert",
+          severity: "warning",
+          title: words.refusedTitle,
+          body: text,
+          conversationId: prepared.intent.conversationId,
+          subject: automationSubject(prepared.intent),
+          dedupKey: `automation:${run.runId}`,
+          at: now(),
+        });
+        return;
+      }
       case "remind": {
         // Said before it is marked, so a node that stops in between says it again rather than never.
         say(prepared.intent.conversationId, words.remind(prepared.intent.summary, prepared.message));

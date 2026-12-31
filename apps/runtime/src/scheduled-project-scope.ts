@@ -93,6 +93,8 @@ function consumedSlot(intent: PersistentIntent, signal: Signal): boolean {
   // matchIntent checks the instruction revision. A rename may have updated the label after this slot fired.
   if (Date.parse(intent.createdAt) >= Date.parse(occurredAt) ||
     Date.parse(occurredAt) > Date.parse(receivedAt)) return false;
+  // A calendar timer is never bound to a project request, so it proves nothing here.
+  if ("calendar" in schedule) return false;
   if ("at" in schedule) return schedule.at === occurredAt && nextFireAt === undefined;
 
   // More slots can fire while an older run waits. Their next slot stays on the same cadence.

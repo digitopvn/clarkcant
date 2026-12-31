@@ -118,6 +118,7 @@ export * from "./memory.ts";
 export * from "./memory-learning.ts";
 export * from "./implementation-status.ts";
 export * from "./signals.ts";
+export * from "./calendar-rule.ts";
 export * from "./ingress-mode.ts";
 export * from "./channels.ts";
 export * from "./delegation.ts";

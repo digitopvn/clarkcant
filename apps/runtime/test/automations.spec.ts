@@ -222,6 +222,40 @@ describe("a reminder set up in the conversation", () => {
     expect(assistantTexts(conversationId).filter((text) => text.startsWith("Nhắc bạn"))).toHaveLength(2);
   });
 
+  it("sets up calendar times from the conversation and refuses a rule it cannot keep", async () => {
+    const conversationId = await createConversation();
+    const { create, list } = tools(conversationId);
+    const reminder = { summary: "Họp đầu ngày", action: "remind", message: "Họp" };
+    const rrule = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=8;BYMINUTE=0";
+    expect((await create({ ...reminder, schedule: { rrule } })).text).toContain("not valid");
+    expect((await create({ ...reminder, schedule: { rrule, timezone: "Asia/Ho_Chi_Minh" } })).text).toContain("Set up.");
+    expect((await list({})).text).toContain(`${rrule} in Asia/Ho_Chi_Minh`);
+    // The clock stands at Tuesday 2026-09-29 15:00 there, so the first time is Wednesday 08:00.
+    now = "2026-09-30T01:00:05.000Z";
+    service?.tick();
+    expect(assistantTexts(conversationId).filter((text) => text.startsWith("Nhắc bạn"))).toHaveLength(1);
+  });
+
+  it("reads an end date in the schedule's time zone, including that day", async () => {
+    const { create, list } = tools(await createConversation());
+    await create({
+      summary: "Họp", action: "remind", message: "Họp",
+      schedule: { rrule: "FREQ=DAILY;BYHOUR=8;BYMINUTE=0", timezone: "Asia/Ho_Chi_Minh", endAt: "2027-01-31" },
+    });
+    expect((await list({})).text).toContain("until 2027-01-31T16:59:59.999Z");
+  });
+
+  it("refuses an end date it cannot read rather than guessing one", async () => {
+    const { create } = tools(await createConversation());
+    for (const endAt of ["2027-02-30", "2027/01/31", "Jan 31 2027", "2027-01-31T08:00+99:99"]) {
+      const refused = await create({
+        summary: "Họp", action: "remind", message: "Họp",
+        schedule: { rrule: "FREQ=DAILY;BYHOUR=8;BYMINUTE=0", timezone: "Asia/Ho_Chi_Minh", endAt },
+      });
+      expect(refused.text).toContain("That calendar schedule is not valid: endAt");
+    }
+  });
+
   it("leaves one notice each time it comes due, pointing at its conversation", async () => {
     const conversationId = await createConversation();
     await tools(conversationId).create({

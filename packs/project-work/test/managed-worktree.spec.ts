@@ -559,6 +559,17 @@ describe("a task works in its own worktree, never in the person's tree", () => {
     expect((await captureManagedDiff(tree, now)).verdict).toBe("not-verified");
   });
 
+  it("runs git in the checked folder, not wherever the repository's name leads by then", async () => {
+    const checkedPath = realpathSync.native(makeRepo());
+    const name = join(tempDir("managed-links"), "linked");
+    symlinkSync(makeRepo(), name, "junction"); // Pointed elsewhere after it was checked.
+    const made = await ensureManagedWorktree({ repoPath: name, checkedPath, worktreesDir: tempDir("managed-worktrees"), taskId: "task_link" });
+    if (!made.ok) throw new Error(made.message);
+    expect(realpathSync.native(git(made.worktree.path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])))
+      .toBe(realpathSync.native(join(checkedPath, ".git")));
+    expect(made.worktree.repoPath).toBe(checkedPath);
+  });
+
   it("marks changed output bytes stale even if Git normalizes the line endings", async () => {
     const repoPath = makeRepo();
     const relativePath = "answer.ts";

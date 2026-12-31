@@ -2696,6 +2696,15 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 66,
+    name: "standing_intent_envelopes",
+    // No table changes: standing intents keep their record as a document, which may now carry a calendar schedule and
+    // the envelope its runs are held to. An older build would read such a calendar as a one-time timer and start runs
+    // without looking at the envelope, so it must not open the database again. Records already there are unchanged.
+    reversible: false,
+    up() {},
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {
