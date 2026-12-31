@@ -149,10 +149,11 @@ Mỗi loại facet chỉ chạy trong đúng một lane, và schema từ chối 
 | `skills`, `prompts`, `setup` | `declarative` | Dữ liệu được cài cùng gói và chưa được nạp. |
 | `artifact-kinds` | `declarative` | Một loại mục mà thư viện liệt kê, khai báo bằng dữ liệu ([loại trong thư viện](widgets-and-extensions.vi.md#library-kinds)). |
 | `saved-tools` | `declarative` | Một công cụ đã lưu được xuất ra, đề xuất để người dùng thêm ([package từ công cụ đã lưu](#package-từ-công-cụ-đã-lưu)). |
+| `signal-source` | `declarative` | Cách host xác minh và đọc lượt gửi của một hệ thống bên ngoài thành Signal ([nguồn tín hiệu](widgets-and-extensions.vi.md#signal-sources)). |
 | `instructions` | `declarative` | Hướng dẫn dự án có điều kiện, chỉ được nêu như dữ liệu trong những dự án mà người dùng đã bật. Cần `schemaVersion` 3. |
 | `driver`, `voice` | `service` hoặc `trusted-native` | Có trong bộ từ vựng để listing hiển thị được lane. Hiện chưa host nào chạy loại này từ package. |
 
-**Những phần chưa được nạp.** Node nạp các facet `ui`, `tools`, `themes`, `artifact-kinds` và `instructions`, và đề xuất
+**Những phần chưa được nạp.** Node nạp các facet `ui`, `tools`, `themes`, `artifact-kinds`, `instructions` và `signal-source`, và đề xuất
 các facet `saved-tools` cho người dùng. Facet
 `skills`, `prompts`, `setup`, `driver` hay `voice` được chấp nhận và cài đặt, rồi không có gì đọc nó: Clark không nhận được
 skill hay prompt, và không bước thiết lập nào chạy. Node nói rõ điều đó ở mọi nơi nó mô tả gói: listing, câu hỏi cài đặt,

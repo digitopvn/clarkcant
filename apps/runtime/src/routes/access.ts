@@ -57,6 +57,7 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     // A signature over the delivery.
     "/signals/github",
     "/signals/webhook",
+    "/signals/package",
     // A provider sending the person back: the single-use state this node issued.
     "/connections/callback",
     // A package's own files, by a grant naming that package. The grant is minted for a signed-in page.

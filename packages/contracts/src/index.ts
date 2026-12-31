@@ -117,6 +117,7 @@ export * from "./inbox.ts";
 export * from "./memory.ts";
 export * from "./memory-learning.ts";
 export * from "./implementation-status.ts";
+export * from "./signal-source.ts";
 export * from "./signals.ts";
 export * from "./calendar-rule.ts";
 export * from "./ingress-mode.ts";

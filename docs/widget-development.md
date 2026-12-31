@@ -148,10 +148,11 @@ Each facet kind runs in exactly one lane, and the schema refuses any other pairi
 | `skills`, `prompts`, `setup` | `declarative` | Data that is installed with the package and not loaded yet. |
 | `artifact-kinds` | `declarative` | A kind of thing the library lists, as data ([library kinds](widgets-and-extensions.md#library-kinds)). |
 | `saved-tools` | `declarative` | One exported saved tool, offered to the person to add ([a package from a saved tool](#a-package-from-a-saved-tool)). |
+| `signal-source` | `declarative` | How the host verifies and reads an outside system's deliveries into Signals ([signal sources](widgets-and-extensions.md#signal-sources)). |
 | `instructions` | `declarative` | Conditional project instructions, stated as data only in projects the person enabled them for. Needs `schemaVersion` 3. |
 | `driver`, `voice` | `service` or `trusted-native` | Part of the vocabulary, so a listing can show the lane. No host runs one from a package yet. |
 
-**Parts that do not load yet.** A node loads `ui`, `tools`, `themes`, `artifact-kinds` and `instructions` facets, and
+**Parts that do not load yet.** A node loads `ui`, `tools`, `themes`, `artifact-kinds`, `instructions` and `signal-source` facets, and
 offers `saved-tools` facets to the person. A
 `skills`, `prompts`, `setup`, `driver` or `voice` facet is accepted and installed, and then nothing reads it: Clark does
 not get the skill or the prompt, and no setup step runs. The node says so wherever it describes the package, on the

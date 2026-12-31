@@ -59,6 +59,8 @@ import { containingRoot, ownedResources } from "./preflight.ts";
 import { GITHUB_SELF_LOGINS_PREFERENCE, GITHUB_SIGNAL_PATH, githubSelfLogins } from "./routes/github-signals.ts";
 import type { ProjectFinderDeps } from "./project-finder.ts";
 import { boundProjectRequest, namedTimerFields, namedTimerProject, ownerProjectRequest, ownerWords } from "./scheduled-project-scope.ts";
+import { packageSignalSources } from "./package-signal-sources.ts";
+import { PACKAGE_SIGNAL_PATH_PREFIX } from "./routes/package-signals.ts";
 import { WEBHOOK_SIGNAL_PATH_PREFIX } from "./routes/webhook-signals.ts";
 import type { TaskDispatcher } from "./task-dispatch.ts";
 
@@ -453,6 +455,33 @@ function webhookSetup(deps: AutomationToolDeps, sourceId: string): string {
   return lines.join("\n");
 }
 
+/**
+ * What a standing request on a package's signal source needs before a delivery can reach it, and, when the topic names
+ * no installed source, which topics there are.
+ */
+function packageSignalSetup(deps: AutomationToolDeps, topic: string): string {
+  const sources = deps.dataDir === undefined ? [] : packageSignalSources({ db: deps.db, nodeId: deps.nodeId, dataDir: deps.dataDir });
+  const source = sources.find((candidate) => candidate.document.event.events.some((event) => `${candidate.topicPrefix}.${event}` === topic));
+  if (source === undefined) {
+    const topics = sources.flatMap((candidate) => candidate.document.event.events.map((event) => `${candidate.topicPrefix}.${event}`));
+    return `No installed package yields ${topic}, so nothing will arrive for it. ` +
+      (topics.length === 0 ? "No installed package declares a signal source." : `Installed topics: ${topics.join(", ")}.`);
+  }
+  const { header, prefix } = source.document.verify;
+  const lines = [
+    `The sender reaches this automation with POST ${PACKAGE_SIGNAL_PATH_PREFIX}${source.packageId}/${source.facetId} on this ` +
+      `node's public address, signed with the shared secret as ${header}: ${prefix}<hex HMAC-SHA256 of the exact body>.`,
+  ];
+  if (!hasSecret(deps.db, deps.principalId, source.secretName)) {
+    lines.push(
+      `No shared secret is set for it yet, and a delivery is refused until there is one. Call request_secret with name ` +
+        `"${source.secretName}", secretKind "webhook-secret", consumer "${source.consumer}", and tell the user to give the ` +
+        `sender the same secret.`,
+    );
+  }
+  return lines.join("\n");
+}
+
 function rememberSelfLogins(deps: AutomationToolDeps, raw: unknown): { ok: true } | { ok: false; text: string } {
   if (raw === undefined) return { ok: true };
   if (!Array.isArray(raw) || !raw.every((entry) => typeof entry === "string")) {
@@ -686,7 +715,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         "Set up something that happens on its own from now on: when a signal arrives (e.g. topic github.issue.labeled " +
         "where payload.label equals ai-handle) or on a schedule (every N minutes, once at a time, or calendar times with rrule and timezone). Use it only when " +
         "the user asks for something to keep happening later, never for work to do now. Anything else that can sign an " +
-        "HTTP POST becomes a source the user names: topic webhook.<source>.<what happened>, e.g. webhook.deploys.build.failed. " +
+        "HTTP POST becomes a source the user names: topic webhook.<source>.<what happened>, e.g. webhook.deploys.build.failed. An installed package may declare sources too, as topics package.<package id>.<source>.<event>. " +
         "action task runs Clark work " +
         "in the folders/repositories named, with only the effects the user gave it (allowedEffects); action remind " +
         "says a message in this conversation and the inbox. A task can run on another of the user's paired nodes " +
@@ -881,6 +910,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         const scope = localProjectRequest ? " Local repository timers need one indexed Git repository and exactly read and local-write permissions. They edit files in a new checkout and cannot run shell commands. The owner may need to approve reading and editing when each run is due." : "";
         const setUp = `Set up. It reports in this conversation.${there}${scope}\n${describe(created.intent, [])}`;
         if (created.intent.when.topic.startsWith("github.")) return { text: `${setUp}\n${githubSetup(deps, created.intent)}` };
+        if (created.intent.when.topic.startsWith("package.")) return { text: `${setUp}\n${packageSignalSetup(deps, created.intent.when.topic)}` };
         const webhookSource = webhookSourceOfTopic(created.intent.when.topic);
         return { text: webhookSource === undefined ? setUp : `${setUp}\n${webhookSetup(deps, webhookSource)}` };
       },
