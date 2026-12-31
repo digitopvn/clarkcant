@@ -26,6 +26,7 @@ import { CHANGELOG_FALLBACK_URL, changelogCard, readChangelog } from "./changelo
 import { composeFeedback, feedbackComposeCard } from "./product-feedback.ts";
 import { usageCardBody } from "./usage-card.ts";
 import { capabilityRow } from "./capability-rows.ts";
+import { instantWords, scheduleWords, scheduleZone } from "../schedule-words.ts";
 import { queryCapabilityGraph } from "../capability-graph.ts";
 import { boundProjectRequest } from "../scheduled-project-scope.ts";
 
@@ -239,7 +240,7 @@ export async function answerSlashCommand(
     case "processes":
       return processesAnswer(services, input.conversationId, say, card);
     case "automations":
-      return automationsAnswer(services, input.conversationId, say, card);
+      return automationsAnswer(services, input.conversationId, locale, say, card);
     case "projects":
       return projectsAnswer(services, say, card);
     case "improvements":
@@ -575,8 +576,9 @@ const RUN_WORDS: Record<IntentRun["state"], { vi: string; en: string }> = {
 };
 
 /** `/automations`: what happens on its own, what each last did, and pause, resume or remove. */
-function automationsAnswer(services: SlashServices, currentId: string, say: Say, card: CardOf): SlashCommandAnswer {
+function automationsAnswer(services: SlashServices, currentId: string, locale: Locale, say: Say, card: CardOf): SlashCommandAnswer {
   const { db } = services.runtime;
+  const nodeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const listed = listAutomations({ db }, services.runtime.identity.ownerPrincipalId, { recentRuns: 1 }).filter(
     (entry) => entry.intent.state !== "removed",
   );
@@ -591,13 +593,23 @@ function automationsAnswer(services: SlashServices, currentId: string, say: Say,
       "Không chạy lại được từ đây: không còn đọc được tin nhắn đã yêu cầu việc này. Hãy nhờ Clark đặt lại.",
       "Cannot be resumed here: the message that asked for it can no longer be read. Ask Clark to set it up again.",
     );
+    // Times are read in the zone the schedule was written in; without one, in this node's own.
+    const when = intent.schedule === undefined ? [] : [
+      scheduleWords(intent.schedule, locale, nodeZone, paused ? undefined : intent.nextFireAt),
+      ...(paused || intent.nextFireAt === undefined
+        ? []
+        : [say("Lần tới: ", "Next run: ") + instantWords(intent.nextFireAt, scheduleZone(intent.schedule, nodeZone), locale)]),
+    ];
     const lastRun = last === undefined
       ? say("Chưa chạy lần nào", "Has not run yet")
-      : say(`Lần cuối: ${RUN_WORDS[last.state].vi}, ${shortTime(last.createdAt)}`, `Last run: ${RUN_WORDS[last.state].en}, ${shortTime(last.createdAt)}`);
+      : say(
+          `Lần cuối: ${RUN_WORDS[last.state].vi}, ${instantWords(last.createdAt, scheduleZone(intent.schedule, nodeZone), locale)}`,
+          `Last run: ${RUN_WORDS[last.state].en}, ${instantWords(last.createdAt, scheduleZone(intent.schedule, nodeZone), locale)}`,
+        );
     return {
       rowId: intent.intentId,
       label: clip(intent.summary, 300),
-      note: clip(resumable ? lastRun : `${lastRun} · ${why}`, 500),
+      note: clip([...when, lastRun, ...(resumable ? [] : [why])].join(" · "), 500),
       badge: paused ? { text: say("tạm dừng", "paused"), tone: "warning" } : { text: say("đang bật", "on"), tone: "success" },
       actions: [
         ...(paused && !resumable

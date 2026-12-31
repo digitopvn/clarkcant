@@ -952,7 +952,11 @@ export async function handleUserMessage(
   // would turn every message into a "task" handed to whichever of its capabilities sorted first.
   const usable = listCapabilitySummaries(deps, { usableOnly: true, taskRunnersOnly: true });
   // Files with no words ask for nothing a task could be made of: they are the model's to read.
-  const executionNode = participant || wordless ? undefined : await chooseExecutionNode(deps, input.text, usable);
+  // A sentence the host wrote to open a turn is not something anyone asked for: made into a task it would be run by a
+  // package's runner and offered back to the person as their own unfinished work.
+  const executionNode = participant || wordless || input.hostWritten !== undefined
+    ? undefined
+    : await chooseExecutionNode(deps, input.text, usable);
 
   // A scripted recipe is only considered when nothing installed can answer, so an
   // installed integration is never shadowed by a demo.
@@ -979,11 +983,12 @@ export async function handleUserMessage(
     return runModelTurn(deps, { ...input, at }, userMessage.messageId, answer, locale);
   }
 
-  // A task made now could be picked up later by a runner that acts as the owner, so a participant gets none.
-  if (participant) {
+  // A task made now could be picked up later by a runner that acts as the owner, so a participant gets none. A host
+  // sentence gets none either.
+  if (participant || input.hostWritten !== undefined) {
     const message = appendAssistant(deps, input.conversationId,
       [{ type: "text", format: "plain", content: say.noModel.text, streaming: false }],
-      { at, participant: { bindingId: input.channelAuthority?.bindingId ?? "", inReplyTo: userMessage.messageId } });
+      { at, ...(participant ? { participant: { bindingId: input.channelAuthority?.bindingId ?? "", inReplyTo: userMessage.messageId } } : {}) });
     return { messages: [message], taskId: undefined, resolution: "clarification" };
   }
 

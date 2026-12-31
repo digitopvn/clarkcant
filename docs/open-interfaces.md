@@ -1402,7 +1402,7 @@ so a sender that retries never starts the work twice. `timer` and `system` sourc
 with `403 SOURCE_RESERVED`. Automations are created and edited in conversation; the person can also pause, resume or remove one from the `/automations` card. `GET /automations` only
 reads them.
 
-**List commands.** `/processes`, `/automations` and `/projects` answer with a host card: running or waiting work with Stop (also on `/sessions`), automations with Pause, Resume and Remove, and indexed projects with the approved folders (read only). `/inbox` and `/memory` open the inbox and Memory settings. A whole sentence such as "show my automations" asks the same, typed or spoken. The card is what was true when it was asked for. Resume on a scheduled project edit works from the card while the message that asked for it can still be read; otherwise the card offers no Resume and says why.
+**List commands.** `/processes`, `/automations` and `/projects` answer with a host card: running or waiting work with Stop (also on `/sessions`), automations (with the schedule in words, its time zone and the next run, in the interface language) with Pause, Resume and Remove, and indexed projects with the approved folders (read only). `/inbox` and `/memory` open the inbox and Memory settings. A whole sentence such as "show my automations" asks the same, typed or spoken. The card is what was true when it was asked for. Resume on a scheduled project edit works from the card while the message that asked for it can still be read; otherwise the card offers no Resume and says why.
 
 ```bash
 curl -X POST localhost:8765/signals -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{
