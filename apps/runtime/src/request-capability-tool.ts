@@ -19,6 +19,7 @@ import { needWords } from "./capability-graph.ts";
 import { listingOffer } from "./directory-candidates.ts";
 import { oneLine } from "./read-inbox-tool.ts";
 import { isNewerVersion } from "./update-checks.ts";
+import { refused } from "./tool-outcome.ts";
 
 /**
  * `request_capability`: closing a gap by adding a package, asked once.
@@ -122,9 +123,9 @@ export function createRequestCapabilityTool(deps: RequestCapabilityDeps): ToolDe
       const need = typeof params.need === "string" ? params.need.trim().slice(0, 500) : "";
       const goal = typeof params.goal === "string" ? oneLine(redactSecrets(params.goal), GOAL_SHOWN_MAX).trim() : "";
       const packageId = typeof params.packageId === "string" && params.packageId.trim() !== "" ? params.packageId.trim() : undefined;
-      if (need === "" || goal === "") return { text: "Cần cả need và goal; chưa hỏi người dùng gì cả." };
+      if (need === "" || goal === "") return refused("NEED_AND_GOAL_REQUIRED", "This needs both need and goal; the user has not been asked anything.", "Call again with both.");
       if (deps.participantTurn?.() === true) {
-        return { text: "Người gửi trên kênh không xin cài thêm gói được; chỉ chủ máy. Chưa thay đổi gì." };
+        return refused("OWNER_ONLY", "A sender on a channel cannot ask for more packages; only the owner can. Nothing changed.", "Tell the sender only the owner can add packages.");
       }
 
       const { runtime, conductor } = deps.packages;
@@ -134,7 +135,7 @@ export function createRequestCapabilityTool(deps: RequestCapabilityDeps): ToolDe
         ),
       );
       if (packageId !== undefined && installed.has(packageId)) {
-        return { text: `${packageId} đã được cài rồi, nên không hỏi gì. Dùng nó, hoặc xem manage_package để biết nó còn thiếu gì.` };
+        return refused("ALREADY_INSTALLED", `${packageId} is already installed, so the user was not asked.`, "Use it, or check manage_package for what it still lacks.");
       }
       if (packageId === undefined) {
         const here = (await deps.findCapabilities({ need, limit: 20 })).candidates
@@ -194,8 +195,8 @@ export function createRequestCapabilityTool(deps: RequestCapabilityDeps): ToolDe
             "cuộc trò chuyện sẽ tự đi tiếp khi họ trả lời.",
         };
       }
-      if (outcome.kind === "installed") return { text: `Đã cài ${named}. Kiểm tra lại bằng find_capabilities trước khi dùng.` };
-      return { text: `Không cài được ${named}: ${outcome.message} (${outcome.code}). Chưa thay đổi gì.` };
+      if (outcome.kind === "installed") return { text: `Installed ${named}. Check with find_capabilities before using it.` };
+      return refused("INSTALL_FAILED", `Could not install ${named}: ${outcome.message} (${outcome.code}). Nothing changed.`, "Tell the user it was not installed and why.");
     },
   };
 }

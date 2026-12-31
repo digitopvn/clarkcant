@@ -2,6 +2,7 @@ import type { Instant } from "@clarkcant/contracts";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 
 import { type ReleaseHistoryRead, changelogCard, describeChangelog, readChangelog } from "./application/changelog.ts";
+import { refused } from "./tool-outcome.ts";
 
 export interface ShowChangelogToolDeps {
   newId: (prefix: string) => string;
@@ -43,8 +44,8 @@ export function createShowChangelogTool(deps: ShowChangelogToolDeps): ToolDefini
       const answer = readChangelog({ since }, deps.load);
       if (!answer.ok) {
         return answer.code === "invalid-version"
-          ? { text: `${answer.message}. Ask which version the user means, or call show_changelog without since.` }
-          : { text: `The release notes could not be read: ${answer.message}. Say so; do not describe changes from memory.` };
+          ? refused("VERSION_NOT_FOUND", `${answer.message}. Ask which version the user means, or call show_changelog without since.`, "Ask which version, or call without since.")
+          : refused("CHANGELOG_UNREADABLE", `The release notes could not be read: ${answer.message}. Say so; do not describe changes from memory.`, "Say so; do not describe changes from memory.", true);
       }
       return {
         text: describeChangelog(answer.view),

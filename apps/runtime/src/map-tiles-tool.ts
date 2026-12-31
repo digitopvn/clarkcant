@@ -9,6 +9,7 @@ import {
   mapTilePolicyStatus,
   requestMapTilePolicy,
 } from "./application/map-tile-policy.ts";
+import { refused } from "./tool-outcome.ts";
 
 /**
  * Turning the maps' provider tiles on or off from the conversation.
@@ -99,7 +100,7 @@ export function createMapTilesTool(input: MapTilesToolDeps): ToolDefinition {
     execute: async (params: Record<string, unknown>): Promise<{ text: string; hostCard?: Record<string, unknown> }> => {
       const action = typeof params.action === "string" ? params.action : "";
       if (!(ACTIONS as readonly string[]).includes(action)) {
-        return { text: `"${action}" không phải hành động hợp lệ; dùng status, set hoặc clear.` };
+        return refused("UNKNOWN_ACTION", `"${action}" is not an action here; use status, set or clear.`, "Call with status, set or clear.");
       }
       const deps = input.deps();
       if (action === "status") return { text: describeMapTileStatus(mapTilePolicyStatus(deps, deps.principalId)) };

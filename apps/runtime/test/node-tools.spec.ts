@@ -259,14 +259,14 @@ describe("the command tool obeys the execution policy", () => {
     const result = await commandTool({ policy: { mode: "ask" } }).execute({ command, cwd: dir });
     expect(result.hostCard).toBeDefined();
     expect((result.hostCard as { type: string }).type).toBe("approval-card");
-    expect(result.text).toContain("Chưa có gì chạy cả");
+    expect(result.text).toContain("Nothing has run yet");
     expect(executedEffects()).toEqual([]);
   });
 
   it("refuses every effect on a node that refuses everything, and does not run it", async () => {
     const result = await commandTool({ policy: { prohibition: "all" } }).execute({ command, cwd: dir });
     expect(result.hostCard).toBeUndefined();
-    expect(result.text).toContain("không chạy lệnh này");
+    expect(result.text).toContain("code=POLICY_DENIED");
     expect(result.text).not.toContain(RAN);
     expect(executedEffects()).toEqual([]);
   });

@@ -2058,7 +2058,8 @@ Ghi chú được nối vào sau mọi thứ khác trong lượt mới và khôn
 provider đã cache không đổi. Một session chưa thấy widget sẽ được cho biết toàn bộ tài liệu; một session đang tiếp tục
 chỉ được cho biết phần đã đổi (`query: "" → "acme"`); một session đã thấy revision hiện tại thì không được cho biết gì.
 Ghi chú nêu tối đa ba widget trong khoảng 2.400 ký tự và nói rõ khi nó bỏ bớt phần nào. Model có thể đọc phần còn lại,
-chỉ trong cuộc trò chuyện này, bằng tool chỉ-đọc `inspect_ui`. Ghi chú được đánh dấu là dữ liệu từ màn hình, không phải
+chỉ trong cuộc trò chuyện này, bằng tool chỉ-đọc `inspect_ui`; tool này cũng đọc được widget chưa ai đổi, chẳng hạn
+widget agent vừa đặt. Ghi chú được đánh dấu là dữ liệu từ màn hình, không phải
 chỉ dẫn.
 
 Ai viết tài liệu:

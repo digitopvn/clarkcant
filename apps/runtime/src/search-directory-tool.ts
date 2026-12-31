@@ -27,6 +27,7 @@ import { fitHead, fitTail } from "./card-text.ts";
 import { listingOffer } from "./directory-candidates.ts";
 import { oneLine } from "./read-inbox-tool.ts";
 import { isNewerVersion } from "./update-checks.ts";
+import { refused as refusedCall } from "./tool-outcome.ts";
 
 /**
  * Searching the package directory — every configured source at once.
@@ -236,10 +237,10 @@ export function createSearchDirectoryTool(input: SearchDirectoryToolInput): Tool
         await refreshDirectory(input.directory, { maxAgeMs: SEARCH_REFRESH_AGE_MS, ...input.refresh });
       }
       const state = readDirectory(input.directory);
-      if (state.kind === "not-configured") return { text: state.reason };
+      if (state.kind === "not-configured") return refusedCall("DIRECTORY_NOT_CONFIGURED", state.reason, "Tell the user no directory is set up.");
       if (state.kind === "unreadable") {
         const said = state.sources === undefined ? `: ${claim(state.reason, 500)}` : `.${sourceSentence(state.sources, "details")}`;
-        return { text: `Không đọc được directory${said}` };
+        return refusedCall("DIRECTORY_UNREADABLE", `The directory could not be read${said}`, "Try once more later, or tell the user.", true);
       }
 
       const host = input.host ?? { platform: platformForHost(process.platform, process.arch), hostApi: HOST_API_VERSION };

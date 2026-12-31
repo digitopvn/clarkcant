@@ -13,6 +13,7 @@ import { MAX_SECRET_CONSUMERS, distinctConsumers, hostOwnedRefusal } from "./app
 import { fitHead } from "./card-text.ts";
 import { refusesConsumer } from "./secret-broker.ts";
 import type { SecretForms } from "./secret-forms.ts";
+import { refused } from "./tool-outcome.ts";
 
 /**
  * Asking the host for a secret, without ever holding one.
@@ -107,7 +108,7 @@ export function createRequestSecretTool(deps: RequestSecretDeps): ToolDefinition
     promptSnippet: "request_secret — ask the host for a secret; the value is never returned to you",
     execute: async (params: Record<string, unknown>): Promise<{ text: string; hostCard?: Record<string, unknown> }> => {
       const name = typeof params.name === "string" ? params.name.trim() : "";
-      if (name === "") return { text: "Cần một tên cho secret, ví dụ github_token." };
+      if (name === "") return refused("SECRET_NAME_REQUIRED", "This needs a name for the secret, such as github_token.", "Call again with `name`.");
       const label = typeof params.label === "string" && params.label.trim() !== "" ? params.label.trim() : name;
       const description = typeof params.description === "string" ? params.description.trim() : "";
       const requestedKind = typeof params.secretKind === "string" ? params.secretKind : "";
@@ -121,8 +122,8 @@ export function createRequestSecretTool(deps: RequestSecretDeps): ToolDefinition
       // answering "available" for it would send a caller off to use something that does not exist.
       const stored = metadata !== undefined && backend?.has(metadata.backendRef) === true ? metadata : undefined;
       // So would answering it to a consumer the broker would refuse: entering the key again is how that one gets it.
-      const refused = stored === undefined ? [] : asked.filter((entry) => refusesConsumer(deps, name, entry));
-      if (stored !== undefined && refused.length === 0) {
+      const barredNames = stored === undefined ? [] : asked.filter((entry) => refusesConsumer(deps, name, entry));
+      if (stored !== undefined && barredNames.length === 0) {
         const summary = summarizeSecret(stored);
         const barred = ofAnotherSource(deps, name, summary.allowedConsumers);
         return {
@@ -133,9 +134,9 @@ export function createRequestSecretTool(deps: RequestSecretDeps): ToolDefinition
             `Injection policy: ${summary.injectionPolicy}`,
             barred.length === 0
               ? ""
-              : `Khoá này được nhập cho một nguồn khác nên ${barred.join(", ")} không được dùng. Gọi lại request_secret với consumer đó để người dùng nhập khoá cho gói đang cài.`,
+              : `This key was entered for another source, so ${barred.join(", ")} may not use it. Call request_secret again with that consumer so the user can enter the key for the installed package.`,
             // Said plainly, because the useful next step is the name and the tempting one is the value.
-            `Bạn không cần giá trị: truyền secretRef "${summary.name}" cho tool hoặc lệnh cần dùng nó.`,
+            `You do not need the value: pass secretRef "${summary.name}" to the tool or command that needs it.`,
           ]
             .filter((line) => line !== "")
             .join("\n"),
@@ -148,21 +149,19 @@ export function createRequestSecretTool(deps: RequestSecretDeps): ToolDefinition
        * form exists. The consumers are listed once each, which is how the node records them.
        */
       if (name.length > SECRET_NAME_MAX) {
-        return { text: `Tên secret dài ${name.length} ký tự, quá ${SECRET_NAME_MAX} ký tự. Dùng một tên ngắn hơn, ví dụ github_token.` };
+        return refused("SECRET_NAME_TOO_LONG", `The secret name has ${name.length} characters, over ${SECRET_NAME_MAX}.`, "Use a shorter name, such as github_token.");
       }
       const forPackage = asked.some((entry) => entry.startsWith(packageConsumer("")));
       const isCommand = (entry: string): boolean => entry.startsWith("command:");
       if (stored !== undefined) {
         const hostOwned = hostOwnedRefusal(name, [...stored.allowedConsumers, ...asked]);
         if (hostOwned !== undefined) {
-          return { text: `Đã có “${name}” nhưng ${refused.join(", ")} không được dùng, và form này không lưu được khoá đó: ${hostOwned.message}` };
+          return refused("SECRET_HOST_OWNED", `“${name}” is stored but ${barredNames.join(", ")} may not use it, and this form cannot save that key: ${hostOwned.message}`, "Use another name, or tell the user.");
         }
         // A command takes the key as an environment variable and a package's service as a request header. One stored
         // value is only one of the two, so no form could satisfy both, and opening one would only ask again.
         if (forPackage && asked.some(isCommand)) {
-          return {
-            text: `Đã có “${name}” nhưng ${refused.join(", ")} không được dùng: một khoá không thể vừa vào môi trường của lệnh vừa làm header cho gói. Gọi lại request_secret chỉ với một loại consumer.`,
-          };
+          return refused("SECRET_CONSUMER_CONFLICT", `“${name}” is stored but ${barredNames.join(", ")} may not use it: one key cannot go both into a command's environment and into a package's request header.`, "Call request_secret with one kind of consumer only.");
         }
       }
       // What is typed replaces the stored list, so those who could use the key before are named again. A package left out
@@ -171,15 +170,11 @@ export function createRequestSecretTool(deps: RequestSecretDeps): ToolDefinition
       const dropped = forPackage ? before.filter(isCommand) : [];
       const consumers = distinctConsumers([...before.filter((entry) => !dropped.includes(entry)), ...asked].join(","));
       if (consumers.length > MAX_SECRET_CONSUMERS) {
-        return {
-          text: `Một secret ghi được tối đa ${MAX_SECRET_CONSUMERS} consumer; lần này có ${consumers.length}. Bớt consumer rồi gọi lại.`,
-        };
+        return refused("TOO_MANY_CONSUMERS", `A secret records at most ${MAX_SECRET_CONSUMERS} consumers; this would be ${consumers.length}.`, "Name fewer consumers and call again.");
       }
       const consumerList = consumers.join(",");
       if (consumerList.length > CONSUMER_MAX) {
-        return {
-          text: `Danh sách consumer dài ${consumerList.length} ký tự, quá ${CONSUMER_MAX} ký tự thẻ chứa được. Bớt consumer rồi gọi lại.`,
-        };
+        return refused("CONSUMER_LIST_TOO_LONG", `The consumer list has ${consumerList.length} characters, over the ${CONSUMER_MAX} a card holds.`, "Name fewer consumers and call again.");
       }
 
       const at = deps.now();
@@ -191,10 +186,10 @@ export function createRequestSecretTool(deps: RequestSecretDeps): ToolDefinition
       return {
         text: [
           stored === undefined
-            ? `Chưa có secret “${name}” trên máy này.`
-            : `Đã có secret “${name}” nhưng ${refused.join(", ")} chưa được dùng nó, nên người dùng cần nhập lại khoá. Hãy nói cho họ biết vì sao.`,
-          dropped.length === 0 ? "" : `Sau khi nhập lại, ${dropped.join(", ")} sẽ không còn dùng được khoá này.`,
-          `Form nhập đã được mở cho người dùng, và giá trị họ nhập sẽ không đi vào hội thoại. Lượt này kết thúc ở đây — lượt sau hãy gọi lại request_secret để biết đã có hay chưa.`,
+            ? `There is no secret “${name}” on this machine yet.`
+            : `The secret “${name}” exists but ${barredNames.join(", ")} may not use it yet, so the user has to enter the key again. Tell them why.`,
+          dropped.length === 0 ? "" : `Once it is entered again, ${dropped.join(", ")} can no longer use this key.`,
+          `A form was opened for the user, and what they type does not enter the conversation. This turn ends here; in a later turn call request_secret again to see whether it is there.`,
         ]
           .filter((line) => line !== "")
           .join(" "),
