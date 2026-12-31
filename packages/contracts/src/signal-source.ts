@@ -47,7 +47,7 @@ export const signalSourceDocumentSchema = z.strictObject({
     occurredAt: fieldPathSchema.optional(),
     subject: z
       .strictObject({
-        type: z.string().min(1).max(80).optional(),
+        type: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/).optional(),
         id: fieldPathSchema.optional(),
         refs: fieldMapSchema(8).optional(),
       })
