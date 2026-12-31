@@ -106,7 +106,7 @@ không bao giờ mở rộng.
 - **Execution policy.** `guarded` là mặc định: không ai bị hỏi, và guardrail vẫn có thể từ chối.
   `confirm` giữ nguyên thẻ phê duyệt cho ai muốn được hỏi; `auto` và `deny` tắt và bật các lớp
   này.
-- **Câu hỏi, không phải hộp thoại xin quyền.** `ask_user_question` kết thúc lượt đã hỏi, và câu
+- **Câu hỏi, không phải hộp thoại xin quyền.** `ask_user` kết thúc lượt đã hỏi, và câu
   trả lời đến như một lượt mới — đó là lý do một câu hỏi không tốn gì trong lúc chờ. Giọng nói và
   một cú click gửi cùng một câu trả lời tới cùng một route.
 - **Secret là metadata.** Agent biết rằng `github_token` tồn tại, dùng để làm gì và ai được dùng

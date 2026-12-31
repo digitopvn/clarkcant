@@ -97,7 +97,7 @@ export function participantArgumentRefusal(
   statedNames: readonly string[],
 ): string | undefined {
   if (tool === "ask_user" && Array.isArray(params.fields) && params.fields.length > 0) {
-    return "Not run: the sender is not this node's owner, so no form can be shown for them. Ask in your reply or with ask_user_question.";
+    return "Not run: the sender is not this node's owner, so no form can be shown for them. Ask in your reply or with an ask_user question.";
   }
   if (tool !== "show_view") return undefined;
   const stated = new Set(statedNames);

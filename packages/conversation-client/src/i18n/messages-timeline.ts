@@ -948,9 +948,7 @@ export const MESSAGES_TIMELINE_VI = {
   "widgets.toolLists.loading": "Đang đọc…",
   "widgets.toolLists.nodeToolsTitle": "Của Clark",
   "widgets.toolLists.nodeToolsEmpty": "Clark chưa có công cụ nào ở đây.",
-  "widgets.toolLists.agentToolsTitle": "Của bộ máy trả lời (Pi)",
   "widgets.toolLists.modelNote": "Chi tiết kỹ thuật",
-  "widgets.toolLists.agentToolsEmpty": "Agent không báo công cụ gốc nào.",
 
   // WidgetFrame.tsx
   "widgets.link.title": "Widget này muốn mở một trang ở {host}",
@@ -2268,9 +2266,7 @@ export const MESSAGES_TIMELINE_EN = {
   "widgets.toolLists.loading": "Reading…",
   "widgets.toolLists.nodeToolsTitle": "Clark's own",
   "widgets.toolLists.nodeToolsEmpty": "Clark has no tools here.",
-  "widgets.toolLists.agentToolsTitle": "The answering engine's own (Pi)",
   "widgets.toolLists.modelNote": "Technical details",
-  "widgets.toolLists.agentToolsEmpty": "The agent reports no native tools.",
 
   "widgets.link.title": "This widget wants to open a page on {host}",
   "widgets.link.titleNamed": "“{widget}” wants to open a page on {host}",

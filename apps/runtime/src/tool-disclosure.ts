@@ -34,7 +34,6 @@ export function toolDisclosureFromEnv(env: NodeJS.ProcessEnv = process.env): Too
  */
 export const CORE_TOOLS: readonly string[] = [
   "ask_user",
-  "ask_user_question",
   "request_secret",
   "remember",
   "search_history",
@@ -79,9 +78,9 @@ export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
     about: "running commands and terminals",
   },
   work: {
-    tools: ["list_work", "stop_work", "start_browser_task", "use_coding_agent", "run_on_machine", "where_is_work", "capture_project_homepage", "find_runtime"],
+    tools: ["list_work", "stop_work", "read_job", "start_browser_task", "use_coding_agent", "run_on_machine", "where_is_work", "capture_project_homepage", "find_runtime"],
     hints: [
-      "task", "tasks", "viec", "cong viec", "background", "chay nen", "stop", "dừng", "huy", "cancel", "browser",
+      "task", "tasks", "job", "jobs", "tien do", "progress", "viec", "cong viec", "background", "chay nen", "stop", "dừng", "huy", "cancel", "browser",
       "trinh duyet", "website", "web", "site", "homepage", "home page", "trang", "runtime", "worker", "dang chay", "running",
       "claude", "codex", "antigravity", "anti gravity", "agy", "coding agent","agent lap trinh", "may nao", "tren may", "may kia", "may khac", "sang may", "gpu",
       "machine", "computer", "laptop", "which machine", "node",
@@ -146,6 +145,11 @@ export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
       "phut nua", "gio nua", "phut sau", "minutes from now", "minute from now", "hours from now", "hour from now",
     ],
     about: "scheduled automations and other machines allowed to send tasks",
+  },
+  memory: {
+    tools: ["read_memory", "forget_memory"],
+    hints: ["memory", "memories", "remember", "remembered", "forget", "note", "notes", "nhớ", "quên", "ghi nho", "ghi chu"],
+    about: "looking up what is remembered about the person, or forgetting a note",
   },
   inbox: {
     tools: ["read_inbox", "act_on_notice"],

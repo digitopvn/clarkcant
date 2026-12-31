@@ -11,19 +11,9 @@ interface ToolRow {
 
 interface ToolLists {
   self: ToolRow[];
-  agent: ToolRow[];
-  agentNote?: string;
 }
 
-/**
- * What this node can do, and what the agent it drives can do.
- *
- * Two lists because they are two different things, and a reader deciding whether something is possible needs to know
- * which half would do it: a tool the node holds works here, and one the agent holds works in whatever folder the
- * agent was pointed at. The note matters as much as the lists - extension tools depend on pi's own configuration, so
- * showing the built-ins as the whole of the agent's ability would be claiming less than the truth in the one place a
- * person is checking what is possible.
- */
+/** What this node can do. The answering engine's own file and shell tools are turned off, so there is one list. */
 export function ToolLists({ client }: { client: GatewayClient }): ReactElement {
   const t = useT();
   const [lists, setLists] = useState<ToolLists | undefined>(undefined);
@@ -50,7 +40,7 @@ export function ToolLists({ client }: { client: GatewayClient }): ReactElement {
   // Each tool by what it does in the reader's language, so the list reads as a list of abilities. Its name in the program,
   // for matching it to a log, and what the model is told about it, written for the model and in its language, are one
   // click away.
-  const section = (list: "node" | "agent", title: string, rows: ToolRow[], empty: string): ReactElement => (
+  const section = (list: "node", title: string, rows: ToolRow[], empty: string): ReactElement => (
     <>
       <h4 className="cc-tool-list-heading">{title}</h4>
       {rows.length === 0 ? (
@@ -75,8 +65,6 @@ export function ToolLists({ client }: { client: GatewayClient }): ReactElement {
   return (
     <>
       {section("node", t("widgets.toolLists.nodeToolsTitle"), lists.self, t("widgets.toolLists.nodeToolsEmpty"))}
-      {section("agent", t("widgets.toolLists.agentToolsTitle"), lists.agent, t("widgets.toolLists.agentToolsEmpty"))}
-      {lists.agentNote !== undefined && <p className="cc-panel-note">{lists.agentNote}</p>}
     </>
   );
 }

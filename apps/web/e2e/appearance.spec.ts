@@ -347,7 +347,8 @@ test("the extensions tab tells the node's tools from the agent's", async ({ page
   await page.locator("#cc-tab-extensions").click();
 
   // The agent's built-ins are a fixed list, so this half is exact.
-  await expect(page.locator("[data-tool-list='agent'] code").first()).toHaveText("read");
+  // The answering engine's own file and shell tools are turned off, so there is only the node's list.
+  await expect(page.locator("[data-tool-list='agent']")).toHaveCount(0);
 
   // The node's half is whatever the node reported, which is the point: the tab renders both sections and lists what
   // the node actually published - its tools, or a line saying it registered none. Asserting specific tool names here

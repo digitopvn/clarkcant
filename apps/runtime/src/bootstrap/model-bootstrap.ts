@@ -522,6 +522,8 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
     // The Session Manager's read-only reports, including the project finder. Built by a function a
     // test can call: an inline list here is how `find_project` came to exist without ever being
     // registered, and nothing could see the difference.
+    // The Tools tab lists exactly what a session holds: a list built separately would drift from it.
+    catalogue: (tools) => registerNodeTools(tools.map((tool) => ({ name: tool.name, label: tool.label, description: tool.description }))),
     extraTools: (turn) => {
       const search = deps.wiring.search();
       const projects = deps.wiring.projects();
@@ -613,7 +615,9 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           nodeId: deps.services().runtime.identity.nodeId,
           userMessageId: () => turn.userMessageId?.(),
           given: turn.notesGiven,
+          forgotten: () => deps.services().memorySessions.refresh(),
         },
+        jobs: { ownerPrincipalId: deps.services().runtime.identity.ownerPrincipalId, conversationId: turn.conversationId },
         // "Anything waiting for me?" is answered from the same read the inbox panel makes, at the moment it is asked.
         inbox: () => readInbox(deps.services(), instantSchema.parse(new Date().toISOString())),
         // "Dismiss that", "try it again", said to either agent: the same action the inbox's own buttons and routes take.
@@ -749,9 +753,6 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
         },
         resolveFolder: (intent) => resolveCommandFolder(projects, intent),
       });
-      // Published for the Tools tab, from the same call that hands them to the model: a tab that built its own list
-      // would be a second source of truth for what this node can do, and the first thing to drift from it.
-      registerNodeTools(tools.map((tool) => ({ name: tool.name, label: tool.label, description: tool.description })));
       return tools;
     },
   });

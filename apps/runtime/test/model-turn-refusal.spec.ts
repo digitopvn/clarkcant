@@ -11,7 +11,7 @@ import { createConversation, getWorkRun, latestMessages } from "@clarkcant/stora
 
 import { readInbox } from "../src/inbox.ts";
 import { createModelTurn } from "../src/model-turn.ts";
-import { createAskUserTool } from "../src/node-tools.ts";
+import { createAskUserTool } from "../src/ask-user-question.ts";
 import { createSearchFilesTool } from "../src/search-files-tool.ts";
 import { createFindProjectTool, indexDirectoryPath } from "../src/project-finder.ts";
 import { startBackgroundWork } from "../src/routes/conversations.ts";
@@ -228,7 +228,7 @@ describe("a turn the provider refused", () => {
 
 describe("a named local project request that reaches the model", () => {
   const message = { conversationId: CONVERSATION, principal: PRINCIPAL };
-  const recovery = ["ask_user", "ask_user_question", "stop_work"];
+  const recovery = ["ask_user", "stop_work"];
   const otherTools = ["run_command", "terminal_open", "terminal_run", "terminal_read", "start_browser_task",
     "invoke_capability", "create_automation", "capture_project_homepage", "read_attachment", "another_tool"];
   const tool = (name: string): ToolDefinition => ({
@@ -241,7 +241,7 @@ describe("a named local project request that reaches the model", () => {
     const services = bootNodeServices({ dataDir: join(dir, "node"), label: "form lookup" });
     try {
       const projects = { ...services.projects, roots: () => [dir] };
-      const form = createAskUserTool(services.conductor.newId);
+      const form = createAskUserTool({ newId: services.conductor.newId, now: () => new Date().toISOString() as never });
       const params = { question: "Where?", fields: [{ label: "Folder" }] };
       const prepared = await form.execute(params);
       expect(prepared.text).not.toContain("Đã gửi");

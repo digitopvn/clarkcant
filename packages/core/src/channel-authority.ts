@@ -46,7 +46,6 @@ export const CHANNEL_CONVERSATION_TOOLS: readonly string[] = [
   "stop_reply",
   "show_changelog",
   "ask_user",
-  "ask_user_question",
 ];
 
 /**

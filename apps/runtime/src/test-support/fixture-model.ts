@@ -55,7 +55,7 @@ import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 
 import { artifactRefFromRecord } from "../artifact-broker.ts";
-import { createAskUserQuestionTool } from "../ask-user-question.ts";
+import { createAskUserTool } from "../ask-user-question.ts";
 import { compileWidgetAction } from "../application/action-bindings.ts";
 import { capabilityInvokeDeps } from "../application/capability-invoke.ts";
 import { attachmentRefsForLastUserMessage } from "../attachments.ts";
@@ -736,7 +736,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     if (/hỏi tui chọn|thử hỏi tui/i.test(input.text)) {
       const interactions = deps.wiring.interactions(input.conversationId);
       if (interactions === undefined) return undefined;
-      const answer = await createAskUserQuestionTool(interactions).execute({
+      const answer = await createAskUserTool(interactions).execute({
         question: "Chọn môi trường triển khai.",
         kind: "single-choice",
         options: [
