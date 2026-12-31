@@ -8,6 +8,7 @@ import { credentialNames, getNotification, latestMessages } from "@clarkcant/sto
 import { keyVariableFor } from "@clarkcant/pi-adapter";
 
 import { preferredAppIntentLocale } from "../app-intents.ts";
+import { skillFileFor, skillUse } from "../skill-revisions.ts";
 import { capabilityInvokeDeps } from "../application/capability-invoke.ts";
 import { readModelChoice } from "../application/model-choice.ts";
 import { packageInstallDepsOf } from "../application/package-install.ts";
@@ -434,6 +435,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
       }
     },
     views: () => deps.viewCatalog(),
+    skillFile: (name, filePath) => skillFileFor(deps.services(), name, filePath),
     // Which notes each session was given, so one that holds a removed note ends (`memory-sessions.ts`).
     memorySessions: {
       given: (sessionId, notes) => deps.services().memorySessions.given(sessionId, notes),
@@ -467,6 +469,8 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
             getNotification(deps.services().runtime.db, deps.services().runtime.identity.ownerPrincipalId, noticeId)?.notice,
         }),
       skillsFor: (conversationId, messageId) => referencedSkillIds(referenceBlocksOf(conversationId, messageId)),
+      useSkills: (conversationId, messageId) =>
+        skillUse(deps.services(), referencedSkillIds(referenceBlocksOf(conversationId, messageId)), messageId ?? deps.services().conductor.newId("skilluse")),
     },
     // The node registers the sample dataset itself, so this is the complete set it holds rather
     // than a guess. The model is told these names because a view over data that is not there

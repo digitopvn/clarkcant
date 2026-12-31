@@ -29,6 +29,8 @@ import type {
   ConnectionStatus,
   DecisionProviderId,
   ImprovementsResponse,
+  SkillRevisionAnswer,
+  SkillRevisionRequest,
   DecisionProviderSelection,
   DecisionProviderView,
   GitObservationBinding,
@@ -1894,6 +1896,11 @@ export class GatewayClient {
   /** Asked before a pinned view reads itself again on its own; the node holds the bound. */
   refreshPin(conversationId: string, pinId: string): Promise<PinRefreshAnswer> {
     return this.#call("POST", `/conversations/${conversationId}/pins/${pinId}/refresh`, {});
+  }
+
+  /** One thing done to a skill kept under revisions; the person's own buttons. */
+  actOnSkillRevision(request: SkillRevisionRequest): Promise<SkillRevisionAnswer> {
+    return this.#call("POST", "/skill-revisions", request);
   }
 
   /** What keeps going wrong and what might help, worked out by the node when asked. */

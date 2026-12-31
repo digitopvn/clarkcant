@@ -337,6 +337,8 @@ export interface ModelTurn {
 
   /** One skill's instructions, if it is still the version a message named. */
   skillBody: (name: string, revision: string) => Promise<PiSkillBody>;
+  /** A skill's own file, which is what its revisions are built on. */
+  skillSource: (name: string) => Promise<string | undefined>;
   answer: (input: ModelTurnInput) => Promise<ModelTurnReply>;
   dispose: () => Promise<void>;
 }
@@ -1291,6 +1293,8 @@ export async function createModelTurn(options: {
   homepageTarget?: (input: ModelTurnInput) => string | undefined;
   /** Injected so a turn can be tested without a provider account. */
   adapter?: PiAdapter;
+  /** Which file each skill is read from (`skillFileFor`). */
+  skillFile?: (name: string, filePath: string) => string;
   /**
    * Views the model may ask for, read at the moment a turn starts.
    *
@@ -1476,6 +1480,8 @@ export async function createModelTurn(options: {
      * handed a leading `/skill:<name>` of theirs to expand again (`wordsBesideReferences`).
      */
     skillsFor?: (conversationId: string, messageId: string | undefined) => readonly string[];
+    /** Noted before those skills' words are sent; what it returns is called once a reply to them is finished. */
+    useSkills?: (conversationId: string, messageId: string | undefined) => () => void;
   };
   /**
    * The widgets a person changed in this conversation, each with what it means now and its revision (#195).
@@ -1743,6 +1749,7 @@ export async function createModelTurn(options: {
       cwd: options.cwd,
       model: selection,
       builtinTools: [],
+      ...(options.skillFile === undefined ? {} : { skillFile: options.skillFile }),
       ...(options.sessionDir === undefined ? {} : { sessionDir: options.sessionDir }),
       ...(options.onSessionFile === undefined ? {} : { onSessionFile: options.onSessionFile }),
       // The value the send boundary checked for the session whose run is starting, never a fresh read.
@@ -3218,6 +3225,7 @@ export async function createModelTurn(options: {
        * recap. One steered on the plain HTTP route was never stored, so it goes with the session and nothing answers
        * it; the person has to send it again.
        */
+      const skillsUsed = participant ? undefined : options.references?.useSkills?.(input.conversationId, input.userMessageId);
       let replied = false;
       let drainFailed = false;
       /** Why a turn that had already done something stopped, said on its reply instead of replaying it elsewhere. */
@@ -3381,6 +3389,8 @@ export async function createModelTurn(options: {
         );
       }
 
+      skillsUsed?.();
+
       // What this session's model was not given for its data class and the person has not yet been told, said once on
       // this reply by name and class, in their language.
       const withheld = takeWithheld(turn.withheld);
@@ -3456,6 +3466,7 @@ export async function createModelTurn(options: {
     piSettings: (): Promise<readonly PiSetting[]> => adapter.piSettings(),
     skills: (): Promise<readonly PiSkill[]> => adapter.skills(),
     skillBody: (name: string, revision: string): Promise<PiSkillBody> => adapter.skillBody(name, revision),
+    skillSource: (name: string): Promise<string | undefined> => adapter.skillSource(name),
 
     /** A Stop can also reach a message between attempts, while no session is answering or being set up. */
     running: (): string[] => [...stops.keys()],

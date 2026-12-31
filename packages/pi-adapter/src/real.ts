@@ -231,6 +231,11 @@ export interface RealPiAdapterOptions {
    */
   builtinTools?: readonly string[];
   /**
+   * The host's choice of the file a skill is read from: its own, or a copy of another revision. Applied to the listing,
+   * to a referenced skill's words and to what a session loads. The skill's folder stays what its references resolve in.
+   */
+  skillFile?: (name: string, filePath: string) => string;
+  /**
    * The user's own instructions, read fresh on every turn.
    *
    * A callback rather than a string because that is the whole promise of the feature: a preference
@@ -667,6 +672,20 @@ export class RealPiAdapter implements PiAdapter {
     return listed.sort((left, right) => left.name.localeCompare(right.name));
   }
 
+  async skillSource(name: string): Promise<string | undefined> {
+    const skill = (await this.#discoverSkills()).find((candidate) => candidate.name === name);
+    return skill === undefined ? undefined : readSkillFile(skill.ownPath);
+  }
+
+  #served(name: string, filePath: string): string {
+    try {
+      return this.#options.skillFile?.(name, filePath) ?? filePath;
+    } catch {
+      // A node that cannot tell which revision to serve serves the skill's own file.
+      return filePath;
+    }
+  }
+
   async skillBody(name: string, revision: string): Promise<PiSkillBody> {
     const sdk = await this.#load();
     const skill = (await this.#discoverSkills()).find((candidate) => candidate.name === name);
@@ -676,7 +695,7 @@ export class RealPiAdapter implements PiAdapter {
     return { ok: true, name, body: sdk.stripFrontmatter(content).trim() };
   }
 
-  async #discoverSkills(): Promise<{ name: string; description: string; filePath: string; source: PiSkill["source"] }[]> {
+  async #discoverSkills(): Promise<{ name: string; description: string; filePath: string; ownPath: string; source: PiSkill["source"] }[]> {
     const sdk = await this.#load();
     try {
       const loader = new sdk.DefaultResourceLoader({
@@ -699,7 +718,7 @@ export class RealPiAdapter implements PiAdapter {
                 : undefined;
         return source === undefined
           ? []
-          : [{ name: skill.name, description: skill.description, filePath: skill.filePath, source }];
+          : [{ name: skill.name, description: skill.description, filePath: this.#served(skill.name, skill.filePath), ownPath: skill.filePath, source }];
       });
     } catch {
       // A loader that cannot read pi's configuration offers no skills: the composer then has nothing to suggest, which
@@ -734,6 +753,14 @@ export class RealPiAdapter implements PiAdapter {
     const projectRelativePaths = this.#options.isolated === true && brief.projectRelativePaths === true &&
       brief.projectRoots.length === 1;
     const shareLoader = guard === undefined && !projectRelativePaths && !textOnly;
+    const guarded = guard === undefined ? undefined : contextGuardOverrides(guard);
+    // The served file is chosen first, so the guard reads the words that would reach the model.
+    const skillsOverride = this.#options.skillFile === undefined
+      ? guarded?.skillsOverride
+      : <T extends { skills: { name: string; description: string; filePath: string; baseDir: string }[] }>(base: T): T => {
+          const served = { ...base, skills: base.skills.map((skill) => ({ ...skill, filePath: this.#served(skill.name, skill.filePath) })) };
+          return guarded === undefined ? served : guarded.skillsOverride(served);
+        };
     const extensionFactories: import("@earendil-works/pi-coding-agent").InlineExtension[] = [];
     if (projectRelativePaths || textOnly) {
       extensionFactories.push({
@@ -826,7 +853,8 @@ export class RealPiAdapter implements PiAdapter {
           ? { noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true }
           : {}),
         ...(textOnly ? { settingsManager, systemPrompt: "", appendSystemPrompt: [] } : {}),
-        ...(guard === undefined ? {} : contextGuardOverrides(guard)),
+        ...guarded,
+        ...(skillsOverride === undefined ? {} : { skillsOverride }),
         ...(extensionFactories.length === 0 ? {} : { extensionFactories }),
       } as never);
     if (shareLoader) this.#loader = loader;

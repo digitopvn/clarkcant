@@ -4,6 +4,8 @@ import {
   type AppIntentDecision,
   type ApprovalStanding, type GrantScope,
   type CommandCardAction,
+  type SkillRevisionRequest,
+  skillRevisionRequestSchema,
   type FeedbackPublishIntent,
   type FeedbackRequestInput,
   type SurfaceStatus,
@@ -442,7 +444,7 @@ export function submitCredentialSave(
 
 /** What a press on a command card needs, without React: `useBlockActions` wires it to its state. */
 export interface CommandPressDeps {
-  client: Pick<GatewayClient, "writePreference" | "startWidgetDevSession" | "forgetWidgetDevFolder" | "nodeOnThisMachine" | "revokePermissionGrant" | "cancelWork" | "setAutomationState">;
+  client: Pick<GatewayClient, "writePreference" | "startWidgetDevSession" | "forgetWidgetDevFolder" | "nodeOnThisMachine" | "revokePermissionGrant" | "cancelWork" | "setAutomationState" | "actOnSkillRevision">;
   conversationId: string | undefined;
   t: (key: MessageKey) => string;
   /** The next attempt: one count for every press on every card, so a later press is always a later attempt. */
@@ -592,6 +594,13 @@ export function commandPresses(deps: CommandPressDeps): CommandPresses {
           (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.automation.failed"), { reason: refusalReason(error) }) }),
         );
         return;
+      case "skill-revision":
+        settleThis({ status: "pending" });
+        void client.actOnSkillRevision(skillRevisionRequest(action)).then(
+          () => settleThis({ status: "done", message: t("commandCard.skill.done") }),
+          (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.skill.failed"), { reason: refusalReason(error) }) }),
+        );
+        return;
       case "revoke-permission":
         settleThis({ status: "pending" });
         void client.revokePermissionGrant(action.grantId).then(
@@ -606,6 +615,16 @@ export function commandPresses(deps: CommandPressDeps): CommandPresses {
     press,
     developTyped: ({ cardId, rowId, actionId, root }) => develop(`${cardId}/${rowId}/${actionId}`, root, deps.nextAttempt()),
   };
+}
+
+/** The request a skill row's button makes: exactly the fields its action takes. */
+function skillRevisionRequest(action: Extract<CommandCardAction, { kind: "skill-revision" }>): SkillRevisionRequest {
+  return skillRevisionRequestSchema.parse({
+    action: action.action,
+    skillName: action.skillName,
+    ...(action.revisionId === undefined ? {} : { revisionId: action.revisionId }),
+    ...(action.consentedReach === undefined ? {} : { consentedReach: action.consentedReach }),
+  });
 }
 
 function sessionOutcome(view: WidgetDevSessionView, t: (key: MessageKey) => string): string {

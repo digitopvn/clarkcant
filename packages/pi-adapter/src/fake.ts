@@ -237,6 +237,10 @@ export class FakePiAdapter implements PiAdapter {
       .sort((left, right) => left.name.localeCompare(right.name));
   }
 
+  async skillSource(_name: string): Promise<string | undefined> {
+    return undefined;
+  }
+
   async skillBody(name: string, revision: string): Promise<PiSkillBody> {
     const skill = this.#skills.find((candidate) => candidate.name === name);
     if (skill === undefined) return { ok: false, reason: "missing" };

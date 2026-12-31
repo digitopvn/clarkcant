@@ -3,6 +3,9 @@ import {
   capabilityGraphResponseSchema,
   capabilitySourceSchema,
   improvementsResponseSchema,
+  skillRevisionAnswerSchema,
+  skillRevisionRequestSchema,
+  skillStatusListSchema,
   machineSurfaceOf,
   parseModelPool,
   personOnlyRefusal,
@@ -19,6 +22,7 @@ import { nowInstant } from "@clarkcant/contracts";
 
 import { queryCapabilityGraph } from "../capability-graph.ts";
 import { readImprovements } from "../improvements.ts";
+import { actOnSkill, skillStatuses } from "../skill-revisions.ts";
 import { DEFAULT_NARROWING, readAutonomySettings, saveAutonomySettings } from "../autonomy-settings.ts";
 import { cycleModelPool, readCurrentAlias, readModelPool, selectModelProfile, writeModelPool } from "../model-registry.ts";
 import { availableCredentials, credentialSources } from "../readiness.ts";
@@ -53,7 +57,7 @@ export interface NodeRouteDeps {
   services: Pick<
     NodeServices,
     "runtime" | "model" | "currentModel" | "modelCatalogue" | "extensions" | "piSettings" | "turnControl" | "providerAuth"
-    | "conductor" | "serviceHost" | "skills" | "codingAgents" | "projects"
+    | "conductor" | "serviceHost" | "skills" | "codingAgents" | "projects" | "skillModel"
   >;
   request: GatewayRequest;
   segments: string[];
@@ -219,6 +223,21 @@ export async function handleNodeRoutes(deps: NodeRouteDeps): Promise<GatewayResp
   if (segments.length === 1 && segments[0] === "improvements" && request.method === "GET") {
     const answer = readImprovements(deps.services, { at: nowInstant(), locale: ownerLocale(runtime) });
     return { ...json(200, improvementsResponseSchema.parse(answer)), cache: "no-store" };
+  }
+
+  // The skills kept under revisions. Every change is the person's (`isPersonOnlyRoute`).
+  if (segments.length === 1 && segments[0] === "skill-revisions") {
+    if (request.method === "GET") {
+      return { ...json(200, skillStatusListSchema.parse({ skills: await skillStatuses(deps.services) })), cache: "no-store" };
+    }
+    if (request.method === "POST") {
+      const body = readJson(request);
+      if (!body.ok) return body.response;
+      const asked = skillRevisionRequestSchema.safeParse(body.value);
+      if (!asked.success) return fail(400, "INVALID_SCHEMA", "this is not a skill revision action in the expected form");
+      const done = await actOnSkill(deps.services, asked.data);
+      return done.ok ? json(200, skillRevisionAnswerSchema.parse(done.value)) : fail(409, done.code, done.message);
+    }
   }
 
   if (segments.length === 1 && segments[0] === "capabilities" && request.method === "GET") {

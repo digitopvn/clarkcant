@@ -22,6 +22,7 @@ import { forgetProjectRequestSchema, memoryEditRequestSchema, memoryImportResult
 import { pairingInviteAnswerSchema, pairingJoinAnswerSchema, peerAllowanceAnswerSchema, peerAllowanceRequestSchema } from "../pairing-code.ts";
 import { capabilityGraphResponseSchema } from "../capability-discovery.ts";
 import { improvementsResponseSchema } from "../improvement.ts";
+import { skillRevisionAnswerSchema, skillRevisionRequestSchema, skillStatusListSchema } from "../skill-evolution.ts";
 import { changelogViewSchema } from "../release-notes.ts";
 import { resourceReferenceRequestSchema, resourceReferenceUseSchema } from "../resource-references.ts";
 import { savedToolCloneRequestSchema, savedToolCreateRequestSchema, savedToolDraftRequestSchema, savedToolEditRequestSchema, savedToolImportRequestSchema, savedToolOfferRequestSchema, savedToolOpenRequestSchema, savedToolPreviewRequestSchema, savedToolRestoreRequestSchema, savedToolUndoRequestSchema, savedToolVariantRequestSchema } from "../saved-tools.ts";
@@ -165,6 +166,8 @@ export const API_OPERATIONS: readonly ApiOperation[] = [
   { method: "post", path: "/autonomy", summary: "Change the autonomy settings (person only)", request: requests.autonomyBody, responses: { "200": { schema: z.looseObject({ ok: z.boolean(), settings: SettingShape, policy: PolicyShape, applies: z.string() }) } } },
   { method: "get", path: "/capabilities", summary: "The capabilities registered on this node", responses: { "200": { schema: z.looseObject({ capabilities: z.array(CapabilitySummaryShape) }) } } },
   { method: "get", path: "/capabilities/graph", summary: "What already known here could help with a need", query: queries.capabilityGraphQuery, responses: { "200": { schema: capabilityGraphResponseSchema } } },
+  { method: "get", path: "/skill-revisions", summary: "The skills kept under revisions", responses: { "200": { schema: skillStatusListSchema } } },
+  { method: "post", path: "/skill-revisions", summary: "Track, propose, evaluate, try, promote, roll back or report a skill revision (person only)", request: skillRevisionRequestSchema, responses: { "200": { schema: skillRevisionAnswerSchema } } },
   { method: "get", path: "/improvements", summary: "What keeps going wrong and what might help", responses: { "200": { schema: improvementsResponseSchema } } },
   { method: "get", path: "/model-pool", summary: "The pool of models kept", responses: { "200": { schema: z.looseObject({ pool: z.looseObject({ profiles: z.array(ProfileShape) }), currentAlias: z.string().optional(), checked: z.array(z.union([z.looseObject({ ok: z.literal(true), alias: z.string() }), z.looseObject({ ok: z.literal(false), message: z.string(), alias: z.string() })])) }) } } },
   { method: "post", path: "/model-pool", summary: "Write the model pool", request: requests.modelPoolBody, responses: { "200": { schema: z.looseObject({ ok: z.boolean(), pool: z.looseObject({ profiles: z.array(ProfileShape) }) }) } } },

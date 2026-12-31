@@ -395,6 +395,9 @@ export interface PiAdapter {
    */
   skillBody(name: string, revision: string): Promise<PiSkillBody>;
 
+  /** The text of the skill's own file, whatever copy of it is served (`skillFile`). Absent when pi has no such skill. */
+  skillSource(name: string): Promise<string | undefined>;
+
   createWorkerSession(brief: WorkerBrief): Promise<WorkerSessionHandle>;
 
   /** Replace the active tool set. Cheaper than reloading resources. */

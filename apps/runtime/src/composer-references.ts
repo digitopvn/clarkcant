@@ -36,6 +36,8 @@ import { type WorkView, nodeWork } from "./work-supervisor.ts";
 export interface SkillCatalog {
   list(): Promise<readonly PiSkill[]>;
   body(name: string, revision: string): Promise<PiSkillBody>;
+  /** The skill's own file, for keeping revisions of it. */
+  source?(name: string): Promise<string | undefined>;
 }
 
 export interface ReferenceServices {

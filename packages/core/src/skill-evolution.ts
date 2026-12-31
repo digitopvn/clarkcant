@@ -34,7 +34,7 @@ import {
  * thing done without asking is undoing: a canary that fails ends, and a promoted revision that fails goes back to the
  * revision the owner had already activated.
  *
- * Nothing here writes a skill file, runs a model or serves a revision to one.
+ * Nothing here writes a skill file or runs a model; the runtime serves the revision this names.
  */
 
 export interface SkillEvolutionDeps {
@@ -215,7 +215,12 @@ export function trackSkill(
   if (input.by !== deps.ownerPrincipalId) return refuse("NOT_THE_OWNER", "only the owner of this node can do this");
   return transaction(deps.db, () => {
     const current = activeRow(deps, input.skillName);
-    if (current !== undefined) return { ok: true as const, value: generationView(current) };
+    // The same file again is nothing new. A file the person changed since is their new starting point.
+    if (current !== undefined && skillBaselineRevisionId(deps, input.skillName) === revisionIdOf(input.content)) {
+      return { ok: true as const, value: generationView(current) };
+    }
+    const canary = openCanary(deps, input.skillName);
+    if (canary !== undefined) endCanary(deps, canary.canary_id, "cancelled");
     const revision = skillRevisionSchema.parse({
       version: SKILL_EVOLUTION_VERSION,
       skillName: input.skillName,
@@ -225,7 +230,7 @@ export function trackSkill(
       origin: { kind: "baseline" },
       createdAt: deps.now(),
     });
-    insertRevision(deps, revision);
+    if (skillRevision(deps, input.skillName, revision.revisionId) === undefined) insertRevision(deps, revision);
     const value = activate(deps, {
       skillName: input.skillName,
       revisionId: revision.revisionId,
@@ -235,6 +240,65 @@ export function trackSkill(
     });
     return { ok: true as const, value };
   });
+}
+
+/** The text of the skill's own file that the revisions were built on; another text on disk sets them aside. */
+export function skillBaselineRevisionId(deps: SkillEvolutionDeps, skillName: string): string | undefined {
+  return oneRow<{ revision_id: string }>(
+    deps.db,
+    "SELECT revision_id FROM skill_generations WHERE node_id = ? AND skill_name = ? AND reason = 'baseline' ORDER BY rowid DESC LIMIT 1",
+    deps.nodeId,
+    skillName,
+  )?.revision_id;
+}
+
+export function trackedSkillNames(deps: SkillEvolutionDeps): string[] {
+  return allRows<{ skill_name: string }>(
+    deps.db,
+    "SELECT DISTINCT skill_name FROM skill_generations WHERE node_id = ? ORDER BY skill_name",
+    deps.nodeId,
+  ).map((row) => row.skill_name);
+}
+
+export function skillCandidates(deps: SkillEvolutionDeps, skillName: string): SkillRevision[] {
+  const active = activeRow(deps, skillName);
+  return allRows<{ document: string }>(
+    deps.db,
+    "SELECT document FROM skill_revisions WHERE node_id = ? AND skill_name = ? ORDER BY rowid DESC",
+    deps.nodeId,
+    skillName,
+  )
+    .map((row) => parseJson<SkillRevision>(row.document, "skill_revisions.document"))
+    .filter((revision) => revision.baseRevisionId !== undefined && revision.baseRevisionId === active?.revision_id);
+}
+
+/** Whether the candidate could be tried now, and what it reaches that the revision in use does not. */
+export function skillCandidateReadiness(
+  deps: SkillEvolutionDeps,
+  skillName: string,
+  revisionId: string,
+): { ready: boolean; added: SkillReach; code?: SkillEvolutionRefusal } {
+  const empty: SkillReach = { tools: [], networkHosts: [], paths: [] };
+  const active = activeRow(deps, skillName);
+  const control = active === undefined ? undefined : skillRevision(deps, skillName, active.revision_id);
+  const candidate = skillRevision(deps, skillName, revisionId);
+  const added = control === undefined || candidate === undefined ? empty : addedSkillReach(control.reach, candidate.reach);
+  const allowed = eligible(deps, { skillName, revisionId, by: deps.ownerPrincipalId, consentedReach: added });
+  return allowed.ok ? { ready: true, added } : { ready: false, added, code: allowed.code };
+}
+
+/** Whether the latest rollback or trial ending of this skill was one the node did on its own. */
+export function skillRegressedRevisionId(deps: SkillEvolutionDeps, skillName: string): string | undefined {
+  return oneRow<{ revision_id: string }>(
+    deps.db,
+    `SELECT revision_id FROM (
+       SELECT revision_id, ended_at AS at FROM skill_canaries WHERE node_id = ?1 AND skill_name = ?2 AND ending = 'regressed'
+       UNION ALL
+       SELECT revision_id, regressed_at AS at FROM skill_generations WHERE node_id = ?1 AND skill_name = ?2 AND regressed_at IS NOT NULL
+     ) ORDER BY at DESC LIMIT 1`,
+    deps.nodeId,
+    skillName,
+  )?.revision_id;
 }
 
 /** Store a candidate. The same text is the same revision, and the first record of it stands. */
@@ -448,8 +512,12 @@ export function recordSkillOutcome(
     const watched = canary?.revision_id === input.revisionId ? "canary" : current?.revision_id === input.revisionId ? "active" : "none";
     const subject = watched === "canary" ? canary?.canary_id : watched === "active" ? current?.generation_id : undefined;
     if (subject === undefined) return { watched, state: "collecting" as const };
+    // Once per use: a failure reported later replaces a success, and nothing replaces a failure.
     deps.db
-      .prepare("INSERT OR IGNORE INTO skill_outcomes (subject_id, ref, failed, recorded_at) VALUES (?, ?, ?, ?)")
+      .prepare(
+        `INSERT INTO skill_outcomes (subject_id, ref, failed, recorded_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (subject_id, ref) DO UPDATE SET failed = MAX(failed, excluded.failed)`,
+      )
       .run(subject, input.ref, input.failed ? 1 : 0, deps.now());
     const state = skillTrialState(outcomesOf(deps, subject));
     if (state !== "regressed") return { watched, state };
@@ -464,4 +532,16 @@ export function recordSkillOutcome(
     const rolledBackTo = goBack(deps, current);
     return rolledBackTo === undefined ? { watched, state } : { watched, state, rolledBackTo };
   });
+}
+
+/** The revision a load of this skill gets now: the one being tried, or else the active one. */
+export function servingSkillRevisionId(deps: SkillEvolutionDeps, skillName: string): string | undefined {
+  return openCanary(deps, skillName)?.revision_id ?? activeRow(deps, skillName)?.revision_id;
+}
+
+/** The last recorded use of what is served now, which is what a person means by "that went wrong". */
+export function latestSkillUse(deps: SkillEvolutionDeps, skillName: string): string | undefined {
+  const subject = openCanary(deps, skillName)?.canary_id ?? activeRow(deps, skillName)?.generation_id;
+  if (subject === undefined) return undefined;
+  return oneRow<{ ref: string }>(deps.db, "SELECT ref FROM skill_outcomes WHERE subject_id = ? ORDER BY rowid DESC LIMIT 1", subject)?.ref;
 }

@@ -116,3 +116,51 @@ export const skillGenerationSchema = z.strictObject({
   activatedAt: instantSchema,
 });
 export type SkillGeneration = z.infer<typeof skillGenerationSchema>;
+
+/** What one tracked skill looks like to the person. */
+export const skillStatusSchema = z.strictObject({
+  skillName: skillNameSchema,
+  activeRevisionId: digestSchema,
+  activeReason: z.enum(["baseline", "promoted", "rolled-back"]),
+  /** The skill's own file was changed since it was tracked, so no revision is served until it is tracked again. */
+  setAside: z.boolean(),
+  canRollback: z.boolean(),
+  canary: z
+    .strictObject({ revisionId: digestSchema, state: z.enum(["collecting", "healthy", "regressed"]), outcomes: z.number().int().min(0) })
+    .optional(),
+  /** The latest revision that failed in use or on trial and was undone. */
+  regressedRevisionId: digestSchema.optional(),
+  candidates: z.array(
+    z.strictObject({ revisionId: digestSchema, ready: z.boolean(), code: z.string().optional(), addedReach: skillReachSchema }),
+  ),
+});
+export type SkillStatus = z.infer<typeof skillStatusSchema>;
+
+export const skillStatusListSchema = z.strictObject({ skills: z.array(skillStatusSchema) });
+export type SkillStatusList = z.infer<typeof skillStatusListSchema>;
+
+const revisionActionShape = { skillName: skillNameSchema, revisionId: digestSchema, consentedReach: skillReachSchema.optional() };
+
+export const skillRevisionRequestSchema = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("track"), skillName: skillNameSchema }),
+  z.strictObject({
+    action: z.literal("propose"),
+    skillName: skillNameSchema,
+    content: z.string().min(1).max(SKILL_CONTENT_CHARS_MAX),
+    hypothesisId: z.string().min(1).max(400).optional(),
+  }),
+  z.strictObject({ action: z.literal("evaluate"), skillName: skillNameSchema, revisionId: digestSchema, suite: skillEvalSuiteSchema }),
+  z.strictObject({ action: z.literal("try"), ...revisionActionShape }),
+  z.strictObject({ action: z.literal("promote"), ...revisionActionShape }),
+  z.strictObject({ action: z.literal("stop-trial"), skillName: skillNameSchema }),
+  z.strictObject({ action: z.literal("rollback"), skillName: skillNameSchema }),
+  z.strictObject({ action: z.literal("report-failure"), skillName: skillNameSchema }),
+]);
+export type SkillRevisionRequest = z.infer<typeof skillRevisionRequestSchema>;
+
+export const skillRevisionAnswerSchema = z.strictObject({
+  skill: skillStatusSchema,
+  revisionId: digestSchema.optional(),
+  verdict: skillEvalVerdictSchema.optional(),
+});
+export type SkillRevisionAnswer = z.infer<typeof skillRevisionAnswerSchema>;

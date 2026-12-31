@@ -2451,6 +2451,17 @@ inside a strict object, or change the answer in a way older apps refuse.
 top-level field there whose name speaks of binding state, so adding either needs a review. The check goes by field
 names, so it catches the usual mistake rather than proving there is none.
 
+## Skill revisions
+
+Skills kept under versions, for the node's owner. Changes are person-only: MCP, the WebSocket relay and `clarkcant api` can only read. `/skills`, `clarkcant skills` and this route act on the same records.
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| GET | `/skill-revisions` | `{ skills }`: the revision in use, any trial, the revision last undone and the candidates with the reach each adds. |
+| POST | `/skill-revisions` | `{ action, skillName, … }` with `action` one of `track`, `propose` (`content`), `evaluate` (`revisionId`, `suite`), `try` and `promote` (`revisionId`, `consentedReach`), `stop-trial`, `rollback`, `report-failure`. Answers `{ skill, revisionId?, verdict? }`, or 409 with the reason. |
+
+A suite is `{ suiteId, cases: [{ caseId, input, checks: [{ kind: "includes" | "excludes", text }] }] }` with 3 to 50 cases. `evaluate` makes two model calls per case and answers when they finish.
+
 ## MCP
 
 `POST /mcp` implements the Streamable HTTP transport, answering with JSON except for progress (below) (protocol `2025-06-18`, also `2025-03-26` and
@@ -2621,6 +2632,7 @@ with `node apps/cli/src/main.ts` or `pnpm clarkcant`.
 | `clarkcant inbox` | what waits for you, and the notices; approvals are decided in the app |
 | `clarkcant capabilities [words] [--limit n]` | what is already here that could help with those words |
 | `clarkcant improvements` | what keeps going wrong and what might help |
+| `clarkcant skills [list\|track\|propose\|evaluate\|try\|promote\|stop-trial\|rollback\|report-failure]` | versions of a skill; changes are person-only |
 | `clarkcant work [--all] [-c <id>]` / `work stop <workId>` | background work, or stop one piece of it |
 | `clarkcant answer <conversationId> <questionId> [text] [--option <id>]... [--yes \| --no]` | answers a question Clark asked, recorded as given by a program. Refused, with nothing sent, in a shell Clark started |
 | `clarkcant stop` | emergency stop; new automations and tasks wait until resumed |
