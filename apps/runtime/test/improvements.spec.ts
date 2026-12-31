@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { COMPOSER_SURFACE_HEADER, type CommandCard, improvementsResponseSchema, sentenceSlashCommand } from "@clarkcant/contracts";
 import { messagesSince } from "@clarkcant/storage";
 
+import { answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
+
 import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 
@@ -76,6 +78,65 @@ describe("GET /improvements", () => {
     expect(JSON.stringify(answer)).not.toContain("SECRET-WORDS");
   });
 
+  it("counts every record in the window, however many there are", async () => {
+    for (let index = 0; index < 700; index += 1) endedRun(index, index < 300 ? "failed" : "succeeded");
+    const failed = (await improvements()).hypotheses.find((hypothesis) => hypothesis.signal === "assistant-failed");
+    expect(failed?.evidence).toMatchObject({ count: 300, total: 700 });
+    expect(failed?.evidence.refs).toHaveLength(10);
+  });
+
+  it("counts expired and withdrawn questions among the times asked, and stops once it is remembered", async () => {
+    const past = new Date(Date.now() - 60_000).toISOString();
+    const ask = (index: number, decision: string) => {
+      const id = `apr_${String(index)}`;
+      services.runtime.db
+        .prepare(
+          `INSERT INTO approvals (approval_id, operation_digest, operation_description, effect_category, decider,
+             decision, requested_at, expires_at) VALUES (?, 'd', 'secret text', 'communication', 'user', ?, ?, ?)`,
+        )
+        .run(id, decision, past, past);
+      services.runtime.db
+        .prepare("INSERT INTO permission_grant_offers (approval_id, principal_id, document) VALUES (?, ?, ?)")
+        .run(id, services.runtime.identity.ownerPrincipalId, JSON.stringify({ subject: { kind: "capability", capabilityRef: "cap_mail" } }));
+    };
+    ["granted", "granted", "granted", "granted", "granted", "expired", "pending"].forEach((decision, index) => ask(index, decision));
+    // Seven asks, all past their time: five of seven approved is under the share needed.
+    expect((await improvements()).hypotheses).toEqual([]);
+    for (let index = 7; index < 18; index += 1) ask(index, "granted");
+    expect((await improvements()).hypotheses[0]?.evidence).toMatchObject({ count: 16, total: 18 });
+    services.runtime.db
+      .prepare("INSERT INTO permission_grants (grant_id, principal_id, document, created_at) VALUES ('perm_1', ?, ?, ?)")
+      .run(services.runtime.identity.ownerPrincipalId, JSON.stringify({ subject: { kind: "capability", capabilityRef: "cap_mail" } }), past);
+    expect((await improvements()).hypotheses).toEqual([]);
+  });
+
+  it("names a tool by its identifier, not by what its package says about it", async () => {
+    services.runtime.db
+      .prepare(
+        `INSERT INTO capabilities (capability_ref, execution_node_id, readiness, effect_category, summary, document, updated_at)
+         VALUES ('cap_mail', ?, 'ready', 'communication', 'PACKAGE WORDS', '{}', ?)`,
+      )
+      .run(services.runtime.identity.nodeId, new Date().toISOString());
+    services.runtime.db
+      .prepare(
+        `INSERT INTO tasks (task_id, conversation_id, home_node_id, state, disposition, revision, goal, created_at, updated_at)
+         VALUES ('task_x', 'conv_improve', ?, 'failed', 'background', 1, 'g', ?, ?)`,
+      )
+      .run(services.runtime.identity.nodeId, new Date().toISOString(), new Date().toISOString());
+    for (let index = 0; index < 5; index += 1) {
+      services.runtime.db
+        .prepare(
+          `INSERT INTO effects (effect_id, task_id, executor_node_id, category, capability_ref, external_supports_dedup,
+             state, intent, operation_digest, prepared_at, submit_attempts)
+           VALUES (?, 'task_x', ?, 'communication', 'cap_mail', 0, 'unknown', 'i', 'd', ?, 1)`,
+        )
+        .run(`eff_${String(index)}`, services.runtime.identity.nodeId, new Date().toISOString());
+    }
+    const answer = await improvements();
+    expect(answer.hypotheses[0]?.subject.label).toBe("cap_mail");
+    expect(JSON.stringify(answer)).not.toContain("PACKAGE WORDS");
+  });
+
   it("ignores records older than the window", async () => {
     for (let index = 0; index < 6; index += 1) endedRun(index, "failed", "2020-01-01T00:00:00.000Z");
     expect((await improvements()).hypotheses).toEqual([]);
@@ -83,22 +144,35 @@ describe("GET /improvements", () => {
 });
 
 describe("/improvements in the conversation", () => {
-  it("is also a whole sentence, in English and Vietnamese", () => {
-    expect(sentenceSlashCommand("What keeps going wrong?")?.command).toBe("improvements");
-    expect(sentenceSlashCommand("Có gì cần cải thiện?")?.command).toBe("improvements");
-    expect(sentenceSlashCommand("what could work better in this design?")).toBeUndefined();
+  it("is a whole sentence only when it asks for the list", () => {
+    expect(sentenceSlashCommand("Show me the improvement suggestions.")?.command).toBe("improvements");
+    expect(sentenceSlashCommand("Xem đề xuất cải thiện")?.command).toBe("improvements");
+    for (const talk of ["What could go better?", "What keeps going wrong?", "Có gì cần cải thiện?"]) {
+      expect(sentenceSlashCommand(talk)).toBeUndefined();
+    }
   });
 
-  it("answers with a card that has no buttons and changes nothing", async () => {
+  const cardOf = (): CommandCard | undefined =>
+    messagesSince(services.runtime.db, "conv_improve", 0, 40).at(-1)?.blocks.find((block) => block.type === "command-card") as
+      | CommandCard
+      | undefined;
+
+  it("stores no finding in the message, and changes nothing", async () => {
     for (let index = 0; index < 6; index += 1) endedRun(index, "failed");
     const count = () => services.runtime.db.prepare("SELECT COUNT(*) AS n FROM permission_grants").get();
     const before = count();
     expect((await call("POST", "/conversations/conv_improve/messages", { text: "/improvements" })).status).toBe(200);
-    const last = messagesSince(services.runtime.db, "conv_improve", 0, 40).at(-1);
-    const card = last?.blocks.find((block) => block.type === "command-card") as CommandCard | undefined;
-    expect(card?.command).toBe("improvements");
-    expect(card?.rows).toHaveLength(2);
-    expect(card?.rows.every((row) => row.actions.length === 0)).toBe(true);
+    expect(cardOf()).toMatchObject({ command: "improvements", rows: [], picker: { kind: "improvements" } });
+    expect(JSON.stringify(messagesSince(services.runtime.db, "conv_improve", 0, 40))).not.toContain("Some Agent");
     expect(count()).toEqual(before);
+  });
+
+  it("can be asked aloud", async () => {
+    await answerSpokenSentence(services, {
+      conversationId: "conv_improve" as never,
+      text: "show me the improvement suggestions",
+      at: services.conductor.now(),
+    });
+    expect(cardOf()?.command).toBe("improvements");
   });
 });

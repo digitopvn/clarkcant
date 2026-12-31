@@ -1,0 +1,29 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+
+import { ImprovementListView } from "../src/improvement-list.tsx";
+
+describe("ImprovementListView", () => {
+  const draw = (answer: Parameters<typeof ImprovementListView>[0]["answer"]) =>
+    renderToStaticMarkup(createElement(ImprovementListView, { t: (key) => key, answer }));
+
+  it("draws each finding with its suggestion, and no button", () => {
+    const html = draw({
+      version: 1,
+      checkedAt: "2026-12-31T00:00:00.000Z" as never,
+      windowDays: 30,
+      hypotheses: [{ hypothesisId: "a", finding: "Found this", proposedChange: "Try that" } as never],
+    });
+    expect(html).toContain("Found this");
+    expect(html).toContain("Try that");
+    expect(html).not.toContain("<button");
+  });
+
+  it("says when it could not read, and when there is nothing", () => {
+    expect(draw("failed")).toContain("commandCard.improvements.failed");
+    expect(draw({ version: 1, checkedAt: "2026-12-31T00:00:00.000Z" as never, windowDays: 30, hypotheses: [] })).toContain(
+      "commandCard.improvements.none",
+    );
+  });
+});

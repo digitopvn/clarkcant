@@ -13,14 +13,16 @@ import {
  * nothing is written, changed or permitted.
  */
 
-/** One record about one subject, and whether it showed the weakness. */
-export interface ImprovementObservation {
+/** How many of one subject's records there were, and how many of them showed the weakness. */
+export interface ImprovementTally {
   signal: ImprovementSignal;
   subjectId: string;
   subjectLabel: string;
-  ref: string;
-  at: Instant;
-  weak: boolean;
+  total: number;
+  count: number;
+  from: Instant;
+  to: Instant;
+  refs: readonly string[];
 }
 
 /**
@@ -40,44 +42,30 @@ function confidenceOf(count: number, total: number): ImprovementHypothesis["conf
   return total >= 10 ? "medium" : "low";
 }
 
-export function proposeImprovements(
-  observations: readonly ImprovementObservation[],
-  windowDays: number,
-): ImprovementHypothesis[] {
-  const groups = new Map<string, ImprovementObservation[]>();
-  for (const observation of observations) {
-    const key = `${observation.signal}:${observation.subjectId}`;
-    const group = groups.get(key);
-    if (group === undefined) groups.set(key, [observation]);
-    else group.push(observation);
-  }
-
+export function proposeImprovements(tallies: readonly ImprovementTally[], windowDays: number): ImprovementHypothesis[] {
   const found: ImprovementHypothesis[] = [];
-  for (const [key, group] of groups) {
-    group.sort((a, b) => b.at.localeCompare(a.at) || a.ref.localeCompare(b.ref));
-    const newest = group[0] as ImprovementObservation;
-    const oldest = group[group.length - 1] as ImprovementObservation;
-    const weak = group.filter((observation) => observation.weak);
-    const needs = IMPROVEMENT_THRESHOLDS[newest.signal];
-    if (weak.length < needs.count || group.length < needs.total || weak.length / group.length < needs.share) continue;
+  for (const tally of tallies) {
+    const { signal, count, total } = tally;
+    const needs = IMPROVEMENT_THRESHOLDS[signal];
+    if (count < needs.count || total < needs.total || count / total < needs.share) continue;
     const parsed = improvementHypothesisSchema.safeParse({
       version: IMPROVEMENT_VERSION,
-      hypothesisId: key,
-      signal: newest.signal,
+      hypothesisId: `${signal}:${tally.subjectId}`,
+      signal,
       subject: {
-        kind: newest.signal.startsWith("assistant-") ? "assistant" : "tool",
-        id: newest.subjectId,
-        label: newest.subjectLabel.slice(0, 300),
+        kind: signal.startsWith("assistant-") ? "assistant" : "tool",
+        id: tally.subjectId,
+        label: tally.subjectLabel.slice(0, 300),
       },
       evidence: {
-        count: weak.length,
-        total: group.length,
+        count,
+        total,
         windowDays,
-        from: oldest.at,
-        to: newest.at,
-        refs: weak.slice(0, IMPROVEMENT_EVIDENCE_REFS_MAX).map((observation) => observation.ref),
+        from: tally.from,
+        to: tally.to,
+        refs: tally.refs.slice(0, IMPROVEMENT_EVIDENCE_REFS_MAX),
       },
-      confidence: confidenceOf(weak.length, group.length),
+      confidence: confidenceOf(count, total),
       dataClass: "internal",
     });
     // A record with an id or a time this build cannot read supports no claim.

@@ -272,7 +272,7 @@ Một truy vấn chỉ đọc trên những gì node đã biết, dành cho ch�
 
 ### Việc gì có thể làm tốt hơn
 
-Host tính các điểm yếu lặp lại từ bản ghi của chính nó khi được hỏi, dành cho chủ node. `/improvements` hoặc câu "việc gì hay bị lỗi" trong ô soạn tin, `clarkcant improvements` và route này trả cùng một câu trả lời. Việc đọc không lưu gì, không đổi gì và không hỏi model.
+Host tính các điểm yếu lặp lại từ bản ghi của chính nó khi được hỏi, dành cho chủ node. `/improvements` hoặc câu "xem đề xuất cải thiện" trong ô soạn tin, `clarkcant improvements` và route này trả cùng một câu trả lời. Việc đọc không lưu gì, không đổi gì và không hỏi model.
 
 | Method | Đường dẫn | Kết quả |
 |---|---|---|

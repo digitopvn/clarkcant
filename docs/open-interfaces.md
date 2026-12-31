@@ -267,7 +267,7 @@ One read-only query over what a node already knows, for its owner: registered ca
 
 ### What could work better
 
-The host works out recurring weaknesses from its own records when asked, for its owner. `/improvements` or "what keeps going wrong" in the composer, `clarkcant improvements` and this route give the same answer. Reading it stores nothing, changes nothing and asks no model.
+The host works out recurring weaknesses from its own records when asked, for its owner. `/improvements` or "show me the improvement suggestions" in the composer, `clarkcant improvements` and this route give the same answer. Reading it stores nothing, changes nothing and asks no model.
 
 | Method | Path | Result |
 |---|---|---|
