@@ -247,7 +247,7 @@ describe("a reminder set up in the conversation", () => {
 
   it("refuses an end date it cannot read rather than guessing one", async () => {
     const { create } = tools(await createConversation());
-    for (const endAt of ["2027-02-30", "2027/01/31", "Jan 31 2027"]) {
+    for (const endAt of ["2027-02-30", "2027/01/31", "Jan 31 2027", "2027-01-31T08:00+99:99"]) {
       const refused = await create({
         summary: "Họp", action: "remind", message: "Họp",
         schedule: { rrule: "FREQ=DAILY;BYHOUR=8;BYMINUTE=0", timezone: "Asia/Ho_Chi_Minh", endAt },
