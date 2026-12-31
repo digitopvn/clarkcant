@@ -647,6 +647,9 @@ A reversible action should create an ephemeral Undo affordance in the timeline/s
 - local note edit;
 - file move when the underlying capability supports rollback.
 
+The pin shelf's Expand opens a pinned view live, and closing a view opened that way puts it back on the shelf; its ×
+unpins it.
+
 Do not promise Undo for irreversible external actions.
 
 ### 6.7 Inbox
@@ -1255,7 +1258,8 @@ Do not embed a privileged browser origin.
 The `terminal-session-card` is a real shell (PTY) inside the conversation, belonging to lane 1 because a shell has
 the user's full authority: it's never an isolated widget, never in the marketplace, and only the host creates it.
 
-- **Open:** through the conversation ("open a terminal in folder X") or voice; there's no permanent "new terminal"
+- **Open:** through the conversation ("open a terminal in folder X") or voice, and with `/terminal [folder]` or the
+  whole sentence "open a terminal", which only the person's own words can use; there's no permanent "new terminal"
   button.
 - **In the Widget Library:** Terminal sits under "System cards", apart from the built-in catalog. The entry has only a
   description, a static illustration labelled as an illustration and a hint for opening it through the conversation.
