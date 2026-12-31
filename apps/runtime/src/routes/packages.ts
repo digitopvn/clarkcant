@@ -428,12 +428,9 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
         decidingPrincipal,
         seenOperationDigest: digest,
       });
-      // Only an answer that settled the question carries the conversation on: a refused attempt leaves it open.
+      // Only the call that settled the question carries the conversation on: a replay or a second press does not.
       const asked = findInstallApprovalRequest(runtime.db, runtime.identity.nodeId, approvalId);
-      const settled = runtime.db.prepare("SELECT decision FROM approvals WHERE approval_id = ?").get(approvalId) as
-        | { decision: string }
-        | undefined;
-      if (asked?.gap !== undefined && (settled?.decision === "granted" || settled?.decision === "denied")) {
+      if (asked?.gap !== undefined && answered.settled === true) {
         deps.gapAnswered?.({ approvalId, packageId: asked.packageId, gap: asked.gap, answer: answered });
       }
       if (!answered.ok) return fail(answered.status, answered.code, answered.message);

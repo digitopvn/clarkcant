@@ -1,9 +1,12 @@
 import { isUsable, nowInstant } from "@clarkcant/contracts";
 import { activeGeneration, getCapability, packageProvidedCapabilities } from "@clarkcant/core";
 
+import { stopHolding } from "./application/emergency-stop.ts";
 import type { GapAsk } from "./application/package-install.ts";
 import type { InstallApprovalDecisionOutcome } from "./application/install-approval.ts";
 import { continueConversationAfterInteraction, type ContinuationServices } from "./continue-after-interaction.ts";
+import { ownerLocale } from "./host-text.ts";
+import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
 
 /**
@@ -64,9 +67,25 @@ export async function resumeAfterGapDecision(
       why === undefined
         ? "Gói đã cài và đã kiểm tra là dùng được. Làm tiếp việc người dùng đã yêu cầu; đừng bắt họ nói lại."
         : `Gói đã cài nhưng chưa dùng được: ${why}. Nói đúng như vậy, đừng nhận là đã xong việc.`;
+  } else if (!answer.ok && answer.code === "APPROVAL_EXPIRED") {
+    text = `Câu hỏi cài ${packageId} đã hết hạn mà chưa được trả lời.`;
+    note =
+      "Chưa cài gì. Đừng tự hỏi lại; làm phần làm được mà không cần gói này, nói rõ phần nào chưa làm và rằng người dùng có thể yêu cầu hỏi lại.";
+  } else if (!answer.ok && answer.code === "REACH_CHANGED") {
+    text = `Gói ${packageId} đã thay đổi so với lúc hỏi, nên chưa cài.`;
+    note = "Chưa cài gì vì listing đã khác. Nếu vẫn cần, gọi request_capability để hỏi về bản hiện tại.";
   } else {
     text = `Cài ${packageId} không thành công.`;
     note = `Không cài được (${answer.ok ? "unknown" : answer.code}). Nói thật là chưa làm được và phần nào vẫn làm được.`;
+  }
+  // An emergency stop starts no turn, so the answer is written into the conversation rather than lost.
+  if (stopHolding(runtime.db, runtime.identity.nodeId) !== undefined) {
+    const said =
+      ownerLocale(runtime) === "en"
+        ? `Your answer about ${packageId} is recorded. An emergency stop is on, so the work does not go on by itself; ask again after you resume.`
+        : `${text} Đang dừng khẩn cấp nên việc không tự chạy tiếp; hãy yêu cầu lại sau khi tiếp tục.`;
+    appendHostReply(services, { conversationId: gap.conversationId, text: said, at: nowInstant() });
+    return;
   }
   await continueConversationAfterInteraction(services, {
     conversationId: gap.conversationId,

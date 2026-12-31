@@ -636,6 +636,8 @@ export interface GapAsk {
   goal: string;
   origin?: TurnOrigin;
   plan: ReachExpansionPlan;
+  /** The listing's whole declared reach when it was asked about (`listingBinding`). */
+  binding: string;
 }
 
 /**

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   REACH_EXPANSION_VERSION,
   acquisitionPlanSchema,
+  canonicalReach,
   capabilityCandidateIdSchema,
   declaredReachOf,
   nodeIdSchema,
@@ -24,6 +25,14 @@ import {
 
 /** The longest goal stored with a plan (`reachExpansionPlanSchema`). */
 const GOAL_MAX = 500;
+
+/**
+ * Everything the listing says the package may reach, scopes and purposes included, in one canonical string. A yes is
+ * bound to it: the plan compares what is reached item by item, and this refuses any other change to what was shown.
+ */
+export function listingBinding(entry: DirectoryEntry): string {
+  return JSON.stringify([canonicalReach(entry.declaredReach ?? declaredReachOf({ facets: [] })), entry.resources ?? null]);
+}
 
 /**
  * The option a listing offers, or undefined when it cannot be put as one a person could read and decide: a source that
