@@ -1,6 +1,6 @@
 import { type AppIntentConfirmationFailure, type AppIntentLocale, type CompositionOperation, type EffectCategory, nowInstant, type WebsiteEditOutcome, type WebsiteShotEdit } from "@clarkcant/contracts";
 import type { ConfinementGap } from "@clarkcant/execution-supervisor";
-import type { Database, DataFolderProblem } from "@clarkcant/storage";
+import type { Database, DataFolderProblem, EndedRunStatus } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { UPDATE_WITHOUT_BACKUP } from "./data-commands.ts";
@@ -16,6 +16,9 @@ export type ChannelNotSentCause =
   | { kind: "policy" }
   | { kind: "provider" }
   | { kind: "ledger" };
+
+/** Why a channel copy of a run's result did not certainly reach the channel. */
+export type DeliveryProblem = "not-sent" | "policy" | "unknown" | "unknown-unrecorded" | "stale" | "rate";
 
 /** Where a signal came from, in the parts a sentence names. */
 export type SignalOrigin =
@@ -439,6 +442,12 @@ export interface HostText {
     restoreUnfinished: (input: { dataDir: string; busy: boolean; detail: string; missing?: string; list: string }) => string;
     /** The copy failed after its work, and the process is the container's own, which is started again the moment it ends. */
     waitingBeforeRetry: (minutes: number) => string;
+  };
+  /** A standing request's run, told to a channel its envelope names, and what is said here when that fails. */
+  delivery: {
+    message: (status: EndedRunStatus, summary: string) => string;
+    problemTitle: string;
+    problem: (provider: string, summary: string, problem: DeliveryProblem, count: number) => string;
   };
   /** What the host says in a conversation about a channel bound to it: a reply it did not send, a message it lost. */
   channels: {
@@ -1118,6 +1127,36 @@ const VI: HostText = {
       }
     },
   },
+  delivery: {
+    message: (status, summary) => {
+      const said = {
+        succeeded: "đã xong",
+        failed: "thất bại",
+        uncertain: "đã dừng mà không rõ kết quả",
+        "needs-input": "đang chờ bạn",
+        reminded: "đến giờ nhắc",
+      }[status];
+      return `Clark — ${summary === "" ? "một việc tự động" : `“${summary}”`} ${said}. Mở ClarkCant để xem.`;
+    },
+    problemTitle: "Chưa báo được sang kênh",
+    problem: (provider, summary, problem, count) => {
+      const about = `Báo cáo của “${summary}” sang ${provider}`;
+      switch (problem) {
+        case "not-sent":
+          return `${about} chưa gửi được dù Clark đã thử lại vài lần. Kết quả vẫn ở đây; hãy kiểm tra kết nối ${provider}.`;
+        case "policy":
+          return `${about} chưa được gửi vì cài đặt của bạn. Kết quả vẫn ở đây; đổi trong Cài đặt → Kiểm soát nếu muốn gửi.`;
+        case "unknown":
+          return `${about} đã được giao đi nhưng không có xác nhận, nên không rõ đã tới chưa. Clark không gửi lại; hộp thư sẽ hỏi bạn.`;
+        case "rate":
+          return `“${summary}” chạy quá nhiều lần nên Clark tạm không gửi sang ${provider}: tối đa 10 tin mỗi giờ. Các tin vượt mức bị bỏ; kết quả vẫn ở đây.`;
+        case "stale":
+          return `${String(count)} kết quả của “${summary}” không được gửi sang ${provider} vì đã kết thúc quá 24 giờ. Kết quả vẫn ở đây.`;
+        case "unknown-unrecorded":
+          return `${about} đã được giao đi nhưng không có xác nhận, và Clark không ghi lại được điều đó. Clark không gửi lại; bạn kiểm tra trên ${provider} giúp nhé.`;
+      }
+    },
+  },
   channels: {
     replyNotSent: (provider, cause) => {
       const kept = "Câu trả lời vẫn ở đây.";
@@ -1684,6 +1723,36 @@ const EN: HostText = {
           return `${start}and another Clark is still using ${problem.dataDir}. Stop it, then start Clark again.`;
         default:
           return `${start}and the backup could not be made${problem.why === "cannot-copy" ? `: ${problem.detail}` : ""}.${without}`;
+      }
+    },
+  },
+  delivery: {
+    message: (status, summary) => {
+      const said = {
+        succeeded: "finished",
+        failed: "failed",
+        uncertain: "ended without a known result",
+        "needs-input": "is waiting for you",
+        reminded: "is due",
+      }[status];
+      return `Clark: ${summary === "" ? "an automation" : `“${summary}”`} ${said}. Open ClarkCant to see it.`;
+    },
+    problemTitle: "A channel was not told",
+    problem: (provider, summary, problem, count) => {
+      const about = `The ${provider} message about “${summary}”`;
+      switch (problem) {
+        case "not-sent":
+          return `${about} was not sent, even after trying again. The result stays here; check the ${provider} connection.`;
+        case "policy":
+          return `${about} was not sent because of your settings. The result stays here; change it in Settings → Control to send it.`;
+        case "unknown":
+          return `${about} was handed over with no confirmation, so whether it arrived is unknown. Clark does not send it again; the inbox asks you.`;
+        case "rate":
+          return `“${summary}” ran so often that Clark is holding its ${provider} messages: at most 10 an hour. Those over the limit are dropped; the results stay here.`;
+        case "stale":
+          return `${String(count)} result(s) of “${summary}” were not sent to ${provider} because they ended more than 24 hours ago. They stay here.`;
+        case "unknown-unrecorded":
+          return `${about} was handed over with no confirmation, and Clark could not record that. Clark does not send it again; please check ${provider}.`;
       }
     },
   },

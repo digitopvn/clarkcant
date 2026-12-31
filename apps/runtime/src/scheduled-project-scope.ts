@@ -40,6 +40,12 @@ export function ownerProjectRequest(deps: LocalNode, conversationId: string, own
   return ownerMessage(deps, conversationId, ownerPrincipalId, messageId)?.origin === "person";
 }
 
+/** What the owner themselves typed or said in that message, or nothing when it is not theirs. */
+export function ownerWords(deps: LocalNode, conversationId: string, ownerPrincipalId: string, messageId: string): string | undefined {
+  const message = ownerMessage(deps, conversationId, ownerPrincipalId, messageId);
+  return message?.origin === "person" ? personTextOf([message], deps.nodeId) : undefined;
+}
+
 /** Whether the message a schedule was bound to still says the owner asked for it. */
 export function boundProjectRequest(deps: LocalNode, conversationId: string, ownerPrincipalId: string, messageId: string): boolean {
   return ownerMessage(deps, conversationId, ownerPrincipalId, messageId) !== undefined;

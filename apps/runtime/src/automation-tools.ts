@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { basename, isAbsolute, posix, resolve, win32 } from "node:path";
 
-import { calendarScheduleSchema } from "@clarkcant/contracts";
+import { calendarScheduleSchema, deliveryOutcomeSchema, deliveryTargetSchema } from "@clarkcant/contracts";
 import type {
   AutomationSchedule,
+  DeliveryTarget,
   EffectCategory,
   Instant,
   IntentAction,
@@ -35,7 +36,10 @@ import {
 } from "@clarkcant/signal-sources";
 import {
   type Database,
+  activeChannelBindings,
+  getExternalConnection,
   getGrant,
+  getPersistentIntent,
   getSecretMetadata,
   getSignalPollState,
   listPeers,
@@ -54,7 +58,9 @@ import { type PeerCapabilityAnswer, capabilityWarning, describePeerCapabilities 
 import { containingRoot, ownedResources } from "./preflight.ts";
 import { GITHUB_SELF_LOGINS_PREFERENCE, GITHUB_SIGNAL_PATH, githubSelfLogins } from "./routes/github-signals.ts";
 import type { ProjectFinderDeps } from "./project-finder.ts";
-import { namedTimerFields, namedTimerProject, boundProjectRequest, ownerProjectRequest } from "./scheduled-project-scope.ts";
+import { boundProjectRequest, namedTimerFields, namedTimerProject, ownerProjectRequest, ownerWords } from "./scheduled-project-scope.ts";
+import { packageSignalSources } from "./package-signal-sources.ts";
+import { PACKAGE_SIGNAL_PATH_PREFIX } from "./routes/package-signals.ts";
 import { WEBHOOK_SIGNAL_PATH_PREFIX } from "./routes/webhook-signals.ts";
 import type { TaskDispatcher } from "./task-dispatch.ts";
 
@@ -152,7 +158,11 @@ function describe(intent: PersistentIntent, runs: readonly { state: string; crea
     (last?.state === "pending" || (intent.localProjectRevision !== undefined && last?.state === "failed")) &&
     last.reason ? ` · ${last.reason}` : "";
   const next = intent.nextFireAt === undefined ? "" : ` · next ${intent.nextFireAt}`;
-  return `- ${intent.intentId} · ${intent.state} · ${intent.summary}\n  when ${describeWhen(intent)} → ${describeDo(intent.do, Boolean(intent.namedProject))} · ${lately}${reason}${next}`;
+  const channels = (intent.envelope?.deliveryTargets ?? []).flatMap((target) =>
+    target.kind === "channel" ? [`${target.target} on ${target.on.join("/")} as “${target.label ?? ""}”`] : [],
+  );
+  const sends = channels.length === 0 ? "" : ` · sends a status line to ${channels.join(", ")}`;
+  return `- ${intent.intentId} · ${intent.state} · ${intent.summary}\n  when ${describeWhen(intent)} → ${describeDo(intent.do, Boolean(intent.namedProject))}${sends} · ${lately}${reason}${next}`;
 }
 
 function readMatch(raw: unknown): { ok: true; match: MatchCondition[] } | { ok: false; text: string } {
@@ -445,6 +455,33 @@ function webhookSetup(deps: AutomationToolDeps, sourceId: string): string {
   return lines.join("\n");
 }
 
+/**
+ * What a standing request on a package's signal source needs before a delivery can reach it, and, when the topic names
+ * no installed source, which topics there are.
+ */
+function packageSignalSetup(deps: AutomationToolDeps, topic: string): string {
+  const sources = deps.dataDir === undefined ? [] : packageSignalSources({ db: deps.db, nodeId: deps.nodeId, dataDir: deps.dataDir });
+  const source = sources.find((candidate) => candidate.document.event.events.some((event) => `${candidate.topicPrefix}.${event}` === topic));
+  if (source === undefined) {
+    const topics = sources.flatMap((candidate) => candidate.document.event.events.map((event) => `${candidate.topicPrefix}.${event}`));
+    return `No installed package yields ${topic}, so nothing will arrive for it. ` +
+      (topics.length === 0 ? "No installed package declares a signal source." : `Installed topics: ${topics.join(", ")}.`);
+  }
+  const { header, prefix } = source.document.verify;
+  const lines = [
+    `The sender reaches this automation with POST ${PACKAGE_SIGNAL_PATH_PREFIX}${source.packageId}/${source.facetId} on this ` +
+      `node's public address, signed with the shared secret as ${header}: ${prefix}<hex HMAC-SHA256 of the exact body>.`,
+  ];
+  if (!hasSecret(deps.db, deps.principalId, source.secretName)) {
+    lines.push(
+      `No shared secret is set for it yet, and a delivery is refused until there is one. Call request_secret with name ` +
+        `"${source.secretName}", secretKind "webhook-secret", consumer "${source.consumer}", and tell the user to give the ` +
+        `sender the same secret.`,
+    );
+  }
+  return lines.join("\n");
+}
+
 function rememberSelfLogins(deps: AutomationToolDeps, raw: unknown): { ok: true } | { ok: false; text: string } {
   if (raw === undefined) return { ok: true };
   if (!Array.isArray(raw) || !raw.every((entry) => typeof entry === "string")) {
@@ -468,6 +505,66 @@ const FOLDERS_SCHEMA = {
     properties: { path: { type: "string" }, access: { type: "string", enum: ["read", "write"] } },
   },
 };
+
+const DELIVER_OUTCOMES = deliveryOutcomeSchema.options;
+
+/** The owner's own words for the turn being answered; nothing for any other caller. */
+function ownerAsking(deps: AutomationToolDeps): string | undefined {
+  const messageId = deps.userMessageId?.();
+  if (!messageId || !deps.origin || (deps.origin() ?? "person") !== "person" || deps.principalId !== deps.ownerPrincipalId) return;
+  return ownerWords(deps, deps.conversationId, deps.principalId, messageId);
+}
+
+/** Whether the words hold this name whole, not as part of a longer one. */
+function saysName(words: string, name: string): boolean {
+  const escaped = name.normalize().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, "u").test(words.normalize().toLowerCase());
+}
+
+/**
+ * The channels a new automation is to tell. Only the owner asking in their own message names one, by its id, its space
+ * or, when only one is bound there, its provider: a connected channel is not permission to send there, and a channel
+ * the model picked by itself is not the owner's choice.
+ */
+function readDelivery(
+  deps: AutomationToolDeps,
+  raw: unknown,
+): { ok: true; targets?: Extract<DeliveryTarget, { kind: "channel" }>[] } | { ok: false; text: string } {
+  if (raw === undefined || (Array.isArray(raw) && raw.length === 0)) return { ok: true };
+  const words = ownerAsking(deps);
+  if (words === undefined) {
+    return { ok: false, text: "Not set up: only the owner, asking in their own message, can have results sent to a channel." };
+  }
+  const usable = activeChannelBindings(deps.db).filter((binding) => {
+    const connection = getExternalConnection(deps.db, binding.connectionRef);
+    return connection !== undefined && connection.state !== "revoked" && connection.principalId === deps.principalId;
+  });
+  const known =
+    usable.length === 0
+      ? "No channel is bound yet."
+      : `Bound channels: ${usable.map((binding) => `${binding.bindingId} (${binding.provider} ${binding.spaceKind} ${binding.externalSpaceId})`).join(", ")}.`;
+  if (!Array.isArray(raw) || raw.length > 8) return { ok: false, text: "deliverTo is a list of up to 8 { channel, on }" };
+  const targets: Extract<DeliveryTarget, { kind: "channel" }>[] = [];
+  for (const entry of raw) {
+    const { channel, on } = (typeof entry === "object" && entry !== null ? entry : {}) as Record<string, unknown>;
+    const binding = usable.find((candidate) => candidate.bindingId === channel);
+    if (binding === undefined) return { ok: false, text: `Not set up: ${String(channel)} is not a bound channel. ${known}` };
+    const soleOfProvider = usable.filter((candidate) => candidate.provider === binding.provider).length === 1;
+    const named = [binding.bindingId, binding.externalSpaceId, ...(soleOfProvider ? [binding.provider] : [])];
+    if (!named.some((name) => saysName(words, name))) {
+      return {
+        ok: false,
+        text: `Not set up: the user's message does not name that channel. Ask them which channel, by name or id, and do not choose one yourself. ${known}`,
+      };
+    }
+    const parsed = deliveryTargetSchema.safeParse({ kind: "channel", connectionId: binding.connectionRef, target: binding.bindingId, on });
+    if (!parsed.success || parsed.data.kind !== "channel") {
+      return { ok: false, text: `Not set up: on lists what to send, from ${DELIVER_OUTCOMES.join(", ")}.` };
+    }
+    targets.push(parsed.data);
+  }
+  return { ok: true, targets };
+}
 
 function projectRequest(deps: AutomationToolDeps, schedule: AutomationSchedule | undefined, action: IntentAction) {
   // Calendar timers cannot be tied to a named project: the request check that admits one reads minute intervals only.
@@ -618,7 +715,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         "Set up something that happens on its own from now on: when a signal arrives (e.g. topic github.issue.labeled " +
         "where payload.label equals ai-handle) or on a schedule (every N minutes, once at a time, or calendar times with rrule and timezone). Use it only when " +
         "the user asks for something to keep happening later, never for work to do now. Anything else that can sign an " +
-        "HTTP POST becomes a source the user names: topic webhook.<source>.<what happened>, e.g. webhook.deploys.build.failed. " +
+        "HTTP POST becomes a source the user names: topic webhook.<source>.<what happened>, e.g. webhook.deploys.build.failed. An installed package may declare sources too, as topics package.<package id>.<source>.<event>. " +
         "action task runs Clark work " +
         "in the folders/repositories named, with only the effects the user gave it (allowedEffects); action remind " +
         "says a message in this conversation and the inbox. A task can run on another of the user's paired nodes " +
@@ -681,6 +778,22 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
             type: "array",
             items: { type: "string", enum: [...GIVABLE_EFFECTS] },
             description: "Only what the user said it may do. external-write covers pushing or posting outside this machine.",
+          },
+          deliverTo: {
+            type: "array",
+            maxItems: 8,
+            description:
+              "Only when the user asked for results to be sent to a messaging channel. A short status line is sent there, " +
+              "never the result itself.",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["channel", "on"],
+              properties: {
+                channel: { type: "string", description: "The bound channel's id (chb_…). A wrong id answers with the bound ones." },
+                on: { type: "array", minItems: 1, items: { type: "string", enum: [...DELIVER_OUTCOMES] }, description: "report: a reminder or a scheduled run that succeeded." },
+              },
+            },
           },
           allowSelfTriggered: {
             type: "boolean",
@@ -747,6 +860,8 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
             !task.allowedCategories.includes("local-write"))) {
           return { text: "No task scheduled. This request forbids commands. A local file edit needs a timer, one Git repository, and only read and local-write permissions." };
         }
+        const delivery = readDelivery(deps, params.deliverTo);
+        if (!delivery.ok) return { text: delivery.text };
         const minutes = readMaxMinutes(params.maxMinutesPerRun, task?.executor !== undefined);
         if (!minutes.ok) return { text: minutes.text };
         const fileBytes = readMaxArtifactBytes(params.maxArtifactBytes, task?.executor !== undefined);
@@ -761,6 +876,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         const created = createAutomation(serviceDeps, {
           ...(localProjectRequest && { localProjectRequest }),
           ...(namedProject && { namedProject }),
+          ...(delivery.targets && { channelDelivery: delivery.targets }),
           principalId: deps.principalId,
           conversationId: deps.conversationId,
           summary,
@@ -794,6 +910,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         const scope = localProjectRequest ? " Local repository timers need one indexed Git repository and exactly read and local-write permissions. They edit files in a new checkout and cannot run shell commands. The owner may need to approve reading and editing when each run is due." : "";
         const setUp = `Set up. It reports in this conversation.${there}${scope}\n${describe(created.intent, [])}`;
         if (created.intent.when.topic.startsWith("github.")) return { text: `${setUp}\n${githubSetup(deps, created.intent)}` };
+        if (created.intent.when.topic.startsWith("package.")) return { text: `${setUp}\n${packageSignalSetup(deps, created.intent.when.topic)}` };
         const webhookSource = webhookSourceOfTopic(created.intent.when.topic);
         return { text: webhookSource === undefined ? setUp : `${setUp}\n${webhookSetup(deps, webhookSource)}` };
       },
@@ -837,6 +954,13 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         const intentId = typeof params.intentId === "string" ? params.intentId.trim() : "";
         if (intentId === "") return { text: "intentId is required; call list_automations to see the ids." };
         const change: AutomationChange = {};
+        // What a delivering automation says leaves this machine, so only its owner changes it. Anyone may quiet it.
+        const held = getPersistentIntent(deps.db, intentId);
+        const quieting = (params.change === "pause" || params.change === "remove") &&
+          ["summary", "match", "goal", "message"].every((key) => params[key] === undefined);
+        if (held?.envelope?.deliveryTargets !== undefined && !quieting && ownerAsking(deps) === undefined) {
+          return { text: "Not changed: it sends to a channel, so only the owner, asking in their own message, can change it. It can be paused or removed." };
+        }
         if (params.change === "pause") change.state = "paused";
         else if (params.change === "resume") change.state = "active";
         else if (params.change === "remove") change.state = "removed";

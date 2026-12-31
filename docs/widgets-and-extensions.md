@@ -525,6 +525,33 @@ The shape is `packageManifestSchema` (`packages/contracts/src/install.ts`); [wid
 
 An `instructions` facet (declarative, `"schemaVersion": 3`, at most one per package) carries conditional instruction rules in the project-instructions contract. Installing the package applies none of them: the person turns a package's instructions on per project, inside a root already granted, and Clark can ask for that only through `manage_package`, which the execution policy decides. The project's own rules come first, package snippets share a capped slice of each turn's budget, and each snippet is framed as data, withheld above the model's data classes, labelled and audited with the package id and version. Uninstalling the package turns its instructions off everywhere ([open interfaces: package instructions](open-interfaces.md#package-instructions)).
 
+<a id="signal-sources"></a>
+**Signal sources.** A `signal-source` facet (declarative) lets a package describe an outside system whose events standing requests can answer. The facet states its `ingress` mode, in the vocabulary channels use (`webhook`, `poll`, `long-poll`, `stream`, `gateway`, `relay`, `local-watch`); its `entry` is a JSON document (`signalSourceDocumentSchema`, `packages/contracts/src/signal-source.ts`) that says how a delivery is verified and read:
+
+```json
+{ "kind": "signal-source", "id": "monitor", "entry": "signals/monitor.json", "isolation": "declarative", "ingress": "webhook" }
+```
+
+```json
+{
+  "schemaVersion": 1,
+  "verify": { "scheme": "hmac-sha256", "header": "X-Monitor-Signature", "prefix": "v1=" },
+  "event": {
+    "id": "alert.uid",
+    "name": "kind",
+    "events": ["alert_raised"],
+    "occurredAt": "alert.at",
+    "subject": { "type": "alert", "id": "alert.uid", "refs": { "service": "alert.service" } },
+    "payload": { "severity": "alert.severity" },
+    "selfGenerated": { "path": "actor", "equals": ["clark"] }
+  }
+}
+```
+
+No package code runs. The node receives the delivery, checks the signature over the exact bytes with a secret the person stored, copies only the declared fields (strings, numbers and booleans) and records a Signal through the same intake as every other source. A source can therefore only yield Signals: it cannot create tasks, schedule work, reach the network or read the secret. Its topics are `package.<package id>.<facet id>.<event>`, written by the host, so a delivery cannot pass itself off as another source's. The package id is a lowercase reverse-DNS name, and the facet id and each event are one word. Installing the package turns nothing on: a source takes deliveries only after the person stores its secret, which Clark asks for when a standing request names one of its topics. The secret's name is tied to where the package came from, so a package from another source under the same id does not inherit it; for a local package that place is its folder. Uninstalling stops the source. The endpoint is described in [open interfaces](open-interfaces.md#package-signal-sources).
+
+Only `webhook` with HMAC-SHA256 is hosted today, on every platform the node runs on. A source with another `ingress` mode installs and is not hosted, and `clark widget validate` fails it. Not built yet: the other ingress modes, signatures that cover a timestamp, and naming a package's sources on the install card and in **Settings**.
+
 The manifest is the package's proposal metadata; it does not by itself grant the host capabilities it requests. The install record adds resolved versions/digests, transitive dependencies, target node, auth/data recipients and approved grants. Fields have a strict schema, and no arbitrary lifecycle script auto-runs. The one exception is the facet kind: from the host that added this rule on, a facet of a kind the host does not know is skipped and reported as declared but not understood, instead of refusing the whole package; it is never run or granted anything, its declared lane can only raise the lane the package's capabilities are granted in, and the installed generation records it so the facet stays inert even after the host learns its kind. The host then offers it in the inbox, with its lane and reach, and turns it on only when the person agrees; it also arrives with an update to another version or an uninstall followed by a fresh install (installing the same running version again, or restoring it, keeps the record). A new facet kind is added without a new `schemaVersion`; a new field needs one. Older hosts still refuse such a package ([widget development §4](widget-development.md#4-package-manifest)).
 
 Pi-compatible facets can package extensions/skills/prompts/themes according to the upstream manifest, but the app's own lifecycle must not be called an official Pi API [R02–R04]. Independent facets let a UI update happen without restarting Pi; a skill update can reload resources; a connector tool service can restart on its own. Chord is a P0 candidate for the composition implementation, not a security/federation shortcut [R05].

@@ -106,13 +106,14 @@ The core of the stable surface is:
 | POST | `/signals` | `{ source, topic, subject?, payload, occurredAt, dedupeKey, provenance? }` — something happened; `202` recorded, `200` already recorded |
 | POST | `/signals/github` | a GitHub webhook delivery, signed with the webhook secret instead of the token — see below |
 | POST | `/signals/webhook/{source}` | `{ id, topic, payload?, subject?, occurredAt? }` signed with that source's secret instead of the token — see below |
+| POST | `/signals/package/{packageId}/{source}` | a provider's delivery to an installed package's signal source, signed with that source's secret — see below |
 | GET | `/automations` | – the standing requests set up in conversation, each with its recent runs |
 | POST | `/automations/{intentId}/state` | `{ state: active \| paused \| removed }` – person only |
 | GET | `/suggestions?language=vi\|en` | – what to offer on the start screen, written in `language`, or in the saved interface language without it |
 | GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=` | – what the composer offers after `/` or `@` |
 | POST | `/stop` | – emergency stop |
 
-An automation in `GET /automations` may carry `schedule.calendar` (`rrule`, `timezone`, `startAt`, `endAt`, `misfire`) and `envelope` (`resources`, `allowedEffects`, `executor.nodeIds`): see [system-architecture.md](system-architecture.md).
+An automation in `GET /automations` may carry `schedule.calendar` (`rrule`, `timezone`, `startAt`, `endAt`, `misfire`) and `envelope` (`resources`, `allowedEffects`, `executor.nodeIds`, and `connections` with channel `deliveryTargets`): see [system-architecture.md](system-architecture.md).
 
 A message carries at most 20,000 characters (UTF-16 units). A longer one is refused with `413 MESSAGE_TOO_LONG` and
 nothing of it is stored: the node never cuts a message. The description in a typed `/report` may carry at most 4,000.
@@ -249,19 +250,20 @@ The app uses these two routes to inspect and stop work, as do `clarkcant work` a
 
 ### What could help: the capability graph
 
-One read-only query over what a node already knows, for its owner: registered capabilities, the node's own tools, installed packages and the MCP servers they run, pi skills and extensions, indexed projects still inside an approved folder (by name, never path), coding agents installed on the node, and what paired nodes say they will run for this one. The agent's `find_capabilities` tool, `/capabilities <words>` in the composer, `clarkcant capabilities <words>` and this route all ask it.
+One read-only query over what a node already knows, for its owner: registered capabilities, the node's own tools, installed packages and the MCP servers they run, pi skills and extensions, indexed projects still inside an approved folder (by name, never path), coding agents installed on the node, what paired nodes say they will run for this one, and what the configured package directories list. The agent's `find_capabilities` tool, `/capabilities <words>` in the composer, `clarkcant capabilities <words>` and this route all ask it.
 
 | Method | Path | Result |
 |---|---|---|
 | GET | `/capabilities/graph?need=&limit=&furthest=` | `{ version, need?, candidates, matched, providers }`. |
 
 - Each candidate is a `CapabilityCandidate`: source, form, availability, readiness when the registry holds it, what it would still require, and provenance (provider, origin, trust). Registry, tool, service and coding-agent records are `verified` (the host's own observation); package descriptions and peer answers are `publisher-claimed`; skill and extension entries are `unverified`. Project entries are `verified`.
+- Directory entries (`dprov_directory`) come from the same composed directory `search_directory` reads: the Marketplace, feeds in `CC_DIRECTORY_MARKETPLACES` and the `CC_DIRECTORY_INDEX` file. A graph query reads only the copies already on the node and never fetches, so a source never fetched lists nothing and is counted in the report note; `search_directory` and installing refresh feeds. Each package that is not installed appears once, as `publisher-claimed`. `acquisition` is set only for an exact npm version or an https git commit. A branch, a version range, an incompatible host or, from a feed, a git tag or a repository on a private address literal gives `unavailable` with the reason, and `search_directory` offers no Install for the feed or unpinned cases. Folder listings, and version tags in your own index file, are left to `search_directory`. Host names are not resolved here. Installing still goes through the `search_directory` Install card, which re-resolves the source and checks the digest.
 - Nothing in an answer grants, enables, connects or installs anything. No setting value, credential, token or file path is read into it, and secret-shaped text and machine paths (in a service error, for one) are redacted.
 - `need` is matched by words, ignoring case and Vietnamese diacritics; it is not a semantic search and does not translate. Without it, everything is listed.
-- Bounds: at most 40 candidates by default (`limit`, up to 100), 8 seconds, and `furthest` stops at a source (`granted`, `local`, `runtime`, `peer`, `package`). `providers` says which source answered, failed, timed out or was skipped, so a short list is not read as a complete one. No folder is scanned. The `/capabilities` card names each row's kind in the person's language; what a package or skill says about itself stays in its own words.
+- Bounds: at most 40 candidates by default (`limit`, up to 100), 8 seconds, and `furthest` stops at a source (`granted`, `local`, `runtime`, `peer`, `package`, `directory`; all of them by default). `providers` says which source answered, failed, timed out or was skipped, so a short list is not read as a complete one. No folder is scanned. The `/capabilities` card names each row's kind in the person's language; what a package or skill says about itself stays in its own words.
 - A paired node cannot read this route. It gets only `GET /peers/capabilities`, from its owner's allowance.
 - Relationships between entries (which resource provides what) are not stored or returned beyond `provides` and `location`.
-- Not searched yet: other host resources, local command-line tools, plugins, skills or MCP servers inside another agent runtime, the Marketplace and other directories, and the Internet.
+- Not searched yet: other host resources, local command-line tools, plugins, skills or MCP servers inside another agent runtime, MCP/WebMCP endpoints, OpenAPI documents, command-line package registries and the Internet. Git tags and branches are not resolved to commits.
 
 ### Workspace, scenes and references
 
@@ -1442,6 +1444,9 @@ SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | sed '
 curl -X POST localhost:8765/signals/webhook/deploys -H 'content-type: application/json' \
   -H "x-signature-256: sha256=$SIG" -d "$BODY"
 ```
+
+<a id="package-signal-sources"></a>
+An installed package can declare a signal source ([widgets and extensions](widgets-and-extensions.md#signal-sources)). Its deliveries go to `POST /signals/package/{packageId}/{source}`, without the node's token: the provider's own JSON, signed with HMAC-SHA256 in the header and prefix the package declares. The node records `package.<packageId>.<source>.<event>`, deduplicated on the event's own id from the signed body. It answers `202` when recorded, `200` for a resend or an event the source does not yield, `401` for a bad signature, `404` when no such source is installed or no secret is set, and `413` over 256 KiB. After 30 refusals (`401` or `404`) from one address in a minute it answers `429` before reading anything; senders behind one proxy share that address. A numeric event id too large to read exactly is refused `400`. A subject id or reference is kept only when it is one identifier, without spaces or line breaks.
 
 A paired node tells another what happened with `POST /peers/{nodeId}/signals` `{ id, topic, payload?, subject?,
 occurredAt? }` on its own gateway, with its own token. The signal is queued in the outbox and carried to the peer as a

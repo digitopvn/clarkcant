@@ -64,6 +64,7 @@ import { handleEffectRoutes } from "./routes/effects.ts";
 import { handleFeedbackRoutes } from "./routes/feedback.ts";
 import { handleSignalRoutes } from "./routes/signals.ts";
 import { handleGithubSignalRoute } from "./routes/github-signals.ts";
+import { handlePackageSignalRoute } from "./routes/package-signals.ts";
 import { handleWebhookSignalRoute } from "./routes/webhook-signals.ts";
 import { handleInteractionRoutes } from "./routes/interactions.ts";
 import { handleReferenceRoutes, handleWorkspaceRoutes } from "./routes/workspace.ts";
@@ -257,6 +258,8 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   // Any other signed webhook, the same way: the shared secret stands in for the token the sender never holds.
   const webhookResponse = handleWebhookSignalRoute({ services, request, at });
   if (webhookResponse !== undefined) return webhookResponse;
+  const packageSignalResponse = handlePackageSignalRoute({ services, request, at });
+  if (packageSignalResponse !== undefined) return packageSignalResponse;
   /*
    * A provider sending the person's browser back after they connected a package's account, also before the token
    * check: a browser following a redirect holds no token. The single-use state this node issued for that authorization

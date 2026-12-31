@@ -46,6 +46,8 @@ export const deliveryTargetSchema = z.discriminatedUnion("kind", [
     connectionId: connectionIdSchema,
     /** The chat, channel or thread inside that connection, as the person named it. */
     target: z.string().min(1).max(200),
+    /** What the channel is told the work is called, fixed when the channel was named; later edits do not change it. */
+    label: z.string().min(1).max(200).optional(),
     on: z.array(deliveryOutcomeSchema).min(1).max(4),
   }),
 ]);

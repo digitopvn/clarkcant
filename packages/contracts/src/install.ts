@@ -4,6 +4,8 @@ import { effectCategorySchema, instantSchema, platformSchema, principalIdSchema,
 import { capabilityRefSchema } from "./grants.ts";
 import { resourceRequestSchema } from "./resource-profiles.ts";
 import { networkOriginSchema } from "./network-origin.ts";
+import { ingressModeSchema } from "./ingress-mode.ts";
+import { SIGNAL_SOURCE_SEGMENT } from "./signal-source.ts";
 import { browserTokensProblems, browserTokensSchema } from "./browser-token.ts";
 import { serviceEgressProblems, serviceEgressSchema } from "./service-egress.ts";
 import { connectionScopeSchema, serviceConnectionProblems, serviceConnectionSchema } from "./service-connection.ts";
@@ -32,6 +34,7 @@ export const facetKindSchema = z.enum([
   "instructions",
   "artifact-kinds",
   "saved-tools",
+  "signal-source",
 ]);
 export type FacetKind = z.infer<typeof facetKindSchema>;
 
@@ -191,12 +194,28 @@ export const instructionsFacetSchema = z.strictObject({
 });
 export type InstructionsFacet = z.infer<typeof instructionsFacetSchema>;
 
+/**
+ * A source of signals the package describes (`signal-source.ts`): how a delivery arrives, and in `entry` how the host
+ * verifies and reads it. Declarative: the host does the receiving and nothing of the package runs, so the source reaches
+ * nothing and can only yield Signals. Only `webhook` is hosted today; a source declaring another mode is accepted and
+ * reported as not hosted by this node.
+ */
+export const signalSourceFacetSchema = z.strictObject({
+  kind: z.literal("signal-source"),
+  id: facetIdSchema,
+  entry: packagePathSchema,
+  isolation: z.literal("declarative"),
+  ingress: ingressModeSchema,
+});
+export type SignalSourceFacet = z.infer<typeof signalSourceFacetSchema>;
+
 export const facetDeclarationSchema = z.discriminatedUnion("kind", [
   uiFacetSchema,
   toolsFacetSchema,
   declarativeFacetSchema,
   nativeFacetSchema,
   instructionsFacetSchema,
+  signalSourceFacetSchema,
 ]);
 export type FacetDeclaration = z.infer<typeof facetDeclarationSchema>;
 
@@ -582,6 +601,21 @@ export function manifestProblems(manifest: PackageManifest): string[] {
   const instructionFacets = manifest.facets.filter((facet) => facet.kind === "instructions");
   if (instructionFacets.length > 1) {
     problems.push(`facets: a package may declare at most one instructions facet; this one declares ${String(instructionFacets.length)} (${instructionFacets.map((facet) => facet.id).join(", ")})`);
+  }
+
+  // A source's topics are `package.<package id>.<facet id>.<event>`, so both parts have to fit in a topic. The last two
+  // segments are one word each, which is what keeps one package's topics from reading as another's.
+  for (const facet of manifest.facets) {
+    if (facet.kind !== "signal-source") continue;
+    if (!CAPABILITY_NAMESPACE_PATTERN.test(manifest.id)) {
+      problems.push(`id: ${manifest.id} must be a lowercase reverse-DNS name to carry a signal source`);
+    }
+    if (!SIGNAL_SOURCE_SEGMENT.test(facet.id)) {
+      problems.push(`facet ${facet.id}: a signal source's id is one lower-case word of at most 32 letters, digits, - and _`);
+    }
+    if (`package.${manifest.id}.${facet.id}.`.length > 88) {
+      problems.push(`facet ${facet.id}: the package id and the facet id together are too long to name a topic`);
+    }
   }
 
   const ids = manifest.facets.map((facet) => facet.id);

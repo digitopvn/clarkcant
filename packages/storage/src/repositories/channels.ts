@@ -110,6 +110,14 @@ export function getChannelBinding(db: Database, bindingId: string): ChannelBindi
   return row === undefined ? undefined : parseJson<ChannelBinding>(row.document, "external_channel_bindings.document");
 }
 
+/** Every binding not paused, oldest first. */
+export function activeChannelBindings(db: Database): ChannelBinding[] {
+  return allRows<{ document: string }>(
+    db,
+    "SELECT document FROM external_channel_bindings WHERE state = 'active' ORDER BY created_at, binding_id LIMIT 50",
+  ).map((row) => parseJson<ChannelBinding>(row.document, "external_channel_bindings.document"));
+}
+
 /** The binding a message belongs to: one for its own thread first, then one for its whole space. */
 export function findChannelBinding(
   db: Database,
@@ -456,6 +464,77 @@ export function channelDeliveryReceiptsInState(
     state,
     limit,
   ).map((row) => parseJson<ChannelDeliveryReceipt>(row.document, "channel_delivery_receipts.document"));
+}
+
+/** What became of one run of a standing request, as a channel is told it. */
+export type EndedRunStatus = "succeeded" | "failed" | "uncertain" | "needs-input" | "reminded";
+
+/**
+ * The deliveries of a standing request since `since`: how many count against its rate, and how many were already held
+ * back for it. Receipts refused for `uncounted` reasons were never tried.
+ */
+export function recentDeliveries(
+  db: Database,
+  input: { intentId: string; since: Instant; heldReason: string; uncounted: readonly string[] },
+): { counted: number; held: number } {
+  const rows = allRows<{ reason: string | null }>(
+    db,
+    `SELECT json_extract(c.document, '$.reason') AS reason
+       FROM channel_delivery_receipts c
+       JOIN intent_runs r ON substr(c.idempotency_key, 1, length(r.run_id) + 10) = 'delivery:' || r.run_id || ':'
+      WHERE c.created_at >= ? AND r.intent_id = ?`,
+    input.since,
+    input.intentId,
+  );
+  return {
+    counted: rows.filter((row) => row.reason === null || (row.reason !== input.heldReason && !input.uncounted.includes(row.reason))).length,
+    held: rows.filter((row) => row.reason === input.heldReason).length,
+  };
+}
+
+export interface UndeliveredRun {
+  runId: string;
+  status: EndedRunStatus;
+  endedAt: Instant;
+}
+
+/**
+ * The ended runs of a standing request that one binding has still to be told about, oldest first. A run is done with once
+ * a receipt for it is anything but failed, or its last attempt is used; every other ended run is here, however many ran
+ * since.
+ */
+export function undeliveredRuns(
+  db: Database,
+  input: { intentId: string; bindingId: string; statuses: readonly EndedRunStatus[]; attempts: number },
+): UndeliveredRun[] {
+  if (input.statuses.length === 0) return [];
+  const keys = Array.from({ length: input.attempts }, (_, index) => (index === 0 ? "base" : `base || ':${String(index + 1)}'`));
+  return allRows<{ run_id: string; status: EndedRunStatus; ended_at: Instant }>(
+    db,
+    `WITH ended AS (
+       SELECT r.run_id,
+              CASE
+                WHEN r.state = 'reminded' THEN 'reminded'
+                WHEN r.state = 'failed' THEN 'failed'
+                WHEN r.state = 'started' AND t.state IN ('succeeded', 'failed', 'uncertain') THEN t.state
+                WHEN r.state = 'started' AND t.state IN ('waiting_approval', 'waiting_input') THEN 'needs-input'
+              END AS status,
+              CASE WHEN r.state = 'started' THEN t.updated_at ELSE r.updated_at END AS ended_at
+         FROM intent_runs r LEFT JOIN tasks t ON t.task_id = r.task_id
+        WHERE r.intent_id = ?
+     ), keyed AS (
+       SELECT *, 'delivery:' || run_id || ':' || status || ':' || ? AS base FROM ended
+        WHERE status IN (${input.statuses.map(() => "?").join(", ")})
+     )
+     SELECT run_id, status, ended_at FROM keyed
+      WHERE NOT EXISTS (
+              SELECT 1 FROM channel_delivery_receipts c WHERE c.idempotency_key IN (${keys.join(", ")}) AND c.state <> 'failed')
+        AND NOT EXISTS (SELECT 1 FROM channel_delivery_receipts c WHERE c.idempotency_key = ${keys.at(-1) ?? "base"})
+      ORDER BY ended_at, run_id`,
+    input.intentId,
+    input.bindingId,
+    ...input.statuses,
+  ).map((row) => ({ runId: row.run_id, status: row.status, endedAt: row.ended_at }));
 }
 
 /* ------------------------------------------------------------------ *

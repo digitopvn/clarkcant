@@ -16,12 +16,18 @@ const MAX_CLIENTS = 2_000;
 export class AttemptThrottle {
   readonly #byClient = new Map<string, number[]>();
   #recorded: number[] = [];
+  readonly #perClient: number;
+
+  /** `perClient` is how many failures a window allows before the client waits. */
+  constructor(perClient = PER_CLIENT) {
+    this.#perClient = perClient;
+  }
 
   /** Seconds this client has to wait before trying again; zero when it may try now. */
   waitSeconds(client: string, nowMs: number): number {
     const since = nowMs - WINDOW_MS;
     const mine = (this.#byClient.get(client) ?? []).filter((at) => at > since);
-    const oldest = mine[mine.length - PER_CLIENT];
+    const oldest = mine[mine.length - this.#perClient];
     return oldest === undefined ? 0 : Math.max(1, Math.ceil((oldest + WINDOW_MS - nowMs) / 1000));
   }
 

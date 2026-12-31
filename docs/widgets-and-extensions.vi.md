@@ -524,6 +524,33 @@ Dạng của manifest là `packageManifestSchema` (`packages/contracts/src/insta
 
 Một facet `instructions` (khai báo, `"schemaVersion": 3`, tối đa một facet mỗi package) mang các quy tắc hướng dẫn có điều kiện theo hợp đồng hướng dẫn của dự án. Việc cài package không áp dụng quy tắc nào: người dùng bật hướng dẫn của một package theo từng dự án, bên trong một root đã được cấp, và Clark chỉ có thể đề nghị việc đó qua `manage_package`, do execution policy quyết định. Quy tắc riêng của dự án được ưu tiên trước, các đoạn hướng dẫn của package dùng chung một phần ngân sách có giới hạn của mỗi lượt, và mỗi đoạn được bao như dữ liệu, bị giữ lại khi vượt quá các lớp dữ liệu của model, được gắn nhãn và ghi audit kèm id và phiên bản của package. Gỡ package sẽ tắt hướng dẫn của nó ở mọi nơi ([open interfaces: package instructions](open-interfaces.vi.md#package-instructions)).
 
+<a id="signal-sources"></a>
+**Nguồn tín hiệu.** Facet `signal-source` (khai báo) cho phép một package mô tả một hệ thống bên ngoài mà sự kiện của nó có thể được các yêu cầu thường trực đáp lại. Facet nêu chế độ `ingress` theo cùng bộ từ mà kênh nhắn tin dùng (`webhook`, `poll`, `long-poll`, `stream`, `gateway`, `relay`, `local-watch`); `entry` là một tài liệu JSON (`signalSourceDocumentSchema`, `packages/contracts/src/signal-source.ts`) cho biết một lượt gửi được xác minh và đọc như thế nào:
+
+```json
+{ "kind": "signal-source", "id": "monitor", "entry": "signals/monitor.json", "isolation": "declarative", "ingress": "webhook" }
+```
+
+```json
+{
+  "schemaVersion": 1,
+  "verify": { "scheme": "hmac-sha256", "header": "X-Monitor-Signature", "prefix": "v1=" },
+  "event": {
+    "id": "alert.uid",
+    "name": "kind",
+    "events": ["alert_raised"],
+    "occurredAt": "alert.at",
+    "subject": { "type": "alert", "id": "alert.uid", "refs": { "service": "alert.service" } },
+    "payload": { "severity": "alert.severity" },
+    "selfGenerated": { "path": "actor", "equals": ["clark"] }
+  }
+}
+```
+
+Không có mã nào của package được chạy. Node nhận lượt gửi, kiểm chữ ký trên đúng các byte bằng secret mà người dùng đã lưu, chỉ chép những trường đã khai báo (chuỗi, số và boolean) rồi ghi một Signal qua cùng cửa tiếp nhận như mọi nguồn khác. Vì vậy một nguồn chỉ có thể tạo ra Signal: nó không tạo được task, không lập lịch, không ra mạng và không đọc được secret. Topic của nó là `package.<package id>.<facet id>.<event>`, do host viết, nên một lượt gửi không thể giả làm nguồn khác. Package id là tên reverse-DNS viết thường; facet id và mỗi event là một từ. Cài package không bật gì cả: một nguồn chỉ nhận lượt gửi sau khi người dùng lưu secret của nó, và Clark hỏi secret đó khi một yêu cầu thường trực dùng một topic của nguồn. Tên secret gắn với nơi package được lấy về, nên một package cùng id từ nguồn khác không thừa hưởng secret; với package cục bộ, nơi đó là thư mục của nó. Gỡ package thì nguồn ngừng nhận. Endpoint được mô tả trong [open interfaces](open-interfaces.vi.md#package-signal-sources).
+
+Hiện chỉ host `webhook` với HMAC-SHA256, trên mọi nền tảng node chạy được. Một nguồn dùng chế độ `ingress` khác vẫn cài được nhưng không được host, và `clark widget validate` báo lỗi. Chưa làm: các chế độ ingress khác, chữ ký bao gồm dấu thời gian, và việc nêu tên các nguồn của package trên thẻ cài đặt và trong **Cài đặt**.
+
 Manifest là proposal metadata của package; tự nó không cấp các host capability mà package yêu cầu. Install record bổ sung resolved versions/digests, transitive dependencies, target node, auth/data recipients và approved grants. Fields có schema strict, no arbitrary lifecycle script auto-run. Ngoại lệ duy nhất là loại facet: kể từ host có quy tắc này, facet có loại mà host không biết sẽ được bỏ qua và báo là đã khai báo nhưng không hiểu, chứ không làm cả package bị từ chối; facet đó không chạy và không được cấp gì, lane nó khai báo chỉ có thể nâng lane dùng để cấp các capability của package, và generation đã cài ghi lại facet đó nên nó vẫn không hoạt động kể cả khi host sau này hiểu loại ấy. Khi đó host đề nghị bật nó trong hộp thư, kèm lane và phạm vi tiếp cận, và chỉ bật khi người dùng đồng ý; nó cũng được bật khi package được cập nhật lên version khác hoặc được gỡ rồi cài mới (cài lại cùng version đang chạy, hay khôi phục nó, vẫn giữ bản ghi). Loại facet mới được thêm mà không tăng `schemaVersion`; trường mới thì cần tăng. Các host cũ hơn vẫn từ chối package như vậy ([widget development §4](widget-development.vi.md#4-package-manifest)).
 
 Pi-compatible facets có thể đóng extension/skills/prompts/themes theo manifest upstream, nhưng app lifecycle riêng không được gọi là Pi official API [R02–R04]. Facets độc lập giúp update UI không restart Pi; update skill có thể reload resources; connector tool service có thể restart riêng. Chord là P0 candidate cho composition implementation, không security/federation shortcut [R05].

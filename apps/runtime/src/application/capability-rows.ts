@@ -40,6 +40,10 @@ export function capabilityRow(candidate: CapabilityCandidate, locale: "vi" | "en
       const name = origin.replace(/^paired node /u, "");
       return row(say(`Máy đã ghép cặp ${name} cho biết chạy được`, `Paired machine ${name} says it can run this`));
     }
+    case "dprov_directory": {
+      const from = origin === "directory index file" ? say("tệp danh mục trên máy này", "the directory file on this machine") : origin;
+      return row(`${say(`Có trong ${from}`, `Listed in ${from}`)}: ${summary}`);
+    }
     default:
       return row(summary);
   }
