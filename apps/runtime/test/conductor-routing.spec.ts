@@ -314,3 +314,20 @@ describe("a request the selector says is about none of the capabilities", () => 
     expect(rendered(messages)).toContain("answered by the model");
   });
 });
+
+describe("a turn the host opens with its own sentence", () => {
+  it("is never made into a task for an installed runner", async () => {
+    const node = boot(provider({ choose: (options) => options.find((option) => option !== "none") ?? "none" }));
+    registerBoth(node);
+
+    const outcome = await handleUserMessage(node.conductor, {
+      conversationId: "conv_route" as never,
+      principal: { principalId: node.runtime.identity.ownerPrincipalId as never, kind: "user", nodeId: node.runtime.identity.nodeId as never },
+      text: "Người dùng đã đồng ý cài com.example.agenda.",
+      hostWritten: { kind: "host-continuation", version: 1 },
+      at: AT,
+    });
+
+    expect(outcome.taskId).toBeUndefined();
+  });
+});
