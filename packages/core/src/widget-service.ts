@@ -1204,6 +1204,17 @@ export function unpinInstance(deps: WidgetDeps, input: { conversationId: string;
   return Number(result.changes) > 0;
 }
 
+/** Opens a pin as a live view, or puts it back on the shelf. The pin itself, its place and its refresh stay. */
+export function setPinDisplayMode(
+  deps: WidgetDeps,
+  input: { conversationId: string; pinId: string; displayMode: "compact" | "expanded" },
+): boolean {
+  const result = deps.db
+    .prepare("UPDATE pins SET display_mode = ? WHERE pin_id = ? AND conversation_id = ?")
+    .run(input.displayMode, input.pinId, input.conversationId);
+  return Number(result.changes) > 0;
+}
+
 export interface PinSummary {
   pinId: string;
   instanceId: string;

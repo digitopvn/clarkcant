@@ -147,6 +147,12 @@ test("pinning and unpinning keeps the widget data", async ({ page }) => {
   await expect(shelf.locator("[data-pin-id]").first()).toHaveAttribute("data-refresh-policy", "on-open");
   await page.screenshot({ path: join(EVIDENCE, "j1-04-pinned.png") });
 
+  // Expand opens the pinned view live, and closing it puts it back on the shelf rather than unpinning it.
+  await shelf.locator("[data-expand-pin]").first().click();
+  await expect(page.locator("[data-pin-live]")).toHaveCount(1);
+  await page.locator("[data-pin-live] [data-close-live]").click();
+  await expect(page.locator("[data-pin-live]")).toHaveCount(0);
+  await expect(shelf.locator("[data-expand-pin]")).toBeFocused();
   await shelf.locator("[data-unpin]").first().click();
   await expect(page.locator("[data-pin-shelf='true']")).toHaveCount(0);
   // Unpinning is a presentation change: the widget is still there.

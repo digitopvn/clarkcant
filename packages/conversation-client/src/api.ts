@@ -1887,6 +1887,10 @@ export class GatewayClient {
     return this.#call("DELETE", `/conversations/${conversationId}/pins/${pinId}`);
   }
 
+  setPinDisplayMode(conversationId: string, pinId: string, displayMode: "compact" | "expanded"): Promise<{ timeline: Timeline }> {
+    return this.#call("PUT", `/conversations/${conversationId}/pins/${pinId}/display-mode`, { displayMode });
+  }
+
   setPinRefreshPolicy(conversationId: string, pinId: string, refreshPolicy: "on-open" | "bounded-interval"): Promise<{ timeline: Timeline }> {
     return this.#call("PUT", `/conversations/${conversationId}/pins/${pinId}/refresh-policy`, { refreshPolicy });
   }

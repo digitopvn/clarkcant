@@ -40,6 +40,30 @@ export function pinLabel(props: Record<string, unknown> | undefined): string | u
 }
 
 /**
+ * The pins this tab opened from the shelf, so closing one puts it back there. A view opened from a card pins itself only
+ * to be shown, and closing that one unpins as it always did. Kept for the tab, so a reload does not lose the person's pin.
+ */
+const FROM_SHELF_KEY = "cc-pins-from-shelf";
+function fromShelf(): Set<string> {
+  try {
+    const stored: unknown = JSON.parse(sessionStorage.getItem(FROM_SHELF_KEY) ?? "[]");
+    return new Set(Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+function keepFromShelf(pinId: string, kept: boolean): void {
+  const ids = fromShelf();
+  if (kept) ids.add(pinId);
+  else ids.delete(pinId);
+  try {
+    sessionStorage.setItem(FROM_SHELF_KEY, JSON.stringify([...ids].slice(-32)));
+  } catch {
+    // Storage refused: closing unpins, which is what closing did before the shelf could open a view.
+  }
+}
+
+/**
  * The pinned widgets: the expanded live view of whichever instance is pinned that way, and the
  * shelf of every other pin.
  *
@@ -76,6 +100,25 @@ export function ConversationPinSurfaces({
               data-refresh-policy={pin.refreshPolicy}
             >
               <span>{pinLabel(instance?.props) ?? t("widgets.pins.untitled")}</span>
+              {pin.displayMode === "expanded" || instance === undefined ? null : (
+                <button
+                  type="button"
+                  aria-label={`${t("widgets.pins.expand")}: ${pinLabel(instance.props) ?? t("widgets.pins.untitled")}`}
+                  title={t("widgets.pins.expand")}
+                  data-expand-pin={pin.pinId}
+                  onClick={(event) => {
+                    if (conversationId === undefined) return;
+                    liveTrigger.current = event.currentTarget;
+                    keepFromShelf(pin.pinId, true);
+                    void client
+                      .setPinDisplayMode(conversationId, pin.pinId, "expanded")
+                      .then((result) => applyTimeline(result.timeline))
+                      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
+                  }}
+                >
+                  ⤢
+                </button>
+              )}
               <button
                 aria-label={t("widgets.pins.unpin")}
                 data-unpin={pin.pinId}
@@ -119,18 +162,25 @@ export function ConversationPinSurfaces({
                 if (covered) return;
                 // The canvas takes the widget over before this view of it goes, so it goes on instead of starting again.
                 canvas?.bringBack(pin.instanceId);
-                // Collapsing is an unpin: the expanded view exists because the pin says so, and
-                // leaving the pin behind would make the next render open it again.
-                void client
-                  .unpin(conversationId, pin.pinId)
+                // A view opened from the shelf goes back there. Any other expanded pin exists only because its view does,
+                // and leaving it behind would make the next render open it again.
+                const shelved = fromShelf().has(pin.pinId);
+                keepFromShelf(pin.pinId, false);
+                void (shelved
+                  ? client.setPinDisplayMode(conversationId, pin.pinId, "compact")
+                  : client.unpin(conversationId, pin.pinId))
                   .then((result) => applyTimeline(result.timeline))
                   .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
-                  .finally(() => {
+                  // After the shelf has been drawn again, so the pin's Expand button is there to take focus.
+                  .finally(() => requestAnimationFrame(() => {
                     const trigger = liveTrigger.current;
                     liveTrigger.current = null;
+                    // The pin's own Expand button is where the view went, so focus goes there when nothing opened it.
+                    const shelf = document.querySelector<HTMLElement>(`[data-expand-pin="${CSS.escape(pin.pinId)}"]`);
                     if (trigger !== null && trigger.isConnected) trigger.focus();
+                    else if (shelf !== null) shelf.focus();
                     else scroller.current?.focus();
-                  });
+                  }));
               }}
             />
           </div>

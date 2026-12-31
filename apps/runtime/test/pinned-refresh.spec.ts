@@ -85,6 +85,20 @@ afterEach(() => {
   removeTestDirectory(dir);
 });
 
+describe("a pinned view's display mode", () => {
+  it("goes to the shelf and opens again without losing the pin", async () => {
+    const pinId = await pinSomething();
+    const set = (displayMode: string, id = pinId) => call("PUT", `/pins/${id}/display-mode`, { displayMode });
+    const stored = () => services.runtime.db.prepare("SELECT display_mode AS mode FROM pins WHERE pin_id = ?").get(pinId) as { mode: string };
+    expect((await set("compact")).status).toBe(200);
+    expect(stored().mode).toBe("compact");
+    expect((await set("expanded")).status).toBe(200);
+    expect(stored().mode).toBe("expanded");
+    expect((await set("huge")).status).toBe(400);
+    expect((await set("compact", "pin_missing")).status).toBe(404);
+  });
+});
+
 describe("keeping a pinned view up to date", () => {
   it("is off until the person turns it on", async () => {
     const pinId = await pinSomething();
