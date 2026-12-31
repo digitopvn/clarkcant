@@ -162,5 +162,8 @@ test("A capability gap asks once in the inbox, and the conversation goes on afte
   expect((await installed(request))[0]).toMatch(/^1\.0\.0@/);
   // The conversation goes on by itself, without the request being said again.
   await dialog.press("Escape");
-  await expect(page.getByRole("article")).not.toHaveCount(2, { timeout: 30_000 });
+  const resumed = page.locator('[data-host-written="host-continuation"]');
+  await expect(resumed).toHaveCount(1, { timeout: 30_000 });
+  // The turn it opened answered under that line.
+  await expect(resumed.locator("xpath=following::article[1]")).toBeVisible();
 });

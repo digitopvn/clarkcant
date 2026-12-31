@@ -5,14 +5,16 @@ import {
   redactSecrets,
   type CapabilityGraphResponse,
   type DirectoryEntry,
+  type MessageRecord,
   type TurnOrigin,
 } from "@clarkcant/contracts";
 import { HOST_API_VERSION, listInstalledPackages, originOf, readDirectory } from "@clarkcant/core";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
+import { allRows, latestMessages } from "@clarkcant/storage";
 
-import { findInstallApprovalRequest, installPackage, type PackageInstallDeps } from "./application/package-install.ts";
+import { INSTALL_APPROVAL_STREAM, findInstallApprovalRequest, installPackage, type PackageInstallDeps } from "./application/package-install.ts";
 import { listPendingInstallApprovals } from "./application/install-approval.ts";
-import { acquisitionOptionFor, gapReachPlan, leastReachFirst, type GapOption } from "./capability-gap-plan.ts";
+import { acquisitionOptionFor, gapReachPlan, leastReachFirst, listingBinding, type GapOption } from "./capability-gap-plan.ts";
 import { needWords } from "./capability-graph.ts";
 import { listingOffer } from "./directory-candidates.ts";
 import { oneLine } from "./read-inbox-tool.ts";
@@ -60,6 +62,39 @@ function listedPackages(deps: PackageInstallDeps, need: string, packageId: strin
     const option = acquisitionOptionFor(entry, deps.runtime.identity.nodeId);
     return option === undefined ? [] : [{ entry, option, matched }];
   });
+}
+
+/**
+ * The packages this conversation's gap questions were turned down for: every denied one, and every one that ran out of
+ * time while the person has said nothing since, so an unanswered question cannot raise itself again in a loop.
+ */
+function turnedDownPackages(deps: RequestCapabilityDeps): Set<string> {
+  const { db, identity } = deps.packages.runtime;
+  const rows = allRows<{ package_id: string; result: string; occurred_at: string }>(
+    db,
+    `SELECT json_extract(asked.document, '$.packageId') AS package_id,
+            json_extract(outcome.document, '$.result') AS result,
+            outcome.occurred_at AS occurred_at
+       FROM events AS asked
+       JOIN events AS outcome
+         ON outcome.stream = asked.stream AND outcome.source_node_id = asked.source_node_id
+        AND json_extract(outcome.document, '$.approvalId') = json_extract(asked.document, '$.approvalId')
+      WHERE asked.source_node_id = ? AND asked.stream = ?
+        AND json_extract(asked.document, '$.result') = 'asked'
+        AND json_extract(asked.document, '$.gap.conversationId') = ?
+        AND json_extract(outcome.document, '$.result') IN ('denied', 'expired')`,
+    identity.nodeId,
+    INSTALL_APPROVAL_STREAM,
+    deps.conversationId,
+  );
+  // SAFETY: stored messages are the node's own writes.
+  const messages = latestMessages(db, deps.conversationId, 200) as unknown as MessageRecord[];
+  const spokeAt = messages
+    .filter((message) => message.role === "user" && message.hostWritten === undefined)
+    .reduce((latest, message) => (message.createdAt > latest ? message.createdAt : latest), "");
+  return new Set(
+    rows.filter((row) => row.result === "denied" || spokeAt <= row.occurred_at).map((row) => row.package_id),
+  );
 }
 
 export function createRequestCapabilityTool(deps: RequestCapabilityDeps): ToolDefinition {
@@ -126,7 +161,14 @@ export function createRequestCapabilityTool(deps: RequestCapabilityDeps): ToolDe
         };
       }
 
-      const best = listedPackages(deps.packages, need, packageId, installed).sort(leastReachFirst)[0];
+      // A package the person said no to, or left unanswered, is not put to them again by the model's own choice.
+      const turnedDown = turnedDownPackages(deps);
+      if (packageId !== undefined && turnedDown.has(packageId)) {
+        return {
+          text: `Người dùng đã không đồng ý hoặc chưa trả lời về ${packageId} trong cuộc trò chuyện này, nên không hỏi lại. Làm phần làm được mà không cần nó; họ có thể tự cài trong danh mục.`,
+        };
+      }
+      const best = listedPackages(deps.packages, need, packageId, new Set([...installed, ...turnedDown])).sort(leastReachFirst)[0];
       if (best === undefined) {
         return {
           text: "Danh mục đã cấu hình không có gói nào đáp ứng mà máy này cài được, nên chưa hỏi gì. Nói thật với người dùng là còn thiếu khả năng này.",
@@ -139,7 +181,7 @@ export function createRequestCapabilityTool(deps: RequestCapabilityDeps): ToolDe
         { packageId: best.entry.packageId, version: best.entry.version },
         {
           intent: origin === undefined ? { kind: "proposed" } : { kind: "proposed", origin },
-          gap: { conversationId: deps.conversationId, goal, plan, ...(origin === undefined ? {} : { origin }) },
+          gap: { conversationId: deps.conversationId, goal, plan, binding: listingBinding(best.entry), ...(origin === undefined ? {} : { origin }) },
         },
       );
       const named = `${best.entry.packageId}@${best.entry.version} (${best.option.trustLane})`;

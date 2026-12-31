@@ -27,9 +27,10 @@ import {
   installPackage,
   localFilesChangedMessage,
   localFilesUnchanged,
+  type GapAsk,
   type PackageInstallDeps,
 } from "./package-install.ts";
-import { acquisitionOptionFor } from "../capability-gap-plan.ts";
+import { acquisitionOptionFor, listingBinding } from "../capability-gap-plan.ts";
 import { newPartsOf } from "../package-new-parts.ts";
 import { reachChangeAgainstInstalled } from "../package-reach-change.ts";
 import { readNodeDirectory } from "./widget-dev-store.ts";
@@ -146,7 +147,11 @@ export function isInstallApproval(deps: Pick<PackageInstallDeps, "runtime">, app
   return findInstallApprovalRequest(deps.runtime.db, deps.runtime.identity.nodeId, approvalId) !== undefined;
 }
 
-export type InstallApprovalDecisionOutcome =
+/**
+ * `settled` is set only by the call that moved the question out of `pending`: a replayed or second press has none, so
+ * whatever follows an answer happens once.
+ */
+export type InstallApprovalDecisionOutcome = { settled?: true } & (
   | { ok: true; decision: "denied"; packageId: string; version: string }
   | {
       ok: true;
@@ -158,7 +163,8 @@ export type InstallApprovalDecisionOutcome =
       pendingCapabilities: readonly { ref: string; approvalId: string }[];
       deniedCapabilities: readonly string[];
     }
-  | { ok: false; status: number; code: string; message: string };
+  | { ok: false; status: number; code: string; message: string }
+);
 
 /**
  * The person's answer to an install approval.
@@ -253,16 +259,22 @@ export async function decideInstallApproval(
     const why =
       typeof consent === "string"
         ? consent
-        : option === undefined
+        : entry === undefined || option === undefined
           ? "the listing can no longer be read as a plan"
-          : consentDoesNotCover(consent, { planId: plan.planId, option });
+          : (consentDoesNotCover(consent, { planId: plan.planId, option }) ??
+            (listingBinding(entry) === asked.gap.binding ? undefined : "what it says it reaches has changed"));
     if (why !== undefined) {
+      // The question can no longer be answered yes, so it is closed: left pending it would hold back asking again.
+      const closed = runtime.db
+        .prepare("UPDATE approvals SET decision = 'expired' WHERE approval_id = ? AND decision = 'pending'")
+        .run(input.approvalId);
       audit("refused", { code: "REACH_CHANGED" });
       return {
         ok: false,
         status: 409,
         code: "REACH_CHANGED",
         message: `${asked.packageId}@${asked.version} is no longer what you were asked about (${why}), so nothing was installed; ask again`,
+        ...(Number(closed.changes) === 0 ? {} : { settled: true as const }),
       };
     }
   }
@@ -281,12 +293,19 @@ export async function decideInstallApproval(
   );
   if (!decided.ok) {
     audit(decided.code === "APPROVAL_EXPIRED" ? "expired" : "refused", { code: decided.code });
-    return { ok: false, status: 409, code: decided.code, message: decided.message };
+    // A press on a question past its time is what closes it, so that call settles it.
+    return {
+      ok: false,
+      status: 409,
+      code: decided.code,
+      message: decided.message,
+      ...(decided.code === "APPROVAL_EXPIRED" ? { settled: true as const } : {}),
+    };
   }
 
   if (input.decision === "denied") {
     audit("denied");
-    return { ok: true, decision: "denied", packageId: asked.packageId, version: asked.version };
+    return { settled: true, ok: true, decision: "denied", packageId: asked.packageId, version: asked.version };
   }
 
   const installed = await installPackage(
@@ -306,6 +325,7 @@ export async function decideInstallApproval(
   if (installed.kind === "installed") {
     audit("installed", { generationId: installed.generationId });
     return {
+      settled: true,
       ok: true,
       decision: "granted",
       packageId: installed.packageId,
@@ -319,13 +339,21 @@ export async function decideInstallApproval(
   if (installed.kind === "approval-required") {
     // Not reachable: an approved install turns `ask` into the person's answer. Said as a failure rather than assumed.
     audit("failed", { code: "APPROVAL_REQUIRED" });
-    return { ok: false, status: 409, code: "APPROVAL_REQUIRED", message: installed.message };
+    return { settled: true, ok: false, status: 409, code: "APPROVAL_REQUIRED", message: installed.message };
   }
   // A digest that changed during the fetch, or a policy that now forbids it, is a refusal; anything else a failure.
   const refusedCodes = new Set(["DIGEST_MISMATCH", "DIRECTORY_SOURCE_CHANGED", "POLICY_REFUSED", "NOT_IN_DIRECTORY", "PARTS_NOT_OFFERED"]);
   audit(refusedCodes.has(installed.code) ? "refused" : "failed", { code: installed.code });
   // The approval stays granted - the person did approve - and the install's own refusal is the answer, unchanged.
-  return { ok: false, status: installed.status, code: installed.code, message: installed.message };
+  return { settled: true, ok: false, status: installed.status, code: installed.code, message: installed.message };
+}
+
+export interface ExpiredInstall {
+  approvalId: string;
+  description: string;
+  packageId: string;
+  /** Set for a question a capability gap raised, so that conversation goes on. */
+  gap?: GapAsk;
 }
 
 /**
@@ -335,9 +363,9 @@ export async function decideInstallApproval(
 export function expireInstallApprovals(
   deps: Pick<PackageInstallDeps, "runtime" | "conductor">,
   rows: readonly { approval_id: string; operation_description: string }[],
-): { approvalId: string; description: string }[] {
+): ExpiredInstall[] {
   const { runtime } = deps;
-  const settled: { approvalId: string; description: string }[] = [];
+  const settled: ExpiredInstall[] = [];
   for (const row of rows) {
     const asked = findInstallApprovalRequest(runtime.db, runtime.identity.nodeId, row.approval_id);
     if (asked === undefined) continue;
@@ -346,7 +374,12 @@ export function expireInstallApprovals(
       .run(row.approval_id);
     if (Number(changed.changes) === 0) continue;
     auditInstallApproval(deps, { approvalId: row.approval_id, ...asked, result: "expired" });
-    settled.push({ approvalId: row.approval_id, description: row.operation_description });
+    settled.push({
+      approvalId: row.approval_id,
+      description: row.operation_description,
+      packageId: asked.packageId,
+      ...(asked.gap === undefined ? {} : { gap: asked.gap }),
+    });
   }
   return settled;
 }

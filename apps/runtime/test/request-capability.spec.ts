@@ -17,6 +17,7 @@ import { allRows, latestMessages } from "@clarkcant/storage";
 import { INSTALL_APPROVAL_STREAM, packageInstallDepsOf } from "../src/application/package-install.ts";
 import { acquisitionOptionFor, leastReachFirst } from "../src/capability-gap-plan.ts";
 import { queryCapabilityGraph } from "../src/capability-graph.ts";
+import { sweepExpired } from "../src/expiry-notices.ts";
 import { handleRequest, type GatewayDeps, type GatewayResponse } from "../src/gateway.ts";
 import { createRequestCapabilityTool } from "../src/request-capability-tool.ts";
 import { SURFACE_HEADER } from "../src/routes/http.ts";
@@ -251,6 +252,88 @@ describe("asking to close a capability gap", () => {
     await ask(conversationId, { packageId: "com.example.absent" });
 
     expect(await waiting()).toEqual([]);
+  });
+});
+
+describe("what follows an answer", () => {
+  const continuations = (conversationId: string): number =>
+    latestMessages(services.runtime.db, conversationId, 50).filter((message) => "hostWritten" in (message as object)).length;
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
+
+  async function asked() {
+    const conversationId = await conversation();
+    await ask(conversationId);
+    return { conversationId, item: await onlyQuestion() };
+  }
+
+  it("happens once, however often the decision is sent again", async () => {
+    const { conversationId, item } = await asked();
+
+    const both = await Promise.all([decide(item.approvalId, "granted"), decide(item.approvalId, "granted")]);
+    expect((await decide(item.approvalId, "granted")).status).toBe(409);
+    await vi.waitFor(() => expect(continuations(conversationId)).toBe(1), { timeout: 20_000 });
+    await settle();
+
+    expect(both.map((answer) => answer.status).sort()).toEqual([200, 409]);
+    expect(continuations(conversationId)).toBe(1);
+    expect(saidIn(conversationId)).not.toContain("không thành công");
+  });
+
+  it("closes a question whose listing changed, so it can be asked again", async () => {
+    const { conversationId, item } = await asked();
+    writeIndex([entry({ declaredReach: { browserTokens: [], secrets: [], origins: [{ origin: "https://api.example.com", purpose: "Reads." }] } })]);
+
+    expect(codeOf(await decide(item.approvalId, "granted"))).toBe("REACH_CHANGED");
+
+    expect(approvalDecision(item.approvalId)).toBe("expired");
+    await vi.waitFor(() => expect(saidIn(conversationId)).toContain("đã thay đổi"), { timeout: 20_000 });
+    expect(await ask(conversationId)).toContain("Đã hỏi");
+  });
+
+  it("binds the yes to the connection scopes and purposes shown, not only to what is reached", async () => {
+    const connection = (scope: string) => ({
+      browserTokens: [],
+      secrets: [],
+      origins: [],
+      connections: [
+        { provider: "example.calendar", displayName: "Calendar", scopes: [{ scope, purpose: "Reads events." }], endpoints: ["https://api.example.com"] },
+      ],
+    });
+    writeIndex([entry({ declaredReach: connection("events.read") })]);
+    const { item } = await asked();
+    writeIndex([entry({ declaredReach: connection("events.write") })]);
+
+    expect(codeOf(await decide(item.approvalId, "granted"))).toBe("REACH_CHANGED");
+    expect(installedVersions()).toEqual([]);
+  });
+
+  it("does not put a denied package to the person again", async () => {
+    const { conversationId, item } = await asked();
+    await decide(item.approvalId, "denied");
+    await vi.waitFor(() => expect(continuations(conversationId)).toBe(1), { timeout: 20_000 });
+
+    expect(await ask(conversationId)).toContain("không hỏi lại");
+    expect((await tool(conversationId).execute({ need: "agenda", goal: "Show next week" })).text).not.toContain("Đã hỏi");
+    expect(await waiting()).toEqual([]);
+  });
+
+  it("goes on when nobody answers in time, without asking again by itself", async () => {
+    const { conversationId } = await asked();
+
+    sweepExpired(services, new Date(Date.now() + 11 * 60_000).toISOString() as Instant);
+
+    await vi.waitFor(() => expect(saidIn(conversationId)).toContain("đã hết hạn"), { timeout: 20_000 });
+    expect(await ask(conversationId)).toContain("không hỏi lại");
+  });
+
+  it("writes a no into the conversation when an emergency stop holds turns back", async () => {
+    const { conversationId, item } = await asked();
+    expect((await call("POST", "/stop", {})).status).toBeLessThan(300);
+
+    expect((await decide(item.approvalId, "denied")).status).toBe(200);
+
+    await vi.waitFor(() => expect(saidIn(conversationId)).toContain("Đang dừng khẩn cấp"), { timeout: 20_000 });
+    expect(continuations(conversationId)).toBe(0);
   });
 });
 
