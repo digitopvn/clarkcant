@@ -184,6 +184,7 @@ describe("the /usage card", () => {
     expect(five.note).toContain("Subscription allowance");
     expect(five.note).toContain("Source: Anthropic rate-limit response headers");
     expect(row(body.rows, "anthropic:10080").label).toBe("Anthropic · Weekly limit: unknown");
+    expect(row(body.rows, "anthropic:10080").note).toBe("There is no reading for the current sign-in.");
   });
 
   it("says a failed read is unavailable and why, and never invents a limit for API billing or an unsupported provider", async () => {

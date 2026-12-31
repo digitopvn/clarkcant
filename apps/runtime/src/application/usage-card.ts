@@ -170,7 +170,7 @@ export async function usageCardBody(input: {
       return {
         rowId,
         label: `${name}: ${failure === undefined ? say("chưa rõ", "unknown") : say("không đọc được", "unavailable")}`.slice(0, 300),
-        note: failure === undefined ? say("Nhà cung cấp chưa báo số này kể từ khi node khởi động.", "The provider has not reported this since the node started.") : failureWords(failure),
+        note: failure === undefined ? say("Chưa có số nào cho lần đăng nhập hiện tại.", "There is no reading for the current sign-in.") : failureWords(failure),
         ...(failure === undefined ? {} : { badge: failureBadge(failure) }),
         actions: [],
       };

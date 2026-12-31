@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
 
+import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 
 import { RealPiAdapter } from "../src/real.ts";
@@ -154,4 +155,22 @@ describe("RealPiAdapter.onProviderSignal over Codex's WebSocket", () => {
     ]);
     expect(signals).toContainEqual({ providerId: "openai-codex", account, status: 429, headers: {} });
   }, 60_000);
+});
+
+describe("RealPiAdapter.providerBilling", () => {
+  it("answers without an account when reading the credential does not finish in time", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "clarkcant-signal-"));
+    writeFileSync(join(dir, "auth.json"), JSON.stringify({ anthropic: { type: "api_key", key: "test-only-key" } }));
+    vi.stubEnv("PI_CODING_AGENT_DIR", dir);
+    const hung = vi.spyOn(ModelRuntime.prototype, "getAuth").mockImplementation(() => new Promise(() => undefined));
+    try {
+      const billing = await new RealPiAdapter({ cwd: dir, accountTimeoutMs: 20 }).providerBilling();
+      expect(hung).toHaveBeenCalled();
+      expect(billing.find((entry) => entry.providerId === "anthropic")).toEqual({ providerId: "anthropic", name: expect.any(String), billing: "api" });
+    } finally {
+      hung.mockRestore();
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
 });

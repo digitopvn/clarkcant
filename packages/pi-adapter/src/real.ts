@@ -174,6 +174,9 @@ import { withSelfWord } from "./self-word.ts";
 import { providerErrorReason } from "./provider-error.ts";
 
 export interface RealPiAdapterOptions {
+  /** How long reading a provider's current credential may take before it counts as unknown. Default 3 s. */
+  accountTimeoutMs?: number;
+
   /** Told what each provider response said about rate limits (`ProviderSignal`). */
   onProviderSignal?: (signal: ProviderSignal) => void;
 
@@ -542,13 +545,23 @@ export class RealPiAdapter implements PiAdapter {
    * so a refreshed token counts as new. Nothing when it cannot be read.
    */
   async #accountOf(sdk: SdkModule, providerId: string): Promise<string | undefined> {
+    let timer: NodeJS.Timeout | undefined;
     try {
-      const resolved = await (await this.#runtime(sdk)).getAuth(providerId);
+      // Reading may refresh an expired token over the network, which has no time limit of its own. The refresh is left
+      // to finish; only the wait for it ends.
+      const resolved = await Promise.race([
+        (await this.#runtime(sdk)).getAuth(providerId),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), this.#options.accountTimeoutMs ?? 3_000);
+        }),
+      ]);
       const secret = resolved?.auth.apiKey ?? resolved?.auth.headers?.["authorization"] ?? resolved?.auth.headers?.["Authorization"];
       if (typeof secret !== "string" || secret === "") return undefined;
       return createHash("sha256").update(codexAccountId(secret) ?? secret).digest("hex").slice(0, 16);
     } catch {
       return undefined;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
