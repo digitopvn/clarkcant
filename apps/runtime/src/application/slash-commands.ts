@@ -25,7 +25,9 @@ import { type WorkView, nodeWork } from "../work-supervisor.ts";
 import { CHANGELOG_FALLBACK_URL, changelogCard, readChangelog } from "./changelog.ts";
 import { composeFeedback, feedbackComposeCard } from "./product-feedback.ts";
 import { usageCardBody } from "./usage-card.ts";
+import { capabilityRow } from "./capability-rows.ts";
 import { queryCapabilityGraph } from "../capability-graph.ts";
+import { boundProjectRequest } from "../scheduled-project-scope.ts";
 
 /**
  * The host's answers to the composer's slash commands.
@@ -232,7 +234,7 @@ export async function answerSlashCommand(
     case "policy":
       return policyAnswer(services, input.at, say, card);
     case "capabilities":
-      return capabilitiesAnswer(services, input.typed.argument, input.at, say, card);
+      return capabilitiesAnswer(services, input.typed.argument, input.at, locale, say, card);
     case "processes":
       return processesAnswer(services, input.conversationId, say, card);
     case "automations":
@@ -578,19 +580,26 @@ function automationsAnswer(services: SlashServices, currentId: string, say: Say,
   const rows: Row[] = listed.slice(0, 60).map(({ intent, recentRuns }) => {
     const paused = intent.state === "paused";
     const last = recentRuns[0];
-    const state = paused ? "active" : "paused";
+    const state = paused ? ("active" as const) : ("paused" as const);
+    // A scheduled project edit resumes only while the message that asked for it can still be read as the owner's.
+    const resumable = intent.localProjectRequest === undefined ||
+      boundProjectRequest({ db, nodeId: services.runtime.identity.nodeId }, intent.conversationId, intent.principalId, intent.localProjectRequest.messageId);
+    const why = say(
+      "Không chạy lại được từ đây: không còn đọc được tin nhắn đã yêu cầu việc này. Hãy nhờ Clark đặt lại.",
+      "Cannot be resumed here: the message that asked for it can no longer be read. Ask Clark to set it up again.",
+    );
+    const lastRun = last === undefined
+      ? say("Chưa chạy lần nào", "Has not run yet")
+      : say(`Lần cuối: ${RUN_WORDS[last.state].vi}, ${shortTime(last.createdAt)}`, `Last run: ${RUN_WORDS[last.state].en}, ${shortTime(last.createdAt)}`);
     return {
       rowId: intent.intentId,
       label: clip(intent.summary, 300),
-      note: clip(
-        last === undefined
-          ? say("Chưa chạy lần nào", "Has not run yet")
-          : say(`Lần cuối: ${RUN_WORDS[last.state].vi}, ${shortTime(last.createdAt)}`, `Last run: ${RUN_WORDS[last.state].en}, ${shortTime(last.createdAt)}`),
-        500,
-      ),
+      note: clip(resumable ? lastRun : `${lastRun} · ${why}`, 500),
       badge: paused ? { text: say("tạm dừng", "paused"), tone: "warning" } : { text: say("đang bật", "on"), tone: "success" },
       actions: [
-        { actionId: "toggle", label: paused ? say("Chạy lại", "Resume") : say("Tạm dừng", "Pause"), tone: "primary", action: { kind: "set-automation", intentId: intent.intentId, state } },
+        ...(paused && !resumable
+          ? []
+          : [{ actionId: "toggle", label: paused ? say("Chạy lại", "Resume") : say("Tạm dừng", "Pause"), tone: "primary" as const, action: { kind: "set-automation" as const, intentId: intent.intentId, state, ...(resumable ? {} : { resumable: false as const }) } }]),
         { actionId: "remove", label: say("Xoá", "Remove"), tone: "danger", action: { kind: "set-automation", intentId: intent.intentId, state: "removed" } },
         ...(intent.conversationId === currentId || getConversation(db, intent.conversationId) === undefined
           ? []
@@ -821,6 +830,7 @@ async function capabilitiesAnswer(
   services: SlashServices,
   need: string,
   at: () => Instant,
+  locale: Locale,
   say: (vi: string, en: string) => string,
   card: (command: SlashCommand, fields: Omit<CommandCard, "type" | "owner" | "cardId" | "command" | "updatedAt">) => CommandCard,
 ): Promise<SlashCommandAnswer> {
@@ -848,8 +858,7 @@ async function capabilitiesAnswer(
       ...(detail === "" ? {} : { detail }),
       rows: answer.candidates.map((candidate) => ({
         rowId: candidate.candidateId,
-        label: candidate.title,
-        note: `${candidate.provenance.origin}: ${candidate.summary}`.slice(0, 500),
+        ...capabilityRow(candidate, locale),
         badge: { text: state[candidate.availability], tone: candidate.availability === "available" ? "success" : "neutral" },
         actions: [],
       })),

@@ -1,3 +1,7 @@
+import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { afterAll, describe, expect, it } from "vitest";
 
 import {
@@ -13,9 +17,9 @@ import {
 } from "@clarkcant/contracts";
 import { registerCapability } from "@clarkcant/core";
 import { CONTROLLED_CODE_TASK } from "@clarkcant/project-work";
-import { messagesSince } from "@clarkcant/storage";
+import { messagesSince, upsertProject } from "@clarkcant/storage";
 
-import { DEFAULT_DISCOVERY_BUDGET, queryCapabilityGraph, searchCapabilityGraph } from "../src/capability-graph.ts";
+import { DEFAULT_DISCOVERY_BUDGET, queryCapabilityGraph, redactHostPaths, searchCapabilityGraph } from "../src/capability-graph.ts";
 import { createFindCapabilitiesTool } from "../src/capability-graph-tool.ts";
 import { call, identityOf, pair, tokenFor } from "./live-nodes.ts";
 import { allow, conversation, meshNodes } from "./mesh-nodes.ts";
@@ -82,6 +86,8 @@ describe("the resource and capability graph", () => {
       ?.blocks.find((block) => block.type === "command-card") as CommandCard;
     expect(card.rows.map((row) => row.label)).toContain("calendar.events.read@1");
     expect(card.rows.every((row) => row.actions.length === 0)).toBe(true);
+    // In a Vietnamese session a row says what it is in Vietnamese, not in the graph's own English or internal names.
+    expect(card.rows.map((row) => row.note).join("\n")).not.toMatch(/\bpi\b|dprov_|A capability|Built into/u);
   }, 60_000);
 
   it("shows a paired node's allowance as that node's claim, and never serves the graph to a peer", async () => {
@@ -103,6 +109,26 @@ describe("the resource and capability graph", () => {
     const refused = await call(worker, "/capabilities/graph", { token: tokenFor(asker, worker) });
     expect(refused.status).toBe(401);
   }, 90_000);
+
+  it("redacts machine paths from a service's error and lists approved projects without theirs", async () => {
+    expect(redactHostPaths("spawn /home/zed/My Tools/bin/server ENOENT, see '/var/x y/log'")).not.toMatch(/zed|Tools|var/u);
+    expect(redactHostPaths(String.raw`cannot open C:\Users\zed\server.js`)).not.toContain("zed");
+    expect(redactHostPaths("at file:///home/zed/a.js or https://example.com/a/b, try /capabilities")).toBe(
+      "at [path] or https://example.com/a/b, try /capabilities",
+    );
+    const node = await nodes.start("graph-projects");
+    const nodeId = identityOf(node).nodeId;
+    const inside = join(node.root, "demo-app");
+    mkdirSync(inside);
+    for (const [projectId, path] of [["proj_inside", inside], ["proj_outside", tmpdir()]] as const) {
+      upsertProject(node.services.runtime.db, {
+        projectId, nodeId, name: projectId, path, kind: "repository", aliases: [], markers: [], mtime: 0, indexedAt: now(),
+      } as never);
+    }
+    const listed = (await graph(node, "?furthest=local&limit=100")).candidates.filter((candidate) => candidate.form === "project");
+    expect(listed.map((candidate) => candidate.title)).toEqual(["proj_inside"]);
+    expect(JSON.stringify(listed)).not.toContain(node.root);
+  }, 60_000);
 
   it("keeps to its bounds and says which source did not answer", async () => {
     const candidate = (name: string): CapabilityCandidate => ({

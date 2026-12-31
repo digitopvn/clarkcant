@@ -52,7 +52,7 @@ import { type PeerCapabilityAnswer, capabilityWarning, describePeerCapabilities 
 import { containingRoot, ownedResources } from "./preflight.ts";
 import { GITHUB_SELF_LOGINS_PREFERENCE, GITHUB_SIGNAL_PATH, githubSelfLogins } from "./routes/github-signals.ts";
 import type { ProjectFinderDeps } from "./project-finder.ts";
-import { namedTimerFields, namedTimerProject, ownerProjectRequest } from "./scheduled-project-scope.ts";
+import { namedTimerFields, namedTimerProject, boundProjectRequest, ownerProjectRequest } from "./scheduled-project-scope.ts";
 import { WEBHOOK_SIGNAL_PATH_PREFIX } from "./routes/webhook-signals.ts";
 import type { TaskDispatcher } from "./task-dispatch.ts";
 
@@ -503,7 +503,13 @@ function handing(deps: AutomationToolDeps) {
  * written again, a scheduled project's owner check, and the service told to look again. The one path for the agent's
  * tool and the person's own button.
  */
-export function changeAutomation(deps: AutomationToolDeps, intentId: string, change: AutomationChange): { ok: boolean; text: string } {
+export function changeAutomation(
+  deps: AutomationToolDeps,
+  intentId: string,
+  change: AutomationChange,
+  /** `personPressed`: the owner's own button on the person-only route, never a model's call. */
+  pressed: { personPressed?: boolean } = {},
+): { ok: boolean; text: string } {
   const { serviceDeps, delegationDeps, handOver } = handing(deps);
   const listed = listAutomations({ db: deps.db }, deps.principalId).find((entry) => entry.intent.intentId === intentId);
   const current = listed?.intent;
@@ -512,7 +518,12 @@ export function changeAutomation(deps: AutomationToolDeps, intentId: string, cha
   if (current?.namedProject && change.state === "paused" && (change.do || change.match)) {
     return { ok: false, text: "Pause the project timer and edit its instructions separately." };
   }
-  if (current?.localProjectRequest && change.state !== "removed" && change.state !== "paused") {
+  // Resume changes nothing about what runs, so the owner's press keeps the request the schedule was bound to.
+  const resumedByPerson = pressed.personPressed === true && change.state === "active" && !change.do && !change.match &&
+    current?.localProjectRequest !== undefined &&
+    boundProjectRequest(deps, current.conversationId, deps.principalId, current.localProjectRequest.messageId);
+  if (resumedByPerson) change.localProjectRequest = current?.localProjectRequest;
+  if (!resumedByPerson && current?.localProjectRequest && change.state !== "removed" && change.state !== "paused") {
     const request = current.conversationId === deps.conversationId &&
       projectRequest(deps, current.schedule, change.do ?? current.do);
     if (!request) return { ok: false, text: "Change this scheduled project from its original conversation as the local owner." };

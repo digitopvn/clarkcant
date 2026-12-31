@@ -153,7 +153,13 @@ export const commandCardActionSchema = z.discriminatedUnion("kind", [
   /** Stops one piece of running or waiting work, through `POST /work/{workId}/cancel`, as the panel's Stop does. */
   z.strictObject({ kind: z.literal("stop-work"), workId: idSchema }),
   /** Pauses, resumes or removes an automation, through `POST /automations/{intentId}/state`. */
-  z.strictObject({ kind: z.literal("set-automation"), intentId: idSchema, state: z.enum(["active", "paused", "removed"]) }),
+  z.strictObject({
+    kind: z.literal("set-automation"),
+    intentId: idSchema,
+    state: z.enum(["active", "paused", "removed"]),
+    /** Set on a Pause the card cannot undo, so no Resume is offered after it. */
+    resumable: z.literal(false).optional(),
+  }),
 ]);
 export type CommandCardAction = z.infer<typeof commandCardActionSchema>;
 

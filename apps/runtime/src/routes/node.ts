@@ -51,7 +51,7 @@ export interface NodeRouteDeps {
   services: Pick<
     NodeServices,
     "runtime" | "model" | "currentModel" | "modelCatalogue" | "extensions" | "piSettings" | "turnControl" | "providerAuth"
-    | "conductor" | "serviceHost" | "skills" | "codingAgents"
+    | "conductor" | "serviceHost" | "skills" | "codingAgents" | "projects"
   >;
   request: GatewayRequest;
   segments: string[];

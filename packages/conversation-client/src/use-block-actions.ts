@@ -576,14 +576,19 @@ export function commandPresses(deps: CommandPressDeps): CommandPresses {
         settleThis({ status: "pending" });
         void client.cancelWork(action.workId).then(
           // "requested" is not "stopped": the owner of the work has not confirmed its end.
-          (result) => settleThis({ status: "done", message: t(`commandCard.work.${result.outcome}`) }),
+          (result) =>
+            settleThis({
+              status: "done",
+              message: t(`commandCard.work.${result.outcome}`),
+              now: result.outcome === "requested" ? "stopping" : result.outcome === "already-ended" ? "ended" : "stopped",
+            }),
           (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.work.failed"), { reason: refusalReason(error) }) }),
         );
         return;
       case "set-automation":
         settleThis({ status: "pending" });
         void client.setAutomationState(action.intentId, action.state).then(
-          () => settleThis({ status: "done", message: t(`commandCard.automation.${action.state}`) }),
+          () => settleThis({ status: "done", message: t(`commandCard.automation.${action.state}`), now: action.state }),
           (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.automation.failed"), { reason: refusalReason(error) }) }),
         );
         return;

@@ -252,18 +252,19 @@ Khi đã bật giọng nói, hãy hỏi riêng “Đang làm tới đâu rồi?�
 
 ### Cái gì giúp được: capability graph
 
-Một truy vấn chỉ đọc trên những gì node đã biết, dành cho chủ node: capability đã đăng ký, tool của chính node, package đã cài cùng MCP server do chúng chạy, skill và extension của pi, coding agent cài trên máy, và những gì node đã ghép cặp cho biết là sẽ chạy cho node này. Tool `find_capabilities` của agent, `/capabilities <từ khóa>` trong ô soạn tin, `clarkcant capabilities <từ khóa>` và route này cùng hỏi một chỗ.
+Một truy vấn chỉ đọc trên những gì node đã biết, dành cho chủ node: capability đã đăng ký, tool của chính node, package đã cài cùng MCP server do chúng chạy, skill và extension của pi, project đã lập chỉ mục còn nằm trong thư mục được phép (chỉ tên, không đường dẫn), coding agent cài trên máy, và những gì node đã ghép cặp cho biết là sẽ chạy cho node này. Tool `find_capabilities` của agent, `/capabilities <từ khóa>` trong ô soạn tin, `clarkcant capabilities <từ khóa>` và route này cùng hỏi một chỗ.
 
 | Method | Đường dẫn | Kết quả |
 |---|---|---|
 | GET | `/capabilities/graph?need=&limit=&furthest=` | `{ version, need?, candidates, matched, providers }`. |
 
-- Mỗi ứng viên là một `CapabilityCandidate`: nguồn, dạng, mức sẵn sàng, readiness khi registry có lưu, những gì còn cần, và provenance (provider, origin, trust). Bản ghi của registry, tool, service và coding agent là `verified` (host tự quan sát); mô tả package và câu trả lời của peer là `publisher-claimed`; mục skill và extension là `unverified`.
-- Không gì trong câu trả lời cấp quyền, bật, kết nối hay cài đặt. Không đọc giá trị thiết lập, credential, token hay đường dẫn file vào đó, và đoạn văn bản giống secret được che đi.
+- Mỗi ứng viên là một `CapabilityCandidate`: nguồn, dạng, mức sẵn sàng, readiness khi registry có lưu, những gì còn cần, và provenance (provider, origin, trust). Bản ghi của registry, tool, service và coding agent là `verified` (host tự quan sát); mô tả package và câu trả lời của peer là `publisher-claimed`; mục skill và extension là `unverified`. Mục project là `verified`.
+- Không gì trong câu trả lời cấp quyền, bật, kết nối hay cài đặt. Không đọc giá trị thiết lập, credential, token hay đường dẫn file vào đó, và đoạn văn bản giống secret cùng đường dẫn trên máy (ví dụ trong lỗi của một service) được che đi.
 - `need` được so khớp theo từ, không phân biệt hoa thường và dấu tiếng Việt; đây không phải tìm kiếm ngữ nghĩa và không dịch. Bỏ trống thì liệt kê tất cả.
-- Giới hạn: mặc định tối đa 40 ứng viên (`limit`, tối đa 100), 8 giây, và `furthest` dừng ở một nguồn (`granted`, `local`, `runtime`, `peer`, `package`). `providers` cho biết nguồn nào đã trả lời, lỗi, quá giờ hoặc bị bỏ qua, để danh sách ngắn không bị hiểu là đầy đủ. Không quét thư mục nào.
+- Giới hạn: mặc định tối đa 40 ứng viên (`limit`, tối đa 100), 8 giây, và `furthest` dừng ở một nguồn (`granted`, `local`, `runtime`, `peer`, `package`). `providers` cho biết nguồn nào đã trả lời, lỗi, quá giờ hoặc bị bỏ qua, để danh sách ngắn không bị hiểu là đầy đủ. Không quét thư mục nào. Thẻ `/capabilities` nói loại của từng dòng bằng ngôn ngữ của người dùng; những gì package hay skill tự mô tả vẫn giữ nguyên lời của chúng.
 - Node đã ghép cặp không đọc được route này. Nó chỉ có `GET /peers/capabilities`, theo mức chủ node cho phép.
-- Chưa tìm: project và tài nguyên khác của máy, công cụ dòng lệnh cục bộ, plugin, skill hay MCP server bên trong runtime agent khác, Marketplace cùng các directory khác, và Internet.
+- Quan hệ giữa các mục (tài nguyên nào cung cấp gì) chưa được lưu hay trả về, ngoài `provides` và `location`.
+- Chưa tìm: tài nguyên khác của máy, công cụ dòng lệnh cục bộ, plugin, skill hay MCP server bên trong runtime agent khác, Marketplace cùng các directory khác, và Internet.
 
 ### Không gian làm việc, cảnh và tham chiếu
 
@@ -1410,7 +1411,7 @@ signal đã ghi từ trước, nên bên gửi có thử lại cũng không bao 
 `system` là của chính node và bị từ chối với `403 SOURCE_RESERVED`. Việc tự động được tạo và sửa trong hội thoại; người dùng
 cũng tạm dừng, chạy lại hoặc xoá được từ thẻ `/automations`. `GET /automations` chỉ để đọc.
 
-**Các lệnh liệt kê.** `/processes`, `/automations` và `/projects` trả lời bằng một thẻ của host: việc đang chạy hoặc đang chờ kèm nút Dừng (cũng có trong `/sessions`), việc tự động kèm Tạm dừng, Chạy lại và Xoá, và các dự án đã lập chỉ mục cùng thư mục được phép (chỉ đọc). `/inbox` và `/memory` mở hộp thư và phần Bộ nhớ trong Cài đặt. Nói hoặc gõ trọn một câu như "xem việc tự động" cũng được. Thẻ cho biết tình trạng tại lúc được hỏi.
+**Các lệnh liệt kê.** `/processes`, `/automations` và `/projects` trả lời bằng một thẻ của host: việc đang chạy hoặc đang chờ kèm nút Dừng (cũng có trong `/sessions`), việc tự động kèm Tạm dừng, Chạy lại và Xoá, và các dự án đã lập chỉ mục cùng thư mục được phép (chỉ đọc). `/inbox` và `/memory` mở hộp thư và phần Bộ nhớ trong Cài đặt. Nói hoặc gõ trọn một câu như "xem việc tự động" cũng được. Thẻ cho biết tình trạng tại lúc được hỏi. Nút Chạy lại của một việc sửa project theo lịch dùng được từ thẻ khi còn đọc được tin nhắn đã yêu cầu nó; nếu không, thẻ không đưa nút đó và nói lý do.
 
 ```bash
 curl -X POST localhost:8765/signals -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{

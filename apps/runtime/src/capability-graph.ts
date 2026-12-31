@@ -22,11 +22,12 @@ import {
   sourceWithinBudget,
 } from "@clarkcant/contracts";
 import { getCapability, listCapabilitySummaries, listInstalledPackages, packageProvidedCapabilities } from "@clarkcant/core";
-import { listPeers } from "@clarkcant/storage";
+import { listPeers, listProjects } from "@clarkcant/storage";
 
 import { readCodingAgents } from "./coding-agents/host.ts";
 import { ownerHostText } from "./host-text.ts";
 import { machineName } from "./machine-names.ts";
+import { inspectProjectDirectory } from "./project-finder.ts";
 import { installedManifest } from "./package-resources.ts";
 import { askPeerCapabilities } from "./peer-capabilities.ts";
 import { oneLine } from "./read-inbox-tool.ts";
@@ -38,7 +39,7 @@ import { nodeToolCatalogue } from "./tool-catalogue.ts";
  * The resource and capability graph: one question, "what could help with X?", over what this node already knows.
  *
  * Read-only. It is computed from the registry, the installed package generations, the tools and services running here,
- * what pi loads, the coding agents found installed and what paired nodes say they will run for this one. It keeps no
+ * what pi loads, the indexed projects still inside an approved folder, the coding agents found installed and what paired nodes say they will run for this one. It keeps no
  * second registry and scans no folder. A candidate is information: nothing here grants, enables or installs, and no
  * setting value, credential, token or file path is read into one.
  *
@@ -47,7 +48,7 @@ import { nodeToolCatalogue } from "./tool-catalogue.ts";
 
 export type CapabilityGraphServices = Pick<
   NodeServices,
-  "runtime" | "conductor" | "serviceHost" | "skills" | "extensions" | "codingAgents"
+  "runtime" | "conductor" | "serviceHost" | "skills" | "extensions" | "codingAgents" | "projects"
 >;
 
 export const DEFAULT_DISCOVERY_BUDGET: CapabilityQuery["budget"] = {
@@ -71,9 +72,26 @@ interface Gathered {
   note?: string;
 }
 
-/** Text someone else may have written, made one bounded line with anything secret-shaped removed. */
+/**
+ * Absolute paths on this machine or a paired one, quoted or not. A service's error carries them, and nothing that reads
+ * the graph needs them. A URL's own path is left as it is.
+ */
+const HOST_PATH = new RegExp(
+  [
+    String.raw`file:\/\/[^\s'"]+`,
+    String.raw`(?<=['"\x60])(?:~|[A-Za-z]:)?[\\/][^'"\x60]+(?=['"\x60])`,
+    String.raw`(?<![\w.:/\\-])(?:~|[A-Za-z]:)?(?:[\\/](?:[^\s\\/'"():,;]+(?: [^\s\\/'"():,;]+)*(?=[\\/])|[^\s\\/'"():,;]+)){2,}[\\/]?`,
+  ].join("|"),
+  "gu",
+);
+
+export function redactHostPaths(value: string): string {
+  return value.replace(HOST_PATH, "[path]");
+}
+
+/** Text someone else may have written, made one bounded line with anything secret-shaped or path-shaped removed. */
 function text(value: string, max: number, fallback: string): string {
-  const flat = oneLine(redactSecrets(value), max);
+  const flat = oneLine(redactHostPaths(redactSecrets(value)), max);
   return flat === "" ? fallback : flat;
 }
 
@@ -226,7 +244,7 @@ export function capabilityGraphProviders(services: CapabilityGraphServices, now:
       key: service.key,
       source: "package",
       form: "mcp-server",
-      title: service.key,
+      title: service.packageId,
       summary: `MCP server run by package ${service.packageId}: ${service.state}${service.reason === undefined ? "" : ` (${service.reason})`}`,
       ...(service.refs.length === 0 ? {} : { provides: service.refs.slice(0, 16) }),
       availability: service.state === "running" ? "available" : "unavailable",
@@ -262,6 +280,25 @@ export function capabilityGraphProviders(services: CapabilityGraphServices, now:
           trust: "unverified",
         })),
       ],
+    };
+  });
+
+  // Indexed projects that are still inside an approved folder. Nothing is scanned, and no path goes into a candidate.
+  const projects = provider("projects", ["local"], now, async () => {
+    const roots = services.projects.roots();
+    return {
+      drafts: listProjects(db, nodeId, 200)
+        .filter((project) => inspectProjectDirectory(roots, project.path).ok)
+        .map((project): Draft => ({
+          key: project.projectId,
+          source: "local",
+          form: "project",
+          title: project.name,
+          summary: "Project in an approved folder on this machine",
+          availability: "available",
+          location: here,
+          trust: "verified",
+        })),
     };
   });
 
@@ -319,7 +356,7 @@ export function capabilityGraphProviders(services: CapabilityGraphServices, now:
     };
   });
 
-  return [registered, tools, packages, mcpServers, pi, runtimes, peers];
+  return [registered, tools, packages, mcpServers, pi, projects, runtimes, peers];
 }
 
 /** Lower case without diacritics, so "lịch" and "lich" find each other. */

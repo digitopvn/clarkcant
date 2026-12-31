@@ -109,3 +109,45 @@ describe("list commands", () => {
     expect((await say("/processes")).card?.title).toBe("Running work");
   });
 });
+
+describe("a scheduled project edit on /automations", () => {
+  async function scheduled(): Promise<{ intentId: string; path: string }> {
+    await call("POST", "/conversations/conv_list/messages", { text: "every 60 minutes fix the typo in demo" });
+    const message = messagesSince(services.runtime.db, "conv_list", 0, 40).find((entry) => entry.role === "user");
+    const principalId = services.runtime.identity.ownerPrincipalId;
+    const created = createAutomation(
+      { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: () => AT as Instant, newId: services.conductor.newId },
+      {
+        principalId,
+        conversationId: "conv_list",
+        summary: "Fix typos",
+        do: { kind: "task", goal: "fix typos", resources: [{ kind: "repository", path: dir }], allowedCategories: ["read", "local-write"] },
+        schedule: { everyMinutes: 60 },
+        localProjectRequest: { version: 1, messageId: message?.messageId ?? "" },
+      },
+    );
+    expect(created.ok).toBe(true);
+    const intentId = created.ok ? created.intent.intentId : "";
+    return { intentId, path: `/automations/${intentId}/state` };
+  }
+
+  it("resumes on the owner's own press, keeping the request it was bound to", async () => {
+    const { path } = await scheduled();
+    expect((await call("POST", path, { state: "paused" })).status).toBe(200);
+    expect((await say("/automations")).card?.rows[0]?.actions.map((entry) => entry.actionId)).toContain("toggle");
+    expect((await call("POST", path, { state: "active" })).status).toBe(200);
+    const [listed] = listAutomations({ db: services.runtime.db }, services.runtime.identity.ownerPrincipalId);
+    expect(listed?.intent.state).toBe("active");
+    expect(listed?.intent.localProjectRequest).toBeDefined();
+  });
+
+  it("offers no Resume, and says why, once that message cannot be read", async () => {
+    const { path } = await scheduled();
+    expect((await call("POST", path, { state: "paused" })).status).toBe(200);
+    services.runtime.db.prepare("DELETE FROM messages WHERE conversation_id = ?").run("conv_list");
+    const row = (await say("/automations")).card?.rows[0];
+    expect(row?.actions.map((entry) => entry.actionId)).not.toContain("toggle");
+    expect(row?.note).toContain("Không chạy lại được");
+    expect((await call("POST", path, { state: "active" })).status).toBe(409);
+  });
+});

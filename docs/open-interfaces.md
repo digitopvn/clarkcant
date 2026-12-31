@@ -247,18 +247,19 @@ The app uses these two routes to inspect and stop work, as do `clarkcant work` a
 
 ### What could help: the capability graph
 
-One read-only query over what a node already knows, for its owner: registered capabilities, the node's own tools, installed packages and the MCP servers they run, pi skills and extensions, coding agents installed on the node, and what paired nodes say they will run for this one. The agent's `find_capabilities` tool, `/capabilities <words>` in the composer, `clarkcant capabilities <words>` and this route all ask it.
+One read-only query over what a node already knows, for its owner: registered capabilities, the node's own tools, installed packages and the MCP servers they run, pi skills and extensions, indexed projects still inside an approved folder (by name, never path), coding agents installed on the node, and what paired nodes say they will run for this one. The agent's `find_capabilities` tool, `/capabilities <words>` in the composer, `clarkcant capabilities <words>` and this route all ask it.
 
 | Method | Path | Result |
 |---|---|---|
 | GET | `/capabilities/graph?need=&limit=&furthest=` | `{ version, need?, candidates, matched, providers }`. |
 
-- Each candidate is a `CapabilityCandidate`: source, form, availability, readiness when the registry holds it, what it would still require, and provenance (provider, origin, trust). Registry, tool, service and coding-agent records are `verified` (the host's own observation); package descriptions and peer answers are `publisher-claimed`; skill and extension entries are `unverified`.
-- Nothing in an answer grants, enables, connects or installs anything. No setting value, credential, token or file path is read into it, and secret-shaped text is redacted.
+- Each candidate is a `CapabilityCandidate`: source, form, availability, readiness when the registry holds it, what it would still require, and provenance (provider, origin, trust). Registry, tool, service and coding-agent records are `verified` (the host's own observation); package descriptions and peer answers are `publisher-claimed`; skill and extension entries are `unverified`. Project entries are `verified`.
+- Nothing in an answer grants, enables, connects or installs anything. No setting value, credential, token or file path is read into it, and secret-shaped text and machine paths (in a service error, for one) are redacted.
 - `need` is matched by words, ignoring case and Vietnamese diacritics; it is not a semantic search and does not translate. Without it, everything is listed.
-- Bounds: at most 40 candidates by default (`limit`, up to 100), 8 seconds, and `furthest` stops at a source (`granted`, `local`, `runtime`, `peer`, `package`). `providers` says which source answered, failed, timed out or was skipped, so a short list is not read as a complete one. No folder is scanned.
+- Bounds: at most 40 candidates by default (`limit`, up to 100), 8 seconds, and `furthest` stops at a source (`granted`, `local`, `runtime`, `peer`, `package`). `providers` says which source answered, failed, timed out or was skipped, so a short list is not read as a complete one. No folder is scanned. The `/capabilities` card names each row's kind in the person's language; what a package or skill says about itself stays in its own words.
 - A paired node cannot read this route. It gets only `GET /peers/capabilities`, from its owner's allowance.
-- Not searched yet: projects and other host resources, local command-line tools, plugins, skills or MCP servers inside another agent runtime, the Marketplace and other directories, and the Internet.
+- Relationships between entries (which resource provides what) are not stored or returned beyond `provides` and `location`.
+- Not searched yet: other host resources, local command-line tools, plugins, skills or MCP servers inside another agent runtime, the Marketplace and other directories, and the Internet.
 
 ### Workspace, scenes and references
 
@@ -1387,7 +1388,7 @@ so a sender that retries never starts the work twice. `timer` and `system` sourc
 with `403 SOURCE_RESERVED`. Automations are created and edited in conversation; the person can also pause, resume or remove one from the `/automations` card. `GET /automations` only
 reads them.
 
-**List commands.** `/processes`, `/automations` and `/projects` answer with a host card: running or waiting work with Stop (also on `/sessions`), automations with Pause, Resume and Remove, and indexed projects with the approved folders (read only). `/inbox` and `/memory` open the inbox and Memory settings. A whole sentence such as "show my automations" asks the same, typed or spoken. The card is what was true when it was asked for.
+**List commands.** `/processes`, `/automations` and `/projects` answer with a host card: running or waiting work with Stop (also on `/sessions`), automations with Pause, Resume and Remove, and indexed projects with the approved folders (read only). `/inbox` and `/memory` open the inbox and Memory settings. A whole sentence such as "show my automations" asks the same, typed or spoken. The card is what was true when it was asked for. Resume on a scheduled project edit works from the card while the message that asked for it can still be read; otherwise the card offers no Resume and says why.
 
 ```bash
 curl -X POST localhost:8765/signals -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{

@@ -62,6 +62,7 @@ export const capabilityFormSchema = z.enum([
   "runtime",
   "browser",
   "computer",
+  "project",
 ]);
 export type CapabilityForm = z.infer<typeof capabilityFormSchema>;
 

@@ -14,7 +14,7 @@ export function createFindCapabilitiesTool(
     label: "Tìm khả năng có thể giúp",
     description:
       "Ask what already known here could help with a need: registered capabilities, this node's tools, installed " +
-      "packages and their MCP servers, pi skills and extensions, coding agents installed on this machine, and what " +
+      "packages and their MCP servers, pi skills and extensions, projects in approved folders, coding agents installed on this machine, and what " +
       "paired nodes will run for this one. Each result says where it came from and whether it is ready. Read-only: it " +
       "grants, enables and installs nothing, and it does not search the marketplace or the Internet " +
       "(search_directory searches the marketplace). Matching is by words, so say the need in the English words a " +

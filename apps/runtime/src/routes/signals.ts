@@ -104,6 +104,7 @@ function setAutomationState(deps: SignalRouteDeps, intentId: string): GatewayRes
     },
     intentId,
     { state: parsed.data.state },
+    { personPressed: true },
   );
   if (!changed.ok) {
     console.error(`automation ${intentId} was not changed: ${changed.text}`);
