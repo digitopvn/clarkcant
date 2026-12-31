@@ -255,19 +255,20 @@ Khi đã bật giọng nói, hãy hỏi riêng “Đang làm tới đâu rồi?�
 
 ### Cái gì giúp được: capability graph
 
-Một truy vấn chỉ đọc trên những gì node đã biết, dành cho chủ node: capability đã đăng ký, tool của chính node, package đã cài cùng MCP server do chúng chạy, skill và extension của pi, project đã lập chỉ mục còn nằm trong thư mục được phép (chỉ tên, không đường dẫn), coding agent cài trên máy, và những gì node đã ghép cặp cho biết là sẽ chạy cho node này. Tool `find_capabilities` của agent, `/capabilities <từ khóa>` trong ô soạn tin, `clarkcant capabilities <từ khóa>` và route này cùng hỏi một chỗ.
+Một truy vấn chỉ đọc trên những gì node đã biết, dành cho chủ node: capability đã đăng ký, tool của chính node, package đã cài cùng MCP server do chúng chạy, skill và extension của pi, project đã lập chỉ mục còn nằm trong thư mục được phép (chỉ tên, không đường dẫn), coding agent cài trên máy, và những gì node đã ghép cặp cho biết là sẽ chạy cho node này, cùng những gì các thư mục package đã cấu hình liệt kê. Tool `find_capabilities` của agent, `/capabilities <từ khóa>` trong ô soạn tin, `clarkcant capabilities <từ khóa>` và route này cùng hỏi một chỗ.
 
 | Method | Đường dẫn | Kết quả |
 |---|---|---|
 | GET | `/capabilities/graph?need=&limit=&furthest=` | `{ version, need?, candidates, matched, providers }`. |
 
 - Mỗi ứng viên là một `CapabilityCandidate`: nguồn, dạng, mức sẵn sàng, readiness khi registry có lưu, những gì còn cần, và provenance (provider, origin, trust). Bản ghi của registry, tool, service và coding agent là `verified` (host tự quan sát); mô tả package và câu trả lời của peer là `publisher-claimed`; mục skill và extension là `unverified`. Mục project là `verified`.
+- Mục từ thư mục (`dprov_directory`) lấy từ cùng thư mục tổng hợp mà `search_directory` đọc: Marketplace, các feed trong `CC_DIRECTORY_MARKETPLACES` và tệp `CC_DIRECTORY_INDEX`. Truy vấn graph chỉ đọc các bản sao đã có trên node và không bao giờ tải, nên nguồn chưa từng được tải sẽ không liệt kê gì và được đếm trong ghi chú của báo cáo; `search_directory` và việc cài đặt mới làm mới feed. Mỗi package chưa cài xuất hiện một lần, với mức `publisher-claimed`. `acquisition` chỉ có khi nguồn là phiên bản npm chính xác hoặc commit git qua https. Branch, khoảng phiên bản, host không tương thích hoặc, từ feed, tag git hay kho mã ở địa chỉ riêng tư viết trực tiếp sẽ cho `unavailable` kèm lý do, và `search_directory` không đưa nút Install cho các trường hợp từ feed hoặc không ghim phiên bản. Mục trỏ tới thư mục, và tag phiên bản trong tệp chỉ mục của bạn, được để cho `search_directory`. Tên miền không được phân giải ở bước này. Việc cài đặt vẫn đi qua thẻ Install của `search_directory`, nơi nguồn được phân giải lại và digest được kiểm tra.
 - Không gì trong câu trả lời cấp quyền, bật, kết nối hay cài đặt. Không đọc giá trị thiết lập, credential, token hay đường dẫn file vào đó, và đoạn văn bản giống secret cùng đường dẫn trên máy (ví dụ trong lỗi của một service) được che đi.
 - `need` được so khớp theo từ, không phân biệt hoa thường và dấu tiếng Việt; đây không phải tìm kiếm ngữ nghĩa và không dịch. Bỏ trống thì liệt kê tất cả.
-- Giới hạn: mặc định tối đa 40 ứng viên (`limit`, tối đa 100), 8 giây, và `furthest` dừng ở một nguồn (`granted`, `local`, `runtime`, `peer`, `package`). `providers` cho biết nguồn nào đã trả lời, lỗi, quá giờ hoặc bị bỏ qua, để danh sách ngắn không bị hiểu là đầy đủ. Không quét thư mục nào. Thẻ `/capabilities` nói loại của từng dòng bằng ngôn ngữ của người dùng; những gì package hay skill tự mô tả vẫn giữ nguyên lời của chúng.
+- Giới hạn: mặc định tối đa 40 ứng viên (`limit`, tối đa 100), 8 giây, và `furthest` dừng ở một nguồn (`granted`, `local`, `runtime`, `peer`, `package`, `directory`; mặc định là tất cả). `providers` cho biết nguồn nào đã trả lời, lỗi, quá giờ hoặc bị bỏ qua, để danh sách ngắn không bị hiểu là đầy đủ. Không quét thư mục nào. Thẻ `/capabilities` nói loại của từng dòng bằng ngôn ngữ của người dùng; những gì package hay skill tự mô tả vẫn giữ nguyên lời của chúng.
 - Node đã ghép cặp không đọc được route này. Nó chỉ có `GET /peers/capabilities`, theo mức chủ node cho phép.
 - Quan hệ giữa các mục (tài nguyên nào cung cấp gì) chưa được lưu hay trả về, ngoài `provides` và `location`.
-- Chưa tìm: tài nguyên khác của máy, công cụ dòng lệnh cục bộ, plugin, skill hay MCP server bên trong runtime agent khác, Marketplace cùng các directory khác, và Internet.
+- Chưa tìm: tài nguyên khác của máy, công cụ dòng lệnh cục bộ, plugin, skill hay MCP server bên trong runtime agent khác, endpoint MCP/WebMCP, tài liệu OpenAPI, registry của công cụ dòng lệnh và Internet. Tag và branch git chưa được phân giải thành commit.
 
 ### Không gian làm việc, cảnh và tham chiếu
 
