@@ -11,7 +11,6 @@ import {
   type Principal,
   type Signal,
   type TaskRecord,
-  type TaskResource,
   SIGNAL_PAYLOAD_MAX_BYTES,
   automationScheduleSchema,
   envelopeWidening,
@@ -472,7 +471,6 @@ export function prepareIntentRun(
   let task = getTask(deps.db, run.taskId);
   // Checked on every attempt, against what the task already recorded when there is one: a retry runs that, not the
   // request as it reads now. A task past dispatch is left alone; refusing it here could not stop what it did.
-  let checked: TaskResource[] | undefined;
   if (intent.envelope !== undefined && (task === undefined || ["queued", "resolving", "waiting_capability", "dispatched"].includes(task.state))) {
     const reach = actionEnvelope(
       deps.nodeId,
@@ -480,7 +478,6 @@ export function prepareIntentRun(
       task?.resources ?? action.resources,
       task?.origin?.kind === "persistent" ? task.origin.allowedCategories : action.allowedCategories,
     );
-    checked = reach.resources;
     const widening = envelopeWidening(reach, intent.envelope);
     if (widening.length > 0) {
       if (task !== undefined) cancelTask(deps, task.taskId);
@@ -496,8 +493,8 @@ export function prepareIntentRun(
       goal: (context.trigger === undefined ? action.goal : `${action.goal}\n\n${context.trigger}`).slice(0, 4000),
       principal,
       origin: taskOrigin(intent, run, action, context.sourceRef),
-      // The paths that were just checked are the ones run, so a link pointed elsewhere afterwards changes nothing.
-      resources: checked ?? action.resources,
+      // Kept as the person named them; the dispatcher follows and checks them again when the work starts.
+      resources: action.resources,
     });
   }
 

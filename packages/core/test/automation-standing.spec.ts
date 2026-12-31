@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -135,26 +135,29 @@ describe("the envelope a standing task is held to", () => {
     expect(prepareIntentRun(deps(), due())).toMatchObject({ kind: "refused" });
   });
 
-  it("gives the task the paths that were checked, so a later retarget does not move it", () => {
+  it("keeps the folder as named on the task, and refuses a retry once its link leads elsewhere", () => {
     mkdirSync(join(root, "real"));
     mkdirSync(join(root, "other"));
     symlinkSync(join(root, "real"), join(root, "given"), "junction");
     create(schedule, task(join(root, "given")));
     const run = due();
-    prepareIntentRun(deps(), run);
-    rmSync(join(root, "given"));
+    expect(prepareIntentRun(deps(), run).kind).toBe("parked");
+    expect(getTask(db, run.taskId)?.resources).toEqual([{ kind: "folder", path: join(root, "given"), access: "read" }]);
+    unlinkSync(join(root, "given"));
     symlinkSync(join(root, "other"), join(root, "given"), "junction");
-    expect(getTask(db, run.taskId)?.resources).toEqual([{ kind: "folder", path: realpathSync.native(join(root, "real")), access: "read" }]);
-    expect(prepareIntentRun(deps(), run).kind).not.toBe("refused");
+    expect(prepareIntentRun(deps(), run).kind).toBe("refused");
   });
 
   it("refuses to set up a folder it could not hold a run to", () => {
     symlinkSync(join(root, "gone"), join(root, "dangling"), "junction");
-    let deep = root;
-    for (let i = 0; i < 5; i += 1) deep = join(deep, "d".repeat(220));
-    mkdirSync(deep, { recursive: true });
-    symlinkSync(deep, join(root, "short"), "junction");
-    for (const path of [join(root, "dangling"), join(root, "short")]) {
+    if (process.platform !== "darwin") {
+      let deep = root;
+      for (let i = 0; i < 5; i += 1) deep = join(deep, "d".repeat(220));
+      mkdirSync(deep, { recursive: true });
+      symlinkSync(deep, join(root, "short"), "junction");
+    }
+    // macOS cannot make a path past its own 1024-byte limit, so only the dangling link can be set up there.
+    for (const path of process.platform === "darwin" ? [join(root, "dangling")] : [join(root, "dangling"), join(root, "short")]) {
       expect(createAutomation(deps(), { principalId: PRINCIPAL, conversationId: "conv_1", summary: "s", schedule, do: task(path) }))
         .toMatchObject({ ok: false, code: "AUTOMATION_INVALID" });
     }
