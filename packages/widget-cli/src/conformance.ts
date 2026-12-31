@@ -19,7 +19,7 @@ import { FORBIDDEN_API_SURFACE, acceptBridgeMessage, createWidgetRuntime, type M
 import { createFrameSession } from "@clarkcant/widget-host";
 import { auditFrame, evaluateDetach, type FrameFacts } from "./dev-shell.ts";
 
-import { REQUIRED_FIXTURES, readPackage, type WidgetPackage } from "@clarkcant/core";
+import { REQUIRED_FIXTURES, installedSignalSources, readPackage, type WidgetPackage } from "@clarkcant/core";
 import { semanticDocWithinLimits } from "./dev-semantic.ts";
 import { validateDeclaredWidgetEventSchema } from "./dev-composition.ts";
 import { readServiceSimulator } from "./service-simulator.ts";
@@ -179,6 +179,23 @@ export function packageIdChecks(pkg: WidgetPackage): ConformanceCheck[] {
   ];
 }
 
+/** Each signal source is read by the node's own reader, so an author learns here what a node would not host. */
+function signalSourceChecks(root: string, manifest: Partial<PackageManifest>): ConformanceCheck[] {
+  const declared = (manifest.facets ?? []).filter((facet) => facet.kind === "signal-source");
+  if (declared.length === 0) return [];
+  const read = installedSignalSources({ source: { kind: "local", path: root } });
+  return declared.map((facet) => {
+    const problem = read.ok ? read.problems.find((item) => item.facetId === facet.id)?.message : read.message;
+    return {
+      id: `schema.signal-source.${facet.id}`,
+      group: "schema",
+      name: `${facet.id}: the signal source can be hosted`,
+      status: problem === undefined ? "pass" : "fail",
+      detail: problem ?? `${facet.entry} declares how a delivery is verified and read`,
+    };
+  });
+}
+
 export function runConformance(root: string, options: { frames?: FrameFacts } = {}): ConformanceReport {
   const frames = options.frames;
   const pkg = readPackage(root);
@@ -198,6 +215,10 @@ export function runConformance(root: string, options: { frames?: FrameFacts } = 
   checks.push(...savedTools);
   // A package of saved tools alone is a whole package: there is no widget to check. Any other part is checked as ever.
   if (savedTools.length > 0 && pkg.manifest.facets.every((facet) => facet.kind === "saved-tools")) return finish(root, checks);
+  const signalSources = pkg.problems.length > 0 ? [] : signalSourceChecks(root, pkg.manifest);
+  checks.push(...signalSources);
+  // The same for a package of signal sources alone.
+  if (signalSources.length > 0 && pkg.manifest.facets.every((facet) => facet.kind === "signal-source")) return finish(root, checks);
 
   if (pkg.problems.length > 0 || pkg.facets.length === 0) {
     // Nothing else can be checked against a package that cannot be read, and inventing results would be worse.

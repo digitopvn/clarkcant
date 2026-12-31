@@ -351,6 +351,30 @@ export function openApiDocument(): Record<string, unknown> {
           },
         },
       },
+      "/signals/package/{packageId}/{source}": {
+        post: {
+          summary: "A delivery to a signal source an installed package declares",
+          description:
+            "The provider's own JSON, verified instead of the bearer token: HMAC-SHA256 of the raw body in the header and " +
+            "prefix the package declares, with the secret the person stored for this source. The package declares which " +
+            "fields are read; no package code runs. Recorded as package.<packageId>.<source>.<event>, deduplicated on the " +
+            "event's id. A source that is not installed or has no secret set is not found. Bodies over 256 KiB are refused " +
+            "with 413.",
+          security: [],
+          parameters: [
+            { name: "packageId", in: "path", required: true, schema: { type: "string" } },
+            { name: "source", in: "path", required: true, schema: { type: "string", pattern: "^[a-z0-9][a-z0-9_-]{0,31}$" } },
+          ],
+          responses: {
+            "202": ok("Recorded: { signalId, duplicate: false }"),
+            "200": ok("A redelivery: { signalId, duplicate: true }, or an event the source does not yield: { ignored: true }"),
+            "400": ok("DELIVERY_INVALID: the body is not what the source declares"),
+            "401": ok("SIGNATURE_INVALID: missing or wrong signature; nothing is recorded"),
+            "404": ok("SIGNAL_SOURCE_UNKNOWN: no such installed source, or no secret is set for it"),
+            "413": ok("PAYLOAD_TOO_LARGE"),
+          },
+        },
+      },
       "/automations": {
         get: {
           summary: "The standing requests set up in conversation, each with what it did lately",

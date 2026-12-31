@@ -107,6 +107,7 @@ có thể thay đổi. Phần cốt lõi của bề mặt ổn định là:
 | POST | `/signals` | `{ source, topic, subject?, payload, occurredAt, dedupeKey, provenance? }` — báo một việc vừa xảy ra; `202` đã ghi, `200` đã ghi từ trước |
 | POST | `/signals/github` | một lần giao webhook của GitHub, ký bằng webhook secret thay cho token — xem bên dưới |
 | POST | `/signals/webhook/{source}` | `{ id, topic, payload?, subject?, occurredAt? }` ký bằng secret của nguồn đó thay cho token — xem bên dưới |
+| POST | `/signals/package/{packageId}/{source}` | lượt gửi của nhà cung cấp tới nguồn tín hiệu của một package đã cài, ký bằng secret của nguồn đó — xem bên dưới |
 | GET | `/automations` | – những việc tự động đã đặt trong hội thoại, kèm các lần chạy gần nhất |
 | POST | `/automations/{intentId}/state` | `{ state: active \| paused \| removed }` – chỉ người dùng |
 | GET | `/suggestions?language=vi\|en` | – những gì gợi ý ở màn hình bắt đầu, viết theo `language`, hoặc theo ngôn ngữ giao diện đã lưu nếu không có |
@@ -1465,6 +1466,9 @@ SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | sed '
 curl -X POST localhost:8765/signals/webhook/deploys -H 'content-type: application/json' \
   -H "x-signature-256: sha256=$SIG" -d "$BODY"
 ```
+
+<a id="package-signal-sources"></a>
+Một package đã cài có thể khai báo nguồn tín hiệu ([widgets and extensions](widgets-and-extensions.vi.md#signal-sources)). Lượt gửi của nguồn đi tới `POST /signals/package/{packageId}/{source}`, không cần token của node: JSON riêng của nhà cung cấp, ký bằng HMAC-SHA256 trong header và tiền tố mà package khai báo. Node ghi `package.<packageId>.<source>.<event>`, khử trùng theo id của sự kiện lấy từ phần thân đã ký. Nó trả `202` khi đã ghi, `200` cho lượt gửi lại hoặc sự kiện mà nguồn không phát, `401` khi chữ ký sai, `404` khi không có nguồn đó hoặc chưa đặt secret, và `413` khi vượt 256 KiB.
 
 Một node đã ghép cặp báo cho node kia biết việc vừa xảy ra bằng `POST /peers/{nodeId}/signals` `{ id, topic, payload?,
 subject?, occurredAt? }` trên gateway của chính nó, với token của chính nó. Signal được xếp vào outbox và chuyển tới peer

@@ -106,6 +106,7 @@ The core of the stable surface is:
 | POST | `/signals` | `{ source, topic, subject?, payload, occurredAt, dedupeKey, provenance? }` — something happened; `202` recorded, `200` already recorded |
 | POST | `/signals/github` | a GitHub webhook delivery, signed with the webhook secret instead of the token — see below |
 | POST | `/signals/webhook/{source}` | `{ id, topic, payload?, subject?, occurredAt? }` signed with that source's secret instead of the token — see below |
+| POST | `/signals/package/{packageId}/{source}` | a provider's delivery to an installed package's signal source, signed with that source's secret — see below |
 | GET | `/automations` | – the standing requests set up in conversation, each with its recent runs |
 | POST | `/automations/{intentId}/state` | `{ state: active \| paused \| removed }` – person only |
 | GET | `/suggestions?language=vi\|en` | – what to offer on the start screen, written in `language`, or in the saved interface language without it |
@@ -1442,6 +1443,9 @@ SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | sed '
 curl -X POST localhost:8765/signals/webhook/deploys -H 'content-type: application/json' \
   -H "x-signature-256: sha256=$SIG" -d "$BODY"
 ```
+
+<a id="package-signal-sources"></a>
+An installed package can declare a signal source ([widgets and extensions](widgets-and-extensions.md#signal-sources)). Its deliveries go to `POST /signals/package/{packageId}/{source}`, without the node's token: the provider's own JSON, signed with HMAC-SHA256 in the header and prefix the package declares. The node records `package.<packageId>.<source>.<event>`, deduplicated on the event's own id from the signed body. It answers `202` when recorded, `200` for a resend or an event the source does not yield, `401` for a bad signature, `404` when no such source is installed or no secret is set, and `413` over 256 KiB.
 
 A paired node tells another what happened with `POST /peers/{nodeId}/signals` `{ id, topic, payload?, subject?,
 occurredAt? }` on its own gateway, with its own token. The signal is queued in the outbox and carried to the peer as a

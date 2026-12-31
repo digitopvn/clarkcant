@@ -38,6 +38,7 @@ export * from "./installed-themes.ts";
 export * from "./artifact-kinds.ts";
 export * from "./installed-artifact-kinds.ts";
 export * from "./installed-saved-tools.ts";
+export * from "./installed-signal-sources.ts";
 export * from "./installed-instructions.ts";
 export * from "./coordination.ts";
 export * from "./shell-words.ts";

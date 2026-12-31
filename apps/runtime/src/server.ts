@@ -82,7 +82,7 @@ export function bodyLimitForPath(path: string): number | undefined {
   if (ARTIFACT_PICK_PATH.test(path)) return ATTACHMENT_UPLOAD_BODY_LIMIT;
   if (ARTIFACT_WIDGET_PATH.test(path)) return ARTIFACT_CHUNK_BODY_LIMIT;
   if (path === "/signals/github") return GITHUB_WEBHOOK_BODY_LIMIT;
-  if (path.startsWith("/signals/webhook/")) return SIGNED_WEBHOOK_BODY_LIMIT;
+  if (path.startsWith("/signals/webhook/") || path.startsWith("/signals/package/")) return SIGNED_WEBHOOK_BODY_LIMIT;
   if (WORKSPACE_PATH.test(path)) return WORKSPACE_LIMITS.requestBytes;
   if (SAVED_TOOLS_PATH.test(path)) return SAVED_TOOL_BODY_LIMIT;
   if (DESKTOP_SHOT_PATH.test(path)) return DESKTOP_SHOT_BODY_LIMIT;
