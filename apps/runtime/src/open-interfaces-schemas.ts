@@ -76,6 +76,21 @@ function convertAll(): Converted {
   return { components, responseRefs, requestRefs };
 }
 
+/** A route's query object as parameters. One the prose already describes keeps its wording. */
+function withQuery(written: Json[], query: z.ZodObject): Json[] {
+  const converted = z.toJSONSchema(query, { io: "input", unrepresentable: "any" }) as {
+    properties?: Record<string, Json>;
+    required?: string[];
+  };
+  const added = Object.entries(converted.properties ?? {})
+    .filter(([name]) => !written.some((parameter) => parameter.in === "query" && parameter.name === name))
+    .map(([name, property]) => {
+      const { description, ...schema } = property;
+      return { name, in: "query", required: converted.required?.includes(name) === true, schema, ...(description === undefined ? {} : { description }) };
+    });
+  return [...written, ...added];
+}
+
 let cached: Converted | undefined;
 
 export function withRouteSchemas(paths: Record<string, Record<string, Json>>): {
@@ -98,12 +113,18 @@ export function withRouteSchemas(paths: Record<string, Record<string, Json>>): {
       .map((name) => ({ name, in: "path", required: true, schema: { type: "string" } }));
     if (missing.length > 0 || parameters.length > 0) entry.parameters = [...missing, ...parameters];
 
+    if (operation.query !== undefined) entry.parameters = withQuery((entry.parameters as Json[] | undefined) ?? [], operation.query);
     if (operation.request !== undefined) {
       const body = (entry.requestBody as Json | undefined) ?? {};
       entry.requestBody = {
         ...body,
+        // An empty body reads as `{}`, so a body is required only where `{}` would be refused.
+        required: !operation.request.safeParse({}).success,
         content: { "application/json": { schema: refTo(requestRefs.get(operation.request) as string) } },
       };
+    } else if (operation.noBody === true) {
+      delete entry.requestBody;
+      entry["x-no-request-body"] = true;
     }
     if (operation.peer === true) entry.security = [{ peer: [] }];
 

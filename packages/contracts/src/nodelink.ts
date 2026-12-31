@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { jsonObject } from "./any-json.ts";
 
 import { dataClassSchema, type DataClass } from "./data-class.ts";
 import { instantSchema, sequenceSchema, type Instant } from "./primitives.ts";
@@ -210,7 +211,7 @@ export const peerEnvelopeSchema = z.strictObject({
   sourceSequence: sequenceSchema,
   sentAt: instantSchema,
   /** Mandatory per-kind runtime validation. Never passed through unvalidated. */
-  payload: z.record(z.string(), z.unknown()),
+  payload: jsonObject,
 });
 export type PeerEnvelope = z.infer<typeof peerEnvelopeSchema>;
 

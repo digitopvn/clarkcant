@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { jsonObject } from "./any-json.ts";
 
 import { effectCategorySchema, instantSchema, type Instant } from "./primitives.ts";
 import { capabilityRefSchema } from "./grants.ts";
@@ -485,7 +486,7 @@ export const actionInvocationSchema = z
     actionBindingId: z.string().min(1).max(128),
     expectedRevision: z.int().nonnegative(),
     expectedBindingDigest: z.string().min(1).max(120),
-    input: z.record(z.string(), z.unknown()),
+    input: jsonObject,
     /**
      * Client-generated so a double click produces one accepted effect. Ids starting with `view-state:` are the node's
      * own (`VIEW_STATE_RECORD_PREFIX`) and are refused.

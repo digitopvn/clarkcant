@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { jsonObject } from "./any-json.ts";
 
 import { effectCategorySchema, instantSchema } from "./primitives.ts";
 import { taskResourceSchema } from "./tasks.ts";
@@ -44,7 +45,7 @@ export const signalInputSchema = z
       })
       .strict()
       .optional(),
-    payload: z.record(z.string(), z.unknown()),
+    payload: jsonObject,
     occurredAt: instantSchema,
     /** The same fact delivered twice carries the same key, and is recorded once. */
     dedupeKey: z.string().min(1).max(300),

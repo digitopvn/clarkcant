@@ -18,7 +18,12 @@ import { bootNodeServices, type NodeServices } from "../src/services.ts";
  * path the node's route modules match is in it, and what the node really answers fits the schema it publishes.
  */
 
-type Operation = { responses: Record<string, { content?: Record<string, { schema?: Record<string, unknown> }> }> };
+type Content = Record<string, { schema?: Record<string, unknown> }>;
+type Operation = {
+  parameters?: { name: string; in: string }[];
+  requestBody?: { content?: Content };
+  responses: Record<string, { content?: Content }>;
+};
 const document = openApiDocument() as unknown as {
   paths: Record<string, Record<string, Operation>>;
   components: { schemas: Record<string, unknown> };
@@ -49,6 +54,78 @@ describe("the OpenAPI document", () => {
       }
     }
     expect(stubs).toEqual([]);
+  });
+
+  it("leaves no schema unsaid at any depth of an answer or a body", () => {
+    const untyped: string[] = [];
+    const annotations = new Set(["description", "title", "default", "readOnly"]);
+    const visit = (schema: unknown, at: string): void => {
+      if (schema === null || typeof schema !== "object") return;
+      const node = schema as Record<string, unknown>;
+      if (node["x-any-json"] === true) return;
+      const said = Object.keys(node).filter((key) => !annotations.has(key));
+      const properties = node.properties as Record<string, unknown> | undefined;
+      const open = node.additionalProperties;
+      if (said.length === 0) untyped.push(at);
+      // An object or array that says nothing about what is inside it.
+      if (node.type === "object" && properties === undefined && node.additionalProperties === undefined) untyped.push(at);
+      if (node.type === "array" && node.items === undefined && node.prefixItems === undefined) untyped.push(at);
+      for (const [name, value] of Object.entries(properties ?? {})) visit(value, `${at}.${name}`);
+      // A loose object keeps `{}` here so a route may add a field; a record with no named members has to type its values.
+      if (typeof open === "object" && (properties === undefined || Object.keys(open ?? {}).length > 0)) visit(open, `${at}.*`);
+      if (node.items !== undefined) visit(node.items, `${at}[]`);
+      for (const key of ["anyOf", "oneOf", "allOf", "prefixItems"]) {
+        for (const [index, member] of ((node[key] as unknown[] | undefined) ?? []).entries()) visit(member, `${at}|${String(index)}`);
+      }
+    };
+    for (const [name, schema] of Object.entries(document.components.schemas)) visit(schema, name);
+    for (const [path, methods] of Object.entries(document.paths)) {
+      for (const [method, operation] of Object.entries(methods)) {
+        for (const [type, content] of Object.entries(operation.requestBody?.content ?? {})) {
+          if (type === "application/json") visit(content.schema, `${method} ${path} body`);
+        }
+        for (const [status, response] of Object.entries(operation.responses)) {
+          const schema = response.content?.["application/json"]?.schema;
+          if (status.startsWith("2") && schema !== undefined) visit(schema, `${method} ${path} ${status}`);
+        }
+      }
+    }
+    expect(untyped).toEqual([]);
+  });
+
+  it("says for every write whether it reads a body, and publishes that", () => {
+    const unsaid: string[] = [];
+    for (const [path, methods] of Object.entries(document.paths)) {
+      for (const [method, operation] of Object.entries(methods)) {
+        const declared = API_OPERATIONS.find((entry) => entry.method === method && entry.path === path);
+        const write = method === "post" || method === "put" || method === "patch";
+        if (write && (declared === undefined || (declared.request === undefined) === (declared.noBody !== true))) {
+          unsaid.push(`${method} ${path}: exactly one of request and noBody`);
+        }
+        if ((declared?.request !== undefined) !== (operation.requestBody !== undefined)) unsaid.push(`${method} ${path}: requestBody`);
+      }
+    }
+    expect(unsaid).toEqual([]);
+  });
+
+  it("publishes every query parameter a route module names", () => {
+    const published = new Set(
+      Object.values(document.paths).flatMap((methods) =>
+        Object.values(methods).flatMap((operation) => (operation.parameters ?? []).filter((p) => p.in === "query").map((p) => p.name)),
+      ),
+    );
+    const source = fileURLToPath(new URL("../src/routes/", import.meta.url));
+    const missing = new Set<string>();
+    for (const file of readdirSync(source)) {
+      if (file.includes("fixture")) continue;
+      const text = readFileSync(join(source, file), "utf8");
+      for (const [, dotted, quoted] of text.matchAll(/(?:\brequest\.query|(?<![\w.])query)(?:\.([A-Za-z]\w*)|\["(\w+)"\])/g)) {
+        const name = dotted ?? quoted ?? "";
+        // `query.success` and `query.data` are a parsed query object, and `query.length` the text typed into a search.
+        if (!["success", "data", "length"].includes(name) && !published.has(name)) missing.add(`${name} in ${file}`);
+      }
+    }
+    expect([...missing]).toEqual([]);
   });
 
   it("names every path segment the route modules match", () => {
@@ -110,6 +187,51 @@ describe("what the node answers", () => {
   afterAll(() => {
     services.runtime.close();
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("reads no body or query parameter the table does not declare", async () => {
+    const undeclared = new Set<string>();
+    // Read before the method is looked at and then ignored, so there is nothing for a caller to send.
+    const ignored = (where: string): boolean =>
+      (where.includes(" /saved-tools/{toolId}") && where.endsWith("query version")) || where === "post /search/sessions: query q";
+    for (const operation of API_OPERATIONS) {
+      if (operation.peer === true) continue;
+      const path = operation.path.replace("{conversationId}", conversationId).replace(/\{[^}]+\}/g, "missing");
+      const where = `${operation.method} ${operation.path}`;
+      const known = Object.keys(operation.query?.shape ?? {});
+      const query = new Proxy({} as Record<string, string>, {
+        get: (_target, name) => {
+          if (typeof name === "string" && !known.includes(name)) undeclared.add(`${where}: query ${name}`);
+          return undefined;
+        },
+      });
+      await handleRequest(gateway, {
+        method: operation.method.toUpperCase(),
+        path,
+        query,
+        headers: { authorization: `Bearer ${services.runtime.identity.localToken}` },
+        get body(): string {
+          if (operation.request === undefined) undeclared.add(`${where}: body`);
+          // Refused by every route that parses it, so probing a write changes nothing.
+          return operation.request === undefined && operation.noBody !== true ? "" : "not json";
+        },
+      });
+    }
+    expect([...undeclared].filter((where) => !ignored(where))).toEqual([]);
+  });
+
+  it("carries the references an ask_clark call names to the message it sends", async () => {
+    const references = { version: 1, items: [{ kind: "conversation", conversationId: "conv_missing", label: "gone" }] };
+    const answered = await send("POST", "/mcp", {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "ask_clark", arguments: { text: "look at this", conversationId, references } },
+    });
+    // The message route checks them, so a reference that does not hold refuses the call, naming the reason.
+    const result = (answered.body as { result: { isError?: boolean; content: { text: string }[] } }).result;
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("REFERENCE_NOT_AVAILABLE");
   });
 
   it("answers every documented read with its schema", async () => {
