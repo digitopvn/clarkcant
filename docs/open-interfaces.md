@@ -244,6 +244,21 @@ The app uses these two routes to inspect and stop work, as do `clarkcant work` a
 | GET | `/work` | List work on this node. Use its exact `workId` to stop one item. A terminal with no command running in it carries `idle: true`. |
 | POST | `/work/{id}/cancel` | `200 { workId, outcome }` with `requested`, `stopped`, `dequeued` or `already-ended`. `requested` means the owner accepted the signal. Refresh the work list or task status to confirm the outcome. An unknown ID returns `404 WORK_NOT_FOUND`. Multiple owners return `409 WORK_AMBIGUOUS` without signalling any of them. An unconfirmed request returns `409 WORK_STOP_FAILED`. |
 
+### What could help: the capability graph
+
+One read-only query over what a node already knows, for its owner: registered capabilities, the node's own tools, installed packages and the MCP servers they run, pi skills and extensions, coding agents installed on the node, and what paired nodes say they will run for this one. The agent's `find_capabilities` tool, `/capabilities <words>` in the composer, `clarkcant capabilities <words>` and this route all ask it.
+
+| Method | Path | Result |
+|---|---|---|
+| GET | `/capabilities/graph?need=&limit=&furthest=` | `{ version, need?, candidates, matched, providers }`. |
+
+- Each candidate is a `CapabilityCandidate`: source, form, availability, readiness when the registry holds it, what it would still require, and provenance (provider, origin, trust). Registry, tool, service and coding-agent records are `verified` (the host's own observation); package descriptions and peer answers are `publisher-claimed`; skill and extension entries are `unverified`.
+- Nothing in an answer grants, enables, connects or installs anything. No setting value, credential, token or file path is read into it, and secret-shaped text is redacted.
+- `need` is matched by words, ignoring case and Vietnamese diacritics; it is not a semantic search and does not translate. Without it, everything is listed.
+- Bounds: at most 40 candidates by default (`limit`, up to 100), 8 seconds, and `furthest` stops at a source (`granted`, `local`, `runtime`, `peer`, `package`). `providers` says which source answered, failed, timed out or was skipped, so a short list is not read as a complete one. No folder is scanned.
+- A paired node cannot read this route. It gets only `GET /peers/capabilities`, from its owner's allowance.
+- Not searched yet: projects and other host resources, local command-line tools, plugins, skills or MCP servers inside another agent runtime, the Marketplace and other directories, and the Internet.
+
 ### Workspace, scenes and references
 
 A workspace holds scenes, and a scene arranges things that live elsewhere: a conversation, a task, background work, a
@@ -2583,6 +2598,7 @@ with `node apps/cli/src/main.ts` or `pnpm clarkcant`.
 | `clarkcant conversations` / `new [title]` | list conversations, or start one |
 | `clarkcant read <id> [--window latest\|oldest] [--after <n>] [--before <n>] [--limit <n>]` | one page of a conversation, the newest unless another is asked for |
 | `clarkcant inbox` | what waits for you, and the notices; approvals are decided in the app |
+| `clarkcant capabilities [words] [--limit n]` | what is already here that could help with those words |
 | `clarkcant work [--all] [-c <id>]` / `work stop <workId>` | background work, or stop one piece of it |
 | `clarkcant answer <conversationId> <questionId> [text] [--option <id>]... [--yes \| --no]` | answers a question Clark asked, recorded as given by a program. Refused, with nothing sent, in a shell Clark started |
 | `clarkcant stop` | emergency stop; new automations and tasks wait until resumed |

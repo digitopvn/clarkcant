@@ -249,6 +249,21 @@ Khi đã bật giọng nói, hãy hỏi riêng “Đang làm tới đâu rồi?�
 | GET | `/work` | Liệt kê công việc trên máy này. Dùng đúng `workId` trong danh sách để dừng một việc. Terminal không có lệnh nào đang chạy mang `idle: true`. |
 | POST | `/work/{id}/cancel` | Trả về `200 { workId, outcome }` với `requested`, `stopped`, `dequeued` hoặc `already-ended`. `requested` cho biết bên thực thi đã nhận yêu cầu. Đọc lại danh sách công việc hoặc trạng thái tác vụ để xác nhận kết quả. Mã không tồn tại trả về `404 WORK_NOT_FOUND`. Nếu mã trùng, máy trả về `409 WORK_AMBIGUOUS` và không gửi lệnh dừng. Nếu không xác nhận được yêu cầu, máy trả về `409 WORK_STOP_FAILED`. |
 
+### Cái gì giúp được: capability graph
+
+Một truy vấn chỉ đọc trên những gì node đã biết, dành cho chủ node: capability đã đăng ký, tool của chính node, package đã cài cùng MCP server do chúng chạy, skill và extension của pi, coding agent cài trên máy, và những gì node đã ghép cặp cho biết là sẽ chạy cho node này. Tool `find_capabilities` của agent, `/capabilities <từ khóa>` trong ô soạn tin, `clarkcant capabilities <từ khóa>` và route này cùng hỏi một chỗ.
+
+| Method | Đường dẫn | Kết quả |
+|---|---|---|
+| GET | `/capabilities/graph?need=&limit=&furthest=` | `{ version, need?, candidates, matched, providers }`. |
+
+- Mỗi ứng viên là một `CapabilityCandidate`: nguồn, dạng, mức sẵn sàng, readiness khi registry có lưu, những gì còn cần, và provenance (provider, origin, trust). Bản ghi của registry, tool, service và coding agent là `verified` (host tự quan sát); mô tả package và câu trả lời của peer là `publisher-claimed`; mục skill và extension là `unverified`.
+- Không gì trong câu trả lời cấp quyền, bật, kết nối hay cài đặt. Không đọc giá trị thiết lập, credential, token hay đường dẫn file vào đó, và đoạn văn bản giống secret được che đi.
+- `need` được so khớp theo từ, không phân biệt hoa thường và dấu tiếng Việt; đây không phải tìm kiếm ngữ nghĩa và không dịch. Bỏ trống thì liệt kê tất cả.
+- Giới hạn: mặc định tối đa 40 ứng viên (`limit`, tối đa 100), 8 giây, và `furthest` dừng ở một nguồn (`granted`, `local`, `runtime`, `peer`, `package`). `providers` cho biết nguồn nào đã trả lời, lỗi, quá giờ hoặc bị bỏ qua, để danh sách ngắn không bị hiểu là đầy đủ. Không quét thư mục nào.
+- Node đã ghép cặp không đọc được route này. Nó chỉ có `GET /peers/capabilities`, theo mức chủ node cho phép.
+- Chưa tìm: project và tài nguyên khác của máy, công cụ dòng lệnh cục bộ, plugin, skill hay MCP server bên trong runtime agent khác, Marketplace cùng các directory khác, và Internet.
+
 ### Không gian làm việc, cảnh và tham chiếu
 
 Một không gian làm việc gồm các cảnh, và mỗi cảnh sắp xếp những thứ nằm ở nơi khác: một cuộc trò chuyện, một tác vụ, một
@@ -2612,6 +2627,7 @@ các tệp cục bộ theo một hợp đồng mở, còn `backup` và `status -
 | `clarkcant conversations` / `new [title]` | liệt kê hội thoại, hoặc bắt đầu một hội thoại |
 | `clarkcant read <id> [--window latest\|oldest] [--after <n>] [--before <n>] [--limit <n>]` | một trang hội thoại, mặc định là trang mới nhất |
 | `clarkcant inbox` | những gì đang chờ bạn và các thông báo; approval được quyết định trong ứng dụng |
+| `clarkcant capabilities [từ khóa] [--limit n]` | những gì đang có có thể giúp với các từ đó |
 | `clarkcant work [--all] [-c <id>]` / `work stop <workId>` | công việc chạy nền, hoặc dừng một việc |
 | `clarkcant answer <conversationId> <questionId> [text] [--option <id>]... [--yes \| --no]` | trả lời câu hỏi Clark đã hỏi, được ghi nhận là do chương trình trả lời. Trong shell do Clark mở, lệnh bị từ chối và không gửi gì |
 | `clarkcant stop` | dừng khẩn cấp; việc tự động và tác vụ mới chờ đến khi được cho chạy lại |

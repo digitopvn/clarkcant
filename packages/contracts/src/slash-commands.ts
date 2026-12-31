@@ -37,6 +37,9 @@ import { instantSchema } from "./primitives.ts";
  *
  * `/policy` lists the permissions the person asked to have remembered, each with a button that revokes it.
  *
+ * `/capabilities <words>` lists what is already known here that could help with those words (`/capabilities`: all of
+ * it), each with where it came from and whether it is ready: the same query Clark's own `find_capabilities` asks.
+ *
  * The node is the one place that decides what a command means; the composer offers the same list after `/`, so a
  * command is something a person can find rather than something they have to know.
  */
@@ -59,6 +62,7 @@ export const SLASH_COMMANDS = [
   "library",
   "policy",
   "usage",
+  "capabilities",
 ] as const;
 export const slashCommandSchema = z.enum(SLASH_COMMANDS);
 export type SlashCommand = z.infer<typeof slashCommandSchema>;

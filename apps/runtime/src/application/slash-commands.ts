@@ -24,6 +24,7 @@ import { nodeWork } from "../work-supervisor.ts";
 import { CHANGELOG_FALLBACK_URL, changelogCard, readChangelog } from "./changelog.ts";
 import { composeFeedback, feedbackComposeCard } from "./product-feedback.ts";
 import { usageCardBody } from "./usage-card.ts";
+import { queryCapabilityGraph } from "../capability-graph.ts";
 
 /**
  * The host's answers to the composer's slash commands.
@@ -35,7 +36,7 @@ import { usageCardBody } from "./usage-card.ts";
  */
 
 type Locale = "vi" | "en";
-type SlashServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "turnControl" | "providerAuth" | "currentModel" | "feedbackGithub" | "widgetDev" | "model" | "modelCatalogue" | "usage">;
+type SlashServices = Pick<NodeServices, "runtime" | "conductor" | "serviceHost" | "skills" | "extensions" | "codingAgents" | "search" | "turnControl" | "providerAuth" | "currentModel" | "feedbackGithub" | "widgetDev" | "model" | "modelCatalogue" | "usage">;
 
 export interface SlashCommandAnswer {
   text: string;
@@ -65,6 +66,7 @@ const NOTES: Record<SlashCommand, Record<Locale, string>> = {
   library: { vi: "Mở thư viện những gì bạn và Clark đã tạo", en: "Open the library of what you and Clark made" },
   usage: { vi: "Xem mức dùng và giới hạn của nhà cung cấp", en: "See usage and provider limits" },
   policy: { vi: "Xem và thu hồi các quyền đã nhớ", en: "See and revoke remembered permissions" },
+  capabilities: { vi: "Xem thứ gì đang có có thể giúp: /capabilities lịch", en: "See what is here that could help: /capabilities calendar" },
 };
 
 /** What the composer's picker says beside a command, in the person's language. */
@@ -221,6 +223,8 @@ export async function answerSlashCommand(
     }
     case "policy":
       return policyAnswer(services, input.at, say, card);
+    case "capabilities":
+      return capabilitiesAnswer(services, input.typed.argument, input.at, say, card);
   }
 }
 
@@ -679,4 +683,49 @@ async function providersAnswer(services: SlashServices, command: "login" | "logo
 /** `2026-10-05 14:03` from an instant: enough to tell conversations apart, without a locale's clock. */
 function shortTime(instant: string): string {
   return instant.slice(0, 16).replace("T", " ");
+}
+
+/** A command card's rows are bounded; what is past them is counted, not dropped in silence. */
+const CAPABILITY_ROWS = 40;
+
+/** `/capabilities [words]`: the capability graph's answer, as a card with nothing on it that grants or installs. */
+async function capabilitiesAnswer(
+  services: SlashServices,
+  need: string,
+  at: () => Instant,
+  say: (vi: string, en: string) => string,
+  card: (command: SlashCommand, fields: Omit<CommandCard, "type" | "owner" | "cardId" | "command" | "updatedAt">) => CommandCard,
+): Promise<SlashCommandAnswer> {
+  const answer = await queryCapabilityGraph(services, { need, limit: CAPABILITY_ROWS }, at);
+  const shown = answer.candidates.length;
+  const state = {
+    available: say("sẵn sàng", "ready"),
+    "needs-enable": say("cần bật", "needs enabling"),
+    "needs-connection": say("cần kết nối", "needs a connection"),
+    "needs-acquisition": say("cần cài", "needs installing"),
+    unavailable: say("chưa dùng được", "not usable now"),
+  } as const;
+  const incomplete = answer.providers.some((report) => report.state === "failed" || report.state === "timed-out" || report.note !== undefined);
+  const detail = [
+    ...(answer.matched > shown ? [say(`Còn ${String(answer.matched - shown)} mục nữa không hiện.`, `${String(answer.matched - shown)} more not shown.`)] : []),
+    ...(incomplete ? [say("Một vài nguồn chưa trả lời, nên danh sách có thể thiếu.", "Some sources did not answer, so this may be incomplete.")] : []),
+  ].join(" ");
+  return {
+    text:
+      shown === 0
+        ? say("Không thấy thứ gì đang có khớp với các từ đó.", "Nothing here matches those words.")
+        : say(`Có ${String(answer.matched)} mục đang biết có thể giúp.`, `${String(answer.matched)} known things could help.`),
+    card: card("capabilities", {
+      title: say("Thứ có thể giúp", "What could help"),
+      ...(detail === "" ? {} : { detail }),
+      rows: answer.candidates.map((candidate) => ({
+        rowId: candidate.candidateId,
+        label: candidate.title,
+        note: `${candidate.provenance.origin}: ${candidate.summary}`.slice(0, 500),
+        badge: { text: state[candidate.availability], tone: candidate.availability === "available" ? "success" : "neutral" },
+        actions: [],
+      })),
+      ...(shown === 0 ? { empty: say("Thử từ khác, hoặc gõ /capabilities để xem tất cả.", "Try other words, or type /capabilities to see everything.") } : {}),
+    }),
+  };
 }
