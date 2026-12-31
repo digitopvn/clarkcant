@@ -23,6 +23,7 @@ export * from "./preferences.ts";
 export * from "./coding-agent-activity.ts";
 export * from "./coding-agent-changes.ts";
 export * from "./coding-agents.ts";
+export * from "./skill-evolution.ts";
 export * from "./decision-provider.ts";
 export * from "./protocol.ts";
 export * from "./errors.ts";
