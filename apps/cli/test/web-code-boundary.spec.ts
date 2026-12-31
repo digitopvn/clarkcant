@@ -83,7 +83,8 @@ describe("clarkcant web code, run as a process", () => {
       fallbackCwd: () => dir,
     } as unknown as Parameters<typeof createRunCommandTool>[0]);
     const result = await tool.execute({ command: `env -u ${AGENT_SHELL_VARIABLE} clarkcant web code`, cwd: dir });
-    expect(result["text"]).toContain("Chỉ người dùng mới lấy được mã đăng nhập");
+    expect(result["text"]).toContain("Only the user can get a browser sign-in code");
+    expect(result["text"]).toContain("code=PERSON_ONLY");
     expect(result["hostCard"]).toBeUndefined();
     expect(minted).not.toHaveBeenCalled();
   });
