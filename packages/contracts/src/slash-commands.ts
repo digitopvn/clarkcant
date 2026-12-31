@@ -42,6 +42,9 @@ import { instantSchema } from "./primitives.ts";
  *
  * `/policy` lists the permissions the person asked to have remembered, each with a button that revokes it.
  *
+ * `/improvements` lists what keeps going wrong, with how often and what might help. It only reads; nothing is changed.
+ * The list is read when the card is drawn and is not stored in the message, so it never outlives its records.
+ *
  * `/capabilities <words>` lists what is already known here that could help with those words (`/capabilities`: all of
  * it), each with where it came from and whether it is ready: the same query Clark's own `find_capabilities` asks.
  *
@@ -73,6 +76,7 @@ export const SLASH_COMMANDS = [
   "projects",
   "inbox",
   "memory",
+  "improvements",
 ] as const;
 export const slashCommandSchema = z.enum(SLASH_COMMANDS);
 export type SlashCommand = z.infer<typeof slashCommandSchema>;
@@ -87,6 +91,11 @@ const LIST_SENTENCES: readonly (readonly [SlashCommand, RegExp])[] = [
     /^(?:(?:show|list|open)(?: me)?(?: my| the)? (?:processes|running work|running jobs)|what(?: is|'s) running(?: now)?|(?:mở|xem|hiện|liệt kê)(?: các| danh sách)? (?:tiến trình|việc đang chạy)|(?:có )?việc gì đang chạy)$/u,
   ],
   ["automations", /^(?:(?:show|list|open)(?: me)?(?: my| the)? automations|(?:mở|xem|hiện|liệt kê)(?: các| danh sách)? (?:việc tự động|tự động hóa))$/u],
+  [
+    "improvements",
+    // Only an explicit request for the list: "what could go better?" belongs to whatever is being discussed.
+    /^(?:(?:show|list|open)(?: me)?(?: my| the)? improvement suggestions|(?:mở|xem|hiện|liệt kê)(?: các| danh sách)? đề xuất cải thiện)$/u,
+  ],
   ["projects", /^(?:(?:show|list|open)(?: me)?(?: my| the)? projects|(?:mở|xem|hiện|liệt kê)(?: các| danh sách)? dự án(?: của (?:tui|tôi|mình))?)$/u],
 ];
 
@@ -214,8 +223,14 @@ export const commandCardSchema = z.strictObject({
    * list frozen into the message. `model` is the model picker: the node's catalogue, the model in use, which providers
    * are signed in, and a choice applied through `POST /model` only once the person confirms it. `query` is what the
    * picker searches for first (`/model <words>`). A record of the card, without the page's handlers, draws no picker.
+   * `improvements` is the list `GET /improvements` answers with, read the same way.
    */
-  picker: z.strictObject({ kind: z.literal("model"), query: z.string().min(1).max(200).optional() }).optional(),
+  picker: z
+    .discriminatedUnion("kind", [
+      z.strictObject({ kind: z.literal("model"), query: z.string().min(1).max(200).optional() }),
+      z.strictObject({ kind: z.literal("improvements") }),
+    ])
+    .optional(),
   updatedAt: instantSchema,
 });
 export type CommandCard = z.infer<typeof commandCardSchema>;

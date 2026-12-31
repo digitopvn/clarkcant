@@ -444,7 +444,7 @@ function spokenLookupResult(outcome: ConductorOutcome, english: boolean): VoiceQ
 type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>>[0];
 
 /** The commands that only show or open something, so a spoken sentence may run them. The rest change things. */
-const SPOKEN_COMMANDS: readonly SlashCommand[] = ["sessions", "processes", "automations", "projects", "inbox", "memory", "policy"];
+const SPOKEN_COMMANDS: readonly SlashCommand[] = ["sessions", "processes", "automations", "projects", "inbox", "memory", "policy", "improvements"];
 
 /**
  * What a finished sentence does.

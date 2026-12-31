@@ -4,6 +4,7 @@ import { COMMAND_BADGE_PHASE, type CommandCard, type SurfacePhase, type SurfaceS
 
 import type { BlockActions, CommandActionState, FolderEntryReason } from "./blocks.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
+import { ImprovementList } from "./improvement-list.tsx";
 import { AfterSignIn, ModelPicker } from "./model-picker.tsx";
 import { SignInPanel } from "./provider-sign-in-panel.tsx";
 import { LiveNote, PhaseBadge, phaseOf } from "./surface-status.tsx";
@@ -98,7 +99,8 @@ export function CommandCardBlock({
   if (block.owner !== "host") return null;
   const live = actions?.onCommandAction !== undefined;
   // The picker is drawn from what the node holds now, so only a live card with the page's reads draws it.
-  const picker = block.picker !== undefined && live && actions?.readModelChoices !== undefined;
+  const picker = block.picker?.kind === "model" && live && actions?.readModelChoices !== undefined ? block.picker : undefined;
+  const improvements = block.picker?.kind === "improvements" && live ? actions?.readImprovements : undefined;
   return (
     <section className="cc-card" data-owner="host" data-command={block.command} aria-label={block.title}>
       <header className="cc-card-head">
@@ -106,8 +108,10 @@ export function CommandCardBlock({
       </header>
       <div className="cc-card-body">
         {block.detail === undefined ? null : <p className="cc-list-subtitle">{block.detail}</p>}
-        {picker ? (
-          <ModelPicker t={t} pickerKey={`${block.cardId}/picker`} initialQuery={block.picker?.query ?? ""} port={actions} />
+        {picker !== undefined && actions !== undefined ? (
+          <ModelPicker t={t} pickerKey={`${block.cardId}/picker`} initialQuery={picker.query ?? ""} port={actions} />
+        ) : improvements !== undefined ? (
+          <ImprovementList t={t} read={improvements} />
         ) : block.rows.length === 0 ? (
           <p className="cc-list-subtitle">{block.empty ?? t("commandCard.empty")}</p>
         ) : (
