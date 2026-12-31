@@ -1,4 +1,4 @@
-import { type Database, allRows } from "../db.ts";
+import { type Database, allRows, oneRow } from "../db.ts";
 
 /* ------------------------------------------------------------------ *
  * What the library lists
@@ -136,4 +136,42 @@ export function listHeldWidgetInstances(
     conversationId: row.conversation_id,
     document: row.document,
   }));
+}
+
+/* ------------------------------------------------------------------ *
+ * What a search looks inside
+ * ------------------------------------------------------------------ */
+
+/** Where a listed file's bytes are kept, for a search to read. It never leaves the node. */
+export function findLibraryBlobPath(db: Database, source: "artifact" | "attachment", id: string): string | undefined {
+  const query =
+    source === "artifact"
+      ? "SELECT blob_path FROM artifacts WHERE artifact_id = ?"
+      : "SELECT blob_path FROM attachments WHERE attachment_id = ?";
+  return oneRow<{ blob_path: string | null }>(db, query, id)?.blob_path ?? undefined;
+}
+
+/** The state a widget saved. A draft still being typed is not part of it. */
+export function findWidgetSavedState(db: Database, instanceId: string): string | undefined {
+  return oneRow<{ document: string }>(db, "SELECT document FROM widget_state WHERE instance_id = ?", instanceId)?.document;
+}
+
+export interface LibraryHeldFile {
+  mimeType: string;
+  sizeBytes: number;
+  blobPath: string;
+}
+
+/** The finished files a widget's saved state refers to, newest first. */
+export function listStateHeldFiles(db: Database, ownerPrincipalId: string, instanceId: string): LibraryHeldFile[] {
+  return allRows<{ mime_type: string; size_bytes: number; blob_path: string }>(
+    db,
+    `SELECT f.mime_type, f.size_bytes, f.blob_path
+       FROM artifacts f
+       JOIN widget_state s ON s.instance_id = ? AND instr(s.document, '"' || f.artifact_id || '"') > 0
+      WHERE f.owner_principal_id = ? AND f.kind = 'finalized' AND f.state = 'sealed' AND f.blob_path IS NOT NULL
+      ORDER BY f.created_at DESC, f.rowid DESC`,
+    instanceId,
+    ownerPrincipalId,
+  ).map((row) => ({ mimeType: row.mime_type, sizeBytes: Number(row.size_bytes), blobPath: row.blob_path }));
 }

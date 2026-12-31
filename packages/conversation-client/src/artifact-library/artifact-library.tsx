@@ -1,4 +1,4 @@
-import type { ArtifactLibraryItem, ArtifactLibraryResponse, ArtifactTarget } from "@clarkcant/contracts";
+import type { ArtifactLibraryItem, ArtifactLibraryResponse, ArtifactLibrarySort, ArtifactTarget } from "@clarkcant/contracts";
 import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 
 import type { GatewayClient } from "../api.ts";
@@ -61,6 +61,7 @@ export function ArtifactLibrary({
   const [query, setQuery] = useState("");
   const [asked, setAsked] = useState("");
   const [kindId, setKindId] = useState<string | undefined>(undefined);
+  const [sort, setSort] = useState<ArtifactLibrarySort>("recent");
   const [attempt, setAttempt] = useState(0);
   const [read, setRead] = useState<Read>({ status: "loading" });
   const [viewing, setViewing] = useState<ArtifactLibraryItem | undefined>(undefined);
@@ -78,7 +79,10 @@ export function ArtifactLibrary({
     const controller = new AbortController();
     setRead((current) => ({ status: "loading", ...(current.data === undefined ? {} : { data: current.data }) }));
     void client
-      .library({ ...(asked === "" ? {} : { q: asked }), ...(kindId === undefined ? {} : { kind: kindId }) }, controller.signal)
+      .library(
+        { ...(asked === "" ? {} : { q: asked }), ...(kindId === undefined ? {} : { kind: kindId }), ...(sort === "recent" ? {} : { sort }) },
+        controller.signal,
+      )
       .then((data) => {
         if (!controller.signal.aborted) setRead({ status: "ready", data });
       })
@@ -87,7 +91,7 @@ export function ArtifactLibrary({
         if (!controller.signal.aborted) setRead({ status: "failed" });
       });
     return () => controller.abort();
-  }, [client, asked, kindId, attempt]);
+  }, [client, asked, kindId, sort, attempt]);
 
   useEffect(() => {
     const opener = document.activeElement;
@@ -253,6 +257,8 @@ export function ArtifactLibrary({
               status={read.status}
               kindId={kindId}
               asked={asked}
+              sort={sort}
+              onSort={setSort}
               opening={opening}
               now={now()}
               canShowConversation={canShowConversation}

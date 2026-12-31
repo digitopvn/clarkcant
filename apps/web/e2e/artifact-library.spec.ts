@@ -114,6 +114,21 @@ test("it lists a file and a saved tool, filters and searches them, and opens eac
   await expect(cards).toHaveCount(0);
   await library(page).getByRole("searchbox").fill("chi-phi");
   await expect(cards).toHaveCount(1);
+  // Words only inside the file find it too, and the card says that is why it is there.
+  await library(page).getByRole("searchbox").fill("ten mien");
+  await expect(file).toContainText("Có trong nội dung");
+
+  await library(page).getByRole("searchbox").fill("");
+  await expect(cards).toHaveCount(3);
+  const sort = library(page).getByRole("combobox", { name: "Sắp xếp" });
+  await sort.selectOption("name");
+  await expect(cards).toHaveCount(3);
+  await expect.poll(async () => {
+    const titles = await library(page).locator(".cc-library-card-title").allTextContents();
+    return titles.join() === [...titles].sort((a, b) => a.localeCompare(b, "vi")).join();
+  }).toBe(true);
+  await library(page).getByRole("searchbox").fill("chi-phi");
+  await expect(cards).toHaveCount(1);
 
   await file.click();
   await expect(library(page).locator("[data-library-view] td").filter({ hasText: "Tên miền" })).toBeVisible();
