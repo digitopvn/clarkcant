@@ -1,6 +1,5 @@
 import {
   type CapabilityCandidate,
-  type CapabilityQuery,
   type DirectoryEntry,
   type VerifiablePackageSource,
   entryFitsHost,
@@ -9,10 +8,8 @@ import {
 } from "@clarkcant/contracts";
 import {
   HOST_API_VERSION,
-  directoryProblems,
   originOf,
   readDirectory,
-  refreshDirectory,
   type DirectoryConfig,
   type DirectoryOrigin,
 } from "@clarkcant/core";
@@ -30,10 +27,6 @@ import { isNewerVersion } from "./update-checks.ts";
  * Installing still goes through `search_directory`'s Install card, which re-resolves the source and checks the digest.
  */
 
-/** How old a feed copy may be before a query fetches it again, and the longest that fetch may take. */
-const REFRESH_AGE_MS = 15 * 60_000;
-const REFRESH_TIMEOUT_MS = 5_000;
-
 export type DirectoryListing = Pick<CapabilityCandidate, "form" | "title" | "summary" | "availability" | "acquisition"> & {
   key: string;
   requires: CapabilityCandidate["requires"];
@@ -47,19 +40,41 @@ function privateGitHost(source: VerifiablePackageSource): boolean {
   return host === "localhost" || host.endsWith(".localhost") || isPrivateAddress(host);
 }
 
-/** Why a listing cannot be offered for acquisition, or the exact source it would be acquired from. */
-function acquirable(entry: DirectoryEntry, origin: DirectoryOrigin): { source: VerifiablePackageSource } | { why: string } {
+/**
+ * How a compatible listing may be offered. `exact`: it names exact bytes. `own`: installable, but its source is one a
+ * candidate cannot carry (a folder on this machine, a version tag in the person's own index file), so the graph leaves
+ * it to `search_directory`. `refused`: no surface offers to install it.
+ */
+export function listingOffer(
+  entry: Pick<DirectoryEntry, "source">,
+  origin: Pick<DirectoryOrigin, "kind">,
+): { offer: "exact"; source: VerifiablePackageSource } | { offer: "own" } | { offer: "refused"; why: string } {
+  if (entry.source.kind === "local") return { offer: "own" };
+  const exact = verifiablePackageSourceSchema.safeParse(entry.source);
+  if (!exact.success) {
+    const versionTag = entry.source.kind === "git" && /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/u.test(entry.source.ref);
+    return origin.kind === "local-file" && versionTag
+      ? { offer: "own" }
+      : { offer: "refused", why: "its source does not name an exact version or commit" };
+  }
+  // The person's own index file may name a repository on their network; a feed may not.
+  if (origin.kind !== "local-file" && privateGitHost(exact.data)) {
+    return { offer: "refused", why: "its repository is on a private address" };
+  }
+  return { offer: "exact", source: exact.data };
+}
+
+type Found = { source: VerifiablePackageSource } | { why: string };
+
+/** What the graph says about one listing, or `undefined` when it leaves the listing to `search_directory`. */
+function acquirable(entry: DirectoryEntry, origin: DirectoryOrigin): Found | undefined {
   const platform = platformForHost(process.platform, process.arch);
   if (platform === undefined) return { why: "this platform runs no packages" };
   const fits = entryFitsHost({ entry, hostApi: HOST_API_VERSION, platform });
-  if (!fits.ok) return { why: fits.reason };
-  // A folder path is not repeated into a candidate, which holds no file path.
-  if (entry.source.kind === "local") return { why: "it is listed from a folder on this machine" };
-  const exact = verifiablePackageSourceSchema.safeParse(entry.source);
-  if (!exact.success) return { why: "its source does not name an exact version or commit" };
-  // The person's own index file may name a repository on their network; a feed may not.
-  if (origin.kind !== "local-file" && privateGitHost(exact.data)) return { why: "its repository is on a private address" };
-  return { source: exact.data };
+  if (!fits.ok) return { why: "it does not run on this platform or host version" };
+  const offered = listingOffer(entry, origin);
+  if (offered.offer === "own") return undefined;
+  return offered.offer === "exact" ? { source: offered.source } : { why: offered.why };
 }
 
 function requirements(entry: DirectoryEntry): CapabilityCandidate["requires"] {
@@ -78,39 +93,35 @@ function requirements(entry: DirectoryEntry): CapabilityCandidate["requires"] {
 /**
  * One listing per package that is not installed: its newest version that can be acquired here, else its newest.
  *
- * A feed is fetched again only when its copy is old, within the query's own time budget. The fetch sends nothing about
- * what was asked.
+ * Reads the copies this node already has and never fetches: a query must work offline and must not make the node
+ * contact anyone. `search_directory` and installing are what refresh a feed.
  */
-export async function directoryListings(
+export function directoryListings(
   config: DirectoryConfig,
   installed: ReadonlySet<string>,
-  budget: CapabilityQuery["budget"],
-): Promise<{ listings: DirectoryListing[]; problems?: string }> {
-  await refreshDirectory(config, {
-    maxAgeMs: REFRESH_AGE_MS,
-    // Leaves the search room to read the copy and answer inside its own bound.
-    limits: { timeoutMs: Math.max(1, Math.min(REFRESH_TIMEOUT_MS, Math.floor(budget.maxWallClockMs * 0.75))) },
-  });
+): { listings: DirectoryListing[]; incomplete: number } {
   const state = readDirectory(config);
-  if (state.kind === "not-configured") return { listings: [] };
-  const problems = directoryProblems(state.sources);
-  if (state.kind !== "configured") return { listings: [], problems: problems ?? state.reason };
+  if (state.kind === "not-configured") return { listings: [], incomplete: 0 };
+  // A count only: a source's failure reason can quote what a feed sent.
+  const incomplete = (state.sources ?? []).filter((status) => status.state !== "ready").length;
+  if (state.kind !== "configured") return { listings: [], incomplete: Math.max(1, incomplete) };
 
   const newest = [...state.entries].sort((a, b) =>
     isNewerVersion(a.version, b.version) ? -1 : isNewerVersion(b.version, a.version) ? 1 : 0,
   );
-  const chosen = new Map<string, { entry: DirectoryEntry; origin: DirectoryOrigin; found: ReturnType<typeof acquirable> }>();
+  const chosen = new Map<string, { entry: DirectoryEntry; origin: DirectoryOrigin; found: Found }>();
   for (const entry of newest) {
     const origin = originOf(state, entry);
     if (origin === undefined || installed.has(entry.packageId)) continue;
     const held = chosen.get(entry.packageId);
     if (held !== undefined && "source" in held.found) continue;
     const found = acquirable(entry, origin);
+    if (found === undefined) continue;
     if (held === undefined || "source" in found) chosen.set(entry.packageId, { entry, origin, found });
   }
 
   return {
-    ...(problems === undefined ? {} : { problems }),
+    incomplete,
     listings: [...chosen.values()].map(({ entry, origin, found }): DirectoryListing => ({
       key: `${origin.id}\n${entry.packageId}`,
       form: "package",
