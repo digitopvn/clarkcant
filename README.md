@@ -173,29 +173,29 @@ non-interactive setup and troubleshooting. By hand:
 corepack enable
 pnpm install
 pnpm verify                 # invariants, typecheck, lint and the full test suite
-node apps/runtime/src/main.ts --data-dir ./.data --label dev
+node apps/runtime/src/main.ts --label dev
 ```
 
 The node prints its identity on startup. Open it in a browser with the link this prints
 (`pnpm run build` first, once, so that the node has a page to serve):
 
 ```bash
-pnpm clarkcant web code --data-dir ./.data
+pnpm clarkcant web code
 ```
 
-A program uses the bearer token in `./.data/identity.json` instead.
+A program uses the bearer token in `~/.clarkcant/identity.json` instead.
 
 ```bash
 # /health, /openapi.json and /.well-known/clarkcant.json are unauthenticated; everything else needs the token.
-curl -s -H "authorization: Bearer $(node -e 'console.log(require("./.data/identity.json").localToken)')" \
+curl -s -H "authorization: Bearer $(node -e 'console.log(require(require("os").homedir() + "/.clarkcant/identity.json").localToken)')" \
   http://127.0.0.1:8765/health
 ```
 
 Or use the CLI, which finds the token in the data dir:
 
 ```bash
-pnpm clarkcant status --data-dir ./.data
-pnpm clarkcant ask "what can you do?" --data-dir ./.data
+pnpm clarkcant status
+pnpm clarkcant ask "what can you do?"
 ```
 
 Run the P0.1 SDK lifecycle probe:

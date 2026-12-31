@@ -106,9 +106,13 @@ lệnh. `node tools/setup.mjs --help` liệt kê mọi tuỳ chọn; `--dry-run`
 
 ## Một máy tính riêng
 
+Node giữ dữ liệu ở `~/.clarkcant`, trừ khi `--data-dir` chỉ ra thư mục khác, và phần thiết lập ban đầu cũng đề xuất thư
+mục đó. Nếu dữ liệu node của bạn nằm ở `.data` của checkout, nơi phần thiết lập trước đây đặt nó, hãy tiếp tục thêm
+`--data-dir ./.data` vào các lệnh ở đây.
+
 ```sh
-node apps/runtime/src/main.ts --data-dir ./.data --label "my clark" --port 8765
-pnpm clarkcant web code --data-dir ./.data    # ở terminal khác
+node apps/runtime/src/main.ts --label "my clark" --port 8765
+pnpm clarkcant web code    # ở terminal khác
 ```
 
 Lệnh thứ hai in ra một liên kết để một trình duyệt đăng nhập. Mở liên kết đó, trình duyệt sẽ giữ phiên đăng nhập;
@@ -218,7 +222,7 @@ After=network-online.target
 [Service]
 User=clark
 WorkingDirectory=/home/clark/clarkcant
-ExecStart=/usr/bin/node apps/runtime/src/main.ts --data-dir /home/clark/clarkcant/.data --public-origin https://clark.example.com
+ExecStart=/usr/bin/node apps/runtime/src/main.ts --data-dir /home/clark/.clarkcant --public-origin https://clark.example.com
 Restart=on-failure
 RestartSec=5
 # Node kết thúc với mã 2 khi từ chối cách nó được khởi động. Khởi động lại cũng không thay đổi gì.
@@ -293,7 +297,7 @@ phép máy kia.
 - Máy đã ghép vẫn chưa làm gì cho máy kia cho tới khi chính chủ của nó cho phép. Trên máy sẽ làm việc, mở Cài đặt, mục
   Thiết bị, bấm **Cho chạy việc ở đây** dưới tên máy kia, chọn một dự án hoặc một thư mục, và chọn chỉ xem hay được sửa
   tệp. Nhờ Clark trên máy đó cũng có kết quả như vậy. Cả hai cách đều không cho máy khác vào thư mục dữ liệu của Clark, hay
-  thư mục chứa nó (thư mục nhà, hoặc bản checkout có `.data` như ví dụ dịch vụ ở trên): trong đó có khoá của node và các
+  thư mục chứa nó (thư mục nhà, như trong ví dụ dịch vụ ở trên): trong đó có khoá của node và các
   cuộc trò chuyện của bạn. Cài đặt cũng cho biết máy kia được chạy việc ở đâu, tới khi nào.
   Thêm hay đổi thư mục ở đó vẫn giữ những gì chỉ lời nói mới cho được: được gửi về bao nhiêu, và được làm gì ngoài các
   tệp.
@@ -419,7 +423,7 @@ chỉ công khai của mình (`CC_PUBLIC_ORIGIN`), nơi duy nhất trình duyệ
 ```sh
 git pull
 node tools/setup.mjs                        # giữ .env, cài lại dependency hoặc build lại image
-pnpm clarkcant backup --data-dir ./.data    # trước khi bản mới khởi động
+pnpm clarkcant backup    # trước khi bản mới khởi động
 ```
 
 Sau đó khởi động lại node, hoặc chạy `docker compose up -d` với Docker. Setup in sẵn lệnh
@@ -458,7 +462,7 @@ rồi mới tắt, để không chép lại toàn bộ liên tục; sửa xong n
 sao lưu, thêm `--update-without-backup` vào một lần khởi động:
 
 ```sh
-node apps/runtime/src/main.ts --data-dir ./.data --update-without-backup
+node apps/runtime/src/main.ts --update-without-backup
 
 # Với Docker: dừng container đang chạy, chạy một lần như dưới, khi nó báo đang nghe thì dừng bằng Ctrl+C,
 # rồi khởi động lại như thường
@@ -494,8 +498,8 @@ Muốn thử bản beta trên dữ liệu của bạn, hoặc khi dùng Docker, 
 1. Dừng bản beta.
 2. Nếu nó đã chạy trên dữ liệu của bạn, khôi phục bản sao lưu ngay lúc này, khi checkout vẫn là bản beta: bản 0.2.1 không
    có lệnh đó.
-3. Checkout phiên bản bạn dùng trước đó, rồi chạy `node tools/setup.mjs --data-dir` với thư mục cũ (`./.data` nếu bạn không
-   chọn thư mục khác). Nếu git từ chối, xem [Cập nhật](#cập-nhật).
+3. Checkout phiên bản bạn dùng trước đó, rồi chạy `node tools/setup.mjs --data-dir` với thư mục cũ (`~/.clarkcant`, hoặc
+   `./.data` của checkout nếu node của bạn đã nằm ở đó). Nếu git từ chối, xem [Cập nhật](#cập-nhật).
 4. Khởi động nó. Những gì bạn làm trong bản beta vẫn ở lại bản beta, hoặc nằm trong `backups/before-restore-<thời điểm>`.
 
 ## Sao lưu và khôi phục
@@ -508,7 +512,7 @@ Clark vẫn chạy được trong lúc sao lưu:
 
 ```sh
 # Từ checkout; .data là --data-dir của node
-pnpm clarkcant backup --data-dir ./.data
+pnpm clarkcant backup
 
 # Với Docker
 docker compose exec clarkcant clarkcant backup
@@ -550,7 +554,7 @@ Hoặc bấm **Sao lưu ngay** ở Cài đặt → Trải nghiệm → Sao lưu.
 
 ```sh
 # Từ checkout, khi node đã dừng
-pnpm clarkcant backup restore 2026-12-24T13-30-05Z --data-dir ./.data
+pnpm clarkcant backup restore 2026-12-24T13-30-05Z
 
 # Với Docker
 docker compose stop clarkcant
@@ -586,7 +590,7 @@ có thể mở được từ các tài khoản khác trên máy, cùng với nh�
 cố ý dùng chung, và báo cho bạn một lần trong hộp thư. Để đóng lại, kể cả khi Clark đang chạy:
 
 ```sh
-pnpm clarkcant status --private --data-dir ./.data
+pnpm clarkcant status --private
 ```
 
 Trên Windows, ai mở được một thư mục được đặt trong Properties của thư mục đó, thẻ Security. Ở đó lệnh này chỉ nói vậy và
