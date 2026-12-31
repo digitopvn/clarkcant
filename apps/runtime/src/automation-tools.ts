@@ -39,6 +39,7 @@ import {
   activeChannelBindings,
   getExternalConnection,
   getGrant,
+  getPersistentIntent,
   getSecretMetadata,
   getSignalPollState,
   listPeers,
@@ -57,7 +58,7 @@ import { type PeerCapabilityAnswer, capabilityWarning, describePeerCapabilities 
 import { containingRoot, ownedResources } from "./preflight.ts";
 import { GITHUB_SELF_LOGINS_PREFERENCE, GITHUB_SIGNAL_PATH, githubSelfLogins } from "./routes/github-signals.ts";
 import type { ProjectFinderDeps } from "./project-finder.ts";
-import { namedTimerFields, namedTimerProject, ownerProjectRequest } from "./scheduled-project-scope.ts";
+import { namedTimerFields, namedTimerProject, ownerProjectRequest, ownerWords } from "./scheduled-project-scope.ts";
 import { WEBHOOK_SIGNAL_PATH_PREFIX } from "./routes/webhook-signals.ts";
 import type { TaskDispatcher } from "./task-dispatch.ts";
 
@@ -475,16 +476,31 @@ const FOLDERS_SCHEMA = {
 
 const DELIVER_OUTCOMES = deliveryOutcomeSchema.options;
 
+/** The owner's own words for the turn being answered; nothing for any other caller. */
+function ownerAsking(deps: AutomationToolDeps): string | undefined {
+  const messageId = deps.userMessageId?.();
+  if (!messageId || !deps.origin || (deps.origin() ?? "person") !== "person" || deps.principalId !== deps.ownerPrincipalId) return;
+  return ownerWords(deps, deps.conversationId, deps.principalId, messageId);
+}
+
+/** Whether the words hold this name whole, not as part of a longer one. */
+function saysName(words: string, name: string): boolean {
+  const escaped = name.normalize().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, "u").test(words.normalize().toLowerCase());
+}
+
 /**
- * The channels a new automation is to tell. Only the owner asking in their own turn names one: a connected channel is
- * not permission to send there, and nothing else that can call this tool may give it.
+ * The channels a new automation is to tell. Only the owner asking in their own message names one, by its id, its space
+ * or, when only one is bound there, its provider: a connected channel is not permission to send there, and a channel
+ * the model picked by itself is not the owner's choice.
  */
 function readDelivery(
   deps: AutomationToolDeps,
   raw: unknown,
 ): { ok: true; targets?: Extract<DeliveryTarget, { kind: "channel" }>[] } | { ok: false; text: string } {
   if (raw === undefined || (Array.isArray(raw) && raw.length === 0)) return { ok: true };
-  if (!deps.origin || (deps.origin() ?? "person") !== "person" || deps.principalId !== deps.ownerPrincipalId) {
+  const words = ownerAsking(deps);
+  if (words === undefined) {
     return { ok: false, text: "Not set up: only the owner, asking in their own message, can have results sent to a channel." };
   }
   const usable = activeChannelBindings(deps.db).filter((binding) => {
@@ -501,6 +517,14 @@ function readDelivery(
     const { channel, on } = (typeof entry === "object" && entry !== null ? entry : {}) as Record<string, unknown>;
     const binding = usable.find((candidate) => candidate.bindingId === channel);
     if (binding === undefined) return { ok: false, text: `Not set up: ${String(channel)} is not a bound channel. ${known}` };
+    const soleOfProvider = usable.filter((candidate) => candidate.provider === binding.provider).length === 1;
+    const named = [binding.bindingId, binding.externalSpaceId, ...(soleOfProvider ? [binding.provider] : [])];
+    if (!named.some((name) => saysName(words, name))) {
+      return {
+        ok: false,
+        text: `Not set up: the user's message does not name that channel. Ask them which channel, by name or id, and do not choose one yourself. ${known}`,
+      };
+    }
     const parsed = deliveryTargetSchema.safeParse({ kind: "channel", connectionId: binding.connectionRef, target: binding.bindingId, on });
     if (!parsed.success || parsed.data.kind !== "channel") {
       return { ok: false, text: `Not set up: on lists what to send, from ${DELIVER_OUTCOMES.join(", ")}.` };
@@ -818,6 +842,13 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         const intentId = typeof params.intentId === "string" ? params.intentId.trim() : "";
         if (intentId === "") return { text: "intentId is required; call list_automations to see the ids." };
         const change: AutomationChange = {};
+        // What a delivering automation says leaves this machine, so only its owner changes it. Anyone may quiet it.
+        const held = getPersistentIntent(deps.db, intentId);
+        const quieting = (params.change === "pause" || params.change === "remove") &&
+          ["summary", "match", "goal", "message"].every((key) => params[key] === undefined);
+        if (held?.envelope?.deliveryTargets !== undefined && !quieting && ownerAsking(deps) === undefined) {
+          return { text: "Not changed: it sends to a channel, so only the owner, asking in their own message, can change it. It can be paused or removed." };
+        }
         if (params.change === "pause") change.state = "paused";
         else if (params.change === "resume") change.state = "active";
         else if (params.change === "remove") change.state = "removed";

@@ -1,6 +1,6 @@
 import { type AppIntentConfirmationFailure, type AppIntentLocale, type CompositionOperation, type EffectCategory, nowInstant, type WebsiteEditOutcome, type WebsiteShotEdit } from "@clarkcant/contracts";
 import type { ConfinementGap } from "@clarkcant/execution-supervisor";
-import type { Database, DataFolderProblem } from "@clarkcant/storage";
+import type { Database, DataFolderProblem, EndedRunStatus } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { UPDATE_WITHOUT_BACKUP } from "./data-commands.ts";
@@ -17,11 +17,8 @@ export type ChannelNotSentCause =
   | { kind: "provider" }
   | { kind: "ledger" };
 
-/** What a channel is told about one run of a standing request. */
-export type DeliveredStatus = "succeeded" | "failed" | "uncertain" | "needs-input" | "reminded";
-
 /** Why a channel copy of a run's result did not certainly reach the channel. */
-export type DeliveryProblem = "not-sent" | "policy" | "unknown" | "unknown-unrecorded";
+export type DeliveryProblem = "not-sent" | "policy" | "unknown" | "unknown-unrecorded" | "stale";
 
 /** Where a signal came from, in the parts a sentence names. */
 export type SignalOrigin =
@@ -448,9 +445,9 @@ export interface HostText {
   };
   /** A standing request's run, told to a channel its envelope names, and what is said here when that fails. */
   delivery: {
-    message: (status: DeliveredStatus, summary: string) => string;
+    message: (status: EndedRunStatus, summary: string) => string;
     problemTitle: string;
-    problem: (provider: string, summary: string, problem: DeliveryProblem) => string;
+    problem: (provider: string, summary: string, problem: DeliveryProblem, count: number) => string;
   };
   /** What the host says in a conversation about a channel bound to it: a reply it did not send, a message it lost. */
   channels: {
@@ -1141,7 +1138,7 @@ const VI: HostText = {
       return `Clark — “${summary}” ${said}. Mở ClarkCant để xem.`;
     },
     problemTitle: "Chưa báo được sang kênh",
-    problem: (provider, summary, problem) => {
+    problem: (provider, summary, problem, count) => {
       const about = `Báo cáo của “${summary}” sang ${provider}`;
       switch (problem) {
         case "not-sent":
@@ -1150,6 +1147,8 @@ const VI: HostText = {
           return `${about} chưa được gửi vì cài đặt của bạn. Kết quả vẫn ở đây; đổi trong Cài đặt → Kiểm soát nếu muốn gửi.`;
         case "unknown":
           return `${about} đã được giao đi nhưng không có xác nhận, nên không rõ đã tới chưa. Clark không gửi lại; hộp thư sẽ hỏi bạn.`;
+        case "stale":
+          return `${String(count)} kết quả của “${summary}” không được gửi sang ${provider} vì đã kết thúc quá 24 giờ. Kết quả vẫn ở đây.`;
         case "unknown-unrecorded":
           return `${about} đã được giao đi nhưng không có xác nhận, và Clark không ghi lại được điều đó. Clark không gửi lại; bạn kiểm tra trên ${provider} giúp nhé.`;
       }
@@ -1736,7 +1735,7 @@ const EN: HostText = {
       return `Clark: “${summary}” ${said}. Open ClarkCant to see it.`;
     },
     problemTitle: "A channel was not told",
-    problem: (provider, summary, problem) => {
+    problem: (provider, summary, problem, count) => {
       const about = `The ${provider} message about “${summary}”`;
       switch (problem) {
         case "not-sent":
@@ -1745,6 +1744,8 @@ const EN: HostText = {
           return `${about} was not sent because of your settings. The result stays here; change it in Settings → Control to send it.`;
         case "unknown":
           return `${about} was handed over with no confirmation, so whether it arrived is unknown. Clark does not send it again; the inbox asks you.`;
+        case "stale":
+          return `${String(count)} result(s) of “${summary}” were not sent to ${provider} because they ended more than 24 hours ago. They stay here.`;
         case "unknown-unrecorded":
           return `${about} was handed over with no confirmation, and Clark could not record that. Clark does not send it again; please check ${provider}.`;
       }

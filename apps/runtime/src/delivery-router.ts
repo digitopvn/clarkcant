@@ -1,10 +1,8 @@
 import {
   CHANNEL_TEXT_MAX,
   type ChannelDeliveryReceipt,
-  type DeliveryOutcome,
   type DeliveryTarget,
   type Instant,
-  type IntentRun,
   type PersistentIntent,
   redactSecrets,
 } from "@clarkcant/contracts";
@@ -14,16 +12,18 @@ import {
   getChannelBinding,
   getChannelDeliveryReceipt,
   getExternalConnection,
-  getTask,
+  type EndedRunStatus,
+  getPersistentIntent,
   listPersistentIntents,
-  recentIntentRuns,
+  type UndeliveredRun,
+  undeliveredRuns,
   updateChannelDeliveryReceipt,
 } from "@clarkcant/storage";
 
 import { effectOperationDigest } from "./application/action-effects.ts";
 import { stopHolding } from "./application/emergency-stop.ts";
 import { channelCapabilityRef, handOffChannelSend } from "./channels/channel-send.ts";
-import { type DeliveredStatus, type DeliveryProblem, ownerHostText } from "./host-text.ts";
+import { type DeliveryProblem, ownerHostText } from "./host-text.ts";
 import { tryRecordNodeNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
@@ -38,7 +38,8 @@ import type { NodeServices } from "./services.ts";
  * It is a sweep over what is stored rather than a callback, so a node that stops anywhere does the rest after it starts:
  * one receipt per (run, status, channel) means nothing is sent twice. Only a send that certainly did not happen is tried
  * again, a few times; an unknown one never is. Only channels in the request's own envelope are ever considered, and each
- * send is a `communication` effect the execution policy decides.
+ * send is a `communication` effect the execution policy decides. A run that ended too long ago is not sent; the person is
+ * told how many were not.
  */
 
 export type DeliveryServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "channels">;
@@ -50,44 +51,31 @@ const RETRY_AFTER_MS = [60_000, 5 * 60_000];
 /** A run that ended longer ago than this is old news and is not sent. */
 const DELIVERY_WINDOW_MS = 24 * 60 * 60_000;
 const SEND_TIMEOUT_MS = 30_000;
-const RUNS_PER_INTENT = 20;
 
 type ChannelTarget = Extract<DeliveryTarget, { kind: "channel" }>;
 
-/** What there is to tell about a run now, and which outcomes a target subscribes to in order to hear it. */
-function runStatus(
-  services: DeliveryServices,
-  intent: PersistentIntent,
-  run: IntentRun,
-): { status: DeliveredStatus; outcomes: readonly DeliveryOutcome[]; at: Instant } | undefined {
-  if (run.state === "reminded") return { status: "reminded", outcomes: ["report"], at: run.updatedAt };
-  if (run.state === "failed") return { status: "failed", outcomes: ["failed"], at: run.updatedAt };
-  if (run.state !== "started") return undefined;
-  const task = getTask(services.runtime.db, run.taskId);
-  if (task === undefined) return undefined;
-  const at = task.updatedAt;
-  switch (task.state) {
-    case "succeeded":
-      return { status: "succeeded", outcomes: intent.schedule === undefined ? ["succeeded"] : ["succeeded", "report"], at };
-    case "failed":
-      return { status: "failed", outcomes: ["failed"], at };
-    case "uncertain":
-      return { status: "uncertain", outcomes: ["failed"], at };
-    case "waiting_approval":
-    case "waiting_input":
-      return { status: "needs-input", outcomes: ["needs-input"], at };
-    default:
-      return undefined;
+/** The statuses a target's outcomes ask to hear. `report` is a reminder, or a scheduled run that succeeded. */
+function subscribed(intent: PersistentIntent, target: ChannelTarget): EndedRunStatus[] {
+  const statuses = new Set<EndedRunStatus>();
+  for (const outcome of target.on) {
+    if (outcome === "succeeded") statuses.add("succeeded");
+    else if (outcome === "failed") statuses.add("failed").add("uncertain");
+    else if (outcome === "needs-input") statuses.add("needs-input");
+    else {
+      statuses.add("reminded");
+      if (intent.schedule !== undefined) statuses.add("succeeded");
+    }
   }
+  return [...statuses];
 }
 
 /** Tell the person, once, that a channel copy did not reach the channel. */
 function tellProblem(
   services: DeliveryServices,
-  input: { intent: PersistentIntent; key: string; provider: string; problem: DeliveryProblem; at: Instant },
+  input: { intent: PersistentIntent; key: string; provider: string; problem: DeliveryProblem; at: Instant; count?: number },
 ): void {
   const words = ownerHostText(services.runtime).delivery;
-  const text = words.problem(input.provider, input.intent.summary, input.problem);
+  const text = words.problem(input.provider, input.intent.summary, input.problem, input.count ?? 1);
   try {
     appendHostReply(services, { conversationId: input.intent.conversationId, text, at: input.at });
   } catch (cause) {
@@ -113,9 +101,9 @@ function tellProblem(
 
 async function deliver(
   services: DeliveryServices,
-  input: { intent: PersistentIntent; run: IntentRun; status: DeliveredStatus; target: ChannelTarget; now: () => Instant },
-): Promise<void> {
-  const { intent, target, now } = input;
+  input: { intent: PersistentIntent; run: UndeliveredRun; target: ChannelTarget; now: () => Instant },
+): Promise<{ provider: string; key: string } | undefined> {
+  const { intent, run, target, now } = input;
   const db = services.runtime.db;
   const owner = services.runtime.identity.ownerPrincipalId;
   const binding = getChannelBinding(db, target.target);
@@ -124,7 +112,7 @@ async function deliver(
   const connection = getExternalConnection(db, target.connectionId);
   if (connection === undefined || connection.principalId !== owner) return;
 
-  const base = `delivery:${input.run.runId}:${input.status}:${binding.bindingId}`;
+  const base = `delivery:${run.runId}:${run.status}:${binding.bindingId}`;
   let attempt = 1;
   let key = base;
   let previous: ChannelDeliveryReceipt | undefined;
@@ -137,8 +125,12 @@ async function deliver(
     attempt += 1;
     key = `${base}:${String(attempt)}`;
   }
+  const stale = Date.parse(now()) - Date.parse(run.endedAt) > DELIVERY_WINDOW_MS;
   const wait = RETRY_AFTER_MS[attempt - 2];
-  if (previous !== undefined && Date.parse(now()) - Date.parse(previous.updatedAt) < (wait ?? 0)) return;
+  if (!stale && previous !== undefined && Date.parse(now()) - Date.parse(previous.updatedAt) < (wait ?? 0)) return;
+  // Read again before each send: a stop, or the request being paused, may have come since this pass began.
+  if (stopHolding(db, services.runtime.identity.nodeId) !== undefined) return;
+  if (getPersistentIntent(db, intent.intentId)?.state !== "active") return;
 
   const at = now();
   const claimed = claimChannelDeliveryReceipt(db, {
@@ -157,6 +149,10 @@ async function deliver(
     updateChannelDeliveryReceipt(db, { ...claimed.receipt, ...change, updatedAt: now() });
   };
   const provider = connection.provider;
+  if (stale) {
+    settle({ state: "refused", reason: "it ended more than 24 hours ago" });
+    return { provider, key: base };
+  }
   const tell = (problem: DeliveryProblem): void => tellProblem(services, { intent, key: base, provider, problem, at: now() });
   const notSent = (reason: string, effectId?: string): void => {
     settle({ state: "failed", reason: reason.slice(0, 1000), ...(effectId === undefined ? {} : { effectId }) });
@@ -191,7 +187,7 @@ async function deliver(
   }
 
   const limit = Math.min(adapter.capabilities().maxTextLength ?? CHANNEL_TEXT_MAX, CHANNEL_TEXT_MAX);
-  const text = ownerHostText(services.runtime).delivery.message(input.status, redactSecrets(intent.summary).slice(0, 200));
+  const text = ownerHostText(services.runtime).delivery.message(run.status, redactSecrets(intent.summary).slice(0, 200));
   const handed = await handOffChannelSend(services, {
     adapter,
     provider,
@@ -233,17 +229,27 @@ export async function sweepDeliveries(services: DeliveryServices, now: () => Ins
     if (intent.state !== "active") continue;
     const targets = (intent.envelope?.deliveryTargets ?? []).filter((target) => target.kind === "channel");
     if (targets.length === 0) continue;
-    for (const run of recentIntentRuns(db, intent.intentId, RUNS_PER_INTENT)) {
-      const ended = runStatus(services, intent, run);
-      if (ended === undefined || Date.parse(now()) - Date.parse(ended.at) > DELIVERY_WINDOW_MS) continue;
-      // A channel listed twice hears a status once: the receipt key names the channel, not the entry.
-      for (const target of targets) {
-        if (!target.on.some((outcome) => ended.outcomes.includes(outcome))) continue;
+    // A channel listed twice hears a status once: the receipt key names the channel, not the entry.
+    for (const target of targets) {
+      const missed: { provider: string; key: string }[] = [];
+      const runs = undeliveredRuns(db, {
+        intentId: intent.intentId,
+        bindingId: target.target,
+        statuses: subscribed(intent, target),
+        attempts: DELIVERY_ATTEMPTS,
+      });
+      for (const run of runs) {
         try {
-          await deliver(services, { intent, run, status: ended.status, target, now });
+          const old = await deliver(services, { intent, run, target, now });
+          if (old !== undefined) missed.push(old);
         } catch (cause) {
           process.stderr.write(`delivery: run ${run.runId} could not be sent (${cause instanceof Error ? cause.message : String(cause)})\n`);
         }
+      }
+      // One message for all of them: a node that was off for days does not say it once per run.
+      const [first] = missed;
+      if (first !== undefined) {
+        tellProblem(services, { intent, provider: first.provider, key: `${first.key}:stale`, problem: "stale", at: now(), count: missed.length });
       }
     }
   }

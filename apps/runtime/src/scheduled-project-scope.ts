@@ -40,6 +40,12 @@ export function ownerProjectRequest(deps: LocalNode, conversationId: string, own
   return ownerMessage(deps, conversationId, ownerPrincipalId, messageId)?.origin === "person";
 }
 
+/** What the owner themselves typed or said in that message, or nothing when it is not theirs. */
+export function ownerWords(deps: LocalNode, conversationId: string, ownerPrincipalId: string, messageId: string): string | undefined {
+  const message = ownerMessage(deps, conversationId, ownerPrincipalId, messageId);
+  return message?.origin === "person" ? personTextOf([message], deps.nodeId) : undefined;
+}
+
 const TIMER_FIELDS = new Set(["summary", "action", "goal", "project", "schedule", "allowedEffects", "match"]);
 
 /** A local timer cannot set GitHub preferences or grant work to another machine. */
