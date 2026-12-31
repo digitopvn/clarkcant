@@ -109,9 +109,13 @@ summary.
 
 ## Standalone laptop
 
+The node keeps its data in `~/.clarkcant` unless `--data-dir` names another folder, and onboarding offers the same one.
+If your node's data is in the checkout's `.data`, where onboarding used to put it, keep adding `--data-dir ./.data` to
+the commands here.
+
 ```sh
-node apps/runtime/src/main.ts --data-dir ./.data --label "my clark" --port 8765
-pnpm clarkcant web code --data-dir ./.data    # in another terminal
+node apps/runtime/src/main.ts --label "my clark" --port 8765
+pnpm clarkcant web code    # in another terminal
 ```
 
 The second command prints a link that signs one browser in. Open it, and that browser stays signed in;
@@ -225,7 +229,7 @@ After=network-online.target
 [Service]
 User=clark
 WorkingDirectory=/home/clark/clarkcant
-ExecStart=/usr/bin/node apps/runtime/src/main.ts --data-dir /home/clark/clarkcant/.data --public-origin https://clark.example.com
+ExecStart=/usr/bin/node apps/runtime/src/main.ts --data-dir /home/clark/.clarkcant --public-origin https://clark.example.com
 Restart=on-failure
 RestartSec=5
 # The node ends with 2 when it refuses how it was started. Starting it again would change nothing.
@@ -300,7 +304,7 @@ owner allowed for the other.
 - A paired computer may still do nothing for the other until its own owner says so. On the computer that is to do the
   work, open Settings, Devices, press **Let it work here** under the other computer, choose a project or a folder, and
   whether it may only look or also change files. Asking Clark there does the same. Neither way lets another computer into
-  Clark's data folder, or into a folder that contains it (a home folder, or a checkout that holds `.data` as in the service
+  Clark's data folder, or into a folder that contains it (a home folder, as in the service
   example above): that folder has the node's token and your conversations. Settings also shows what the other may
   run there, and until when. Adding or changing a folder there keeps what only your words can give: how much may be sent
   back, and acting outside the files.
@@ -430,7 +434,7 @@ browser or the owner's token.
 ```sh
 git pull
 node tools/setup.mjs                        # keeps .env, reinstalls dependencies or rebuilds the image
-pnpm clarkcant backup --data-dir ./.data    # before the new version starts
+pnpm clarkcant backup    # before the new version starts
 ```
 
 Then restart the node, or run `docker compose up -d` with Docker. Setup prints the [backup](#backing-up-and-restoring)
@@ -469,7 +473,7 @@ keeps it waiting 15 minutes before it stops, so that it does not copy everything
 fixed the cause. If you want the update without a backup, add `--update-without-backup` to one start:
 
 ```sh
-node apps/runtime/src/main.ts --data-dir ./.data --update-without-backup
+node apps/runtime/src/main.ts --update-without-backup
 
 # With Docker: stop the running one, run it once like this, stop that with Ctrl+C once it says it is listening,
 # then start it as usual
@@ -504,8 +508,8 @@ To go back:
 
 1. Stop the beta.
 2. If it ran on your own data, restore the backup now, while the beta is still checked out: 0.2.1 has no such command.
-3. Check out the version you had and run `node tools/setup.mjs --data-dir` with your earlier folder (`./.data` unless you
-   chose another). If git refuses, see [Updating](#updating).
+3. Check out the version you had and run `node tools/setup.mjs --data-dir` with your earlier folder (`~/.clarkcant`, or
+   the checkout's `./.data` if your node has lived there). If git refuses, see [Updating](#updating).
 4. Start it. What you did in the beta stays in the beta, or in `backups/before-restore-<time>`.
 
 ## Backing up and restoring
@@ -518,8 +522,8 @@ of it.
 Clark can keep running while it is copied:
 
 ```sh
-# From the checkout; .data is the node's --data-dir
-pnpm clarkcant backup --data-dir ./.data
+# From the checkout; add --data-dir if your node's data is not in ~/.clarkcant
+pnpm clarkcant backup
 
 # With Docker
 docker compose exec clarkcant clarkcant backup
@@ -561,7 +565,7 @@ To go back, stop Clark, restore, and start the same version of Clark or a newer 
 
 ```sh
 # From the checkout, with the node stopped
-pnpm clarkcant backup restore 2026-12-24T13-30-05Z --data-dir ./.data
+pnpm clarkcant backup restore 2026-12-24T13-30-05Z
 
 # With Docker
 docker compose stop clarkcant
@@ -597,7 +601,7 @@ may be open to the computer's other accounts, and the files you sent Clark with 
 may share it on purpose, and tells you once in the inbox. To close it, also while Clark runs:
 
 ```sh
-pnpm clarkcant status --private --data-dir ./.data
+pnpm clarkcant status --private
 ```
 
 On Windows, who may open a folder is set in its Properties, under Security. The command says so there and changes nothing.

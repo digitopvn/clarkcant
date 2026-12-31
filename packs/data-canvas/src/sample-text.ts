@@ -31,7 +31,7 @@ const VI: SampleText = {
   note: "Đây là một ghi chú chạy hoàn toàn trên máy bạn. Không có mạng, không có model. Muốn giữ nó lại thì bấm \"Ghim lại\" ngay bên dưới.",
   tableTitle: "Bảng dữ liệu mẫu",
   table:
-    "Bảng dưới đây là **dữ liệu mẫu**, không phải số liệu thật của bạn. Bấm vào một dòng để chọn, hoặc nói cho tui biết bạn muốn xem gì.",
+    "Bảng dưới đây là **dữ liệu mẫu**, không phải số liệu thật của bạn. Bấm vào một dòng để chọn. Muốn giữ bảng này lại thì bấm \"Ghim lại\" ngay bên dưới.",
 };
 
 const EN: SampleText = {
@@ -45,7 +45,7 @@ const EN: SampleText = {
   note: "This note runs entirely on your machine. No network, no model. To keep it, press \"Pin\" just below.",
   tableTitle: "Sample data table",
   table:
-    "The table below is **sample data**, not your real figures. Click a row to select it, or tell me what you want to see.",
+    "The table below is **sample data**, not your real figures. Click a row to select it. To keep this table, press \"Pin\" just below.",
 };
 
 /** The samples' words in one language; Vietnamese when none is named. */

@@ -1004,3 +1004,25 @@ test("saying “phóng to toàn màn hình” reaches the same verb as the butto
   await expect.poll(() => windowCalls(page), { timeout: 20_000 }).toContainEqual(["setFullScreen", true]);
   await expect(fullScreen(page)).toHaveAttribute("aria-pressed", "true");
 });
+
+test("the voice screen leaves the window's own buttons uncovered and working", async ({ page }) => {
+  await installBridge(page, "current");
+  await holdVoiceAudio(page);
+  await openApp(page);
+  await page.locator("button[data-voice-open]").click();
+  await expect(page.locator('.cc-voice-scrim[data-voice-collapsed="false"]')).toBeVisible();
+  const covered = await page.locator(".cc-desktop-chrome button:visible").evaluateAll((buttons) =>
+    buttons.filter((button) => {
+      const box = button.getBoundingClientRect();
+      return !button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }).map((button) => button.getAttribute("aria-label")));
+  expect(covered).toEqual([]);
+  await page.screenshot({ path: test.info().outputPath("voice-below-title-strip.png") });
+  await minimize(page).click();
+  await expect.poll(() => windowCalls(page)).toContainEqual(["minimizeWindow"]);
+  await page.locator("[data-desktop-compact]").click();
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "compact");
+  await page.setViewportSize({ width: 68, height: 56 });
+  // The compact window is the voice bar itself, with no strip above it.
+  await expect.poll(async () => (await page.locator(".cc-voice-scrim").boundingBox())?.y).toBe(0);
+});

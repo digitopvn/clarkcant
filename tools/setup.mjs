@@ -18,6 +18,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stdin, stdout, platform, versions, argv, exit } from "node:process";
 import { createInterface } from "node:readline/promises";
@@ -379,7 +380,7 @@ async function main() {
     if (mode !== "docker-public") updates.CLARKCANT_PORT = port;
     let dataDir;
     if (mode === "local") {
-      dataDir = flags.dataDir ?? (await ask.text("  Data directory (identity, database, blobs)", current.CLARKCANT_DATA_DIR ?? "./.data"));
+      dataDir = flags.dataDir ?? (await ask.text("  Data directory (identity, database, blobs)", defaultDataDir(current, { root: ROOT, home: homedir() })));
       updates.CLARKCANT_DATA_DIR = dataDir;
       // Where the node finds the widget runtime it serves to widget frames; Docker sets its own.
       updates.CC_WEB_DIST = join(ROOT, "apps", "web", "dist");
@@ -466,6 +467,15 @@ function composeFiles(mode) {
 }
 
 const quote = (value) => (/[\s"']/.test(value) ? `"${value}"` : value);
+
+/**
+ * The data folder onboarding offers: the one `.env` already names, else the checkout's `.data` where an earlier node has
+ * kept its data, else where the node and the command line look when nothing names one (`~/.clarkcant`).
+ */
+export function defaultDataDir(current, { root, home }) {
+  if (current.CLARKCANT_DATA_DIR !== undefined) return current.CLARKCANT_DATA_DIR;
+  return existsSync(join(root, ".data", "node.sqlite")) ? "./.data" : join(home, ".clarkcant");
+}
 
 /** What prints the link a browser is opened with. The node serves the page itself, so nothing else has to run. */
 export function signInCommand(mode, { dataDir, port }) {

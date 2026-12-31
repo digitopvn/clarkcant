@@ -47,6 +47,7 @@ import {
   surfaceCompositionSpecSchema,
   trayItemsSchema,
   turnSceneSentSchema,
+  TIMELINE_PAGE_DEFAULT_LIMIT,
 } from "@clarkcant/contracts";
 import {
   activeGenerations,
@@ -72,6 +73,7 @@ import {
   liveStateOf,
   openCompositionData,
   matchAppIntent,
+  asksToPinWhatWasShown,
   applyWidgetStatePatch,
   FRAME_GRANT_LIFETIME_MS,
   mintFrameGrant,
@@ -108,6 +110,7 @@ import {
   recordWidgetProposal,
   releaseWorkRunRetry,
   touchWidgetSemantic,
+  messagePage,
 } from "@clarkcant/storage";
 
 import { type AppIntentDeps, decideAppIntent, mintConfirmation, type PageNow, preferredAppIntentLocale } from "../app-intents.ts";
@@ -174,7 +177,8 @@ import { editAdditionTurn } from "../edit-addition.ts";
 import { symbolEditTurn } from "../symbol-edit-turn.ts";
 import { websiteCaptureTurn } from "../website-capture-turn.ts";
 import { websiteRetakeTurn } from "../website-retake.ts";
-import { type HostText, hostText, ownerHostText } from "../host-text.ts";
+import { type HostText, hostText, ownerHostText, ownerLocale } from "../host-text.ts";
+import { WIDGETS as CATALOG_WIDGETS } from "@clarkcant/data-canvas";
 import { decideTurnAction, decisionTimeoutMsFromEnv, searchDecisionBudget } from "../jev-decider.ts";
 import { executionScopesOf, workFoldersOf } from "../execution-scope.ts";
 import type { OwnedResources } from "../preflight.ts";
@@ -1364,6 +1368,29 @@ function answerTypedIntent(
 }
 
 /**
+ * Pins the widget shown last in the conversation, which is what its own Pin button does, and says what happened.
+ * Nothing when no widget is there to pin.
+ */
+function pinLatestShown(services: ConversationServices, conversationId: string): string | undefined {
+  const page = messagePage(services.runtime.db, conversationId, { kind: "latest" }, TIMELINE_PAGE_DEFAULT_LIMIT).messages;
+  // Only what answered the latest question counts as just shown; "pin it" after other talk means something else.
+  const shown = page
+    .slice(page.findLastIndex((message) => message.role === "user") + 1)
+    .flatMap((message) => message.blocks)
+    .flatMap((block) => (block.type === "widget-ref" ? [block.instanceId] : block.type === "surface" && block.snapshot.instanceId ? [block.snapshot.instanceId] : []));
+  const instanceId = shown.at(-1);
+  const instance = instanceId === undefined ? undefined : getInstance(services.conductor, instanceId);
+  if (instance === undefined) return undefined;
+  // A widget this app draws is pinned small; any other is only seen in its live view.
+  const drawn = CATALOG_WIDGETS.some((definition) => definition.id === instance.definitionRef.id);
+  const result = pinInstance(services.conductor, { conversationId, instanceId: instance.instanceId, displayMode: drawn ? "compact" : "expanded" });
+  const say = hostText(ownerLocale(services.runtime)).pinWords;
+  if (result.ok) return say.pinned;
+  if (result.code === "ALREADY_PINNED") return say.already;
+  return result.code === "PIN_LIMIT_REACHED" ? say.full : undefined;
+}
+
+/**
  * Whether a refused sentence named no command at all, as opposed to one the host recognised and turned down.
  *
  * Read again from the core matcher, which writes nothing, with the same themes the decision saw, so the wire answer
@@ -1511,6 +1538,15 @@ async function readSentMessage(
     const which = said === NOTHING_TO_STOP_SAY && input.origin === "person" ? bareStopQuestion(services, conversationId) : undefined;
     const appended = appendHostReply(services, { conversationId, at: at() as never, ...(which ?? { text: said }) });
     return { kind: "intent", asked, said: which?.say ?? said, messageId: appended.messageId };
+  }
+  // The words on the Pin button under what was just shown, typed. It needs no model, as pressing the button needs none.
+  // With nothing to pin the sentence goes on as a message; on the canvas, "ghim" is the canvas's own word.
+  if (input.origin === "person" && !attachedFiles && scene?.snapshot.surface !== "canvas" && asksToPinWhatWasShown(text)) {
+    const said = pinLatestShown(services, conversationId);
+    if (said !== undefined) {
+      const appended = appendHostReply(services, { conversationId, text: said, at: at() as never });
+      return { kind: "intent", said, messageId: appended.messageId };
+    }
   }
   // Capture the host reply before yielding to reference validation or a delayed stream.
   // A later attempt on the same question is still a different correction.

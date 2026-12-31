@@ -16,7 +16,12 @@ export const VOICE_CSS = `
  * something — a decorative equaliser would be a picture of a microphone, which is exactly what the
  * disabled button it replaces was.
  */
-.cc-voice-scrim { position: fixed; inset: 0; z-index: 66; background: var(--cc-canvas); }
+/*
+ * Starts below the desktop's title strip: the window is frameless, so its minimize, close and compact buttons are
+ * the only ones there are, and a voice screen over them would leave no way to press them. Zero in a browser. The
+ * compact window's own rule, in the later panels layer, takes the whole window back.
+ */
+.cc-voice-scrim { position: fixed; inset: var(--cc-desktop-chrome-height, 0px) 0 0; z-index: 66; background: var(--cc-canvas); }
 /*
  * Collapsed.
  *

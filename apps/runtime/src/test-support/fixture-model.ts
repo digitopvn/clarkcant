@@ -827,6 +827,40 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     }
 
     /*
+     * A command that reaches past this computer, through the real tool, so the card is the one the host writes: under
+     * "Guarded" it asks and offers to remember the answer. It only ever calls a closed loopback port.
+     */
+    if (/gọi ra ngoài thử/i.test(input.text)) {
+      const wired = deps.wiring.command();
+      const search = deps.wiring.search();
+      const projects = deps.wiring.projects();
+      if (wired === undefined || search === undefined || projects === undefined) return undefined;
+      const services = deps.services();
+      // What a production turn adds: the conversation a permission remembered "for this conversation" is bound to.
+      const command: CommandToolDeps = {
+        ...wired,
+        effectAudit: () => ({
+          deps: {
+            db: services.runtime.db,
+            nodeId: services.runtime.identity.nodeId,
+            newId: services.conductor.newId,
+            now: () => instantSchema.parse(new Date().toISOString()),
+          },
+          principalId: input.principal.principalId,
+          conversationId: input.conversationId,
+          messageId: input.messageId,
+        }),
+      };
+      const tool = createNodeTools({ search, projects, command, origin: () => input.origin }).find((entry) => entry.name === "run_command");
+      if (tool === undefined) return undefined;
+      const answer = await tool.execute({ command: "curl -s -X POST --max-time 2 http://127.0.0.1:9/cc-fixture", cwd: fixtureProject(deps.dataDir) });
+      const block = answer.hostCard ?? answer.hostBlocks?.[0];
+      if (block === undefined) return { text: answer.text, block: { type: "text", format: "plain", content: answer.text, streaming: false } };
+      // SAFETY: the card or receipt the tool built from the message-block union; the node validates it before storing.
+      return { text: answer.text, block: block as unknown as MessageBlock };
+    }
+
+    /*
      * A reminder set up to happen on its own, through the real tool.
      *
      * The sentence is scripted; the automation is the node's own — stored, matched against a signal a journey sends to

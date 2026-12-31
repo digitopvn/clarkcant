@@ -705,12 +705,13 @@ describe("the dev engine", () => {
     await engine.ready;
     await new Promise((done) => setTimeout(done, DEV_ENGINE_WATCH_CATCH_UP_MS + 100));
 
-    // As a build tool in its own process: delete the output folder, work for a moment, then write it again.
+    // As a build tool in its own process: delete the output folder, work for a moment, then put the new one in place.
     const script = [
       "const fs = require('node:fs');",
+      REMAKE_WHOLE,
       "const [out, source] = process.argv.slice(1);",
-      "fs.rmSync(out, { recursive: true, force: true });",
-      "setTimeout(() => fs.cpSync(source, out, { recursive: true }), 400);",
+      "remove(out);",
+      "setTimeout(() => remake(source, out), 400);",
     ].join("\n");
     const child = spawn(process.execPath, ["-e", script, root, source], { stdio: "ignore" });
     expect(await new Promise((done) => child.on("exit", done))).toBe(0);
