@@ -94,13 +94,18 @@ describe("discovery", () => {
   it("serves an OpenAPI 3.1 document naming the stable routes", async () => {
     const response = await fetch(`${base}/openapi.json`);
     expect(response.status).toBe(200);
-    const document = (await response.json()) as { openapi: string; paths: Record<string, unknown> };
+    const document = (await response.json()) as {
+      openapi: string;
+      paths: Record<string, { post?: { requestBody?: { content: Record<string, { schema: { $ref?: string } }> } } }>;
+      components: { schemas: Record<string, unknown> };
+    };
     expect(document.openapi).toBe("3.1.0");
     for (const route of ["/conversations/{conversationId}/messages", "/conversations/{conversationId}/messages/stream"]) {
-      expect(document.paths[route]).toMatchObject({
-        post: { requestBody: { content: { "application/json": { schema: { properties: {
+      const schema = document.paths[route]?.post?.requestBody?.content["application/json"]?.schema;
+      expect(document.components.schemas[schema?.$ref?.split("/").at(-1) ?? ""]).toMatchObject({
+        properties: {
           websiteReview: { additionalProperties: false, required: ["version", "taskId", "cardId", "conversationId", "revision", "shots"] },
-        } } } } } },
+        },
       });
     }
     for (const path of [

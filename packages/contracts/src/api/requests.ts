@@ -98,7 +98,7 @@ export const artifactExportBody = z.looseObject({ suggestedName: z.string().max(
 export const artifactCreateBody = z.looseObject({ mimeType: z.string().min(1), name: z.string().optional() });
 export const artifactPickBody = z.looseObject({
   contentBase64: base64Bytes,
-  name: z.string().optional(),
+  name: z.string(),
   mimeType: z.string().optional(),
   accept: z.array(z.string()).optional(),
 });
