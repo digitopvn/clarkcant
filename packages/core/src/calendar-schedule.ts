@@ -34,22 +34,25 @@ function zoneClock(timeZone: string): Intl.DateTimeFormat {
 
 /**
  * A schedule bound written without an offset, read on the zone's own clock rather than the node's. A date alone is its
- * first moment as a start and its last as an end, so the named day is inside the bounds. Anything else is returned as
- * written, for the schema to judge.
+ * first moment as a start and its last as an end, so the named day is inside the bounds. A bound with an offset is
+ * returned as written. Anything else, a day the calendar does not have included, comes back unreadable so that the
+ * schema refuses it instead of the node guessing a zone or rolling it into the next month.
  */
 export function zonedBound(value: string, timeZone: string, edge: "start" | "end"): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(value);
-  if (!match) return value;
+  const match = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?(Z|[+-]\d{2}:?\d{2})?$/i.exec(value);
+  const refused = `unreadable:${value}`;
+  if (!match) return refused;
   const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
   const whole = match[4] === undefined && edge === "end";
   const [hour, minute, second] = whole ? [23, 59, 59] : [Number(match[4] ?? 0), Number(match[5] ?? 0), Number(match[6] ?? 0)];
   const wall = Date.UTC(year, month - 1, day, hour, minute, second);
   const read = new Date(wall);
-  if (read.getUTCMonth() !== month - 1 || read.getUTCDate() !== day || hour > 23 || minute > 59 || second > 59) return value;
+  if (read.getUTCMonth() !== month - 1 || read.getUTCDate() !== day || hour > 23 || minute > 59 || second > 59) return refused;
+  if (match[7] !== undefined) return value;
   try {
     return new Date(instantOfWallClock(zoneClock(timeZone), wall) + (whole ? 999 : 0)).toISOString();
   } catch {
-    return value;
+    return refused;
   }
 }
 
