@@ -39,14 +39,15 @@ export function handlePackageSignalRoute(deps: PackageSignalRouteDeps): GatewayR
   const { runtime } = services;
   // SAFETY: the gateway's clock is `nowInstant` or a test's injected instant, typed as a string for every family.
   const now = (): Instant => deps.at() as Instant;
-  // Before anything is read: an unsigned request costs a lookup and, for a source with a secret, a line in the audit.
+  // Only refusals are counted and limited: behind one proxy or tunnel every sender shares an address, so a correctly
+  // signed delivery is verified and accepted however many others were refused. The source cache bounds the cost.
   let throttle = throttles.get(runtime.db);
   if (throttle === undefined) throttles.set(runtime.db, (throttle = new AttemptThrottle(PACKAGE_SIGNAL_REFUSALS_PER_MINUTE)));
   const client = request.remoteAddress ?? "unknown";
   const atMs = Date.parse(deps.at());
-  const wait = throttle.waitSeconds(client, atMs);
-  if (wait > 0) return fail(429, "TOO_MANY_REFUSED", `too many refused deliveries; try again in ${String(wait)} seconds`);
   const refused = (response: GatewayResponse): GatewayResponse => {
+    const wait = throttle.waitSeconds(client, atMs);
+    if (wait > 0) return fail(429, "TOO_MANY_REFUSED", `too many refused deliveries; try again in ${String(wait)} seconds`);
     throttle.failed(client, atMs);
     return response;
   };
