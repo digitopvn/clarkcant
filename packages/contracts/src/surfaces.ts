@@ -1,5 +1,6 @@
 import { grantOfferSchema } from "./permission-grants.ts";
 import { z } from "zod";
+import { jsonObject } from "./any-json.ts";
 
 import { attachmentRefSchema } from "./attachments.ts";
 import { referenceBlockSchema, referenceToken } from "./composer-references.ts";
@@ -78,7 +79,7 @@ export const toolActivityBlockSchema = z.strictObject({
   label: z.string().min(1).max(300),
   status: z.enum(["running", "done", "failed"]),
   /** The arguments the model passed, as data rather than as a string to be parsed again. */
-  args: z.record(z.string(), z.unknown()),
+  args: jsonObject,
   /** What the tool returned, once it has. */
   result: z.string().max(20_000).optional(),
   /** A language hint for the arguments and the result, so the widget can colour them. */
@@ -740,7 +741,7 @@ export const selectedPatchReviewSchema = z.strictObject({
 export type SelectedPatchReview = z.infer<typeof selectedPatchReviewSchema>;
 
 /** A host-only pointer. The local preview expires and no pixels are stored in the message. */
-const websitePreviewBinding = z.strictObject({
+export const websitePreviewBinding = z.strictObject({
   version: z.literal(1),
   conversationId: conversationIdSchema,
   digest: digestSchema,

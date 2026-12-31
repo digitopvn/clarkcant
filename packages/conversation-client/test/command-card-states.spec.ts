@@ -615,7 +615,8 @@ describe("the credential card's save", () => {
     submitCredentialSave(deps, { requestId: "x", fields: [{ name: "X_KEY", value: "placeholder" }] });
     submitCredentialSave(deps, { requestId: "y", fields: [{ name: "Y_KEY", value: "placeholder" }] });
     // X answers after Y's save began: a later attempt on another card, which must not drop X's answer.
-    saves[0]!.resolve({ names: ["X_KEY"] });
+    // The node lists every name it holds; the card names only its own.
+    saves[0]!.resolve({ names: ["OLDER_KEY", "X_KEY"] });
     await answered();
     saves[1]!.reject(new Error("offline"));
     await answered();

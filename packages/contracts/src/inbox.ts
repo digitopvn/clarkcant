@@ -732,3 +732,32 @@ export const inboxTargetSchema = z
     error: "must name a notice or a waiting item",
   });
 export type InboxTarget = z.infer<typeof inboxTargetSchema>;
+
+/** The longest snooze a tool asks for in hours: the node's own limit. */
+export const NOTICE_SNOOZE_MAX_HOURS = NOTICE_SNOOZE_MAX_MS / (60 * 60_000);
+/** How long a tool snoozes a notice for when it is not told. */
+export const NOTICE_SNOOZE_DEFAULT_HOURS = 1;
+
+/**
+ * When a tool's snooze ends. The agent tool `act_on_notice` and the MCP tool of the same name take the same two
+ * parameters, so neither has a spelling the other refuses: `snoozeHours` from now, or `until` as a UTC instant. Not
+ * both; neither is one hour.
+ */
+export function resolveSnoozeUntil(
+  asked: { snoozeHours?: unknown; until?: unknown },
+  nowMs: number,
+): { ok: true; until: string } | { ok: false; message: string } {
+  if (asked.until !== undefined && asked.snoozeHours !== undefined) {
+    return { ok: false, message: "give snoozeHours or until, not both" };
+  }
+  if (asked.until !== undefined) {
+    return typeof asked.until === "string"
+      ? { ok: true, until: asked.until }
+      : { ok: false, message: "until must be a UTC instant string" };
+  }
+  const hours = asked.snoozeHours === undefined ? NOTICE_SNOOZE_DEFAULT_HOURS : asked.snoozeHours;
+  if (typeof hours !== "number" || !Number.isFinite(hours) || hours < 1 || hours > NOTICE_SNOOZE_MAX_HOURS) {
+    return { ok: false, message: `snoozeHours must be a number from 1 to ${String(NOTICE_SNOOZE_MAX_HOURS)}` };
+  }
+  return { ok: true, until: new Date(nowMs + hours * 60 * 60_000).toISOString() };
+}

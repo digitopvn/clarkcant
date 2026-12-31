@@ -71,14 +71,15 @@ export function handleImageEditRoutes(deps: ImageEditRouteDeps): GatewayResponse
     return fail(403, refusal.code, refusal.message);
   }
 
-  const takesCopies = request.query["copies"] === "1";
+  // Read only where it is used, so no other route of this family looks at the query.
+  const takesCopies = (): boolean => request.query["copies"] === "1";
   if (segments.length === 1) {
     if (method === "GET") {
       const conversationId = request.query["conversation"];
       const attachmentId = request.query["attachment"];
       if (!conversationId && !attachmentId) return fail(400, "INVALID_SCHEMA", "name a conversation or an attachment");
       const edits = readImageEdits(services, { ...(conversationId ? { conversationId } : {}), ...(attachmentId ? { attachmentId } : {}) });
-      return json(200, { edits: takesCopies ? edits : edits.filter((edit) => !usesCopiesOrParts(edit)) });
+      return json(200, { edits: takesCopies() ? edits : edits.filter((edit) => !usesCopiesOrParts(edit)) });
     }
     if (method !== "POST") return fail(405, "METHOD_NOT_ALLOWED", "an edit is sent with POST");
     const body = parsed(request, imageEditRequestSchema);
@@ -88,7 +89,7 @@ export function handleImageEditRoutes(deps: ImageEditRouteDeps): GatewayResponse
   }
 
   if (segments[1] === "provider" && segments.length === 2) {
-    return method === "GET" ? json(200, { ...imageEditSetup(services), ...(takesCopies && { copies: true }) }) : fail(405, "METHOD_NOT_ALLOWED", "the image service is only read here");
+    return method === "GET" ? json(200, { ...imageEditSetup(services), ...(takesCopies() && { copies: true }) }) : fail(405, "METHOD_NOT_ALLOWED", "the image service is only read here");
   }
   if (segments[1] === "key" && segments.length === 2) return keyRoute(deps);
 

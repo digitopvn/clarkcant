@@ -1,4 +1,12 @@
-import { MACHINE_NOTICE_OPERATION_IDS, NOTICE_DISMISS_UNDO_WINDOW_MS, type Instant, isNoticeOperation } from "@clarkcant/contracts";
+import {
+  MACHINE_NOTICE_OPERATION_IDS,
+  NOTICE_DISMISS_UNDO_WINDOW_MS,
+  NOTICE_SNOOZE_DEFAULT_HOURS,
+  NOTICE_SNOOZE_MAX_HOURS,
+  type Instant,
+  isNoticeOperation,
+  resolveSnoozeUntil,
+} from "@clarkcant/contracts";
 import { recordAppIntentEvent } from "@clarkcant/core";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 
@@ -28,10 +36,6 @@ export interface ActOnNoticeToolDeps {
   channel: () => "voice" | "chat";
 }
 
-/** The longest snooze the tool asks for, in hours: the node's own limit (`NOTICE_SNOOZE_MAX_MS`) is 30 days. */
-const SNOOZE_HOURS_MAX = 720;
-const SNOOZE_HOURS_DEFAULT = 1;
-
 export function createActOnNoticeTool(deps: ActOnNoticeToolDeps): ToolDefinition {
   return {
     name: "act_on_notice",
@@ -55,9 +59,10 @@ export function createActOnNoticeTool(deps: ActOnNoticeToolDeps): ToolDefinition
         snoozeHours: {
           type: "number",
           minimum: 1,
-          maximum: SNOOZE_HOURS_MAX,
-          description: `Only for snooze: how many hours until the notice returns (default ${String(SNOOZE_HOURS_DEFAULT)}).`,
+          maximum: NOTICE_SNOOZE_MAX_HOURS,
+          description: `Only for snooze: how many hours until the notice returns (default ${String(NOTICE_SNOOZE_DEFAULT_HOURS)}). Not with until.`,
         },
+        until: { type: "string", description: "Only for snooze: the UTC instant the notice returns, at most 30 days ahead. Not with snoozeHours." },
       },
     },
     promptSnippet: "act_on_notice — mark read/unread, dismiss or restore, snooze, retry, skip a version or ask again, on one inbox notice",
@@ -72,11 +77,9 @@ export function createActOnNoticeTool(deps: ActOnNoticeToolDeps): ToolDefinition
       }
       let until: string | undefined;
       if (action === "snooze") {
-        const hours = params.snoozeHours === undefined ? SNOOZE_HOURS_DEFAULT : params.snoozeHours;
-        if (typeof hours !== "number" || !Number.isFinite(hours) || hours < 1 || hours > SNOOZE_HOURS_MAX) {
-          return { text: `snoozeHours must be a number from 1 to ${String(SNOOZE_HOURS_MAX)}. Nothing was changed.` };
-        }
-        until = new Date(Date.parse(deps.now()) + hours * 60 * 60_000).toISOString();
+        const resolved = resolveSnoozeUntil(params, Date.parse(deps.now()));
+        if (!resolved.ok) return { text: `${resolved.message}. Nothing was changed.` };
+        until = resolved.until;
       }
 
       const services = deps.services();

@@ -85,7 +85,10 @@ A page in a browser never gets that token. It trades a single-use code from `cla
 
 ## REST
 
-The stable surface is the one `/openapi.json` describes:
+`/openapi.json` is an OpenAPI 3.1 document that describes the gateway's routes, with a schema for each JSON answer and
+for the bodies the routes validate. It is generated from the Zod contracts (`packages/contracts/src/api/`). Answer
+objects stay open to new fields. A route being listed does not make it stable: the sections below say which may change.
+The core of the stable surface is:
 
 | Method | Path | Body |
 |---|---|---|
@@ -234,7 +237,7 @@ In an open voice conversation, say “Clark, are you there?” on its own for a 
 
 With voice on, ask “How is the work going?” as a standalone question. The host checks the running and queued work it can verify in the current conversation, even while the agent is busy. It can also report an outstanding reply or confirmation. This temporary status exchange does not submit a second task, answer a pending approval or replace a project selection. A question naming a particular task or submitted with files goes through normal routing. The spoken count does not establish that work on another node has finished.
 
-The app uses these two internal routes to inspect and stop work. Both are outside the stable API published in `/openapi.json`.
+The app uses these two routes to inspect and stop work, as do `clarkcant work` and MCP's `list_work` and `stop_work`. Both are in `/openapi.json` and may change.
 
 | Method | Path | Result |
 |---|---|---|
@@ -1593,8 +1596,7 @@ available, and offers that provider's models in the same picker or keeping the m
 listed as signed in yet, or has no models, is said so with a way to check again. A record of the card — a transcript, a
 search result — draws no picker.
 
-A sign-in itself — from a `/login` card or Settings → AI & Routing — goes through person-only routes, which are not in
-`/openapi.json`: `POST /providers/:id/sign-in { method }` (`oauth` or `api_key`) starts the provider's own sign-in, or
+A sign-in itself — from a `/login` card or Settings → AI & Routing — goes through person-only routes: `POST /providers/:id/sign-in { method }` (`oauth` or `api_key`) starts the provider's own sign-in, or
 answers with the one already running for that provider; `GET /providers/sign-ins/:id` is where it is (a page to open, a
 code, a question, or how it ended); `POST /providers/sign-ins/:id/answer { value }` hands the person's answer to the
 provider without keeping it; `POST /providers/sign-ins/:id/cancel` ends it; and `POST /providers/:id/sign-out` removes a
@@ -1603,7 +1605,7 @@ credential pi stored. `GET /providers/sign-ins` answers `{ "signIns": [...] }`, 
 sign-in where the person left it instead of offering buttons that would resume it unseen; a `/login` card shows each
 one in its newest row only. A sign-in is in memory and is given up after ten minutes without an answer.
 
-`GET /coding-agents` (not in `/openapi.json`) looks for the coding agents this node knows how to run and answers
+`GET /coding-agents` looks for the coding agents this node knows how to run and answers
 `{ posture, isolation, agents: [{ descriptor, state, held? }] }` ([contract](../packages/contracts/src/coding-agents.ts)). `descriptor` is a
 `RuntimeDescriptor`; a trait it marks `unknown` has not been established and must not be offered. `state` is `available`,
 `not-installed`, `not-signed-in`, `unsupported` (installed, but not a version or form the node can run) or `unknown`
@@ -1627,7 +1629,7 @@ agent, and `POST /work/{id}/cancel` takes it off before it starts. A question a 
 `POST /tasks/{taskId}/approvals/{approvalId}/decide`; that route now refuses a request marked by a machine surface with
 `403 PERSON_ONLY` as well.
 
-`GET /coding-agents/runs` and `GET /coding-agents/runs/{runId}` (not in `/openapi.json`) show what a run does while it
+`GET /coding-agents/runs` and `GET /coding-agents/runs/{runId}` show what a run does while it
 works and what it came to ([contract](../packages/contracts/src/coding-agent-activity.ts)). Both only read. The listing
 takes `conversationId` and `limit` (default 20, at most 50) and answers `{ runs }`, this node's runs still open first,
 then the latest that ended. A run has `runId`, `taskId`, `conversationId`, `agent { runtimeId, name, version? }`, `mode`
@@ -1662,7 +1664,7 @@ keeps its branch. It refuses with `404 COPY_NOT_FOUND`, or `409` and `COPY_IN_US
 that `digest` was listed with), `COPY_HOLDS_WORK` (something is only there and `discard` is false) or `COPY_NOT_REMOVED`.
 Both `POST` routes are the person's.
 
-The inbox routes are reachable with the same token but are **not** in `/openapi.json` yet and may change: `GET /inbox`
+The inbox routes are in `/openapi.json` and may change: `GET /inbox`
 (what waits on the person, the notices, the notices snoozed for later, the kinds quieted and the versions skipped),
 `GET /inbox/summary`,
 `POST /inbox/read` and `/inbox/unread`, per notice `POST /inbox/notices/:id/<action>` where the action is `dismiss`,
@@ -1707,7 +1709,7 @@ listed with `unavailable` (`conversation-gone`, `work-gone`, `package-gone`, `al
 taken now. The shapes are `packages/contracts/src/inbox.ts`; the behaviour is described in
 [system-architecture.md](system-architecture.md) under the inbox.
 
-The theme routes are reachable with the same token but are **not** in `/openapi.json` yet and may change.
+The theme routes are in `/openapi.json` and may change.
 `GET /themes` answers `{ themes, problems, unchecked }`: Clark Default first, then every theme the `themes` facets of
 the installed packages provide, each with its `themeRef` (`package:<package id>#<theme id>`) and its provider (package
 id, version, digest, trust lane and source tier); `problems` names each theme that did not pass validation, and
@@ -2415,15 +2417,15 @@ names, so it catches the usual mistake rather than proving there is none.
 
 ## MCP
 
-`POST /mcp` implements the Streamable HTTP transport with JSON answers (protocol `2025-06-18`, also `2025-03-26` and
+`POST /mcp` implements the Streamable HTTP transport, answering with JSON except for progress (below) (protocol `2025-06-18`, also `2025-03-26` and
 `2024-11-05`). `GET /mcp` answers `405`: the server never speaks first. Methods: `initialize`, `ping`, `tools/list`,
-`tools/call`; notifications get a bare `202`. `initialize` names the server `clarkcant` with the Clark version as its
+`tools/call`, `resources/list`, `resources/templates/list`, `resources/read`; notifications get a bare `202`. `initialize` names the server `clarkcant` with the Clark version as its
 `serverInfo.version` ([one Clark version](releases.md#one-clark-version)), and when the node connects to a package's MCP
 service it introduces itself the same way in `clientInfo`.
 
 | Tool | Arguments | Route it calls |
 |---|---|---|
-| `ask_clark` | `text`, `conversationId?`, `title?` | `POST /conversations` (when needed), `POST /conversations/{id}/messages` |
+| `ask_clark` | `text`, `conversationId?`, `title?`, `attachmentIds?`, `references?` | `POST /conversations` (when needed), `POST /conversations/{id}/messages` or `/messages/stream` |
 | `list_conversations` | – | `GET /conversations` |
 | `create_conversation` | `title?` | `POST /conversations` |
 | `read_conversation` | `conversationId`, `after?` | `GET /conversations/{id}/timeline` |
@@ -2432,7 +2434,25 @@ service it introduces itself the same way in `clientInfo`.
 | `stop_all_work` | – | `POST /stop` |
 | `node_status` | – | `GET /node` |
 | `read_inbox` | – | `GET /inbox` |
-| `act_on_notice` | `noticeId`, `action`, `until?` | `POST /inbox/notices/{noticeId}/actions/{action}` |
+| `act_on_notice` | `noticeId`, `action`, `snoozeHours?` or `until?` | `POST /inbox/notices/{noticeId}/actions/{action}` |
+| `list_work` | `conversationId?`, `includeFinished?` | `GET /work` |
+| `stop_work` | `workId` | `POST /work/{workId}/cancel` |
+| `list_automations` | – | `GET /automations` |
+| `search_history` | `query`, `conversationId?`, `limit?` | `POST /search/sessions` |
+
+A snooze takes `snoozeHours` (1 to 720) or `until`, not both; with neither it lasts one hour. Clark's own
+`act_on_notice` tool takes the same two.
+
+`attachmentIds` (at most 8) name files already uploaded with `POST /attachments`, so they need a `conversationId`.
+
+**Progress.** A single `tools/call` of `ask_clark` that carries `_meta.progressToken` and accepts `text/event-stream` is
+answered as a stream: `notifications/progress` messages (sent to Clark, the reply's text as it is written, the tools
+running), then the result. `clarkcant mcp` passes them on line by line.
+
+**Resources** are read-only and reach nothing the token cannot already read over HTTP. `resources/list` offers
+`clarkcant://memory`, one `clarkcant://conversations/{id}` transcript per conversation (the newest page) and the
+library's `clarkcant://artifacts/{id}` and `clarkcant://attachments/{id}` files. A file over 256 KiB is refused with the
+HTTP route that serves it. There are no subscriptions.
 
 `read_conversation` without `after` reads the newest page (`window=latest`), so a question Clark is waiting on is in it
 however long the conversation is. Its `structuredContent.cursor` is the page's `window.toSequence`: a message sequence,
@@ -2560,7 +2580,11 @@ with `node apps/cli/src/main.ts` or `pnpm clarkcant`.
 | `clarkcant ask "<text>" [-c <conversationId>]` | streams the answer to stdout; the conversation id goes to stderr |
 | `clarkcant status` | node label, URL, model |
 | `clarkcant status --private` | closes the data directory of a node on this machine to the computer's other accounts, without asking a node ([other accounts](installation.md#other-accounts-on-the-same-computer)) |
-| `clarkcant conversations` / `new [title]` / `read <id>` | conversations |
+| `clarkcant conversations` / `new [title]` | list conversations, or start one |
+| `clarkcant read <id> [--window latest\|oldest] [--after <n>] [--before <n>] [--limit <n>]` | one page of a conversation, the newest unless another is asked for |
+| `clarkcant inbox` | what waits for you, and the notices; approvals are decided in the app |
+| `clarkcant work [--all] [-c <id>]` / `work stop <workId>` | background work, or stop one piece of it |
+| `clarkcant answer <conversationId> <questionId> [text] [--option <id>]... [--yes \| --no]` | answers a question Clark asked, recorded as given by a program. Refused, with nothing sent, in a shell Clark started |
 | `clarkcant stop` | emergency stop; new automations and tasks wait until resumed |
 | `clarkcant resume` | sends nothing: only the person resumes, in the app |
 | `clarkcant api <METHOD> <path> [jsonBody]` | any route except a person's decision or installing a package |

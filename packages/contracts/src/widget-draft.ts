@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { jsonObject } from "./any-json.ts";
 
 import { MAX_FIELD_OPTIONS, MAX_TEXT_LENGTH } from "./form-fields.ts";
 
@@ -54,7 +55,7 @@ export const widgetDraftWriteSchema = z.strictObject({
   /** The draft's change count this page last saw; a newer one is refused rather than written over. */
   expectedVersion: z.number().int().nonnegative(),
   /** `null` discards the draft. */
-  draft: z.record(z.string(), z.unknown()).nullable(),
+  draft: jsonObject.nullable(),
   /** The revision of what was saved that these words were typed over. */
   baseRevision: z.number().int().nonnegative().optional(),
 });

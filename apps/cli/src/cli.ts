@@ -10,7 +10,6 @@ import {
   messageBlocksAsText,
   describeSkippedFacet,
   instructionNameSchema,
-  isHostWrittenMessage,
   manifestProblems,
   PACKAGE_INSTRUCTION_LIMITS,
   personOnlyRefusal,
@@ -22,6 +21,7 @@ import {
   projectInstructionsProblems,
 } from "@clarkcant/contracts";
 
+import { OPTION_SEPARATOR, answerCommand, inboxCommand, readCommand, workCommand } from "./conversation-commands.ts";
 import { webCommand } from "./web-command.ts";
 
 /**
@@ -75,7 +75,13 @@ Commands:
   status --private                     Keep this node's data folder to your account on the computer
   conversations                        List conversations
   new [title]                          Create a conversation
-  read <conversationId>                Print a conversation
+  read <conversationId> [--window latest|oldest] [--after <n>] [--before <n>] [--limit <n>]
+                                       Print a page of a conversation, the newest unless asked otherwise
+  inbox                                What is waiting for you, and the notices
+  work [--all] [-c <id>]               Background work; --all includes what finished
+  work stop <workId>                   Stop one piece of background work
+  answer <conversationId> <questionId> [text] [--option <id>]... [--yes | --no]
+                                       Answer a question Clark asked
   stop                                 Emergency stop: interrupt turns, kill running work, hold new work
   resume                               Says where to resume: only you can, in the app
   web code [--label <name>] [--origin <url>]
@@ -109,8 +115,8 @@ interface Parsed {
 function parseArgs(argv: string[]): Parsed {
   const positional: string[] = [];
   const flags = new Map<string, string | true>();
-  const takesValue = new Set(["url", "token", "data-dir", "c", "conversation", "label", "origin", "to"]);
-  const switches = new Set(["json", "h", "help", "all", "private"]);
+  const takesValue = new Set(["url", "token", "data-dir", "c", "conversation", "label", "origin", "to", "window", "after", "before", "limit", "option"]);
+  const switches = new Set(["json", "h", "help", "all", "private", "yes", "no"]);
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index] ?? "";
     if (arg === "--") {
@@ -126,7 +132,8 @@ function parseArgs(argv: string[]): Parsed {
       const value = argv[index + 1];
       // An unset variable in a script must not turn the folder that was meant into the one that is taken by itself.
       if (value === undefined || (value === "" && (name === "data-dir" || name === "to"))) throw new CliError(`${arg} needs a value`);
-      flags.set(name, value);
+      const earlier = flags.get(name);
+      flags.set(name, name === "option" && typeof earlier === "string" ? `${earlier}${OPTION_SEPARATOR}${value}` : value);
       index += 1;
     } else if (switches.has(name)) {
       flags.set(name, true);
@@ -326,23 +333,24 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
         print(created, () => created.conversationId);
         return 0;
       }
-      case "read": {
-        const conversationId = rest[0];
-        if (conversationId === undefined) throw new CliError("read needs a conversation id: clarkcant read <conversationId>");
-        const timeline = expectOk(await call("GET", `/conversations/${encodeURIComponent(conversationId)}/timeline`)) as {
-          messages?: { role?: string; blocks?: MessageBlock[]; hostWritten?: unknown }[];
-        };
-        print(timeline, () =>
-          (timeline.messages ?? [])
-            // A message the host wrote so a turn could run is nobody's words, so it is never printed as "you".
-            .map((message) =>
-              isHostWrittenMessage(message)
-                ? "(approved, Clark carries on)"
-                : `${message.role === "user" ? "you" : "clark"}: ${messageBlocksAsText(message.blocks ?? [])}`,
-            )
-            .join("\n\n"),
-        );
-        return 0;
+      case "read":
+      case "inbox":
+      case "work":
+      case "answer": {
+        const commands = { read: readCommand, inbox: inboxCommand, work: workCommand, answer: answerCommand };
+        return await commands[command]({
+          rest,
+          flags,
+          env: io.env,
+          markedAncestor: () => io.markedAncestor?.() === true,
+          call,
+          expectOk,
+          print,
+          notice: (text) => io.stderr(`${text}\n`),
+          refuse: (message) => {
+            throw new CliError(message);
+          },
+        });
       }
       case "stop": {
         const stopped = expectOk(await call("POST", "/stop"));
@@ -831,6 +839,23 @@ async function forwardMcpLine(context: { connection: Connection; io: CliIo; doFe
       },
       body: line,
     });
+    // A call that asked for progress is answered as a stream: each event is one protocol message, passed on as it comes.
+    if (response.ok && response.body !== null && (response.headers.get("content-type") ?? "").startsWith("text/event-stream")) {
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let answered = false;
+      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+        const parsed = parseSseChunk(buffer + decoder.decode(chunk, { stream: true }));
+        buffer = parsed.rest;
+        for (const event of parsed.events) {
+          const message = JSON.parse(event.data) as { id?: unknown };
+          answered ||= message.id !== undefined && message.id !== null;
+          io.stdout(`${JSON.stringify(message)}\n`);
+        }
+      }
+      if (!answered) throw new Error("the stream ended before the answer");
+      return;
+    }
     const text = await response.text();
     if (response.status === 202 || text.trim() === "") return;
     if (response.ok) {

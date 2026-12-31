@@ -86,7 +86,10 @@ riêng mình ([cài đặt](installation.vi.md#cho-trình-duyệt-đăng-nhập-
 
 ## REST
 
-Bề mặt ổn định là phần `/openapi.json` mô tả:
+`/openapi.json` là tài liệu OpenAPI 3.1 mô tả các route của gateway, có schema cho mỗi câu trả lời JSON và cho những
+body mà route kiểm tra. Tài liệu được sinh từ các contract Zod (`packages/contracts/src/api/`). Đối tượng trong câu trả
+lời vẫn cho phép thêm trường mới. Một route có mặt trong đó chưa chắc đã ổn định: các mục bên dưới nói rõ route nào còn
+có thể thay đổi. Phần cốt lõi của bề mặt ổn định là:
 
 | Method | Path | Body |
 |---|---|---|
@@ -239,7 +242,7 @@ Khi đang trò chuyện bằng giọng nói, hãy gọi riêng “Clark ơi” �
 
 Khi đã bật giọng nói, hãy hỏi riêng “Đang làm tới đâu rồi?”. Ngay cả khi tác nhân đang bận, máy kiểm tra những việc đang chạy hoặc chờ mà máy xác minh được trong cuộc trò chuyện hiện tại. Clark cũng có thể báo đang xử lý câu trả lời hoặc chờ xác nhận. Lượt hỏi tiến độ chỉ hiển thị tạm thời, không giao thêm việc, trả lời thay người dùng hay thay đổi dự án đã chọn. Câu hỏi nêu tên một việc cụ thể hoặc gửi kèm tệp vẫn theo luồng xử lý thông thường. Số việc được đọc lên không xác nhận rằng công việc trên máy khác đã kết thúc.
 
-Ứng dụng dùng hai đường dẫn nội bộ này để xem và dừng công việc. Chúng nằm ngoài API ổn định được công bố trong `/openapi.json`.
+Ứng dụng dùng hai đường dẫn này để xem và dừng công việc, `clarkcant work` cùng `list_work` và `stop_work` của MCP cũng vậy. Cả hai có trong `/openapi.json` và có thể thay đổi.
 
 | Phương thức | Đường dẫn | Kết quả |
 |---|---|---|
@@ -1617,8 +1620,7 @@ rồi đề nghị chọn model của provider đó ngay trong cùng bộ chọn
 nhập, hoặc không có model nào, được nói rõ kèm cách kiểm tra lại. Bản ghi của thẻ — trong bản ghi hội thoại, trong kết
 quả tìm kiếm — không vẽ bộ chọn.
 
-Bản thân việc đăng nhập — từ thẻ `/login` hay Cài đặt → AI & Định tuyến — đi qua các route chỉ dành cho người dùng, không
-có trong `/openapi.json`: `POST /providers/:id/sign-in { method }` (`oauth` hoặc `api_key`) bắt đầu lần đăng nhập của
+Bản thân việc đăng nhập — từ thẻ `/login` hay Cài đặt → AI & Định tuyến — đi qua các route chỉ dành cho người dùng: `POST /providers/:id/sign-in { method }` (`oauth` hoặc `api_key`) bắt đầu lần đăng nhập của
 chính provider, hoặc trả về lần đang chạy cho provider đó; `GET /providers/sign-ins/:id` cho biết nó đang ở đâu (một
 trang cần mở, một mã, một câu hỏi, hoặc nó kết thúc ra sao); `POST /providers/sign-ins/:id/answer { value }` chuyển câu
 trả lời của người dùng tới provider mà không giữ lại; `POST /providers/sign-ins/:id/cancel` kết thúc nó; và
@@ -1628,7 +1630,7 @@ các lần đăng nhập vẫn đang chạy hoặc đang chờ (tối đa một 
 tiếp tục nó; thẻ `/login` chỉ hiện mỗi lần đăng nhập ở hàng mới nhất. Lần đăng nhập nằm trong bộ nhớ và bị bỏ sau mười
 phút không có câu trả lời.
 
-`GET /coding-agents` (không có trong `/openapi.json`) tìm các coding agent mà node này biết cách chạy và trả về
+`GET /coding-agents` tìm các coding agent mà node này biết cách chạy và trả về
 `{ posture, isolation, agents: [{ descriptor, state, held? }] }` ([contract](../packages/contracts/src/coding-agents.ts)). `descriptor` là
 một `RuntimeDescriptor`; khả năng ghi `unknown` là chưa xác lập và không được đưa ra cho người dùng. `state` là
 `available`, `not-installed`, `not-signed-in`, `unsupported` (đã cài nhưng không phải phiên bản hoặc dạng node chạy được)
@@ -1652,7 +1654,7 @@ của agent đang chạy chờ trong `GET /inbox` dưới dạng `task-approval`
 `POST /tasks/{taskId}/approvals/{approvalId}/decide` như thường lệ; route đó nay cũng từ chối yêu cầu được một bề mặt máy
 đánh dấu bằng `403 PERSON_ONLY`.
 
-`GET /coding-agents/runs` và `GET /coding-agents/runs/{runId}` (không có trong `/openapi.json`) cho biết một lượt chạy
+`GET /coding-agents/runs` và `GET /coding-agents/runs/{runId}` cho biết một lượt chạy
 đang làm gì và kết quả ra sao ([contract](../packages/contracts/src/coding-agent-activity.ts)). Cả hai chỉ đọc. Route liệt
 kê nhận `conversationId` và `limit` (mặc định 20, tối đa 50) và trả `{ runs }`: các lượt của node này còn đang mở trước,
 rồi tới các lượt mới kết thúc nhất. Mỗi lượt có `runId`, `taskId`, `conversationId`, `agent { runtimeId, name, version? }`,
@@ -1686,7 +1688,7 @@ gì bên trong và giữ lại nhánh của nó. Route này từ chối bằng `
 `COPY_CHANGED` (không còn là bản sao đã được liệt kê với `digest` đó), `COPY_HOLDS_WORK` (có thứ chỉ nằm ở đó và `discard`
 là false) hoặc `COPY_NOT_REMOVED`. Cả hai route `POST` là của người dùng.
 
-Các route hộp thư gọi được với cùng token nhưng **chưa** có trong `/openapi.json` và có thể thay đổi: `GET /inbox`
+Các route hộp thư có trong `/openapi.json` và có thể thay đổi: `GET /inbox`
 (những gì đang chờ người dùng, các thông báo, các thông báo đang hoãn, các loại đang tắt báo và các phiên bản đã bỏ
 qua), `GET /inbox/summary`,
 `POST /inbox/read` và `/inbox/unread`, với từng thông báo là `POST /inbox/notices/:id/<action>` trong đó action là
@@ -1734,7 +1736,7 @@ tác được liệt kê kèm `unavailable` (`conversation-gone`, `work-gone`, `
 sao lúc này không làm được. Hình dạng dữ liệu ở `packages/contracts/src/inbox.ts`; hành vi được mô tả trong
 [system-architecture.vi.md](system-architecture.vi.md) ở phần hộp thư.
 
-Các route theme gọi được với cùng token nhưng **chưa** có trong `/openapi.json` và có thể thay đổi. `GET /themes` trả
+Các route theme có trong `/openapi.json` và có thể thay đổi. `GET /themes` trả
 về `{ themes, problems, unchecked }`: Clark Default đứng đầu, rồi đến mọi theme mà facet `themes` của các gói đã cài
 cung cấp, mỗi theme kèm `themeRef` (`package:<package id>#<theme id>`) và nơi cung cấp (package id, phiên bản, digest,
 trust lane và source tier); `problems` nêu tên từng theme không qua được kiểm tra, còn `unchecked` nêu từng gói đã cài
@@ -2442,15 +2444,15 @@ rằng không còn lỗi nào.
 
 ## MCP
 
-`POST /mcp` hiện thực transport Streamable HTTP, trả lời bằng JSON (protocol `2025-06-18`, cùng `2025-03-26` và
+`POST /mcp` hiện thực transport Streamable HTTP, trả lời bằng JSON trừ khi báo tiến độ (xem bên dưới) (protocol `2025-06-18`, cùng `2025-03-26` và
 `2024-11-05`). `GET /mcp` trả `405`: server không bao giờ chủ động gửi trước. Method: `initialize`, `ping`,
-`tools/list`, `tools/call`; notification nhận `202` không có body. `initialize` xưng tên server là `clarkcant`, với phiên bản Clark
+`tools/list`, `tools/call`, `resources/list`, `resources/templates/list`, `resources/read`; notification nhận `202` không có body. `initialize` xưng tên server là `clarkcant`, với phiên bản Clark
 làm `serverInfo.version` ([một phiên bản Clark](releases.vi.md#một-phiên-bản-clark)), và khi node kết nối tới service MCP
 của một gói, nó tự giới thiệu theo cùng cách trong `clientInfo`.
 
 | Tool | Tham số | Route được gọi |
 |---|---|---|
-| `ask_clark` | `text`, `conversationId?`, `title?` | `POST /conversations` (khi cần), `POST /conversations/{id}/messages` |
+| `ask_clark` | `text`, `conversationId?`, `title?`, `attachmentIds?`, `references?` | `POST /conversations` (khi cần), `POST /conversations/{id}/messages` hoặc `/messages/stream` |
 | `list_conversations` | – | `GET /conversations` |
 | `create_conversation` | `title?` | `POST /conversations` |
 | `read_conversation` | `conversationId`, `after?` | `GET /conversations/{id}/timeline` |
@@ -2459,7 +2461,25 @@ của một gói, nó tự giới thiệu theo cùng cách trong `clientInfo`.
 | `stop_all_work` | – | `POST /stop` |
 | `node_status` | – | `GET /node` |
 | `read_inbox` | – | `GET /inbox` |
-| `act_on_notice` | `noticeId`, `action`, `until?` | `POST /inbox/notices/{noticeId}/actions/{action}` |
+| `act_on_notice` | `noticeId`, `action`, `snoozeHours?` hoặc `until?` | `POST /inbox/notices/{noticeId}/actions/{action}` |
+| `list_work` | `conversationId?`, `includeFinished?` | `GET /work` |
+| `stop_work` | `workId` | `POST /work/{workId}/cancel` |
+| `list_automations` | – | `GET /automations` |
+| `search_history` | `query`, `conversationId?`, `limit?` | `POST /search/sessions` |
+
+Hoãn thông báo nhận `snoozeHours` (1 đến 720) hoặc `until`, không nhận cả hai; không có cái nào thì hoãn một giờ. Tool
+`act_on_notice` của chính Clark nhận đúng hai tham số đó.
+
+`attachmentIds` (tối đa 8) trỏ tới các tệp đã tải lên bằng `POST /attachments`, nên cần có `conversationId`.
+
+**Tiến độ.** Một lệnh `tools/call` đơn lẻ gọi `ask_clark`, có `_meta.progressToken` và chấp nhận `text/event-stream`,
+được trả lời dạng stream: các thông điệp `notifications/progress` (đã gửi cho Clark, phần chữ trả lời khi đang viết,
+các tool đang chạy), rồi đến kết quả. `clarkcant mcp` chuyển tiếp từng dòng.
+
+**Resource** chỉ để đọc và không chạm tới gì ngoài những thứ token đã đọc được qua HTTP. `resources/list` đưa ra
+`clarkcant://memory`, mỗi hội thoại một bản ghi `clarkcant://conversations/{id}` (trang mới nhất) và các tệp
+`clarkcant://artifacts/{id}`, `clarkcant://attachments/{id}` trong thư viện. Tệp lớn hơn 256 KiB bị từ chối, kèm route
+HTTP phục vụ tệp đó. Không có subscription.
 
 `read_conversation` không có `after` sẽ đọc trang mới nhất (`window=latest`), nên câu hỏi Clark đang chờ luôn nằm trong đó
 dù cuộc trò chuyện dài đến đâu. `structuredContent.cursor` của nó là `window.toSequence` của trang: một số thứ tự tin nhắn,
@@ -2589,7 +2609,11 @@ các tệp cục bộ theo một hợp đồng mở, còn `backup` và `status -
 | `clarkcant ask "<text>" [-c <conversationId>]` | stream câu trả lời ra stdout; id hội thoại ra stderr |
 | `clarkcant status` | nhãn node, URL, model |
 | `clarkcant status --private` | đóng thư mục dữ liệu của một node trên máy này với các tài khoản khác của máy, không hỏi node ([các tài khoản khác](installation.vi.md#các-tài-khoản-khác-trên-cùng-máy)) |
-| `clarkcant conversations` / `new [title]` / `read <id>` | hội thoại |
+| `clarkcant conversations` / `new [title]` | liệt kê hội thoại, hoặc bắt đầu một hội thoại |
+| `clarkcant read <id> [--window latest\|oldest] [--after <n>] [--before <n>] [--limit <n>]` | một trang hội thoại, mặc định là trang mới nhất |
+| `clarkcant inbox` | những gì đang chờ bạn và các thông báo; approval được quyết định trong ứng dụng |
+| `clarkcant work [--all] [-c <id>]` / `work stop <workId>` | công việc chạy nền, hoặc dừng một việc |
+| `clarkcant answer <conversationId> <questionId> [text] [--option <id>]... [--yes \| --no]` | trả lời câu hỏi Clark đã hỏi, được ghi nhận là do chương trình trả lời. Trong shell do Clark mở, lệnh bị từ chối và không gửi gì |
 | `clarkcant stop` | dừng khẩn cấp; việc tự động và tác vụ mới chờ đến khi được cho chạy lại |
 | `clarkcant resume` | không gửi gì: chỉ người dùng cho chạy lại, trong ứng dụng |
 | `clarkcant api <METHOD> <path> [jsonBody]` | gọi route bất kỳ, trừ quyết định của con người và việc cài gói |
