@@ -86,6 +86,7 @@ import {
 } from "./jev-decider.ts";
 import type { RuntimeCandidate } from "./runtime-candidates.ts";
 import type { SessionSearchDeps } from "./session-search.ts";
+import type { UsagePort } from "./application/usage-card.ts";
 import type { BackgroundRunInput, VoiceSteerTarget } from "./model-turn.ts";
 import { createMemorySessions, type MemorySessions } from "./memory-sessions.ts";
 import { createTerminalRegistry, type TerminalRegistry } from "./terminal-sessions.ts";
@@ -195,6 +196,8 @@ export interface NodeServices {
    * after boot beside the catalogue; absent where there is no pi to sign in through, which the commands say in words.
    */
   providerAuth?: ProviderAuthPort;
+  /** What `/usage` reads from the running model turn. Assigned after boot; absent on a node that runs no model. */
+  usage?: UsagePort;
   /**
    * The provider and model the next session runs: a pick made in Settings while the node is running, else the one it
    * booted with. Assigned after boot beside the catalogue; `model` alone is the boot snapshot and goes stale on a pick.

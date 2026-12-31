@@ -156,7 +156,7 @@ describe("a quieted kind, in words", () => {
       "Việc tự động “Dọn repo A” — mức cảnh báo",
     );
     expect(words({ ...base, sourceKind: "automation", severity: "warning", scope: "source:github:acme/x", scopeLabel: "acme/x" })).toBe(
-      "Nguồn tín hiệu “acme/x” — mức cảnh báo",
+      "Nguồn sự kiện “acme/x” — mức cảnh báo",
     );
     expect(words({ ...base, sourceKind: "package", category: "update", severity: "info", scope: "package:demo", scopeLabel: "demo" })).toBe(
       "Gói “demo” — mức thông tin",

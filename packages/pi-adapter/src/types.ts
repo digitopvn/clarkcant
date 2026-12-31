@@ -323,7 +323,37 @@ export interface ProviderSignInInteraction {
   notify(event: ProviderSignInEvent): void;
 }
 
+export interface ProviderBilling {
+  providerId: string;
+  name: string;
+  billing: "subscription" | "api";
+  /** An opaque fingerprint of the credential in use now, to tell whether a reading came from the same account. */
+  account?: string;
+}
+
+/**
+ * What one provider response said about the account's limits. Only limit headers and limit events are carried: never a
+ * request, a credential or any other header.
+ */
+export interface ProviderSignal {
+  providerId: string;
+  /** The HTTP status, when this came from a response. */
+  status?: number;
+  /** The `account` (see `ProviderBilling`) the request was sent with. */
+  account?: string;
+  /** The 5-hour and weekly limit headers of either provider and `retry-after`, lower-cased names. No other header. */
+  headers?: Readonly<Record<string, string>>;
+  /** The `rate_limits` object of a Codex `codex.rate_limits` stream event. */
+  codexRateLimits?: unknown;
+}
+
 export interface PiAdapter {
+  /**
+   * How each signed-in provider is billed: a subscription sign-in, or anything else, which the provider bills by use.
+   * Optional, like `providerAuth`, and read from the same runtime.
+   */
+  providerBilling?(): Promise<readonly ProviderBilling[]>;
+
   /**
    * The providers pi can sign in to, with whether each is signed in. Optional: an adapter without accounts (a test's)
    * has nothing to list, and the caller says so rather than inventing providers.

@@ -306,7 +306,7 @@ describe("a private repository, and GitHub refusing", () => {
     const told = notices();
     expect(told).toHaveLength(1);
     expect(told[0]).toMatchObject({ title: `Chưa theo dõi được ${REPOSITORY}`, conversation_id: CONVERSATION_ID });
-    expect(told[0]?.body).toContain("repository riêng tư");
+    expect(told[0]?.body).toContain("kho mã riêng tư");
     // It names the repository, so quieting it quiets this repository's polling and no other's.
     expect(JSON.parse(told[0]?.subject ?? "null")).toEqual({
       kind: "signal-source",
@@ -412,7 +412,7 @@ describe("a private repository, and GitHub refusing", () => {
     later(MAX_WAIT);
     answer = () => new Response("{}", { status: 404 });
     await polling.pollDue();
-    expect(notices().map((notice) => notice.body.includes("repository riêng tư"))).toEqual([true]);
+    expect(notices().map((notice) => notice.body.includes("kho mã riêng tư"))).toEqual([true]);
 
     // It answers, then refuses again: a new run of failures, told again.
     later(MAX_WAIT);

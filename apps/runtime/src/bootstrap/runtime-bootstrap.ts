@@ -217,6 +217,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
    */
   if (modelTurn !== undefined) {
     deps.services.modelCatalogue = modelTurn.catalogue;
+    if (modelTurn.usage !== undefined) deps.services.usage = modelTurn.usage;
     if (modelTurn.providerAuth !== undefined) deps.services.providerAuth = modelTurn.providerAuth;
     deps.services.currentModel = () => {
       const limitMs = modelTurn.turnLimitMs();

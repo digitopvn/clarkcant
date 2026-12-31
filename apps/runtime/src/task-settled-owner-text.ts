@@ -167,7 +167,7 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
     case "browser-sites-mismatch":
       return `đã từ chối: các trang web đã kiểm tra cho việc này không khớp với các trang mà mục tiêu của nó nêu; ${never}`;
     case "unscoped-background":
-      return `đã từ chối: việc không ai yêu cầu trong cuộc trò chuyện này phải nêu thư mục hoặc repository nó được động vào, mà việc này không nêu cái nào, nên ${never}`;
+      return `đã từ chối: việc không ai yêu cầu trong cuộc trò chuyện này phải nêu thư mục hoặc kho mã nó được động vào, mà việc này không nêu cái nào, nên ${never}`;
     case "root-not-owned":
       return `đã từ chối: ${reason.path} không phải thư mục mà máy này cho Clark làm việc, nên ${never}`;
     case "data-class": {
@@ -192,13 +192,13 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
     case "policy-denied":
       return `đã từ chối: ${policyRefusalText(reason.refusal, "vi")}`;
     case "no-worktree-place":
-      return `đã từ chối: máy này không có chỗ để giữ bản sao repository riêng cho việc, nên không thể làm việc trên một repository; ${never}`;
+      return `đã từ chối: máy này không có chỗ để giữ bản sao kho mã riêng cho việc, nên không thể làm việc trên một kho mã; ${never}`;
     case "draft-links-unverified":
       return "Chưa xác minh được liên kết Git trong thư mục làm việc mới. README vẫn nguyên vẹn. Hãy dùng `git worktree list` để kiểm tra trước khi khởi động lại vì Clark có thể dọn thư mục chưa có thay đổi.";
     case "readme-draft-not-made":
       return "đã từ chối: ảnh chỉ được thêm vào README trong một bản sao riêng, và Git không tạo được bản sao từ thư mục đó. Dự án chưa có gì thay đổi.";
     case "worktree-failed":
-      return `đã từ chối: không chuẩn bị được bản sao repository riêng cho việc này; ${never}`;
+      return `đã từ chối: không chuẩn bị được bản sao kho mã riêng cho việc này; ${never}`;
     case "project-owner":
       return projectOwnerText(reason, "vi");
     case "inputs-not-placed":

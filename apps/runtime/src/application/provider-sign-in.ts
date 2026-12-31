@@ -7,13 +7,20 @@ import type { PiAdapter, ProviderSignInEvent, ProviderSignInMethod, ProviderSign
 export type ProviderAuthPort = Required<Pick<PiAdapter, "providerAuth" | "signIn" | "signOut">>;
 
 /** The adapter's sign-in methods, when it has them; an adapter without accounts has nothing to offer. */
-export function providerAuthPort(adapter: PiAdapter): ProviderAuthPort | undefined {
+export function providerAuthPort(adapter: PiAdapter, changed?: (providerId: string) => void): ProviderAuthPort | undefined {
   const { providerAuth, signIn, signOut } = adapter;
   if (providerAuth === undefined || signIn === undefined || signOut === undefined) return undefined;
   return {
     providerAuth: () => providerAuth.call(adapter),
-    signIn: (providerId, method, interaction) => signIn.call(adapter, providerId, method, interaction),
-    signOut: (providerId) => signOut.call(adapter, providerId),
+    // The account behind the provider may be another one now, so what was read for the old one is dropped.
+    signIn: async (providerId, method, interaction) => {
+      await signIn.call(adapter, providerId, method, interaction);
+      changed?.(providerId);
+    },
+    signOut: async (providerId) => {
+      await signOut.call(adapter, providerId);
+      changed?.(providerId);
+    },
   };
 }
 

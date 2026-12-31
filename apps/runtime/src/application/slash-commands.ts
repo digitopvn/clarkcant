@@ -23,6 +23,7 @@ import { type NodeServices } from "../services.ts";
 import { nodeWork } from "../work-supervisor.ts";
 import { CHANGELOG_FALLBACK_URL, changelogCard, readChangelog } from "./changelog.ts";
 import { composeFeedback, feedbackComposeCard } from "./product-feedback.ts";
+import { usageCardBody } from "./usage-card.ts";
 
 /**
  * The host's answers to the composer's slash commands.
@@ -34,7 +35,7 @@ import { composeFeedback, feedbackComposeCard } from "./product-feedback.ts";
  */
 
 type Locale = "vi" | "en";
-type SlashServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "turnControl" | "providerAuth" | "currentModel" | "feedbackGithub" | "widgetDev" | "model" | "modelCatalogue">;
+type SlashServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "turnControl" | "providerAuth" | "currentModel" | "feedbackGithub" | "widgetDev" | "model" | "modelCatalogue" | "usage">;
 
 export interface SlashCommandAnswer {
   text: string;
@@ -62,6 +63,7 @@ const NOTES: Record<SlashCommand, Record<Locale, string>> = {
   tools: { vi: "Mở công cụ đã lưu, hoặc lưu widget mới nhất: /tools save", en: "Open your saved tools, or save the newest widget: /tools save" },
   tray: { vi: "Đổi những gì sẽ đi cùng tin nhắn: /tray remove 2, /tray clear", en: "Change what goes with your message: /tray remove 2, /tray clear" },
   library: { vi: "Mở thư viện những gì bạn và Clark đã tạo", en: "Open the library of what you and Clark made" },
+  usage: { vi: "Xem mức dùng và giới hạn của nhà cung cấp", en: "See usage and provider limits" },
   policy: { vi: "Xem và thu hồi các quyền đã nhớ", en: "See and revoke remembered permissions" },
 };
 
@@ -213,6 +215,10 @@ export async function answerSlashCommand(
       return appIntentAnswer(services, input, locale);
     case "model":
       return modelAnswer(services, argument, say, card);
+    case "usage": {
+      const { text, ...body } = await usageCardBody({ db: services.runtime.db, conversationId: input.conversationId, port: services.usage, locale, at: input.at() });
+      return { text, card: card("usage", body) };
+    }
     case "policy":
       return policyAnswer(services, input.at, say, card);
   }
