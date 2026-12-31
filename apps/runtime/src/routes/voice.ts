@@ -70,7 +70,13 @@ export function handleVoiceRoutes(deps: VoiceRouteDeps): GatewayResponse | undef
     if (seconds !== undefined && !(typeof seconds === "number" && seconds >= 1 && seconds <= 30)) {
       return fail(400, "INVALID_SCHEMA", "seconds must be from 1 to 30");
     }
-    fixture.setWords(words.trim(), seconds);
+    // With `speakingMs`, how long the provider stays `speaking`. Only for words said once: a microphone that is heard
+    // again meanwhile interrupts.
+    const { speakingMs } = parsed.value;
+    if (speakingMs !== undefined && !(seconds !== undefined && typeof speakingMs === "number" && speakingMs >= 1 && speakingMs <= 10_000)) {
+      return fail(400, "INVALID_SCHEMA", "speakingMs must be from 1 to 10000, with seconds");
+    }
+    fixture.setWords(words.trim(), seconds, speakingMs);
     return json(200, { ok: true, words: words.trim() });
   }
 

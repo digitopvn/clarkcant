@@ -110,7 +110,7 @@ import { actionGoneSay, noFocusedSurfaceSay, type VoiceWidgetApproval, type Voic
 /** The scripted provider, structurally typed so this module never names `test-support/`. */
 export interface ScriptedVoiceProvider {
   /** The seam the node publishes, so a test can script what the provider will hear. */
-  service: { setWords(words: string, seconds?: number): void };
+  service: { setWords(words: string, seconds?: number, speakingMs?: number): void };
   /** One adapter per session. */
   createAdapter: () => VoiceProviderAdapter;
 }

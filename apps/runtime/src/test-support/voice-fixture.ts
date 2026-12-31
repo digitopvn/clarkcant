@@ -32,6 +32,8 @@ const ANSWER_AFTER_BYTES = 32_000;
 export interface FixtureUtterance {
   words: string;
   seconds: number;
+  /** How long it stays `speaking` while answering. Without it, `listening` follows at once. */
+  speakingMs?: number;
 }
 
 /** The tone it sends back, at the provider's output rate. */
@@ -69,6 +71,7 @@ export class FixtureLiveAdapter implements VoiceProviderAdapter {
   #turnStartBytes = 0;
   #turns = 0;
   #disconnected = false;
+  #speechEnds: ReturnType<typeof setTimeout> | undefined;
   #sequence = 0;
   readonly #spoken: string[] = [];
   readonly #now: () => Instant;
@@ -81,6 +84,7 @@ export class FixtureLiveAdapter implements VoiceProviderAdapter {
    */
   readonly #words: () => string | undefined;
   readonly #answerAfter: number;
+  readonly #speakingMs: number | undefined;
   /** How many sentences are left to hear. */
   #left: number;
 
@@ -89,7 +93,8 @@ export class FixtureLiveAdapter implements VoiceProviderAdapter {
   readonly #stateListeners = new Set<(state: VoiceState) => void>();
   readonly #audioListeners = new Set<(pcm16: Uint8Array) => void>();
 
-  constructor(options: { now?: () => Instant; words?: string | (() => string | undefined); seconds?: number } = {}) {
+  constructor(options: { now?: () => Instant; words?: string | (() => string | undefined); seconds?: number; speakingMs?: number } = {}) {
+    this.#speakingMs = options.speakingMs;
     this.#now = options.now ?? nowInstant;
     this.#answerAfter = Math.round((options.seconds ?? 1) * ANSWER_AFTER_BYTES);
     this.#left = options.seconds === undefined ? Infinity : 1;
@@ -111,6 +116,7 @@ export class FixtureLiveAdapter implements VoiceProviderAdapter {
     // Idempotent, because both a polite end and a dropped socket call this.
     if (this.#disconnected) return;
     this.#disconnected = true;
+    clearTimeout(this.#speechEnds);
     this.#setState("ended");
   }
 
@@ -139,7 +145,6 @@ export class FixtureLiveAdapter implements VoiceProviderAdapter {
     this.#emit("user", words === "" ? DEFAULT_USER_WORDS : words);
     this.#emit("assistant", ASSISTANT_WORDS);
     this.#sendTone();
-    this.#setState("listening");
   }
 
   /**
@@ -155,7 +160,6 @@ export class FixtureLiveAdapter implements VoiceProviderAdapter {
     this.#turns += 1;
     this.#emit("assistant", text);
     this.#sendTone();
-    this.#setState("listening");
   }
 
   /** Everything this session was asked to say, in order. */
@@ -228,6 +232,10 @@ export class FixtureLiveAdapter implements VoiceProviderAdapter {
       const slice = pcm.subarray(offset, Math.min(offset + chunk, pcm.byteLength));
       for (const listener of this.#audioListeners) listener(slice);
     }
+
+    clearTimeout(this.#speechEnds);
+    if (this.#speakingMs === undefined) this.#setState("listening");
+    else this.#speechEnds = setTimeout(() => this.#setState("listening"), this.#speakingMs);
   }
 
   #setState(next: VoiceState): void {
