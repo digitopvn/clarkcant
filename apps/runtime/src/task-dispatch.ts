@@ -39,6 +39,7 @@ import {
   releaseLease,
   renewLease,
   requestApproval,
+  resolvedFolder,
   runDispatchedTask,
   type CancelTaskResult,
   type ConductorDeps,
@@ -64,7 +65,7 @@ import {
   type ManagedDiffStatus,
   type ManagedWorktree,
 } from "@clarkcant/project-work";
-import { appendAuditEvent, getTask, oneRow, parseJson, recordRun, transaction, type Database } from "@clarkcant/storage";
+import { appendAuditEvent, getPersistentIntent, getTask, oneRow, parseJson, recordRun, transaction, type Database } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { fitHead } from "./card-text.ts";
@@ -2030,8 +2031,13 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         }
       }
     }
-    const owned = ownedResources(deps.ownedRoots());
-    const outsideOwnership = [...plan.read, ...plan.repositories].find((root) => containingRoot(owned, root) === undefined);
+    // A standing run was given real paths, so an owned folder reached through a link owns where it leads too.
+    const roots = deps.ownedRoots();
+    const owned = ownedResources([...roots, ...roots.map((root) => (root === undefined ? root : resolvedFolder(root)))]);
+    const named = [...plan.read, ...plan.repositories];
+    // Held to an envelope: a folder replaced by a link while the run waited is no longer the one that was checked.
+    const held = task.origin?.kind === "persistent" && getPersistentIntent(deps.conductor.db, task.origin.intentId)?.envelope !== undefined;
+    const outsideOwnership = named.find((root) => containingRoot(owned, root) === undefined || (held && resolvedFolder(root) !== root));
     if (outsideOwnership !== undefined) {
       return {
         ok: false,

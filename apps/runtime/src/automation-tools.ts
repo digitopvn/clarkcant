@@ -19,6 +19,7 @@ import {
   createAutomation,
   listAutomations,
   updateAutomation,
+  zonedBound,
   writeRegisteredPreference,
 } from "@clarkcant/core";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
@@ -181,11 +182,15 @@ function readSchedule(raw: unknown, now: () => Instant): { ok: true; schedule?: 
     return { ok: false, text: "Use exactly one schedule field: at, afterMinutes, everyMinutes or rrule." };
   }
   if (rrule !== undefined) {
-    const bound = (value: unknown) => (typeof value === "string" && !Number.isNaN(Date.parse(value)) ? new Date(value).toISOString() : value);
+    const bound = (value: unknown, edge: "start" | "end") => {
+      if (typeof value !== "string" || typeof timezone !== "string") return value;
+      const zoned = zonedBound(value, timezone, edge);
+      return Number.isNaN(Date.parse(zoned)) ? zoned : new Date(zoned).toISOString();
+    };
     const calendar = calendarScheduleSchema.safeParse({
       rrule, timezone,
-      ...(startAt === undefined ? {} : { startAt: bound(startAt) }),
-      ...(endAt === undefined ? {} : { endAt: bound(endAt) }),
+      ...(startAt === undefined ? {} : { startAt: bound(startAt, "start") }),
+      ...(endAt === undefined ? {} : { endAt: bound(endAt, "end") }),
       ...(misfire === undefined ? {} : { misfire }),
     });
     if (!calendar.success) {
@@ -556,7 +561,8 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
               afterMinutes: { type: "integer", minimum: 1 }, everyMinutes: { type: "integer", minimum: 1 }, at: { type: "string" },
               rrule: { type: "string", description: "FREQ=DAILY|WEEKLY|MONTHLY with BYHOUR and BYMINUTE, and BYDAY, BYMONTHDAY, INTERVAL." },
               timezone: { type: "string", description: "IANA zone of the person, e.g. Asia/Ho_Chi_Minh. Ask if unknown." },
-              startAt: { type: "string" }, endAt: { type: "string" },
+              startAt: { type: "string", description: "Without an offset, read in timezone." },
+              endAt: { type: "string", description: "Inclusive. A date alone, such as 2027-01-31, includes that whole day in timezone." },
               misfire: { type: "string", enum: ["run-once", "skip"], description: "A time missed while off: fire once (default) or skip." },
             },
           },

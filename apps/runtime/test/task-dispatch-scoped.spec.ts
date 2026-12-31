@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,13 +10,14 @@ import {
   type ConversationId,
   type Instant,
   type IntentOrigin,
+  type PersistentIntent,
   type Principal,
   type TaskRecord,
   type TaskResource,
 } from "@clarkcant/contracts";
 import { advanceResolving, applyTaskEvent, createTask, registerCapability, type ConductorDeps } from "@clarkcant/core";
 import { CONTROLLED_CODE_TASK, managedBranchFor } from "@clarkcant/project-work";
-import { getTask } from "@clarkcant/storage";
+import { getTask, putPersistentIntent } from "@clarkcant/storage";
 
 import type { CommandToolDeps } from "../src/node-tools.ts";
 import { bootRuntime, type Runtime } from "../src/node.ts";
@@ -323,6 +324,46 @@ describe("work nobody asked for in the conversation names what it may touch", ()
 
     expect(workerStarted).toBe(false);
     expect(settled[0]).toContain("not a root this node owns");
+  });
+
+  it("runs a checked path under a linked owned root, and refuses one replaced by a link while it waited", async () => {
+    const { runtime, conductor } = testNode();
+    const real = realpathSync.native(tempDir("cc-scoped-real-"));
+    const root = join(tempDir("cc-scoped-link-"), "owned");
+    symlinkSync(real, root, "junction");
+    for (const name of ["kept", "swapped", "other"]) mkdirSync(join(real, name));
+    putPersistentIntent(conductor.db, {
+      intentId: "intent_1", principalId: "user_test", conversationId: "conv_1", state: "active", revision: 0,
+      when: { topic: "timer.fired" }, createdAt: conductor.now(), updatedAt: conductor.now(),
+      envelope: { version: 1, allowedEffects: ["read"] },
+    } as unknown as PersistentIntent);
+    const settled: string[] = [];
+    let started = 0;
+    const dispatcher = dispatcherFor({
+      conductor, projectRoots: () => [root], ownedRoots: () => [root],
+      onSettled: (input) => settled.push(input.message),
+      runWorker: async () => {
+        started += 1;
+        return verifiedResult();
+      },
+    });
+    const run = async (name: string) => {
+      const task = dispatchedTask(conductor, runtime.identity.nodeId, {
+        origin: AUTOMATION, resources: [{ kind: "folder", path: join(real, name), access: "read" }],
+      });
+      if (name === "swapped") {
+        rmdirSync(join(real, name));
+        symlinkSync(join(real, "other"), join(real, name), "junction");
+      }
+      const before = settled.length;
+      dispatcher.dispatch({ taskId: task.taskId, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: runtime.identity.nodeId });
+      await waitUntil(() => settled.length > before, 5_000);
+    };
+    await run("kept");
+    expect(started).toBe(1);
+    await run("swapped");
+    expect(started).toBe(1);
+    expect(settled[1]).toContain("not a root this node owns");
   });
 
   it("keeps a person's own task on the node's folders when it named none", async () => {

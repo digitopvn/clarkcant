@@ -1,5 +1,7 @@
 import {
   type AutomationSchedule,
+  type CalendarSchedule,
+  type ExecutionEnvelope,
   type CapabilityRef,
   type Instant,
   type IntentAction,
@@ -9,9 +11,11 @@ import {
   type Principal,
   type Signal,
   type TaskRecord,
+  type TaskResource,
   SIGNAL_PAYLOAD_MAX_BYTES,
   automationScheduleSchema,
   envelopeWidening,
+  executionEnvelopeSchema,
   intentActionSchema,
   parseCalendarRule,
   matchConditionSchema,
@@ -41,7 +45,7 @@ import {
   transaction,
 } from "@clarkcant/storage";
 
-import { actionEnvelope, intentEnvelope } from "./automation-envelope.ts";
+import { UNRESOLVED, actionEnvelope, intentEnvelope } from "./automation-envelope.ts";
 import { nextCalendarFire } from "./calendar-schedule.ts";
 import { listCapabilitySummaries } from "./capability-registry.ts";
 import { advanceResolving, applyTaskEvent, cancelTask, createTask, type TaskServiceDeps } from "./task-service.ts";
@@ -270,6 +274,18 @@ export function nextTimerSlot(schedule: AutomationSchedule, scheduledAt: Instant
 /** How late a calendar time may still fire when its schedule skips missed times: a busy node, not a stopped one. */
 export const MISFIRE_GRACE_MS = 5 * 60_000;
 
+/** The newest slot from `due` up to `now` that is no more than the grace late, if there is one. */
+function latestOnTime(schedule: CalendarSchedule, due: Instant, now: Instant): Instant | undefined {
+  const from = Math.max(Date.parse(due), Date.parse(now) - MISFIRE_GRACE_MS) - 1;
+  let latest: Instant | undefined;
+  let slot = nextCalendarFire(schedule, new Date(from).toISOString() as Instant);
+  while (slot !== undefined && Date.parse(slot) <= Date.parse(now)) {
+    latest = slot;
+    slot = nextCalendarFire(schedule, slot);
+  }
+  return latest;
+}
+
 /**
  * Turn every timer that has come due into a signal.
  *
@@ -280,28 +296,31 @@ export function fireDueTimers(deps: TaskServiceDeps): { fired: string[] } {
   const now = deps.now();
   const fired: string[] = [];
   for (const intent of dueTimerIntents(deps.db, now)) {
-    const scheduledAt = intent.nextFireAt;
-    if (scheduledAt === undefined || intent.schedule === undefined) continue;
-    const signal: Signal = signalSchema.parse({
-      source: { kind: "timer", sourceId: `timer:${intent.intentId}` },
-      topic: TIMER_TOPIC,
-      subject: { type: "automation", id: intent.intentId },
-      payload: { scheduledAt },
-      occurredAt: scheduledAt,
-      dedupeKey: `timer:${intent.intentId}:${scheduledAt}`,
-      provenance: timerProvenance(intent),
-      signalId: deps.newId("sig"),
-      receivedAt: now,
-    });
-    const next = nextTimerSlot(intent.schedule, scheduledAt, now);
-    const missed = "calendar" in intent.schedule && intent.schedule.calendar.misfire === "skip" &&
-      Date.parse(now) - Date.parse(scheduledAt) > MISFIRE_GRACE_MS;
+    const due = intent.nextFireAt;
+    if (due === undefined || intent.schedule === undefined) continue;
+    // A skipping calendar fires the latest time still on time, not the oldest one it slept through.
+    const scheduledAt = "calendar" in intent.schedule && intent.schedule.calendar.misfire === "skip"
+      ? latestOnTime(intent.schedule.calendar, due, now)
+      : due;
+    const next = nextTimerSlot(intent.schedule, due, now);
     transaction(deps.db, () => {
-      if (!missed) recordSignalDelivery(deps.db, signal);
+      if (scheduledAt !== undefined) {
+        recordSignalDelivery(deps.db, signalSchema.parse({
+          source: { kind: "timer", sourceId: `timer:${intent.intentId}` },
+          topic: TIMER_TOPIC,
+          subject: { type: "automation", id: intent.intentId },
+          payload: { scheduledAt },
+          occurredAt: scheduledAt,
+          dedupeKey: `timer:${intent.intentId}:${scheduledAt}`,
+          provenance: timerProvenance(intent),
+          signalId: deps.newId("sig"),
+          receivedAt: now,
+        }));
+      }
       const { nextFireAt: _fired, ...rest } = intent;
       putPersistentIntent(deps.db, { ...rest, ...(next === undefined ? {} : { nextFireAt: next }) });
     });
-    if (!missed) fired.push(intent.intentId);
+    if (scheduledAt !== undefined) fired.push(intent.intentId);
   }
   return { fired };
 }
@@ -452,16 +471,16 @@ export function prepareIntentRun(
   let task = getTask(deps.db, run.taskId);
   // Checked on every attempt, against what the task already recorded when there is one: a retry runs that, not the
   // request as it reads now. A task past dispatch is left alone; refusing it here could not stop what it did.
+  let checked: TaskResource[] | undefined;
   if (intent.envelope !== undefined && (task === undefined || ["queued", "resolving", "waiting_capability", "dispatched"].includes(task.state))) {
-    const widening = envelopeWidening(
-      actionEnvelope(
-        deps.nodeId,
-        action.executor,
-        task?.resources ?? action.resources,
-        task?.origin?.kind === "persistent" ? task.origin.allowedCategories : action.allowedCategories,
-      ),
-      intent.envelope,
+    const reach = actionEnvelope(
+      deps.nodeId,
+      action.executor,
+      task?.resources ?? action.resources,
+      task?.origin?.kind === "persistent" ? task.origin.allowedCategories : action.allowedCategories,
     );
+    checked = reach.resources;
+    const widening = envelopeWidening(reach, intent.envelope);
     if (widening.length > 0) {
       if (task !== undefined) cancelTask(deps, task.taskId);
       return { kind: "refused", run, intent, widening };
@@ -476,7 +495,8 @@ export function prepareIntentRun(
       goal: (context.trigger === undefined ? action.goal : `${action.goal}\n\n${context.trigger}`).slice(0, 4000),
       principal,
       origin: taskOrigin(intent, run, action, context.sourceRef),
-      resources: action.resources,
+      // The paths that were just checked are the ones run, so a link pointed elsewhere afterwards changes nothing.
+      resources: checked ?? action.resources,
     });
   }
 
@@ -603,6 +623,14 @@ export interface AutomationInput {
 
 export type AutomationResult = { ok: true; intent: PersistentIntent } | { ok: false; code: string; message: string };
 
+/** A folder that cannot be followed, or whose real path is too long to keep, cannot be held to anything later. */
+function envelopeProblem(envelope: ExecutionEnvelope): string | undefined {
+  if (envelope.resources?.some((resource) => resource.path.startsWith(UNRESOLVED))) {
+    return "a folder is a link that leads nowhere; name a folder that exists";
+  }
+  return executionEnvelopeSchema.safeParse(envelope).success ? undefined : "a folder's real path is too long to keep";
+}
+
 /** INTERVAL counts from the start, so a rule that skips periods keeps the date it was set up as that start. */
 function anchored(schedule: AutomationSchedule, now: Instant): AutomationSchedule {
   if (!("calendar" in schedule) || schedule.calendar.startAt !== undefined) return schedule;
@@ -679,7 +707,10 @@ export function createAutomation(
     };
   }
   // Derived after validation, so only a well-formed action is ever looked up on disk.
-  const intent: PersistentIntent = { ...parsed.data, envelope: intentEnvelope(deps.nodeId, parsed.data.do) };
+  const envelope = intentEnvelope(deps.nodeId, parsed.data.do);
+  const unusable = envelopeProblem(envelope);
+  if (unusable !== undefined) return { ok: false, code: "AUTOMATION_INVALID", message: unusable };
+  const intent: PersistentIntent = { ...parsed.data, envelope };
   putPersistentIntent(deps.db, intent);
   return { ok: true, intent };
 }

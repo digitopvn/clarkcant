@@ -1,7 +1,7 @@
 import { calendarScheduleSchema, parseCalendarRule, type CalendarSchedule, type Instant } from "@clarkcant/contracts";
 import { describe, expect, it } from "vitest";
 
-import { nextCalendarFire } from "../src/calendar-schedule.ts";
+import { nextCalendarFire, zonedBound } from "../src/calendar-schedule.ts";
 
 const schedule = (rrule: string, timezone: string, extra: Partial<CalendarSchedule> = {}) =>
   calendarScheduleSchema.parse({ rrule, timezone, ...extra });
@@ -71,6 +71,15 @@ describe("calendar schedules", () => {
     expect(fires(schedule("FREQ=MONTHLY;BYMONTHDAY=-1;BYHOUR=0;BYMINUTE=0", "UTC"), "2027-02-01T00:00:00.000Z", 1)).toEqual([
       "2027-02-28T00:00:00.000Z",
     ]);
+  });
+
+  it("reads a bound without an offset on the zone's clock, with an end date included", () => {
+    expect(zonedBound("2027-01-31", "Asia/Ho_Chi_Minh", "end")).toBe("2027-01-31T16:59:59.999Z");
+    expect(zonedBound("2027-01-31", "Asia/Ho_Chi_Minh", "start")).toBe("2027-01-30T17:00:00.000Z");
+    expect(zonedBound("2027-01-31T08:00", "Asia/Ho_Chi_Minh", "end")).toBe("2027-01-31T01:00:00.000Z");
+    for (const kept of ["2027-01-31T08:00:00Z", "2027-02-30", "soon"]) {
+      expect(zonedBound(kept, "Asia/Ho_Chi_Minh", "end")).toBe(kept);
+    }
   });
 
   it("refuses what it would not keep faithfully", () => {
