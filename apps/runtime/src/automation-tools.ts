@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { basename, isAbsolute, posix, resolve, win32 } from "node:path";
 
+import { calendarScheduleSchema } from "@clarkcant/contracts";
 import type {
   AutomationSchedule,
   EffectCategory,
@@ -121,7 +122,13 @@ const MATCH_SCHEMA = {
 
 function describeWhen(intent: PersistentIntent): string {
   const schedule = intent.schedule;
-  if (schedule !== undefined) return "everyMinutes" in schedule ? `every ${String(schedule.everyMinutes)} min` : `at ${schedule.at}`;
+  if (schedule !== undefined) {
+    if ("calendar" in schedule) {
+      const { rrule, timezone, startAt, endAt, misfire } = schedule.calendar;
+      return `${rrule} in ${timezone}${startAt ? ` from ${startAt}` : ""}${endAt ? ` until ${endAt}` : ""}${misfire === "skip" ? " (missed times are skipped)" : ""}`;
+    }
+    return "everyMinutes" in schedule ? `every ${String(schedule.everyMinutes)} min` : `at ${schedule.at}`;
+  }
   const conditions = intent.match.map((condition) =>
     condition.op === "exists" ? `${condition.path} exists` : `${condition.path} ${condition.op} ${JSON.stringify(condition.value)}`,
   );
@@ -168,10 +175,26 @@ function readMatch(raw: unknown): { ok: true; match: MatchCondition[] } | { ok: 
 
 function readSchedule(raw: unknown, now: () => Instant): { ok: true; schedule?: AutomationSchedule; afterMinutes?: number } | { ok: false; text: string } {
   if (raw === undefined) return { ok: true };
-  if (typeof raw !== "object" || raw === null) return { ok: false, text: "schedule needs afterMinutes, everyMinutes or at" };
-  const { everyMinutes, at, afterMinutes } = raw as Record<string, unknown>;
-  if ([everyMinutes, at, afterMinutes].filter((value) => value !== undefined).length !== 1) {
-    return { ok: false, text: "Use exactly one schedule field: at, afterMinutes or everyMinutes." };
+  if (typeof raw !== "object" || raw === null) return { ok: false, text: "schedule needs afterMinutes, everyMinutes, at or rrule" };
+  const { everyMinutes, at, afterMinutes, rrule, timezone, startAt, endAt, misfire } = raw as Record<string, unknown>;
+  if ([everyMinutes, at, afterMinutes, rrule].filter((value) => value !== undefined).length !== 1) {
+    return { ok: false, text: "Use exactly one schedule field: at, afterMinutes, everyMinutes or rrule." };
+  }
+  if (rrule !== undefined) {
+    const bound = (value: unknown) => (typeof value === "string" && !Number.isNaN(Date.parse(value)) ? new Date(value).toISOString() : value);
+    const calendar = calendarScheduleSchema.safeParse({
+      rrule, timezone,
+      ...(startAt === undefined ? {} : { startAt: bound(startAt) }),
+      ...(endAt === undefined ? {} : { endAt: bound(endAt) }),
+      ...(misfire === undefined ? {} : { misfire }),
+    });
+    if (!calendar.success) {
+      return { ok: false, text: `That calendar schedule is not valid: ${calendar.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")}` };
+    }
+    return { ok: true, schedule: { calendar: calendar.data } };
+  }
+  if ([timezone, startAt, endAt, misfire].some((value) => value !== undefined)) {
+    return { ok: false, text: "timezone, startAt, endAt and misfire go with rrule." };
   }
   if (afterMinutes !== undefined) {
     if (typeof afterMinutes !== "number" || !Number.isSafeInteger(afterMinutes) || afterMinutes < 1) {
@@ -439,7 +462,8 @@ const FOLDERS_SCHEMA = {
 };
 
 function projectRequest(deps: AutomationToolDeps, schedule: AutomationSchedule | undefined, action: IntentAction) {
-  if (!schedule || action.kind !== "task" || action.executor || !action.resources.some((r) => r.kind === "repository")) return;
+  // Calendar timers cannot be tied to a named project: the request check that admits one reads minute intervals only.
+  if (!schedule || "calendar" in schedule || action.kind !== "task" || action.executor || !action.resources.some((r) => r.kind === "repository")) return;
   const messageId = deps.userMessageId?.();
   if (!messageId || !deps.origin || (deps.origin() ?? "person") !== "person" ||
       deps.principalId !== deps.ownerPrincipalId || !ownerProjectRequest(deps, deps.conversationId, deps.principalId, messageId)) return;
@@ -505,7 +529,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         "pass the exact project name from the request as project, no folders or paths, action task, " +
         "allowedEffects [read, local-write] only when authorized. No shell or browser is available to this worker. " +
         "Set up something that happens on its own from now on: when a signal arrives (e.g. topic github.issue.labeled " +
-        "where payload.label equals ai-handle) or on a schedule (every N minutes, or once at a time). Use it only when " +
+        "where payload.label equals ai-handle) or on a schedule (every N minutes, once at a time, or calendar times with rrule and timezone). Use it only when " +
         "the user asks for something to keep happening later, never for work to do now. Anything else that can sign an " +
         "HTTP POST becomes a source the user names: topic webhook.<source>.<what happened>, e.g. webhook.deploys.build.failed. " +
         "action task runs Clark work " +
@@ -524,8 +548,17 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           schedule: {
             type: "object",
             additionalProperties: false,
-            description: "One of { afterMinutes } for a delay, { at: ISO time }, { everyMinutes } for recurrence. Omit for a topic.",
-            properties: { afterMinutes: { type: "integer", minimum: 1 }, everyMinutes: { type: "integer", minimum: 1 }, at: { type: "string" } },
+            description:
+              "One of { afterMinutes } for a delay, { at: ISO time }, { everyMinutes } for an interval, or { rrule, timezone } " +
+              "for times of day, e.g. every weekday at 8: rrule FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=8;BYMINUTE=0. " +
+              "Omit for a topic.",
+            properties: {
+              afterMinutes: { type: "integer", minimum: 1 }, everyMinutes: { type: "integer", minimum: 1 }, at: { type: "string" },
+              rrule: { type: "string", description: "FREQ=DAILY|WEEKLY|MONTHLY with BYHOUR and BYMINUTE, and BYDAY, BYMONTHDAY, INTERVAL." },
+              timezone: { type: "string", description: "IANA zone of the person, e.g. Asia/Ho_Chi_Minh. Ask if unknown." },
+              startAt: { type: "string" }, endAt: { type: "string" },
+              misfire: { type: "string", enum: ["run-once", "skip"], description: "A time missed while off: fire once (default) or skip." },
+            },
           },
           action: { type: "string", enum: ["task", "remind"] },
           goal: { type: "string", description: "For task: what to do each time it matches." },
@@ -590,8 +623,8 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           const messageId = deps.userMessageId?.();
           if (!deps.projects || !messageId || !deps.origin || (deps.origin() ?? "person") !== "person" ||
               deps.principalId !== deps.ownerPrincipalId || typeof params.project !== "string" || !schedule.schedule ||
-              params.action !== "task" || !namedTimerFields(params)) {
-            return { text: "No task scheduled. Use a named project only for a local timer, without folders, repositories, a topic or an executor." };
+              params.action !== "task" || !namedTimerFields(params) || "calendar" in schedule.schedule) {
+            return { text: "No task scheduled. Use a named project only for a local delay or interval timer, without a calendar, folders, repositories, a topic or an executor." };
           }
           try {
             named = namedTimerProject(deps.projects, deps.conversationId, deps.principalId, messageId, params.project, "everyMinutes" in schedule.schedule);

@@ -11,7 +11,9 @@ import {
   type TaskRecord,
   SIGNAL_PAYLOAD_MAX_BYTES,
   automationScheduleSchema,
+  envelopeWidening,
   intentActionSchema,
+  parseCalendarRule,
   matchConditionSchema,
   persistentIntentSchema,
   signalInputSchema,
@@ -39,6 +41,8 @@ import {
   transaction,
 } from "@clarkcant/storage";
 
+import { actionEnvelope, intentEnvelope } from "./automation-envelope.ts";
+import { nextCalendarFire } from "./calendar-schedule.ts";
 import { listCapabilitySummaries } from "./capability-registry.ts";
 import { advanceResolving, applyTaskEvent, cancelTask, createTask, type TaskServiceDeps } from "./task-service.ts";
 
@@ -252,6 +256,9 @@ export function timerProvenance({ localProjectRevision }: PersistentIntent): Sig
  * one — never a burst of every slot it slept through.
  */
 export function nextTimerSlot(schedule: AutomationSchedule, scheduledAt: Instant, now: Instant): Instant | undefined {
+  if ("calendar" in schedule) {
+    return nextCalendarFire(schedule.calendar, Date.parse(now) > Date.parse(scheduledAt) ? now : scheduledAt);
+  }
   if (!("everyMinutes" in schedule)) return undefined;
   const step = schedule.everyMinutes * 60_000;
   const from = Date.parse(scheduledAt);
@@ -259,6 +266,9 @@ export function nextTimerSlot(schedule: AutomationSchedule, scheduledAt: Instant
   const skipped = Math.max(1, Math.floor((current - from) / step) + 1);
   return new Date(from + skipped * step).toISOString() as Instant;
 }
+
+/** How late a calendar time may still fire when its schedule skips missed times: a busy node, not a stopped one. */
+export const MISFIRE_GRACE_MS = 5 * 60_000;
 
 /**
  * Turn every timer that has come due into a signal.
@@ -284,12 +294,14 @@ export function fireDueTimers(deps: TaskServiceDeps): { fired: string[] } {
       receivedAt: now,
     });
     const next = nextTimerSlot(intent.schedule, scheduledAt, now);
+    const missed = "calendar" in intent.schedule && intent.schedule.calendar.misfire === "skip" &&
+      Date.parse(now) - Date.parse(scheduledAt) > MISFIRE_GRACE_MS;
     transaction(deps.db, () => {
-      recordSignalDelivery(deps.db, signal);
+      if (!missed) recordSignalDelivery(deps.db, signal);
       const { nextFireAt: _fired, ...rest } = intent;
       putPersistentIntent(deps.db, { ...rest, ...(next === undefined ? {} : { nextFireAt: next }) });
     });
-    fired.push(intent.intentId);
+    if (!missed) fired.push(intent.intentId);
   }
   return { fired };
 }
@@ -315,6 +327,8 @@ export type PreparedRun =
       reason: string;
       newlyParked: boolean;
     }
+  /** The run would reach past what the request was given. It is not started. */
+  | { kind: "refused"; run: IntentRun; intent: PersistentIntent; widening: string[] }
   /** The task already moved past dispatch before a crash; there is nothing left to start. */
   | { kind: "already-started"; run: IntentRun; intent: PersistentIntent; taskId: string }
   | { kind: "skipped"; run: IntentRun; reason: string };
@@ -436,6 +450,23 @@ export function prepareIntentRun(
   if (action.kind === "remind") return { kind: "remind", run, intent, message: action.message };
 
   let task = getTask(deps.db, run.taskId);
+  // Checked on every attempt, against what the task already recorded when there is one: a retry runs that, not the
+  // request as it reads now. A task past dispatch is left alone; refusing it here could not stop what it did.
+  if (intent.envelope !== undefined && (task === undefined || ["queued", "resolving", "waiting_capability", "dispatched"].includes(task.state))) {
+    const widening = envelopeWidening(
+      actionEnvelope(
+        deps.nodeId,
+        action.executor,
+        task?.resources ?? action.resources,
+        task?.origin?.kind === "persistent" ? task.origin.allowedCategories : action.allowedCategories,
+      ),
+      intent.envelope,
+    );
+    if (widening.length > 0) {
+      if (task !== undefined) cancelTask(deps, task.taskId);
+      return { kind: "refused", run, intent, widening };
+    }
+  }
   if (task === undefined) {
     const principal: Principal = { principalId: intent.principalId, kind: "user", nodeId: deps.nodeId };
     task = createTask(deps, {
@@ -572,7 +603,18 @@ export interface AutomationInput {
 
 export type AutomationResult = { ok: true; intent: PersistentIntent } | { ok: false; code: string; message: string };
 
+/** INTERVAL counts from the start, so a rule that skips periods keeps the date it was set up as that start. */
+function anchored(schedule: AutomationSchedule, now: Instant): AutomationSchedule {
+  if (!("calendar" in schedule) || schedule.calendar.startAt !== undefined) return schedule;
+  const rule = parseCalendarRule(schedule.calendar.rrule);
+  return typeof rule === "string" || rule.interval === 1 ? schedule : { calendar: { ...schedule.calendar, startAt: now } };
+}
+
 function firstFire(schedule: AutomationSchedule, now: Instant): { ok: true; at: Instant } | { ok: false; message: string } {
+  if ("calendar" in schedule) {
+    const at = nextCalendarFire(schedule.calendar, now);
+    return at === undefined ? { ok: false, message: "that calendar schedule has no time left to fire" } : { ok: true, at };
+  }
   if ("at" in schedule) {
     if (Date.parse(schedule.at) <= Date.parse(now)) return { ok: false, message: `${schedule.at} has already passed` };
     return { ok: true, at: schedule.at };
@@ -599,10 +641,12 @@ export function createAutomation(
   }
   const now = deps.now();
   let nextFireAt: Instant | undefined;
+  let kept: AutomationSchedule | undefined;
   if (input.schedule !== undefined) {
     const schedule = automationScheduleSchema.safeParse(input.schedule);
     if (!schedule.success) return { ok: false, code: "AUTOMATION_INVALID", message: schedule.error.issues[0]?.message ?? "the schedule is not valid" };
-    const first = firstFire(schedule.data, now);
+    kept = anchored(schedule.data, now);
+    const first = firstFire(kept, now);
     if (!first.ok) return { ok: false, code: "AUTOMATION_INVALID", message: first.message };
     nextFireAt = first.at;
   } else if (input.topic === undefined) {
@@ -618,7 +662,7 @@ export function createAutomation(
     do: input.do,
     ...(input.localProjectRequest ? { localProjectRequest: input.localProjectRequest } : {}),
     ...(input.namedProject ? { namedProject: input.namedProject } : {}),
-    ...(input.schedule === undefined ? {} : { schedule: input.schedule }),
+    ...(kept === undefined ? {} : { schedule: kept }),
     state: "active",
     allowSelfTriggered: input.allowSelfTriggered ?? false,
     revision: 0,
@@ -634,8 +678,10 @@ export function createAutomation(
       message: parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; "),
     };
   }
-  putPersistentIntent(deps.db, parsed.data);
-  return { ok: true, intent: parsed.data };
+  // Derived after validation, so only a well-formed action is ever looked up on disk.
+  const intent: PersistentIntent = { ...parsed.data, envelope: intentEnvelope(deps.nodeId, parsed.data.do) };
+  putPersistentIntent(deps.db, intent);
+  return { ok: true, intent };
 }
 
 export interface AutomationChange {
@@ -676,7 +722,17 @@ export function updateAutomation(
   if (change.topic !== undefined && !signalTopicSchema.safeParse(change.topic).success) {
     return { ok: false, code: "AUTOMATION_INVALID", message: "a topic is dotted lower-case words, such as github.issue.labeled" };
   }
-  const schedule = change.schedule ?? existing.schedule;
+  if (change.do !== undefined && existing.envelope !== undefined) {
+    const widening = envelopeWidening(intentEnvelope(deps.nodeId, change.do), existing.envelope);
+    if (widening.length > 0) {
+      return {
+        ok: false,
+        code: "AUTOMATION_WIDENING",
+        message: `that would add ${widening.join(", ")}; remove this automation and set up a new one to give it more`,
+      };
+    }
+  }
+  const schedule = change.schedule === undefined ? existing.schedule : anchored(change.schedule, now);
   const state = change.state ?? existing.state;
   let nextFireAt = existing.nextFireAt;
   if (schedule !== undefined && state === "active") {

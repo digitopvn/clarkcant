@@ -164,6 +164,7 @@ export interface HostText {
     parkedTitle: string;
     /** Why a run waits: nothing here can run the capability it needs yet. */
     waitingForCapability: string;
+    widened: (what: string) => string;
     scheduledWait: Record<import("./scheduled-project.ts").ScheduledWait, string>;
     /** Why a run is refused: the folder it would work in cannot be checked, or is a clone of another repository. */
     noOriginRemote: (path: string, repository: string) => string;
@@ -810,6 +811,7 @@ const VI: HostText = {
     parked: (summary, because, reason) =>
       `Việc tự động "${summary}" đã khớp ${because}, nhưng đang chờ: ${reason}. Nó sẽ tiếp tục khi có thứ chạy được nó.`,
     parkedTitle: "Việc tự động đang chờ",
+    widened: (what) => `lượt này sẽ dùng quá những gì việc tự động được cho: ${what}`,
     waitingForCapability: "máy này chưa có thứ làm được loại việc này, hãy cài hoặc bật gói phù hợp",
     scheduledWait: {
       scope: "hãy kiểm tra lịch và quyền đọc, ghi cục bộ cho một kho mã",
@@ -1387,6 +1389,7 @@ const EN: HostText = {
     parked: (summary, because, reason) =>
       `The automation "${summary}" matched ${because}, but is waiting: ${reason}. It carries on once something can run it.`,
     parkedTitle: "An automation is waiting",
+    widened: (what) => `this run would reach past what the automation was given: ${what}`,
     waitingForCapability: "nothing on this machine can do this kind of work yet; install or turn on a package that can",
     scheduledWait: {
       scope: "check the schedule and the read and local write permissions for one repository",

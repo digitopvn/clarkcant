@@ -67,6 +67,8 @@ export * from "./conductor-text.ts";
 export * from "./app-intents.ts";
 export * from "./pin-words.ts";
 export * from "./automation.ts";
+export * from "./automation-envelope.ts";
+export * from "./calendar-schedule.ts";
 export * from "./channel-attention.ts";
 export * from "./channel-authority.ts";
 export * from "./channel-delivery-policy.ts";
