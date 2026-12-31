@@ -361,3 +361,31 @@ describe("searching the whole computer", () => {
     expect(heard).toHaveLength(1);
   });
 });
+
+describe("search_files with a path", () => {
+  it("searches only that folder, and never one outside the places it already looks", async () => {
+    const tool = searchTool([join(home, "work")], [project]);
+    writeFileSync(join(home, "work", `${NEEDLE}-notes.txt`), "beside the project\n");
+
+    const narrowed = await tool.execute({ query: NEEDLE, path: join(project, "src") });
+    expect(narrowed.text).toContain("bird.ts");
+    expect(narrowed.text).not.toContain(`${NEEDLE}-notes.txt`);
+
+    for (const path of [outside, dataDir, join(project, "src", "..", "..", "..", "private-ledger"), "src"]) {
+      const refused = await tool.execute({ query: NEEDLE, path });
+      expect(refused).toMatchObject({ isError: true });
+      expect(refused.text).toContain("code=PATH_OUTSIDE_SEARCH");
+      expect(refused.text).not.toContain("salary");
+    }
+  });
+
+  it("refuses a link that leads out, and a path beside a search of the whole computer", async () => {
+    const tool = searchTool([join(home, "work")], [project]);
+    symlinkSync(outside, join(project, "ledger-link"), "junction");
+
+    expect((await tool.execute({ query: NEEDLE, path: join(project, "ledger-link") })).text).toContain("code=PATH_OUTSIDE_SEARCH");
+    const both = await tool.execute({ query: NEEDLE, path: project, wholeMachine: true });
+    expect(both.text).toContain("code=PATH_WITH_WHOLE_MACHINE");
+    expect(both).not.toHaveProperty("hostCard");
+  });
+});

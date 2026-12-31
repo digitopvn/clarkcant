@@ -641,7 +641,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           channel: turn.channel,
         },
         // What the widgets the person changed show now, read from the same documents the turn's UI note is built from.
-        ui: { deps: () => deps.services().conductor, conversationId: turn.conversationId },
+        ui: { deps: () => deps.services().conductor, conversationId: turn.conversationId, messageId: () => turn.messageId?.() },
         // "Make every scene 10% shorter": the same typed edit the view's own controls send, through the same binding.
         editView: { services: deps.services, conversationId: turn.conversationId, widgetTarget: turn.widgetTarget, viewInFront: turn.viewInFront, origin: turn.origin },
         // "From now on, when X happens, do Y": kept for the owner, reporting in the conversation it was set up in, and

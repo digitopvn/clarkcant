@@ -59,6 +59,7 @@ import {
   getWidgetSemantic,
   instanceIsInConversation,
   listConversationInstanceIds,
+  listSnapshotsForMessage,
   listTouchedWidgets,
   recordWidgetSemantic,
   touchWidgetSemantic,
@@ -508,6 +509,44 @@ function holdsRows(deps: SemanticDeps, instanceId: string): boolean {
 /** A table or chart this conversation shows, which a turn may read although no one has changed it. */
 export function shownData(deps: SemanticDeps, conversationId: string, instanceId: string): boolean {
   return instanceIsInConversation(deps.db, { conversationId, instanceId }) && holdsRows(deps, instanceId);
+}
+
+/** How many of the newest widgets a `recent` read adds for those nobody has changed yet. */
+const UNTOUCHED_WIDGETS_READ = 4;
+
+/**
+ * Whether this turn may read a widget: one the conversation shows or pins, or one this turn has just placed, whose
+ * message is not saved yet.
+ */
+export function conversationWidget(deps: SemanticDeps, conversationId: string, instanceId: string, messageId?: string): boolean {
+  return (
+    instanceIsInConversation(deps.db, { conversationId, instanceId }) ||
+    (messageId !== undefined && listSnapshotsForMessage(deps.db, messageId).some((snapshot) => snapshot.instanceId === instanceId))
+  );
+}
+
+/**
+ * The newest widgets of a conversation that `entries` does not already hold, including what this turn placed: a widget
+ * as it was drawn, before anybody has changed it.
+ */
+export function newlyShownWidgets(
+  deps: SemanticDeps,
+  conversationId: string,
+  entries: readonly { doc: WidgetSemanticDoc }[],
+  messageId?: string,
+): { doc: WidgetSemanticDoc; revision: number }[] {
+  const seen = new Set(entries.map((entry) => entry.doc.instanceId));
+  const placedNow =
+    messageId === undefined
+      ? []
+      : listSnapshotsForMessage(deps.db, messageId).flatMap((snapshot) => (snapshot.instanceId === undefined ? [] : [snapshot.instanceId]));
+  return [...new Set([...placedNow.reverse(), ...listConversationInstanceIds(deps.db, conversationId, UNTOUCHED_WIDGETS_READ)])]
+    .filter((instanceId) => !seen.has(instanceId))
+    .slice(0, UNTOUCHED_WIDGETS_READ)
+    .flatMap((instanceId) => {
+      const current = refreshWidgetSemantic(deps, instanceId);
+      return current === undefined ? [] : [current];
+    });
 }
 
 /** Put a focused table or chart first among what the next turn reads: a spoken question is about what is in front. */

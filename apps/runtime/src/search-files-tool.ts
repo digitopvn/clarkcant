@@ -1,7 +1,11 @@
 import { createHash } from "node:crypto";
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
 
 import type { AppIntentLocale, EffectCategory, ExecutionPolicyConfig, Instant, MessageBlock } from "@clarkcant/contracts";
 import { decideExecution, requestApproval } from "@clarkcant/core";
+import { isInside, realPath } from "@clarkcant/execution-supervisor";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 
 import { fitHead } from "./card-text.ts";
@@ -9,6 +13,7 @@ import type { SearchPlaces } from "./execution-scope.ts";
 import { describeSearch, type FileSearchOutcome, searchFileSystem } from "./fs-search.ts";
 import { hostText } from "./host-text.ts";
 import type { CommandToolDeps } from "./node-tools.ts";
+import { toolFailure } from "./tool-outcome.ts";
 
 /**
  * Looking for a file, as the model may ask for it.
@@ -70,6 +75,12 @@ export function createSearchFilesTool(input: SearchFilesToolDeps): ToolDefinitio
           type: "boolean",
           description: "Only match file names. Faster, and enough when the name is what is known.",
         },
+        path: {
+          type: "string",
+          description:
+            "Search only this folder, inside the authorised folders or known projects. Absolute, or ~/ as find_project " +
+            "shows it. Not with wholeMachine.",
+        },
         wholeMachine: {
           type: "boolean",
           description: "Search the whole computer instead. Only when the user asked for that. Always asks the user first.",
@@ -81,17 +92,57 @@ export function createSearchFilesTool(input: SearchFilesToolDeps): ToolDefinitio
       const language = input.command?.language?.();
       const say = hostText(language).fileSearch;
       const query = typeof params["query"] === "string" ? params["query"].trim() : "";
-      if (query === "") return { text: say.needsQuery };
+      if (query === "") {
+        return toolFailure({ code: "QUERY_REQUIRED", message: say.needsQuery, retryable: false, nextAction: "Call again with a query." });
+      }
       const search: MachineSearch = { query, namesOnly: params["namesOnly"] === true };
-      if (params["wholeMachine"] === true) return askForMachineSearch(input, search);
+      const path = typeof params["path"] === "string" ? params["path"].trim() : "";
+      if (params["wholeMachine"] === true) {
+        if (path !== "") {
+          return toolFailure({
+            code: "PATH_WITH_WHOLE_MACHINE",
+            message: "A search of the whole computer takes no path. Nothing was searched.",
+            retryable: false,
+            nextAction: "Leave out path, or leave out wholeMachine and search that folder.",
+          });
+        }
+        return askForMachineSearch(input, search);
+      }
 
       const places = input.places();
-      if (places.folders.length === 0) return { text: say.noFolders };
-      const outcome = await searchFileSystem(search, { roots: places.folders, hidden: places.hidden });
+      if (places.folders.length === 0) {
+        return toolFailure({ code: "NO_SEARCH_FOLDERS", message: say.noFolders, retryable: false, nextAction: "Ask the user to add a folder." });
+      }
+      const roots = path === "" ? places.folders : scopedRoot(places, path);
+      if (roots === undefined) {
+        return toolFailure({
+          code: "PATH_OUTSIDE_SEARCH",
+          message: `${path} is not a folder inside the authorised folders or known projects, so nothing was searched.`,
+          retryable: false,
+          nextAction: "Use find_project to locate the folder, or leave out path to search them all.",
+        });
+      }
+      const outcome = await searchFileSystem(search, { roots, hidden: places.hidden });
       const text = describeSearch(outcome, query, language);
       return { text: outcome.hits.length === 0 ? `${text} ${say.stayedInside}` : text };
     },
   };
+}
+
+/**
+ * The one folder a narrowed search starts in: a real directory inside the places an ordinary search already looks, and
+ * outside the ones kept out of it. A path can only narrow the search, never widen it.
+ */
+function scopedRoot(places: SearchPlaces, path: string): readonly string[] | undefined {
+  const named = path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(1)) : path;
+  if (!isAbsolute(named)) return undefined;
+  const real = realPath(named);
+  if (real === undefined || !statSync(real, { throwIfNoEntry: false })?.isDirectory()) return undefined;
+  const holds = (folder: string): boolean => isInside(realPath(folder) ?? folder, real);
+  if (!places.folders.some(holds)) return undefined;
+  // A folder kept out stays out, unless one of the searched folders was placed inside it on purpose.
+  const keptOut = places.hidden.some((hidden) => holds(hidden) && !places.folders.some((folder) => isInside(hidden, folder) && holds(folder)));
+  return keptOut ? undefined : [real];
 }
 
 function askForMachineSearch(input: SearchFilesToolDeps, search: MachineSearch): { text: string; hostCard?: Record<string, unknown> } {
