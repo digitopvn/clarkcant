@@ -134,7 +134,7 @@ import { keepDone } from "./scene-grounding/questions.ts";
 import { defaultSecretEnvVar, secretEnvVarRefusal } from "./secret-env-var.ts";
 import { hostText } from "./host-text.ts";
 import type { ThemeRegistry } from "./application/themes.ts";
-import { refused } from "./tool-outcome.ts";
+import { folderUnclear, refused } from "./tool-outcome.ts";
 
 /** The colour schemes `appearance.set-color-scheme` accepts, as the contract lists them. */
 const COLOR_SCHEMES = colorSchemeSchema.options;
@@ -1495,8 +1495,7 @@ export function createRunCommandTool(
            */
           const asked = askWhichFolder(input, found);
           if (asked !== undefined) return asked;
-          const options = found.options.length === 0 ? "" : ` Có thể là: ${found.options.join(", ")}.`;
-          return refused("FOLDER_AMBIGUOUS", `${found.message}${options} Nothing was run.`, "Ask the user which folder, then call again with `where` or `cwd`.");
+          return folderUnclear(where, found.options, "Nothing was run.");
         }
         resolved?.();
         if (input.commandsForbidden?.()) return commandsNotAllowed();

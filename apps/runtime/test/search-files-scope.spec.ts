@@ -389,3 +389,27 @@ describe("search_files with a path", () => {
     expect(both).not.toHaveProperty("hostCard");
   });
 });
+
+describe("search_files refusals", () => {
+  it("does not let a path reach a folder an ordinary search skips", async () => {
+    const tool = searchTool([join(home, "work")], [project]);
+    for (const name of [".git", ".aws", "node_modules"]) {
+      const folder = join(project, name, "inner");
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, `${NEEDLE}.txt`), NEEDLE);
+      for (const path of [join(project, name), folder]) {
+        expect((await tool.execute({ query: NEEDLE, path })).text).toContain("code=PATH_OUTSIDE_SEARCH");
+      }
+    }
+  });
+
+  it("marks a refused machine search as failed, in English, with a code", async () => {
+    const tool = searchTool([project], [project], { language: "vi" });
+    const long = await tool.execute({ query: "x".repeat(301), wholeMachine: true });
+    expect(long).toMatchObject({ isError: true });
+    expect(long.text).toContain("A search of the whole computer takes at most 300 characters.");
+    const denied = await searchTool([project], [project], { language: "vi", policy: policy({ prohibition: "all" }) }).execute({ query: NEEDLE, wholeMachine: true });
+    expect(denied).toMatchObject({ isError: true });
+    expect(denied.text).toContain("code=SEARCH_REFUSED_BY_POLICY");
+  });
+});

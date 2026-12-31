@@ -21,6 +21,15 @@ export function toolFailure(input: ToolFailureInput): { text: string; isError: t
   };
 }
 
+/**
+ * More than one folder could be meant, or none was found. The finder's own sentence is the person's, so the model is
+ * told in its own language, with the choices.
+ */
+export function folderUnclear(where: string, options: readonly string[], done: string): { text: string; isError: true } {
+  const choices = options.length === 0 ? "" : ` It could be: ${options.join(", ")}.`;
+  return refused("FOLDER_AMBIGUOUS", `No single approved folder matches "${where}".${choices} ${done}`, "Ask the user which folder, then call again with `where` or `cwd`.");
+}
+
 /** `toolFailure` in one line, for the common case where sending the same call again would not help. */
 export function refused(code: string, message: string, nextAction: string, retryable = false): { text: string; isError: true } {
   return toolFailure({ code, message, retryable, nextAction });

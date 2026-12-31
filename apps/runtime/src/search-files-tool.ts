@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 
 import type { AppIntentLocale, EffectCategory, ExecutionPolicyConfig, Instant, MessageBlock } from "@clarkcant/contracts";
 import { decideExecution, requestApproval } from "@clarkcant/core";
@@ -10,10 +10,10 @@ import type { ToolDefinition } from "@clarkcant/pi-adapter";
 
 import { fitHead } from "./card-text.ts";
 import type { SearchPlaces } from "./execution-scope.ts";
-import { describeSearch, type FileSearchOutcome, searchFileSystem } from "./fs-search.ts";
+import { describeSearch, type FileSearchOutcome, isSkippedFolder, searchFileSystem } from "./fs-search.ts";
 import { hostText } from "./host-text.ts";
 import type { CommandToolDeps } from "./node-tools.ts";
-import { toolFailure } from "./tool-outcome.ts";
+import { refused, toolFailure } from "./tool-outcome.ts";
 
 /**
  * Looking for a file, as the model may ask for it.
@@ -93,7 +93,7 @@ export function createSearchFilesTool(input: SearchFilesToolDeps): ToolDefinitio
       const say = hostText(language).fileSearch;
       const query = typeof params["query"] === "string" ? params["query"].trim() : "";
       if (query === "") {
-        return toolFailure({ code: "QUERY_REQUIRED", message: say.needsQuery, retryable: false, nextAction: "Call again with a query." });
+        return toolFailure({ code: "QUERY_REQUIRED", message: hostText("en").fileSearch.needsQuery, retryable: false, nextAction: "Call again with a query." });
       }
       const search: MachineSearch = { query, namesOnly: params["namesOnly"] === true };
       const path = typeof params["path"] === "string" ? params["path"].trim() : "";
@@ -111,13 +111,13 @@ export function createSearchFilesTool(input: SearchFilesToolDeps): ToolDefinitio
 
       const places = input.places();
       if (places.folders.length === 0) {
-        return toolFailure({ code: "NO_SEARCH_FOLDERS", message: say.noFolders, retryable: false, nextAction: "Ask the user to add a folder." });
+        return toolFailure({ code: "NO_SEARCH_FOLDERS", message: hostText("en").fileSearch.noFolders, retryable: false, nextAction: "Ask the user to add a folder." });
       }
       const roots = path === "" ? places.folders : scopedRoot(places, path);
       if (roots === undefined) {
         return toolFailure({
           code: "PATH_OUTSIDE_SEARCH",
-          message: `${path} is not a folder inside the authorised folders or known projects, so nothing was searched.`,
+          message: `${path} is not a folder a search of the authorised folders and known projects enters, so nothing was searched.`,
           retryable: false,
           nextAction: "Use find_project to locate the folder, or leave out path to search them all.",
         });
@@ -139,17 +139,25 @@ function scopedRoot(places: SearchPlaces, path: string): readonly string[] | und
   const real = realPath(named);
   if (real === undefined || !statSync(real, { throwIfNoEntry: false })?.isDirectory()) return undefined;
   const holds = (folder: string): boolean => isInside(realPath(folder) ?? folder, real);
-  if (!places.folders.some(holds)) return undefined;
+  // Reached the way an ordinary search walks: from a searched folder, through none it would not enter.
+  const reached = places.folders.some(
+    (folder) => holds(folder) && !relative(realPath(folder) ?? folder, real).split(sep).filter(Boolean).some(isSkippedFolder),
+  );
+  if (!reached) return undefined;
   // A folder kept out stays out, unless one of the searched folders was placed inside it on purpose.
   const keptOut = places.hidden.some((hidden) => holds(hidden) && !places.folders.some((folder) => isInside(hidden, folder) && holds(folder)));
   return keptOut ? undefined : [real];
 }
 
-function askForMachineSearch(input: SearchFilesToolDeps, search: MachineSearch): { text: string; hostCard?: Record<string, unknown> } {
+function askForMachineSearch(input: SearchFilesToolDeps, search: MachineSearch): { text: string; isError?: true; hostCard?: Record<string, unknown> } {
   const command = input.command;
   const say = hostText(command?.language?.()).fileSearch;
-  if (command?.approvals === undefined) return { text: say.machineRefusedByPolicy };
-  if (search.query.length > MACHINE_QUERY_MAX) return { text: say.queryTooLong(MACHINE_QUERY_MAX) };
+  // The card is the person's to read in their language; a refusal is the model's, in one.
+  const english = hostText("en").fileSearch;
+  const byPolicy = () =>
+    refused("SEARCH_REFUSED_BY_POLICY", english.machineRefusedByPolicy, "Do not send it again; search the authorised folders, or tell the user.");
+  if (command?.approvals === undefined) return byPolicy();
+  if (search.query.length > MACHINE_QUERY_MAX) return refused("QUERY_TOO_LONG", english.queryTooLong(MACHINE_QUERY_MAX), "Shorten the text and call again.");
   const operationDigest = machineSearchDigest(search);
   const origin = command.origin?.();
   const decision = decideExecution({
@@ -159,7 +167,7 @@ function askForMachineSearch(input: SearchFilesToolDeps, search: MachineSearch):
     reach: "wider",
   });
   // Going past the person's folders is always a question or a refusal, so there is no third answer that searches here.
-  if (decision.kind !== "ask") return { text: say.machineRefusedByPolicy };
+  if (decision.kind !== "ask") return byPolicy();
   const approval = requestApproval(command.approvals(), {
     operationDigest,
     operationDescription: say.machineCard(search.query, search.namesOnly),
