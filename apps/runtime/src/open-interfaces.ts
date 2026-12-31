@@ -1,6 +1,7 @@
 import { MAP_TILE_KEY_OFFLINE_REASONS, PERSON_ONLY_REFUSAL, TIMELINE_PAGE_DEFAULT_LIMIT, TIMELINE_PAGE_MAX_LIMIT, websiteReviewSchema } from "@clarkcant/contracts";
 
 import { BROWSER_SESSIONS, browserAccessPaths } from "./open-interfaces-browser.ts";
+import { withRouteSchemas } from "./open-interfaces-schemas.ts";
 
 /**
  * The node's open interfaces, described in the formats other tools already read.
@@ -149,7 +150,7 @@ const refusals = {
 };
 
 export function openApiDocument(): Record<string, unknown> {
-  return {
+  const described = {
     openapi: "3.1.0",
     info: {
       title: "ClarkCant node API",
@@ -164,7 +165,10 @@ export function openApiDocument(): Record<string, unknown> {
     servers: [{ url: "http://127.0.0.1:8765", description: "Default local node" }],
     security: [{ bearer: [] }],
     components: {
-      securitySchemes: { bearer: { type: "http", scheme: "bearer" } },
+      securitySchemes: {
+        bearer: { type: "http", scheme: "bearer" },
+        peer: { type: "http", scheme: "bearer", description: "The token a paired computer derives from the pairing; never the owner's." },
+      },
       schemas: { Error: errorSchema },
     },
     paths: {
@@ -820,4 +824,6 @@ export function openApiDocument(): Record<string, unknown> {
       },
     },
   };
+  const { paths, schemas } = withRouteSchemas(described.paths as Record<string, Record<string, Record<string, unknown>>>);
+  return { ...described, paths, components: { ...described.components, schemas: { ...described.components.schemas, ...schemas } } };
 }
