@@ -25,7 +25,6 @@ import { type WorkView, nodeWork } from "../work-supervisor.ts";
 import { CHANGELOG_FALLBACK_URL, changelogCard, readChangelog } from "./changelog.ts";
 import { composeFeedback, feedbackComposeCard } from "./product-feedback.ts";
 import { usageCardBody } from "./usage-card.ts";
-import { readImprovements } from "../improvements.ts";
 import { capabilityRow } from "./capability-rows.ts";
 import { queryCapabilityGraph } from "../capability-graph.ts";
 import { boundProjectRequest } from "../scheduled-project-scope.ts";
@@ -244,7 +243,7 @@ export async function answerSlashCommand(
     case "projects":
       return projectsAnswer(services, say, card);
     case "improvements":
-      return improvementsAnswer(services, input.at, locale, say, card);
+      return improvementsAnswer(say, card);
   }
 }
 
@@ -643,38 +642,19 @@ function projectsAnswer(services: SlashServices, say: Say, card: CardOf): SlashC
 }
 
 /**
- * `/improvements`: what the host noticed recurring in its own records. The card has no buttons on purpose: a proposal
- * changes nothing, and acting on one goes through the same controls as anything else.
+ * `/improvements`: what the host noticed recurring in its own records. The message keeps none of it: the card reads the
+ * list when it is drawn, so deleting the records it came from deletes it here too. The card has no buttons on purpose: a
+ * proposal changes nothing, and acting on one goes through the same controls as anything else.
  */
-function improvementsAnswer(services: SlashServices, at: () => Instant, locale: Locale, say: Say, card: CardOf): SlashCommandAnswer {
-  const answer = readImprovements(services, { at: at(), locale });
-  const days = String(answer.windowDays);
-  const shown = answer.hypotheses.length;
-  const nothing = say(
-    `Chưa thấy việc gì lặp lại đủ nhiều trong ${days} ngày qua để đề xuất.`,
-    `Nothing has recurred often enough in the last ${days} days to suggest a change.`,
-  );
-  const evidence = {
-    low: say("ít dữ liệu", "little evidence"),
-    medium: say("khá rõ", "some evidence"),
-    high: say("rõ", "strong evidence"),
-  } as const;
+function improvementsAnswer(say: Say, card: CardOf): SlashCommandAnswer {
   return {
-    text:
-      shown === 0
-        ? nothing
-        : say(`Có ${String(shown)} điều có thể làm tốt hơn.`, `${String(shown)} thing${shown === 1 ? "" : "s"} could work better.`),
+    text: say("Đây là những điều có thể làm tốt hơn.", "Here is what could work better."),
     card: card("improvements", {
       title: say("Điều có thể làm tốt hơn", "What could work better"),
       detail: say("Đây chỉ là đề xuất. Chưa có gì được thay đổi.", "These are suggestions only. Nothing has been changed."),
-      rows: answer.hypotheses.map((hypothesis) => ({
-        rowId: hypothesis.hypothesisId.slice(0, 160),
-        label: clip(hypothesis.finding, 300),
-        note: clip(hypothesis.proposedChange, 500),
-        badge: { text: evidence[hypothesis.confidence], tone: "neutral" as const },
-        actions: [],
-      })),
-      ...(shown === 0 ? { empty: nothing } : {}),
+      rows: [],
+      picker: { kind: "improvements" },
+      empty: say("Danh sách được đọc khi mở trong ứng dụng.", "The list is read when this is open in the app."),
     }),
   };
 }

@@ -31,6 +31,7 @@ import {
   taskSummaryCardSchema,
   taskSummaryPhase,
   standingOffer,
+  type ImprovementsResponse,
 } from "@clarkcant/contracts";
 
 import { CodeBlock, Markdown, linkedText } from "./markdown.tsx";
@@ -643,6 +644,8 @@ export type QuestionOutcome = "answered" | "cancelled" | "expired" | "asked-agai
  * offers after a sign-in. Absent in a snapshot, where no picker is drawn.
  */
 export interface BlockActions extends ModelPickerPort {
+  /** Reads what an `/improvements` card lists. Absent in a snapshot. */
+  readImprovements?: () => Promise<ImprovementsResponse>;
   websitePreview?: WebsitePreviewActions;
   /** Opens Settings where a model is added or its key replaced. Absent, a card that needs one only says so. */
   onOpenModelSettings?: () => void;

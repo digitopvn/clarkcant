@@ -24,7 +24,7 @@ const EN: Sentences = {
     "assistant-needed-more": ({ name, count, total, days }) => `${name}: ${count} of ${total} pieces of work in the last ${days} days needed something added while they ran.`,
     "tool-failed": ({ name, count, total, days }) => `${name}: ${count} of ${total} runs in the last ${days} days failed.`,
     "tool-outcome-unknown": ({ name, count, total, days }) => `${name}: in ${count} of ${total} cases in the last ${days} days it was unclear whether the change happened.`,
-    "approval-repeated": ({ name, count, total, days }) => `${name}: you approved ${count} of the ${total} times you were asked in the last ${days} days.`,
+    "approval-repeated": ({ name, count, total, days }) => `${name}: it asked for your permission ${total} times in the last ${days} days, and you approved ${count}.`,
   },
   proposal: {
     "assistant-failed": "Try another coding tool for this kind of work, or check this one's sign-in and setup.",
@@ -41,7 +41,7 @@ const VI: Sentences = {
     "assistant-needed-more": ({ name, count, total, days }) => `${name}: ${count}/${total} việc trong ${days} ngày qua cần bạn dặn thêm trong lúc đang làm.`,
     "tool-failed": ({ name, count, total, days }) => `${name}: ${count}/${total} lần chạy trong ${days} ngày qua bị lỗi.`,
     "tool-outcome-unknown": ({ name, count, total, days }) => `${name}: ${count}/${total} lần trong ${days} ngày qua không rõ thay đổi đã xảy ra hay chưa.`,
-    "approval-repeated": ({ name, count, total, days }) => `${name}: bạn đã đồng ý ${count}/${total} lần được hỏi trong ${days} ngày qua.`,
+    "approval-repeated": ({ name, count, total, days }) => `${name}: trong ${days} ngày qua đã xin phép ${total} lần, bạn đồng ý ${count} lần.`,
   },
   proposal: {
     "assistant-failed": "Thử giao loại việc này cho công cụ viết mã khác, hoặc kiểm tra phần đăng nhập và cài đặt của công cụ này.",
