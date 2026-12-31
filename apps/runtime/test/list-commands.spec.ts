@@ -1,0 +1,111 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { COMPOSER_SURFACE_HEADER, type CommandCard, type Instant, isPersonOnlyRoute, sentenceSlashCommand } from "@clarkcant/contracts";
+import { createAutomation, listAutomations } from "@clarkcant/core";
+import { messagesSince } from "@clarkcant/storage";
+
+import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
+import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { nodeWork } from "../src/work-supervisor.ts";
+
+/**
+ * The list commands: running work, automations, projects, the inbox and memory, asked for by command or by a whole
+ * sentence, and acted on through the same routes the card's buttons call.
+ */
+
+const AT = "2026-10-05T06:00:00.000Z";
+
+let dir: string;
+let services: NodeServices;
+let deps: GatewayDeps;
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "clarkcant-list-"));
+  services = bootNodeServices({ dataDir: join(dir, "node"), label: "test node" });
+  deps = { services, now: () => AT, newConversationId: () => "conv_list" };
+  expect((await call("POST", "/conversations", { title: "lists" })).status).toBe(201);
+});
+
+afterEach(() => {
+  services.runtime.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function call(method: string, path: string, body?: unknown) {
+  return handleRequest(deps, {
+    method,
+    path,
+    query: {},
+    headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, [COMPOSER_SURFACE_HEADER]: "composer" },
+    body: body === undefined ? "" : JSON.stringify(body),
+  });
+}
+
+async function say(text: string): Promise<{ card: CommandCard | undefined; body: Record<string, unknown> }> {
+  const response = await call("POST", "/conversations/conv_list/messages", { text });
+  expect(response.status).toBe(200);
+  const last = messagesSince(services.runtime.db, "conv_list", 0, 40).at(-1);
+  const card = last?.blocks.find((block) => block.type === "command-card");
+  return { card: card as CommandCard | undefined, body: response.body as Record<string, unknown> };
+}
+
+describe("sentences that are a list command", () => {
+  it("reads only a whole sentence, in English and Vietnamese", () => {
+    expect(sentenceSlashCommand("Show my automations.")?.command).toBe("automations");
+    expect(sentenceSlashCommand("Xem việc đang chạy")?.command).toBe("processes");
+    expect(sentenceSlashCommand("mở dự án của tôi")?.command).toBe("projects");
+    expect(sentenceSlashCommand("show my projects from last week")).toBeUndefined();
+    expect(sentenceSlashCommand("mở dự án agentkit")).toBeUndefined();
+  });
+});
+
+describe("list commands", () => {
+  it("lists running work on /processes with a Stop button that stops that run", async () => {
+    nodeWork().submitBackground({
+      conversationId: "conv_list",
+      title: "long job",
+      run: (signal) => new Promise<void>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason))),
+    });
+    const { card } = await say("/processes");
+    const row = card?.rows.find((entry) => entry.label === "long job");
+    const stop = row?.actions.find((entry) => entry.action.kind === "stop-work")?.action;
+    expect(stop).toBeDefined();
+    const sessions = (await say("/sessions")).card?.rows.find((entry) => entry.label === "long job");
+    expect(sessions?.actions.map((entry) => entry.action)).toContainEqual(stop);
+    if (stop?.kind !== "stop-work") return;
+    expect((await call("POST", `/work/${stop.workId}/cancel`, {})).status).toBe(200);
+  });
+
+  it("pauses, resumes and removes an automation from /automations, for the person only", async () => {
+    const principalId = services.runtime.identity.ownerPrincipalId;
+    const created = createAutomation(
+      { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: () => AT as Instant, newId: services.conductor.newId },
+      { principalId, conversationId: "conv_list", summary: "Stand up", do: { kind: "remind", message: "stand up" }, schedule: { everyMinutes: 60 } },
+    );
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const state = () => listAutomations({ db: services.runtime.db }, principalId)[0]?.intent.state;
+    const { card } = await say("show my automations");
+    const actions = card?.rows[0]?.actions.map((entry) => entry.action);
+    expect(actions).toContainEqual({ kind: "set-automation", intentId: created.intent.intentId, state: "paused" });
+    const path = `/automations/${created.intent.intentId}/state`;
+    for (const next of ["paused", "active", "removed"]) {
+      expect((await call("POST", path, { state: next })).status).toBe(200);
+      expect(state()).toBe(next === "removed" ? undefined : next);
+    }
+    expect((await call("POST", path, { state: "active" })).status).toBe(404);
+    expect(isPersonOnlyRoute("POST", path)).toBe(true);
+    expect(isPersonOnlyRoute("GET", "/automations")).toBe(false);
+  });
+
+  it("opens the inbox and the Memory settings through the app intents, and answers in the person's language", async () => {
+    expect((await say("/inbox")).body.appIntent).toMatchObject({ intent: { kind: "inbox.open" } });
+    expect((await say("/memory")).body.appIntent).toMatchObject({ intent: { kind: "settings.tab", tab: "memory" } });
+    expect((await call("PUT", "/preferences/experience.language", { value: "en" })).status).toBe(200);
+    expect((await say("/processes")).card?.title).toBe("Running work");
+  });
+});

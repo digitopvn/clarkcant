@@ -108,6 +108,7 @@ có thể thay đổi. Phần cốt lõi của bề mặt ổn định là:
 | POST | `/signals/github` | một lần giao webhook của GitHub, ký bằng webhook secret thay cho token — xem bên dưới |
 | POST | `/signals/webhook/{source}` | `{ id, topic, payload?, subject?, occurredAt? }` ký bằng secret của nguồn đó thay cho token — xem bên dưới |
 | GET | `/automations` | – những việc tự động đã đặt trong hội thoại, kèm các lần chạy gần nhất |
+| POST | `/automations/{intentId}/state` | `{ state: active \| paused \| removed }` – chỉ người dùng |
 | GET | `/suggestions?language=vi\|en` | – những gì gợi ý ở màn hình bắt đầu, viết theo `language`, hoặc theo ngôn ngữ giao diện đã lưu nếu không có |
 | GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=` | – những gì ô soạn tin gợi ý sau `/` hoặc `@` |
 | POST | `/stop` | – dừng khẩn cấp |
@@ -1406,8 +1407,10 @@ dịch vụ của riêng bạn. Signal được ghi lại trước khi đối ch
 dài mà người dùng đã đặt bằng cách nói với Clark "khi X xảy ra thì làm Y". Topic là các từ chữ thường nối bằng dấu
 chấm (`build.finished`); payload tối đa 64 KB; cùng một `(source.sourceId, dedupeKey)` gửi lại thì nhận `200` kèm
 signal đã ghi từ trước, nên bên gửi có thử lại cũng không bao giờ khởi động công việc hai lần. Nguồn `timer` và
-`system` là của chính node và bị từ chối với `403 SOURCE_RESERVED`. Việc tự động được tạo, tạm dừng, chạy lại và xoá
-trong hội thoại; `/automations` chỉ để đọc.
+`system` là của chính node và bị từ chối với `403 SOURCE_RESERVED`. Việc tự động được tạo và sửa trong hội thoại; người dùng
+cũng tạm dừng, chạy lại hoặc xoá được từ thẻ `/automations`. `GET /automations` chỉ để đọc.
+
+**Các lệnh liệt kê.** `/processes`, `/automations` và `/projects` trả lời bằng một thẻ của host: việc đang chạy hoặc đang chờ kèm nút Dừng (cũng có trong `/sessions`), việc tự động kèm Tạm dừng, Chạy lại và Xoá, và các dự án đã lập chỉ mục cùng thư mục được phép (chỉ đọc). `/inbox` và `/memory` mở hộp thư và phần Bộ nhớ trong Cài đặt. Nói hoặc gõ trọn một câu như "xem việc tự động" cũng được. Thẻ cho biết tình trạng tại lúc được hỏi.
 
 ```bash
 curl -X POST localhost:8765/signals -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{

@@ -12,15 +12,16 @@ import {
   type TypedSlashCommand,
   THINKING_LEVELS,
   appIntentNotUnderstood,
+  type IntentRun,
 } from "@clarkcant/contracts";
-import { listPermissionGrants, readThinkingLevel, writeRegisteredPreference } from "@clarkcant/core";
-import { appendAuditEvent, getConversation, listConversations } from "@clarkcant/storage";
+import { listAutomations, listPermissionGrants, readThinkingLevel, writeRegisteredPreference } from "@clarkcant/core";
+import { appendAuditEvent, getConversation, listConversations, listProjects } from "@clarkcant/storage";
 
 import { type PageNow, preferredAppIntentLocale } from "../app-intents.ts";
 import { conversationLabel } from "../composer-suggestions.ts";
 import { startBackgroundWork, typedAppIntent } from "../routes/conversations.ts";
 import { type NodeServices } from "../services.ts";
-import { nodeWork } from "../work-supervisor.ts";
+import { type WorkView, nodeWork } from "../work-supervisor.ts";
 import { CHANGELOG_FALLBACK_URL, changelogCard, readChangelog } from "./changelog.ts";
 import { composeFeedback, feedbackComposeCard } from "./product-feedback.ts";
 import { usageCardBody } from "./usage-card.ts";
@@ -36,7 +37,7 @@ import { queryCapabilityGraph } from "../capability-graph.ts";
  */
 
 type Locale = "vi" | "en";
-type SlashServices = Pick<NodeServices, "runtime" | "conductor" | "serviceHost" | "skills" | "extensions" | "codingAgents" | "search" | "turnControl" | "providerAuth" | "currentModel" | "feedbackGithub" | "widgetDev" | "model" | "modelCatalogue" | "usage">;
+type SlashServices = Pick<NodeServices, "runtime" | "conductor" | "serviceHost" | "skills" | "extensions" | "codingAgents" | "search" | "turnControl" | "providerAuth" | "currentModel" | "feedbackGithub" | "widgetDev" | "model" | "modelCatalogue" | "usage" | "projects">;
 
 export interface SlashCommandAnswer {
   text: string;
@@ -64,6 +65,11 @@ const NOTES: Record<SlashCommand, Record<Locale, string>> = {
   tools: { vi: "Mở công cụ đã lưu, hoặc lưu widget mới nhất: /tools save", en: "Open your saved tools, or save the newest widget: /tools save" },
   tray: { vi: "Đổi những gì sẽ đi cùng tin nhắn: /tray remove 2, /tray clear", en: "Change what goes with your message: /tray remove 2, /tray clear" },
   library: { vi: "Mở thư viện những gì bạn và Clark đã tạo", en: "Open the library of what you and Clark made" },
+  processes: { vi: "Việc đang chạy hoặc đang chờ, kèm nút Dừng", en: "What is running or waiting, with Stop" },
+  automations: { vi: "Việc tự động: tạm dừng, chạy lại hoặc xoá", en: "Automations: pause, resume or remove" },
+  projects: { vi: "Dự án đã lập chỉ mục và thư mục được phép", en: "Indexed projects and approved folders" },
+  inbox: { vi: "Mở hộp thư", en: "Open the inbox" },
+  memory: { vi: "Mở phần Bộ nhớ", en: "Open Memory" },
   usage: { vi: "Xem mức dùng và giới hạn của nhà cung cấp", en: "See usage and provider limits" },
   policy: { vi: "Xem và thu hồi các quyền đã nhớ", en: "See and revoke remembered permissions" },
   capabilities: { vi: "Xem thứ gì đang có có thể giúp: /capabilities lịch", en: "See what is here that could help: /capabilities calendar" },
@@ -214,6 +220,8 @@ export async function answerSlashCommand(
     case "tools":
     case "tray":
     case "library":
+    case "inbox":
+    case "memory":
       return appIntentAnswer(services, input, locale);
     case "model":
       return modelAnswer(services, argument, say, card);
@@ -225,6 +233,12 @@ export async function answerSlashCommand(
       return policyAnswer(services, input.at, say, card);
     case "capabilities":
       return capabilitiesAnswer(services, input.typed.argument, input.at, say, card);
+    case "processes":
+      return processesAnswer(services, input.conversationId, say, card);
+    case "automations":
+      return automationsAnswer(services, input.conversationId, say, card);
+    case "projects":
+      return projectsAnswer(services, say, card);
   }
 }
 
@@ -264,7 +278,6 @@ function appIntentAnswer(
  */
 function policyAnswer(services: SlashServices, at: () => Instant, say: Say, card: CardOf): SlashCommandAnswer {
   const grants = listPermissionGrants(services.runtime.db, services.runtime.identity.ownerPrincipalId, at());
-  const clip = (value: string, max: number): string => (value.length > max ? `${value.slice(0, max - 1)}…` : value);
   const covered = (subject: PermissionGrant["subject"]): string => {
     if (subject.kind === "capability") return say(`Công cụ ${subject.capabilityRef}, với bất kỳ người nhận hay nội dung nào`, `The ${subject.capabilityRef} tool, with any recipient or content`);
     return subject.words.join(" ");
@@ -504,6 +517,118 @@ const WORK_BADGE: Record<string, { vi: string; en: string; tone: NonNullable<Row
   interrupted: { vi: "bị ngắt", en: "interrupted", tone: "warning" },
 };
 
+/** Stop, offered only for work that can still be stopped. */
+function stopActions(view: WorkView, say: Say): Row["actions"] {
+  return view.state === "running" || view.state === "queued"
+    ? [{ actionId: "stop", label: say("Dừng", "Stop"), tone: "danger", action: { kind: "stop-work", workId: view.workId } }]
+    : [];
+}
+
+const clip = (value: string, max: number): string => (value.length > max ? `${value.slice(0, max - 1)}…` : value);
+
+const WORK_KIND: Record<WorkView["kind"], { vi: string; en: string }> = {
+  background: { vi: "Việc nền", en: "Background" },
+  command: { vi: "Lệnh", en: "Command" },
+  task: { vi: "Tác vụ", en: "Task" },
+  terminal: { vi: "Terminal", en: "Terminal" },
+  job: { vi: "Cài đặt gói", en: "Package job" },
+};
+
+/** `/processes`: everything running or waiting on this node, from the same list the header mark and `/sessions` read. */
+function processesAnswer(services: SlashServices, currentId: string, say: Say, card: CardOf): SlashCommandAnswer {
+  const work = nodeWork().list();
+  const rows: Row[] = work.slice(0, 60).map((view) => {
+    const badge = view.idle === true ? { vi: "đang rảnh", en: "idle", tone: "neutral" as const } : WORK_BADGE[view.state];
+    const conversation = view.conversationId === undefined ? undefined : getConversation(services.runtime.db, view.conversationId);
+    return {
+      rowId: `work:${view.workId}`.slice(0, 160),
+      label: clip(view.title || say("(chưa có tiêu đề)", "(untitled)"), 300),
+      note: [say(WORK_KIND[view.kind].vi, WORK_KIND[view.kind].en), view.agent, shortTime(view.startedAt)].filter((part) => part !== undefined).join(" · "),
+      ...(badge === undefined ? {} : { badge: { text: say(badge.vi, badge.en), tone: badge.tone } }),
+      actions: [
+        ...stopActions(view, say),
+        ...(conversation === undefined || view.conversationId === currentId || view.conversationId === undefined
+          ? []
+          : [{ actionId: "open", label: say("Mở trò chuyện", "Open conversation"), tone: "primary" as const, action: { kind: "open-conversation" as const, conversationId: view.conversationId } }]),
+      ],
+    };
+  });
+  return {
+    text:
+      rows.length === 0
+        ? say("Không có việc gì đang chạy.", "Nothing is running.")
+        : say(`${work.length} việc đang chạy hoặc đang chờ. Đóng thẻ này không dừng việc nào.`, `${work.length} running or waiting. Leaving this card stops nothing.`),
+    card: card("processes", { title: say("Việc đang chạy", "Running work"), rows, empty: say("Không có việc gì đang chạy.", "Nothing is running.") }),
+  };
+}
+
+const RUN_WORDS: Record<IntentRun["state"], { vi: string; en: string }> = {
+  pending: { vi: "đang chờ", en: "waiting" },
+  started: { vi: "đã bắt đầu", en: "started" },
+  reminded: { vi: "đã nhắc", en: "reminded" },
+  failed: { vi: "không xong", en: "failed" },
+};
+
+/** `/automations`: what happens on its own, what each last did, and pause, resume or remove. */
+function automationsAnswer(services: SlashServices, currentId: string, say: Say, card: CardOf): SlashCommandAnswer {
+  const { db } = services.runtime;
+  const listed = listAutomations({ db }, services.runtime.identity.ownerPrincipalId, { recentRuns: 1 }).filter(
+    (entry) => entry.intent.state !== "removed",
+  );
+  const rows: Row[] = listed.slice(0, 60).map(({ intent, recentRuns }) => {
+    const paused = intent.state === "paused";
+    const last = recentRuns[0];
+    const state = paused ? "active" : "paused";
+    return {
+      rowId: intent.intentId,
+      label: clip(intent.summary, 300),
+      note: clip(
+        last === undefined
+          ? say("Chưa chạy lần nào", "Has not run yet")
+          : say(`Lần cuối: ${RUN_WORDS[last.state].vi}, ${shortTime(last.createdAt)}`, `Last run: ${RUN_WORDS[last.state].en}, ${shortTime(last.createdAt)}`),
+        500,
+      ),
+      badge: paused ? { text: say("tạm dừng", "paused"), tone: "warning" } : { text: say("đang bật", "on"), tone: "success" },
+      actions: [
+        { actionId: "toggle", label: paused ? say("Chạy lại", "Resume") : say("Tạm dừng", "Pause"), tone: "primary", action: { kind: "set-automation", intentId: intent.intentId, state } },
+        { actionId: "remove", label: say("Xoá", "Remove"), tone: "danger", action: { kind: "set-automation", intentId: intent.intentId, state: "removed" } },
+        ...(intent.conversationId === currentId || getConversation(db, intent.conversationId) === undefined
+          ? []
+          : [{ actionId: "open", label: say("Mở trò chuyện", "Open conversation"), action: { kind: "open-conversation" as const, conversationId: intent.conversationId } }]),
+      ],
+    };
+  });
+  const empty = say("Chưa có việc tự động nào. Nói với Clark điều bạn muốn tự diễn ra.", "No automations yet. Tell Clark what you want to happen on its own.");
+  return {
+    text: rows.length === 0 ? empty : say(`${listed.length} việc tự động.`, `${listed.length} automation${listed.length === 1 ? "" : "s"}.`),
+    card: card("automations", { title: say("Việc tự động", "Automations"), rows, empty }),
+  };
+}
+
+/** `/projects`: the folders Clark may work in and the projects it has indexed there. Read only. */
+function projectsAnswer(services: SlashServices, say: Say, card: CardOf): SlashCommandAnswer {
+  const projects = listProjects(services.runtime.db, services.runtime.identity.nodeId, 60);
+  const roots = services.projects.roots();
+  const rows: Row[] = projects.map((project) => ({
+    rowId: project.projectId.slice(0, 160),
+    label: clip(project.name, 300),
+    note: clip(project.path, 500),
+    actions: [],
+  }));
+  return {
+    text:
+      rows.length === 0
+        ? say("Chưa lập chỉ mục dự án nào.", "No projects are indexed yet.")
+        : say(`${rows.length} dự án gần đây nhất.`, `${rows.length} most recent project${rows.length === 1 ? "" : "s"}.`),
+    card: card("projects", {
+      title: say("Dự án", "Projects"),
+      ...(roots.length === 0 ? {} : { detail: clip(say(`Thư mục được phép: ${roots.join(", ")}`, `Approved folders: ${roots.join(", ")}`), 2000) }),
+      rows,
+      empty: say("Chưa lập chỉ mục dự án nào.", "No projects are indexed yet."),
+    }),
+  };
+}
+
 function sessionsAnswer(services: SlashServices, currentId: string, say: Say, card: CardOf): SlashCommandAnswer {
   const { db } = services.runtime;
   const untitled = say("(chưa có tiêu đề)", "(untitled)");
@@ -529,7 +654,10 @@ function sessionsAnswer(services: SlashServices, currentId: string, say: Say, ca
         label: view.title || untitled,
         note: [say("Việc nền", "Background"), where, shortTime(view.startedAt)].filter((part) => part !== undefined).join(" · "),
         ...(badge === undefined ? {} : { badge: { text: say(badge.vi, badge.en), tone: badge.tone } }),
-        actions: view.conversationId === undefined || where === undefined ? [] : open(view.conversationId),
+        actions: [
+          ...stopActions(view, say),
+          ...(view.conversationId === undefined || where === undefined ? [] : open(view.conversationId)),
+        ],
       };
     });
 
@@ -594,7 +722,7 @@ async function providersAnswer(services: SlashServices, command: "login" | "logo
       case "runtime":
         return say("Khoá được trao lúc khởi động", "Key handed over at startup");
       case "models_json":
-        return say("Khoá trong tệp models.json", "Key in the models.json file");
+        return say("Khoá trong tệp cài đặt trên máy", "Key from a settings file on this computer");
       default:
         return undefined;
     }

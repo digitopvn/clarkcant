@@ -24,7 +24,7 @@ import { capabilityGraphResponseSchema } from "../capability-discovery.ts";
 import { changelogViewSchema } from "../release-notes.ts";
 import { resourceReferenceRequestSchema, resourceReferenceUseSchema } from "../resource-references.ts";
 import { savedToolCloneRequestSchema, savedToolCreateRequestSchema, savedToolDraftRequestSchema, savedToolEditRequestSchema, savedToolImportRequestSchema, savedToolOfferRequestSchema, savedToolOpenRequestSchema, savedToolPreviewRequestSchema, savedToolRestoreRequestSchema, savedToolUndoRequestSchema, savedToolVariantRequestSchema } from "../saved-tools.ts";
-import { signalInputSchema } from "../signals.ts";
+import { automationStateRequestSchema, signalInputSchema } from "../signals.ts";
 import { suggestionsResponseSchema } from "../suggestions.ts";
 import { gitObservationResponseSchema, readmeGalleryResponseSchema, readmeReviewResponseSchema, readmeUndoResponseSchema, selectedPatchResponseSchema, selectedPatchReviewResponseSchema, messageRecordSchema, websitePreviewBinding, gitObservationBindingSchema, selectedPatchRequestSchema, readmeReviewBindingSchema } from "../surfaces.ts";
 import { webSessionExchangeSchema, webSignInCodeRequestSchema } from "../web-session.ts";
@@ -120,6 +120,7 @@ export const API_OPERATIONS: readonly ApiOperation[] = [
   { method: "post", path: "/signals/github", request: jsonObject, responses: { "200": { schema: z.union([z.looseObject({ pong: z.boolean() }), z.looseObject({ ignored: z.string() }), z.looseObject({ signalId: z.string(), duplicate: z.boolean() })]) }, "202": { schema: z.looseObject({ signalId: z.string(), duplicate: z.boolean() }) } } },
   { method: "post", path: "/signals/webhook/{source}", request: requests.signedWebhookBody, responses: { "200": { schema: z.union([z.looseObject({ ignored: z.boolean() }), z.looseObject({ signalId: z.string(), duplicate: z.boolean() })]) }, "202": { schema: z.looseObject({ signalId: z.string(), duplicate: z.boolean() }) } } },
   { method: "get", path: "/automations", responses: { "200": { schema: z.looseObject({ automations: z.array(z.looseObject({ intent: IntentShape2, recentRuns: z.array(RecentRunShape) })) }) } } },
+  { method: "post", path: "/automations/{intentId}/state", summary: "Pause, resume or remove an automation (person only)", request: automationStateRequestSchema, responses: { "200": { schema: z.looseObject({ intentId: z.string(), state: z.enum(["active", "paused", "removed"]) }) } } },
   { method: "get", path: "/composer/suggestions", query: queries.composerQuery, responses: { "200": { schema: composerSuggestionsResponseSchema } } },
   { method: "get", path: "/map-tiles", responses: { "200": { schema: MapTilePolicyViewShape } } },
   { method: "get", path: "/map-tiles/key", responses: { "200": { schema: z.looseObject({ key: z.looseObject({ origin: z.string().optional() }).nullable() }) } } },

@@ -50,6 +50,9 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   const [first, second, third, fourth, fifth, sixth] = segments;
   // POST /stop/resume: letting work start again after an emergency stop. A program may stop everything, never undo it.
   if (verb === "POST" && first === "stop" && second === "resume") return true;
+  // POST /automations/:id/state: the person's own buttons. An agent changes an automation through its tool, which the
+  // execution policy and audit see.
+  if (verb === "POST" && first === "automations") return true;
   // Private comparisons and draft previews belong to the person.
   if (verb === "POST" && first === "tasks" && (third === "diff-status" || third === "selected-patch" || third === "review-selected-patch" || third === "readme-review" || third === "readme-preview" || third === "readme-undo") && segments.length === 3) return true;
   // POST /tasks/:id/changes, /changes/bring and /changes/take-out: what of an agent's work goes into the person's own

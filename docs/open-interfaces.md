@@ -107,6 +107,7 @@ The core of the stable surface is:
 | POST | `/signals/github` | a GitHub webhook delivery, signed with the webhook secret instead of the token — see below |
 | POST | `/signals/webhook/{source}` | `{ id, topic, payload?, subject?, occurredAt? }` signed with that source's secret instead of the token — see below |
 | GET | `/automations` | – the standing requests set up in conversation, each with its recent runs |
+| POST | `/automations/{intentId}/state` | `{ state: active \| paused \| removed }` – person only |
 | GET | `/suggestions?language=vi\|en` | – what to offer on the start screen, written in `language`, or in the saved interface language without it |
 | GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=` | – what the composer offers after `/` or `@` |
 | POST | `/stop` | – emergency stop |
@@ -1383,8 +1384,10 @@ service of your own. It is recorded before anything is matched, then answered ag
 set up by saying "when X happens, do Y" to Clark. A topic is dotted lower-case words (`build.finished`); the payload is
 at most 64 KB; the same `(source.sourceId, dedupeKey)` sent again is answered `200` with the signal already recorded,
 so a sender that retries never starts the work twice. `timer` and `system` sources are the node's own and are refused
-with `403 SOURCE_RESERVED`. Automations are created, paused, resumed and removed in conversation; `/automations` only
+with `403 SOURCE_RESERVED`. Automations are created and edited in conversation; the person can also pause, resume or remove one from the `/automations` card. `GET /automations` only
 reads them.
+
+**List commands.** `/processes`, `/automations` and `/projects` answer with a host card: running or waiting work with Stop (also on `/sessions`), automations with Pause, Resume and Remove, and indexed projects with the approved folders (read only). `/inbox` and `/memory` open the inbox and Memory settings. A whole sentence such as "show my automations" asks the same, typed or spoken. The card is what was true when it was asked for.
 
 ```bash
 curl -X POST localhost:8765/signals -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{

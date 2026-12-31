@@ -354,8 +354,16 @@ export function openApiDocument(): Record<string, unknown> {
       "/automations": {
         get: {
           summary: "The standing requests set up in conversation, each with what it did lately",
-          description: "Read-only. An automation is created, paused, resumed and removed by asking Clark in conversation.",
+          description: "An automation is created and edited by asking Clark in conversation; the person can also pause, resume or remove it from /automations.",
           responses: { "200": ok("{ automations: [{ intent, recentRuns }] }"), ...refusals },
+        },
+      },
+      "/automations/{intentId}/state": {
+        post: {
+          summary: "Pause, resume or remove one automation",
+          description: "Person-only: an AI client or agent changes an automation through conversation. Body { state: active | paused | removed }.",
+          parameters: [{ name: "intentId", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": ok("{ intentId, state }"), ...refusals, "404": ok("AUTOMATION_NOT_FOUND"), "409": ok("AUTOMATION_UNCHANGED") },
         },
       },
       "/composer/suggestions": {

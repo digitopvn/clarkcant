@@ -94,6 +94,8 @@ export const automationScheduleSchema = z.union([
 export type AutomationSchedule = z.infer<typeof automationScheduleSchema>;
 
 export const persistentIntentStateSchema = z.enum(["active", "paused", "removed"]);
+/** What `POST /automations/{intentId}/state` reads. */
+export const automationStateRequestSchema = z.strictObject({ state: persistentIntentStateSchema });
 export type PersistentIntentState = z.infer<typeof persistentIntentStateSchema>;
 
 /**
