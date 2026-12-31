@@ -222,6 +222,20 @@ describe("a reminder set up in the conversation", () => {
     expect(assistantTexts(conversationId).filter((text) => text.startsWith("Nhắc bạn"))).toHaveLength(2);
   });
 
+  it("sets up calendar times from the conversation and refuses a rule it cannot keep", async () => {
+    const conversationId = await createConversation();
+    const { create, list } = tools(conversationId);
+    const reminder = { summary: "Họp đầu ngày", action: "remind", message: "Họp" };
+    const rrule = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=8;BYMINUTE=0";
+    expect((await create({ ...reminder, schedule: { rrule } })).text).toContain("not valid");
+    expect((await create({ ...reminder, schedule: { rrule, timezone: "Asia/Ho_Chi_Minh" } })).text).toContain("Set up.");
+    expect((await list({})).text).toContain(`${rrule} in Asia/Ho_Chi_Minh`);
+    // The clock stands at Tuesday 2026-09-29 15:00 there, so the first time is Wednesday 08:00.
+    now = "2026-09-30T01:00:05.000Z";
+    service?.tick();
+    expect(assistantTexts(conversationId).filter((text) => text.startsWith("Nhắc bạn"))).toHaveLength(1);
+  });
+
   it("leaves one notice each time it comes due, pointing at its conversation", async () => {
     const conversationId = await createConversation();
     await tools(conversationId).create({
