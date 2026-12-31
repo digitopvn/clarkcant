@@ -242,7 +242,7 @@ describe("MCP endpoint", () => {
   });
 
   it("answers unknown methods and unknown tools as JSON-RPC errors", async () => {
-    expect((await mcp({ jsonrpc: "2.0", id: 1, method: "resources/list" })).body).toMatchObject({ error: { code: -32601 } });
+    expect((await mcp({ jsonrpc: "2.0", id: 1, method: "prompts/list" })).body).toMatchObject({ error: { code: -32601 } });
     expect(
       (await mcp({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "approve_everything", arguments: {} } })).body,
     ).toMatchObject({ error: { code: -32602 } });
