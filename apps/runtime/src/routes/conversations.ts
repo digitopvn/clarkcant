@@ -2079,7 +2079,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
   /*
    * /conversations/:id/questions/:questionId/answer
    *
-   * The other half of `ask_user_question`, and the reason that tool can return immediately: the answer is its
+   * The other half of an `ask_user` question, and the reason that tool can return immediately: the answer is its
    * own request, arriving whenever the person gets to it. Nothing was waiting on the node for it — the turn
    * that asked ended — so this route starts a new turn rather than resuming anything.
    *

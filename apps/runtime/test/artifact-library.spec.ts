@@ -256,8 +256,73 @@ describe("GET /library", () => {
     expect(found).toMatchObject({ total: 1, truncated: false });
   });
 
+  it("orders by name when asked, reading numbers as numbers, over everything rather than the newest", async () => {
+    const insert = services.runtime.db.prepare(
+      `INSERT INTO artifacts
+         (artifact_id, digest, size_bytes, mime_type, classification, origin_node_id, created_at, owner_principal_id, kind, state, display_name)
+       VALUES (?, 'sha256:x', 1, 'text/csv', 'private', ?, ?, ?, 'finalized', 'sealed', ?)`,
+    );
+    const { nodeId, ownerPrincipalId } = services.runtime.identity;
+    for (let index = 0; index <= ARTIFACT_LIBRARY_LIMITS.perSource; index += 1) {
+      const at = new Date(Date.parse(AT) + index * 1000).toISOString();
+      insert.run(`art_${String(index)}`, nodeId, at, ownerPrincipalId, index === 0 ? "An.csv" : `bảng ${String(index)}.csv`);
+    }
+
+    const byName = await library("?sort=name");
+
+    expect(byName.items.slice(0, 4).map((item) => item.title)).toEqual(["An.csv", "bảng 1.csv", "bảng 2.csv", "bảng 3.csv"]);
+    expect(byName).toMatchObject({ total: ARTIFACT_LIBRARY_LIMITS.perSource + 1, truncated: true });
+    expect((await library("?sort=recent")).items[0]?.title).toBe(`bảng ${String(ARTIFACT_LIBRARY_LIMITS.perSource)}.csv`);
+  });
+
+  it("finds words inside a text file, and says when a match is not in the name", async () => {
+    const conversationId = await conversation();
+    await send(conversationId, [
+      await upload(conversationId, "Biên bản.md", "text/markdown", "# Họp\nChốt ngân sách máy chủ.\n"),
+      await upload(conversationId, "ngân sách.csv", "text/csv", "a,b\n"),
+      await upload(conversationId, "cấu hình.json", "application/json", JSON.stringify({ hidden_key: "giá trị" })),
+    ]);
+
+    const found = await library("?q=ngan%20sach");
+    expect(Object.fromEntries(found.items.map((item) => [item.title, item.matched]))).toEqual({
+      "Biên bản.md": "content",
+      "ngân sách.csv": undefined,
+    });
+    expect(found).toMatchObject({ total: 2, contentPartial: false });
+    // A JSON file is searched by what it holds, not by the names of its fields.
+    expect((await library("?q=gia%20tri")).items.map((item) => item.title)).toEqual(["cấu hình.json"]);
+    expect((await library("?q=hidden_key")).items).toEqual([]);
+  });
+
+  it("says when a file was too large to search all of", async () => {
+    const conversationId = await conversation();
+    await send(conversationId, [
+      await upload(conversationId, "dài.txt", "text/plain", `${"a ".repeat(ARTIFACT_LIBRARY_LIMITS.searchFileBytes)}cuối tệp`),
+    ]);
+
+    expect(await library("?q=cuoi%20tep")).toMatchObject({ items: [], contentPartial: true });
+  });
+
+  it("finds a listed widget by what it shows and by its current file, not by its definition", async () => {
+    const conversationId = await conversation();
+    const document = placeWidget(conversationId, "com.clarkcant.reference.text-editor.document@1", "Kế hoạch");
+    const widget = `/conversations/${conversationId}/widgets/${document}/artifacts`;
+    const created = await call("POST", widget, { mimeType: "text/markdown", name: "v1.md" });
+    const { artifactId } = (created.body as { artifactRef: { artifactId: string } }).artifactRef;
+    await call("POST", `${widget}/${artifactId}/chunks`, { offset: 0, contentBase64: Buffer.from("Ra mắt tháng Ba\n").toString("base64") });
+    await call("POST", `${widget}/${artifactId}/finalize`);
+    services.runtime.db
+      .prepare("INSERT INTO widget_state (instance_id, state_version, state_revision, document, updated_at) VALUES (?, 0, 1, ?, ?)")
+      .run(document, JSON.stringify({ comments: ["hỏi lại anh Nam"], revisions: [{ ref: { artifactId } }] }), AT);
+
+    for (const q of ["ra%20mat", "anh%20nam", "dataset_none"]) {
+      expect((await library(`?q=${q}`)).items.map((item) => [item.title, item.matched])).toEqual([["Kế hoạch", "content"]]);
+    }
+    expect((await library("?q=reference.text-editor")).items).toEqual([]);
+  });
+
   it("refuses a query it does not understand", async () => {
-    expect((await call("GET", "/library?sort=name")).status).toBe(400);
+    expect((await call("GET", "/library?sort=size")).status).toBe(400);
     expect((await call("GET", `/library?q=${"a".repeat(121)}`)).status).toBe(400);
   });
 });

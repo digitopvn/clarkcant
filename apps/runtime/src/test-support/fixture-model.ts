@@ -55,7 +55,7 @@ import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 
 import { artifactRefFromRecord } from "../artifact-broker.ts";
-import { createAskUserQuestionTool } from "../ask-user-question.ts";
+import { createAskUserTool } from "../ask-user-question.ts";
 import { compileWidgetAction } from "../application/action-bindings.ts";
 import { capabilityInvokeDeps } from "../application/capability-invoke.ts";
 import { attachmentRefsForLastUserMessage } from "../attachments.ts";
@@ -736,7 +736,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     if (/hỏi tui chọn|thử hỏi tui/i.test(input.text)) {
       const interactions = deps.wiring.interactions(input.conversationId);
       if (interactions === undefined) return undefined;
-      const answer = await createAskUserQuestionTool(interactions).execute({
+      const answer = await createAskUserTool(interactions).execute({
         question: "Chọn môi trường triển khai.",
         kind: "single-choice",
         options: [
@@ -744,13 +744,14 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
           { id: "production", label: "Production" },
         ],
       });
-      const asked = answer.hostBlocks?.[0];
+      const asked = answer.hostCard;
       if (asked === undefined) {
         return { text: answer.text, block: { type: "text", format: "plain", content: answer.text, streaming: false } };
       }
       // SAFETY: the block was built by the interaction manager against the message-block union; the adapter's
       // shape is loose because it must not depend on contracts, and the node validates blocks before storing.
-      return { text: answer.text, block: asked as unknown as MessageBlock };
+      // What a model says after asking; the tool's own text is addressed to the model.
+      return { text: "Fixture: đã hỏi, lượt này kết thúc ở đây.", block: asked as unknown as MessageBlock };
     }
 
     // The turn the answer opens. Without this the request would wait for a model that is not there.

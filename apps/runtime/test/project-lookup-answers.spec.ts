@@ -43,7 +43,7 @@ function boot() {
 const interactions = () => interactionDepsFor(services, conversationId);
 const transcript = () => JSON.stringify(messagesSince(services.runtime.db, conversationId, 0));
 const find = (query: string) => ({ name: "find_project", params: { query } });
-const question = { name: "ask_user_question", params: { question: "Which folder?", kind: "text" } };
+const question = { name: "ask_user", params: { question: "Which folder?", kind: "text" } };
 const choice = { name: "ask_user", params: { question: "Which one?", options: [{ label: "Pine" }, { label: "Elm" }] } };
 const form = { name: "ask_user", params: { question: "Where?", fields: [{ label: "Folder" }] } };
 const search = { name: "search_files", params: { query: "outside-marker", namesOnly: true } };
@@ -494,7 +494,7 @@ it("accepts another indexed name after declining a card whose choices are still 
 
 it("keeps a finder choice bound across restart without reading a location from the provider's option ID", async () => {
   indexCopy();
-  const folders = { name: "ask_user_question", params: {
+  const folders = { name: "ask_user", params: {
     question: "Which folder?", kind: "single-choice",
     options: [{ id: "copies", label: "~/Pine" }, { id: "original", label: "~/copies/Pine" }, { id: "again", label: "copies/Pine" }],
   } };

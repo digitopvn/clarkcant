@@ -21,7 +21,7 @@ import { type ChannelService, startChannelService } from "../src/channels/channe
 import { bindChannelSpace, createExternalConnection, linkExternalIdentity } from "../src/channels/channel-setup.ts";
 import { createChannelToolGate } from "../src/channels/channel-tool-gate.ts";
 import { contextWiring } from "../src/bootstrap/context-wiring.ts";
-import { createAskUserQuestionTool } from "../src/ask-user-question.ts";
+import { createAskUserTool } from "../src/ask-user-question.ts";
 import { participantArgumentRefusal } from "../src/channels/channel-participant.ts";
 import { askQuestionAgain } from "../src/interactions.ts";
 import { createModelTurn } from "../src/model-turn.ts";
@@ -103,7 +103,7 @@ async function start(
     parameters: { type: "object", additionalProperties: true, properties: {} },
     execute: async () => ({ text: "WORK LISTED" }),
   };
-  const askQuestion = createAskUserQuestionTool({ now, newId: (prefix) => services.conductor.newId(prefix) });
+  const askQuestion = createAskUserTool({ now, newId: (prefix) => services.conductor.newId(prefix) });
   const turn = await createModelTurn({
     views: () => buildViewCatalog(services.conductor, undefined, () => ({
       db: services.runtime.db,
@@ -303,7 +303,7 @@ describe("a sender who is not the owner", () => {
 describe("what the owner does with what a guest's turn left on screen", () => {
   const runIt: ScriptedTurn = { callTool: { name: "run_command", params: { command: READ_ENV, why: "yes" } }, reply: "Xong." };
   const askGuestQuestion: ScriptedTurn = {
-    callTool: { name: "ask_user_question", params: { question: "Show the file?", kind: "confirm" } },
+    callTool: { name: "ask_user", params: { question: "Show the file?", kind: "confirm" } },
     reply: "Mình vừa hỏi.",
   };
 

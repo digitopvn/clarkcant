@@ -113,11 +113,12 @@ export function insertSavedTool(
 }
 
 /** A person's tools, the most recently changed first. Deleted ones are left out. */
-export function listSavedTools(db: Database, ownerPrincipalId: string): SavedToolRecord[] {
+export function listSavedTools(db: Database, ownerPrincipalId: string, limit = -1): SavedToolRecord[] {
   return allRows<ToolRow>(
     db,
-    "SELECT * FROM saved_tools WHERE owner_principal_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC, tool_id DESC",
+    "SELECT * FROM saved_tools WHERE owner_principal_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC, tool_id DESC LIMIT ?",
     ownerPrincipalId,
+    limit,
   ).map(toolOf);
 }
 

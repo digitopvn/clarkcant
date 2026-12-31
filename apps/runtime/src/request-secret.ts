@@ -18,7 +18,7 @@ import type { SecretForms } from "./secret-forms.ts";
  * Asking the host for a secret, without ever holding one.
  *
  * This is the only sanctioned way an agent asks for a key, and it exists because the obvious way is wrong:
- * `ask_user_question` puts its answer into the conversation, and the conversation goes to the provider — so a key
+ * `ask_user` puts its answer into the conversation, and the conversation goes to the provider — so a key
  * typed there would be a key sent to a model. Here the value goes into the node's backend through a host-owned
  * form, and what comes back to the model is a name and a description.
  *
@@ -78,7 +78,7 @@ export function createRequestSecretTool(deps: RequestSecretDeps): ToolDefinition
       "Ask the node for a secret by name — an API key, a token, a password. If the node already has it and the " +
       "consumer may use it you are told it is available, along with what it is for; otherwise the user is shown a form. The value is never " +
       "returned to you and never enters this conversation, so do not try to read it: pass the name to whatever " +
-      "needs it. Use this instead of ask_user_question whenever what you need is a secret, and never ask for one " +
+      "needs it. Use this instead of ask_user whenever what you need is a secret, and never ask for one " +
       "in a normal question.",
     parameters: {
       type: "object",

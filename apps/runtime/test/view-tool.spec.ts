@@ -395,7 +395,8 @@ describe("a tool call is reported while it runs and kept afterwards", () => {
     expect(String(widget?.result)).toContain("nổ rồi");
     // Returned to the model rather than thrown out of the turn: a failed tool is a turn that can still
     // answer, and the user is not handed a stack trace.
-    expect(adapter.returned[0]).toContain("boom lỗi");
+    expect(adapter.returned[0]).toContain("boom: nổ rồi");
+    expect(adapter.returned[0]).toContain("code=TOOL_FAILED");
     expect(reply.text).toBe("Không xong.");
   });
 });

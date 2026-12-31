@@ -338,23 +338,19 @@ test("the header is a gradient rather than a bar above the page", async ({ page 
   expect(header?.background).toContain("linear-gradient");
 });
 
-test("the extensions tab tells the node's tools from the agent's", async ({ page }) => {
-  // The list is the node's own, published by the same call that hands the tools to the model. An empty node list
-  // here would mean the publishing is missing rather than that this node can do nothing, which is why both lists are
-  // asserted rather than one.
+test("the extensions tab lists the node's own tools and no engine built-ins", async ({ page }) => {
+  // The list is the node's own, published by the same call that hands the tools to the model. An empty list here would
+  // mean the publishing is missing rather than that this node can do nothing.
   await openApp(page);
   await page.locator("[data-settings='true']").click();
   await page.locator("#cc-tab-extensions").click();
 
-  // The agent's built-ins are a fixed list, so this half is exact.
-  await expect(page.locator("[data-tool-list='agent'] code").first()).toHaveText("read");
-
-  // The node's half is whatever the node reported, which is the point: the tab renders both sections and lists what
-  // the node actually published - its tools, or a line saying it registered none. Asserting specific tool names here
-  // would make this test depend on how a fixture node happens to be configured rather than on whether the tab says
-  // what the node says. The registration itself is covered where it is built: apps/runtime/test/tool-catalogue.spec.ts.
+  // The tab lists what the node actually published - its tools, or a line saying it registered none. Asserting tool
+  // names would tie this test to how a fixture node is configured; apps/runtime/test/tool-catalogue.spec.ts covers
+  // the registration. The answering engine's own file and shell tools are turned off, so there is one list.
   await expect(page.getByRole("heading", { name: "Của Clark" })).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByRole("heading", { name: "Của bộ máy trả lời (Pi)", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Của bộ máy trả lời (Pi)", exact: true })).toHaveCount(0);
+  await expect(page.locator("[data-tool-list='agent']")).toHaveCount(0);
 
   await page.screenshot({ path: join(EVIDENCE, "tools-tab.png") });
 });

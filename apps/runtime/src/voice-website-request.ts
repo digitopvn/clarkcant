@@ -86,7 +86,7 @@ function launchAddress(command: string): string | undefined {
 
 export function matchesDestination(target: string, name: string, params: Record<string, unknown>): boolean {
   const key = target.toLowerCase().replace(/^www\./u, "");
-  if (name === "ask_user_question" || name === "ask_user") return true;
+  if (name === "ask_user") return true;
   if (name === "run_command" && (params.secretRef || params.secretEnvVar)) return false;
   const address = name === "run_command" && typeof params.command === "string" ? launchAddress(params.command)
     : name === "open_homepage" ? params.address

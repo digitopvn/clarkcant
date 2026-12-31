@@ -2208,7 +2208,6 @@ export class GatewayClient {
   tools(): Promise<{
     self: { name: string; label: string; description: string }[];
     agent: { name: string; label: string; description: string }[];
-    agentNote?: string;
   }> {
     return this.#call("GET", "/tools");
   }

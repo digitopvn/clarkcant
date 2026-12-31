@@ -204,10 +204,6 @@ test("disabling a group silences its notification, the other group's still shows
 
 test("a notification for a waiting item never carries its command or a secret-shaped token", async ({ page }) => {
   await stubNotificationsAndUnfocus(page);
-  await openApp(page);
-  await drainWaiting(page);
-  await enableWebNotifications(page);
-
   // An obviously fake token, in the exact shape `redactSecrets` matches (`prefixed-token`: token-<8+ chars>) —
   // never a real credential, and deliberately not the `sk-` shape a real OpenAI key would have, which is also
   // the shape `no-committed-secrets` scans every tracked file for. It sits in both a command-approval's
@@ -259,6 +255,23 @@ test("a notification for a waiting item never carries its command or a secret-sh
       }),
     });
   });
+
+  // The window's first read of the inbox only records what is already waiting, so the stand-in answer is served
+  // after a real read has happened: served as that first read, its items would never be notified.
+  let armed = false;
+  let seeded = false;
+  await page.route(`${GATEWAY}/inbox`, async (route) => {
+    if (armed && seeded) return route.fallback();
+    const response = await route.fetch();
+    await route.fulfill({ response });
+    if (route.request().method() === "GET") seeded = true;
+  });
+  await openApp(page);
+  await drainWaiting(page);
+  await enableWebNotifications(page);
+  armed = true;
+  // The window reads the inbox only when the node says it changed, so a real proposal is made to bring the next read.
+  await propose(page);
 
   await expect.poll(async () => (await shownNotifications(page)).length, { timeout: 20_000 }).toBeGreaterThan(0);
 

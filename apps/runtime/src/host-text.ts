@@ -466,11 +466,6 @@ export interface HostText {
     /** A press refused because a turn for someone who is not the owner drew the widget. */
     buttonRefused: string;
   };
-  /** The Tools tab: the agent's own tools, which this node did not define, and the note under them. */
-  toolsTab: {
-    agentTools: Readonly<Record<"read" | "write" | "edit" | "bash", { label: string; description: string }>>;
-    agentNote: string;
-  };
 }
 
 /**
@@ -523,6 +518,9 @@ export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   allow_peer_tasks: "Let another machine run work here",
   ask_user: "Ask the user a question",
   ask_user_question: "Ask the user a question",
+  read_memory: "Look up what is remembered",
+  forget_memory: "Forget a note",
+  read_job: "Check a package job",
   control_app: "Control the app",
   create_automation: "Create an automation",
   develop_widget: "Develop a widget from a folder",
@@ -1154,15 +1152,6 @@ const VI: HostText = {
     buttonRefused:
       "Nút này do một người không phải bạn nhờ tạo trên kênh, nên nó không chạy trực tiếp được. Không có gì được chạy. Hãy nhờ Clark làm nếu bạn muốn.",
   },
-  toolsTab: {
-    agentTools: {
-      read: { label: "Đọc tệp", description: "Đọc nội dung một tệp trong thư mục làm việc." },
-      write: { label: "Ghi tệp", description: "Tạo hoặc thay thế một tệp." },
-      edit: { label: "Sửa tệp", description: "Thay một đoạn chính xác trong tệp." },
-      bash: { label: "Chạy lệnh", description: "Chạy một lệnh shell trong thư mục làm việc." },
-    },
-    agentNote: "Công cụ có sẵn của bộ máy trả lời (Pi). Tiện ích mà nó tự nạp thêm thì không liệt kê ở đây.",
-  },
 };
 
 const EN: HostText = {
@@ -1729,15 +1718,6 @@ const EN: HostText = {
     toolApprovedLine: "The owner approved what the sender asked for.",
     buttonRefused:
       "Someone who is not you had this button made from a channel, so it cannot run directly. Nothing ran. Ask Clark yourself if you want it done.",
-  },
-  toolsTab: {
-    agentTools: {
-      read: { label: "Read a file", description: "Read the contents of a file in the working folder." },
-      write: { label: "Write a file", description: "Create or replace a file." },
-      edit: { label: "Edit a file", description: "Replace an exact passage in a file." },
-      bash: { label: "Run a command", description: "Run a shell command in the working folder." },
-    },
-    agentNote: "The answering engine's own tools (Pi). Extensions it loads by itself are not listed here.",
   },
 };
 

@@ -77,6 +77,7 @@ function answer(
 ): InvokeToolResult {
   return {
     text,
+    ...(extra.isError === undefined ? {} : { isError: true }),
     structuredContent: {
       content: [{ type: "text", text }],
       ...(extra.structuredContent === undefined ? {} : { structuredContent: extra.structuredContent }),

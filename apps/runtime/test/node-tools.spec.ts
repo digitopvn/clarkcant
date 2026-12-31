@@ -65,7 +65,7 @@ describe("the node's tools", () => {
     expect(tool?.description.length).toBeGreaterThan(20);
     // The id and nothing else: the schema is the boundary, so a path parameter cannot be added without
     // this failing.
-    expect(Object.keys(tool?.parameters.properties ?? {})).toEqual(["attachmentId"]);
+    expect(Object.keys(tool?.parameters.properties ?? {})).toEqual(["attachmentId", "offset", "limit"]);
   });
 
   it("offers read_inbox only when the node has an inbox to read, and asks it afresh on every call", async () => {

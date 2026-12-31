@@ -44,7 +44,7 @@ function forgetNoteTurn(services: Services, conversationId: string, text: string
 }
 
 /** The notes that say everything the request does. One that says exactly that comes before any that only contains it. */
-function notesAbout(notes: readonly MemoryRecordInput[], { about }: ForgetRequest): MemoryRecordInput[] {
+export function notesAbout(notes: readonly MemoryRecordInput[], { about }: ForgetRequest): MemoryRecordInput[] {
   const exact = notes.filter((note) => noteDigest(note.text) === noteDigest(about));
   return exact.length > 0 ? exact : notes.filter((note) => saysAllOf(about, note.text).all);
 }

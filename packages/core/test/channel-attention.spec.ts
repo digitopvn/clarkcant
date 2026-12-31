@@ -252,7 +252,6 @@ describe("whose authority a channel turn acts with", () => {
     }
     // A question only asks; it is put in the conversation without a card in front of it.
     expect(channelToolStanding(participant(), "ask_user")).toBe("run");
-    expect(channelToolStanding(participant(), "ask_user_question")).toBe("run");
   });
 
   it("leaves an owner's turn and a turn from no channel to the tools' own policy", () => {

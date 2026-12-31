@@ -60,11 +60,13 @@ import type { Database, GivenNote } from "@clarkcant/storage";
 
 import { attachmentRefFromRecord, readAttachmentBytes } from "./attachments.ts";
 import { fitHead } from "./card-text.ts";
-import { createAskUserQuestionTool } from "./ask-user-question.ts";
+import { createAskUserTool } from "./ask-user-question.ts";
+import { buildQuestionCard } from "./interactions.ts";
+import { createForgetMemoryTool, createReadMemoryTool } from "./memory-tools.ts";
+import { createReadJobTool } from "./read-job-tool.ts";
 import { createRequestSecretTool, type RequestSecretDeps } from "./request-secret.ts";
 import type { InteractionDeps } from "./interactions.ts";
 import { applyGuardrailConstraints, ownedResources, preflightCommand, type CommandEnvelope, type OwnedResources } from "./preflight.ts";
-import { SECRET_REQUEST_MESSAGE, asksForSecret, buildQuestionCard } from "./interactions.ts";
 import type { SecretBroker } from "./secret-broker.ts";
 import type { OperationGuardInput, OperationGuardOutcome } from "./jev-decider.ts";
 import { extractPdfText } from "./pdf-text.ts";
@@ -156,7 +158,7 @@ export function createNodeTools(input: {
   /**
    * The interaction manager for the conversation this turn belongs to.
    *
-   * Absent means `ask_user_question` is not registered: a turn with no conversation has no transcript to
+   * Absent (with `questions`) means `ask_user` is not registered: a turn with no conversation has no transcript to
    * record a question in, and a card nobody can answer is worse than no tool.
    */
   interactions?: InteractionDeps;
@@ -164,7 +166,7 @@ export function createNodeTools(input: {
    * The secret broker's read side, when this node may ask for secrets at all.
    *
    * Absent means `request_secret` is not registered, and the instruction not to ask for a secret anywhere else is
-   * the only thing left — which is why the refusal inside `ask_user_question` is deterministic rather than
+   * the only thing left — which is why the refusal inside `ask_user` is deterministic rather than
    * dependent on this tool existing.
    */
   secrets?: RequestSecretDeps;
@@ -220,11 +222,14 @@ export function createNodeTools(input: {
     nodeId: string;
     userMessageId: () => string | undefined;
     given?: ((notes: readonly GivenNote[]) => void) | undefined;
+    forgotten?: (() => void) | undefined;
   };
+  /** The package jobs `read_job` may inspect: the owner's, in this conversation. */
+  jobs?: { ownerPrincipalId: string; conversationId: string };
   /**
    * Where a question's id comes from.
    *
-   * Absent means `ask_user` is not registered. A question id has to be unique for as long as the transcript
+   * Only for a turn without `interactions`. A question id has to be unique for as long as the transcript
    * that carries it, because the answerability rule is "the conversation has not moved past this id" — an id
    * that could repeat across a restart would make an old card answerable again.
    */
@@ -372,7 +377,6 @@ export function createNodeTools(input: {
       places,
       ...(input.command === undefined ? {} : { command: { ...input.command, ...(input.origin === undefined ? {} : { origin: input.origin }) } }),
     }),
-    ...(input.interactions === undefined ? [] : [createAskUserQuestionTool(input.interactions)]),
     ...(input.secrets === undefined ? [] : [createRequestSecretTool({ ...input.secrets, ...(input.origin === undefined ? {} : { origin: input.origin }) })]),
     ...(input.command === undefined
       ? []
@@ -416,7 +420,11 @@ export function createNodeTools(input: {
             dataDir: input.attachments.dataDir,
           }),
         ]),
-    ...(input.questions === undefined ? [] : [createAskUserTool(input.questions.newId)]),
+    // One asking tool: a conversation's interaction manager when there is one, else the id source a form needs.
+    ...(input.interactions === undefined && input.questions === undefined ? [] : [createAskUserTool(input.interactions ?? {
+      newId: input.questions!.newId,
+      now: () => new Date().toISOString() as Instant,
+    })]),
     ...(input.directory === undefined ? [] : [createSearchDirectoryTool(input.directory)]),
     ...(input.memory === undefined
       ? []
@@ -427,7 +435,10 @@ export function createNodeTools(input: {
             now: input.search.now,
             ...input.memory,
           }),
+          createReadMemoryTool({ db: input.search.db, principalId: input.search.principalId, now: input.search.now, ...input.memory }),
+          createForgetMemoryTool({ db: input.search.db, principalId: input.search.principalId, now: input.search.now, ...input.memory }),
         ]),
+    ...(input.jobs === undefined ? [] : [createReadJobTool({ db: input.search.db, ...input.jobs })]),
     ...(input.appControl === undefined ? [] : [createControlAppTool(input.appControl)]),
     ...(input.packages === undefined ? [] : [createManagePackageTool(input.packages)]),
     ...(input.capabilities === undefined ? [] : [createInvokeCapabilityTool(input.capabilities)]),
@@ -958,6 +969,29 @@ export function decideControlApp(deps: ControlAppDeps, params: Record<string, un
   return { status: "delivered", controlId, say: readBack, ...(steps?.some(changesCanvas) === true ? { changes: true as const } : {}) };
 }
 
+function attachmentPageEnd(text: string, start: number, limit: number): number {
+  let end = Math.min(text.length, start + limit);
+  // The same byte ceiling the prompt's attachment section uses, so a page is never larger than what it would inline.
+  while (Buffer.byteLength(text.slice(start, end), "utf8") > ATTACHMENT_LIMITS.inlineBudgetBytesPerTurn) {
+    end = start + Math.floor((end - start) * 0.9);
+  }
+  // Not between the two halves of one character, and never an empty page: a limit shorter than it takes all of it.
+  if (end >= text.length || !/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) return end;
+  return end - 1 > start ? end - 1 : end + 1;
+}
+
+/** One page of a file's text, saying where it is in the file and how to read on. */
+function attachmentPage(filename: string, text: string, params: Record<string, unknown>): string {
+  const whole = (value: unknown): number | undefined =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : undefined;
+  const start = Math.min(whole(params.offset) ?? 0, text.length);
+  const end = attachmentPageEnd(text, start, Math.max(1, whole(params.limit) ?? ATTACHMENT_LIMITS.inlineBudgetBytesPerTurn));
+  const rest = end < text.length
+    ? `\n[đã lược bớt: tệp dài ${text.length} ký tự, đã đọc từ ${start} đến ${end}; đọc tiếp với offset ${end}]`
+    : "";
+  return `Nội dung của “${filename}”:\n${text.slice(start, end)}${rest}`;
+}
+
 /**
  * Reading a file a person attached, as the model may ask for it.
  *
@@ -986,13 +1020,15 @@ export function createReadAttachmentTool(input: {
       "when the user needs the visual content of a picture. For filenames and selected positions, use the " +
       "numbered list in the prompt without reading file contents. An image comes back as the image itself, so answer " +
       "from what you see in it rather than from its file name. It only accepts an id from this conversation: " +
-      "it cannot open any other file, and it takes no path.",
+      "it cannot open any other file, and it takes no path. A long text or PDF comes in pages; pass `offset` for the next.",
     parameters: {
       type: "object",
       additionalProperties: false,
       required: ["attachmentId"],
       properties: {
         attachmentId: { type: "string", description: "The attachment id from the prompt, e.g. att_abc123." },
+        offset: { type: "integer", minimum: 0, description: "Character to start at, for text and PDF." },
+        limit: { type: "integer", minimum: 1, description: "Most characters to return." },
       },
     },
     promptSnippet: "read_attachment — read the content of a file the user attached to this conversation",
@@ -1042,23 +1078,10 @@ export function createReadAttachmentTool(input: {
       if (record.kind === "pdf") {
         const extracted = extractPdfText(blob.bytes);
         if (!extracted.ok) return { text: `“${record.filename}”: ${extracted.reason}.` };
-        const allowed = Math.min(extracted.text.length, ATTACHMENT_LIMITS.inlineBudgetBytesPerTurn);
-        const truncated =
-          allowed < extracted.text.length
-            ? `\n[đã lược bớt: tệp dài ${extracted.text.length} ký tự, chỉ đọc ${allowed} ký tự đầu]`
-            : "";
-        return { text: `Nội dung của “${record.filename}”:\n${extracted.text.slice(0, allowed)}${truncated}` };
+        return { text: attachmentPage(record.filename, extracted.text, params) };
       }
 
-      // The same ceiling the prompt's attachment section uses, so a file read here cannot be larger than
-      // one that would have been inlined there.
-      const allowed = Math.min(blob.bytes.byteLength, ATTACHMENT_LIMITS.inlineBudgetBytesPerTurn);
-      const text = new TextDecoder("utf-8", { fatal: false }).decode(blob.bytes.subarray(0, allowed));
-      const truncated =
-        allowed < blob.bytes.byteLength
-          ? `\n[đã lược bớt: tệp dài ${blob.bytes.byteLength} byte, chỉ đọc ${allowed} byte đầu]`
-          : "";
-      return { text: `Nội dung của “${record.filename}”:\n${text}${truncated}` };
+      return { text: attachmentPage(record.filename, new TextDecoder("utf-8", { fatal: false }).decode(blob.bytes), params) };
     },
   };
 }
@@ -1888,179 +1911,3 @@ export function createRememberTool(input: {
   };
 }
 
-/**
- * Asking the user a question, with the answers that will be accepted.
- *
- * The producer for the question card, and the reason that card exists: without it an agent that needs a
- * decision writes a paragraph and then guesses which sentence answered it. Here it names the answers, so a
- * click, a keystroke and a spoken reply all produce the same user message.
- *
- * The tool does not wait for the answer. The turn ends, the card stays in the transcript, and the answer arrives
- * as the user's next message — which is the only shape that works for a conversation that outlives this process.
- */
-export function createAskUserTool(
-  newId: (prefix: string) => string,
-  now: () => Instant = () => new Date().toISOString() as Instant,
-): ToolDefinition {
-  return {
-    name: "ask_user",
-    label: "Hỏi người dùng một câu",
-    description:
-      "Ask the user one question and offer the answers you will accept. Use it when a decision is genuinely " +
-      "needed and you cannot pick sensibly yourself — not for confirmation of something you were already asked " +
-      "to do. The answer comes back as the user's next message, so end your turn after asking and do not answer " +
-      "on their behalf.",
-    parameters: {
-      type: "object",
-      additionalProperties: false,
-      required: ["question"],
-      properties: {
-        question: { type: "string", description: "The question, in the user's own language, as one sentence." },
-        title: { type: "string", description: "For a form: what the form is for, as one sentence." },
-        fields: {
-          type: "array",
-          maxItems: 12,
-          description:
-            "For a form instead of a question: the values you need. Each needs a label; `kind` is text, textarea or select, and a select needs `options`.",
-          items: {
-            type: "object",
-            additionalProperties: false,
-            required: ["label"],
-            properties: {
-              label: { type: "string" },
-              kind: { type: "string", enum: ["text", "textarea", "select"] },
-              options: { type: "array", items: { type: "string" } },
-              required: { type: "boolean" },
-              placeholder: { type: "string" },
-            },
-          },
-        },
-        options: {
-          type: "array",
-          minItems: 2,
-          maxItems: 6,
-          description: "The answers the user may choose from. Two to six: fewer is not a choice, more is a list.",
-          items: {
-            type: "object",
-            additionalProperties: false,
-            required: ["label"],
-            properties: {
-              label: { type: "string", description: "What the user sees on the button, and what is sent as their reply." },
-              detail: { type: "string", description: "One line clarifying what this choice means." },
-            },
-          },
-        },
-      },
-    },
-    promptSnippet: "ask_user — ask one question with the answers you will accept, then end your turn",
-    execute: async (params: Record<string, unknown>): Promise<{ text: string; hostCard?: Record<string, unknown> }> => {
-      const question = typeof params.question === "string" ? params.question.trim() : "";
-
-      /*
-       * Fields make it a form; options make it a question. One tool rather than two, because the agent's
-       * decision is "I need something from the user" and which shape fits is a detail of that.
-       */
-      const rawFields = Array.isArray(params.fields) ? params.fields : [];
-      const fields: Record<string, unknown>[] = [];
-      for (const [index, entry] of rawFields.entries()) {
-        const record = (entry ?? {}) as Record<string, unknown>;
-        const label = typeof record.label === "string" ? record.label.trim() : "";
-        if (label === "") continue;
-        const kind = record.kind === "textarea" || record.kind === "select" ? record.kind : ("text" as const);
-        // A choice is what the form sends back, so one too long for the card is refused rather than shortened, and a
-        // repeated one is offered once.
-        const choices = Array.isArray(record.options)
-          ? [
-              ...new Set(
-                record.options
-                  .filter((option): option is string => typeof option === "string")
-                  .map((option) => option.trim())
-                  .filter((option) => option !== ""),
-              ),
-            ]
-          : [];
-        const overlong = choices.find((choice) => choice.length > FORM_TEXT_MAX);
-        if (overlong !== undefined) {
-          return { text: `Lựa chọn “${fitHead(overlong, 60)}” của trường “${fitHead(label, 60)}” dài quá ${FORM_TEXT_MAX} ký tự. Rút ngắn rồi hỏi lại.` };
-        }
-        if (choices.length > FORM_CHOICES_MAX) {
-          return { text: `Trường “${fitHead(label, 60)}” có ${choices.length} lựa chọn; một trường select nhận tối đa ${FORM_CHOICES_MAX}.` };
-        }
-        // A select with nothing to choose from is a control the user cannot use, so it becomes text.
-        const usable = kind === "select" && choices.length === 0 ? ("text" as const) : kind;
-        const placeholder = typeof record.placeholder === "string" ? record.placeholder.trim() : "";
-        fields.push({
-          id: `field-${index + 1}`,
-          // The label and the placeholder are only read, so a long one is shortened to what the card holds.
-          label: fitHead(label, FORM_TEXT_MAX),
-          kind: usable,
-          ...(usable === "select" ? { options: choices } : {}),
-          ...(record.required === true ? { required: true } : {}),
-          ...(placeholder === "" ? {} : { placeholder: fitHead(placeholder, FORM_TEXT_MAX) }),
-        });
-      }
-
-      if (fields.length > FORM_FIELDS_MAX) {
-        return { text: `Một biểu mẫu có tối đa ${FORM_FIELDS_MAX} trường; lần này có ${fields.length}. Gộp hoặc bớt trường rồi hỏi lại.` };
-      }
-      if (fields.length > 0) {
-        const title = typeof params.title === "string" && params.title.trim() !== "" ? params.title.trim() : question;
-        if (title === "") return { text: "Một biểu mẫu cần `title` hoặc `question` nói nó dùng để làm gì." };
-        // A submitted form reaches the model as an ordinary message, so a form that asks for a secret is refused like a
-        // question that does, on the words the person reads before typing into it.
-        if (asksForSecret(title, ...fields.flatMap((field) => [String(field.label), String(field.placeholder ?? "")]))) {
-          return { text: SECRET_REQUEST_MESSAGE };
-        }
-        const shown = fitHead(title, FORM_TITLE_MAX);
-        return {
-          text: `Đã chuẩn bị biểu mẫu “${shown}”. Hãy kết thúc lượt này để hệ thống kiểm tra và hiển thị nếu được phép.`,
-          hostCard: { type: "form-card", owner: "host", formId: newId("form"), title: shown, fields },
-        };
-      }
-
-      // A label is the answer, so a repeated one is offered once; its detail is only read, so a long one is shortened.
-      const raw = Array.isArray(params.options) ? params.options : [];
-      const options: { id: string; label: string; description?: string }[] = [];
-      for (const entry of raw) {
-        const record = (entry ?? {}) as Record<string, unknown>;
-        const label = typeof record.label === "string" ? record.label.trim() : "";
-        if (label === "" || options.some((option) => option.label === label)) continue;
-        const detail = typeof record.detail === "string" ? record.detail.trim() : "";
-        options.push({
-          id: `option-${options.length + 1}`,
-          label,
-          ...(detail === "" ? {} : { description: fitHead(detail, OPTION_DETAIL_MAX) }),
-        });
-      }
-
-      if (question === "" || options.length < 2) {
-        // Refused in the same turn, so the model corrects itself rather than the user seeing an empty card.
-        return { text: "Cần một câu hỏi kèm ít nhất hai lựa chọn khác nhau, hoặc một biểu mẫu có ít nhất một trường." };
-      }
-      if (options.length > QUESTION_OPTIONS_MAX) {
-        return { text: `Một câu hỏi có tối đa ${QUESTION_OPTIONS_MAX} lựa chọn; lần này có ${options.length}. Bớt lựa chọn rồi hỏi lại.` };
-      }
-
-      // The one card shape `ask_user_question` builds, with its bounds and its refusals: the question and the labels are
-      // refused rather than shortened when they are too long, because a shortened label could match a different answer.
-      const built = buildQuestionCard({ newId, now }, { question, kind: "single-choice", options });
-      if (!built.ok) return { text: built.message };
-
-      return {
-        text:
-          `Đã hỏi người dùng: “${question}”. Câu trả lời sẽ đến ở lượt kế tiếp — kết thúc lượt này và đừng ` +
-          `tự trả lời thay họ.`,
-        hostCard: built.card,
-      };
-    },
-  };
-}
-
-/** `formCardSchema`'s bounds: the title, a label, a placeholder or a choice, and how many fields and choices it holds. */
-const FORM_TITLE_MAX = 300;
-const FORM_TEXT_MAX = 200;
-const FORM_FIELDS_MAX = 12;
-const FORM_CHOICES_MAX = 20;
-/** `questionCardBlockSchema`'s bound on an option's description, and the two to six answers the tool offers. */
-const OPTION_DETAIL_MAX = 500;
-const QUESTION_OPTIONS_MAX = 6;

@@ -554,7 +554,10 @@ async function main(): Promise<void> {
      * run_command picks a folder rather than whether it exists.
      */
     const bootCommand = wiring.command.deps;
-    if (bootCommand !== undefined) {
+    if (modelTurn?.publishTools !== undefined) {
+      modelTurn.publishTools();
+    } else if (bootCommand !== undefined) {
+      // No model: only what the node itself can run.
       registerNodeTools(
         createNodeTools({
           search: services.search,

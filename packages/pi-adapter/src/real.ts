@@ -153,6 +153,7 @@ export function toSdkTool(sdk: SdkModule, tool: ToolDefinition): SdkTool {
             : [{ type: "image" as const, data: result.image.dataBase64, mimeType: result.image.mimeType }]),
         ],
         details: {},
+        ...(result.isError === true ? { isError: true } : {}),
         ...(result.structuredContent === undefined ? {} : { structuredContent: result.structuredContent }),
       };
     },

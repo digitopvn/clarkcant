@@ -263,6 +263,7 @@ describe("progressive disclosure of registered conversation tools", () => {
           signal: () => undefined, origin: () => "person",
         },
         mesh: { services: () => services, conversationId, principalId: search.principalId, userMessageId: turn.messageId, origin: () => "person" },
+        jobs: { ownerPrincipalId: search.principalId, conversationId },
         mapTiles: { ...turn, deps: () => node }, changelog: { newId, now }, feedback: turn,
       } satisfies Registration);
       // The view tool is added separately by createModelTurn when the node has a view catalogue.
@@ -501,7 +502,7 @@ describe("the model turn applies the plan through the adapter", () => {
       const search = { name: "search_files", params: { query: "outside-canary", namesOnly: true } };
       const attempts = ["run_command", "terminal_open", "terminal_run", "terminal_read", "search_directory",
         "create_automation", "invoke_capability", "start_browser_task", "another_shell_tool"];
-      const recovery = ["ask_user_question", "ask_user", "stop_work"];
+      const recovery = ["ask_user", "stop_work"];
       const calls = (names: string[]) => names.map((name) => ({ name, params: {} }));
       class ParallelAdapter extends CountingAdapter {
         override async prompt(sessionId: string, text: string) {

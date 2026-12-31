@@ -15,6 +15,7 @@
  * approval, evidence and budgets live, and a conversation turn has none of them.
  */
 
+import { toolFailure } from "./tool-outcome.ts";
 import { type ProviderAuthPort, providerAuthPort } from "./application/provider-sign-in.ts";
 import type { UsagePort } from "./application/usage-card.ts";
 import { createProviderLimitStore } from "./provider-limits.ts";
@@ -234,6 +235,8 @@ export interface ModelTurn {
   usage?: UsagePort;
   /** Whether a view catalog is available, so the interface can say so rather than guess. */
   viewCatalogSize: () => number;
+  /** Hand `catalogue` the tools a conversation session holds now, so they can be listed before any turn has run. */
+  publishTools?: () => void;
   /**
    * The conversations a Stop can reach, including a pending setup or a provider retry.
    */
@@ -872,7 +875,7 @@ async function checkVoiceRevision(
   return false;
 }
 
-const PROJECT_LOOKUP_TOOLS = new Set(["find_project", "ask_user", "ask_user_question", "stop_work"]);
+const PROJECT_LOOKUP_TOOLS = new Set(["find_project", "ask_user", "stop_work"]);
 function offeredForLookup(scope: Turn["projectLookups"], name: string): boolean {
   return PROJECT_LOOKUP_TOOLS.has(name) || (name === "read_attachment" && scope.attachmentIds !== undefined);
 }
@@ -958,7 +961,7 @@ function toolRefusal(turn: Turn, tool: TurnTool, params: Record<string, unknown>
   if (restrictedLookup) {
     // A form is submitted as an unrelated message and has no question id to carry the scope.
     if (tool.name === "ask_user" && Array.isArray(params.fields) && params.fields.length > 0) {
-      return { text: "Use ask_user_question to clarify the approved folder. Do not request a form." };
+      return { text: "Use ask_user with a question to clarify the approved folder. Do not request a form." };
     }
     if (tool.name === "read_attachment" && (typeof params.attachmentId !== "string" ||
       !turn.projectLookups.attachmentIds?.has(params.attachmentId))) {
@@ -1071,7 +1074,7 @@ function withActivity(
         const answer = held ?? (await tool.execute(unboundStop ? {} : params, toolCallId));
         // A nonzero command exit returns a receipt instead of throwing. The live step
         // and the saved call must agree with the host's verdict for this run.
-        const status = (tool.name === "start_browser_task" && answer.text.startsWith("Not started:")) || answer.hostBlocks?.some((block) =>
+        const status = answer.isError === true || (tool.name === "start_browser_task" && answer.text.startsWith("Not started:")) || answer.hostBlocks?.some((block) =>
           block.type === "tool-activity" && block.name === tool.name && block.status === "failed") ? "failed" : "done";
         if (answer.hostCard?.type !== "form-card" || tool.name !== "ask_user") {
           turn.onEvent?.({ type: "tool-end", toolCallId, status, result: answer.text });
@@ -1095,7 +1098,10 @@ function withActivity(
         const message = cause instanceof Error ? cause.message : String(cause);
         turn.onEvent?.({ type: "tool-end", toolCallId, status: "failed", result: message });
         turn.segments.push({ kind: "block", block: record("failed", message) });
-        return { text: `${tool.name} lỗi: ${message}` };
+        return toolFailure({
+          code: "TOOL_FAILED", message: `${tool.name}: ${message}`, retryable: false,
+          nextAction: "read the message, then change the call or tell the user what failed",
+        });
       }
     },
   };
@@ -1374,6 +1380,8 @@ export async function createModelTurn(options: {
    * build time would find it `undefined` forever. Reading it through the getter at call time is what lets
    * `control_app` tell a live stream from none: `NO_ACTIVE_HOST_SURFACE` is `onEvent() === undefined`.
    */
+  /** Told the tools a session is created with, and on `publishTools`: the one list of what a conversation holds. */
+  catalogue?: (tools: readonly Pick<ToolDefinition, "name" | "label" | "description">[]) => void;
   extraTools?: (turn: {
     conversationId: string;
     onEvent: () => ((event: ModelTurnEvent) => void) | undefined;
@@ -2280,6 +2288,7 @@ export async function createModelTurn(options: {
       ...(views.length === 0 ? [] : [showViewTool(turn, principal, views, viewById, datasetRefs)]),
       ...readExtraTools(turn),
     ].map((tool) => withActivity(turn, tool, rowLanguage, afterCall, options.channelToolGate));
+    options.catalogue?.(customTools);
     // A session made for someone who is not the owner is not told which datasets this node keeps.
     const participantTools = customTools.map((tool) =>
       tool.name === SHOW_VIEW_TOOL
@@ -3413,6 +3422,15 @@ export async function createModelTurn(options: {
   };
 
   return {
+    publishTools: () => {
+      // Definitions only: nothing here is called, so the blank turn and principal are never read.
+      const blank = { conversationId: "" } as Turn;
+      const views = readViews();
+      options.catalogue?.([
+        ...(views.length === 0 ? [] : [showViewTool(blank, {} as Principal, views, new Map(views.map((view) => [view.id, view])), readDatasetRefs())]),
+        ...readExtraTools(blank),
+      ]);
+    },
     selection,
     budget,
     viewCatalogSize: () => readViews().length,

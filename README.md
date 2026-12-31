@@ -100,7 +100,7 @@ or ask a clarifying question — and it can only narrow, never widen.
 
 - **Execution policy.** `guarded` is the default: nobody is asked, and the guardrail may still refuse. `confirm`
   keeps the approval card whole for anyone who wants to be asked; `auto` and `deny` switch the layers off and on.
-- **Questions, not permission dialogs.** `ask_user_question` ends the turn that asked, and the answer arrives as a
+- **Questions, not permission dialogs.** `ask_user` ends the turn that asked, and the answer arrives as a
   new turn — which is why a question costs nothing while it waits. Voice and a click post the same answer to the same
   route.
 - **Secrets as metadata.** The agent learns that `github_token` exists, what it is for and who may use it. The value

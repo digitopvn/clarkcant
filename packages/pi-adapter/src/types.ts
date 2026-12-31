@@ -205,6 +205,8 @@ export interface ToolDefinition {
      * it does for `hostCard`.
      */
     hostBlocks?: Record<string, unknown>[];
+    /** The call did not do what was asked. The SDK records the result as failed; the model still reads `text`. */
+    isError?: boolean;
   }>;
 }
 

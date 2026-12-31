@@ -12,6 +12,7 @@ import {
   type ArtifactLibraryKind,
   type ArtifactLibraryQuery,
   type ArtifactLibraryResponse,
+  type ArtifactLibrarySort,
   type ArtifactTarget,
   type Instant,
 } from "@clarkcant/contracts";
@@ -28,11 +29,15 @@ import {
 } from "@clarkcant/core";
 import {
   findCompositionByInstance,
+  findLibraryBlobPath,
+  findWidgetSavedState,
+  getSavedToolVersion,
   listFinalizedArtifacts,
   listHeldWidgetInstances,
   listSavedToolNames,
   listSavedTools,
   listSentAttachments,
+  listStateHeldFiles,
   type LibraryFileRow,
 } from "@clarkcant/storage";
 
@@ -40,6 +45,7 @@ import { CONTAINER_DEFINITION_IDS } from "@clarkcant/widget-catalog";
 
 import { locateIsolatedFrame } from "../routes/conversations.ts";
 import type { NodeServices } from "../services.ts";
+import { type ContentSearch, contentSearch } from "./library-content.ts";
 import { entryFor } from "./themes.ts";
 
 /**
@@ -56,23 +62,35 @@ export function readArtifactLibrary(services: ArtifactLibraryServices, query: Ar
   const fromPackages = readPackageKinds(services);
   const registry = artifactKindRegistry(fromPackages.kinds);
   const needle = normaliseIntentText(query.q ?? "");
-  const found = readItems(services, registry, needle);
+  const sort = query.sort ?? "recent";
+  const search = needle === "" ? undefined : contentSearch(services.runtime.dataDir, needle);
+  const found = readItems(services, registry, needle, search, sort);
 
   const matching = found.items;
   const counts = new Map<string, number>();
   for (const item of matching) counts.set(item.kindId, (counts.get(item.kindId) ?? 0) + 1);
-  const chosen = (query.kind === undefined ? matching : matching.filter((item) => item.kindId === query.kind)).sort(
-    (left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.itemId.localeCompare(right.itemId),
-  );
+  const chosen = (query.kind === undefined ? matching : matching.filter((item) => item.kindId === query.kind)).sort(ORDER[sort]);
 
   return {
     kinds: registry.kinds.map((kind) => kindView(services, kind, counts.get(kind.id) ?? 0)),
     items: chosen.slice(0, ARTIFACT_LIBRARY_LIMITS.items),
     total: matching.length,
     truncated: found.truncated || chosen.length > ARTIFACT_LIBRARY_LIMITS.items,
+    contentPartial: search?.partial ?? false,
     problems: [...fromPackages.problems, ...registry.problems],
   };
 }
+
+/** Vietnamese collation, which also orders English, with numbers read as numbers. */
+const TITLES = new Intl.Collator("vi", { sensitivity: "base", numeric: true });
+
+const newestFirst = (left: ArtifactLibraryItem, right: ArtifactLibraryItem): number =>
+  right.updatedAt.localeCompare(left.updatedAt) || left.itemId.localeCompare(right.itemId);
+
+const ORDER: Record<ArtifactLibrarySort, (left: ArtifactLibraryItem, right: ArtifactLibraryItem) => number> = {
+  recent: newestFirst,
+  name: (left, right) => TITLES.compare(left.title, right.title) || newestFirst(left, right),
+};
 
 /** A kind as shown. A create tile is offered only when what it needs is installed and running here now. */
 function kindView(services: ArtifactLibraryServices, kind: ArtifactKindDeclaration, count: number): ArtifactLibraryKind {
@@ -121,30 +139,28 @@ function readPackageKinds(services: ArtifactLibraryServices): {
   return { kinds, problems };
 }
 
-/** No limit, as SQLite reads it. */
-const EVERY_ROW = -1;
-
 /**
- * What the node keeps, sorted into kinds. Without search words each source gives its newest ones only. With them every
- * name is looked at first, so an old thing is found by searching for it.
+ * What the node keeps, sorted into kinds. Listed newest first without search words, each source gives its newest ones
+ * only. With words, or ordered by name, up to `searchRows` of each are looked at first, so an old thing is still found and
+ * still in place, and one request stays bounded however much the node keeps.
  */
 function readItems(
   services: ArtifactLibraryServices,
   registry: ArtifactKindRegistry,
   needle: string,
+  search: ContentSearch | undefined,
+  sort: ArtifactLibrarySort,
 ): { items: ArtifactLibraryItem[]; truncated: boolean } {
   const { db, identity } = services.runtime;
   const owner = identity.ownerPrincipalId;
-  const limit = ARTIFACT_LIBRARY_LIMITS.perSource;
-  const searching = needle !== "";
+  const limit = needle !== "" || sort === "name" ? ARTIFACT_LIBRARY_LIMITS.searchRows : ARTIFACT_LIBRARY_LIMITS.perSource;
   /** One row more than is kept, to know whether any were left out. */
-  const read = searching ? EVERY_ROW : limit + 1;
+  const read = limit + 1;
   const items: ArtifactLibraryItem[] = [];
   let truncated = false;
 
-  /** The newest of a source's rows, or all of them while searching. */
+  /** The newest of a source's rows, noting when some were left out. */
   const newest = <T>(rows: readonly T[]): readonly T[] => {
-    if (searching) return rows;
     if (rows.length > limit) truncated = true;
     return rows.slice(0, limit);
   };
@@ -152,33 +168,44 @@ function readItems(
   const add = (
     kind: ArtifactKindDeclaration | undefined,
     item: { itemId: string; title: string; updatedAt: string; sizeBytes?: number; version?: number; target: ArtifactTarget },
+    inside: (within: ContentSearch) => boolean,
   ): void => {
     if (kind === undefined) return;
     const cleaned = stripBidiControls(item.title).trim().slice(0, ARTIFACT_LIBRARY_LIMITS.titleMaxChars);
     const title = cleaned === "" ? item.itemId : cleaned;
-    if (searching && !normaliseIntentText(title).includes(needle)) return;
-    items.push({ ...item, kindId: kind.id, title, updatedAt: item.updatedAt as Instant });
+    const byContent = search !== undefined && !normaliseIntentText(title).includes(needle);
+    if (byContent && !inside(search)) return;
+    items.push({
+      ...item,
+      kindId: kind.id,
+      title,
+      updatedAt: item.updatedAt as Instant,
+      ...(byContent ? { matched: "content" as const } : {}),
+    });
   };
   const kindOf = (candidate: ArtifactCandidate): ArtifactKindDeclaration | undefined => artifactKindFor(registry.kinds, candidate);
 
   const names = new Map(listSavedToolNames(db, owner).map((tool) => [tool.toolId, tool.name]));
-  for (const tool of newest(listSavedTools(db, owner))) {
+  for (const tool of newest(listSavedTools(db, owner, read))) {
     add(kindOf({ source: "saved-tool" }), {
       itemId: `saved-tool:${tool.toolId}`,
       title: names.get(tool.toolId) ?? tool.toolId,
       updatedAt: tool.updatedAt,
       version: tool.currentVersion,
       target: { source: "saved-tool", toolId: tool.toolId },
-    });
+    }, (within) => !within.spent() && within.shows([getSavedToolVersion(db, tool.toolId, tool.currentVersion)?.document]));
   }
 
-  const file = (row: LibraryFileRow, target: ArtifactTarget): void => {
+  const file = (row: LibraryFileRow, target: Extract<ArtifactTarget, { source: "artifact" | "attachment" }>): void => {
     add(artifactKindForFile(registry, { mimeType: row.mimeType, madeBy: row.madeBy }), {
       itemId: `${target.source}:${row.id}`,
       title: row.name,
       updatedAt: row.createdAt,
       sizeBytes: row.sizeBytes,
       target,
+    }, (within) => {
+      const blobPath = findLibraryBlobPath(db, target.source, row.id);
+      return blobPath !== undefined && within.file({ mimeType: row.mimeType, sizeBytes: row.sizeBytes, blobPath });
     });
   };
   // The widgets listed below; the files their saved state holds are their content, not items of their own.
@@ -205,21 +232,39 @@ function readItems(
   const placed = newest(listHeldWidgetInstances(db, owner, definitionIds, read));
   const composed = newest(listHeldWidgetInstances(db, owner, composedDefinitions, read));
   for (const widget of [...placed, ...composed]) {
-    const candidate: ArtifactCandidate = composedDefinitions.includes(widget.definitionId)
-      ? {
-          source: "composed",
-          parts: findCompositionByInstance(db, widget.instanceId, owner)?.sections.map((section) => section.definitionRef.id) ?? [],
-        }
+    const sections = composedDefinitions.includes(widget.definitionId)
+      ? (findCompositionByInstance(db, widget.instanceId, owner)?.sections ?? [])
+      : undefined;
+    const candidate: ArtifactCandidate = sections !== undefined
+      ? { source: "composed", parts: sections.map((section) => section.definitionRef.id) }
       : { source: "widget", definitionId: widget.definitionId };
     add(kindOf(candidate), {
       itemId: `widget:${widget.instanceId}`,
       title: titleOf(widget.document) ?? widget.definitionId,
       updatedAt: widget.updatedAt,
       target: { source: "widget", conversationId: widget.conversationId, instanceId: widget.instanceId },
+    }, (within) => {
+      if (within.spent()) return false;
+      const state = findWidgetSavedState(db, widget.instanceId);
+      // The newest file the state holds is taken as the current one, such as a document's latest version.
+      const held = listStateHeldFiles(db, owner, widget.instanceId)[0];
+      return (
+        within.shows([parsedDocument(widget.document), sections]) ||
+        (state !== undefined && within.saved(state)) ||
+        (held !== undefined && within.file(held))
+      );
     });
   }
 
   return { items, truncated };
+}
+
+function parsedDocument(document: string): unknown {
+  try {
+    return JSON.parse(document) as unknown;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The title a placed widget was given, when its props carry one. */

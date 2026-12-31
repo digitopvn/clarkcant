@@ -520,7 +520,7 @@ export class FakePiAdapter implements PiAdapter {
       sessionId,
       toolName,
       toolCallId,
-      isError: false,
+      isError: result.isError === true,
     });
     return result;
   }

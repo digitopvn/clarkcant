@@ -43,7 +43,7 @@ export function guardToolResult(tool: ToolDefinition, guard: ToolResultGuard | u
         text: structured === undefined ? result.text : `${result.text}\n${structured}`,
         ...(parts === undefined ? {} : { parts }),
       });
-      return decision.withheld ? { text: decision.text } : result;
+      return decision.withheld ? { text: decision.text, ...(result.isError === true && { isError: true }) } : result;
     },
   };
 }
