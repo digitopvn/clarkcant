@@ -133,8 +133,9 @@ test("a keyboard move started while the previous move's save is still being answ
   const instanceId = await instanceOf(board);
   const conversation = await conversationId(page);
 
-  // The node saves the first move at once, but its answer reaches the page only after the person has picked the card up
-  // again and moved it: the page then adopts the node's view in the middle of the second move.
+  // The node saves the first move at once, but the page learns of it only after the person has picked the card up again
+  // and moved it: the page then adopts the node's view in the middle of the second move. Both ways there are held: the
+  // answer to the move, and the conversation read the page makes when the node announces the write.
   let release: () => void = () => undefined;
   const answered = new Promise<void>((resolve) => { release = resolve; });
   let held = 0;
@@ -144,6 +145,10 @@ test("a keyboard move started while the previous move's save is still being answ
     const response = await route.fetch();
     await answered;
     await route.fulfill({ response });
+  });
+  await page.route((url) => url.pathname === `/conversations/${conversation}/timeline`, async (route) => {
+    await answered;
+    await route.continue();
   });
 
   // Which of the node's answers the board is drawn from.
@@ -160,7 +165,7 @@ test("a keyboard move started while the previous move's save is still being answ
   await page.keyboard.press("Space");
   await page.keyboard.press("ArrowDown");
   await expect(card("schema").locator("..")).toHaveAttribute("data-board-position", "1");
-  // The answer to the first move is still held: the page has not drawn it yet, so it arrives in the middle of this move.
+  // The first move is still held back: the page has not drawn it yet, so it arrives in the middle of this move.
   expect(held, "the first move's answer is the one held back").toBe(1);
   expect(await revision(), "the board has not adopted the first move's answer before the second move").toBe(before);
   release();
