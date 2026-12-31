@@ -14,7 +14,7 @@ import {
 import { digestOfDirectory } from "@clarkcant/core";
 import { allRows, latestMessages } from "@clarkcant/storage";
 
-import { INSTALL_APPROVAL_STREAM, packageInstallDepsOf } from "../src/application/package-install.ts";
+import { packageInstallDepsOf } from "../src/application/package-install.ts";
 import { acquisitionOptionFor, leastReachFirst } from "../src/capability-gap-plan.ts";
 import { queryCapabilityGraph } from "../src/capability-graph.ts";
 import { sweepExpired } from "../src/expiry-notices.ts";
@@ -115,11 +115,6 @@ const installedVersions = (): string[] =>
 
 const approvalDecision = (approvalId: string): string | undefined =>
   allRows<{ decision: string }>(services.runtime.db, "SELECT decision FROM approvals WHERE approval_id = ?", approvalId)[0]?.decision;
-
-const audit = () =>
-  allRows<{ document: string }>(services.runtime.db, "SELECT document FROM events WHERE stream = ? ORDER BY rowid", INSTALL_APPROVAL_STREAM).map(
-    (row) => JSON.parse(row.document) as { approvalId: string; result: string; code?: string; generationId?: string; digest: string },
-  );
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "clarkcant-request-capability-"));
