@@ -11,6 +11,7 @@ import { type ShellSegment, SHELL_KEYWORDS, looseCommands, programName, readShel
 
 import { ghWrites, onlyReads, savesAFetch } from "./command-reads.ts";
 import { COMMAND_LIMITS } from "./run-command.ts";
+import { refused } from "./tool-outcome.ts";
 
 /**
  * The deterministic gate, and the reason autonomy is allowed to be the default.
@@ -485,6 +486,34 @@ export interface CapabilityEnvelope {
 export type PreflightResult =
   | { ok: true; envelope: CommandEnvelope | CapabilityEnvelope }
   | { ok: false; code: PreflightDenialCode; message: string };
+
+/**
+ * A preflight refusal as the model reads it. `message` above is the person's wording; this says the same condition in the
+ * model's language, with what to do next.
+ */
+export function preflightFailure(
+  refusal: { code: PreflightDenialCode },
+  at: { cwd?: string | undefined; roots: readonly string[] },
+): { text: string; isError: true } {
+  const folder = at.cwd === undefined || at.cwd === "" ? "that folder" : at.cwd;
+  const owned = at.roots.length === 0 ? "none is configured" : at.roots.join(", ");
+  const said: Record<PreflightDenialCode, readonly [string, string]> = {
+    EMPTY_COMMAND: ["This needs a command to run.", "Call again with `command`."],
+    COMMAND_TOO_LONG: [
+      `The command is longer than ${String(COMMAND_LIMITS.maxCommandLength)} characters.`,
+      "Write it into a script file and run that file.",
+    ],
+    UNKNOWN_DIRECTORY: [`There is no folder to run this in: ${folder} is not on this machine.`, "Check the path, or name the project in `where`."],
+    OUTSIDE_OWNED_RESOURCES: [`${folder} is outside the folders Clark may use (${owned}).`, "Choose a folder inside one of them."],
+    CAPABILITY_NOT_DISCOVERED: ["That capability has not been discovered on this node.", "Discover it with find_capabilities first."],
+    PERSON_ONLY: [
+      "Only the user can get a browser sign-in code, so this command does not run.",
+      "Ask the user to run `clarkcant web code` in their own terminal, outside Clark.",
+    ],
+  };
+  const [message, nextAction] = said[refusal.code];
+  return refused(refusal.code, `${message} Nothing was run.`, nextAction);
+}
 
 /**
  * Decide whether this command can run at all, and inside what envelope.

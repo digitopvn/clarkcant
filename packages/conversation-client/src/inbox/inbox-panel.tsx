@@ -1409,6 +1409,15 @@ export function InboxPanel({
                               <span className="cc-card-title">
                                 {t("inbox.install.title").replace("{name}", item.displayName).replace("{version}", item.version)}
                               </span>
+                              {/* Why Clark asked: its own sentence, quoted and attributed, never the node's word about the package. */}
+                              {item.gapRequest === undefined ? null : (
+                                <figure style={{ margin: 0, overflowWrap: "anywhere" }} data-inbox-install-gap="true">
+                                  <figcaption className="cc-freshness">{t("inbox.install.gap")}</figcaption>
+                                  <blockquote style={{ margin: 0 }} dir="auto">
+                                    “{item.gapRequest.goal}”
+                                  </blockquote>
+                                </figure>
+                              )}
                               {/* What the person decides on, in the listing's own words: what it asks for and where it runs. */}
                               <p style={{ margin: 0 }} data-inbox-install-permissions="true">
                                 {item.permissions.length === 0

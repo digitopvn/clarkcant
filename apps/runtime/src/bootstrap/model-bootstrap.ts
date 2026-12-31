@@ -622,6 +622,15 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
         // "What could help with this?" goes to the same graph query the route and `/capabilities` ask.
         findCapabilities: (ask) =>
           queryCapabilityGraph(deps.services(), { ...ask, reason: "capability-missing" }, () => instantSchema.parse(new Date().toISOString())),
+        // Closing a gap by adding a package: asked once, and the conversation goes on when the person answers.
+        requestCapability: {
+          packages: packageInstallDepsOf(deps.services()),
+          conversationId: turn.conversationId,
+          findCapabilities: (ask) =>
+            queryCapabilityGraph(deps.services(), { ...ask, reason: "capability-missing" }, () => instantSchema.parse(new Date().toISOString())),
+          origin: turn.origin,
+          participantTurn: turn.participantTurn,
+        },
         // "Anything waiting for me?" is answered from the same read the inbox panel makes, at the moment it is asked.
         inbox: () => readInbox(deps.services(), instantSchema.parse(new Date().toISOString())),
         // "Dismiss that", "try it again", said to either agent: the same action the inbox's own buttons and routes take.
@@ -632,7 +641,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           channel: turn.channel,
         },
         // What the widgets the person changed show now, read from the same documents the turn's UI note is built from.
-        ui: { deps: () => deps.services().conductor, conversationId: turn.conversationId },
+        ui: { deps: () => deps.services().conductor, conversationId: turn.conversationId, messageId: () => turn.messageId?.() },
         // "Make every scene 10% shorter": the same typed edit the view's own controls send, through the same binding.
         editView: { services: deps.services, conversationId: turn.conversationId, widgetTarget: turn.widgetTarget, viewInFront: turn.viewInFront, origin: turn.origin },
         // "From now on, when X happens, do Y": kept for the owner, reporting in the conversation it was set up in, and

@@ -92,13 +92,13 @@ describe("when the node does not have it", () => {
     expect(answer.hostCard?.fields).toEqual([
       { name: "github_token", label: "GitHub token", masked: true, hostOwned: true },
     ]);
-    expect(answer.text).toContain("không đi vào hội thoại");
+    expect(answer.text).toContain("does not enter the conversation");
   });
 
   it("asks for a name before it asks a person for anything", async () => {
     const answer = await tool().execute({ label: "Không tên", description: "x" });
     expect(answer.hostCard).toBeUndefined();
-    expect(answer.text).toContain("tên cho secret");
+    expect(answer.text).toContain("name for the secret");
   });
 });
 

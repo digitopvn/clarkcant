@@ -7,6 +7,7 @@ import {
   redactSecrets,
 } from "@clarkcant/contracts";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
+import { refused } from "./tool-outcome.ts";
 
 /** How many notices the tool reports. The inbox keeps more; a turn needs the recent ones, not the archive. */
 const NOTICES_REPORTED = 20;
@@ -50,7 +51,7 @@ export function createReadInboxTool(read: () => InboxResponse): ToolDefinition {
         inbox = read();
       } catch {
         // The storage error stays on the node: it names tables and constraints, which is nothing a model can act on.
-        return { text: "Could not read the inbox right now. Nothing was changed; try again, or open it with control_app kind inbox.open." };
+        return refused("INBOX_UNREADABLE", "Could not read the inbox right now. Nothing was changed; try again, or open it with control_app kind inbox.open.", "Try again, or open it with control_app kind inbox.open.", true);
       }
       return { text: describeInbox(inbox) };
     },

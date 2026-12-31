@@ -12,6 +12,7 @@ import {
   sameSites,
 } from "./task-browser.ts";
 import type { TaskDispatcher } from "./task-dispatch.ts";
+import { refused } from "./tool-outcome.ts";
 
 /**
  * "Fill in this form on example.com and send it": the person's request, handed to a browser task.
@@ -184,15 +185,16 @@ export function createBrowserTaskTool(deps: BrowserTaskToolDeps): ToolDefinition
       required: ["goal", "urls"],
     },
     promptSnippet: "start_browser_task — automate work on a named site in a temporary managed browser. It cannot open a visible tab for the person.",
-    execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
+    execute: async (params: Record<string, unknown>): Promise<{ text: string; isError?: true }> => {
       const dispatcher = deps.dispatcher();
       if (dispatcher === undefined) {
-        return { text: "Not started: this node runs no background tasks, so it has no browser to give one." };
+        return refused("BACKGROUND_TASKS_UNAVAILABLE", "Not started: this node runs no background tasks, so it has no browser to give one.", "Tell the user this machine cannot do it.");
       }
       // A task only a tool can do is not started on models that are all stated unable to call one. Unknown goes ahead.
       if ((await dispatcher.workersCallTools()) === false) {
         const sentence = NO_TOOL_CAPABLE_MODEL[deps.language?.() ?? "vi"];
         return {
+          isError: true as const,
           text:
             "Not started: the model catalogue states that no model this node could run the task on can call tools, so " +
             `none of them could use the browser. No task was created. Tell the person, in these words: ${sentence}`,
@@ -202,21 +204,22 @@ export function createBrowserTaskTool(deps: BrowserTaskToolDeps): ToolDefinition
       try {
         said = deps.personText();
       } catch {
-        return { text: "Not started: this conversation could not be read back, so no site could be checked. Nothing was changed." };
+        return refused("CONVERSATION_UNREADABLE", "Not started: this conversation could not be read back, so no site could be checked. Nothing was changed.", "Try once more, then tell the user.", true);
       }
       const checked = check(params, said);
-      if (!checked.ok) return { text: checked.text };
+      if (!checked.ok) return refused("ADDRESS_REFUSED", checked.text, "Follow what the message says about the address.");
 
       // The goal carries the addresses so the worker knows where to start; the sites it may act on are carried beside
       // it, on the task's origin, and must be exactly what the goal names — a goal read differently is refused.
       const goal = `${checked.goal}${BROWSER_GOAL_ADDRESSES}${checked.urls.map((url) => url.href).join(" ")}`;
       if (goal.length > MAX_TASK_GOAL_CHARS) {
         return {
+          isError: true as const,
           text: `Not started: the request and its addresses come to more than ${String(MAX_TASK_GOAL_CHARS)} characters; shorten the goal.`,
         };
       }
       if (!sameSites(browserTaskOrigins(goal), checked.sites)) {
-        return { text: "Not started: the addresses could not be read back from the task the same way they were checked." };
+        return refused("ADDRESS_MISMATCH", "Not started: the addresses could not be read back from the task the same way they were checked.", "Write the addresses out plainly and call again.");
       }
       try {
         const task = createTask(deps.tasks, {
@@ -231,7 +234,7 @@ export function createBrowserTaskTool(deps: BrowserTaskToolDeps): ToolDefinition
           : started;
         const acknowledged = ready.ok ? applyTaskEvent(deps.tasks, task.taskId, "dispatch.acknowledged") : ready;
         if (!acknowledged.ok) {
-          return { text: `Not started: the task could not be made ready (${acknowledged.message}).` };
+          return refused("TASK_NOT_READY", `Not started: the task could not be made ready (${acknowledged.message}).`, "Tell the user it did not start.");
         }
         const queued = dispatcher.dispatch({
           taskId: task.taskId,
@@ -239,7 +242,7 @@ export function createBrowserTaskTool(deps: BrowserTaskToolDeps): ToolDefinition
           executionNodeId: deps.tasks.nodeId,
         });
         if (!queued) {
-          return { text: `Task ${task.taskId} was not run: this node refused it, and said why in this conversation.` };
+          return refused("TASK_REFUSED", `Task ${task.taskId} was not run: this node refused it, and said why in this conversation.`, "Read the reason in the conversation; do not send it again.");
         }
         return {
           text:
@@ -251,7 +254,7 @@ export function createBrowserTaskTool(deps: BrowserTaskToolDeps): ToolDefinition
         process.stderr.write(
           `start_browser_task: ${cause instanceof Error ? cause.message : String(cause)}\n`,
         );
-        return { text: "Not started: the task could not be recorded on this node. Nothing was sent anywhere." };
+        return refused("TASK_NOT_RECORDED", "Not started: the task could not be recorded on this node. Nothing was sent anywhere.", "Try once more, then tell the user.", true);
       }
     },
   };

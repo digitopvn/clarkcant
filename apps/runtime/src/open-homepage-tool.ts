@@ -9,6 +9,7 @@ import { hostText } from "./host-text.ts";
 import { OPEN_HOMEPAGE, type HomepageLaunch } from "./homepage-launch.ts";
 import type { CommandToolDeps } from "./node-tools.ts";
 import { isKnownHomepageAddress } from "./voice-website-request.ts";
+import { refused } from "./tool-outcome.ts";
 
 /**
  * Opening a site the person named, in their own browser.
@@ -60,7 +61,7 @@ export function createOpenHomepageTool(
     execute: async (params) => {
       const launch = input.launch();
       if (launch === undefined || params["address"] !== launch.address || !isKnownHomepageAddress(launch.address)) {
-        return { text: "Nothing was opened: this message holds no request for that address. Give the person the link instead." };
+        return refused("NOT_REQUESTED", "Nothing was opened: this message holds no request for that address. Give the person the link instead.", "Give the person the link instead.");
       }
       const { address, elsewhere } = launch;
       const language = input.language?.();

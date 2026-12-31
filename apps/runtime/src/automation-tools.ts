@@ -63,6 +63,7 @@ import { packageSignalSources } from "./package-signal-sources.ts";
 import { PACKAGE_SIGNAL_PATH_PREFIX } from "./routes/package-signals.ts";
 import { WEBHOOK_SIGNAL_PATH_PREFIX } from "./routes/webhook-signals.ts";
 import type { TaskDispatcher } from "./task-dispatch.ts";
+import { refused } from "./tool-outcome.ts";
 
 /**
  * "From now on, when X happens, do Y", as tools the main agent calls.
@@ -810,14 +811,14 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
       promptSnippet: "create_automation — keep doing something later, when a signal arrives or on a schedule",
       execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
         const summary = typeof params.summary === "string" ? params.summary.trim() : "";
-        if (summary === "") return { text: "summary is required: one line saying what it does." };
+        if (summary === "") return refused("SUMMARY_REQUIRED", "summary is required: one line saying what it does.", "Call again with `summary`.");
         const match = readMatch(params.match);
-        if (!match.ok) return { text: match.text };
+        if (!match.ok) return refused("INVALID_AUTOMATION", match.text, "Correct what the message names and call again.");
         const schedule = readSchedule(params.schedule, deps.now);
-        if (!schedule.ok) return { text: schedule.text };
+        if (!schedule.ok) return refused("INVALID_SCHEDULE", schedule.text, "Correct the schedule and call again.");
         const topic = typeof params.topic === "string" ? params.topic.trim() : undefined;
         if (schedule.schedule === undefined && (topic === undefined || topic === "")) {
-          return { text: "say when it happens: a topic to answer, or a schedule." };
+          return refused("TRIGGER_REQUIRED", "say when it happens: a topic to answer, or a schedule.", "Call again with a topic or a schedule.");
         }
         let named;
         if (params.project !== undefined) {
@@ -825,24 +826,24 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           if (!deps.projects || !messageId || !deps.origin || (deps.origin() ?? "person") !== "person" ||
               deps.principalId !== deps.ownerPrincipalId || typeof params.project !== "string" || !schedule.schedule ||
               params.action !== "task" || !namedTimerFields(params) || "calendar" in schedule.schedule) {
-            return { text: "No task scheduled. Use a named project only for a local delay or interval timer, without a calendar, folders, repositories, a topic or an executor." };
+            return refused("TIMER_SCOPE", "No task scheduled. Use a named project only for a local delay or interval timer, without a calendar, folders, repositories, a topic or an executor.", "Leave out the other fields, or leave out project.");
           }
           try {
             named = namedTimerProject(deps.projects, deps.conversationId, deps.principalId, messageId, params.project, "everyMinutes" in schedule.schedule);
           } catch {
-            return { text: "No task scheduled. The indexed project could not be checked." };
+            return refused("PROJECT_UNREADABLE", "No task scheduled. The indexed project could not be checked.", "Try once more, then tell the user.", true);
           }
-          if (!named) return { text: "No task scheduled. Ask for one unambiguous, approved Git project by its exact name." };
+          if (!named) return refused("PROJECT_AMBIGUOUS", "No task scheduled. Ask for one unambiguous, approved Git project by its exact name.", "Ask the user for the exact project name.");
         }
         const action = readAction(named ? { ...params, repositories: [named.path] } : params, ownedResources(deps.ownedRoots()));
-        if (!action.ok) return { text: named ? "No task scheduled. Check the project scope, goal and allowed effects." : action.text };
+        if (!action.ok) return refused("INVALID_TASK", named ? "No task scheduled. Check the project scope, goal and allowed effects." : action.text, "Correct what the message names and call again.");
         const task = action.action.kind === "task" ? action.action : undefined;
         const localProjectRequest = projectRequest(deps, schedule.schedule, action.action);
         let namedProject: PersistentIntent["namedProject"];
         if (named) {
           if (!localProjectRequest || !task || task.allowedCategories.length !== 2 ||
               !task.allowedCategories.includes("read") || !task.allowedCategories.includes("local-write")) {
-            return { text: "No task scheduled. The owner must authorize both reading and a local edit." };
+            return refused("EDIT_NOT_AUTHORISED", "No task scheduled. The owner must authorize both reading and a local edit.", "Ask the owner to say both.");
           }
           // Hash the requested delay, not the new wall-clock time a retry would compute.
           const creationKey = createHash("sha256").update(JSON.stringify([
@@ -858,21 +859,21 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
             task.resources.length !== 1 || task.resources[0]?.kind !== "repository" ||
             task.allowedCategories.length !== 2 || !task.allowedCategories.includes("read") ||
             !task.allowedCategories.includes("local-write"))) {
-          return { text: "No task scheduled. This request forbids commands. A local file edit needs a timer, one Git repository, and only read and local-write permissions." };
+          return refused("COMMANDS_NOT_ALLOWED", "No task scheduled. This request forbids commands. A local file edit needs a timer, one Git repository, and only read and local-write permissions.", "Use a timer on one Git repository with read and local-write only.");
         }
         const delivery = readDelivery(deps, params.deliverTo);
-        if (!delivery.ok) return { text: delivery.text };
+        if (!delivery.ok) return refused("INVALID_DELIVERY", delivery.text, "Correct what the message names and call again.");
         const minutes = readMaxMinutes(params.maxMinutesPerRun, task?.executor !== undefined);
-        if (!minutes.ok) return { text: minutes.text };
+        if (!minutes.ok) return refused("INVALID_LIMIT", minutes.text, "Correct what the message names and call again.");
         const fileBytes = readMaxArtifactBytes(params.maxArtifactBytes, task?.executor !== undefined);
-        if (!fileBytes.ok) return { text: fileBytes.text };
+        if (!fileBytes.ok) return refused("INVALID_LIMIT", fileBytes.text, "Correct what the message names and call again.");
         const handed =
           task?.executor === undefined
             ? undefined
             : handOver({ ...task, executor: task.executor }, { maxWallClockMs: minutes.ms, maxArtifactBytes: fileBytes.bytes });
-        if (handed !== undefined && !handed.ok) return { text: handed.text };
+        if (handed !== undefined && !handed.ok) return refused("INVALID_EXECUTOR", handed.text, "Call list_peers, or leave the machine out.");
         const remembered = rememberSelfLogins(deps, params.githubSelfLogins);
-        if (!remembered.ok) return { text: remembered.text };
+        if (!remembered.ok) return refused("INVALID_MEMORY", remembered.text, "Correct what the message names and call again.");
         const created = createAutomation(serviceDeps, {
           ...(localProjectRequest && { localProjectRequest }),
           ...(namedProject && { namedProject }),
@@ -885,11 +886,11 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           do: task === undefined || handed === undefined ? action.action : { ...task, grantId: handed.grantId },
           allowSelfTriggered: params.allowSelfTriggered === true,
         } as Parameters<typeof createAutomation>[1]);
-        if (!created.ok) return { text: `Not set up: ${created.message}` };
+        if (!created.ok) return refused("NOT_SET_UP", `Not set up: ${created.message}`, "Tell the user it was not set up and why.");
         if (handed !== undefined && !handed.send()) {
           // The peer was confirmed a moment ago; whatever changed since, an automation that cannot hand over is not kept.
           updateAutomation(serviceDeps, { intentId: created.intent.intentId, principalId: deps.principalId, change: { state: "removed" } });
-          return { text: `Not set up: ${task?.executor ?? ""} can no longer be handed work.` };
+          return refused("EXECUTOR_UNAVAILABLE", `Not set up: ${task?.executor ?? ""} can no longer be handed work.`, "Ask the user which machine, or keep it here.");
         }
         deps.kick?.();
         // Whether that node can run what the task needs for this one, as it says now; its own check at each hand-over
@@ -952,14 +953,14 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
       promptSnippet: "update_automation — pause, resume, remove or edit an automation by id",
       execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
         const intentId = typeof params.intentId === "string" ? params.intentId.trim() : "";
-        if (intentId === "") return { text: "intentId is required; call list_automations to see the ids." };
+        if (intentId === "") return refused("INTENT_ID_REQUIRED", "intentId is required; call list_automations to see the ids.", "Call list_automations for the ids.");
         const change: AutomationChange = {};
         // What a delivering automation says leaves this machine, so only its owner changes it. Anyone may quiet it.
         const held = getPersistentIntent(deps.db, intentId);
         const quieting = (params.change === "pause" || params.change === "remove") &&
           ["summary", "match", "goal", "message"].every((key) => params[key] === undefined);
         if (held?.envelope?.deliveryTargets !== undefined && !quieting && ownerAsking(deps) === undefined) {
-          return { text: "Not changed: it sends to a channel, so only the owner, asking in their own message, can change it. It can be paused or removed." };
+          return refused("OWNER_ONLY", "Not changed: it sends to a channel, so only the owner, asking in their own message, can change it. It can be paused or removed.", "Pause or remove it, or ask the owner to change it.");
         }
         if (params.change === "pause") change.state = "paused";
         else if (params.change === "resume") change.state = "active";
@@ -967,7 +968,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         if (typeof params.summary === "string" && params.summary.trim() !== "") change.summary = params.summary.trim();
         if (params.match !== undefined) {
           const match = readMatch(params.match);
-          if (!match.ok) return { text: match.text };
+          if (!match.ok) return refused("INVALID_AUTOMATION", match.text, "Correct what the message names and call again.");
           change.match = match.match;
         }
         const newGoal = typeof params.goal === "string" ? params.goal.trim() : "";
@@ -975,11 +976,11 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         const listed = listAutomations({ db: deps.db }, deps.principalId).find((entry) => entry.intent.intentId === intentId);
         const current = listed?.intent;
         if (newGoal !== "" || newMessage !== "") {
-          if (current === undefined) return { text: `There is no automation ${intentId}.` };
+          if (current === undefined) return refused("AUTOMATION_NOT_FOUND", `There is no automation ${intentId}.`, "Call list_automations for the ids.");
           const action = current.do;
           if (action.kind === "task" && newGoal !== "") change.do = { ...action, goal: newGoal };
           else if (action.kind === "remind" && newMessage !== "") change.do = { ...action, message: newMessage };
-          else return { text: action.kind === "task" ? "a task automation is edited with goal" : "a reminder is edited with message" };
+          else return refused("WRONG_EDIT_FIELD", action.kind === "task" ? "a task automation is edited with goal" : "a reminder is edited with message", "Call again with that field.");
         }
         return { text: changeAutomation(deps, intentId, change).text };
       },
@@ -1053,11 +1054,11 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
       },
       promptSnippet: "allow_peer_tasks — let a paired node run its tasks here, in named folders only; stop withdraws it",
       execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
-        if (deps.principalId !== owner) return { text: "Only this node's owner can let another node run work here." };
+        if (deps.principalId !== owner) return refused("OWNER_ONLY", "Only this node's owner can let another node run work here.", "Ask the owner to do it.");
         const peer = typeof params.peer === "string" ? params.peer.trim() : "";
-        if (!confirmedPeer(deps.db, peer)) return { text: `${peer || "That"} is not a paired node; call list_peers to see them.` };
+        if (!confirmedPeer(deps.db, peer)) return refused("UNKNOWN_PEER", `${peer || "That"} is not a paired node; call list_peers to see them.`, "Call list_peers.");
         const { dataDir } = deps;
-        if (params.stop !== true && dataDir === undefined) return { text: "This node cannot let another node run work here from this place." };
+        if (params.stop !== true && dataDir === undefined) return refused("DELEGATION_UNAVAILABLE", "This node cannot let another node run work here from this place.", "Tell the user this machine cannot grant it.");
         const work: PeerWorkDeps = {
           db: deps.db,
           identity: { nodeId: deps.nodeId, ownerPrincipalId: owner, fingerprint: deps.fingerprint ?? "" },
@@ -1072,14 +1073,14 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           return { text: left === undefined ? `${peer} was not allowed to run work here.` : `${peer} may no longer run work here.${describeWorkLeft(left)}` };
         }
         const resources = readResources(params, ownedResources(deps.ownedRoots()));
-        if (!resources.ok) return { text: resources.text };
+        if (!resources.ok) return refused("INVALID_RESOURCES", resources.text, "Ask the user which folders, and pass them.");
         if (resources.resources.length === 0) {
-          return { text: "name the folders or repositories that node's work may use here; ask the user which" };
+          return refused("RESOURCES_REQUIRED", "name the folders or repositories that node's work may use here; ask the user which", "Ask the user which folders, and pass them.");
         }
         const effects = readEffects(params);
-        if (!effects.ok) return { text: effects.text };
+        if (!effects.ok) return refused("INVALID_EFFECTS", effects.text, "Pass only effects that can be given.");
         const fileBytes = readMaxArtifactBytes(params.maxArtifactBytes, true);
-        if (!fileBytes.ok) return { text: fileBytes.text };
+        if (!fileBytes.ok) return refused("INVALID_LIMIT", fileBytes.text, "Correct what the message names and call again.");
         const allowed = allowPeerWork(work, {
           peerNodeId: peer,
           conversationId: deps.conversationId,
@@ -1089,7 +1090,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         });
         if (!allowed.ok) {
           const say = ownerHostText({ db: deps.db, identity: { ownerPrincipalId: owner } });
-          return { text: allowed.holdsData === undefined ? `Not allowed: ${allowed.message}` : say.delegation.holdsClarkData(allowed.holdsData) };
+          return refused("NOT_ALLOWED", allowed.holdsData === undefined ? `Not allowed: ${allowed.message}` : say.delegation.holdsClarkData(allowed.holdsData), "Tell the user it was not allowed and why.");
         }
         const files =
           fileBytes.bytes === undefined || fileBytes.bytes === 0

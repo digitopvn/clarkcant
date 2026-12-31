@@ -331,7 +331,7 @@ describe("the credential card request_secret builds", () => {
       consumer: Array.from({ length: 11 }, (_, index) => `command:c${String(index)}`).join(","),
     });
     expect(many.hostCard).toBeUndefined();
-    expect(many.text).toContain("tối đa 10");
+    expect(many.text).toContain("at most 10");
 
     const long = await request({ name: "token", label: "x", description: "x", consumer: `command:${"c".repeat(200)}` });
     expect(long.hostCard).toBeUndefined();
@@ -431,7 +431,7 @@ describe("the cards run_command builds", () => {
     const answer = (await runCommandTool("ask").execute({ command })) as ToolAnswer;
     expect(answer.hostCard).toBeUndefined();
     expect(answer.text).toContain("4000");
-    expect(answer.text).toContain("Không có gì được chạy");
+    expect(answer.text).toContain("Nothing was run");
     expect(approvalCount()).toBe(0);
   });
 });

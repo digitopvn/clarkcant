@@ -11,6 +11,7 @@ import { recordAppIntentEvent } from "@clarkcant/core";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 
 import { type NoticeOperationOutcome, type NoticeOperationServices, performNoticeOperation } from "./notice-operations.ts";
+import { refused } from "./tool-outcome.ts";
 
 /**
  * Acting on a notice from the conversation: "mark that read", "try the failed work again", "undo that dismissal".
@@ -69,16 +70,16 @@ export function createActOnNoticeTool(deps: ActOnNoticeToolDeps): ToolDefinition
     execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
       const noticeId = typeof params.noticeId === "string" ? params.noticeId.trim() : "";
       const action = typeof params.action === "string" ? params.action : "";
-      if (noticeId === "" || noticeId.length > 128) return { text: "A noticeId from read_inbox is needed. Nothing was changed." };
+      if (noticeId === "" || noticeId.length > 128) return refused("NOTICE_ID_REQUIRED", "A noticeId from read_inbox is needed. Nothing was changed.", "Call read_inbox for the id.");
       // `update` is not in the list the model is given, but a model can name it anyway: it goes to the node like any
       // other, which refuses it for an agent (`PERSON_ONLY`) and records that it was asked.
       if (!isNoticeOperation(action)) {
-        return { text: `"${action}" is not a notice action; use one of ${MACHINE_NOTICE_OPERATION_IDS.join(", ")}. Nothing was changed.` };
+        return refused("UNKNOWN_ACTION", `"${action}" is not a notice action; use one of ${MACHINE_NOTICE_OPERATION_IDS.join(", ")}. Nothing was changed.`, "Call with one of the listed actions.");
       }
       let until: string | undefined;
       if (action === "snooze") {
         const resolved = resolveSnoozeUntil(params, Date.parse(deps.now()));
-        if (!resolved.ok) return { text: `${resolved.message}. Nothing was changed.` };
+        if (!resolved.ok) return refused("NOTICE_NOT_RESOLVED", `${resolved.message}. Nothing was changed.`, "Call read_inbox and name one notice.");
         until = resolved.until;
       }
 
@@ -104,7 +105,7 @@ export function createActOnNoticeTool(deps: ActOnNoticeToolDeps): ToolDefinition
         );
       } catch {
         // The cause stays on the node: it names storage or install internals, which is nothing the model can act on.
-        return { text: `Could not ${action} that notice: the node failed while doing it. Nothing is known to have changed; the user can try from the inbox.` };
+        return refused("NOTICE_ACTION_FAILED", `Could not ${action} that notice: the node failed while doing it. Nothing is known to have changed; the user can try from the inbox.`, "Ask the user to try from the inbox.");
       }
       return { text: describeNoticeOperation(outcome) };
     },

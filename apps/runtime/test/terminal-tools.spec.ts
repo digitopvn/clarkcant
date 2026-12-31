@@ -182,7 +182,7 @@ describe("opening a terminal", () => {
     const answer = await open.execute({ command: "touch file", run: true });
     expect(runs).toEqual([]);
     expect(prefills).toEqual(["touch file"]);
-    expect(answer.text).toContain("Đừng nói là đã chạy");
+    expect(answer.text).toContain("Do not say it ran");
   });
 
   it("opens nothing when the policy refuses the command", async () => {
@@ -197,7 +197,7 @@ describe("opening a terminal", () => {
     const { open } = tools();
     const answer = await open.execute({ cwd: "/" });
     expect(answer.hostBlocks).toBeUndefined();
-    expect(answer.text).toContain("ngoài các thư mục");
+    expect(answer.text).toContain("outside the folders");
   });
 
   it("refuses a directory this node does not own", async () => {
@@ -237,7 +237,7 @@ describe("running in an open terminal", () => {
     const { run, runs, prefills } = tools();
     for (const command of ["ls\tfoo", "echo \u001b[31m", "rm -rf x\u0015ls"]) {
       const answer = await run.execute({ terminalId: "term_1", command });
-      expect(answer.text).toContain("ký tự điều khiển");
+      expect(answer.text).toContain("control characters");
     }
     expect(runs).toEqual([]);
     expect(prefills).toEqual([]);
@@ -246,7 +246,7 @@ describe("running in an open terminal", () => {
   it("says the person is typing instead of claiming it ran", async () => {
     const { run } = tools({}, { runResult: () => ({ status: "typing" }) });
     const answer = await run.execute({ terminalId: "term_1", command: "git status" });
-    expect(answer.text).toContain("đang gõ dở");
+    expect(answer.text).toContain("code=PERSON_TYPING");
   });
 
   it("only prefills in a shell that cannot say where it is or when a command ends", async () => {
@@ -254,7 +254,7 @@ describe("running in an open terminal", () => {
     const answer = await run.execute({ terminalId: "term_1", command: "git status" });
     expect(runs).toEqual([]);
     expect(prefills).toEqual(["git status"]);
-    expect(answer.text).toContain("Đừng nói là đã chạy");
+    expect(answer.text).toContain("Do not say it ran");
   });
 
   it("hands the model credential-shaped output redacted, and paths as they are", async () => {
@@ -282,9 +282,9 @@ describe("running in an open terminal", () => {
     const { run, read, runs } = tools({}, { conversationId: "conv_a", info: { conversationId: "conv_b" } });
     const ran = await run.execute({ terminalId: "term_1", command: "ls" });
     expect(runs).toEqual([]);
-    expect(ran.text).toContain("Không có terminal");
+    expect(ran.text).toContain("code=TERMINAL_NOT_FOUND");
     expect((await read.execute({})).text).not.toContain("term_1");
-    expect((await read.execute({ terminalId: "term_1" })).text).toContain("trong hội thoại này");
+    expect((await read.execute({ terminalId: "term_1" })).text).toContain("in this conversation");
   });
 
   it("says a terminal is missing rather than guessing another one", async () => {
@@ -300,6 +300,6 @@ describe("reading terminals", () => {
     const { read } = tools();
     const answer = await read.execute({});
     expect(answer.text).toContain("term_1");
-    expect(answer.text).toContain("ở prompt");
+    expect(answer.text).toContain("at the prompt");
   });
 });

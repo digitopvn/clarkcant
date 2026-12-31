@@ -20,11 +20,13 @@ import { type Database } from "@clarkcant/storage";
 
 import {
   decideInstallCapabilityApproval,
+  findInstallApprovalRequest,
   installPackage,
   listPendingCapabilityApprovals,
   packageInstallDepsOf,
+  type GapAsk,
 } from "../application/package-install.ts";
-import { decideInstallApproval, isInstallApproval } from "../application/install-approval.ts";
+import { decideInstallApproval, isInstallApproval, type InstallApprovalDecisionOutcome } from "../application/install-approval.ts";
 import { changePackageAndConnection } from "../application/package-change.ts";
 import { turnOffPackageInstructions } from "../application/package-instructions.ts";
 import { installedListing, listedName } from "../application/installed-listing.ts";
@@ -55,6 +57,8 @@ export interface PackageRouteDeps {
   };
   request: GatewayRequest;
   segments: string[];
+  /** Told when the person answered a question a capability gap raised, so that conversation goes on. */
+  gapAnswered?: (answered: { approvalId: string; packageId: string; gap: GapAsk; answer: InstallApprovalDecisionOutcome }) => void;
 }
 
 /**
@@ -424,6 +428,11 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
         decidingPrincipal,
         seenOperationDigest: digest,
       });
+      // Only the call that settled the question carries the conversation on: a replay or a second press does not.
+      const asked = findInstallApprovalRequest(runtime.db, runtime.identity.nodeId, approvalId);
+      if (asked?.gap !== undefined && answered.settled === true) {
+        deps.gapAnswered?.({ approvalId, packageId: asked.packageId, gap: asked.gap, answer: answered });
+      }
       if (!answered.ok) return fail(answered.status, answered.code, answered.message);
       if (answered.decision === "denied") {
         return json(200, { decision: "denied", packageId: answered.packageId, version: answered.version });

@@ -130,23 +130,23 @@
     },
     {
       "path": "system-architecture.md",
-      "bytes": 219643,
-      "sha256": "611fa8ead9cc3f659217a1d0947b05cb98fcb76792acbb4c5359474827472598"
+      "bytes": 220141,
+      "sha256": "b37a3c066ff28114ca02f3a7e3f33aff7be4d114bb3b7383bbd0819082144509"
     },
     {
       "path": "system-architecture.vi.md",
-      "bytes": 269581,
-      "sha256": "f2823c92cfc5009b6f8d9a35ee957c080766841187437986a88662a99b13e616"
+      "bytes": 270286,
+      "sha256": "ae54bfb01a710b40b901a7706d7cc89261c0c95e40578d4cbff2f7d68ee70a96"
     },
     {
       "path": "widget-development.md",
-      "bytes": 382555,
-      "sha256": "9351c729beaf80f44bdc52e20e39807de3f4a268abb84a7b4bda125c8fbf7e50"
+      "bytes": 382639,
+      "sha256": "a47fd45029d84e92d54d2cd943474ee9348fff1ab5fa19263a68e864f11cb47a"
     },
     {
       "path": "widget-development.vi.md",
-      "bytes": 465884,
-      "sha256": "2063ce263cb1df3f60879dc446438e7da4fc7026a31747eaedeb0cda438060a9"
+      "bytes": 465981,
+      "sha256": "873c20120b1a2266ea83f7c375c93a5e8d45722b4c51f406ce3db38c280832b6"
     },
     {
       "path": "widgets-and-extensions.md",

@@ -2,6 +2,7 @@ import { type FeedbackRequest, type Instant, feedbackRequestSchema } from "@clar
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 
 import { type FeedbackServices, composeFeedback } from "./application/product-feedback.ts";
+import { refused } from "./tool-outcome.ts";
 
 /**
  * `report_feedback`: a bug report or a feature request about ClarkCant itself, from a sentence or from voice (#510).
@@ -97,11 +98,11 @@ export function createFeedbackTool(input: FeedbackToolDeps): ToolDefinition {
       const parsed = feedbackRequestSchema.safeParse({ ...fields, source });
       if (!parsed.success) {
         const issue = parsed.error.issues[0];
-        return { text: `The report is not valid: ${issue?.path.join(".") || "report"}: ${issue?.message ?? "invalid"}. Nothing was prepared or filed.` };
+        return refused("INVALID_REPORT", `The report is not valid: ${issue?.path.join(".") || "report"}: ${issue?.message ?? "invalid"}. Nothing was prepared or filed.`, "Correct the field named and call again.");
       }
       const request: FeedbackRequest = parsed.data;
       const composed = await composeFeedback(input.services(), { request, conversationId: input.conversationId, at: now });
-      if (!composed.ok) return { text: `${composed.text} Nothing was prepared or filed.` };
+      if (!composed.ok) return refused("REPORT_REFUSED", `${composed.text} Nothing was prepared or filed.`, "Tell the user nothing was filed.");
       const [card] = composed.blocks;
       return {
         text:
