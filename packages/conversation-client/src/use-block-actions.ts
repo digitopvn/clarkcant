@@ -1070,6 +1070,7 @@ export function useBlockActions({
 
   /** The model picker a `/model` card draws and a sign-in offers next. */
   const modelPicker = useModelPickerPort(client, t);
+  const readImprovements = useCallback(() => client.improvements(), [client]);
 
   /** Rows of a `/develop` card asking for a folder's path in words, and why (`FolderEntryReason`). */
   const [folderEntries, setFolderEntries] = useState<Record<string, FolderEntryReason>>({});
@@ -1307,6 +1308,7 @@ export function useBlockActions({
           return rest;
         }),
       ...modelPicker,
+      readImprovements,
     }),
     [
       addFiles,
@@ -1317,6 +1319,7 @@ export function useBlockActions({
       client,
       timeline,
       modelPicker,
+      readImprovements,
       answeredFeedbackCards,
       client,
       conversationId,

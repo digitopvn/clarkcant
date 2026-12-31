@@ -40,6 +40,7 @@ export * from "./peer-allowances.ts";
 export * from "./task-artifacts.ts";
 export * from "./task-routes.ts";
 export * from "./jobs.ts";
+export * from "./improvement-evidence.ts";
 export * from "./conversation-deletion.ts";
 export * from "./package-connections.ts";
 export * from "./package-data-sources.ts";

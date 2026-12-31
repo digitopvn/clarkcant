@@ -28,6 +28,7 @@ import type {
   CompositionSourceRows,
   ConnectionStatus,
   DecisionProviderId,
+  ImprovementsResponse,
   DecisionProviderSelection,
   DecisionProviderView,
   GitObservationBinding,
@@ -1893,6 +1894,11 @@ export class GatewayClient {
   /** Asked before a pinned view reads itself again on its own; the node holds the bound. */
   refreshPin(conversationId: string, pinId: string): Promise<PinRefreshAnswer> {
     return this.#call("POST", `/conversations/${conversationId}/pins/${pinId}/refresh`, {});
+  }
+
+  /** What keeps going wrong and what might help, worked out by the node when asked. */
+  improvements(): Promise<ImprovementsResponse> {
+    return this.#call("GET", "/improvements");
   }
 
   capabilities(): Promise<{ capabilities: { ref: string; summary: string; usable: boolean; blockedReason?: string }[] }> {    return this.#call("GET", "/capabilities");

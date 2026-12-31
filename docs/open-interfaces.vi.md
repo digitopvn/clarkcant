@@ -270,6 +270,16 @@ Một truy vấn chỉ đọc trên những gì node đã biết, dành cho ch�
 - Quan hệ giữa các mục (tài nguyên nào cung cấp gì) chưa được lưu hay trả về, ngoài `provides` và `location`.
 - Chưa tìm: tài nguyên khác của máy, công cụ dòng lệnh cục bộ, plugin, skill hay MCP server bên trong runtime agent khác, endpoint MCP/WebMCP, tài liệu OpenAPI, registry của công cụ dòng lệnh và Internet. Tag và branch git chưa được phân giải thành commit.
 
+### Việc gì có thể làm tốt hơn
+
+Host tính các điểm yếu lặp lại từ bản ghi của chính nó khi được hỏi, dành cho chủ node. `/improvements` hoặc câu "xem đề xuất cải thiện" trong ô soạn tin, `clarkcant improvements` và route này trả cùng một câu trả lời. Việc đọc không lưu gì, không đổi gì và không hỏi model.
+
+| Method | Đường dẫn | Kết quả |
+|---|---|---|
+| GET | `/improvements` | `{ version, checkedAt, windowDays, hypotheses }`, tối đa 10. Mỗi mục có `signal`, `subject`, `evidence` (`count` trên `total`, from, to, tối đa 10 id bản ghi), `confidence` (lượng bằng chứng), `finding` và `proposedChange`. |
+
+Các dấu hiệu và ngưỡng nằm ở [adaptive-substrate.vi.md](adaptive-substrate.vi.md).
+
 ### Không gian làm việc, cảnh và tham chiếu
 
 Một không gian làm việc gồm các cảnh, và mỗi cảnh sắp xếp những thứ nằm ở nơi khác: một cuộc trò chuyện, một tác vụ, một
@@ -2639,6 +2649,7 @@ các tệp cục bộ theo một hợp đồng mở, còn `backup` và `status -
 | `clarkcant read <id> [--window latest\|oldest] [--after <n>] [--before <n>] [--limit <n>]` | một trang hội thoại, mặc định là trang mới nhất |
 | `clarkcant inbox` | những gì đang chờ bạn và các thông báo; approval được quyết định trong ứng dụng |
 | `clarkcant capabilities [từ khóa] [--limit n]` | những gì đang có có thể giúp với các từ đó |
+| `clarkcant improvements` | việc gì hay bị lỗi và nên đổi gì |
 | `clarkcant work [--all] [-c <id>]` / `work stop <workId>` | công việc chạy nền, hoặc dừng một việc |
 | `clarkcant answer <conversationId> <questionId> [text] [--option <id>]... [--yes \| --no]` | trả lời câu hỏi Clark đã hỏi, được ghi nhận là do chương trình trả lời. Trong shell do Clark mở, lệnh bị từ chối và không gửi gì |
 | `clarkcant stop` | dừng khẩn cấp; việc tự động và tác vụ mới chờ đến khi được cho chạy lại |

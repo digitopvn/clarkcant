@@ -74,6 +74,7 @@ const NOTES: Record<SlashCommand, Record<Locale, string>> = {
   memory: { vi: "Mở phần Bộ nhớ", en: "Open Memory" },
   usage: { vi: "Xem mức dùng và giới hạn của nhà cung cấp", en: "See usage and provider limits" },
   policy: { vi: "Xem và thu hồi các quyền đã nhớ", en: "See and revoke remembered permissions" },
+  improvements: { vi: "Xem việc gì hay trục trặc và nên đổi gì", en: "See what keeps going wrong and what might help" },
   capabilities: { vi: "Xem thứ gì đang có có thể giúp: /capabilities lịch", en: "See what is here that could help: /capabilities calendar" },
 };
 
@@ -241,6 +242,8 @@ export async function answerSlashCommand(
       return automationsAnswer(services, input.conversationId, say, card);
     case "projects":
       return projectsAnswer(services, say, card);
+    case "improvements":
+      return improvementsAnswer(say, card);
   }
 }
 
@@ -634,6 +637,24 @@ function projectsAnswer(services: SlashServices, say: Say, card: CardOf): SlashC
       ...(roots.length === 0 ? {} : { detail: clip(say(`Thư mục được phép: ${roots.join(", ")}`, `Approved folders: ${roots.join(", ")}`), 2000) }),
       rows,
       empty: say("Chưa lập chỉ mục dự án nào.", "No projects are indexed yet."),
+    }),
+  };
+}
+
+/**
+ * `/improvements`: what the host noticed recurring in its own records. The message keeps none of it: the card reads the
+ * list when it is drawn, so deleting the records it came from deletes it here too. The card has no buttons on purpose: a
+ * proposal changes nothing, and acting on one goes through the same controls as anything else.
+ */
+function improvementsAnswer(say: Say, card: CardOf): SlashCommandAnswer {
+  return {
+    text: say("Đây là danh sách những gì nhận thấy có thể làm tốt hơn, nếu có.", "This lists anything noticed that could work better."),
+    card: card("improvements", {
+      title: say("Điều có thể làm tốt hơn", "What could work better"),
+      detail: say("Đây chỉ là đề xuất. Chưa có gì được thay đổi.", "These are suggestions only. Nothing has been changed."),
+      rows: [],
+      picker: { kind: "improvements" },
+      empty: say("Danh sách được đọc khi mở trong ứng dụng.", "The list is read when this is open in the app."),
     }),
   };
 }
