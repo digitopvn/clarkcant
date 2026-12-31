@@ -361,12 +361,11 @@ export function capabilityGraphProviders(services: CapabilityGraphServices, now:
     };
   });
 
-  const directory = provider("directory", ["directory"], now, async (query) => {
+  const directory = provider("directory", ["directory"], now, async () => {
     const installed = new Set(listInstalledPackages(installDeps).map((entry) => entry.packageId));
-    const { listings, problems } = await directoryListings({ env: process.env, dataDir }, installed, query.budget);
+    const { listings, incomplete } = directoryListings({ env: process.env, dataDir }, installed);
     return {
-      // Feed labels and failure reasons are text from outside, and the note reaches the model.
-      ...(problems === undefined ? {} : { note: text(problems, 300, "a directory could not be read") }),
+      ...(incomplete === 0 ? {} : { note: `${String(incomplete)} directory sources could not be read from their saved copy` }),
       drafts: listings.map((listing): Draft => ({
         ...listing,
         source: "directory",
