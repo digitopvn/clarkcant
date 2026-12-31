@@ -393,7 +393,9 @@ export type PlacedInputs =
 
 /** What a run may touch, decided from the task before a worker exists. */
 type RootPlan =
-  | { ok: true; read: string[]; write: string[]; repositories: string[]; scoped: boolean }
+  | { ok: true; read: string[]; write: string[]; repositories: string[]; scoped: boolean;
+      /** For a standing run: where each named repository was found to lead. */
+      checkedRepositories?: ReadonlyMap<string, string> }
   | { ok: false; refusal: DispatchRefusal };
 
 export interface TaskDispatcher {
@@ -1440,7 +1442,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       const made =
         deps.worktreesDir === undefined
           ? ({ ok: false, refusal: { code: "no-worktree-place" } } as const)
-          : await ensureManagedWorktree({ repoPath: repository, worktreesDir: deps.worktreesDir(), taskId: job.taskId,
+          : await ensureManagedWorktree({ repoPath: repository, checkedPath: checked.checkedRepositories?.get(repository),
+              worktreesDir: deps.worktreesDir(), taskId: job.taskId,
               ...(edit ? { git: draftGit, freshAt: edit.head, pinnedBranch: edit.pinnedBranch, signal: stopped }
                 : gallery ? { git: draftGit, freshAt: gallery.head, signal: stopped } : checkout) });
       if (!made.ok) {
@@ -2042,7 +2045,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
     // A standing run is followed to where its paths lead now and held to what the request was given. Its worker gets
     // those real folders, so a link pointed elsewhere afterwards changes nothing it may touch. A repository keeps the
-    // name the task records, which its worktree and diff go by.
+    // name the task records, which its worktree and diff go by, while git is run in the folder checked here.
     const origin = task.origin;
     const envelope = origin?.kind === "persistent" ? getPersistentIntent(deps.conductor.db, origin.intentId)?.envelope : undefined;
     let widened: string | undefined;
@@ -2053,11 +2056,14 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       const folders = real.filter((resource) => resource.kind === "folder");
       plan.read = folders.map((resource) => resource.path);
       plan.write = folders.filter((resource) => resource.access === "write").map((resource) => resource.path);
+      plan.checkedRepositories = new Map(resources.flatMap((resource, index) =>
+        resource.kind === "repository" ? [[resource.path, real[index]!.path] as const] : []));
     }
     // An owned folder reached through a link owns where it leads too.
     const roots = deps.ownedRoots();
     const owned = ownedResources([...roots, ...roots.map((root) => (root === undefined ? root : resolvedFolder(root)))]);
-    const outsideOwnership = widened ?? [...plan.read, ...plan.repositories].find((root) => containingRoot(owned, root) === undefined);
+    const outsideOwnership = widened ?? [...plan.read, ...plan.repositories]
+      .find((root) => containingRoot(owned, plan.checkedRepositories?.get(root) ?? root) === undefined);
     if (outsideOwnership !== undefined) {
       return {
         ok: false,
