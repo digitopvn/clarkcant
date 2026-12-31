@@ -21,6 +21,8 @@ import {
   type PackageGeneration,
   type PackageManifest,
   type Principal,
+  type ReachExpansionPlan,
+  type TurnOrigin,
   type AppIntentLocale,
 } from "@clarkcant/contracts";
 import {
@@ -619,6 +621,21 @@ interface InstallOptions {
    * Refused unless that is exactly what there is to do (`newPartsOf`). Only the person's own surface passes it.
    */
   turnOnParts?: boolean;
+  /**
+   * Set when Clark asks for this install to close a capability gap. Adding something new is the person's to decide, so
+   * the question is asked even in a mode that would run the install; a refusing policy still refuses. Recorded with the
+   * question, so the answer carries the conversation on.
+   */
+  gap?: GapAsk;
+}
+
+/** What a capability-gap question was asked for, and what the person's answer is bound to. */
+export interface GapAsk {
+  conversationId: string;
+  /** The model's sentence for what it is trying to do. Untrusted text: redacted and bounded before it is stored. */
+  goal: string;
+  origin?: TurnOrigin;
+  plan: ReachExpansionPlan;
 }
 
 /**
@@ -930,7 +947,9 @@ async function installHolding(
   const decision =
     approved !== undefined && asked.kind === "ask"
       ? { kind: "execute" as const, reason: "the person approved this install", audit: true }
-      : asked;
+      : options.gap !== undefined && approved === undefined && asked.kind === "execute"
+        ? { kind: "ask" as const, reason: "Clark asks before it adds a new package to close a gap" }
+        : asked;
 
   if (decision.kind === "deny") {
     return { kind: "refused", status: 403, code: "POLICY_REFUSED", message: decision.reason };
@@ -958,6 +977,8 @@ async function installHolding(
       const asked = findInstallApprovalRequest(runtime.db, runtime.identity.nodeId, row.approval_id);
       return (
         (asked?.turnOnParts === true) === (turningOn !== undefined) &&
+        // A gap question carries its conversation on when answered, so only the same conversation's is the same question.
+        asked?.gap?.conversationId === options.gap?.conversationId &&
         approvalSourceRefusal({ packageId, version, origin, askedSourceId: asked?.sourceId }) === undefined &&
         (localDigest === undefined || asked?.localDigest === localDigest)
       );
@@ -995,6 +1016,7 @@ async function installHolding(
           ...(options.consentScope === undefined ? {} : { consentScope: options.consentScope }),
           ...(origin === undefined ? {} : { sourceId: origin.id }),
           ...(turningOn === undefined ? {} : { turnOnParts: true }),
+          ...(options.gap === undefined ? {} : { gap: options.gap }),
           result: "asked",
         });
         return created.approvalId;
@@ -1375,6 +1397,8 @@ export interface InstallApprovalEvent {
   sourceId?: string;
   /** Set when the question was about turning on parts of the installed version; see `InstallOptions.turnOnParts`. */
   turnOnParts?: boolean;
+  /** Set on the question Clark raised to close a capability gap; see `GapAsk`. */
+  gap?: GapAsk;
   result: InstallApprovalResult;
   code?: string;
   generationId?: string;
@@ -1430,6 +1454,7 @@ export function findInstallApprovalRequest(
   consentScope?: string;
   sourceId?: string;
   turnOnParts?: boolean;
+  gap?: GapAsk;
 } | undefined {
   const row = oneRow<{ document: string }>(
     db,
@@ -1451,6 +1476,7 @@ export function findInstallApprovalRequest(
     ...(event.consentScope === undefined ? {} : { consentScope: event.consentScope }),
     ...(typeof event.sourceId === "string" ? { sourceId: event.sourceId } : {}),
     ...(event.turnOnParts === true ? { turnOnParts: true } : {}),
+    ...(event.gap === undefined ? {} : { gap: event.gap }),
   };
 }
 

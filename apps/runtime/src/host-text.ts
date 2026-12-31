@@ -538,6 +538,7 @@ export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   find_project: "Find the project folder",
   find_runtime: "Find what is running",
   find_capabilities: "Find what could help",
+  request_capability: "Ask to add a capability",
   inspect_ui: "Look at the interface",
   invoke_capability: "Use something a package offers",
   list_automations: "View automations",

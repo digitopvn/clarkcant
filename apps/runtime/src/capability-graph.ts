@@ -384,18 +384,18 @@ function fold(value: string): string {
 
 const FILLER = new Set(["the", "and", "for", "with", "can", "help", "what", "that", "this", "from", "cho", "voi", "cua", "gi", "toi", "giup", "duoc", "cai", "nao", "la", "to", "a", "an", "of"]);
 
-function words(value: string): string[] {
+export function needWords(value: string): string[] {
   return fold(value).split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 1 && !FILLER.has(word));
 }
 
 /** Candidates that match the need, best first. `*` or a need with no usable word lists everything. */
 function matching(candidates: readonly CapabilityCandidate[], query: CapabilityQuery): { candidate: CapabilityCandidate; score: number }[] {
-  const wanted = [...new Set(words(query.need))];
+  const wanted = [...new Set(needWords(query.need))];
   const refs = new Set<CapabilityRef>(query.capabilityRefs ?? []);
   const all = wanted.length === 0 && refs.size === 0;
   return candidates
     .map((candidate) => {
-      const named = new Set(words(`${candidate.title} ${candidate.summary} ${(candidate.provides ?? []).join(" ")}`));
+      const named = new Set(needWords(`${candidate.title} ${candidate.summary} ${(candidate.provides ?? []).join(" ")}`));
       const exact = (candidate.provides ?? []).some((ref) => refs.has(ref)) ? 100 : 0;
       return { candidate, score: exact + wanted.filter((word) => named.has(word)).length };
     })

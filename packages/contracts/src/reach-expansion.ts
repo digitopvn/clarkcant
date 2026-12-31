@@ -124,8 +124,11 @@ export const acquisitionPlanSchema = z
     /** What is installed or connected, in a form the host verifies before using it. Required when a step installs. */
     acquisition: acquisitionSourceSchema.optional(),
     location: acquisitionLocationSchema.optional(),
-    /** The capabilities the option would make usable. */
-    provides: z.array(capabilityRefSchema).min(1).max(REACH_EXPANSION_LIST_MAX),
+    /**
+     * The capabilities the option would make usable. Empty when what is acquired does not say before it is fetched (a
+     * package listing names no capability); the verifiable source is then what identifies it.
+     */
+    provides: z.array(capabilityRefSchema).max(REACH_EXPANSION_LIST_MAX),
     actions: z.array(acquisitionActionSchema).min(1).max(REACH_EXPANSION_LIST_MAX),
     reach: acquisitionReachSchema,
     trustLane: riskLaneSchema,
@@ -136,6 +139,13 @@ export const acquisitionPlanSchema = z
         code: "custom",
         path: ["acquisition"],
         message: "an option that installs something names the verifiable source it installs from",
+      });
+    }
+    if (plan.acquisition === undefined && plan.provides.length === 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["provides"],
+        message: "an option with no verifiable source says which capabilities it provides",
       });
     }
   });
@@ -198,7 +208,7 @@ export const reachConsentSchema = z
     taskId: taskIdSchema.optional(),
     acquisition: acquisitionSourceSchema.optional(),
     location: acquisitionLocationSchema.optional(),
-    provides: z.array(capabilityRefSchema).min(1).max(REACH_EXPANSION_LIST_MAX),
+    provides: z.array(capabilityRefSchema).max(REACH_EXPANSION_LIST_MAX),
     /** The kinds of step the person saw. A later step of another kind is a new question. */
     steps: z.array(acquisitionStepKindSchema).min(1).max(4),
     reach: acquisitionReachSchema,

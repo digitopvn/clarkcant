@@ -54,6 +54,7 @@ import { handleAttachmentRoutes } from "./routes/attachments.ts";
 import { handlePreviewRoutes } from "./routes/previews.ts";
 import { handlePreferenceRoutes } from "./routes/preferences.ts";
 import { handlePackageRoutes } from "./routes/packages.ts";
+import { resumeAfterGapDecision } from "./capability-gap-resume.ts";
 import { handleWidgetPlacementRoute } from "./routes/widget-placement.ts";
 import { handleConnectionCallback, handleConnectionRoutes } from "./routes/package-connections.ts";
 import { handleThemeRoutes } from "./routes/themes.ts";
@@ -512,7 +513,17 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   if (connectionResponse !== undefined) return connectionResponse;
   const placementResponse = handleWidgetPlacementRoute({ services, request, segments });
   if (placementResponse !== undefined) return placementResponse;
-  const packageResponse = await handlePackageRoutes({ services, request, segments });
+  const packageResponse = await handlePackageRoutes({
+    services,
+    request,
+    segments,
+    // Not awaited: the turn that follows may run for minutes, and the person's answer is already recorded.
+    gapAnswered: (answered) => {
+      void resumeAfterGapDecision(services, answered).catch((cause: unknown) => {
+        process.stderr.write(`capability gap: could not carry the conversation on: ${cause instanceof Error ? cause.message : String(cause)}\n`);
+      });
+    },
+  });
   if (packageResponse !== undefined) return packageResponse;
   const widgetDevResponse = await handleWidgetDevRoutes({ services, request, segments });
   if (widgetDevResponse !== undefined) return widgetDevResponse;
