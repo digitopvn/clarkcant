@@ -20,10 +20,11 @@ import { feedbackPrepareRequestSchema, feedbackPublishRequestSchema } from "../f
 import { effectReconcileRequestSchema, effectReconcileResponseSchema, inboxReadRequestSchema, inboxResponseSchema, inboxSnoozeRequestSchema, inboxSummarySchema, inboxUnreadRequestSchema, noticeOperationRequestSchema } from "../inbox.ts";
 import { forgetProjectRequestSchema, memoryEditRequestSchema, memoryImportResultSchema, memoryRevisionListSchema, memoryWriteRequestSchema, memoryFileSchema, learnedNameWriteRequestSchema, learnedNameEditRequestSchema } from "../memory-learning.ts";
 import { pairingInviteAnswerSchema, pairingJoinAnswerSchema, peerAllowanceAnswerSchema, peerAllowanceRequestSchema } from "../pairing-code.ts";
+import { capabilityGraphResponseSchema } from "../capability-discovery.ts";
 import { changelogViewSchema } from "../release-notes.ts";
 import { resourceReferenceRequestSchema, resourceReferenceUseSchema } from "../resource-references.ts";
 import { savedToolCloneRequestSchema, savedToolCreateRequestSchema, savedToolDraftRequestSchema, savedToolEditRequestSchema, savedToolImportRequestSchema, savedToolOfferRequestSchema, savedToolOpenRequestSchema, savedToolPreviewRequestSchema, savedToolRestoreRequestSchema, savedToolUndoRequestSchema, savedToolVariantRequestSchema } from "../saved-tools.ts";
-import { signalInputSchema } from "../signals.ts";
+import { automationStateRequestSchema, signalInputSchema } from "../signals.ts";
 import { suggestionsResponseSchema } from "../suggestions.ts";
 import { gitObservationResponseSchema, readmeGalleryResponseSchema, readmeReviewResponseSchema, readmeUndoResponseSchema, selectedPatchResponseSchema, selectedPatchReviewResponseSchema, messageRecordSchema, websitePreviewBinding, gitObservationBindingSchema, selectedPatchRequestSchema, readmeReviewBindingSchema } from "../surfaces.ts";
 import { webSessionExchangeSchema, webSignInCodeRequestSchema } from "../web-session.ts";
@@ -119,6 +120,7 @@ export const API_OPERATIONS: readonly ApiOperation[] = [
   { method: "post", path: "/signals/github", request: jsonObject, responses: { "200": { schema: z.union([z.looseObject({ pong: z.boolean() }), z.looseObject({ ignored: z.string() }), z.looseObject({ signalId: z.string(), duplicate: z.boolean() })]) }, "202": { schema: z.looseObject({ signalId: z.string(), duplicate: z.boolean() }) } } },
   { method: "post", path: "/signals/webhook/{source}", request: requests.signedWebhookBody, responses: { "200": { schema: z.union([z.looseObject({ ignored: z.boolean() }), z.looseObject({ signalId: z.string(), duplicate: z.boolean() })]) }, "202": { schema: z.looseObject({ signalId: z.string(), duplicate: z.boolean() }) } } },
   { method: "get", path: "/automations", responses: { "200": { schema: z.looseObject({ automations: z.array(z.looseObject({ intent: IntentShape2, recentRuns: z.array(RecentRunShape) })) }) } } },
+  { method: "post", path: "/automations/{intentId}/state", summary: "Pause, resume or remove an automation (person only)", request: automationStateRequestSchema, responses: { "200": { schema: z.looseObject({ intentId: z.string(), state: z.enum(["active", "paused", "removed"]) }) } } },
   { method: "get", path: "/composer/suggestions", query: queries.composerQuery, responses: { "200": { schema: composerSuggestionsResponseSchema } } },
   { method: "get", path: "/map-tiles", responses: { "200": { schema: MapTilePolicyViewShape } } },
   { method: "get", path: "/map-tiles/key", responses: { "200": { schema: z.looseObject({ key: z.looseObject({ origin: z.string().optional() }).nullable() }) } } },
@@ -160,6 +162,7 @@ export const API_OPERATIONS: readonly ApiOperation[] = [
   { method: "get", path: "/autonomy", summary: "How much Clark may do on its own", responses: { "200": { schema: z.looseObject({ settings: SettingShape, policy: PolicyShape, narrowing: z.array(z.looseObject({ id: z.string(), description: z.string() })) }) } } },
   { method: "post", path: "/autonomy", summary: "Change the autonomy settings (person only)", request: requests.autonomyBody, responses: { "200": { schema: z.looseObject({ ok: z.boolean(), settings: SettingShape, policy: PolicyShape, applies: z.string() }) } } },
   { method: "get", path: "/capabilities", summary: "The capabilities registered on this node", responses: { "200": { schema: z.looseObject({ capabilities: z.array(CapabilitySummaryShape) }) } } },
+  { method: "get", path: "/capabilities/graph", summary: "What already known here could help with a need", query: queries.capabilityGraphQuery, responses: { "200": { schema: capabilityGraphResponseSchema } } },
   { method: "get", path: "/model-pool", summary: "The pool of models kept", responses: { "200": { schema: z.looseObject({ pool: z.looseObject({ profiles: z.array(ProfileShape) }), currentAlias: z.string().optional(), checked: z.array(z.union([z.looseObject({ ok: z.literal(true), alias: z.string() }), z.looseObject({ ok: z.literal(false), message: z.string(), alias: z.string() })])) }) } } },
   { method: "post", path: "/model-pool", summary: "Write the model pool", request: requests.modelPoolBody, responses: { "200": { schema: z.looseObject({ ok: z.boolean(), pool: z.looseObject({ profiles: z.array(ProfileShape) }) }) } } },
   { method: "post", path: "/model-pool/cycle", summary: "Move to the next enabled model", noBody: true, responses: { "200": { schema: z.looseObject({ alias: z.string(), provider: z.string(), modelId: z.string(), applies: z.string(), previous: z.string().optional(), ok: z.boolean() }) } } },

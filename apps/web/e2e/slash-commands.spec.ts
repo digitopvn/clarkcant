@@ -363,3 +363,15 @@ test.describe("in English", () => {
     await expect(settings).toHaveCount(0);
   });
 });
+
+test("/automations and /processes answer with cards, and a whole sentence asks the same", async ({ page }) => {
+  await openApp(page);
+  await send(page, "/processes");
+  await expect(lastCard(page, "processes")).toBeVisible({ timeout: 20_000 });
+  await send(page, "show my automations");
+  await expect(lastCard(page, "automations")).toBeVisible({ timeout: 20_000 });
+  await send(page, "/projects");
+  await expect(lastCard(page, "projects")).toBeVisible({ timeout: 20_000 });
+  await send(page, "/inbox");
+  await expect(page.getByRole("dialog")).toBeVisible({ timeout: 20_000 });
+});

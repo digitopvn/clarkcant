@@ -41,6 +41,7 @@ import {
   nowInstant,
   openMiniAppSchema,
   parseSlashCommand,
+  sentenceSlashCommand,
   parseTimelinePageQuery,
   pinRefreshPolicyRequestSchema,
   semanticProposalSchema,
@@ -1493,7 +1494,8 @@ async function readSentMessage(
   const openMiniApp = openMiniAppSchema.safeParse(input.openMiniApp).data;
 
   // A slash command is the host's to answer, before any sentence matching: `/new` is a command, never a sentence.
-  const slash = parseSlashCommand(text);
+  // A whole sentence asking for one of the list commands is that command, without a model.
+  const slash = parseSlashCommand(text) ?? (input.origin === "person" && !attachedFiles ? sentenceSlashCommand(text) : undefined);
   // A bare `/background` has no request to be about the files, so it gets its usage hint like any other command.
   if (slash !== undefined && slash.command === "background" && slash.argument !== "" && attachedFiles) {
     return { kind: "message", attachmentRefs: attachments.refs };

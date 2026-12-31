@@ -1,4 +1,13 @@
-import { machineSurfaceOf, parseModelPool, personOnlyRefusal, validateProfileAgainstCatalogue } from "@clarkcant/contracts";
+import {
+  type Instant,
+  capabilityGraphResponseSchema,
+  capabilitySourceSchema,
+  machineSurfaceOf,
+  parseModelPool,
+  personOnlyRefusal,
+  validateProfileAgainstCatalogue,
+} from "@clarkcant/contracts";
+import { z } from "zod";
 import {
   autonomySettingsFromPolicy,
   listCapabilitySummaries,
@@ -7,6 +16,7 @@ import {
 import { credentialNames } from "@clarkcant/storage";
 import { nowInstant } from "@clarkcant/contracts";
 
+import { queryCapabilityGraph } from "../capability-graph.ts";
 import { DEFAULT_NARROWING, readAutonomySettings, saveAutonomySettings } from "../autonomy-settings.ts";
 import { cycleModelPool, readCurrentAlias, readModelPool, selectModelProfile, writeModelPool } from "../model-registry.ts";
 import { availableCredentials, credentialSources } from "../readiness.ts";
@@ -17,6 +27,12 @@ import { type NodeServices } from "../services.ts";
 import { storeModelChoice } from "../application/model-choice.ts";
 import { clarkVersion, readChangelog } from "../application/changelog.ts";
 import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, readJson } from "./http.ts";
+
+const capabilityGraphQuery = z.object({
+  need: z.string().max(500).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  furthest: capabilitySourceSchema.optional(),
+});
 
 /**
  * The node's own description, and the configuration a person sets on it.
@@ -35,6 +51,7 @@ export interface NodeRouteDeps {
   services: Pick<
     NodeServices,
     "runtime" | "model" | "currentModel" | "modelCatalogue" | "extensions" | "piSettings" | "turnControl" | "providerAuth"
+    | "conductor" | "serviceHost" | "skills" | "codingAgents" | "projects"
   >;
   request: GatewayRequest;
   segments: string[];
@@ -185,6 +202,15 @@ export async function handleNodeRoutes(deps: NodeRouteDeps): Promise<GatewayResp
       policy: saved.stored,
       applies: "the next command this node runs",
     });
+  }
+
+  // The resource and capability graph, for the owner only: a paired node is answered by `/peers/capabilities`.
+  if (segments.length === 2 && segments[0] === "capabilities" && segments[1] === "graph" && request.method === "GET") {
+    const asked = capabilityGraphQuery.safeParse(request.query);
+    if (!asked.success) return fail(400, "INVALID_SCHEMA", "need is at most 500 characters, limit is from 1 to 100, and furthest is a discovery source");
+    const { need, limit, furthest } = asked.data;
+    const answer = await queryCapabilityGraph(deps.services, { need, limit, furthestSource: furthest }, () => new Date().toISOString() as Instant);
+    return { ...json(200, capabilityGraphResponseSchema.parse(answer)), cache: "no-store" };
   }
 
   if (segments.length === 1 && segments[0] === "capabilities" && request.method === "GET") {

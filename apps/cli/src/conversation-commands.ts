@@ -1,5 +1,6 @@
 import {
   AGENT_SHELL_VARIABLE,
+  type CapabilityGraphResponse,
   MACHINE_SURFACE_HEADER,
   type InboxResponse,
   type MessageBlock,
@@ -185,5 +186,30 @@ export async function answerCommand(context: CommandContext): Promise<number> {
     ),
   ) as { note?: string };
   context.print(answered, () => `Answered. Read the reply with: clarkcant read ${conversationId}`);
+  return 0;
+}
+
+/** `clarkcant capabilities [words…]`: what is already known on the node that could help, from the same query Clark asks. */
+export async function capabilitiesCommand(context: CommandContext): Promise<number> {
+  const need = context.rest.join(" ").trim();
+  const limit = value(context.flags, "limit");
+  const query = new URLSearchParams();
+  if (need !== "") query.set("need", need);
+  if (limit !== undefined) query.set("limit", limit);
+  const asked = query.toString();
+  const answer = context.expectOk(
+    await context.call("GET", `/capabilities/graph${asked === "" ? "" : `?${asked}`}`),
+  ) as CapabilityGraphResponse;
+  context.print(answer, () => {
+    const rows = answer.candidates.map(
+      (candidate) => `${candidate.source}  ${candidate.form}  ${candidate.availability}  ${candidate.title}  (${candidate.provenance.origin}, ${candidate.provenance.trust})`,
+    );
+    const silent = answer.providers.filter((report) => report.state === "failed" || report.state === "timed-out" || report.note !== undefined);
+    return [
+      rows.length === 0 ? "Nothing known on this node matches." : rows.join("\n"),
+      ...(answer.matched > rows.length ? [`${String(answer.matched - rows.length)} more not listed (--limit, at most 100).`] : []),
+      ...silent.map((report) => `not complete: ${report.providerId.replace("dprov_", "")}: ${report.note ?? report.state}`),
+    ].join("\n");
+  });
   return 0;
 }

@@ -58,7 +58,7 @@ import { type PeerCapabilityAnswer, capabilityWarning, describePeerCapabilities 
 import { containingRoot, ownedResources } from "./preflight.ts";
 import { GITHUB_SELF_LOGINS_PREFERENCE, GITHUB_SIGNAL_PATH, githubSelfLogins } from "./routes/github-signals.ts";
 import type { ProjectFinderDeps } from "./project-finder.ts";
-import { namedTimerFields, namedTimerProject, ownerProjectRequest, ownerWords } from "./scheduled-project-scope.ts";
+import { boundProjectRequest, namedTimerFields, namedTimerProject, ownerProjectRequest, ownerWords } from "./scheduled-project-scope.ts";
 import { WEBHOOK_SIGNAL_PATH_PREFIX } from "./routes/webhook-signals.ts";
 import type { TaskDispatcher } from "./task-dispatch.ts";
 
@@ -193,7 +193,10 @@ function readSchedule(raw: unknown, now: () => Instant): { ok: true; schedule?: 
     const bound = (value: unknown, edge: "start" | "end") => {
       if (typeof value !== "string" || typeof timezone !== "string") return value;
       const zoned = zonedBound(value, timezone, edge);
-      return Number.isNaN(Date.parse(zoned)) ? zoned : new Date(zoned).toISOString();
+      // Never hand an unreadable bound to Date.parse: it still finds a date in the text, in the node's own zone.
+      if (zoned.startsWith("unreadable:")) return "unreadable";
+      const at = Date.parse(zoned);
+      return Number.isNaN(at) ? "unreadable" : new Date(at).toISOString();
     };
     const calendar = calendarScheduleSchema.safeParse({
       rrule, timezone,
@@ -543,7 +546,7 @@ function projectRequest(deps: AutomationToolDeps, schedule: AutomationSchedule |
   return { version: 1 as const, messageId };
 }
 
-export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[] {
+function handing(deps: AutomationToolDeps) {
   const serviceDeps = { db: deps.db, nodeId: deps.nodeId, now: deps.now, newId: deps.newId };
   const owner = deps.ownerPrincipalId ?? deps.principalId;
   const fingerprint = deps.fingerprint;
@@ -592,6 +595,85 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
       },
     };
   };
+  return { serviceDeps, owner, delegationDeps, handOver };
+}
+
+/**
+ * Pause, resume, remove or edit one automation, with everything that goes with it: a handed task's grant withdrawn or
+ * written again, a scheduled project's owner check, and the service told to look again. The one path for the agent's
+ * tool and the person's own button.
+ */
+export function changeAutomation(
+  deps: AutomationToolDeps,
+  intentId: string,
+  change: AutomationChange,
+  /** `personPressed`: the owner's own button on the person-only route, never a model's call. */
+  pressed: { personPressed?: boolean } = {},
+): { ok: boolean; text: string } {
+  const { serviceDeps, delegationDeps, handOver } = handing(deps);
+  const listed = listAutomations({ db: deps.db }, deps.principalId).find((entry) => entry.intent.intentId === intentId);
+  const current = listed?.intent;
+  if (Object.keys(change).length === 0) return { ok: false, text: "Nothing to change: pass change, summary, match, goal or message." };
+
+  if (current?.namedProject && change.state === "paused" && (change.do || change.match)) {
+    return { ok: false, text: "Pause the project timer and edit its instructions separately." };
+  }
+  // Resume changes nothing about what runs, so the owner's press keeps the request the schedule was bound to.
+  const resumedByPerson = pressed.personPressed === true && change.state === "active" && !change.do && !change.match &&
+    current?.localProjectRequest !== undefined &&
+    boundProjectRequest(deps, current.conversationId, deps.principalId, current.localProjectRequest.messageId);
+  if (resumedByPerson) change.localProjectRequest = current?.localProjectRequest;
+  if (!resumedByPerson && current?.localProjectRequest && change.state !== "removed" && change.state !== "paused") {
+    const request = current.conversationId === deps.conversationId &&
+      projectRequest(deps, current.schedule, change.do ?? current.do);
+    if (!request) return { ok: false, text: "Change this scheduled project from its original conversation as the local owner." };
+    if (change.do || change.match || change.state) change.localProjectRequest = request;
+  }
+  if (current?.localProjectRequest && change.state === "paused" && !change.do && !change.match) {
+    change.localProjectRequest = current.localProjectRequest;
+  }
+
+  // A task another node runs goes under its own grant: paused or removed, that grant is withdrawn on both nodes;
+  // resumed, a new one is written, with the same limits, since a withdrawn grant is never live again.
+  const handedTask = current?.do.kind === "task" && current.do.executor !== undefined ? { ...current.do, executor: current.do.executor } : undefined;
+  const resuming = handedTask !== undefined && change.state === "active" && current?.state === "paused";
+  const limits = handedTask?.grantId === undefined ? undefined : getGrant(deps.db, handedTask.grantId)?.budget;
+  const regranted = resuming
+    ? handOver(handedTask, { maxWallClockMs: limits?.maxWallClockMs, maxArtifactBytes: limits?.maxArtifactBytes })
+    : undefined;
+  if (regranted !== undefined && !regranted.ok) return { ok: false, text: `Not resumed: ${regranted.text}` };
+  if (regranted !== undefined) change.do = { ...(change.do ?? handedTask), grantId: regranted.grantId } as IntentAction;
+
+  const updated = updateAutomation({ db: deps.db, nodeId: deps.nodeId, now: deps.now, newId: deps.newId }, {
+    intentId,
+    principalId: deps.principalId,
+    change,
+  });
+  if (!updated.ok) return { ok: false, text: `Not changed: ${updated.message}` };
+  if (regranted !== undefined && !regranted.send()) {
+    updateAutomation(serviceDeps, { intentId, principalId: deps.principalId, change: { state: "paused" } });
+    return { ok: false, text: `Not resumed: ${handedTask?.executor ?? ""} can no longer be handed work, so it stays paused.` };
+  }
+  if (handedTask?.grantId !== undefined && (updated.intent.state === "paused" || updated.intent.state === "removed")) {
+    const reason = updated.intent.state === "removed" ? "the automation it was written for was removed" : "the automation it was written for was paused";
+    if (withdrawGrant(delegationDeps(), handedTask.grantId, reason)) deps.kickDelivery?.();
+  }
+  deps.kick?.();
+  if (updated.intent.state === "active" && current?.localProjectRequest && current.schedule && "at" in current.schedule &&
+      !current.nextFireAt && updated.intent.localProjectRevision !== current.localProjectRevision) {
+    return { ok: true, text: "Changed. This one-time timer already fired. Any waiting run will be cancelled. Set a new timer to run the edited task." };
+  }
+  return {
+    ok: true,
+    text:
+      updated.intent.state === "removed"
+        ? `Removed ${intentId}; it will not run again.`
+        : `Changed.\n${describe(updated.intent, current?.localProjectRequest && listed ? listed.recentRuns : [])}`,
+  };
+}
+
+export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[] {
+  const { serviceDeps, owner, handOver } = handing(deps);
 
   return [
     {
@@ -869,57 +951,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           else if (action.kind === "remind" && newMessage !== "") change.do = { ...action, message: newMessage };
           else return { text: action.kind === "task" ? "a task automation is edited with goal" : "a reminder is edited with message" };
         }
-        if (Object.keys(change).length === 0) return { text: "Nothing to change: pass change, summary, match, goal or message." };
-
-        if (current?.namedProject && change.state === "paused" && (change.do || change.match)) {
-          return { text: "Pause the project timer and edit its instructions separately." };
-        }
-        if (current?.localProjectRequest && change.state !== "removed" && change.state !== "paused") {
-          const request = current.conversationId === deps.conversationId &&
-            projectRequest(deps, current.schedule, change.do ?? current.do);
-          if (!request) return { text: "Change this scheduled project from its original conversation as the local owner." };
-          if (change.do || change.match || change.state) change.localProjectRequest = request;
-        }
-        if (current?.localProjectRequest && change.state === "paused" && !change.do && !change.match) {
-          change.localProjectRequest = current.localProjectRequest;
-        }
-
-        // A task another node runs goes under its own grant: paused or removed, that grant is withdrawn on both nodes;
-        // resumed, a new one is written, with the same limits, since a withdrawn grant is never live again.
-        const handedTask = current?.do.kind === "task" && current.do.executor !== undefined ? { ...current.do, executor: current.do.executor } : undefined;
-        const resuming = handedTask !== undefined && change.state === "active" && current?.state === "paused";
-        const limits = handedTask?.grantId === undefined ? undefined : getGrant(deps.db, handedTask.grantId)?.budget;
-        const regranted = resuming
-          ? handOver(handedTask, { maxWallClockMs: limits?.maxWallClockMs, maxArtifactBytes: limits?.maxArtifactBytes })
-          : undefined;
-        if (regranted !== undefined && !regranted.ok) return { text: `Not resumed: ${regranted.text}` };
-        if (regranted !== undefined) change.do = { ...(change.do ?? handedTask), grantId: regranted.grantId } as IntentAction;
-
-        const updated = updateAutomation({ db: deps.db, nodeId: deps.nodeId, now: deps.now, newId: deps.newId }, {
-          intentId,
-          principalId: deps.principalId,
-          change,
-        });
-        if (!updated.ok) return { text: `Not changed: ${updated.message}` };
-        if (regranted !== undefined && !regranted.send()) {
-          updateAutomation(serviceDeps, { intentId, principalId: deps.principalId, change: { state: "paused" } });
-          return { text: `Not resumed: ${handedTask?.executor ?? ""} can no longer be handed work, so it stays paused.` };
-        }
-        if (handedTask?.grantId !== undefined && (updated.intent.state === "paused" || updated.intent.state === "removed")) {
-          const reason = updated.intent.state === "removed" ? "the automation it was written for was removed" : "the automation it was written for was paused";
-          if (withdrawGrant(delegationDeps(), handedTask.grantId, reason)) deps.kickDelivery?.();
-        }
-        deps.kick?.();
-        if (updated.intent.state === "active" && current?.localProjectRequest && current.schedule && "at" in current.schedule &&
-            !current.nextFireAt && updated.intent.localProjectRevision !== current.localProjectRevision) {
-          return { text: "Changed. This one-time timer already fired. Any waiting run will be cancelled. Set a new timer to run the edited task." };
-        }
-        return {
-          text:
-            updated.intent.state === "removed"
-              ? `Removed ${intentId}; it will not run again.`
-              : `Changed.\n${describe(updated.intent, current?.localProjectRequest && listed ? listed.recentRuns : [])}`,
-        };
+        return { text: changeAutomation(deps, intentId, change).text };
       },
     },
     {

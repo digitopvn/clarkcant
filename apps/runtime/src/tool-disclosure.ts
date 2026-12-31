@@ -108,13 +108,13 @@ export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
     about: "developing a widget from a folder, placing an installed widget or using its actions",
   },
   packages: {
-    tools: ["search_directory", "manage_package", "invoke_capability"],
+    tools: ["search_directory", "manage_package", "invoke_capability", "find_capabilities"],
     hints: [
       "package", "packages", "gói", "tim goi", "extension", "extensions", "marketplace", "marketplaces", "capability",
       "capabilities", "plugin", "plugins", "skill", "skills", "tien ich", "phan mo rong", "kho widget", "chợ widget",
-      "go cai", "uninstall", "update", "cap nhat",
+      "go cai", "uninstall", "update", "cap nhat", "what can help", "cong cu nao", "kha nang",
     ],
-    about: "searching the marketplace for packages, managing installed packages or running their capabilities",
+    about: "finding what could help with a need, searching the marketplace for packages, managing installed packages or running their capabilities",
   },
   feedback: {
     tools: ["report_feedback"],
