@@ -46,6 +46,11 @@ export function ownerWords(deps: LocalNode, conversationId: string, ownerPrincip
   return message?.origin === "person" ? personTextOf([message], deps.nodeId) : undefined;
 }
 
+/** Whether the message a schedule was bound to still says the owner asked for it. */
+export function boundProjectRequest(deps: LocalNode, conversationId: string, ownerPrincipalId: string, messageId: string): boolean {
+  return ownerMessage(deps, conversationId, ownerPrincipalId, messageId) !== undefined;
+}
+
 const TIMER_FIELDS = new Set(["summary", "action", "goal", "project", "schedule", "allowedEffects", "match"]);
 
 /** A local timer cannot set GitHub preferences or grant work to another machine. */

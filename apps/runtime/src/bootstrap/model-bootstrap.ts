@@ -31,6 +31,7 @@ import {
 import { type BrowserTaskToolDeps, personTextOf } from "../browser-task-tool.ts";
 import { acceptedHomepageTarget } from "../homepage-launch.ts";
 import { contextPlannerFromEnv } from "../context-planner.ts";
+import { queryCapabilityGraph } from "../capability-graph.ts";
 import { readInbox } from "../inbox.ts";
 import { whichWorkQuestion } from "../work-cancellation.ts";
 import { type InteractionDeps } from "../interactions.ts";
@@ -618,6 +619,9 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           forgotten: () => deps.services().memorySessions.refresh(),
         },
         jobs: { ownerPrincipalId: deps.services().runtime.identity.ownerPrincipalId, conversationId: turn.conversationId },
+        // "What could help with this?" goes to the same graph query the route and `/capabilities` ask.
+        findCapabilities: (ask) =>
+          queryCapabilityGraph(deps.services(), { ...ask, reason: "capability-missing" }, () => instantSchema.parse(new Date().toISOString())),
         // "Anything waiting for me?" is answered from the same read the inbox panel makes, at the moment it is asked.
         inbox: () => readInbox(deps.services(), instantSchema.parse(new Date().toISOString())),
         // "Dismiss that", "try it again", said to either agent: the same action the inbox's own buttons and routes take.

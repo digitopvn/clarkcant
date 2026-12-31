@@ -8,7 +8,7 @@
 const REPLAYABLE = new Set([
   "search_history", "read_attachment", "inspect_ui", "show_changelog", "show_view", "read_inbox", "read_context",
   "find_project", "find_runtime", "search_files", "search_directory", "terminal_read", "list_work", "where_is_work",
-  "list_automations", "list_peers", "list_conversations", "read_conversation", "node_status",
+  "list_automations", "list_peers", "list_conversations", "read_conversation", "node_status", "find_capabilities",
 ]);
 
 /** Tools whose `action: "list"` only reads. */

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { artifactLibraryQuerySchema } from "../artifact-library.ts";
+import { CAPABILITY_SOURCES } from "../capability-discovery.ts";
 import { TIMELINE_PAGE_DEFAULT_LIMIT, TIMELINE_PAGE_MAX_LIMIT } from "../timeline-window.ts";
 
 /**
@@ -15,6 +16,11 @@ const wholeFrom = (min: number) => z.int().min(min).optional();
 export const webSessionsEndQuery = z.object({ keep: z.enum(["current"]).optional() });
 export const eventsQuery = z.object({
   after: z.string().max(100).optional().describe("The same cursor as Last-Event-ID, for a client that cannot set the header."),
+});
+export const capabilityGraphQuery = z.object({
+  need: z.string().max(500).optional(),
+  limit: z.int().min(1).max(100).optional(),
+  furthest: z.enum(CAPABILITY_SOURCES).optional(),
 });
 export const changelogQuery = z.object({ since: z.string().max(40).optional() });
 export const timelineQuery = z.object({

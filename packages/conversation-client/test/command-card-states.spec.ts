@@ -678,3 +678,41 @@ describe("the terminal's state", () => {
     expect(terminalNotice({ ...attached, exited: true })).toBe("exited");
   });
 });
+
+describe("a row whose press changed what it lists", () => {
+  const card = (resumable?: false): CommandCard => ({
+    ...CARD,
+    command: "automations",
+    rows: [
+      {
+        rowId: "int_1",
+        label: "Stand up",
+        badge: { text: "on", tone: "success" },
+        actions: [
+          { actionId: "toggle", label: "Pause", action: { kind: "set-automation", intentId: "int_1", state: "paused", ...(resumable === false ? { resumable } : {}) } },
+          { actionId: "remove", label: "Remove", action: { kind: "set-automation", intentId: "int_1", state: "removed" } },
+        ],
+      },
+    ],
+  });
+  const draw = (block: CommandCard, commandAction: Record<string, CommandActionState>): string =>
+    renderToStaticMarkup(createElement(CommandCardBlock, { block, t: en, actions: { onCommandAction: () => undefined, commandAction } as BlockActions }));
+  const done = (now: "paused" | "removed" | "stopped"): CommandActionState => ({ status: "done", message: "ok", now, attempt: 1 });
+
+  it("shows the new badge and only the buttons that still apply", () => {
+    const paused = draw(card(), { "card_1/int_1/toggle": done("paused") });
+    expect(paused).toContain("Resume");
+    expect(paused).not.toContain(">Pause<");
+    expect(paused).toContain(">paused<");
+    expect(draw(card(false), { "card_1/int_1/toggle": done("paused") })).not.toContain("Resume");
+    const removed = draw(card(), { "card_1/int_1/remove": done("removed") });
+    expect(removed).not.toContain("<button");
+    expect(removed).toContain(">removed<");
+    const stopped = draw(
+      { ...card(), rows: [{ rowId: "w", label: "job", badge: { text: "running", tone: "active" }, actions: [{ actionId: "stop", label: "Stop", action: { kind: "stop-work", workId: "work_1" } }] }] },
+      { "card_1/w/stop": done("stopped") },
+    );
+    expect(stopped).not.toContain("<button");
+    expect(stopped).toContain(">stopped<");
+  });
+});

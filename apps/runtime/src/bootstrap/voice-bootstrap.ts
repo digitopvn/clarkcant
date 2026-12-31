@@ -9,7 +9,10 @@ import {
   VOICE_PROGRESS_VERSION,
   describeAppIntent,
   messageIdSchema,
+  parseSlashCommand,
   redactSecrets,
+  sentenceSlashCommand,
+  type SlashCommand,
   voicePromptFor,
 } from "@clarkcant/contracts";
 import { type ConductorOutcome, handleUserMessage, recordAppIntentEvent } from "@clarkcant/core";
@@ -67,6 +70,7 @@ import { rememberedTurn } from "../memory-forget-turn.ts";
 import { correctHeardName } from "../learned-names.ts";
 import { agentsNamedIn } from "../coding-agents/discovery.ts";
 import { appendHostReply } from "../routes/conversations.ts";
+import { answerSlashCommand, slashCommandBlocks } from "../application/slash-commands.ts";
 import { spokenSymbolTurn } from "../spoken-symbol-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
 import { symbolEditAttempt } from "../symbol-edit-scope.ts";
@@ -439,6 +443,9 @@ function spokenLookupResult(outcome: ConductorOutcome, english: boolean): VoiceQ
 
 type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>>[0];
 
+/** The commands that only show or open something, so a spoken sentence may run them. The rest change things. */
+const SPOKEN_COMMANDS: readonly SlashCommand[] = ["sessions", "processes", "automations", "projects", "inbox", "memory", "policy"];
+
 /**
  * What a finished sentence does.
  *
@@ -466,6 +473,18 @@ export async function answerSpokenSentence(
   const progress = (event: VoiceProgress["event"]) => {
     if (turnId) onProgress?.({ type: "voice-progress", version: VOICE_PROGRESS_VERSION, conversationId, turnId, event });
   };
+  const listed = !voiceProject && !attachmentRefs?.length && !websiteReview ? parseSlashCommand(text) ?? sentenceSlashCommand(text) : undefined;
+  if (listed !== undefined && SPOKEN_COMMANDS.includes(listed.command)) {
+    const answer = await answerSlashCommand(services, {
+      principalId: services.runtime.identity.ownerPrincipalId, kind: "user", nodeId: services.runtime.identity.nodeId,
+    }, { conversationId, typed: listed, at: () => spokenAt as never });
+    appendHostReply(services, { conversationId, blocks: slashCommandBlocks(answer), at: spokenAt as never });
+    if (answer.appIntent !== undefined && onAppIntent !== undefined) {
+      services.hostControl.expect(answer.appIntent);
+      onAppIntent(answer.appIntent);
+    }
+    return { reply: answer.text, recordedMessages: 1 };
+  }
   const clarification = voiceProject ? undefined : imageClarification(text, attachmentRefs);
   // Another client can open a new retry while this sentence waits. An ordinary
   // acknowledgement of a verified result cannot answer that later prompt.
