@@ -2,6 +2,7 @@ import {
   AGENT_SHELL_VARIABLE,
   type CapabilityGraphResponse,
   MACHINE_SURFACE_HEADER,
+  type ImprovementsResponse,
   type InboxResponse,
   type MessageBlock,
   isHostWrittenMessage,
@@ -186,6 +187,17 @@ export async function answerCommand(context: CommandContext): Promise<number> {
     ),
   ) as { note?: string };
   context.print(answered, () => `Answered. Read the reply with: clarkcant read ${conversationId}`);
+  return 0;
+}
+
+/** `clarkcant improvements`: what keeps going wrong and what might help. Reading it changes nothing. */
+export async function improvementsCommand(context: CommandContext): Promise<number> {
+  const answer = context.expectOk(await context.call("GET", "/improvements")) as ImprovementsResponse;
+  context.print(answer, () =>
+    answer.hypotheses.length === 0
+      ? `Nothing has recurred often enough in the last ${String(answer.windowDays)} days to suggest a change.`
+      : answer.hypotheses.map((hypothesis) => `${hypothesis.finding}\n  ${hypothesis.proposedChange}`).join("\n"),
+  );
   return 0;
 }
 

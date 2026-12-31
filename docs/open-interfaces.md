@@ -265,6 +265,16 @@ One read-only query over what a node already knows, for its owner: registered ca
 - Relationships between entries (which resource provides what) are not stored or returned beyond `provides` and `location`.
 - Not searched yet: other host resources, local command-line tools, plugins, skills or MCP servers inside another agent runtime, MCP/WebMCP endpoints, OpenAPI documents, command-line package registries and the Internet. Git tags and branches are not resolved to commits.
 
+### What could work better
+
+The host works out recurring weaknesses from its own records when asked, for its owner. `/improvements` or "what keeps going wrong" in the composer, `clarkcant improvements` and this route give the same answer. Reading it stores nothing, changes nothing and asks no model.
+
+| Method | Path | Result |
+|---|---|---|
+| GET | `/improvements` | `{ version, checkedAt, windowDays, hypotheses }`, at most 10. Each has its `signal`, `subject`, `evidence` (`count` of `total`, from, to, at most 10 record ids), `confidence` (how much evidence), `finding` and `proposedChange`. |
+
+The signals and their thresholds are in [adaptive-substrate.md](adaptive-substrate.md).
+
 ### Workspace, scenes and references
 
 A workspace holds scenes, and a scene arranges things that live elsewhere: a conversation, a task, background work, a
@@ -2610,6 +2620,7 @@ with `node apps/cli/src/main.ts` or `pnpm clarkcant`.
 | `clarkcant read <id> [--window latest\|oldest] [--after <n>] [--before <n>] [--limit <n>]` | one page of a conversation, the newest unless another is asked for |
 | `clarkcant inbox` | what waits for you, and the notices; approvals are decided in the app |
 | `clarkcant capabilities [words] [--limit n]` | what is already here that could help with those words |
+| `clarkcant improvements` | what keeps going wrong and what might help |
 | `clarkcant work [--all] [-c <id>]` / `work stop <workId>` | background work, or stop one piece of it |
 | `clarkcant answer <conversationId> <questionId> [text] [--option <id>]... [--yes \| --no]` | answers a question Clark asked, recorded as given by a program. Refused, with nothing sent, in a shell Clark started |
 | `clarkcant stop` | emergency stop; new automations and tasks wait until resumed |

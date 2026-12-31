@@ -2,6 +2,7 @@ import {
   type Instant,
   capabilityGraphResponseSchema,
   capabilitySourceSchema,
+  improvementsResponseSchema,
   machineSurfaceOf,
   parseModelPool,
   personOnlyRefusal,
@@ -17,6 +18,7 @@ import { credentialNames } from "@clarkcant/storage";
 import { nowInstant } from "@clarkcant/contracts";
 
 import { queryCapabilityGraph } from "../capability-graph.ts";
+import { readImprovements } from "../improvements.ts";
 import { DEFAULT_NARROWING, readAutonomySettings, saveAutonomySettings } from "../autonomy-settings.ts";
 import { cycleModelPool, readCurrentAlias, readModelPool, selectModelProfile, writeModelPool } from "../model-registry.ts";
 import { availableCredentials, credentialSources } from "../readiness.ts";
@@ -211,6 +213,12 @@ export async function handleNodeRoutes(deps: NodeRouteDeps): Promise<GatewayResp
     const { need, limit, furthest } = asked.data;
     const answer = await queryCapabilityGraph(deps.services, { need, limit, furthestSource: furthest }, () => new Date().toISOString() as Instant);
     return { ...json(200, capabilityGraphResponseSchema.parse(answer)), cache: "no-store" };
+  }
+
+  // What keeps going wrong, worked out from this node's records when asked. Read only.
+  if (segments.length === 1 && segments[0] === "improvements" && request.method === "GET") {
+    const answer = readImprovements(deps.services, { at: nowInstant(), locale: ownerLocale(runtime) });
+    return { ...json(200, improvementsResponseSchema.parse(answer)), cache: "no-store" };
   }
 
   if (segments.length === 1 && segments[0] === "capabilities" && request.method === "GET") {

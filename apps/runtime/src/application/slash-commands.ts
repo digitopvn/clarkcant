@@ -25,6 +25,7 @@ import { type WorkView, nodeWork } from "../work-supervisor.ts";
 import { CHANGELOG_FALLBACK_URL, changelogCard, readChangelog } from "./changelog.ts";
 import { composeFeedback, feedbackComposeCard } from "./product-feedback.ts";
 import { usageCardBody } from "./usage-card.ts";
+import { readImprovements } from "../improvements.ts";
 import { capabilityRow } from "./capability-rows.ts";
 import { queryCapabilityGraph } from "../capability-graph.ts";
 import { boundProjectRequest } from "../scheduled-project-scope.ts";
@@ -74,6 +75,7 @@ const NOTES: Record<SlashCommand, Record<Locale, string>> = {
   memory: { vi: "Mở phần Bộ nhớ", en: "Open Memory" },
   usage: { vi: "Xem mức dùng và giới hạn của nhà cung cấp", en: "See usage and provider limits" },
   policy: { vi: "Xem và thu hồi các quyền đã nhớ", en: "See and revoke remembered permissions" },
+  improvements: { vi: "Xem việc gì hay trục trặc và nên đổi gì", en: "See what keeps going wrong and what might help" },
   capabilities: { vi: "Xem thứ gì đang có có thể giúp: /capabilities lịch", en: "See what is here that could help: /capabilities calendar" },
 };
 
@@ -241,6 +243,8 @@ export async function answerSlashCommand(
       return automationsAnswer(services, input.conversationId, say, card);
     case "projects":
       return projectsAnswer(services, say, card);
+    case "improvements":
+      return improvementsAnswer(services, input.at, locale, say, card);
   }
 }
 
@@ -634,6 +638,43 @@ function projectsAnswer(services: SlashServices, say: Say, card: CardOf): SlashC
       ...(roots.length === 0 ? {} : { detail: clip(say(`Thư mục được phép: ${roots.join(", ")}`, `Approved folders: ${roots.join(", ")}`), 2000) }),
       rows,
       empty: say("Chưa lập chỉ mục dự án nào.", "No projects are indexed yet."),
+    }),
+  };
+}
+
+/**
+ * `/improvements`: what the host noticed recurring in its own records. The card has no buttons on purpose: a proposal
+ * changes nothing, and acting on one goes through the same controls as anything else.
+ */
+function improvementsAnswer(services: SlashServices, at: () => Instant, locale: Locale, say: Say, card: CardOf): SlashCommandAnswer {
+  const answer = readImprovements(services, { at: at(), locale });
+  const days = String(answer.windowDays);
+  const shown = answer.hypotheses.length;
+  const nothing = say(
+    `Chưa thấy việc gì lặp lại đủ nhiều trong ${days} ngày qua để đề xuất.`,
+    `Nothing has recurred often enough in the last ${days} days to suggest a change.`,
+  );
+  const evidence = {
+    low: say("ít dữ liệu", "little evidence"),
+    medium: say("khá rõ", "some evidence"),
+    high: say("rõ", "strong evidence"),
+  } as const;
+  return {
+    text:
+      shown === 0
+        ? nothing
+        : say(`Có ${String(shown)} điều có thể làm tốt hơn.`, `${String(shown)} thing${shown === 1 ? "" : "s"} could work better.`),
+    card: card("improvements", {
+      title: say("Điều có thể làm tốt hơn", "What could work better"),
+      detail: say("Đây chỉ là đề xuất. Chưa có gì được thay đổi.", "These are suggestions only. Nothing has been changed."),
+      rows: answer.hypotheses.map((hypothesis) => ({
+        rowId: hypothesis.hypothesisId.slice(0, 160),
+        label: clip(hypothesis.finding, 300),
+        note: clip(hypothesis.proposedChange, 500),
+        badge: { text: evidence[hypothesis.confidence], tone: "neutral" as const },
+        actions: [],
+      })),
+      ...(shown === 0 ? { empty: nothing } : {}),
     }),
   };
 }

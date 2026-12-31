@@ -42,6 +42,8 @@ import { instantSchema } from "./primitives.ts";
  *
  * `/policy` lists the permissions the person asked to have remembered, each with a button that revokes it.
  *
+ * `/improvements` lists what keeps going wrong, with how often and what might help. It only reads; nothing is changed.
+ *
  * `/capabilities <words>` lists what is already known here that could help with those words (`/capabilities`: all of
  * it), each with where it came from and whether it is ready: the same query Clark's own `find_capabilities` asks.
  *
@@ -73,6 +75,7 @@ export const SLASH_COMMANDS = [
   "projects",
   "inbox",
   "memory",
+  "improvements",
 ] as const;
 export const slashCommandSchema = z.enum(SLASH_COMMANDS);
 export type SlashCommand = z.infer<typeof slashCommandSchema>;
@@ -87,6 +90,10 @@ const LIST_SENTENCES: readonly (readonly [SlashCommand, RegExp])[] = [
     /^(?:(?:show|list|open)(?: me)?(?: my| the)? (?:processes|running work|running jobs)|what(?: is|'s) running(?: now)?|(?:mở|xem|hiện|liệt kê)(?: các| danh sách)? (?:tiến trình|việc đang chạy)|(?:có )?việc gì đang chạy)$/u,
   ],
   ["automations", /^(?:(?:show|list|open)(?: me)?(?: my| the)? automations|(?:mở|xem|hiện|liệt kê)(?: các| danh sách)? (?:việc tự động|tự động hóa))$/u],
+  [
+    "improvements",
+    /^(?:what (?:could|should) (?:work|go) better|what keeps (?:going wrong|failing)|(?:show|list|open)(?: me)?(?: the)? improvements|(?:có )?(?:việc )?gì (?:nên|cần) cải thiện|(?:việc )?gì (?:hay|cứ) (?:bị lỗi|hỏng))$/u,
+  ],
   ["projects", /^(?:(?:show|list|open)(?: me)?(?: my| the)? projects|(?:mở|xem|hiện|liệt kê)(?: các| danh sách)? dự án(?: của (?:tui|tôi|mình))?)$/u],
 ];
 
