@@ -33,6 +33,7 @@ const INTERNAL: Readonly<Record<Locale, RegExp>> = {
 /** Each file of sentences, under `src/`. */
 const CATALOGUES = [
   "host-text.ts",
+  "improvement-text.ts",
   "notice-text.ts",
   "mesh-texts.ts",
   "task-settled-owner-text.ts",
