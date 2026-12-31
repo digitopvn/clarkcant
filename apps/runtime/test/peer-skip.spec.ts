@@ -635,7 +635,7 @@ describe("what the owner is told about messages given up on", () => {
     const out = peerLostNotice({ side: "out", peerNodeId: "node_b", through: 2, lost, workWords: () => '"Đọc báo cáo"', at }).body ?? "";
     expect(out).not.toContain("được chốt");
     expect(out).toContain("Không việc nào phải chốt lại vì các tin này.");
-    expect(out).toContain('cập nhật trạng thái của việc (việc "Đọc báo cáo"); tín hiệu.');
+    expect(out).toContain('cập nhật trạng thái của việc (việc "Đọc báo cáo"); tin báo sự kiện.');
   });
 });
 
@@ -726,7 +726,7 @@ describe("a message given up on, to a peer too old to take a skip", () => {
     // Both given-up messages, the refused notice and the signal behind it, are named once on each side.
     const told = noticesOn(a, `peer-lost:${peerB}:out:`);
     expect(told.map((row) => row.title)).toEqual(["2 tin gửi tới thiết bị khác đã bị bỏ"]);
-    expect(told[0]?.body).toContain("thông báo; tín hiệu");
+    expect(told[0]?.body).toContain("thông báo; tin báo sự kiện");
     expect(noticesOn(b, `peer-lost:${identityOf(a).nodeId}:in:`).map((row) => row.title)).toEqual(["2 tin từ thiết bị khác đã bị mất"]);
     // B took something again, so the pairing is no longer stuck, and the notice that said so goes.
     await waitUntil(() => noticesOn(a, "peer-stuck:")[0]?.dismissed_at !== null, "the stuck notice to go", explain);

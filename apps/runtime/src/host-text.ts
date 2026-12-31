@@ -786,11 +786,11 @@ const VI: HostText = {
       `Việc “${goal}” đang chạy thì Clark khởi động lại, nên kết quả của nó chưa rõ. Tui đã ghi việc này là “chưa rõ kết quả” và sẽ không tự chạy lại; hãy kiểm tra hoặc yêu cầu đối chiếu trước khi chạy tiếp.`,
   },
   automation: {
-    anySignal: "một tín hiệu",
+    anySignal: "một sự kiện",
     timer: "đến giờ đã hẹn",
     signal: (origin) => {
       if (origin.from === "webhook") return `tin mới từ nguồn “${origin.source}”`;
-      if (origin.from === "other") return "một tín hiệu mới";
+      if (origin.from === "other") return "một sự kiện mới";
       const thing = {
         issue: "issue", pull_request: "pull request", issue_comment: "bình luận ở issue", pull_request_review_comment: "bình luận rà soát",
         workflow_run: "lượt chạy workflow", check_suite: "lượt kiểm tra",
@@ -827,8 +827,8 @@ const VI: HostText = {
     noLiveGrant: (machine) => `không còn quyền nào đang hiệu lực cho phép ${machine} chạy việc này; hãy nhờ Clark thiết lập lại`,
     started: (summary, because, peer) =>
       `Việc tự động "${summary}" bắt đầu vì ${because} và đang chạy trên ${peer ?? "máy này"}.`,
-    deadSignalTitle: "Một tín hiệu không xử lý được",
-    deadSignal: (what) => `Clark nhận được ${what} nhưng thử nhiều lần vẫn không xử lý được. Tín hiệu được giữ lại và chưa có gì được chạy.`,
+    deadSignalTitle: "Có một sự kiện không xử lý được",
+    deadSignal: (what) => `Clark nhận được ${what} nhưng thử nhiều lần vẫn không xử lý được. Sự kiện được giữ lại và chưa có gì được chạy.`,
   },
   toolLabel: (_name, label) => label,
   questions: {
@@ -1372,11 +1372,11 @@ const EN: HostText = {
       `Clark restarted while task “${goal}” was running, so its outcome is unknown. I marked it “outcome unknown” and won't run it again on my own; check, or ask for a reconciliation, before carrying on.`,
   },
   automation: {
-    anySignal: "a signal",
+    anySignal: "an event",
     timer: "the scheduled time",
     signal: (origin) => {
       if (origin.from === "webhook") return `news from “${origin.source}”`;
-      if (origin.from === "other") return "a new signal";
+      if (origin.from === "other") return "a new event";
       const thing = {
         issue: "issue", pull_request: "pull request", issue_comment: "an issue comment", pull_request_review_comment: "a review comment",
         workflow_run: "a workflow run", check_suite: "a set of checks",
@@ -1413,8 +1413,8 @@ const EN: HostText = {
     noLiveGrant: (machine) => `no live grant lets ${machine} run it any more; ask Clark to set it up again`,
     started: (summary, because, peer) =>
       `The automation "${summary}" started because of ${because} and is running on ${peer ?? "this machine"}.`,
-    deadSignalTitle: "A signal could not be handled",
-    deadSignal: (what) => `Clark got ${what} but could not handle it after several tries. The signal is kept, and nothing ran.`,
+    deadSignalTitle: "An event could not be handled",
+    deadSignal: (what) => `Clark got ${what} but could not handle it after several tries. The event is kept, and nothing ran.`,
   },
   toolLabel: (name, label) => TOOL_LABELS_EN[name] ?? label,
   questions: {

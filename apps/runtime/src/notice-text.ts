@@ -269,11 +269,11 @@ const VI: NoticeText = {
   githubPolling: {
     title: (repository) => `Chưa theo dõi được ${repository}`,
     keepsFailing: (repository, failures) =>
-      `Chưa đọc được sự kiện GitHub của ${repository} sau ${String(failures)} lần thử. Clark vẫn thử lại, thưa dần, và các việc tự động về repository này chờ đến khi đọc được.`,
+      `Chưa đọc được sự kiện GitHub của ${repository} sau ${String(failures)} lần thử. Clark vẫn thử lại, thưa dần, và các việc tự động về kho mã này chờ đến khi đọc được.`,
     tokenRefused: (secretName, repository, status) =>
-      `GitHub từ chối khóa “${secretName}” khi Clark đọc sự kiện của ${repository} (${String(status)}): khóa có thể đã hết hạn hoặc không có quyền đọc repository này. Hãy nói với Clark để lưu lại khóa; Clark thử lại ngay khi có khóa mới.`,
+      `GitHub từ chối khóa “${secretName}” khi Clark đọc sự kiện của ${repository} (${String(status)}): khóa có thể đã hết hạn hoặc không có quyền đọc kho mã này. Hãy nói với Clark để lưu lại khóa; Clark thử lại ngay khi có khóa mới.`,
     refused: (repository, status) =>
-      `GitHub không cho Clark đọc sự kiện của ${repository} (${String(status)}). Nếu đây là repository riêng tư, hãy nói với Clark để lưu khóa GitHub cho việc theo dõi repository này; Clark thử lại ngay khi có khóa.`,
+      `GitHub không cho Clark đọc sự kiện của ${repository} (${String(status)}). Nếu đây là kho mã riêng tư, hãy nói với Clark để lưu khóa GitHub cho việc theo dõi kho mã này; Clark thử lại ngay khi có khóa.`,
   },
   dataFolder: {
     restoreFinished: {
@@ -318,8 +318,8 @@ const VI: NoticeText = {
       result: "kết quả của việc được giao",
       "artifact.offer": "tệp được gửi",
       "artifact.accept": "trả lời về tệp được gửi",
-      heartbeat: "tín hiệu giữ kết nối",
-      signal: "tín hiệu",
+      heartbeat: "lượt kiểm tra kết nối",
+      signal: "tin báo sự kiện",
       notice: "thông báo",
     },
     forTask: (work) => ` (việc ${work})`,
@@ -538,8 +538,8 @@ const EN: NoticeText = {
       result: "the result of a handed-over task",
       "artifact.offer": "a sent file",
       "artifact.accept": "an answer about a sent file",
-      heartbeat: "a keep-alive signal",
-      signal: "a signal",
+      heartbeat: "a connection check",
+      signal: "an event",
       notice: "a notice",
     },
     forTask: (work) => ` (${work})`,

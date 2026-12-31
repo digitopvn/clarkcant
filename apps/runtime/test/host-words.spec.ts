@@ -16,10 +16,10 @@ import { describe, expect, it } from "vitest";
 type Locale = "vi" | "en";
 
 const PARTS =
-  "nodes?|runtime|sessions?|capabilit(?:y|ies)|hosts?|leases?|preflight|payloads?|manifests?|schemas?|instances?|workers?|jev|peers?|relay|mesh|daemon|endpoints?|backend|frontend|adapters?|registry";
+  "nodes?|runtime|sessions?|capabilit(?:y|ies)|hosts?|leases?|preflight|payloads?|manifests?|schemas?|instances?|workers?|jev|signals?|peers?|relay|mesh|daemon|endpoints?|backend|frontend|adapters?|registry";
 
 /** English words a Vietnamese sentence has its own word for. */
-const LEFT_IN_ENGLISH = "settings|providers?|polic(?:y|ies)|artifacts?|tokens?|prompts?|tasks?|digest|preview|worktrees?|remote|clone|service";
+const LEFT_IN_ENGLISH = "settings|providers?|polic(?:y|ies)|artifacts?|tokens?|prompts?|tasks?|digest|preview|repo(?:sitory|sitories)?|worktrees?|remote|clone|service";
 
 /** `allow_peer_tasks`: the name a tool or a code has inside the program. */
 const IDENTIFIER = "[a-z]+(?:_[a-z]+)+";
