@@ -37,6 +37,26 @@ const value = (flags: Map<string, string | true>, name: string): string | undefi
   return typeof found === "string" ? found : undefined;
 };
 
+/**
+ * A question card keeps the state it was asked in; what became of it is a later record naming the same question. The
+ * text of a page says the later state, for the cards whose record is on that page.
+ */
+function withSettledQuestions<Message extends { blocks?: MessageBlock[] }>(messages: Message[]): Message[] {
+  const decisions = new Map<string, string>();
+  for (const block of messages.flatMap((message) => message.blocks ?? [])) {
+    if (block.type !== "tool-activity") continue;
+    const { questionId, decision } = block.args;
+    if (typeof questionId === "string" && typeof decision === "string") decisions.set(questionId, decision);
+  }
+  return messages.map((message) => ({
+    ...message,
+    blocks: (message.blocks ?? []).map((block) => {
+      const decision = block.type === "question-card" ? decisions.get(block.questionId) : undefined;
+      return decision === undefined ? block : ({ ...block, status: decision } as MessageBlock);
+    }),
+  }));
+}
+
 /** `clarkcant read`: the newest page unless a page was asked for. */
 export async function readCommand(context: CommandContext): Promise<number> {
   const { flags, rest } = context;
@@ -67,7 +87,7 @@ export async function readCommand(context: CommandContext): Promise<number> {
     window?: { fromSequence?: number; toSequence?: number; hasOlder?: boolean; hasNewer?: boolean };
   };
   context.print(timeline, () =>
-    (timeline.messages ?? [])
+    withSettledQuestions(timeline.messages ?? [])
       // A message the host wrote so a turn could run is nobody's words, so it is never printed as "you".
       .map((message) =>
         isHostWrittenMessage(message)
