@@ -10,6 +10,7 @@ import { MACHINE_SURFACE_HEADER, PACKAGE_INSTRUCTION_LIMITS } from "@clarkcant/c
 import { bootNodeServices, createNodeServer, type NodeServices } from "@clarkcant/runtime";
 
 import { type CliIo, resolveConnection, runCli } from "../src/cli.ts";
+import { readCommand } from "../src/conversation-commands.ts";
 
 /**
  * The CLI against a real node over real HTTP.
@@ -566,6 +567,7 @@ describe("reading, the inbox, work and answering", () => {
     const unknown = await run(["work", "stop", "nothing-like-this"]);
     expect(unknown.code).toBe(1);
     expect(unknown.err).toContain("WORK_NOT_FOUND");
+    expect(unknown.err).not.toContain("..");
   });
 
   it("sends an answer as a program, and sends nothing from a shell Clark started", async () => {
@@ -612,5 +614,29 @@ describe("reading, the inbox, work and answering", () => {
     const messages = bridged.out.trim().split("\n").map((line) => JSON.parse(line) as { method?: string; id?: number });
     expect(messages[0]?.method).toBe("notifications/progress");
     expect(messages.at(-1)?.id).toBe(1);
+  });
+});
+
+describe("reading a page with an answered question", () => {
+  it("says the question was answered, not that it still waits", async () => {
+    const card = { type: "question-card", owner: "host", questionId: "q_1", prompt: "Which?", questionType: "text", options: [], status: "waiting" };
+    const record = { type: "tool-activity", name: "ask_user_question", label: "Answered", status: "done", args: { questionId: "q_1", decision: "answered" } };
+    let printed = "";
+    await readCommand({
+      rest: ["conv_1"],
+      flags: new Map(),
+      env: {},
+      markedAncestor: () => false,
+      call: async () => ({ status: 200, body: { messages: [{ role: "assistant", blocks: [card] }, { role: "user", blocks: [record] }] } }),
+      expectOk: (result) => result.body,
+      print: (_value, text) => {
+        printed = text();
+      },
+      notice: () => undefined,
+      refuse: (message) => {
+        throw new Error(message);
+      },
+    });
+    expect(printed).toContain("[question q_1 — answered] Which?");
   });
 });

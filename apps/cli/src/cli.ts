@@ -286,7 +286,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     if (result.status < 400) return result.body;
     const refusal = (result.body ?? {}) as { code?: string; message?: string };
     const hint = result.status === 401 ? " Pass --token, set CLARKCANT_TOKEN, or point --data-dir at the node's data directory." : "";
-    throw new CliError(`${refusal.code ?? `HTTP ${String(result.status)}`}: ${refusal.message ?? "the node refused the request"}.${hint}`);
+    throw new CliError(`${refusal.code ?? `HTTP ${String(result.status)}`}: ${(refusal.message ?? "the node refused the request").replace(/\.+$/, "")}.${hint}`);
   };
 
   const print = (value: unknown, text: () => string): void => {
