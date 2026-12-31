@@ -372,6 +372,7 @@ export function openApiDocument(): Record<string, unknown> {
             "401": ok("SIGNATURE_INVALID: missing or wrong signature; nothing is recorded"),
             "404": ok("SIGNAL_SOURCE_UNKNOWN: no such installed source, or no secret is set for it"),
             "413": ok("PAYLOAD_TOO_LARGE"),
+            "429": ok("TOO_MANY_REFUSED: 30 refused deliveries from this address in a minute"),
           },
         },
       },

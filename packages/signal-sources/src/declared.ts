@@ -37,19 +37,39 @@ function at(body: unknown, path: string): unknown {
   return value;
 }
 
-/** A plain value a signal may carry, or nothing: objects and lists stay in the delivery. */
-function scalar(value: unknown): string | number | boolean | undefined {
-  if (typeof value === "string") return value.slice(0, SIGNAL_SOURCE_VALUE_MAX);
-  return typeof value === "number" || typeof value === "boolean" ? value : undefined;
+/** Beyond this, two different numbers in a body can read as one. */
+function unsafeInteger(value: unknown): boolean {
+  return Number.isInteger(value) && !Number.isSafeInteger(value);
 }
 
-function scalars(body: unknown, fields: Record<string, string>, asText: boolean): Record<string, string | number | boolean> {
+/**
+ * A plain value a signal may carry, or nothing: objects and lists stay in the delivery, and so does a whole number too
+ * large to have been read exactly.
+ */
+function scalar(value: unknown): string | number | boolean | undefined {
+  if (typeof value === "string") return value.slice(0, SIGNAL_SOURCE_VALUE_MAX);
+  if (typeof value === "number") return Number.isFinite(value) && !unsafeInteger(value) ? value : undefined;
+  return typeof value === "boolean" ? value : undefined;
+}
+
+function scalars(body: unknown, fields: Record<string, string>): Record<string, string | number | boolean> {
   const found: [string, string | number | boolean][] = [];
   for (const [name, path] of Object.entries(fields)) {
     const value = scalar(at(body, path));
-    if (value !== undefined) found.push([name, asText ? String(value).slice(0, 500) : value]);
+    if (value !== undefined) found.push([name, value]);
   }
   return Object.fromEntries(found);
+}
+
+/**
+ * A name of something (an id, a reference), or nothing. The subject's words reach the worker that answers the signal, so
+ * they are one token without spaces or line breaks: a title or a sentence is left out.
+ */
+const IDENTIFIER = /^[A-Za-z0-9#@][A-Za-z0-9._:/#@+=-]{0,199}$/;
+
+function identifier(body: unknown, path: string): string | undefined {
+  const value = scalar(at(body, path));
+  return value !== undefined && IDENTIFIER.test(String(value)) ? String(value) : undefined;
 }
 
 export function createDeclaredAdapter(source: DeclaredSource): SignalSourceAdapter {
@@ -69,6 +89,9 @@ export function createDeclaredAdapter(source: DeclaredSource): SignalSourceAdapt
       const name = at(body, event.name);
       if (typeof name !== "string") return { kind: "invalid", reason: `the body has no ${event.name}` };
       if (!event.events.includes(name)) return { kind: "ignored", reason: "this source does not yield that event" };
+      if (unsafeInteger(at(body, event.id))) {
+        return { kind: "invalid", reason: `${event.id} is too large a number to read exactly; send it as a string` };
+      }
       const id = scalar(at(body, event.id));
       const ownId = id === undefined ? "" : String(id).trim();
       if (ownId === "" || ownId.length > 200) return { kind: "invalid", reason: `${event.id} is the event's id, 1 to 200 characters` };
@@ -77,12 +100,16 @@ export function createDeclaredAdapter(source: DeclaredSource): SignalSourceAdapt
       if (typeof occurredAt !== "string" || Number.isNaN(Date.parse(occurredAt))) {
         return { kind: "invalid", reason: `${event.occurredAt ?? "occurredAt"}, when sent, is an ISO time` };
       }
-      const subjectId = event.subject?.id === undefined ? undefined : scalar(at(body, event.subject.id));
-      const refs = event.subject?.refs === undefined ? undefined : scalars(body, event.subject.refs, true);
+      const subjectId = event.subject?.id === undefined ? undefined : identifier(body, event.subject.id);
+      const refs: Record<string, string> = {};
+      for (const [refName, path] of Object.entries(event.subject?.refs ?? {})) {
+        const value = identifier(body, path);
+        if (value !== undefined) refs[refName] = value;
+      }
       const subject = {
         ...(event.subject?.type === undefined ? {} : { type: event.subject.type }),
-        ...(subjectId === undefined || String(subjectId) === "" ? {} : { id: String(subjectId).slice(0, 200) }),
-        ...(refs === undefined ? {} : { refs: refs as Record<string, string> }),
+        ...(subjectId === undefined ? {} : { id: subjectId }),
+        ...(event.subject?.refs === undefined ? {} : { refs }),
       };
       const own = event.selfGenerated;
       const selfValue = own === undefined ? undefined : scalar(at(body, own.path));
@@ -90,7 +117,7 @@ export function createDeclaredAdapter(source: DeclaredSource): SignalSourceAdapt
         source: { kind: "external", provider: PACKAGE_PROVIDER, sourceId: declaredSourceId(source.packageId, source.facetId) },
         topic: `${declaredTopicPrefix(source.packageId, source.facetId)}.${name}`,
         ...(event.subject === undefined ? {} : { subject }),
-        payload: scalars(body, event.payload, false),
+        payload: scalars(body, event.payload),
         occurredAt: new Date(occurredAt).toISOString() as SignalInput["occurredAt"],
         dedupeKey: `event:${ownId}`,
         provenance: {

@@ -2,7 +2,7 @@ import { join } from "node:path";
 
 import { installedSignalSources, installedSource, listInstalledPackages, readDirectory, type InstalledPackageView } from "@clarkcant/core";
 import { declaredSourceId, declaredTopicPrefix, type DeclaredSource } from "@clarkcant/signal-sources";
-import { payloadDigest, type Database, type JsonValue } from "@clarkcant/storage";
+import { allRows, payloadDigest, type Database, type JsonValue } from "@clarkcant/storage";
 
 import { entryFor } from "./application/themes.ts";
 
@@ -29,13 +29,37 @@ export function packageSignalConsumer(packageId: string, facetId: string): strin
   return `signals:${declaredSourceId(packageId, facetId)}`;
 }
 
-function secretName(pkg: InstalledPackageView, packageId: string, facetId: string): string {
-  const bound = payloadDigest({ packageId, facetId, from: pkg.fetchedFrom ?? null } as unknown as JsonValue);
+/** `folder` names a local package: every folder install records the same source, so the folder itself is its identity. */
+function secretName(pkg: InstalledPackageView, folder: string | undefined, packageId: string, facetId: string): string {
+  const bound = payloadDigest({ packageId, facetId, from: pkg.fetchedFrom ?? null, folder: folder ?? null } as unknown as JsonValue);
   return `signal_${facetId}_${bound.replace(/^sha256:/, "").slice(0, 12)}_secret`;
 }
 
-/** The hosted sources of one installed package id, or of every installed package. */
+/** How long a change to the directory index alone can go unseen. A package change is seen at once. */
+const CACHE_MS = 30_000;
+const cache = new WeakMap<Database, { key: string; readAt: number; sources: PackageSignalSource[] }>();
+
+/**
+ * The hosted sources of one installed package id, or of every installed package.
+ *
+ * Kept between calls, because a delivery is answered before its signature is known to be good and reading packages
+ * digests their files. Read again when the installed generations or the index setting change, or after `CACHE_MS`.
+ */
 export function packageSignalSources(deps: PackageSignalDeps, wanted?: string): PackageSignalSource[] {
+  const key = JSON.stringify([
+    process.env["CC_DIRECTORY_INDEX"] ?? null,
+    deps.dataDir,
+    allRows(deps.db, "SELECT generation_id, document FROM package_generations WHERE node_id = ? AND superseded_at IS NULL ORDER BY generation_id", deps.nodeId),
+  ]);
+  let held = cache.get(deps.db);
+  if (held === undefined || held.key !== key || Date.now() - held.readAt >= CACHE_MS) {
+    held = { key, readAt: Date.now(), sources: readSources(deps) };
+    cache.set(deps.db, held);
+  }
+  return wanted === undefined ? held.sources : held.sources.filter((source) => source.packageId === wanted);
+}
+
+function readSources(deps: PackageSignalDeps): PackageSignalSource[] {
   const index = readDirectory({ env: process.env, dataDir: deps.dataDir });
   if (index.kind !== "configured") return [];
   // Only the columns this reads are used; listing creates nothing, so no id is ever asked for.
@@ -48,7 +72,7 @@ export function packageSignalSources(deps: PackageSignalDeps, wanted?: string): 
   const found: PackageSignalSource[] = [];
   for (const pkg of installed) {
     const listed = entryFor(index.entries, pkg);
-    if (listed === undefined || (wanted !== undefined && listed.packageId !== wanted)) continue;
+    if (listed === undefined) continue;
     const source = installedSource(listed, join(deps.dataDir, "package-cache"), pkg);
     if (source === undefined) continue;
     const read = installedSignalSources({ source, skippedAtInstall: pkg.skippedFacets });
@@ -59,7 +83,7 @@ export function packageSignalSources(deps: PackageSignalDeps, wanted?: string): 
         packageId: listed.packageId,
         facetId,
         document,
-        secretName: secretName(pkg, listed.packageId, facetId),
+        secretName: secretName(pkg, listed.source.kind === "local" ? listed.source.path : undefined, listed.packageId, facetId),
         consumer: packageSignalConsumer(listed.packageId, facetId),
         topicPrefix: declaredTopicPrefix(listed.packageId, facetId),
       });

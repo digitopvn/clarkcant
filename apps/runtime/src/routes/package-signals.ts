@@ -4,6 +4,7 @@ import { createDeclaredAdapter, type SourceDelivery } from "@clarkcant/signal-so
 
 import { packageSignalSources } from "../package-signal-sources.ts";
 import { createSecretBroker } from "../secret-broker.ts";
+import { AttemptThrottle } from "../sign-in-throttle.ts";
 import type { NodeServices } from "../services.ts";
 import { type GatewayRequest, type GatewayResponse, fail, json } from "./http.ts";
 
@@ -24,6 +25,10 @@ export interface PackageSignalRouteDeps {
   at: () => string;
 }
 
+/** Refused deliveries one address may make in a minute. A sender with the right secret never adds to it. */
+export const PACKAGE_SIGNAL_REFUSALS_PER_MINUTE = 30;
+const throttles = new WeakMap<object, AttemptThrottle>();
+
 export function handlePackageSignalRoute(deps: PackageSignalRouteDeps): GatewayResponse | undefined {
   const { services, request } = deps;
   if (!request.path.startsWith(PACKAGE_SIGNAL_PATH_PREFIX)) return undefined;
@@ -34,7 +39,18 @@ export function handlePackageSignalRoute(deps: PackageSignalRouteDeps): GatewayR
   const { runtime } = services;
   // SAFETY: the gateway's clock is `nowInstant` or a test's injected instant, typed as a string for every family.
   const now = (): Instant => deps.at() as Instant;
-  const unknown = () => fail(404, "SIGNAL_SOURCE_UNKNOWN", "no signal source is set up under this name");
+  // Before anything is read: an unsigned request costs a lookup and, for a source with a secret, a line in the audit.
+  let throttle = throttles.get(runtime.db);
+  if (throttle === undefined) throttles.set(runtime.db, (throttle = new AttemptThrottle(PACKAGE_SIGNAL_REFUSALS_PER_MINUTE)));
+  const client = request.remoteAddress ?? "unknown";
+  const atMs = Date.parse(deps.at());
+  const wait = throttle.waitSeconds(client, atMs);
+  if (wait > 0) return fail(429, "TOO_MANY_REFUSED", `too many refused deliveries; try again in ${String(wait)} seconds`);
+  const refused = (response: GatewayResponse): GatewayResponse => {
+    throttle.failed(client, atMs);
+    return response;
+  };
+  const unknown = () => refused(fail(404, "SIGNAL_SOURCE_UNKNOWN", "no signal source is set up under this name"));
   const source = packageSignalSources(
     { db: runtime.db, nodeId: runtime.identity.nodeId, dataDir: runtime.dataDir },
     packageId,
@@ -53,7 +69,7 @@ export function handlePackageSignalRoute(deps: PackageSignalRouteDeps): GatewayR
       ? unknown()
       : fail(503, "WEBHOOK_NOT_USABLE", `this node cannot use the secret for this source to check deliveries (${checked.code})`);
   }
-  if (!checked.result.ok) return fail(401, "SIGNATURE_INVALID", checked.result.reason);
+  if (!checked.result.ok) return refused(fail(401, "SIGNATURE_INVALID", checked.result.reason));
 
   const normalized = adapter.normalize(delivery, { selfLogins: [], now: () => deps.at() });
   if (normalized.kind !== "signal") {
