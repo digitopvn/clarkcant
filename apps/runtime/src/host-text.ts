@@ -18,7 +18,7 @@ export type ChannelNotSentCause =
   | { kind: "ledger" };
 
 /** Why a channel copy of a run's result did not certainly reach the channel. */
-export type DeliveryProblem = "not-sent" | "policy" | "unknown" | "unknown-unrecorded" | "stale";
+export type DeliveryProblem = "not-sent" | "policy" | "unknown" | "unknown-unrecorded" | "stale" | "rate";
 
 /** Where a signal came from, in the parts a sentence names. */
 export type SignalOrigin =
@@ -1136,7 +1136,7 @@ const VI: HostText = {
         "needs-input": "đang chờ bạn",
         reminded: "đến giờ nhắc",
       }[status];
-      return `Clark — “${summary}” ${said}. Mở ClarkCant để xem.`;
+      return `Clark — ${summary === "" ? "một việc tự động" : `“${summary}”`} ${said}. Mở ClarkCant để xem.`;
     },
     problemTitle: "Chưa báo được sang kênh",
     problem: (provider, summary, problem, count) => {
@@ -1148,6 +1148,8 @@ const VI: HostText = {
           return `${about} chưa được gửi vì cài đặt của bạn. Kết quả vẫn ở đây; đổi trong Cài đặt → Kiểm soát nếu muốn gửi.`;
         case "unknown":
           return `${about} đã được giao đi nhưng không có xác nhận, nên không rõ đã tới chưa. Clark không gửi lại; hộp thư sẽ hỏi bạn.`;
+        case "rate":
+          return `“${summary}” chạy quá nhiều lần nên Clark tạm không gửi sang ${provider}: tối đa 10 tin mỗi giờ. Các tin vượt mức bị bỏ; kết quả vẫn ở đây.`;
         case "stale":
           return `${String(count)} kết quả của “${summary}” không được gửi sang ${provider} vì đã kết thúc quá 24 giờ. Kết quả vẫn ở đây.`;
         case "unknown-unrecorded":
@@ -1733,7 +1735,7 @@ const EN: HostText = {
         "needs-input": "is waiting for you",
         reminded: "is due",
       }[status];
-      return `Clark: “${summary}” ${said}. Open ClarkCant to see it.`;
+      return `Clark: ${summary === "" ? "an automation" : `“${summary}”`} ${said}. Open ClarkCant to see it.`;
     },
     problemTitle: "A channel was not told",
     problem: (provider, summary, problem, count) => {
@@ -1745,6 +1747,8 @@ const EN: HostText = {
           return `${about} was not sent because of your settings. The result stays here; change it in Settings → Control to send it.`;
         case "unknown":
           return `${about} was handed over with no confirmation, so whether it arrived is unknown. Clark does not send it again; the inbox asks you.`;
+        case "rate":
+          return `“${summary}” ran so often that Clark is holding its ${provider} messages: at most 10 an hour. Those over the limit are dropped; the results stay here.`;
         case "stale":
           return `${String(count)} result(s) of “${summary}” were not sent to ${provider} because they ended more than 24 hours ago. They stay here.`;
         case "unknown-unrecorded":

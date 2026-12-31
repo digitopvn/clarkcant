@@ -469,6 +469,29 @@ export function channelDeliveryReceiptsInState(
 /** What became of one run of a standing request, as a channel is told it. */
 export type EndedRunStatus = "succeeded" | "failed" | "uncertain" | "needs-input" | "reminded";
 
+/**
+ * The deliveries of a standing request since `since`: how many count against its rate, and how many were already held
+ * back for it. Receipts refused for `uncounted` reasons were never tried.
+ */
+export function recentDeliveries(
+  db: Database,
+  input: { intentId: string; since: Instant; heldReason: string; uncounted: readonly string[] },
+): { counted: number; held: number } {
+  const rows = allRows<{ reason: string | null }>(
+    db,
+    `SELECT json_extract(c.document, '$.reason') AS reason
+       FROM channel_delivery_receipts c
+       JOIN intent_runs r ON substr(c.idempotency_key, 1, length(r.run_id) + 10) = 'delivery:' || r.run_id || ':'
+      WHERE c.created_at >= ? AND r.intent_id = ?`,
+    input.since,
+    input.intentId,
+  );
+  return {
+    counted: rows.filter((row) => row.reason === null || (row.reason !== input.heldReason && !input.uncounted.includes(row.reason))).length,
+    held: rows.filter((row) => row.reason === input.heldReason).length,
+  };
+}
+
 export interface UndeliveredRun {
   runId: string;
   status: EndedRunStatus;

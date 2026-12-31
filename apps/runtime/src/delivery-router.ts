@@ -11,6 +11,7 @@ import {
   claimChannelDeliveryReceipt,
   getChannelBinding,
   getChannelDeliveryReceipt,
+  recentDeliveries,
   getExternalConnection,
   type EndedRunStatus,
   getPersistentIntent,
@@ -39,7 +40,8 @@ import type { NodeServices } from "./services.ts";
  * one receipt per (run, status, channel) means nothing is sent twice. Only a send that certainly did not happen is tried
  * again, a few times; an unknown one never is. Only channels in the request's own envelope are ever considered, and each
  * send is a `communication` effect the execution policy decides. A run that ended too long ago is not sent; the person is
- * told how many were not.
+ * told how many were not. One request writes to channels a bounded number of times an hour, however often it is signalled,
+ * and the line names it by the label fixed when the channel was named.
  */
 
 export type DeliveryServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "channels">;
@@ -50,6 +52,14 @@ export const DELIVERY_ATTEMPTS = 3;
 const RETRY_AFTER_MS = [60_000, 5 * 60_000];
 /** A run that ended longer ago than this is old news and is not sent. */
 const DELIVERY_WINDOW_MS = 24 * 60 * 60_000;
+/**
+ * The most channel messages one standing request may cause in the window, retries included. Whoever can signal it, a
+ * webhook sender above all, decides how often it runs, not how often a channel is written to.
+ */
+export const DELIVERIES_PER_WINDOW = 10;
+const RATE_WINDOW_MS = 60 * 60_000;
+const RATE_REASON = "too many messages for this request in the last hour";
+const STALE_REASON = "it ended more than 24 hours ago";
 const SEND_TIMEOUT_MS = 30_000;
 
 type ChannelTarget = Extract<DeliveryTarget, { kind: "channel" }>;
@@ -131,6 +141,12 @@ async function deliver(
   // Read again before each send: a stop, or the request being paused, may have come since this pass began.
   if (stopHolding(db, services.runtime.identity.nodeId) !== undefined) return;
   if (getPersistentIntent(db, intent.intentId)?.state !== "active") return;
+  const recent = recentDeliveries(db, {
+    intentId: intent.intentId,
+    since: new Date(Date.parse(now()) - RATE_WINDOW_MS).toISOString() as Instant,
+    heldReason: RATE_REASON,
+    uncounted: [STALE_REASON],
+  });
 
   const at = now();
   const claimed = claimChannelDeliveryReceipt(db, {
@@ -150,10 +166,16 @@ async function deliver(
   };
   const provider = connection.provider;
   if (stale) {
-    settle({ state: "refused", reason: "it ended more than 24 hours ago" });
+    settle({ state: "refused", reason: STALE_REASON });
     return { provider, key: base };
   }
   const tell = (problem: DeliveryProblem): void => tellProblem(services, { intent, key: base, provider, problem, at: now() });
+  if (recent.counted >= DELIVERIES_PER_WINDOW) {
+    // Dropped, not queued. Said for the first one only, until an hour passes with none held.
+    settle({ state: "refused", reason: RATE_REASON });
+    if (recent.held === 0) tell("rate");
+    return;
+  }
   const notSent = (reason: string, effectId?: string): void => {
     settle({ state: "failed", reason: reason.slice(0, 1000), ...(effectId === undefined ? {} : { effectId }) });
     if (attempt >= DELIVERY_ATTEMPTS) tell("not-sent");
@@ -187,7 +209,7 @@ async function deliver(
   }
 
   const limit = Math.min(adapter.capabilities().maxTextLength ?? CHANNEL_TEXT_MAX, CHANNEL_TEXT_MAX);
-  const text = ownerHostText(services.runtime).delivery.message(run.status, redactSecrets(intent.summary).slice(0, 200));
+  const text = ownerHostText(services.runtime).delivery.message(run.status, redactSecrets(target.label ?? "").slice(0, 200));
   const handed = await handOffChannelSend(services, {
     adapter,
     provider,

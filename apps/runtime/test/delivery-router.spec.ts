@@ -240,7 +240,9 @@ describe("delivery of a standing request's result", () => {
     }
     automation = startAutomationService(services, { now, intervalMs: 3_600_000 });
     await tick();
-    expect(adapter.sends.length).toBeGreaterThanOrEqual(25);
+    // Ten an hour: the rest are dropped and said once.
+    expect(adapter.sends).toHaveLength(10);
+    expect(channelDeliveryReceiptsInState(services.runtime.db, "refused").length).toBeGreaterThanOrEqual(15);
 
     adapter.sends.length = 0;
     automation.stop();
@@ -252,8 +254,33 @@ describe("delivery of a standing request's result", () => {
     await tick();
     await tick();
     expect(conversationText().match(/quá 24 giờ/g)).toHaveLength(1);
-    expect(notices().filter((notice) => notice.title === "Chưa báo được sang kênh")).toHaveLength(1);
-    expect(channelDeliveryReceiptsInState(services.runtime.db, "refused")).toHaveLength(2);
+    expect(notices().filter((notice) => notice.title === "Chưa báo được sang kênh")).toHaveLength(2);
+  });
+
+  it("limits how often one request writes to a channel, and says so once", async () => {
+    await create({ ...reminder([{ channel: bindingId, on: ["report"] }]), schedule: { everyMinutes: 1 } });
+    for (let run = 0; run < 14; run += 1) {
+      clock += 61_000;
+      await tick();
+    }
+    expect(adapter.sends).toHaveLength(10);
+    expect(conversationText().match(/tối đa 10 tin mỗi giờ/g)).toHaveLength(1);
+
+    clock += 61 * 60_000;
+    await tick();
+    expect(adapter.sends.length).toBeGreaterThan(10);
+  });
+
+  it("keeps sending the label fixed when the channel was named", async () => {
+    await create(reminder([{ channel: bindingId, on: ["report"] }]));
+    const owner = services.runtime.identity.ownerPrincipalId;
+    const intentId = listPersistentIntents(services.runtime.db, owner)[0]!.intentId;
+    await call("update_automation", { intentId, summary: "injected words" });
+    expect(listPersistentIntents(services.runtime.db, owner)[0]?.summary).toBe("injected words");
+    clock += 61_000;
+    await tick();
+    expect(adapter.sends[0]?.content.text).toContain("Water the plants");
+    expect(adapter.sends[0]?.content.text).not.toContain("injected");
   });
 
   it("tries a send that certainly did not happen a bounded number of times, then says so once", async () => {

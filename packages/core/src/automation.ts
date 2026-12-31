@@ -719,7 +719,8 @@ export function createAutomation(
           ...reach,
           connections: [...new Set(channels.map((target) => target.connectionId))],
           allowedEffects: [...new Set<ExecutionEnvelope["allowedEffects"][number]>([...reach.allowedEffects, "communication"])],
-          deliveryTargets: channels,
+          // The words a channel is sent are the ones set here: an edit of the summary does not reach the channel.
+          deliveryTargets: channels.map((target) => ({ ...target, label: parsed.data.summary.slice(0, 200) })),
         };
   const unusable = envelopeProblem(envelope);
   if (unusable !== undefined) return { ok: false, code: "AUTOMATION_INVALID", message: unusable };
