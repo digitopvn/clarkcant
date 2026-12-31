@@ -25,6 +25,7 @@ import { getCapability, listCapabilitySummaries, listInstalledPackages, packageP
 import { listPeers, listProjects } from "@clarkcant/storage";
 
 import { readCodingAgents } from "./coding-agents/host.ts";
+import { directoryListings } from "./directory-candidates.ts";
 import { ownerHostText } from "./host-text.ts";
 import { machineName } from "./machine-names.ts";
 import { inspectProjectDirectory } from "./project-finder.ts";
@@ -39,7 +40,8 @@ import { nodeToolCatalogue } from "./tool-catalogue.ts";
  * The resource and capability graph: one question, "what could help with X?", over what this node already knows.
  *
  * Read-only. It is computed from the registry, the installed package generations, the tools and services running here,
- * what pi loads, the indexed projects still inside an approved folder, the coding agents found installed and what paired nodes say they will run for this one. It keeps no
+ * what pi loads, the indexed projects still inside an approved folder, the coding agents found installed, what paired nodes say they will run for this one and
+ * what the configured directories list. It keeps no
  * second registry and scans no folder. A candidate is information: nothing here grants, enables or installs, and no
  * setting value, credential, token or file path is read into one.
  *
@@ -55,8 +57,8 @@ export const DEFAULT_DISCOVERY_BUDGET: CapabilityQuery["budget"] = {
   maxWallClockMs: 8_000,
   maxProviders: 16,
   maxCandidates: 40,
-  // The furthest source that exists today: directories and the Internet are not searched.
-  furthestSource: "package",
+  // The furthest source that exists today: known endpoints and the Internet are not searched.
+  furthestSource: "directory",
 };
 
 type Draft = Omit<CapabilityCandidate, "version" | "candidateId" | "provenance" | "requires"> & {
@@ -359,7 +361,21 @@ export function capabilityGraphProviders(services: CapabilityGraphServices, now:
     };
   });
 
-  return [registered, tools, packages, mcpServers, pi, projects, runtimes, peers];
+  const directory = provider("directory", ["directory"], now, async (query) => {
+    const installed = new Set(listInstalledPackages(installDeps).map((entry) => entry.packageId));
+    const { listings, problems } = await directoryListings({ env: process.env, dataDir }, installed, query.budget);
+    return {
+      // Feed labels and failure reasons are text from outside, and the note reaches the model.
+      ...(problems === undefined ? {} : { note: text(problems, 300, "a directory could not be read") }),
+      drafts: listings.map((listing): Draft => ({
+        ...listing,
+        source: "directory",
+        trust: "publisher-claimed",
+      })),
+    };
+  });
+
+  return [registered, tools, packages, mcpServers, pi, projects, runtimes, peers, directory];
 }
 
 /** Lower case without diacritics, so "lịch" and "lich" find each other. */
