@@ -423,9 +423,11 @@ export function submitCredentialSave(
   deps.client
     .putCredential({ requestId, fields: input.fields })
     .then((result) => {
+      // The node answers with every name it now holds; the card speaks only of what this save sent.
+      const saved = input.fields.map((field) => field.name.trim()).filter((name) => result.names.includes(name));
       settle({
         phase: "success",
-        message: result.names.length === 0 ? t("shell.credential.sentNoName") : t("shell.credential.saved").replace("{names}", result.names.join(", ")),
+        message: saved.length === 0 ? t("shell.credential.sentNoName") : t("shell.credential.saved").replace("{names}", saved.join(", ")),
       });
       deps.stored?.();
     })
