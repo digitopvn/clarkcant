@@ -185,7 +185,9 @@ function readSchedule(raw: unknown, now: () => Instant): { ok: true; schedule?: 
     const bound = (value: unknown, edge: "start" | "end") => {
       if (typeof value !== "string" || typeof timezone !== "string") return value;
       const zoned = zonedBound(value, timezone, edge);
-      return Number.isNaN(Date.parse(zoned)) ? zoned : new Date(zoned).toISOString();
+      // Never hand an unreadable bound to Date.parse: it still finds a date in the text, in the node's own zone.
+      if (zoned.startsWith("unreadable:")) return "unreadable";
+      return new Date(zoned).toISOString();
     };
     const calendar = calendarScheduleSchema.safeParse({
       rrule, timezone,
