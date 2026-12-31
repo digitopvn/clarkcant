@@ -15,6 +15,7 @@ import {
   SIGNAL_PAYLOAD_MAX_BYTES,
   automationScheduleSchema,
   envelopeWidening,
+  type DeliveryTarget,
   executionEnvelopeSchema,
   intentActionSchema,
   parseCalendarRule,
@@ -619,6 +620,11 @@ export interface AutomationInput {
   do: IntentAction;
   schedule?: AutomationSchedule;
   allowSelfTriggered?: boolean;
+  /**
+   * External channels told how each run ended. Set only here, never by an edit. The caller has already established that
+   * the owner asked for it: naming a channel puts it, and the `communication` effect, in the envelope.
+   */
+  channelDelivery?: Extract<DeliveryTarget, { kind: "channel" }>[];
 }
 
 export type AutomationResult = { ok: true; intent: PersistentIntent } | { ok: false; code: string; message: string };
@@ -707,7 +713,17 @@ export function createAutomation(
     };
   }
   // Derived after validation, so only a well-formed action is ever looked up on disk.
-  const envelope = intentEnvelope(deps.nodeId, parsed.data.do);
+  const reach = intentEnvelope(deps.nodeId, parsed.data.do);
+  const channels = input.channelDelivery ?? [];
+  const envelope: ExecutionEnvelope =
+    channels.length === 0
+      ? reach
+      : {
+          ...reach,
+          connections: [...new Set(channels.map((target) => target.connectionId))],
+          allowedEffects: [...new Set<ExecutionEnvelope["allowedEffects"][number]>([...reach.allowedEffects, "communication"])],
+          deliveryTargets: channels,
+        };
   const unusable = envelopeProblem(envelope);
   if (unusable !== undefined) return { ok: false, code: "AUTOMATION_INVALID", message: unusable };
   const intent: PersistentIntent = { ...parsed.data, envelope };
@@ -754,7 +770,12 @@ export function updateAutomation(
     return { ok: false, code: "AUTOMATION_INVALID", message: "a topic is dotted lower-case words, such as github.issue.labeled" };
   }
   if (change.do !== undefined && existing.envelope !== undefined) {
-    const widening = envelopeWidening(intentEnvelope(deps.nodeId, change.do), existing.envelope);
+    // `communication` added for the host's own channel messages is not the action's to take up.
+    const bound =
+      existing.envelope.deliveryTargets === undefined
+        ? existing.envelope
+        : { ...existing.envelope, allowedEffects: existing.do.kind === "task" ? existing.do.allowedCategories : [] };
+    const widening = envelopeWidening(intentEnvelope(deps.nodeId, change.do), bound);
     if (widening.length > 0) {
       return {
         ok: false,

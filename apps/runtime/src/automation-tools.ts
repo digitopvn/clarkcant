@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { basename, isAbsolute, posix, resolve, win32 } from "node:path";
 
-import { calendarScheduleSchema } from "@clarkcant/contracts";
+import { calendarScheduleSchema, deliveryOutcomeSchema, deliveryTargetSchema } from "@clarkcant/contracts";
 import type {
   AutomationSchedule,
+  DeliveryTarget,
   EffectCategory,
   Instant,
   IntentAction,
@@ -35,6 +36,8 @@ import {
 } from "@clarkcant/signal-sources";
 import {
   type Database,
+  activeChannelBindings,
+  getExternalConnection,
   getGrant,
   getSecretMetadata,
   getSignalPollState,
@@ -152,7 +155,11 @@ function describe(intent: PersistentIntent, runs: readonly { state: string; crea
     (last?.state === "pending" || (intent.localProjectRevision !== undefined && last?.state === "failed")) &&
     last.reason ? ` · ${last.reason}` : "";
   const next = intent.nextFireAt === undefined ? "" : ` · next ${intent.nextFireAt}`;
-  return `- ${intent.intentId} · ${intent.state} · ${intent.summary}\n  when ${describeWhen(intent)} → ${describeDo(intent.do, Boolean(intent.namedProject))} · ${lately}${reason}${next}`;
+  const channels = (intent.envelope?.deliveryTargets ?? []).flatMap((target) =>
+    target.kind === "channel" ? [`${target.target} on ${target.on.join("/")}`] : [],
+  );
+  const sends = channels.length === 0 ? "" : ` · sends a status line to ${channels.join(", ")}`;
+  return `- ${intent.intentId} · ${intent.state} · ${intent.summary}\n  when ${describeWhen(intent)} → ${describeDo(intent.do, Boolean(intent.namedProject))}${sends} · ${lately}${reason}${next}`;
 }
 
 function readMatch(raw: unknown): { ok: true; match: MatchCondition[] } | { ok: false; text: string } {
@@ -466,6 +473,43 @@ const FOLDERS_SCHEMA = {
   },
 };
 
+const DELIVER_OUTCOMES = deliveryOutcomeSchema.options;
+
+/**
+ * The channels a new automation is to tell. Only the owner asking in their own turn names one: a connected channel is
+ * not permission to send there, and nothing else that can call this tool may give it.
+ */
+function readDelivery(
+  deps: AutomationToolDeps,
+  raw: unknown,
+): { ok: true; targets?: Extract<DeliveryTarget, { kind: "channel" }>[] } | { ok: false; text: string } {
+  if (raw === undefined || (Array.isArray(raw) && raw.length === 0)) return { ok: true };
+  if (!deps.origin || (deps.origin() ?? "person") !== "person" || deps.principalId !== deps.ownerPrincipalId) {
+    return { ok: false, text: "Not set up: only the owner, asking in their own message, can have results sent to a channel." };
+  }
+  const usable = activeChannelBindings(deps.db).filter((binding) => {
+    const connection = getExternalConnection(deps.db, binding.connectionRef);
+    return connection !== undefined && connection.state !== "revoked" && connection.principalId === deps.principalId;
+  });
+  const known =
+    usable.length === 0
+      ? "No channel is bound yet."
+      : `Bound channels: ${usable.map((binding) => `${binding.bindingId} (${binding.provider} ${binding.spaceKind} ${binding.externalSpaceId})`).join(", ")}.`;
+  if (!Array.isArray(raw) || raw.length > 8) return { ok: false, text: "deliverTo is a list of up to 8 { channel, on }" };
+  const targets: Extract<DeliveryTarget, { kind: "channel" }>[] = [];
+  for (const entry of raw) {
+    const { channel, on } = (typeof entry === "object" && entry !== null ? entry : {}) as Record<string, unknown>;
+    const binding = usable.find((candidate) => candidate.bindingId === channel);
+    if (binding === undefined) return { ok: false, text: `Not set up: ${String(channel)} is not a bound channel. ${known}` };
+    const parsed = deliveryTargetSchema.safeParse({ kind: "channel", connectionId: binding.connectionRef, target: binding.bindingId, on });
+    if (!parsed.success || parsed.data.kind !== "channel") {
+      return { ok: false, text: `Not set up: on lists what to send, from ${DELIVER_OUTCOMES.join(", ")}.` };
+    }
+    targets.push(parsed.data);
+  }
+  return { ok: true, targets };
+}
+
 function projectRequest(deps: AutomationToolDeps, schedule: AutomationSchedule | undefined, action: IntentAction) {
   // Calendar timers cannot be tied to a named project: the request check that admits one reads minute intervals only.
   if (!schedule || "calendar" in schedule || action.kind !== "task" || action.executor || !action.resources.some((r) => r.kind === "repository")) return;
@@ -600,6 +644,22 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
             items: { type: "string", enum: [...GIVABLE_EFFECTS] },
             description: "Only what the user said it may do. external-write covers pushing or posting outside this machine.",
           },
+          deliverTo: {
+            type: "array",
+            maxItems: 8,
+            description:
+              "Only when the user asked for results to be sent to a messaging channel. A short status line is sent there, " +
+              "never the result itself.",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["channel", "on"],
+              properties: {
+                channel: { type: "string", description: "The bound channel's id (chb_…). A wrong id answers with the bound ones." },
+                on: { type: "array", minItems: 1, items: { type: "string", enum: [...DELIVER_OUTCOMES] }, description: "report: a reminder or a scheduled run that succeeded." },
+              },
+            },
+          },
           allowSelfTriggered: {
             type: "boolean",
             description: "Whether a signal Clark's own work caused may start it again. Default false.",
@@ -665,6 +725,8 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
             !task.allowedCategories.includes("local-write"))) {
           return { text: "No task scheduled. This request forbids commands. A local file edit needs a timer, one Git repository, and only read and local-write permissions." };
         }
+        const delivery = readDelivery(deps, params.deliverTo);
+        if (!delivery.ok) return { text: delivery.text };
         const minutes = readMaxMinutes(params.maxMinutesPerRun, task?.executor !== undefined);
         if (!minutes.ok) return { text: minutes.text };
         const fileBytes = readMaxArtifactBytes(params.maxArtifactBytes, task?.executor !== undefined);
@@ -679,6 +741,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         const created = createAutomation(serviceDeps, {
           ...(localProjectRequest && { localProjectRequest }),
           ...(namedProject && { namedProject }),
+          ...(delivery.targets && { channelDelivery: delivery.targets }),
           principalId: deps.principalId,
           conversationId: deps.conversationId,
           summary,

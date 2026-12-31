@@ -3,11 +3,10 @@ import {
   type ChannelBinding,
   type ChannelDeliveryReceipt,
   type ChannelReplyRoute,
-  type ChannelSendOutcome,
   type Instant,
   type MessageRecord,
 } from "@clarkcant/contracts";
-import { channelReplyText, decideChannelReply, readExecutionPolicy, recordEffectExecution, splitChannelText } from "@clarkcant/core";
+import { channelReplyText, decideChannelReply, readExecutionPolicy, splitChannelText } from "@clarkcant/core";
 import {
   claimChannelDeliveryReceipt,
   getExternalConnection,
@@ -15,11 +14,12 @@ import {
   updateChannelDeliveryReceipt,
 } from "@clarkcant/storage";
 
-import { type OpenedActionEffect, effectOperationDigest, openActionEffect, settleActionEffect } from "../application/action-effects.ts";
+import { effectOperationDigest } from "../application/action-effects.ts";
 import { type ChannelNotSentCause, ownerHostText } from "../host-text.ts";
 import { appendHostReply } from "../routes/conversations.ts";
 import type { NodeServices } from "../services.ts";
 import type { ChannelAdapterRegistry } from "./channel-adapter-registry.ts";
+import { channelCapabilityRef, handOffChannelSend } from "./channel-send.ts";
 
 /**
  * Clark's reply, carried back to the route the message came in on.
@@ -43,11 +43,6 @@ export interface ChannelReplyDeps {
   services: Pick<NodeServices, "runtime" | "conductor" | "search">;
   registry: ChannelAdapterRegistry;
   now: () => Instant;
-}
-
-/** The capability an outbound channel operation is recorded under in the effect ledger. */
-export function channelCapabilityRef(provider: string, operation: "send"): string {
-  return `channel.${provider}.${operation}`;
 }
 
 function firstWords(text: string): string {
@@ -120,9 +115,7 @@ export async function deliverChannelReply(
     // Only the first piece answers the message; the rest follow it in the same place.
     const { replyToExternalMessageId: _answered, ...unanswering } = input.route.address;
     const address = index === 0 ? input.route.address : unanswering;
-    const args = { address, idempotencyKey };
-    const capabilityRef = channelCapabilityRef(provider, "send");
-    const operationDigest = effectOperationDigest(capabilityRef, args);
+    const operationDigest = effectOperationDigest(channelCapabilityRef(provider, "send"), { address, idempotencyKey });
     const policy = readExecutionPolicy({ db, now: deps.now }, ownerPrincipalId);
     const decision = decideChannelReply(policy, operationDigest);
     if (decision.kind !== "execute") {
@@ -135,46 +128,23 @@ export async function deliverChannelReply(
       break;
     }
 
-    recordEffectExecution(
-      { db, nodeId: services.runtime.identity.nodeId, now: deps.now, newId: services.conductor.newId },
-      {
-        principalId: ownerPrincipalId,
-        mode: policy.mode,
-        decision,
-        category: "communication",
-        operationDigest,
-        conversationId: input.message.conversationId,
-        description: `reply on ${provider}`,
-        origin: "channel",
-      },
-    );
-    let opened: OpenedActionEffect;
-    try {
-      opened = openActionEffect(services, {
-        conversationId: input.message.conversationId,
-        principalId: ownerPrincipalId,
-        capabilityRef,
-        args,
-        intent: `Reply on ${provider}: “${firstWords(piece)}”`,
-        effectCategory: "communication",
-      });
-    } catch (cause) {
-      // A send the ledger cannot hold is not made, and the conversation says so.
-      settle({ state: "failed", reason: `the effect ledger could not record it: ${cause instanceof Error ? cause.message : String(cause)}`.slice(0, 1000) });
-      appendHostReply(services, { conversationId: input.message.conversationId, text: words.replyNotSent(provider, { kind: "ledger" }), at: deps.now() });
-      break;
-    }
-    updateChannelDeliveryReceipt(db, { ...claimed.receipt, effectId: opened.effect.effectId, updatedAt: deps.now() });
-
-    let outcome: ChannelSendOutcome | undefined;
-    let failure: string | undefined;
-    try {
-      outcome = await adapter.send(address, { text: piece, format }, { idempotencyKey });
-    } catch (cause) {
-      failure = cause instanceof Error ? cause.message : String(cause);
-    }
-    if (outcome?.status === "sent") {
-      settleActionEffect(services, opened, { kind: "answered", evidence: `${provider} accepted it` });
+    const handed = await handOffChannelSend(services, {
+      adapter,
+      provider,
+      address,
+      content: { text: piece, format },
+      idempotencyKey,
+      conversationId: input.message.conversationId,
+      policyMode: policy.mode,
+      decision,
+      origin: "channel",
+      description: `reply on ${provider}`,
+      intent: `Reply on ${provider}: “${firstWords(piece)}”`,
+      now: deps.now,
+      onOpened: (effectId) => updateChannelDeliveryReceipt(db, { ...claimed.receipt, effectId, updatedAt: deps.now() }),
+    });
+    if (handed.kind === "sent") {
+      const { outcome } = handed;
       recordExternalMessageLink(db, {
         connectionRef: connection.connectionRef,
         provider,
@@ -188,24 +158,22 @@ export async function deliverChannelReply(
         direction: "outbound",
         createdAt: deps.now(),
       });
-      settle({ state: "sent", effectId: opened.effect.effectId, externalMessageId: outcome.externalMessageId });
+      settle({ state: "sent", effectId: handed.effectId, externalMessageId: outcome.externalMessageId });
       continue;
     }
-    if (outcome?.status === "not-sent") {
-      settleActionEffect(services, opened, { kind: "not-sent", reason: outcome.reason });
-      settle({ state: "failed", effectId: opened.effect.effectId, reason: outcome.reason.slice(0, 1000) });
-      appendHostReply(services, {
-        conversationId: input.message.conversationId,
-        text: words.replyNotSent(provider, { kind: "provider" }),
-        at: deps.now(),
-      });
-      break;
+    let notice: string;
+    if (handed.kind === "not-recorded") {
+      // A send the ledger cannot hold is not made, and the conversation says so.
+      settle({ state: "failed", reason: `the effect ledger could not record it: ${handed.reason}`.slice(0, 1000) });
+      notice = words.replyNotSent(provider, { kind: "ledger" });
+    } else if (handed.kind === "not-sent") {
+      settle({ state: "failed", effectId: handed.effectId, reason: handed.reason });
+      notice = words.replyNotSent(provider, { kind: "provider" });
+    } else {
+      settle({ state: "unknown", effectId: handed.effectId, reason: handed.reason });
+      notice = words.replyUnknown(provider, handed.recorded);
     }
-    const reason = `no answer from ${provider}: ${failure ?? "the adapter returned nothing"}`.slice(0, 1000);
-    // Whether the ledger holds it as unknown decides what the person is told: only a recorded one is asked about.
-    const { recorded } = settleActionEffect(services, opened, { kind: "no-answer", stopped: false, reason });
-    settle({ state: "unknown", effectId: opened.effect.effectId, reason });
-    appendHostReply(services, { conversationId: input.message.conversationId, text: words.replyUnknown(provider, recorded), at: deps.now() });
+    appendHostReply(services, { conversationId: input.message.conversationId, text: notice, at: deps.now() });
     break;
   }
   return receipts;
