@@ -116,6 +116,8 @@ describe("the resource and capability graph", () => {
     expect(redactHostPaths("at file:///home/zed/a.js or https://example.com/a/b, try /capabilities")).toBe(
       "at [path] or https://example.com/a/b, try /capabilities",
     );
+    expect(redactHostPaths("path:/home/zed/a.js")).toBe("path:[path]");
+    expect(redactHostPaths(String.raw`open \\host\share\zed.js`)).toBe("open [path]");
     const node = await nodes.start("graph-projects");
     const nodeId = identityOf(node).nodeId;
     const inside = join(node.root, "demo-app");

@@ -74,13 +74,16 @@ interface Gathered {
 
 /**
  * Absolute paths on this machine or a paired one, quoted or not. A service's error carries them, and nothing that reads
- * the graph needs them. A URL's own path is left as it is.
+ * the graph needs them. A URL's own path is left as it is. An unquoted last
+ * segment holding a space cannot be told from the sentence after it, so only its first word goes.
  */
 const HOST_PATH = new RegExp(
   [
     String.raw`file:\/\/[^\s'"]+`,
     String.raw`(?<=['"\x60])(?:~|[A-Za-z]:)?[\\/][^'"\x60]+(?=['"\x60])`,
-    String.raw`(?<![\w.:/\\-])(?:~|[A-Za-z]:)?(?:[\\/](?:[^\s\\/'"():,;]+(?: [^\s\\/'"():,;]+)*(?=[\\/])|[^\s\\/'"():,;]+)){2,}[\\/]?`,
+    // A network share, which opens with two backslashes.
+    String.raw`\\\\[^\s'"]+`,
+    String.raw`(?<![\w./\\-])(?!(?<=:)\/\/)(?:~|[A-Za-z]:)?(?:[\\/](?:[^\s\\/'"():,;]+(?: [^\s\\/'"():,;]+)*(?=[\\/])|[^\s\\/'"():,;]+)){2,}[\\/]?`,
   ].join("|"),
   "gu",
 );
