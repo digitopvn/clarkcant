@@ -51,11 +51,15 @@ export interface SuggestionDeps {
 /** How far back a conversation is read for the sentences the host wrote itself. */
 const HOST_LINE_MESSAGES = 200;
 
-/** The sentences the host wrote to open a turn in this conversation: nobody asked for them in those words. */
+/** The sentences the host wrote to open a turn in this conversation, less any the person also said in those words. */
 function hostLines(db: Database, conversationId: string): Set<string> {
   // SAFETY: stored messages are the node's own writes.
   const messages = latestMessages(db, conversationId, HOST_LINE_MESSAGES) as unknown as MessageRecord[];
-  return new Set(messages.filter(isHostWrittenMessage).map((message) => textOfMessage(message).trim()));
+  const written = new Set(messages.filter(isHostWrittenMessage).map((message) => textOfMessage(message).trim()));
+  for (const message of messages) {
+    if (message.role === "user" && !isHostWrittenMessage(message)) written.delete(textOfMessage(message).trim());
+  }
+  return written;
 }
 
 /** A suggestion's id is derived from what it points at, so the same offer keeps the same name. */
@@ -159,8 +163,9 @@ export function buildSuggestions(deps: SuggestionDeps): Suggestion[] {
     for (const task of listActiveTasks(deps.db, latest)) {
       // A photo edit goes on beside the photo. As a message it would only ask Clark for something Clark does not send.
       if (imageEditOfTask(deps.db, task.taskId) !== undefined) continue;
-      if (written.has(task.goal.trim())) continue;
       const goal = withoutContinuePrefix(task.goal);
+      // An earlier chip may have sent the host sentence back with the prefix in front.
+      if (written.has(goal)) continue;
       if (seenGoals.has(goal)) continue;
       seenGoals.add(goal);
       offer({

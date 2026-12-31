@@ -595,7 +595,7 @@ function automationsAnswer(services: SlashServices, currentId: string, locale: L
     );
     // Times are read in the zone the schedule was written in; without one, in this node's own.
     const when = intent.schedule === undefined ? [] : [
-      scheduleWords(intent.schedule, locale, nodeZone),
+      scheduleWords(intent.schedule, locale, nodeZone, paused ? undefined : intent.nextFireAt),
       ...(paused || intent.nextFireAt === undefined
         ? []
         : [say("Lần tới: ", "Next run: ") + instantWords(intent.nextFireAt, scheduleZone(intent.schedule, nodeZone), locale)]),

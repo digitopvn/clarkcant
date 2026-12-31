@@ -16,14 +16,18 @@ export function scheduleZone(schedule: AutomationSchedule | undefined, nodeZone:
   return schedule !== undefined && "calendar" in schedule ? schedule.calendar.timezone : nodeZone;
 }
 
-/** A time zone as a person names it, with its offset at that instant: `Indochina Time, GMT+7`. */
-function zoneWords(zone: string, locale: AppIntentLocale, at: Date): string {
+/**
+ * A time zone as a person names it, with its offset at that instant: `Indochina Time, GMT+7`. Without an instant the
+ * offset is left out, since it changes with daylight saving.
+ */
+function zoneWords(zone: string, locale: AppIntentLocale, instant?: Date): string {
+  const at = instant ?? new Date();
   const part = (style: "longGeneric" | "shortOffset"): string | undefined =>
     new Intl.DateTimeFormat(DATE_LOCALE[locale], { timeZone: zone, timeZoneName: style })
       .formatToParts(at)
       .find((entry) => entry.type === "timeZoneName")?.value;
   const name = part("longGeneric") ?? zone;
-  const offset = part("shortOffset");
+  const offset = instant === undefined ? undefined : part("shortOffset");
   return offset === undefined || offset === name ? name : `${name}, ${offset}`;
 }
 
@@ -93,12 +97,12 @@ function calendarWords(rrule: string, locale: AppIntentLocale): string {
   return `${often}${on}${at}`;
 }
 
-/** When it runs, with the zone its clock times are in. */
-export function scheduleWords(schedule: AutomationSchedule, locale: AppIntentLocale, nodeZone: string): string {
+/** When it runs, with the zone its clock times are in. `nextRun` is the instant the zone's offset is read at. */
+export function scheduleWords(schedule: AutomationSchedule, locale: AppIntentLocale, nodeZone: string, nextRun?: string): string {
   const vi = locale === "vi";
   if ("everyMinutes" in schedule) return everyWords(schedule.everyMinutes, locale);
   if ("at" in schedule) return `${vi ? "Một lần, lúc" : "Once, at"} ${instantWords(schedule.at, nodeZone, locale)}`;
-  const { rrule, timezone, startAt, endAt } = schedule.calendar;
+  const { rrule, timezone, endAt } = schedule.calendar;
   const until = endAt === undefined ? "" : `${vi ? ", đến " : ", until "}${instantWords(endAt, timezone, locale)}`;
-  return `${calendarWords(rrule, locale)} (${zoneWords(timezone, locale, new Date(startAt ?? Date.now()))})${until}`;
+  return `${calendarWords(rrule, locale)} (${zoneWords(timezone, locale, nextRun === undefined ? undefined : new Date(nextRun))})${until}`;
 }

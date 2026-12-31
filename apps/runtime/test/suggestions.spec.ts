@@ -314,9 +314,34 @@ describe("sentences the host wrote itself", () => {
       1,
     );
     task("task_host", "conv_a", line);
+    task("task_echo", "conv_a", `Tiếp tục việc: ${line}`);
     task("task_real", "conv_a", "viết báo cáo");
 
     expect(suggest().filter((item) => item.source === "task").map((item) => item.label)).toEqual(["viết báo cáo"]);
     expect(JSON.stringify(suggest())).not.toContain("đã đồng ý cài");
+  });
+
+  it("keeps work the person asked for in the same words", () => {
+    conversation("conv_a");
+    const line = "Người dùng đã đồng ý cài com.example.agenda.";
+    for (const [index, hostWritten] of [{ kind: "host-continuation", version: 1 }, undefined].entries()) {
+      appendMessage(
+        db,
+        {
+          messageId: `msg_${String(index)}`,
+          conversationId: "conv_a",
+          role: "user",
+          authorNodeId: NODE,
+          delivery: "accepted",
+          createdAt: NOW,
+          ...(hostWritten === undefined ? {} : { hostWritten }),
+          blocks: [{ type: "text", format: "plain", content: line, streaming: false }],
+        } as never,
+        index + 1,
+      );
+    }
+    task("task_typed", "conv_a", line);
+
+    expect(suggest().some((item) => item.source === "task")).toBe(true);
   });
 });
