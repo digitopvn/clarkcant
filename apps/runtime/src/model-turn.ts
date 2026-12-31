@@ -3430,8 +3430,7 @@ export async function createModelTurn(options: {
           return undefined;
         }
       },
-      limits: (providerId) => providerLimits.read(providerId),
-      reportingProviders: () => providerLimits.providers(),
+      limits: (providerId, account) => providerLimits.read(providerId, account),
       billing: async () => (await adapter.providerBilling?.()) ?? [],
     },
     extensions: (): Promise<readonly PiExtension[]> => adapter.extensions(),

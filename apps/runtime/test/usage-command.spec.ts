@@ -33,8 +33,7 @@ afterEach(() => {
 function port(overrides: Partial<UsagePort> = {}, store = createProviderLimitStore()): UsagePort {
   return {
     session: () => undefined,
-    limits: (id) => store.read(id),
-    reportingProviders: () => store.providers(),
+    limits: (id, account) => store.read(id, account),
     billing: async () => [],
     ...overrides,
   };
@@ -72,33 +71,65 @@ describe("provider limit readings", () => {
     );
     store.record({ providerId: "openai-codex", codexRateLimits: { secondary: { used_percent: 80, window_minutes: 10_080, reset_at: RESET_SECONDS } } }, NOW);
 
-    expect(store.read("anthropic")?.windows).toEqual([
-      { minutes: 300, usedPercent: 25, resetsAtMs: RESET_SECONDS * 1000, observedAtMs: NOW },
-      { minutes: 10_080, usedPercent: 50, observedAtMs: NOW },
+    expect(store.read("anthropic", undefined)?.windows).toEqual([
+      { slot: "5h", minutes: 300, usedPercent: 25, resetsAtMs: RESET_SECONDS * 1000, observedAtMs: NOW },
+      { slot: "7d", minutes: 10_080, usedPercent: 50, observedAtMs: NOW },
     ]);
-    expect(store.read("openai-codex")?.windows.map((window) => [window.minutes, window.usedPercent])).toEqual([[300, 12.5], [10_080, 80]]);
+    expect(store.read("openai-codex", undefined)?.windows.map((window) => [window.minutes, window.usedPercent])).toEqual([[300, 12.5], [10_080, 80]]);
   });
 
   it("takes absent, unreadable and all-zero headers as no reading, never as zero", () => {
     const store = createProviderLimitStore();
     store.record({ providerId: "anthropic", status: 200, headers: { "anthropic-ratelimit-unified-5h-utilization": "" } }, NOW);
     store.record({ providerId: "openai-codex", status: 200, headers: { "x-codex-primary-used-percent": "0", "x-codex-secondary-used-percent": "n/a" } }, NOW);
-    expect(store.read("anthropic")?.windows).toEqual([]);
-    expect(store.read("openai-codex")?.windows).toEqual([]);
+    expect(store.read("anthropic", undefined)?.windows).toEqual([]);
+    expect(store.read("openai-codex", undefined)?.windows).toEqual([]);
   });
 
   it("records a refused sign-in and a rate limit, keeps the last reading, and clears the failure on success", () => {
     const store = createProviderLimitStore();
     store.record({ providerId: "anthropic", status: 200, headers: { "anthropic-ratelimit-unified-5h-utilization": "0.9" } }, NOW);
     store.record({ providerId: "anthropic", status: 401, headers: {} }, NOW + 1);
-    expect(store.read("anthropic")?.failure?.kind).toBe("auth");
+    expect(store.read("anthropic", undefined)?.failure?.kind).toBe("auth");
     store.record({ providerId: "anthropic", status: 429, headers: { "retry-after": "60" } }, NOW + 2);
-    expect(store.read("anthropic")?.failure).toMatchObject({ kind: "rate-limited", retryAtMs: NOW + 60_002 });
-    expect(store.read("anthropic")?.windows).toHaveLength(1);
+    expect(store.read("anthropic", undefined)?.failure).toMatchObject({ kind: "rate-limited", retryAtMs: NOW + 60_002 });
+    expect(store.read("anthropic", undefined)?.windows).toHaveLength(1);
     store.record({ providerId: "anthropic", status: 200, headers: {} }, NOW + 3);
-    expect(store.read("anthropic")?.failure).toBeUndefined();
+    expect(store.read("anthropic", undefined)?.failure).toBeUndefined();
     store.forget("anthropic");
-    expect(store.read("anthropic")).toBeUndefined();
+    expect(store.read("anthropic", undefined)).toBeUndefined();
+  });
+
+  it("keeps a failure through a 400, a 404 and a headers-only event", () => {
+    const store = createProviderLimitStore();
+    store.record({ providerId: "openai-codex", status: 429, headers: {} }, NOW);
+    for (const status of [400, 404]) store.record({ providerId: "openai-codex", status, headers: {} }, NOW + 1);
+    store.record({ providerId: "openai-codex", headers: { "x-codex-primary-used-percent": "100" } }, NOW + 2);
+    expect(store.read("openai-codex", undefined)?.failure?.kind).toBe("rate-limited");
+    store.record({ providerId: "openai-codex", status: 200 }, NOW + 3);
+    expect(store.read("openai-codex", undefined)?.failure).toBeUndefined();
+  });
+
+  it("keeps two windows that state no length apart", async () => {
+    const store = createProviderLimitStore();
+    store.record({ providerId: "openai-codex", codexRateLimits: { primary: { used_percent: 10 }, secondary: { used_percent: 20 } } }, NOW);
+    expect(store.read("openai-codex", undefined)?.windows.map((window) => window.usedPercent)).toEqual([10, 20]);
+    const body = await read(port({ billing: async () => [{ providerId: "openai-codex", name: "Codex", billing: "subscription" }] }, store));
+    expect(new Set(body.rows.map((entry) => entry.rowId)).size).toBe(body.rows.length);
+  });
+
+  it("never shows one account's figures for another, including a late answer", () => {
+    const store = createProviderLimitStore();
+    const headers = { "anthropic-ratelimit-unified-5h-utilization": "0.9" };
+    store.record({ providerId: "anthropic", account: "old", status: 200, headers }, NOW);
+    // The sign-in was changed outside this process: nothing read before belongs to the new account.
+    expect(store.read("anthropic", "new")).toBeUndefined();
+    expect(store.read("anthropic", undefined)?.windows).toEqual([]);
+    store.record({ providerId: "anthropic", account: "new", status: 200, headers: {} }, NOW + 1);
+    expect(store.read("anthropic", "new")?.windows).toEqual([]);
+    // An answer to a request the old account sent arrives last.
+    store.record({ providerId: "anthropic", account: "old", status: 200, headers }, NOW + 2);
+    expect(store.read("anthropic", "new")).toBeUndefined();
   });
 });
 
@@ -118,6 +149,22 @@ describe("the /usage card", () => {
     expect(row(body.rows, "cost").note).toContain("not a bill");
     expect(row(body.rows, "turns").label).toBe("Turns answered in this session: 2");
     expect(body.detail).toContain("anthropic/x");
+  });
+
+  it("shows a cache count that was not reported as unknown beside one that was", async () => {
+    const body = await read(
+      port({ session: () => ({ usage: { turns: 1, inputTokens: 10, outputTokens: 5, cacheReadTokens: 7, cacheWriteTokens: 0 }, turns: 1, model: "a/b" }) }),
+    );
+    expect(row(body.rows, "cache-read").label).toBe("Cache read tokens: 7");
+    expect(row(body.rows, "cache-write").label).toBe("Cache write tokens: unknown");
+  });
+
+  it("names the source in Vietnamese on the Vietnamese card", async () => {
+    const store = createProviderLimitStore();
+    store.record({ providerId: "anthropic", status: 200, headers: { "anthropic-ratelimit-unified-5h-utilization": "0.4" } }, NOW);
+    const note = row((await read(port({ billing: subscription }, store), "vi")).rows, "anthropic:300").note;
+    expect(note).toContain("Nguồn: header giới hạn");
+    expect(note).not.toContain("response headers");
   });
 
   it("names every session figure unknown when nothing was reported", async () => {

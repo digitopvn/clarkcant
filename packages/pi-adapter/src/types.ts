@@ -327,6 +327,8 @@ export interface ProviderBilling {
   providerId: string;
   name: string;
   billing: "subscription" | "api";
+  /** An opaque fingerprint of the credential in use now, to tell whether a reading came from the same account. */
+  account?: string;
 }
 
 /**
@@ -337,7 +339,9 @@ export interface ProviderSignal {
   providerId: string;
   /** The HTTP status, when this came from a response. */
   status?: number;
-  /** `anthropic-ratelimit-unified-*`, `x-codex-*` and `retry-after`, lower-cased names. */
+  /** The `account` (see `ProviderBilling`) the request was sent with. */
+  account?: string;
+  /** The 5-hour and weekly limit headers of either provider and `retry-after`, lower-cased names. No other header. */
   headers?: Readonly<Record<string, string>>;
   /** The `rate_limits` object of a Codex `codex.rate_limits` stream event. */
   codexRateLimits?: unknown;

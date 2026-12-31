@@ -7,9 +7,9 @@
 import type { ProviderSignal } from "@clarkcant/pi-adapter";
 
 /** The providers that report 5-hour and weekly subscription windows, and how each one says it. */
-export const LIMIT_SOURCES: Readonly<Record<string, string>> = {
-  anthropic: "Anthropic rate-limit response headers",
-  "openai-codex": "OpenAI Codex rate-limit data",
+export const LIMIT_SOURCES: Readonly<Record<string, { vi: string; en: string }>> = {
+  anthropic: { vi: "header giới hạn tốc độ trong phản hồi của Anthropic", en: "Anthropic rate-limit response headers" },
+  "openai-codex": { vi: "dữ liệu giới hạn tốc độ của OpenAI Codex", en: "OpenAI Codex rate-limit data" },
 };
 
 export const FIVE_HOUR_MINUTES = 300;
@@ -19,6 +19,8 @@ export const WEEKLY_MINUTES = 10_080;
 export const LIMIT_STALE_AFTER_MS = 15 * 60_000;
 
 export interface LimitWindow {
+  /** Which of the provider's windows this is: a new reading of the same one replaces it. */
+  slot: string;
   /** The window's length, as the provider stated it (Anthropic names it in the header). */
   minutes?: number;
   usedPercent: number;
@@ -34,6 +36,8 @@ export interface LimitFailure {
 }
 
 export interface ProviderLimits {
+  /** The credential these were read with (`ProviderSignal.account`). */
+  account?: string;
   windows: LimitWindow[];
   /** The newest failed response, cleared by the next one that succeeds. */
   failure?: LimitFailure;
@@ -43,8 +47,8 @@ export interface ProviderLimitStore {
   record(signal: ProviderSignal, atMs: number): void;
   /** Drop what was read for an account: it signed in again or out, so the figures may be somebody else's. */
   forget(providerId: string): void;
-  read(providerId: string): ProviderLimits | undefined;
-  providers(): string[];
+  /** What was read with this credential. Another account's readings are never returned. */
+  read(providerId: string, account: string | undefined): ProviderLimits | undefined;
 }
 
 /** A finite, non-negative number, or nothing: an absent header is never zero. */
@@ -55,8 +59,9 @@ function number(value: unknown): number | undefined {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
-function window(input: { minutes?: number; usedPercent: number; resetsAtSeconds?: number; atMs: number }): LimitWindow {
+function window(input: { slot: string; minutes?: number; usedPercent: number; resetsAtSeconds?: number; atMs: number }): LimitWindow {
   return {
+    slot: input.slot,
     ...(input.minutes === undefined ? {} : { minutes: input.minutes }),
     usedPercent: input.usedPercent,
     ...(input.resetsAtSeconds === undefined || input.resetsAtSeconds === 0 ? {} : { resetsAtMs: input.resetsAtSeconds * 1000 }),
@@ -70,19 +75,19 @@ function anthropicWindows(headers: Readonly<Record<string, string>>, atMs: numbe
     const used = number(headers[`anthropic-ratelimit-unified-${name}-utilization`]);
     if (used === undefined) return [];
     const resetsAtSeconds = number(headers[`anthropic-ratelimit-unified-${name}-reset`]);
-    return [window({ minutes, usedPercent: used * 100, ...(resetsAtSeconds === undefined ? {} : { resetsAtSeconds }), atMs })];
+    return [window({ slot: name, minutes, usedPercent: used * 100, ...(resetsAtSeconds === undefined ? {} : { resetsAtSeconds }), atMs })];
   });
 }
 
 /** One Codex window from its parts, which headers and events name the same way. */
-function codexWindow(part: (name: "used_percent" | "window_minutes" | "reset_at") => unknown, atMs: number): LimitWindow[] {
+function codexWindow(slot: string, part: (name: "used_percent" | "window_minutes" | "reset_at") => unknown, atMs: number): LimitWindow[] {
   const usedPercent = number(part("used_percent"));
   if (usedPercent === undefined) return [];
   const minutes = number(part("window_minutes"));
   const resetsAtSeconds = number(part("reset_at"));
   // All zeros is how an account with no such window is answered, not a reading of nothing used.
   if (usedPercent === 0 && !minutes && !resetsAtSeconds) return [];
-  return [window({ ...(minutes ? { minutes } : {}), usedPercent, ...(resetsAtSeconds === undefined ? {} : { resetsAtSeconds }), atMs })];
+  return [window({ slot, ...(minutes ? { minutes } : {}), usedPercent, ...(resetsAtSeconds === undefined ? {} : { resetsAtSeconds }), atMs })];
 }
 
 function windowsOf(signal: ProviderSignal, atMs: number): LimitWindow[] {
@@ -91,6 +96,7 @@ function windowsOf(signal: ProviderSignal, atMs: number): LimitWindow[] {
   return (["primary", "secondary"] as const).flatMap((slot) => {
     const event = (signal.codexRateLimits as Record<string, Record<string, unknown> | null> | null | undefined)?.[slot];
     return codexWindow(
+      slot,
       (name) => event?.[name] ?? signal.headers?.[`x-codex-${slot}-${name.replaceAll("_", "-")}`],
       atMs,
     );
@@ -110,18 +116,26 @@ export function createProviderLimitStore(): ProviderLimitStore {
   const held = new Map<string, ProviderLimits>();
   return {
     record(signal, atMs) {
-      const before = held.get(signal.providerId) ?? { windows: [] };
-      const windows = new Map(before.windows.map((entry) => [entry.minutes, entry]));
-      for (const entry of windowsOf(signal, atMs)) windows.set(entry.minutes, entry);
-      // A limit event carries no status, but only an answering request sends one, so it ends an earlier failure too.
-      const failure = failureOf(signal, atMs);
+      const last = held.get(signal.providerId);
+      // Another account's figures are never merged into this one's.
+      const before = last !== undefined && last.account === signal.account ? last : { windows: [] };
+      const windows = new Map(before.windows.map((entry) => [entry.slot, entry]));
+      for (const entry of windowsOf(signal, atMs)) windows.set(entry.slot, entry);
+      // Only an answered request ends an earlier failure: not a 400 or 404, and not headers without a status.
+      const succeeded = signal.status === undefined ? signal.codexRateLimits !== undefined : signal.status < 400;
+      const failure = failureOf(signal, atMs) ?? (succeeded ? undefined : before.failure);
       held.set(signal.providerId, {
+        ...(signal.account === undefined ? {} : { account: signal.account }),
         windows: [...windows.values()].sort((a, b) => (a.minutes ?? Infinity) - (b.minutes ?? Infinity)),
         ...(failure === undefined ? {} : { failure }),
       });
     },
     forget: (providerId) => void held.delete(providerId),
-    read: (providerId) => held.get(providerId),
-    providers: () => [...held.keys()],
+    read(providerId, account) {
+      const found = held.get(providerId);
+      if (found === undefined || found.account === account) return found;
+      // The credential could not be read now: the failure still explains why, but the figures cannot be attributed.
+      return account === undefined ? { windows: [], ...(found.failure === undefined ? {} : { failure: found.failure }) } : undefined;
+    },
   };
 }

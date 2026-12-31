@@ -22,8 +22,7 @@ import {
 export interface UsagePort {
   /** The conversation's live model session, when it has one. */
   session(conversationId: string): { usage: WorkerUsage; turns: number; model: string } | undefined;
-  limits(providerId: string): ProviderLimits | undefined;
-  reportingProviders(): string[];
+  limits(providerId: string, account: string | undefined): ProviderLimits | undefined;
   billing(): Promise<readonly ProviderBilling[]>;
 }
 
@@ -83,7 +82,8 @@ export async function usageCardBody(input: {
   // A session whose counts are all zero got no usage from the provider; zero would be a claim nobody made.
   const usage = figures?.usage ?? {};
   const counted = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) > 0;
-  const cached = (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0) > 0;
+  // Cache counts are judged one by one: a provider may report reads and say nothing about writes.
+  const reported = (value: number | undefined): number | undefined => (value !== undefined && value > 0 ? value : undefined);
 
   const sessionRow = (rowId: string, name: string, value: ReportedValue, format: (value: number) => string, note?: string): Row => {
     const read = readReportedValue(value, nowMs);
@@ -99,8 +99,8 @@ export async function usageCardBody(input: {
   const rows: Row[] = [
     sessionRow("input", say("Token vào", "Input tokens"), sessionValue(counted ? usage.inputTokens : undefined), count),
     sessionRow("output", say("Token ra", "Output tokens"), sessionValue(counted ? usage.outputTokens : undefined), count),
-    sessionRow("cache-read", say("Đọc từ cache", "Cache read tokens"), sessionValue(cached ? usage.cacheReadTokens : undefined), count),
-    sessionRow("cache-write", say("Ghi vào cache", "Cache write tokens"), sessionValue(cached ? usage.cacheWriteTokens : undefined), count),
+    sessionRow("cache-read", say("Đọc từ cache", "Cache read tokens"), sessionValue(reported(usage.cacheReadTokens)), count),
+    sessionRow("cache-write", say("Ghi vào cache", "Cache write tokens"), sessionValue(reported(usage.cacheWriteTokens)), count),
     sessionRow(
       "cost",
       say("Chi phí ước tính", "Estimated cost"),
@@ -115,7 +115,7 @@ export async function usageCardBody(input: {
       "context",
       say("Ngữ cảnh đang dùng", "Context in use"),
       sessionValue(usage.contextTokens, estimate),
-      (value) => (usage.contextWindow === undefined ? count(value) : `${count(value)} / ${count(usage.contextWindow)} token`),
+      (value) => (usage.contextWindow === undefined ? count(value) : `${count(value)} / ${count(usage.contextWindow)} ${say("token", "tokens")}`),
       inferredNote,
     ),
     sessionRow("turns", say("Lượt đã trả lời trong phiên", "Turns answered in this session"), sessionValue(figures?.turns), count),
@@ -129,11 +129,6 @@ export async function usageCardBody(input: {
     billingFailed = true;
   }
   const providers = new Map(billing.map((entry) => [entry.providerId, entry]));
-  // The sign-in list could not be read: what the providers already reported is still shown.
-  if (billingFailed) {
-    for (const providerId of port?.reportingProviders() ?? []) providers.set(providerId, { providerId, name: providerId, billing: "subscription" });
-  }
-
   const badge = (text: string, tone: "warning" | "danger" | "neutral"): Row["badge"] => ({ text, tone });
   const failureWords = (failure: LimitFailure): string => {
     const when = time(failure.atMs);
@@ -169,7 +164,7 @@ export async function usageCardBody(input: {
           : say(`Giới hạn ${minutes} phút`, `${minutes}-minute limit`);
 
   const windowRow = (provider: ProviderBilling, minutes: number | undefined, window: LimitWindow | undefined, failure?: LimitFailure): Row => {
-    const rowId = `${provider.providerId}:${minutes ?? "unstated"}`.slice(0, 160);
+    const rowId = `${provider.providerId}:${minutes ?? window?.slot}`.slice(0, 160);
     const name = `${provider.name} · ${windowName(minutes)}`;
     if (window === undefined) {
       return {
@@ -180,7 +175,7 @@ export async function usageCardBody(input: {
         actions: [],
       };
     }
-    const source = LIMIT_SOURCES[provider.providerId] ?? provider.providerId;
+    const source = LIMIT_SOURCES[provider.providerId]?.[locale] ?? provider.providerId;
     const read = readReportedValue(
       {
         state: "reported",
@@ -218,7 +213,7 @@ export async function usageCardBody(input: {
 
   for (const provider of [...providers.values()].sort((a, b) => a.name.localeCompare(b.name))) {
     const supported = provider.providerId in LIMIT_SOURCES;
-    const held = port?.limits(provider.providerId);
+    const held = port?.limits(provider.providerId, provider.account);
     if (provider.billing === "api" || !supported) {
       const failure = held?.failure;
       rows.push({

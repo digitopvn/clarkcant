@@ -522,14 +522,34 @@ export class RealPiAdapter implements PiAdapter {
   async providerBilling(): Promise<readonly ProviderBilling[]> {
     const sdk = await this.#load();
     const runtime = await this.#runtime(sdk);
-    return runtime
-      .getProviders()
-      .filter((provider) => runtime.getProviderAuthStatus(provider.id).configured)
-      .map((provider) => ({
-        providerId: provider.id,
-        name: provider.name,
-        billing: runtime.isUsingOAuth(provider.id) && provider.auth.oauth?.isSubscription === true ? "subscription" : "api",
-      }));
+    const configured = runtime.getProviders().filter((provider) => runtime.getProviderAuthStatus(provider.id).configured);
+    return Promise.all(
+      configured.map(async (provider) => {
+        const account = await this.#accountOf(sdk, provider.id);
+        return {
+          providerId: provider.id,
+          name: provider.name,
+          billing: runtime.isUsingOAuth(provider.id) && provider.auth.oauth?.isSubscription === true ? "subscription" : "api",
+          ...(account === undefined ? {} : { account }),
+        };
+      }),
+    );
+  }
+
+  /**
+   * A fingerprint of the credential a request to this provider would use now, read where the requests read it, so a
+   * sign-in changed outside this process is seen. Codex names its account; elsewhere the credential itself is hashed,
+   * so a refreshed token counts as new. Nothing when it cannot be read.
+   */
+  async #accountOf(sdk: SdkModule, providerId: string): Promise<string | undefined> {
+    try {
+      const resolved = await (await this.#runtime(sdk)).getAuth(providerId);
+      const secret = resolved?.auth.apiKey ?? resolved?.auth.headers?.["authorization"] ?? resolved?.auth.headers?.["Authorization"];
+      if (typeof secret !== "string" || secret === "") return undefined;
+      return createHash("sha256").update(codexAccountId(secret) ?? secret).digest("hex").slice(0, 16);
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -727,14 +747,27 @@ export class RealPiAdapter implements PiAdapter {
         name: "clark-provider-limits",
         hidden: true,
         factory: (api) => {
+          // The credential each session's request went out with: a late answer must not pass for another account's.
+          const accounts = new Map<string, string | undefined>();
+          const report = (signal: ProviderSignal, sessionId: string): void => {
+            const account = accounts.get(sessionId);
+            onProviderSignal({ ...signal, ...(account === undefined ? {} : { account }) });
+          };
+          api.on("before_provider_request", async (_event, ctx) => {
+            const providerId = ctx.model?.provider;
+            if (providerId !== undefined) accounts.set(ctx.sessionManager.getSessionId(), await this.#accountOf(sdk, providerId));
+          });
           api.on("after_provider_response", (event, ctx) => {
             const providerId = ctx.model?.provider;
-            if (providerId !== undefined) onProviderSignal({ providerId, status: event.status, headers: limitHeaders(event.headers) });
+            if (providerId === undefined) return;
+            report({ providerId, status: event.status, headers: limitHeaders(event.headers) }, ctx.sessionManager.getSessionId());
           });
-          // Codex over WebSocket has no response headers: its limits arrive as an event of their own.
-          api.on("provider_stream_event", (event) => {
-            const data = event.data as { type?: unknown; rate_limits?: unknown } | null;
-            if (data?.type === "codex.rate_limits") onProviderSignal({ providerId: event.provider, codexRateLimits: data.rate_limits });
+          // Codex over WebSocket (the default transport) has no response headers: limits, refusals and successes
+          // are all events of the stream.
+          api.on("provider_stream_event", (event, ctx) => {
+            if (event.provider !== "openai-codex") return;
+            const signal = codexStreamSignal(event.data);
+            if (signal !== undefined) report({ providerId: event.provider, ...signal }, ctx.sessionManager.getSessionId());
           });
         },
       });
@@ -1464,13 +1497,51 @@ export async function sdkVersion(): Promise<string> {
 }
 
 /** Where pi says a configured credential comes from, in the adapter's smaller vocabulary. */
-function limitHeaders(headers: Readonly<Record<string, string>>): Record<string, string> {
+const LIMIT_HEADER = /^(?:retry-after|anthropic-ratelimit-unified-(?:5h|7d)-(?:utilization|reset)|x-codex-(?:primary|secondary)-(?:used-percent|window-minutes|reset-at))$/u;
+
+function limitHeaders(headers: unknown): Record<string, string> {
   const kept: Record<string, string> = {};
+  if (typeof headers !== "object" || headers === null) return kept;
   for (const [name, value] of Object.entries(headers)) {
     const key = name.toLowerCase();
-    if (key === "retry-after" || key.startsWith("anthropic-ratelimit-unified-") || key.startsWith("x-codex-")) kept[key] = value;
+    if (LIMIT_HEADER.test(key) && (typeof value === "string" || typeof value === "number")) kept[key] = String(value);
   }
   return kept;
+}
+
+/** What one Codex stream event says about the account: its limits, a refusal, or that the request was answered. */
+function codexStreamSignal(data: unknown): Omit<ProviderSignal, "providerId"> | undefined {
+  const record = (value: unknown): Record<string, unknown> =>
+    typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+  const event = record(data);
+  const type = event["type"];
+  if (type === "codex.rate_limits") return { codexRateLimits: event["rate_limits"] };
+  if (type === "response.completed" || type === "response.done" || type === "response.incomplete") return { status: 200 };
+  const error = record(type === "response.failed" ? record(event["response"])["error"] : event["error"]);
+  const headers = { ...limitHeaders(error["headers"]), ...limitHeaders(event["headers"]) };
+  let status: number | undefined;
+  if (type === "error" || type === "response.failed") {
+    const stated = event["status_code"] ?? event["status"];
+    const limited = [error["code"], error["type"], event["code"]].some(
+      (code) => code === "usage_limit_reached" || code === "rate_limit_exceeded",
+    );
+    status = typeof stated === "number" ? stated : limited ? 429 : undefined;
+    const wait = error["resets_in_seconds"];
+    if (status === 429 && headers["retry-after"] === undefined && typeof wait === "number") headers["retry-after"] = String(wait);
+  }
+  if (status === undefined && Object.keys(headers).length === 0) return undefined;
+  return { ...(status === undefined ? {} : { status }), headers };
+}
+
+/** The ChatGPT account a Codex access token belongs to, which stays the same when the token is refreshed. */
+function codexAccountId(token: string): string | undefined {
+  try {
+    const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as Record<string, { chatgpt_account_id?: unknown }>;
+    const id = claims["https://api.openai.com/auth"]?.chatgpt_account_id;
+    return typeof id === "string" ? id : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function providerAuthSource(source: string | undefined): ProviderAuthEntry["source"] {
