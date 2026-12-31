@@ -382,7 +382,8 @@ describe("a sentence spoken about what is on the screen", () => {
     expect(JSON.parse(answered[0]?.pointed?.data() ?? "")).toMatchObject({ pointedAt: [{ name: "Ảnh biển", chosenBecause: "pressed" }, { name: "Ảnh núi" }] });
     // Both are notes, so a tool that hands files on is told their names and given nothing.
     expect(answered[0]?.pointed?.things()).toEqual([{ label: "Ảnh biển" }, { label: "Ảnh núi" }]);
-    expect(on.marks()[0]?.targets.map((target) => target.ref)).toEqual(["item:sitem_sea", "item:sitem_hill"]);
+    // The mark reaches the page over its socket, which can be after the model has been asked.
+    await vi.waitFor(() => expect(on.marks()[0]?.targets.map((target) => target.ref)).toEqual(["item:sitem_sea", "item:sitem_hill"]));
   });
 
   it.each([
