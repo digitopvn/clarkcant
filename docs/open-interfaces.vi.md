@@ -1425,7 +1425,7 @@ signal đã ghi từ trước, nên bên gửi có thử lại cũng không bao 
 `system` là của chính node và bị từ chối với `403 SOURCE_RESERVED`. Việc tự động được tạo và sửa trong hội thoại; người dùng
 cũng tạm dừng, chạy lại hoặc xoá được từ thẻ `/automations`. `GET /automations` chỉ để đọc.
 
-**Các lệnh liệt kê.** `/processes`, `/automations` và `/projects` trả lời bằng một thẻ của host: việc đang chạy hoặc đang chờ kèm nút Dừng (cũng có trong `/sessions`), việc tự động kèm Tạm dừng, Chạy lại và Xoá, và các dự án đã lập chỉ mục cùng thư mục được phép (chỉ đọc). `/inbox` và `/memory` mở hộp thư và phần Bộ nhớ trong Cài đặt. Nói hoặc gõ trọn một câu như "xem việc tự động" cũng được. Thẻ cho biết tình trạng tại lúc được hỏi. Nút Chạy lại của một việc sửa project theo lịch dùng được từ thẻ khi còn đọc được tin nhắn đã yêu cầu nó; nếu không, thẻ không đưa nút đó và nói lý do.
+**Các lệnh liệt kê.** `/processes`, `/automations` và `/projects` trả lời bằng một thẻ của host: việc đang chạy hoặc đang chờ kèm nút Dừng (cũng có trong `/sessions`), việc tự động (kèm lịch chạy bằng lời, múi giờ và lần chạy tới, theo ngôn ngữ giao diện) với Tạm dừng, Chạy lại và Xoá, và các dự án đã lập chỉ mục cùng thư mục được phép (chỉ đọc). `/inbox` và `/memory` mở hộp thư và phần Bộ nhớ trong Cài đặt. Nói hoặc gõ trọn một câu như "xem việc tự động" cũng được. Thẻ cho biết tình trạng tại lúc được hỏi. Nút Chạy lại của một việc sửa project theo lịch dùng được từ thẻ khi còn đọc được tin nhắn đã yêu cầu nó; nếu không, thẻ không đưa nút đó và nói lý do.
 
 ```bash
 curl -X POST localhost:8765/signals -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type CommandCard, type ProviderSignInView, isPersonOnlyRoute, parseSlashCommand } from "@clarkcant/contracts";
+import { createAutomation, writeRegisteredPreference } from "@clarkcant/core";
 import { FakePiAdapter } from "@clarkcant/pi-adapter";
 import { messagesSince } from "@clarkcant/storage";
 
@@ -535,5 +536,51 @@ describe("ProviderSignIns", () => {
     const signIns = new ProviderSignIns(port);
 
     expect(signIns.answer("missing", "x")).toMatchObject({ ok: false, code: "SIGN_IN_NOT_FOUND" });
+  });
+});
+
+describe("/automations says when each one runs", () => {
+  async function card(locale: "vi" | "en"): Promise<string> {
+    const conversationId = await createConversation("lịch");
+    let count = 0;
+    const made = (summary: string, schedule: unknown) => {
+      const result = createAutomation(
+        { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: () => AT as never, newId: (prefix: string) => `${prefix}_${String(++count)}_${summary.length}` },
+        {
+          principalId: services.runtime.identity.ownerPrincipalId,
+          conversationId,
+          summary,
+          schedule: schedule as never,
+          do: { kind: "remind", message: summary },
+        } as never,
+      );
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+    };
+    made("Nhắc họp", { calendar: { rrule: "FREQ=WEEKLY;BYDAY=MO,FR;BYHOUR=9;BYMINUTE=0", timezone: "Asia/Ho_Chi_Minh" } });
+    made("Uống nước nhé", { everyMinutes: 120 });
+    const written = writeRegisteredPreference(
+      { db: services.runtime.db, now: () => AT as never },
+      { principalId: services.runtime.identity.ownerPrincipalId, key: "experience.language", value: locale, source: "user" },
+    );
+    expect(written.ok).toBe(true);
+    const answered = await command(conversationId, "/automations");
+    return (answered.card?.rows ?? []).map((row) => row.note).join("\n");
+  }
+
+  it("in Vietnamese, with the time zone and the next run", async () => {
+    const notes = await card("vi");
+
+    expect(notes).toContain("Hằng tuần vào Thứ Hai và Thứ Sáu lúc 09:00 (Giờ Đông Dương, GMT+7)");
+    expect(notes).toContain("Mỗi 2 giờ");
+    expect(notes).toMatch(/Lần tới: .*09:00.*2026/);
+    expect(notes).not.toMatch(/FREQ|BYDAY|\d{4}-\d{2}-\d{2}/);
+  });
+
+  it("in English", async () => {
+    const notes = await card("en");
+
+    expect(notes).toContain("Every week on Monday and Friday at 09:00 (Indochina Time, GMT+7)");
+    expect(notes).toContain("Every 2 hours");
+    expect(notes).toContain("Next run: Fri, Oct 9, 2026, 09:00 (Indochina Time, GMT+7)");
   });
 });
