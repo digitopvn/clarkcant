@@ -139,12 +139,10 @@ function readPackageKinds(services: ArtifactLibraryServices): {
   return { kinds, problems };
 }
 
-/** No limit, as SQLite reads it. */
-const EVERY_ROW = -1;
-
 /**
  * What the node keeps, sorted into kinds. Listed newest first without search words, each source gives its newest ones
- * only. With words, or ordered by name, every one is looked at first, so an old thing is still found and still in place.
+ * only. With words, or ordered by name, up to `searchRows` of each are looked at first, so an old thing is still found and
+ * still in place, and one request stays bounded however much the node keeps.
  */
 function readItems(
   services: ArtifactLibraryServices,
@@ -155,16 +153,14 @@ function readItems(
 ): { items: ArtifactLibraryItem[]; truncated: boolean } {
   const { db, identity } = services.runtime;
   const owner = identity.ownerPrincipalId;
-  const limit = ARTIFACT_LIBRARY_LIMITS.perSource;
-  const everything = needle !== "" || sort === "name";
+  const limit = needle !== "" || sort === "name" ? ARTIFACT_LIBRARY_LIMITS.searchRows : ARTIFACT_LIBRARY_LIMITS.perSource;
   /** One row more than is kept, to know whether any were left out. */
-  const read = everything ? EVERY_ROW : limit + 1;
+  const read = limit + 1;
   const items: ArtifactLibraryItem[] = [];
   let truncated = false;
 
-  /** The newest of a source's rows, or all of them when every one is looked at. */
+  /** The newest of a source's rows, noting when some were left out. */
   const newest = <T>(rows: readonly T[]): readonly T[] => {
-    if (everything) return rows;
     if (rows.length > limit) truncated = true;
     return rows.slice(0, limit);
   };
@@ -190,14 +186,14 @@ function readItems(
   const kindOf = (candidate: ArtifactCandidate): ArtifactKindDeclaration | undefined => artifactKindFor(registry.kinds, candidate);
 
   const names = new Map(listSavedToolNames(db, owner).map((tool) => [tool.toolId, tool.name]));
-  for (const tool of newest(listSavedTools(db, owner))) {
+  for (const tool of newest(listSavedTools(db, owner, read))) {
     add(kindOf({ source: "saved-tool" }), {
       itemId: `saved-tool:${tool.toolId}`,
       title: names.get(tool.toolId) ?? tool.toolId,
       updatedAt: tool.updatedAt,
       version: tool.currentVersion,
       target: { source: "saved-tool", toolId: tool.toolId },
-    }, (within) => within.shows([getSavedToolVersion(db, tool.toolId, tool.currentVersion)?.document]));
+    }, (within) => !within.spent() && within.shows([getSavedToolVersion(db, tool.toolId, tool.currentVersion)?.document]));
   }
 
   const file = (row: LibraryFileRow, target: Extract<ArtifactTarget, { source: "artifact" | "attachment" }>): void => {
@@ -248,6 +244,7 @@ function readItems(
       updatedAt: widget.updatedAt,
       target: { source: "widget", conversationId: widget.conversationId, instanceId: widget.instanceId },
     }, (within) => {
+      if (within.spent()) return false;
       const state = findWidgetSavedState(db, widget.instanceId);
       // The newest file the state holds is taken as the current one, such as a document's latest version.
       const held = listStateHeldFiles(db, owner, widget.instanceId)[0];

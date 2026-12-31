@@ -975,8 +975,9 @@ function attachmentPageEnd(text: string, start: number, limit: number): number {
   while (Buffer.byteLength(text.slice(start, end), "utf8") > ATTACHMENT_LIMITS.inlineBudgetBytesPerTurn) {
     end = start + Math.floor((end - start) * 0.9);
   }
-  // Not between the two halves of one character.
-  return end < text.length && /[\uD800-\uDBFF]/.test(text.charAt(end - 1)) ? end - 1 : end;
+  // Not between the two halves of one character, and never an empty page: a limit shorter than it takes all of it.
+  if (end >= text.length || !/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) return end;
+  return end - 1 > start ? end - 1 : end + 1;
 }
 
 /** One page of a file's text, saying where it is in the file and how to read on. */

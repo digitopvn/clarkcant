@@ -130,6 +130,8 @@ export function artifactKindFor(
 export const ARTIFACT_LIBRARY_LIMITS = Object.freeze({
   /** The most things read from each place the host keeps them. */
   perSource: 500,
+  /** The most read from each place when every one is looked at: a search, or ordering by name. */
+  searchRows: 2_000,
   /** The most items one answer carries. */
   items: 200,
   queryMaxChars: 120,

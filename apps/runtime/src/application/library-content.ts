@@ -43,6 +43,8 @@ export interface ContentSearch {
   saved: (document: string) => boolean;
   /** Whether a text file holds the words, within what one search may read. */
   file: (file: { mimeType: string; sizeBytes: number; blobPath: string }) => boolean;
+  /** Whether the search has read all it may. Asked before a read from the store, so none is made past the limit. */
+  spent: () => boolean;
   /** Whether any text was left unread because of its size. */
   readonly partial: boolean;
 }
@@ -53,15 +55,26 @@ export function contentSearch(dataDir: string, needle: string): ContentSearch {
   const holds = (found: readonly string[]): boolean => normaliseIntentText(found.join("\n")).includes(needle);
 
   return {
+    spent: () => {
+      if (left <= 0) partial = true;
+      return left <= 0;
+    },
     get partial() {
       return partial;
     },
     shows: (documents) => {
       const found: string[] = [];
       shownStrings(documents, found);
+      left -= found.reduce((bytes, text) => bytes + Buffer.byteLength(text), 0);
       return holds(found);
     },
     saved: (document) => {
+      const size = Buffer.byteLength(document);
+      if (size > ARTIFACT_LIBRARY_LIMITS.searchFileBytes || size > left) {
+        partial = true;
+        return false;
+      }
+      left -= size;
       const read = parsed(document);
       if (read === undefined) return false;
       const found: string[] = [];

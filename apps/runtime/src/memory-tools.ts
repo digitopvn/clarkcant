@@ -1,6 +1,6 @@
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import { foldRecallText } from "@clarkcant/contracts";
-import { type Database, listMemoryRecords, messageById } from "@clarkcant/storage";
+import { type Database, type GivenNote, forgottenSince, listMemoryRecords, messageById } from "@clarkcant/storage";
 
 import { isOwnerSpeaking } from "./memory-evidence.ts";
 import { notesAbout } from "./memory-forget-turn.ts";
@@ -26,6 +26,8 @@ export interface MemoryToolDeps {
   userMessageId: () => string | undefined;
   now: () => string;
   newId: (prefix: string) => string;
+  /** Told which notes the session was shown, so removing one later ends it. */
+  given?: ((notes: readonly GivenNote[]) => void) | undefined;
   /** Told after a note is removed, so a session that was given it stops holding it. */
   forgotten?: (() => void) | undefined;
 }
@@ -59,6 +61,7 @@ export function createReadMemoryTool(deps: MemoryToolDeps): ToolDefinition {
         });
       const page = found.slice(offset, offset + PAGE);
       if (page.length === 0) return { text: `No remembered note matches (${String(found.length)} in total).` };
+      deps.given?.(page.map(({ memoryId, text }) => ({ memoryId, text })));
       const rest = offset + page.length;
       return {
         text: [
@@ -98,6 +101,11 @@ export function createForgetMemoryTool(deps: MemoryToolDeps): ToolDefinition {
       }
       const request = forgetRequest(ownText(message));
       if (request === undefined) return refused("NOT_ASKED", "They did not ask to forget anything. Nothing was forgotten.");
+      // One removal per request, retries included: with the meant note gone, a note that only contains the words would
+      // otherwise become the single match. Read from the store, so a restarted node holds to it too.
+      if (forgottenSince(deps.db, deps.principalId, message.createdAt)) {
+        return refused("ALREADY_REMOVED", "A note was already removed since they asked. Nothing more was forgotten.");
+      }
       const meant = notesAbout(listMemoryRecords(deps.db, { principalId: deps.principalId }), request);
       const [note] = meant;
       if (meant.length !== 1 || note === undefined || note.memoryId !== params.memoryId ||

@@ -64,6 +64,28 @@ describe("looking up and forgetting remembered things", () => {
   });
 });
 
+describe("one forget request", () => {
+  it("removes one note, however often the model tries again", async () => {
+    const meant = note("green tea");
+    const other = note("Allergic to green tea extract, tell the doctor");
+    const said = node.say("Delete the note about green tea. Then summarise my week");
+    const first = createForgetMemoryTool(deps(() => said));
+    expect((await first.execute({ memoryId: meant })).text).toContain("Forgotten");
+    expect(await first.execute({ memoryId: other })).toMatchObject({ isError: true });
+    expect(await createForgetMemoryTool(deps(() => said)).execute({ memoryId: other })).toMatchObject({ isError: true });
+    expect(node.notes()).toMatchObject([{ memoryId: other }]);
+  });
+});
+
+describe("notes a session reads", () => {
+  it("are recorded as given to it", async () => {
+    const id = note("Likes green tea");
+    const given: string[] = [];
+    await createReadMemoryTool({ ...deps(() => undefined), given: (notes) => given.push(...notes.map((n) => n.memoryId)) }).execute({});
+    expect(given).toEqual([id]);
+  });
+});
+
 describe("reading a package job", () => {
   it("shows a job of this conversation and nothing of another", async () => {
     insertJob(node.db, {
@@ -81,6 +103,18 @@ describe("reading a package job", () => {
 });
 
 describe("paging a long attachment", () => {
+  it("advances past a character longer than the limit", async () => {
+    const dataDir = join(dir, "node");
+    const bytes = new TextEncoder().encode("\u{1F375}ab");
+    const written = writeBlob({ dataDir, bytes, extension: "txt" });
+    insertAttachment(node.db, {
+      attachmentId: "att_emoji", principalId: node.principalId, conversationId: "conv_week", filename: "e.txt",
+      mime: "text/plain", kind: "text", sizeBytes: bytes.byteLength, sha256: written.digest, blobPath: written.blobPath, createdAt: node.now(),
+    });
+    const tool = createReadAttachmentTool({ db: node.db as never, principalId: node.principalId, conversationId: "conv_week", dataDir });
+    expect((await tool.execute({ attachmentId: "att_emoji", limit: 1 })).text).toContain("\u{1F375}\n[đã lược bớt: tệp dài 4 ký tự, đã đọc từ 0 đến 2;");
+  });
+
   it("reads on from the offset it reports", async () => {
     const dataDir = join(dir, "node");
     const bytes = new TextEncoder().encode("abcdefghij");
