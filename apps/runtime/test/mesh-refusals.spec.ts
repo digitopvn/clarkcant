@@ -3,11 +3,12 @@ import type { AddressInfo } from "node:net";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { Instant } from "@clarkcant/contracts";
+import { type Instant, decodePairingCode, encodePairingCode } from "@clarkcant/contracts";
 import { createTask } from "@clarkcant/core";
-import { allRows, getPeer, getPeerAllowance, getTask, putPeerAllowance } from "@clarkcant/storage";
+import { allRows, getPeer, getPeerAllowance, getTask, putPeerAllowance, revokePeer } from "@clarkcant/storage";
 
 import { tellPairingEnded } from "../src/pairing-farewell.ts";
+import { signWithdrawal } from "../src/peers.ts";
 import { type LiveNode, call, identityOf, offerTo, pair, tokenFor } from "./live-nodes.ts";
 import { type MeshNode, allow, conversation, meshNodes, said, setCost, showTask, tasksOn, twoMachines, waitUntil } from "./mesh-nodes.ts";
 
@@ -391,18 +392,10 @@ describe("a machine whose pairing was ended", { timeout: 60_000 }, () => {
   it("tells the other machine when a pairing is ended before both have confirmed it", async () => {
     for (const confirmed of [[], ["issuer"], ["claimant"]] as const) {
       for (const ends of ["issuer", "claimant"] as const) {
-        const issuer = await nodes.start("Máy bàn");
-        const claimant = await nodes.start("Máy GPU");
-        const made = await call(issuer, "/peers/invites", { body: { endpoint: issuer.base }, token: issuer.token });
-        const joined = await call(claimant, "/peers/join", { body: { code: made.body["code"], endpoint: claimant.base }, token: claimant.token });
-        expect(joined.status, JSON.stringify(joined.body)).toBeLessThan(300);
-        const side = { issuer, claimant };
-        const other = { issuer: claimant, claimant: issuer };
-        for (const who of confirmed) {
-          const nodeId = identityOf(other[who]).nodeId;
-          const comparison = getPeer(side[who].services.runtime.db, nodeId)?.comparison;
-          expect((await call(side[who], `/peers/${nodeId}/confirm`, { body: { comparison }, token: side[who].token })).status).toBe(200);
-        }
+        const side = { issuer: await nodes.start("Máy bàn"), claimant: await nodes.start("Máy GPU") };
+        const other = { issuer: side.claimant, claimant: side.issuer };
+        await joinByCode(side.issuer, side.claimant);
+        for (const who of confirmed) await confirm(side[who], other[who]);
         await endOn(side[ends], other[ends]);
         await waitUntil(
           () => getPeer(other[ends].services.runtime.db, identityOf(side[ends]).nodeId)?.revokedAt !== null,
@@ -412,10 +405,104 @@ describe("a machine whose pairing was ended", { timeout: 60_000 }, () => {
     }
   });
 
-  it("is not taken back by an invitation that is not the one the pairing came from", async () => {
-    const { home, gpu } = await twoMachines(nodes);
-    const answered = await call(gpu, "/peers/withdrawn", { body: { nodeId: identityOf(home).nodeId, inviteId: "inv_guessed" } });
-    expect(answered.body).toEqual({ ended: false });
+  /** Two machines paired by a code, which is how both come to hold the invitation a withdrawal names. */
+  async function pairedByCode(): Promise<{ issuer: LiveNode; claimant: LiveNode; inviteId: string }> {
+    const issuer = await nodes.start("Máy bàn");
+    const claimant = await nodes.start("Máy GPU");
+    const inviteId = await joinByCode(issuer, claimant);
+    for (const [at, of] of [[issuer, claimant], [claimant, issuer]] as const) await confirm(at, of);
+    return { issuer, claimant, inviteId };
+  }
+
+  async function joinByCode(issuer: LiveNode, claimant: LiveNode): Promise<string> {
+    const made = await call(issuer, "/peers/invites", { body: { endpoint: issuer.base }, token: issuer.token });
+    const code = String(made.body["code"]);
+    const joined = await call(claimant, "/peers/join", { body: { code, endpoint: claimant.base }, token: claimant.token });
+    expect(joined.status, JSON.stringify(joined.body)).toBeLessThan(300);
+    return decodePairingCode(code)!.inviteId;
+  }
+
+  async function confirm(at: LiveNode, of: LiveNode): Promise<void> {
+    const nodeId = identityOf(of).nodeId;
+    const comparison = getPeer(at.services.runtime.db, nodeId)?.comparison;
+    expect((await call(at, `/peers/${nodeId}/confirm`, { body: { comparison }, token: at.token })).status).toBe(200);
+  }
+
+  /** What `from` would send `to` to take the pairing back under one invitation. */
+  const withdrawal = (from: LiveNode, to: LiveNode, inviteId: string) => ({
+    nodeId: identityOf(from).nodeId,
+    inviteId,
+    signature: signWithdrawal(identityOf(from), { inviteId, to: identityOf(to).nodeId }),
+  });
+
+  const withdraw = async (to: LiveNode, body: unknown): Promise<unknown> => (await call(to, "/peers/withdrawn", { body })).body;
+
+  it("is not taken back by somebody who only saw the code, whether or not the two have confirmed it", async () => {
+    const { issuer, claimant, inviteId } = await pairedByCode();
+    const stranger = await nodes.start("Người lạ");
+    const seen = { nodeId: identityOf(issuer).nodeId, inviteId };
+    for (const unsigned of [seen, { ...seen, signature: "" }]) {
+      expect(await withdraw(claimant, unsigned)).toMatchObject({ code: "INVALID_SCHEMA" });
+    }
+    for (const body of [
+      // Signed by a key the claimant never paired with.
+      { ...seen, signature: signWithdrawal({ ...identityOf(stranger), nodeId: identityOf(issuer).nodeId }, { inviteId, to: identityOf(claimant).nodeId }) },
+      // The real machine's words to somebody else.
+      { ...seen, signature: signWithdrawal(identityOf(issuer), { inviteId, to: identityOf(stranger).nodeId }) },
+      withdrawal(issuer, claimant, "inv_guessed"),
+    ]) {
+      expect(await withdraw(claimant, body)).toEqual({ ended: false });
+    }
+    expect(getPeer(claimant.services.runtime.db, identityOf(issuer).nodeId)?.revokedAt).toBeNull();
+  });
+
+  it("is taken back by the paired key also after the invitation ran out, and only for the latest pairing", async () => {
+    const { issuer, claimant, inviteId } = await pairedByCode();
+    const old = withdrawal(issuer, claimant, inviteId);
+    claimant.services.runtime.db.prepare("UPDATE pair_invites SET expires_at = '2000-01-01T00:00:00.000Z'").run();
+    expect(await withdraw(claimant, old)).toEqual({ ended: true });
+
+    const later = await joinByCode(issuer, claimant);
+    // Replayed: it was signed for the pairing before this one.
+    expect(await withdraw(claimant, old)).toEqual({ ended: false });
+    expect(await withdraw(claimant, withdrawal(issuer, claimant, later))).toEqual({ ended: true });
+  });
+
+  it("says a withdrawal again when the other machine has not written the pairing down yet", async () => {
+    const issuer = await nodes.start("Máy bàn");
+    const claimant = await nodes.start("Máy GPU");
+    await joinByCode(issuer, claimant);
+    const claimantId = identityOf(claimant).nodeId;
+    revokePeer(issuer.services.runtime.db, claimantId, new Date().toISOString() as Instant);
+    let tries = 0;
+    const early: typeof fetch = (input, init) => {
+      tries += 1;
+      return tries === 1 ? Promise.resolve(Response.json({ ended: false })) : fetch(input, init);
+    };
+    tellPairingEnded(issuer.services, claimantId, { fetchImpl: early, sayAgainMs: [20, 20] });
+    await waitUntil(() => getPeer(claimant.services.runtime.db, identityOf(issuer).nodeId)?.revokedAt !== null, "the second try to be heard");
+    expect(tries).toBe(2);
+  });
+
+  it("refuses a claim that names a trusted machine under another key, and leaves what that machine may do", async () => {
+    const { home, gpu, onGpu } = await twoMachines(nodes);
+    await allow(gpu, onGpu, home);
+    const stranger = await nodes.start("Người lạ");
+    const made = await call(gpu, "/peers/invites", { body: { endpoint: gpu.base }, token: gpu.token });
+    const { inviteId } = made.body["invite"] as { inviteId: string };
+    const offer = { ...offerTo(stranger, gpu, true), nodeId: identityOf(home).nodeId };
+    const claim = await call(gpu, "/peers/claim", { body: { inviteId, node: offer } });
+    expect(claim).toMatchObject({ status: 409, body: { code: "NODE_ID_TAKEN" } });
+    expect(pairedWith(gpu, home)).toBe(true);
+    expect(getPeerAllowance(gpu.services.runtime.db, identityOf(home).nodeId)?.revokedAt).toBeUndefined();
+    // The code was not spent on it.
+    expect((await call(gpu, "/peers/claim", { body: { inviteId, node: offerTo(stranger, gpu, true) } })).status).toBe(200);
+
+    // The same from the side that uses a code: one naming that id with another key is not joined.
+    const theirs = await call(stranger, "/peers/invites", { body: { endpoint: stranger.base }, token: stranger.token });
+    const forged = encodePairingCode({ ...decodePairingCode(String(theirs.body["code"]))!, issuerNodeId: identityOf(home).nodeId });
+    const joined = await call(gpu, "/peers/join", { body: { code: forged, endpoint: gpu.base }, token: gpu.token });
+    expect(joined).toMatchObject({ status: 409, body: { code: "NODE_ID_TAKEN" } });
     expect(pairedWith(gpu, home)).toBe(true);
   });
 

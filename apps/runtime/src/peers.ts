@@ -1,4 +1,4 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, sign, verify } from "node:crypto";
 
 import { type Instant, type PairInvite, type PeerFeature, PEER_FEATURES, claimInvite } from "@clarkcant/contracts";
 import {
@@ -108,7 +108,7 @@ export type ClaimOutcome =
   | { ok: true; peer: PeerRecord; issuerTokenHash: string; salt?: string }
   | {
       ok: false;
-      code: "INVITE_UNKNOWN" | "INVITE_EXPIRED" | "INVITE_ALREADY_CLAIMED" | "FINGERPRINT_MISMATCH";
+      code: "INVITE_UNKNOWN" | "INVITE_EXPIRED" | "INVITE_ALREADY_CLAIMED" | "FINGERPRINT_MISMATCH" | "NODE_ID_TAKEN";
       message: string;
     };
 
@@ -148,6 +148,11 @@ export function claimInviteFrom(
       code: "FINGERPRINT_MISMATCH",
       message: "the offered fingerprint does not name the offered key",
     };
+  }
+
+  // Asked before the invitation is used, so the code still works once the old pairing is ended.
+  if (heldByAnotherKey(deps.db, input.offer.nodeId, (held) => held.publicKey === input.offer.publicKey)) {
+    return { ok: false, code: "NODE_ID_TAKEN", message: NODE_ID_TAKEN_MESSAGE };
   }
 
   // Recorded in the database rather than in memory, so two claims arriving at the same moment cannot
@@ -232,6 +237,37 @@ export function authenticatePeer(deps: Pick<PairingDeps, "db">, presented: strin
   return peer;
 }
 
+/** What is signed to take a pairing back: this pairing, from this machine, to that one. */
+function withdrawalWords(input: { inviteId: string; from: string; to: string }): Buffer {
+  return Buffer.from(JSON.stringify(["clarkcant.pair.withdraw.v1", input.inviteId, input.from, input.to]));
+}
+
+/** This node's signature on taking a pairing back, or nothing when its identity holds no key to sign with. */
+export function signWithdrawal(identity: NodeIdentity, input: { inviteId: string; to: string }): string | undefined {
+  if (identity.privateKey === undefined) return undefined;
+  return sign(null, withdrawalWords({ ...input, from: identity.nodeId }), identity.privateKey).toString("base64url");
+}
+
+function signedBy(publicKey: string, words: Buffer, signature: string): boolean {
+  try {
+    return verify(null, words, publicKey, Buffer.from(signature, "base64url"));
+  } catch {
+    // A key a peer offered that is not a key signs nothing.
+    return false;
+  }
+}
+
+/**
+ * Whether a node id already belongs to a trusted machine with a different key. Taking it would replace that pairing with
+ * a pending one under its name, which could then be ended and take with it what the real machine was allowed.
+ */
+export function heldByAnotherKey(db: Database, nodeId: string, same: (held: PeerRecord) => boolean): boolean {
+  const held = getPeer(db, nodeId);
+  return held !== undefined && held.trustedAt !== null && held.revokedAt === null && !same(held);
+}
+
+export const NODE_ID_TAKEN_MESSAGE = "a trusted machine with another key already has that id; end that pairing first";
+
 /**
  * The peer that may say the pairing ended: a confirmed one, or one still waiting here whose owner-side confirmation has
  * not happened yet. Ending is all it opens, so a waiting machine can take its own request back.
@@ -243,19 +279,20 @@ export function peerEndingPairing(deps: Pick<PairingDeps, "db">, presented: stri
 }
 
 /**
- * The peer that takes a pairing back by naming the invitation it was introduced by. For a machine that ends it before
- * confirming, which must not be handed this node's token. Naming an invitation ends a pairing and nothing else: a
- * waiting one at any time, a confirmed one only while the invitation has not run out, and never a later pairing.
+ * The peer that takes a pairing back with its device key, for a machine that ends it before confirming and so must not be
+ * handed this node's token. The signature names the invitation the two were last introduced by, so one signed for an
+ * earlier pairing ends no later one, and having seen the pairing code is not enough.
  */
 export function peerWithdrawingPairing(
-  deps: Pick<PairingDeps, "db" | "identity" | "now">,
-  input: { nodeId: string; inviteId: string },
+  deps: Pick<PairingDeps, "db" | "identity">,
+  input: { nodeId: string; inviteId: string; signature: string },
 ): PeerRecord | undefined {
   const peer = getPeer(deps.db, input.nodeId);
   if (peer === undefined || peer.revokedAt !== null) return undefined;
   const invite = latestInviteBetween(deps.db, deps.identity.nodeId, peer.peerNodeId);
   if (invite === undefined || invite.inviteId !== input.inviteId) return undefined;
-  return peer.trustedAt === null || Date.parse(deps.now()) < Date.parse(invite.expiresAt) ? peer : undefined;
+  const words = withdrawalWords({ inviteId: input.inviteId, from: peer.peerNodeId, to: deps.identity.nodeId });
+  return signedBy(peer.publicKey, words, input.signature) ? peer : undefined;
 }
 
 /** Trust a peer. A person's decision, and the only thing that makes envelopes acceptable. */

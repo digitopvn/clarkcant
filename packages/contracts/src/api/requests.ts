@@ -240,6 +240,7 @@ const peerIdentity = z.looseObject({
 });
 export const peerRecordBody = z.looseObject({ node: peerIdentity });
 export const peerClaimBody = z.looseObject({ inviteId: z.string().min(1), node: peerIdentity, compares: z.boolean().optional() });
+export const peerWithdrawnBody = z.looseObject({ nodeId: z.string().min(1), inviteId: z.string().min(1), signature: z.string().min(1) });
 export const peerSignalBody = z.looseObject({
   id: z.string().min(1),
   topic: z.string().min(1),

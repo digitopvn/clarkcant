@@ -54,7 +54,7 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     "/peers/tasks",
     "/peers/scene-items",
     "/peers/ended",
-    // Names the invitation the pairing came from.
+    // A signature by the paired device key.
     "/peers/withdrawn",
     // A signature over the delivery.
     "/signals/github",
