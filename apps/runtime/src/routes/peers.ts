@@ -463,7 +463,7 @@ export function handlePeerUplinkRoutes(input: PeerUplinkDeps): GatewayResponse |
     const parsed = readJson(request);
     if (!parsed.ok) return parsed.response;
     const { nodeId, inviteId, signature } = parsed.value;
-    if (typeof nodeId !== "string" || typeof inviteId !== "string" || typeof signature !== "string") {
+    if (typeof nodeId !== "string" || typeof inviteId !== "string" || typeof signature !== "string" || !nodeId || !inviteId || !signature) {
       return fail(400, "INVALID_SCHEMA", "a withdrawal needs nodeId, inviteId and signature");
     }
     const peer = peerWithdrawingPairing(pairing, { nodeId, inviteId, signature });
