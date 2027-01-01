@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import { BROKER_RELAY_VERBS } from "../src/detached-window.mjs";
@@ -471,6 +473,15 @@ describe("IPC is answered only for the shell document (sender validation)", () =
     for (const channel of IPC_CHANNELS.filter((name) => name.startsWith("desktop:"))) {
       expect(reviewIpcCall(sender(detachedUrl), channel, SHELL_URL, detachedUrl).allowed).toBe(false);
     }
+  });
+
+  it("answers every channel the detached window's bridge calls, and lists no detached channel it may not use", () => {
+    const preload = readFileSync(new URL("../src/detached-preload.cjs", import.meta.url), "utf8");
+    const called = [...preload.matchAll(/ipcRenderer\.(?:invoke|send)\(\s*"([^"]+)"/g)].map((match) => match[1] ?? "");
+    expect(called).toContain("detached:resize");
+    // A channel missing here is refused at run time while the window goes on looking healthy.
+    expect(called.filter((name) => !DETACHED_WINDOW_CHANNELS.includes(name))).toEqual([]);
+    expect(IPC_CHANNELS.filter((name) => name.startsWith("detached:") && !DETACHED_WINDOW_CHANNELS.includes(name))).toEqual([]);
   });
 
   it("offers no generic node call, no external link and no hand-over of a token to a detached window", () => {

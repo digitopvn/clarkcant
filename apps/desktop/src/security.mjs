@@ -138,6 +138,7 @@ export const DETACHED_WINDOW_CHANNELS = Object.freeze([
   "detached:image.read",
   "detached:intent",
   "detached:release",
+  "detached:resize",
   /*
    * The relays an isolated widget's frame needs, each performed by the host with its own credential against the
    * instance the window was opened for. None of them takes an id, a gateway or a token, and there is no generic
