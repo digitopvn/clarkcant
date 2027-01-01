@@ -20,7 +20,7 @@ import {
 } from "./api.ts";
 import { useLocale, useT } from "./i18n/locale-context.tsx";
 import { DashboardTools } from "./dashboard/dashboard-tools.tsx";
-import { liveActionRefusal, nodeDecidedRefusal, retryableFailure } from "./node-view-refusal.ts";
+import { liveActionRefusal, nodeDecidedRefusal, retryableFailure, refusalReason } from "./node-view-refusal.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS, type MessageKey } from "./i18n/messages.ts";
 import { compositionPictures, liveCompositionData } from "./composition/composition-view.ts";
@@ -706,7 +706,7 @@ export function PinnedLiveSurface({
       try {
         await client.releaseLiveOwner(conversationId, instanceId, ownerToken.current);
       } catch (cause) {
-        setNotice(cause instanceof Error ? cause.message : String(cause));
+        setNotice(refusalReason(cause));
         return;
       }
       /*

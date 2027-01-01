@@ -5,7 +5,7 @@ import type { ProviderSignInView } from "@clarkcant/contracts";
 import type { GatewayClient } from "./api.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import type { MessageKey } from "./i18n/messages.ts";
-import { refusalReason, retryNext } from "./node-view-refusal.ts";
+import { refusalReason, retryNext, languageOf } from "./node-view-refusal.ts";
 
 /** Often enough that a finished browser sign-in shows within a moment, rarely enough to stay quiet. */
 const SIGN_IN_POLL_MS = 1500;
@@ -38,7 +38,7 @@ export type ProviderPressOutcome = { status: "done" | "failed"; message: string;
 
 /** A sign-in that could not start, with the node's own reason and never its code. */
 export function signInStartRefused(error: unknown, t: (key: MessageKey) => string): ProviderPressOutcome {
-  return { status: "failed", message: fillMessage(t("settings.providers.startFailed"), { reason: refusalReason(error) }), ...retryNext(error) };
+  return { status: "failed", message: fillMessage(t("settings.providers.startFailed"), { reason: refusalReason(error, languageOf(t)) }), ...retryNext(error) };
 }
 
 /** A sign-out the node answered: removed, or nothing to remove. */
@@ -48,7 +48,7 @@ export function signOutSettled(result: { signedOut: boolean }, t: (key: MessageK
 
 /** A sign-out that did not happen: the credential is still there, with the node's reason and never its code. */
 export function signOutRefused(error: unknown, t: (key: MessageKey) => string): ProviderPressOutcome {
-  return { status: "failed", message: fillMessage(t("settings.providers.signOutFailed"), { reason: refusalReason(error) }), ...retryNext(error) };
+  return { status: "failed", message: fillMessage(t("settings.providers.signOutFailed"), { reason: refusalReason(error, languageOf(t)) }), ...retryNext(error) };
 }
 
 export type ProviderSignInPort = Pick<

@@ -8,7 +8,6 @@
  * One run has one directory: `owner.json` (written before anything executes), `session.sqlite` (Pi Durable's), and
  * `owner.lock` (Pi Durable has no cross-process locking, so the directory is held by one process at a time).
  */
-import { createHash } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -36,6 +35,8 @@ import {
   LiveDoc,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+
+import { durableRunName } from "./durable-run-files.ts";
 
 /**
  * A tool the run may read with. The caller must only pass tools that change nothing: `run` is arbitrary code, the
@@ -84,8 +85,9 @@ interface OwnerRecord {
   model: { provider: string; modelId: string };
   tools: Record<string, string>;
   deadlineAt: number;
+  maxTokens?: number;
   /** Set once and never cleared. */
-  ended?: "stopped" | "deadline";
+  ended?: "stopped" | "deadline" | "token-budget";
 }
 
 interface OpenRun {
@@ -103,7 +105,7 @@ const context = BACKGROUND_CONTEXT;
 
 export function createDurableBackend(options: DurableBackendOptions): AgentExecutionBackend {
   const runs = new Map<string, Promise<OpenRun>>();
-  const pathOf = (runId: string): string => join(options.directory, createHash("sha256").update(runId).digest("hex"));
+  const pathOf = (runId: string): string => join(options.directory, durableRunName(runId));
   let closed = false;
 
   const readRecord = (dir: string): OwnerRecord | undefined => {
@@ -149,6 +151,11 @@ export function createDurableBackend(options: DurableBackendOptions): AgentExecu
           }
           if (!(await options.authorize({ runId: record.runId, tool: name }))) {
             return refused("The node no longer allows this tool for this work.");
+          }
+          if (record.maxTokens !== undefined && (await spent(record.runId)) >= record.maxTokens) {
+            // Not awaited: ending waits for this call to finish.
+            void end(record.runId, "token-budget").catch(() => undefined);
+            return refused("This work has used its token budget.");
           }
           const text = await tool.run(args, { runId: record.runId, signal: call.abortSignal });
           return { output: [{ type: "text" as const, text }] };
@@ -212,8 +219,22 @@ export function createDurableBackend(options: DurableBackendOptions): AgentExecu
     (await run.harness.snapshot(LiveDoc, run.root.id, context))?.run === undefined &&
     (await submissionOf(run, GOAL_REQUEST_ID))?.status === "done";
 
+  const usageOf = async (run: OpenRun): Promise<ExecutionUsage> => {
+    const totals = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
+    for (const used of Object.values((await run.harness.usage(context)).models)) {
+      totals.inputTokens += used.input + used.cacheRead + used.cacheWrite;
+      totals.outputTokens += used.output;
+      totals.costUsd += used.cost.total;
+    }
+    return totals;
+  };
+  const spent = async (runId: string): Promise<number> => {
+    const { inputTokens, outputTokens } = await usageOf(await open(runId));
+    return inputTokens + outputTokens;
+  };
+
   /** Record the ending before acting on it: a crash between the two must not let the work go on. */
-  const end = async (runId: string, reason: "stopped" | "deadline"): Promise<void> => {
+  const end = async (runId: string, reason: NonNullable<OwnerRecord["ended"]>): Promise<void> => {
     const run = await open(runId);
     // A finished run has nothing to cut off, and its answer stays its answer.
     if (reason === "deadline" && (await answered(run))) return;
@@ -281,6 +302,7 @@ export function createDurableBackend(options: DurableBackendOptions): AgentExecu
             model: options.model,
             tools: Object.fromEntries((options.tools ?? []).map((tool) => [tool.name, tool.version])),
             deadlineAt: Date.now() + (options.limits?.deadlineMs ?? DEFAULT_DEADLINE_MS),
+            ...(request.maxTokens === undefined ? {} : { maxTokens: request.maxTokens }),
           });
         } else if (existing.goal !== request.goal || existing.instructions !== request.instructions) {
           throw new Error(`Run ${request.runId} was already admitted with another request.`);
@@ -313,8 +335,8 @@ export function createDurableBackend(options: DurableBackendOptions): AgentExecu
       const run = await open(runId);
       const ended = (): ExecutionResult | undefined =>
         run.record.ended === "stopped" ? { status: "stopped" }
-        : run.record.ended === "deadline" ? { status: "failed", reason: "deadline" }
-        : undefined;
+        : run.record.ended === undefined ? undefined
+        : { status: "failed", reason: run.record.ended };
       const id = requestId === undefined ? GOAL_REQUEST_ID : `more:${requestId}`;
       // Waiting runs whatever is unfinished, so it needs the same permission as resuming it.
       const settledAlready = (await submissionOf(run, id))?.status === "done";
@@ -338,6 +360,11 @@ export function createDurableBackend(options: DurableBackendOptions): AgentExecu
       }
       const answer = await run.root.commit((tx) => tx.entry(AssistantEntry, settled.answer), context);
       const message = answer?.model?.[0];
+      // Settling is not the outcome: an answer cut off part way, or one that cost more than it was allowed, is not one.
+      if (message?.role === "assistant" && message.stopReason === "length") return { status: "failed", reason: "cut-off" };
+      if (run.record.maxTokens !== undefined && (await spent(runId)) > run.record.maxTokens) {
+        return { status: "failed", reason: "token-budget" };
+      }
       const text = message?.role === "assistant"
         ? message.content.map((part) => (part.type === "text" ? part.text : "")).join("")
         : "";
@@ -390,16 +417,7 @@ export function createDurableBackend(options: DurableBackendOptions): AgentExecu
       return resumed;
     },
 
-    async usage(runId: string): Promise<ExecutionUsage> {
-      const run = await open(runId);
-      const totals = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
-      for (const used of Object.values((await run.harness.usage(context)).models)) {
-        totals.inputTokens += used.input + used.cacheRead + used.cacheWrite;
-        totals.outputTokens += used.output;
-        totals.costUsd += used.cost.total;
-      }
-      return totals;
-    },
+    usage: async (runId) => usageOf(await open(runId)),
 
     async close() {
       closed = true;

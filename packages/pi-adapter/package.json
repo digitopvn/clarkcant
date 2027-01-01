@@ -10,7 +10,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./durable": "./src/durable-backend.ts",
-    "./durable-faux": "./src/durable-faux.ts"
+    "./durable-faux": "./src/durable-faux.ts",
+    "./durable-files": "./src/durable-run-files.ts"
   },
   "clarkcant": {
     "phase": "P0",

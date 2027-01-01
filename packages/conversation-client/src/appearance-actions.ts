@@ -3,6 +3,7 @@ import { type AppearanceFallbackCode, BUILTIN_CLARK_THEME_REF, type ColorScheme 
 import { GatewayError } from "./api.ts";
 import type { MessageKey } from "./i18n/messages.ts";
 import type { AppearanceRead } from "./use-appearance.ts";
+import { refusalReason, languageOf } from "./node-view-refusal.ts";
 
 /**
  * Changing the appearance, as one set of actions whichever way the person asked.
@@ -80,14 +81,7 @@ export async function chooseThemeShown(themeRef: string, name: string | undefine
       throw new Error(fill(t("shell.intent.themeRefused"), { name: label }), { cause });
     }
     const known = cause instanceof GatewayError && Object.hasOwn(WRITE_REFUSAL_KEYS, cause.code) ? WRITE_REFUSAL_KEYS[cause.code] : undefined;
-    const reason =
-      known !== undefined
-        ? t(known)
-        : cause instanceof GatewayError
-          ? cause.reason
-          : cause instanceof Error
-            ? cause.message
-            : String(cause);
+    const reason = known !== undefined ? t(known) : refusalReason(cause, languageOf(t));
     throw new Error(fill(t("shell.intent.themeWriteFailed"), { name: label, reason }), { cause });
   }
   const read = await selection.refresh();

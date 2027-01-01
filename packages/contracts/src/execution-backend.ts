@@ -11,6 +11,8 @@ export interface ExecutionRequest {
   runId: string;
   goal: string;
   instructions?: string;
+  /** What the run may spend in tokens, input and output together. Kept from the first admission. */
+  maxTokens?: number;
 }
 
 export interface ExecutionSubmission {

@@ -28,6 +28,7 @@ import { UnloadedPartsNote } from "../unloaded-parts.tsx";
 import { resolveRenderer } from "../renderers.tsx";
 import { widgetsByInstalledPackage } from "../widget-library/installed-entries.ts";
 import { SettingsRow, ToolRow } from "./controls/SettingsRow.tsx";
+import { refusalReason } from "../node-view-refusal.ts";
 
 /**
  * Extensions & Widgets: what this node can do, and what it has loaded.
@@ -252,7 +253,7 @@ function CapabilityApprovalsSection({ client, revision }: { client: GatewayClien
           tone: "failed",
           text: t("settings.extensions.approvals.failed")
             .replace("{capability}", approval.ref)
-            .replace("{reason}", cause instanceof Error ? cause.message : String(cause)),
+            .replace("{reason}", refusalReason(cause)),
         });
       })
       .finally(() => {
@@ -465,7 +466,7 @@ function PackageConnection({
             .catch(() => undefined);
         }, CONNECT_POLL_MS);
       })
-      .catch((cause: unknown) => setFailure(cause instanceof Error ? cause.message : String(cause)))
+      .catch((cause: unknown) => setFailure(refusalReason(cause)))
       .finally(() => setBusy(undefined));
   };
 
@@ -477,7 +478,7 @@ function PackageConnection({
     void client
       .revokePackageConnection(packageId)
       .then((answer) => setConnection(answer.connection))
-      .catch((cause: unknown) => setFailure(cause instanceof Error ? cause.message : String(cause)))
+      .catch((cause: unknown) => setFailure(refusalReason(cause)))
       .finally(() => setBusy(undefined));
   };
 
@@ -683,7 +684,7 @@ function InstalledPackagesSection({
           tone: "failed",
           text: t("settings.extensions.instructions.failed")
             .replace("{package}", nameOf(packageId))
-            .replace("{reason}", cause instanceof Error ? cause.message : String(cause)),
+            .replace("{reason}", refusalReason(cause)),
         });
       })
       .finally(() => {
@@ -721,7 +722,7 @@ function InstalledPackagesSection({
           text: t("settings.extensions.installed.failed")
             .replace("{action}", t(`settings.extensions.installed.verb.${action}`))
             .replace("{package}", nameOf(packageId))
-            .replace("{reason}", cause instanceof Error ? cause.message : String(cause)),
+            .replace("{reason}", refusalReason(cause)),
         });
       })
       .finally(() => {

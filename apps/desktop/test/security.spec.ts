@@ -440,6 +440,7 @@ describe("IPC is answered only for the shell document (sender validation)", () =
       "detached:jobs.list",
       "detached:perform.report",
       "detached:release",
+      "detached:resize",
       "detached:semantic.publish",
       "detached:state.save",
       "detached:tokens.end",

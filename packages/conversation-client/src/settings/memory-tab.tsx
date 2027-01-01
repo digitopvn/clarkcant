@@ -5,7 +5,7 @@ import type { LearnedName, MemoryLearningView, MemoryRecord } from "@clarkcant/c
 import { GatewayError, type GatewayClient } from "../api.ts";
 import { useT } from "../i18n/locale-context.tsx";
 import { memoryRefusalText } from "../memory/memory-text.ts";
-import { nodeViewRefusalText } from "../node-view-refusal.ts";
+import { nodeViewRefusalText, refusalReason } from "../node-view-refusal.ts";
 
 /** What the Memory tab has read from the node, and what its sections share. */
 
@@ -64,7 +64,7 @@ export function useMemoryTab(client: GatewayClient): MemoryTab {
     if (!current()) return;
     setNotes(answer.ok
       ? { state: "ready", records: answer.items, ...(answer.unreadFields === undefined ? {} : { nodeNewer: true as const }) }
-      : { state: "failed", reason: nodeViewRefusalText(answer.cause, words.current, "shell.nodeView.read") ?? answer.reason });
+      : { state: "failed", reason: nodeViewRefusalText(answer.cause, words.current, "shell.nodeView.read") ?? (answer.thrown === undefined ? answer.reason : refusalReason(answer.thrown)) });
   }, [client, askNotes]);
 
   const loadLearning = useCallback(async (): Promise<void> => {

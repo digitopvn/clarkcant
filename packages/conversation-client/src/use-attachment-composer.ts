@@ -12,6 +12,7 @@ import {
 } from "./attachments.ts";
 import type { MessageKey } from "./i18n/messages.ts";
 import { ATTACHMENT_LIMITS, classifyAttachment, type AttachmentRefusalCode } from "@clarkcant/contracts";
+import { refusalReason } from "./node-view-refusal.ts";
 
 /** Why a chip failed: the code the node or the client gave, when there is one, beside its own (English) sentence. */
 interface Failure {
@@ -21,7 +22,7 @@ interface Failure {
 
 function failureOf(cause: unknown): Failure {
   const code = typeof cause === "object" && cause !== null && "code" in cause && typeof cause.code === "string" ? cause.code : undefined;
-  return { code, message: cause instanceof Error ? cause.message : String(cause) };
+  return { code, message: refusalReason(cause) };
 }
 
 /** A carried file whose bytes could not be read again, from the conversation left behind or from the person's disk. */

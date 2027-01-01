@@ -20,6 +20,7 @@ import { RowMore } from "./controls/RowMore.tsx";
 import { usePreferences } from "./controls/use-preferences.ts";
 import { useT } from "../i18n/locale-context.tsx";
 import type { MessageKey } from "../i18n/messages.ts";
+import { refusalReason, languageOf } from "../node-view-refusal.ts";
 
 export { SettingsRow, type SettingsRowProps, ToolRow, type ToolRowProps } from "./controls/SettingsRow.tsx";
 
@@ -189,7 +190,7 @@ export function SettingsPanel({
         // Reported rather than left blank: an empty settings screen and an unreachable node look identical,
         // and only one of them is a problem the user can act on. The raw error already carries whatever
         // language the failure spoke in, so it is not translated here.
-        setProblem(cause instanceof Error ? cause.message : String(cause));
+        setProblem(refusalReason(cause));
       }
     };
     void load();
@@ -213,7 +214,7 @@ export function SettingsPanel({
         if (cancelled) return;
         // A different failure from the node read above, and reported in the section it belongs to: an empty
         // audit list and an unreadable one mean different things.
-        setEffectsProblem(cause instanceof Error ? cause.message : t("settings.panel.effectsReadFailed"));
+        setEffectsProblem(cause instanceof Error ? refusalReason(cause, languageOf(t)) : t("settings.panel.effectsReadFailed"));
       });
     return () => {
       cancelled = true;

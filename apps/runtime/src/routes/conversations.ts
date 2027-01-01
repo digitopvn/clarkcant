@@ -1037,9 +1037,9 @@ export function startBackgroundWork(
   const maxTokens = options.maxTokens;
   const data = options.data;
   const pilot = services.durablePilot;
-  // The pilot takes neither host-read data nor a token budget, so work with either stays on the Pi worker.
+  // The pilot takes no host-read data, so work with it stays on the Pi worker.
   const backend: ExecutionBackendId =
-    options.backend ?? (pilot !== undefined && data === undefined && maxTokens === undefined ? "pi-durable" : "pi-coding-agent");
+    options.backend ?? (pilot !== undefined && data === undefined ? "pi-durable" : "pi-coding-agent");
   if (backend === "pi-durable" && pilot === undefined) return { refusal: say().noModel };
   const submitted = nodeWork().submitBackground({
     ...(options.workId === undefined ? {} : { workId: options.workId }),
@@ -1058,7 +1058,7 @@ export function startBackgroundWork(
     },
     run: async (signal, workId) => {
       try {
-        const said = backend === "pi-durable" && pilot !== undefined ? await pilot.run({ workId, text, signal }) : await control.runInBackground({
+        const said = backend === "pi-durable" && pilot !== undefined ? await pilot.run({ workId, text, signal, ...(maxTokens === undefined ? {} : { maxTokens }) }) : await control.runInBackground({
           workId,
           conversationId,
           principal,

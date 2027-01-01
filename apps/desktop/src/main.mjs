@@ -63,6 +63,7 @@ import {
   DETACHED_LEASE,
   DETACHED_PERFORM_LIMITS,
   detachedBootstrap,
+  detachedHeightFitter,
   detachedPerforms,
   detachedWindowOptions,
   redactDevSessionView,
@@ -923,6 +924,7 @@ function registerHandlers() {
     const opened = {
       window,
       url,
+      fitHeight: detachedHeightFitter(window, (area) => screen.getDisplayMatching(area).workArea),
       bootstrap: reviewed.bootstrap,
       conversationId,
       instanceId,
@@ -1023,6 +1025,12 @@ function registerHandlers() {
     const reviewed = reviewDetachedBootstrap(detached.bootstrap);
     if (!reviewed.ok) return { ok: false, refused: reviewed.reason };
     return { ok: true, bootstrap: reviewed.bootstrap };
+  });
+
+  handle("detached:resize", async (...args) => {
+    if (detached === undefined) return { ok: false, refused: "this window is not showing a detached instance" };
+    if (args.length !== 1) return { ok: false, refused: "a resize takes one height" };
+    return detached.fitHeight(args[0]);
   });
 
   handle("detached:composition.read", async (...args) => {

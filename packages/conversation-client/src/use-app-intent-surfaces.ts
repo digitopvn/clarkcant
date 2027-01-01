@@ -30,7 +30,7 @@ import {
 } from "@clarkcant/contracts";
 import { CLOSED_LIBRARY, applyLibraryAction, type SavedToolsView, type WidgetLibraryState } from "./widget-library/widget-library-state.ts";
 import type { MessageKey } from "./i18n/messages.ts";
-import { nodeViewRefusalText } from "./node-view-refusal.ts";
+import { nodeViewRefusalText, refusalReason, languageOf } from "./node-view-refusal.ts";
 import { selectShellShown } from "./stage/shell-store.ts";
 import { forgetConversationDraft } from "./saved-draft.ts";
 
@@ -42,7 +42,7 @@ const SETTINGS_WINDOW_MINIMUM = { width: 320, height: 360 };
 
 /** The node's own reason when it gave one, the generic sentence otherwise. */
 function modelSwitchFailure(t: (key: MessageKey) => string, cause: unknown): string {
-  return cause instanceof Error && cause.message !== "" ? cause.message : t("intents.modelSwitchFailed");
+  return cause instanceof Error && cause.message !== "" ? refusalReason(cause, languageOf(t)) : t("intents.modelSwitchFailed");
 }
 
 /**
@@ -691,7 +691,7 @@ export function useAppIntentSurfaces({
         settle(
           "failed",
           cause instanceof Error && cause.message !== ""
-            ? cause.message
+            ? refusalReason(cause)
             : t("inbox.act.undoFailed").replace("{reason}", `${t("inbox.reason.unavailable")}.`),
         ),
     );

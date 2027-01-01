@@ -14,8 +14,8 @@
   "files": [
     {
       "path": "CHANGELOG.md",
-      "bytes": 12125,
-      "sha256": "f60165e8fcd37573e0282bb55d5a9f543f0ab969fe5c3d335eb69cf3b30a52b1",
+      "bytes": 13491,
+      "sha256": "eb916b58bc846e7ee2d3cff10cc25203ef82f3ce485d8fcbf53d32ff400842df",
       "reconstructed": "Reconstructed from research-and-decisions.md §2 and scope-lock.md §3; the original file was absent from the delivered document set. Its manifest entry was updated to match the reconstructed content."
     },
     {
@@ -130,23 +130,23 @@
     },
     {
       "path": "system-architecture.md",
-      "bytes": 223610,
-      "sha256": "52c0505f13484274ff736c19cfa92544a66d2ce8380ae45715200727387561df"
+      "bytes": 224341,
+      "sha256": "a33d18685b61297cc3af0413bea4e9e486fdfcc2344c3b2ca190d68b6358c69c"
     },
     {
       "path": "system-architecture.vi.md",
-      "bytes": 274663,
-      "sha256": "0c48613019fdae925a34438ed2ba3fa4a4eac2153498aabcf4de0debb0f31ec2"
+      "bytes": 275640,
+      "sha256": "d48b8d271d59db4f3e75e4cbf07e4e16291cd7b11b56bd72bd39d1f8dabe2abb"
     },
     {
       "path": "widget-development.md",
-      "bytes": 382788,
-      "sha256": "d4b1efc5633f27e725b18565d8180f35ddd03c4a60e34bb7957774bfdc331f2b"
+      "bytes": 383149,
+      "sha256": "7ef965d6417537d33c22329845541b5c44ef184693d7be29e66f0631aa4bf8ae"
     },
     {
       "path": "widget-development.vi.md",
-      "bytes": 466139,
-      "sha256": "22056e6cd7f3f7eeb87dcce5a0cc5844b4bd6c6d1edfeab4f86c12aa19811ea4"
+      "bytes": 466594,
+      "sha256": "c245a6bc366d894164323f72a9e1884e8843e3aba68cec3a1fcdaec7b4ce8dec"
     },
     {
       "path": "widgets-and-extensions.md",

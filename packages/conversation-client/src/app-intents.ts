@@ -46,6 +46,7 @@ import type { LensIntent } from "./lens/lens-controller.ts";
 import type { TrayCommand } from "./orb-tray/use-context-tray.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS } from "./i18n/messages.ts";
+import { refusalReason } from "./node-view-refusal.ts";
 
 /**
  * What one host method did.
@@ -345,7 +346,7 @@ export async function runAppIntent(decision: AppIntentDecision, host: AppIntentH
     const said = await carryOut(intent, host);
     return { ran: true, say: typeof said === "string" && said !== "" ? said : readBack };
   } catch (cause) {
-    return { ran: false, say: cause instanceof Error && cause.message !== "" ? cause.message : String(cause) };
+    return { ran: false, say: refusalReason(cause) };
   }
 }
 

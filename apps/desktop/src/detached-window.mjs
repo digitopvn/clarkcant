@@ -1025,6 +1025,49 @@ export function detachedBounds(parentBounds, workArea) {
   };
 }
 
+/** The shortest the widget window is made to fit its widget; it opens no shorter than this. */
+export const DETACHED_MIN_CONTENT_HEIGHT = 320;
+
+/** How far two heights may differ and still be the same height: a scaled display rounds by a pixel or two. */
+const SAME_HEIGHT_PX = 4;
+
+/**
+ * Fits the detached window's height to what its widget asked for.
+ *
+ * The page says how tall its content is (one number, which is all a widget's request becomes); the host bounds it
+ * between the opening minimum and the display's work area, and moves the window up only as far as keeps its bottom on
+ * that display. A height the window no longer has — the person dragged it, or a compositor placed it its own way — ends
+ * the fitting for this window: a size somebody chose is not taken back.
+ *
+ * @param {{ getContentSize(): number[], setContentSize(width: number, height: number): void,
+ *   getBounds(): { x: number, y: number, width: number, height: number }, setPosition(x: number, y: number): void,
+ *   isDestroyed(): boolean }} window
+ * @param {(bounds: { x: number, y: number, width: number, height: number }) => { x: number, y: number, width: number, height: number }} workAreaFor
+ */
+export function detachedHeightFitter(window, workAreaFor) {
+  let expected = window.getContentSize()[1];
+  let personChose = false;
+  return (requested) => {
+    if (!Number.isFinite(requested) || requested <= 0) return { ok: false, refused: "a height is one positive number" };
+    if (window.isDestroyed()) return { ok: false, refused: "the widget window closed" };
+    const [width, height] = window.getContentSize();
+    personChose ||= Math.abs(height - expected) > SAME_HEIGHT_PX;
+    if (personChose) return { ok: true, fitted: false };
+    const bounds = window.getBounds();
+    const area = workAreaFor(bounds);
+    const chrome = Math.max(0, bounds.height - height);
+    const target = Math.max(DETACHED_MIN_CONTENT_HEIGHT, Math.min(Math.ceil(requested), area.height - chrome));
+    if (Math.abs(target - height) <= SAME_HEIGHT_PX) return { ok: true, fitted: false };
+    window.setContentSize(width, target);
+    // What the window actually has now, so a size the system rounded or clamped is not read as the person's.
+    expected = window.getContentSize()[1];
+    const after = window.getBounds();
+    const overhang = after.y + after.height - (area.y + area.height);
+    if (overhang > 0) window.setPosition(after.x, Math.max(area.y, after.y - overhang));
+    return { ok: true, fitted: true };
+  };
+}
+
 /**
  * The window the instance is detached into.
  *
