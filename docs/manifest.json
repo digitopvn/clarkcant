@@ -40,13 +40,13 @@
     },
     {
       "path": "distributed-runtime.md",
-      "bytes": 52483,
-      "sha256": "21f3345f7b35e2cddea19994c1fee5993d8c089ebbf353ca923c29f55cc763e7"
+      "bytes": 52727,
+      "sha256": "31415694f599f734d66b3e44a9b833d29434e972a9e4a3ed990e7edae8613479"
     },
     {
       "path": "distributed-runtime.vi.md",
-      "bytes": 63529,
-      "sha256": "3a8f0ae60e4c35479bf2009368c388a71f3454419a2e9eee44b5ff6df0122bf1"
+      "bytes": 63837,
+      "sha256": "fcab3ff260bbc4b205fe2e74990eff55aa5abeb1cc93a964f015df9e82f371ef"
     },
     {
       "path": "examples/README.md",

@@ -434,7 +434,9 @@ export function handlePeerUplinkRoutes(input: PeerUplinkDeps): GatewayResponse |
         "a claim must carry the invite id and the claimant's node id, label, endpoint, public key, fingerprint and token hash",
       );
     }
-    const outcome = claimInviteFrom(pairing, { inviteId: offer.inviteId, offer: offer.peer, compares: parsed.value["compares"] === true });
+    const outcome = claimInviteFrom(pairing, { inviteId: offer.inviteId, offer: offer.peer, compares: parsed.value["compares"] === true,
+      ...(typeof parsed.value["signature"] === "string" ? { signature: parsed.value["signature"] } : {}),
+    });
     if (!outcome.ok) {
       // A used invite and an expired one are conflicts; an unknown id is not found. Collapsing them
       // would hide a stolen invitation behind an ordinary 404.

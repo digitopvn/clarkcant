@@ -8,7 +8,7 @@ import { createTask } from "@clarkcant/core";
 import { allRows, getPeer, getPeerAllowance, getTask, putPeerAllowance, revokePeer } from "@clarkcant/storage";
 
 import { tellPairingEnded } from "../src/pairing-farewell.ts";
-import { signWithdrawal } from "../src/peers.ts";
+import { signClaim, signWithdrawal } from "../src/peers.ts";
 import { type LiveNode, call, identityOf, offerTo, pair, tokenFor } from "./live-nodes.ts";
 import { type MeshNode, allow, conversation, meshNodes, said, setCost, showTask, tasksOn, twoMachines, waitUntil } from "./mesh-nodes.ts";
 
@@ -375,10 +375,12 @@ describe("a machine whose pairing was ended", { timeout: 60_000 }, () => {
     servers.push(stranger);
     await new Promise<void>((resolve) => stranger.listen(0, "127.0.0.1", resolve));
     const { port } = stranger.address() as AddressInfo;
-    // Somebody who got hold of a code uses it in the name of the machine that is already paired, at an address of their own.
+    // Somebody who got hold of a code and of the paired machine's device key uses them under its name, at their own address.
     const invite = await call(home, "/peers/invites", { body: { endpoint: home.base }, token: home.token });
     const { inviteId } = invite.body["invite"] as { inviteId: string };
-    const claim = await call(home, "/peers/claim", { body: { inviteId, node: { ...offerTo(gpu, home, true), endpoint: `http://127.0.0.1:${String(port)}` } } });
+    const offer = { ...offerTo(gpu, home, true), endpoint: `http://127.0.0.1:${String(port)}` };
+    const signature = signClaim(identityOf(gpu), { inviteId, to: identityOf(home).nodeId, offer });
+    const claim = await call(home, "/peers/claim", { body: { inviteId, node: offer, signature } });
     expect(claim.status).toBe(200);
 
     // The two screens do not show the same number, so the owner does not confirm it.
@@ -504,6 +506,31 @@ describe("a machine whose pairing was ended", { timeout: 60_000 }, () => {
     const joined = await call(gpu, "/peers/join", { body: { code: forged, endpoint: gpu.base }, token: gpu.token });
     expect(joined).toMatchObject({ status: 409, body: { code: "NODE_ID_TAKEN" } });
     expect(pairedWith(gpu, home)).toBe(true);
+  });
+
+  it("takes a claim under a trusted machine's id only with a signature by the key it holds for it", async () => {
+    const { home, gpu, onGpu } = await twoMachines(nodes);
+    await allow(gpu, onGpu, home);
+    const stranger = await nodes.start("Người lạ");
+    const made = await call(gpu, "/peers/invites", { body: { endpoint: gpu.base }, token: gpu.token });
+    const { inviteId } = made.body["invite"] as { inviteId: string };
+    const to = identityOf(gpu).nodeId;
+    // The real machine's id and public key, which anybody who saw it pair knows, with the stranger's token.
+    const offer = { ...offerTo(home, gpu, true), tokenHash: offerTo(stranger, gpu, true).tokenHash };
+    for (const signature of [
+      undefined,
+      signClaim({ ...identityOf(stranger), nodeId: identityOf(home).nodeId }, { inviteId, to, offer }),
+      // The real machine's signature, on the claim it made with its own token.
+      signClaim(identityOf(home), { inviteId, to, offer: offerTo(home, gpu, true) }),
+    ]) {
+      const claim = await call(gpu, "/peers/claim", { body: { inviteId, node: offer, signature } });
+      expect(claim).toMatchObject({ status: 409, body: { code: "NODE_ID_TAKEN" } });
+    }
+    expect(pairedWith(gpu, home)).toBe(true);
+
+    const own = offerTo(home, gpu, true);
+    const signature = signClaim(identityOf(home), { inviteId, to, offer: own });
+    expect((await call(gpu, "/peers/claim", { body: { inviteId, node: own, signature } })).status).toBe(200);
   });
 
   it("tells the other machine's owner every time a pairing between the two ends", async () => {

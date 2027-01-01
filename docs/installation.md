@@ -274,9 +274,10 @@ cannot read the data directory.
   with a code cannot add another; there, and on a server without a screen, use the command.
 - If a code is refused as already used and it was not you, run `clarkcant web revoke --all`.
 - A signed-in browser can do what you can do in Clark, terminals and commands included, so it can read any file the
-  node's own account can. Signing it out does not take back what it has read. If a stranger was signed in, also stop the
-  node, replace the value of `localToken` in `<data-dir>/identity.json` with a new long random one, start it again and pair
-  your other computers again. Then replace any other keys kept on that computer.
+  node's own account can. Signing it out does not take back what it has read. If a stranger was signed in, also end the
+  pairing with your other computers, stop the node, replace the value of `localToken` in `<data-dir>/identity.json` with a
+  new long random one and delete its `privateKey` line (the device key, which a new one then replaces), start it again and
+  pair your other computers again. Then replace any other keys kept on that computer.
 - At an `http://` address, your browser sends its sign-in to every web server under the same name, whatever the port. Don't
   open software you don't trust at the same `localhost`, `127.0.0.1` or server address in that browser.
 
@@ -520,7 +521,8 @@ update that moves to a newer Pi needs no conversion step and does not rewrite th
 
 ## Backing up and restoring
 
-A node is its data directory: `identity.json` (which node this is, and the owner's token), `node.sqlite` (conversations,
+A node is its data directory: `identity.json` (which node this is, the owner's token and the
+private half of the device key), `node.sqlite` (conversations,
 tasks, settings, the keys you gave Clark in the app), `blobs` (files you sent), `sessions` and `locks` (the pinned dependencies of installed
 packages). A backup holds these in readable form, so keep it to yourself. The project folders Clark works in are not part
 of it.

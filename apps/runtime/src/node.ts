@@ -41,8 +41,8 @@ export interface NodeIdentity {
    *
    * Published so that pairing is a comparison of keys rather than of names: a peer shows a person
    * this fingerprint, and the invite carries it, so a DNS name or a label is never the thing being
-   * trusted. The key is generated locally and never leaves the node in private form — `identity.json`
-   * is the only file that holds it and it is owner-readable only.
+   * trusted. The key is generated locally, and its private half is never sent to a peer or answered by the
+   * API. It is kept in `identity.json`, owner-readable only, and so is in every backup of the data directory.
    */
   publicKey: string;
   /**

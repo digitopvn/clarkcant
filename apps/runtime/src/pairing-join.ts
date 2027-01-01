@@ -12,7 +12,7 @@ import { type Exposure, isLoopbackName, pageAddress } from "./exposure.ts";
 import { fingerprintOf } from "./node.ts";
 import { invitesToCompare, pairingComparison, readPairingSalt } from "./pairing-comparison.ts";
 import { peerClaimUrl, peerOrigin, readAnswer, sanitizeDeliveryError } from "./peer-transport.ts";
-import { type PairingDeps, peer as findPeer, recordAcceptedClaim, selfOfferFor, NODE_ID_TAKEN_MESSAGE, heldByAnotherKey } from "./peers.ts";
+import { type PairingDeps, peer as findPeer, recordAcceptedClaim, selfOfferFor, NODE_ID_TAKEN_MESSAGE, heldByAnotherKey, signClaim } from "./peers.ts";
 
 /**
  * Joining a machine whose pairing code a person brought here.
@@ -81,13 +81,14 @@ export async function joinWithCode(
 
   const deadline = AbortSignal.timeout(client.timeoutMs ?? JOIN_TIMEOUT_MS);
   const self = selfOfferFor(deps, own.endpoint, invite.issuerNodeId);
+  const signature = signClaim(deps.identity, { inviteId: invite.inviteId, to: invite.issuerNodeId, offer: self });
   let response: Response;
   let text: string | undefined;
   try {
     response = await (client.fetchImpl ?? fetch)(peerClaimUrl(invite.endpoint), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ inviteId: invite.inviteId, node: self, compares: true }),
+      body: JSON.stringify({ inviteId: invite.inviteId, node: self, compares: true, ...(signature === undefined ? {} : { signature }) }),
       // The code names one address. Anywhere it is sent on to is not the machine the person is looking at.
       redirect: "error",
       signal: deadline,
@@ -161,7 +162,7 @@ const ISSUER_MESSAGES: Readonly<Record<string, string>> = {
   INVITE_UNKNOWN: "the other machine does not know that code; make a new one there",
   INVITE_EXPIRED: "that code has run out; make a new one on the other machine",
   INVITE_ALREADY_CLAIMED: "that code was already used; make a new one on the other machine",
-  NODE_ID_TAKEN: "the other machine already trusts one with another key under this id; end that pairing there first",
+  NODE_ID_TAKEN: "the other machine already trusts one under this id and could not tell that this is it; end that pairing there first",
 };
 
 /**

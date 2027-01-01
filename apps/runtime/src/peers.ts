@@ -124,7 +124,7 @@ export type ClaimOutcome =
  */
 export function claimInviteFrom(
   deps: PairingDeps,
-  input: { inviteId: string; offer: PeerOffer; compares?: boolean },
+  input: { inviteId: string; offer: PeerOffer; compares?: boolean; signature?: string },
 ): ClaimOutcome {
   const stored = getPairInvite(deps.db, input.inviteId);
   if (stored === undefined) {
@@ -150,8 +150,13 @@ export function claimInviteFrom(
     };
   }
 
-  // Asked before the invitation is used, so the code still works once the old pairing is ended.
-  if (heldByAnotherKey(deps.db, input.offer.nodeId, (held) => held.publicKey === input.offer.publicKey)) {
+  // Asked before the invitation is used, so the code still works once the old pairing is ended. A public key is not a
+  // secret, so claiming the id of a trusted machine takes a signature by the private half of the key already held.
+  const provesHeldKey = (held: PeerRecord): boolean =>
+    held.publicKey === input.offer.publicKey &&
+    input.signature !== undefined &&
+    signedBy(held.publicKey, claimWords({ inviteId: input.inviteId, to: deps.identity.nodeId, offer: input.offer }), input.signature);
+  if (heldByAnotherKey(deps.db, input.offer.nodeId, provesHeldKey)) {
     return { ok: false, code: "NODE_ID_TAKEN", message: NODE_ID_TAKEN_MESSAGE };
   }
 
@@ -242,6 +247,18 @@ function withdrawalWords(input: { inviteId: string; from: string; to: string }):
   return Buffer.from(JSON.stringify(["clarkcant.pair.withdraw.v1", input.inviteId, input.from, input.to]));
 }
 
+/** What is signed to claim under an id the other machine already trusts: this claim, to that machine, with this token. */
+function claimWords(input: { inviteId: string; to: string; offer: PeerOffer }): Buffer {
+  const { nodeId, endpoint, tokenHash } = input.offer;
+  return Buffer.from(JSON.stringify(["clarkcant.pair.claim.v1", input.inviteId, nodeId, input.to, endpoint, tokenHash]));
+}
+
+/** This node's proof that a claim is its own, or nothing when its identity holds no key to sign with. */
+export function signClaim(identity: NodeIdentity, input: { inviteId: string; to: string; offer: PeerOffer }): string | undefined {
+  if (identity.privateKey === undefined) return undefined;
+  return sign(null, claimWords(input), identity.privateKey).toString("base64url");
+}
+
 /** This node's signature on taking a pairing back, or nothing when its identity holds no key to sign with. */
 export function signWithdrawal(identity: NodeIdentity, input: { inviteId: string; to: string }): string | undefined {
   if (identity.privateKey === undefined) return undefined;
@@ -258,7 +275,7 @@ function signedBy(publicKey: string, words: Buffer, signature: string): boolean 
 }
 
 /**
- * Whether a node id already belongs to a trusted machine with a different key. Taking it would replace that pairing with
+ * Whether a node id already belongs to a trusted machine that this one is not shown to be. Taking it would replace that pairing with
  * a pending one under its name, which could then be ended and take with it what the real machine was allowed.
  */
 export function heldByAnotherKey(db: Database, nodeId: string, same: (held: PeerRecord) => boolean): boolean {
@@ -266,7 +283,7 @@ export function heldByAnotherKey(db: Database, nodeId: string, same: (held: Peer
   return held !== undefined && held.trustedAt !== null && held.revokedAt === null && !same(held);
 }
 
-export const NODE_ID_TAKEN_MESSAGE = "a trusted machine with another key already has that id; end that pairing first";
+export const NODE_ID_TAKEN_MESSAGE = "a trusted machine already has that id and this one did not prove it is that machine; end that pairing first";
 
 /**
  * The peer that may say the pairing ended: a confirmed one, or one still waiting here whose owner-side confirmation has
