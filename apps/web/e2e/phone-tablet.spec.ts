@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { crc32 } from "node:zlib";
 
 import { expect, type Browser, type Locator, type Page } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { STAGE_RUN, openVoiceScreen, test } from "./layout-journeys.ts";
 
-import { speak } from "./canvas-bench.ts";
+import { BETWEEN_PRESSES_MS, speak } from "./canvas-bench.ts";
 import { openBench } from "./journeys/release-bench.ts";
 import { rgbaPng } from "../../runtime/src/test-support/fake-image-service.ts";
 import { ORDINARY_USER, startOwnNode, type OwnNode } from "./own-node.ts";
@@ -537,6 +537,7 @@ test("on its side the phone keeps the line being written, and what Clark says wh
 
   await page.setViewportSize({ width: 740, height: 360 });
   await page.locator("button[data-voice-open='true']").tap();
+  await openVoiceScreen(page);
   const headline = page.locator(".cc-voice-headline");
   await expect(headline).toBeVisible({ timeout: 20_000 });
   const [words, controls] = await Promise.all([headline.boundingBox(), page.locator("[data-voice-end]").boundingBox()]);
@@ -574,9 +575,20 @@ test("a notch and a home bar cover nothing, and take their own room once", async
       name: "settings", of: ".cc-modal-head h2, .cc-modal-done",
       open: () => page.locator(".cc-header [data-settings]").tap(), close: () => page.locator(".cc-modal-done").tap(),
     },
+    // On the stage talking starts as a small bar, a surface of its own ahead of the voice screen it opens.
+    ...(STAGE_RUN
+      ? [{
+          name: "voice bar", of: ".cc-voice-scrim[data-voice-collapsed='true'] .cc-voice-controls button",
+          open: () => page.locator("button[data-voice-open='true']").tap(), close: () => page.locator("[data-voice-end]").tap(),
+        }]
+      : []),
     {
       name: "voice", of: ".cc-voice-head *, .cc-voice-controls button",
-      open: () => page.locator("button[data-voice-open='true']").tap(), close: () => page.locator("[data-voice-end]").tap(),
+      open: async () => {
+        await page.locator("button[data-voice-open='true']").tap();
+        await openVoiceScreen(page);
+      },
+      close: () => page.locator("[data-voice-end]").tap(),
     },
   ];
   for (const [held, size, taken] of [
@@ -943,7 +955,14 @@ test("on the phone the camera is one tap away and asks this page for nothing, an
   const beside = await field();
   await composer(page).fill("Đây là mặt tiền quán");
   await expect(camera, "the words being written need the room").toBeHidden();
-  expect(await field()).toBeGreaterThan(beside);
+  if (STAGE_RUN) {
+    // The stage's drawer gives the field a line of its own, above the buttons: it has all the room before and after.
+    const line = await composer(page).evaluate((one) => one.closest(".cc-composer")!.clientWidth);
+    expect(beside, "the field has the composer's whole line").toBeGreaterThan(line - 40);
+    expect(await field()).toBeGreaterThanOrEqual(beside);
+  } else {
+    expect(await field()).toBeGreaterThan(beside);
+  }
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 
   const desktop = await open(browser, home, "desktop");
@@ -986,8 +1005,13 @@ test("on the phone, what a finger taps while speaking is what is meant, and a sc
   await finger(page, from, { to: { x: from.x, y: from.y - 160 } });
   await expect.poll(async () => before - (await top()), { message: "that scrolled the list" }).toBeGreaterThan(40);
   await finger(page, await middleOf(page, row("sitem_p4")), { holdMs: 700 });
-  await page.locator(row("sitem_p3")).first().tap();
-  await page.locator(row("sitem_p5")).first().tap();
+  // A press that soon after any scroll is taken for the finger that stops it. A row partly out of the list is brought in
+  // first, and the press comes once the list has been still for as long as a hand takes.
+  for (const id of ["sitem_p3", "sitem_p5"]) {
+    await page.locator(row(id)).first().scrollIntoViewIfNeeded();
+    await page.waitForTimeout(BETWEEN_PRESSES_MS);
+    await page.locator(row(id)).first().tap();
+  }
   await shoot(page, "phone-pointing");
   await expect.poll(grouped, { timeout: 20_000 }).toEqual(["sitem_p3", "sitem_p5"]);
   expect((await sceneNow(api)).items, "nothing else came of it").toHaveLength(names.length);
