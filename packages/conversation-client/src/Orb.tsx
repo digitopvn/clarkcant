@@ -370,6 +370,8 @@ export function Orb({
       {...(profile === undefined
         ? {}
         : { "data-orb-profile": profile.name, "data-orb-motion": reduceMotion ? "reduced" : "full" })}
+      // The app's own mark: not a region to number, or to describe to a model as part of what is on the screen.
+      data-canvas-chrome="orb"
       role="img"
       aria-label={label ?? "Orb"}
     />
