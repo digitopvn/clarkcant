@@ -22,6 +22,7 @@ import { chooseInputs } from "./inputs.ts";
 import { branchNamedIn, rulesOutBranch } from "./named-branch.ts";
 import { handedReview, latestReview } from "./review-feedback.ts";
 import { REVIEW_GOAL_CHARS, inputRefusalOf, type CodingAgentHost, type RunningAgent } from "./run.ts";
+import { refused } from "../tool-outcome.ts";
 import { HANDED_OVER, launch, refuse, start, written, type AgentRequest, type ToolAnswer } from "./start.ts";
 import { codingAgentOf, type CodingAgentWork } from "./task-scope.ts";
 import { agentTexts, codingAgentProblemMessage } from "./texts.ts";
@@ -367,7 +368,9 @@ async function steer(call: Call): Promise<{ text: string }> {
     case "secret":
       return refuse(codingAgentProblemMessage({ code: "coding-agent", problem: "secret", agent: agent.name }));
     case "refused":
-      return refuse(`${agent.name} is not taking guidance now: it is starting, finishing or stopping. It was told nothing.`);
+      return refuse(`${agent.name} is not taking guidance now: it is starting, finishing or stopping. It was told nothing.`, {
+        code: "AGENT_BUSY", nextAction: "Send the same call again once it is running or has ended.", retryable: true,
+      });
   }
 }
 
@@ -384,7 +387,9 @@ async function goOn(call: Call, how: "resume" | "checkpoint"): Promise<ToolAnswe
   const other = how === "checkpoint" ? { source: run.runtimeId } : undefined;
   if (!matchesRecipient(call, call.withReview ? "review" : other)) return refuse(WRONG_AGENT);
   if (run.endedAt === undefined || (!isTerminal(task.state) && task.state !== "uncertain")) {
-    return refuse(`${run.runtimeName} is still working on that. Steer it, stop it first, or have this start once it is done: call again with \`after\` and that id.`);
+    return refuse(`${run.runtimeName} is still working on that. Steer it, stop it first, or have this start once it is done: call again with \`after\` and that id.`, {
+      code: "AGENT_BUSY", nextAction: "Call again with `after` and that id, or steer it.",
+    });
   }
   const agent = asked ?? call.host.agents.find(({ adapter }) => adapter.runtimeId === run.runtimeId);
   const path = task.resources?.[0]?.path;
@@ -614,10 +619,11 @@ async function move(call: Call, action: "changes" | "apply" | "undo", files: str
     if (!destination) return refuse(whyNot("changed", run.runtimeName));
     const problem = await checkDestination(call, target.one, destination, action);
     if (problem) return refuse(problem);
-    return { text: moved(await takeOutAgentChanges(services, taskId, binding, { destination }), run.runtimeName, "undo") };
+    const taken = await takeOutAgentChanges(services, taskId, binding, { destination });
+    return movedAnswer(taken, moved(taken, run.runtimeName, "undo"));
   }
   const changes = await readAgentChanges(services, taskId, binding);
-  if (changes.status !== "available") return refuse(whyNot(changes.status, run.runtimeName));
+  if (changes.status !== "available") return refuse(whyNot(changes.status, run.runtimeName), moveRefusal(changes.status));
   const { project, branch, headSha, digest, destination } = changes;
   const review = await latestReview(services, call.conversationId, run.checkoutTaskId);
   const read = review === undefined ? "Nobody has reviewed these changes here."
@@ -636,7 +642,24 @@ async function move(call: Call, action: "changes" | "apply" | "undo", files: str
   if (unknown.length > 0) return refuse(`${run.runtimeName} did not change ${unknown.join(", ")}. It changed:\n${named(changes.files)}`);
   const answer = await bringAgentChanges(services, taskId, { binding, headSha, digest, destination, ...(files.length === 0 ? {} : { files }) }, "conversation");
   const said = moved(answer, run.runtimeName, "apply");
-  return { text: answer.status === "done" ? `${said} ${read}${branch === undefined ? "" : ` The folder has the branch ${branch} checked out.`}` : said };
+  return answer.status === "done"
+    ? { text: `${said} ${read}${branch === undefined ? "" : ` The folder has the branch ${branch} checked out.`}` }
+    : movedAnswer(answer, said);
+}
+
+type NotMoved = Exclude<MovedCodingAgentChanges["status"], "done">;
+
+const moveRefusal = (status: NotMoved): { code: string; nextAction: string; retryable: boolean } => ({
+  code: `AGENT_CHANGES_${status.toUpperCase().replace(/-/gu, "_")}`,
+  nextAction: "Tell the person what the sentence says.",
+  retryable: status === "busy",
+});
+
+/** Anything but `done` wrote nothing, so the model reads it as a call that failed. */
+function movedAnswer({ status }: MovedCodingAgentChanges, said: string): ToolAnswer {
+  if (status === "done") return { text: said };
+  const how = moveRefusal(status);
+  return refused(how.code, said, how.nextAction, how.retryable);
 }
 
 function whyNot(status: Exclude<MovedCodingAgentChanges["status"], "done" | "conflict">, agent: string): string {
@@ -658,8 +681,8 @@ function moved(answer: MovedCodingAgentChanges, agent: string, action: "apply" |
       : `Taken out of the person's folder of ${answer.project}. ${agent}'s copy still has it.`;
     return `${into}\n${named(answer.files)}${answer.left.length === 0 ? "" : `\nLeft as they are, because the person has changed them since:\n${named(answer.left)}`}\n`;
   }
-  if (answer.status !== "conflict") return refuse(whyNot(answer.status, agent)).text;
-  return refuse(`These files are in the way:\n${named(answer.files)}\n` + (action === "apply"
+  const why = answer.status !== "conflict" ? whyNot(answer.status, agent) : `These files are in the way:\n${named(answer.files)}\n` + (action === "apply"
     ? "Tell the person which. They can have the other files put in (call again with `files`), or settle these themselves."
-    : "The person has changed them since, so taking them out would take their work too.")).text;
+    : "The person has changed them since, so taking them out would take their work too.");
+  return `Nothing was started or changed. ${why}`;
 }

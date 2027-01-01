@@ -80,8 +80,14 @@ export const HANDED_OVER = "End the turn now, unless the person also asked for s
 const WAITS = " It has not started: this machine is already doing as much as it does at once. It starts by itself when something ends. Tell the person it is waiting its turn.";
 const MAX_GOAL = 4_000;
 
-export const refuse = (why: string): { text: string; isError: true } =>
-  refused("AGENT_WORK_NOT_STARTED", `Nothing was started or changed. ${why}`, "Do what the sentence says before asking again.");
+/** `retryable` is for a refusal the same call can get past once something that is only busy has finished. */
+export const refuse = (why: string, how: { code?: string; nextAction?: string; retryable?: boolean } = {}): { text: string; isError: true } =>
+  refused(
+    how.code ?? "AGENT_WORK_NOT_STARTED",
+    `Nothing was started or changed. ${why}`,
+    how.nextAction ?? "Do what the sentence says before asking again.",
+    how.retryable ?? false,
+  );
 const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export const agentTaskId = (about: unknown): TaskId => taskIdSchema.parse(CODING_AGENT_TASK_PREFIX + digest(about));
 const questionTaskId = (nodeId: string, conversationId: string, questionId: string): TaskId => agentTaskId([nodeId, conversationId, questionId]);
@@ -178,7 +184,8 @@ export async function start(request: AgentRequest, words: StartWords): Promise<T
   const outcome = await launch(request, {
     agent, path: project.path, goal: goal.slice(0, MAX_GOAL), head, pinnedBranch, ...(given.inputs.length === 0 ? {} : { inputs: given.inputs }),
   });
-  if (!outcome.ok) return { text: outcome.text };
+  // Whole, so the code and the failed status reach the model with the sentence.
+  if (!outcome.ok) return outcome;
   return {
     text: [
       outcome.text, `It works on a copy of ${project.name} from branch ${branch} at commit ${head.slice(0, 12)}.`,
@@ -444,7 +451,13 @@ export async function launch(request: AgentRequest, input: LaunchInput): Promise
       !advanceResolving(conductor, taskId, { kind: "ready", executionNodeId: nodeId }).ok ||
       !applyTaskEvent(conductor, taskId, "dispatch.acknowledged").ok ||
       !taskDispatch?.dispatch({ taskId, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: nodeId })) {
-    return { ok: false, ...refuse("The node could not take this work now; its report is in the conversation."), why: startTexts(locale).notTaken };
+    return {
+      ok: false,
+      ...refuse("The node could not take this work now; its report is in the conversation.", {
+        code: "AGENT_WORK_NOT_TAKEN", nextAction: "Tell the person, and ask again once other work has ended.", retryable: true,
+      }),
+      why: startTexts(locale).notTaken,
+    };
   }
   const waits = taskDispatch.work().some(({ workId, state }) => workId === taskId && state === "queued");
   const text = `Handed to ${displayName} as ${taskId}.${waits ? WAITS : ""}`;
