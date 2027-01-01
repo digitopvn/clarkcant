@@ -7,6 +7,8 @@
  */
 
 export const MESSAGES_SETTINGS_VI = {
+  "settings.common.unsaved": "Chưa lưu. Thay đổi này chỉ áp dụng sau khi bạn bấm Lưu.",
+  "settings.personalInstructions.savesOnLeave": "Nội dung được lưu khi bạn rời khỏi ô nhập.",
   // Modal
   "settings.modal.close": "Đóng",
 
@@ -706,6 +708,8 @@ export const MESSAGES_SETTINGS_VI = {
 export type SettingsMessageKey = keyof typeof MESSAGES_SETTINGS_VI;
 
 export const MESSAGES_SETTINGS_EN = {
+  "settings.common.unsaved": "Not saved yet. This change applies only after you press Save.",
+  "settings.personalInstructions.savesOnLeave": "The text is saved when you leave the field.",
   "settings.modal.close": "Close",
 
   "settings.searchSelect.noMatches": "No option matches.",
