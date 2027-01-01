@@ -526,8 +526,42 @@ function saysName(words: string, name: string): boolean {
 }
 
 /**
+ * Whether the words ask to hear less. Narrowing hides news, so an owner's message about something else never does it.
+ */
+function asksForLess(words: string): boolean {
+  const said = words.normalize("NFC").toLowerCase();
+  return [
+    /\b(only|just)\b[^.!?\n]{0,40}\b(when|if|on)\b[^.!?\n]{0,40}\b(fail\w*|errors?|wrong|breaks?|problems?)/u,
+    /\b(only|just|don't|do not|not|no|never|stop|without|less|fewer|quiet|mute|keep)\b[^.!?\n]{0,40}\b(inbox|notif\w*|alerts?|ping\w*|bother\w*)/u,
+    /\b(don't|do not|no need to|never|stop)\b[^.!?\n]{0,20}\b(tell|telling|message|messaging) me\b/u,
+    /\b(quietly|silently)\b/u,
+    /\bonly\b[^.!?\n]{0,30}\b(in (the|this) (conversation|chat))/u,
+    /(?<!\p{L})chỉ(?!\p{L})[^.!?\n]{0,40}(?<!\p{L})(khi|nếu)(?!\p{L})[^.!?\n]{0,40}(lỗi|thất bại|hỏng|sự cố)/u,
+    /(?<!\p{L})(chỉ|đừng|không cần|không phải|khỏi|tắt|bớt)(?!\p{L})[^.!?\n]{0,40}(hộp thư|thông báo|(?<!\p{L})báo(?! cáo))/u,
+    /(?<!\p{L})(im lặng|âm thầm)(?!\p{L})/u,
+  ].some((pattern) => pattern.test(said));
+}
+
+const NOT_ASKED_FOR_LESS =
+  "the user's message does not ask to be told less. Ask them which results they want in the inbox, and do not choose for them.";
+
+/** What `inbox` on an edit asks for, from the owner's own words: outcomes to keep, or everything again. */
+function readInboxChange(
+  deps: AutomationToolDeps,
+  raw: unknown,
+): { ok: true; inbox: DeliveryOutcome[] | "everything" } | { ok: false; text: string } {
+  const words = ownerAsking(deps);
+  if (words === undefined) return { ok: false, text: "Not changed: only the owner, asking in their own message, can choose what reaches the inbox." };
+  if (Array.isArray(raw) && raw.length === 1 && raw[0] === "everything") return { ok: true, inbox: "everything" };
+  const chosen = deliveryTargetSchema.safeParse({ kind: "inbox", on: raw });
+  if (!chosen.success) return { ok: false, text: `Not changed: inbox lists ${DELIVER_OUTCOMES.join(", ")}, or is ["everything"].` };
+  if (!asksForLess(words)) return { ok: false, text: `Not changed: ${NOT_ASKED_FOR_LESS}` };
+  return { ok: true, inbox: [...new Set(chosen.data.on)] };
+}
+
+/**
  * Where a new automation is to tell how it went. `inbox` narrows which routine outcomes leave an inbox entry, on the
- * owner's own message. For a channel, only the owner asking in their own message names one, by its id, its space
+ * owner's own message asking for less. For a channel, only the owner asking in their own message names one, by its id, its space
  * or, when only one is bound there, its provider: a connected channel is not permission to send there, and a channel
  * the model picked by itself is not the owner's choice.
  */
@@ -559,6 +593,7 @@ function readDelivery(
     if (channel === "inbox") {
       const chosen = deliveryTargetSchema.safeParse({ kind: "inbox", on });
       if (!chosen.success) return { ok: false, text: `Not set up: on lists what to send, from ${DELIVER_OUTCOMES.join(", ")}.` };
+      if (!asksForLess(words)) return { ok: false, text: `Not set up: ${NOT_ASKED_FOR_LESS}` };
       inbox = [...new Set([...(inbox ?? []), ...chosen.data.on])];
       continue;
     }
@@ -657,7 +692,7 @@ export function changeAutomation(
   const { serviceDeps, delegationDeps, handOver } = handing(deps);
   const listed = listAutomations({ db: deps.db }, deps.principalId).find((entry) => entry.intent.intentId === intentId);
   const current = listed?.intent;
-  if (Object.keys(change).length === 0) return { ok: false, text: "Nothing to change: pass change, summary, match, goal or message." };
+  if (Object.keys(change).length === 0) return { ok: false, text: "Nothing to change: pass change, summary, match, goal, message or inbox." };
 
   if (current?.namedProject && change.state === "paused" && (change.do || change.match)) {
     return { ok: false, text: "Pause the project timer and edit its instructions separately." };
@@ -964,6 +999,14 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           match: MATCH_SCHEMA,
           goal: { type: "string", description: "A new goal for a task automation." },
           message: { type: "string", description: "A new message for a reminder." },
+          inbox: {
+            type: "array",
+            minItems: 1,
+            items: { type: "string", enum: [...DELIVER_OUTCOMES, "everything"] },
+            description:
+              "Only when the user asked to change what reaches the inbox: the successes and reminders to keep, or " +
+              "[\"everything\"] to lift the narrowing. Failures and questions always arrive.",
+          },
         },
       },
       promptSnippet: "update_automation — pause, resume, remove or edit an automation by id",
@@ -975,7 +1018,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         // the owner changes it. Anyone may pause or remove it.
         const held = getPersistentIntent(deps.db, intentId);
         const quieting = (params.change === "pause" || params.change === "remove") &&
-          ["summary", "match", "goal", "message"].every((key) => params[key] === undefined);
+          ["summary", "match", "goal", "message", "inbox"].every((key) => params[key] === undefined);
         if (held?.envelope?.deliveryTargets !== undefined && !quieting && ownerAsking(deps) === undefined) {
           return refused("OWNER_ONLY", "Not changed: its owner chose where it is told, so only the owner, asking in their own message, can change it. It can be paused or removed.", "Pause or remove it, or ask the owner to change it.");
         }
@@ -987,6 +1030,11 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           const match = readMatch(params.match);
           if (!match.ok) return refused("INVALID_AUTOMATION", match.text, "Correct what the message names and call again.");
           change.match = match.match;
+        }
+        if (params.inbox !== undefined) {
+          const inbox = readInboxChange(deps, params.inbox);
+          if (!inbox.ok) return refused("INVALID_DELIVERY", inbox.text, "Correct what the message names and call again.");
+          change.inboxDelivery = inbox.inbox;
         }
         const newGoal = typeof params.goal === "string" ? params.goal.trim() : "";
         const newMessage = typeof params.message === "string" ? params.message.trim() : "";

@@ -184,13 +184,16 @@ export function startAutomationService(
   let polling = false;
   const toldOfStop = new Set<string>();
 
-  const say = (conversationId: string, text: string): void => {
+  /** Whether the conversation now holds the line. */
+  const say = (conversationId: string, text: string): boolean => {
     try {
       appendHostReply(services, { conversationId, text, at: now() });
+      return true;
     } catch (cause) {
       process.stderr.write(
         `automation: could not write to conversation ${conversationId} (${cause instanceof Error ? cause.message : String(cause)})\n`,
       );
+      return false;
     }
   };
 
@@ -336,8 +339,9 @@ export function startAutomationService(
       }
       case "remind": {
         // Said before it is marked, so a node that stops in between says it again rather than never.
-        say(prepared.intent.conversationId, words.remind(prepared.intent.summary, prepared.message));
-        if (!inboxQuiet(prepared.intent, "reminded")) {
+        const said = say(prepared.intent.conversationId, words.remind(prepared.intent.summary, prepared.message));
+        // Kept out of the inbox only when the conversation has it: a reminder is never left with neither.
+        if (!said || !inboxQuiet(prepared.intent, "reminded")) {
           tryRecordNodeNotice(services, {
             sourceKind: "automation",
             category: "message",

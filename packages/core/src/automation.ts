@@ -749,6 +749,8 @@ export interface AutomationChange {
   do?: IntentAction;
   schedule?: AutomationSchedule;
   allowSelfTriggered?: boolean;
+  /** What reaches the inbox from now on; `everything` lifts a narrowing. The caller has checked the owner asked. */
+  inboxDelivery?: DeliveryOutcome[] | "everything";
 }
 
 /**
@@ -806,14 +808,27 @@ export function updateAutomation(
       nextFireAt = first.at;
     }
   }
-  // The summary is only a label. Other edits revoke previously fired slots, even within the same clock tick.
+  let envelope = existing.envelope;
+  if (change.inboxDelivery !== undefined) {
+    if (envelope === undefined) {
+      return { ok: false, code: "AUTOMATION_INVALID", message: "it was set up before results could be narrowed; remove it and set it up again" };
+    }
+    const { deliveryTargets, ...bare } = envelope;
+    const targets: DeliveryTarget[] = [
+      ...(change.inboxDelivery === "everything" ? [] : [{ kind: "inbox" as const, on: change.inboxDelivery }]),
+      ...(deliveryTargets ?? []).filter((target) => target.kind !== "inbox"),
+    ];
+    envelope = targets.length === 0 ? bare : { ...bare, deliveryTargets: targets };
+  }
+  // The summary and the inbox choice change nothing about what runs. Other edits revoke previously fired slots, even within the same clock tick.
   const { nextFireAt: _previous, schedule: _schedule, localProjectRequest: previousRequest, ...rest } = existing;
-  const rename = Object.keys(change).every((key) => key === "summary");
+  const rename = Object.keys(change).every((key) => key === "summary" || key === "inboxDelivery");
   const request = rename ? previousRequest : change.localProjectRequest;
   const editedProject = schedule !== undefined && !rename && (previousRequest || request || existing.localProjectRevision !== undefined);
   const candidate: PersistentIntent = {
     ...rest,
     ...(request ? { localProjectRequest: request } : {}),
+    ...(envelope === undefined ? {} : { envelope }),
     ...(editedProject ? { localProjectRevision: existing.revision + 1 } : {}),
     ...(change.summary === undefined ? {} : { summary: change.summary }),
     when: { topic: schedule !== undefined ? TIMER_TOPIC : (change.topic ?? existing.when.topic) },
