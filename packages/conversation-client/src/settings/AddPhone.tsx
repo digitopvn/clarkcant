@@ -36,7 +36,8 @@ export function AddPhone({ client, openAt, onUsed }: { client: GatewayClient; op
     if (link !== undefined || !focusOpener.current) return;
     focusOpener.current = false;
     opener.current?.focus();
-  }, [link]);
+    // Every render: the watch can have taken the link away before the answer to the press arrived.
+  });
 
   const used = useRef(onUsed);
   useEffect(() => {
