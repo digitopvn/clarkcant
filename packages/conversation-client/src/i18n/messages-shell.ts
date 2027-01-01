@@ -416,6 +416,7 @@ export const MESSAGES_SHELL_VI = {
   "shell.control.sessionChangeFailed": "Không đổi được trình duyệt Clark đang dùng.",
   "shell.control.sessionChangeRefused": "Không đổi được trình duyệt Clark đang dùng: {reason}",
   "shell.model.nextGeneration": "Generation tiếp theo dùng {alias}.",
+  "shell.model.label": "Model: {alias}",
   "shell.model.switchHint": "{shortcut} để đổi",
 
   "shell.intent.notDesktop":
@@ -943,6 +944,7 @@ export const MESSAGES_SHELL_EN = {
   "shell.control.sessionChangeFailed": "Could not change the browser Clark is using.",
   "shell.control.sessionChangeRefused": "Could not change the browser Clark is using: {reason}",
   "shell.model.nextGeneration": "The next generation uses {alias}.",
+  "shell.model.label": "Model: {alias}",
   "shell.model.switchHint": "{shortcut} to switch",
 
   "shell.intent.notDesktop": "This command needs the desktop window. A browser cannot control the operating system's windows.",

@@ -765,7 +765,7 @@ export function ConversationComposerBar({
       */}
       {modelAlias !== undefined && (
         <div className="cc-model-switch" data-model-label={modelAlias}>
-          <span className="cc-freshness">model: {modelAlias}</span>
+          <span className="cc-freshness">{t("shell.model.label").replace("{alias}", modelAlias)}</span>
           <span className="cc-freshness" data-model-note={modelNote === "" ? "shortcut" : "true"}>
             {modelNote === ""
               ? t("shell.model.switchHint").replace(
@@ -786,7 +786,11 @@ export function ConversationComposerBar({
       */}
       <div className="cc-hint" data-statusline={error === undefined ? "true" : "false"}>
         {error === undefined ? (
-          statuslineParts({ ...(activeModel === undefined || activeModel === null ? {} : { model: activeModel }), metrics: latestTurnMetrics(messages) }, t).map((part) => (
+          statuslineParts({
+            ...(activeModel === undefined || activeModel === null ? {} : { model: activeModel }),
+            modelNamedElsewhere: modelAlias !== undefined,
+            metrics: latestTurnMetrics(messages),
+          }, t).map((part) => (
             <span key={part} className="cc-statusline-part">
               {part}
             </span>
