@@ -14,7 +14,18 @@ export interface GapChoice {
   scope?: ConsentScope;
 }
 
-type GapRequest = NonNullable<Extract<WaitingItem, { kind: "install-approval" }>["gapRequest"]>;
+type InstallItem = Extract<WaitingItem, { kind: "install-approval" }>;
+type GapRequest = NonNullable<InstallItem["gapRequest"]>;
+export type InstallFacts = Pick<
+  InstallItem,
+  "permissions" | "reach" | "riskTier" | "directorySource" | "reachChange" | "unreadFields" | "notLoaded" | "eventSources" | "eventSourcesUnnamed"
+>;
+
+/** What the card says about the package a yes would install: the choice selected for a gap question, or the item itself. */
+export function shownFacts(item: InstallItem, choice: GapChoice | undefined): InstallFacts {
+  const options = item.gapRequest?.options;
+  return options?.find((option) => option.candidateId === choice?.candidateId) ?? options?.[0] ?? item;
+}
 
 export function GapChoices({
   approvalId,
@@ -32,7 +43,8 @@ export function GapChoices({
   t: ReturnType<typeof useT>;
 }): ReactElement {
   const chosen = gap.options.find((option) => option.candidateId === choice.candidateId) ?? gap.options[0];
-  const scope = choice.scope ?? "once";
+  const scopes = chosen?.scopes ?? ["once"];
+  const scope = choice.scope !== undefined && scopes.includes(choice.scope) ? choice.scope : "once";
   return (
     <>
       {gap.options.length < 2 ? null : (
@@ -45,7 +57,13 @@ export function GapChoices({
                 name={`gap-option-${approvalId}`}
                 value={option.packageId}
                 checked={option.candidateId === chosen?.candidateId}
-                onChange={() => onChoose({ ...choice, candidateId: option.candidateId })}
+                // A lasting answer picked for another choice is not carried to one that does not offer it.
+                onChange={() =>
+                  onChoose({
+                    candidateId: option.candidateId,
+                    ...(choice.scope !== undefined && option.scopes.includes(choice.scope) ? { scope: choice.scope } : {}),
+                  })
+                }
               />{" "}
               {t(index === 0 ? "inbox.gap.option.recommended" : "inbox.gap.option.other")
                 .replace("{name}", option.displayName)
@@ -67,7 +85,7 @@ export function GapChoices({
           ))}
         </ul>
       )}
-      {gap.scopes.length < 2 ? null : (
+      {scopes.length < 2 ? null : (
         <label style={{ display: "block" }}>
           <span className="cc-freshness">{t("inbox.gap.scope")}</span>{" "}
           <select
@@ -76,7 +94,7 @@ export function GapChoices({
             value={scope}
             onChange={(event) => onChoose({ ...choice, scope: event.target.value as ConsentScope })}
           >
-            {gap.scopes.map((option) => (
+            {scopes.map((option) => (
               <option key={option} value={option}>
                 {t(`inbox.gap.scope.${option}`)}
               </option>

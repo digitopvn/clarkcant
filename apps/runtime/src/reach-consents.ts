@@ -83,6 +83,16 @@ export function coveringConsent(
   );
 }
 
+/**
+ * Removing a package takes back every lasting yes given for it, under any id it is recorded as: a person who removed it
+ * is asked again before it comes back.
+ */
+export function takeBackConsentsForPackage(db: Database, nodeId: string, packageIds: readonly string[]): number {
+  return standingReachConsents(db, nodeId)
+    .filter((kept) => packageIds.includes(kept.packageId))
+    .filter((kept) => takeBackReachConsent(db, nodeId, kept.consentId)).length;
+}
+
 export function takeBackReachConsent(db: Database, nodeId: string, consentId: string): boolean {
   return revokeReachConsent(db, { nodeId, consentId, at: nowInstant() });
 }

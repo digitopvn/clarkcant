@@ -144,7 +144,8 @@ export function gapReachPlan(input: {
   taskId?: string;
   at: Instant;
 }): ReachExpansionPlan {
-  const asksEveryTime = input.option.trustLane === "trusted-native";
+  // Offered when any choice may be remembered; `consentScopesFor` then keeps an unconfined one to this once.
+  const asksEveryTime = [input.option, ...(input.alternatives ?? [])].every((one) => one.trustLane === "trusted-native");
   return reachExpansionPlanSchema.parse({
     version: REACH_EXPANSION_VERSION,
     planId: reachExpansionPlanIdSchema.parse(input.planId),

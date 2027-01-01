@@ -4,6 +4,7 @@ import {
   declaredReachIsEmpty,
   nowInstant,
   reachConsentFor,
+  consentScopesFor,
   riskLaneFor,
   type ConsentScope,
   type ReachConsent,
@@ -90,6 +91,25 @@ function stillListedAsAsked(entry: DirectoryEntry | undefined, asked: { digest: 
   return asked.consentScope === undefined || devConsentScopeOf(entry) === asked.consentScope;
 }
 
+/** What a question says about one listing beyond its name and lane: the same for the asked one and an alternative. */
+function listingFacts(runtime: PackageInstallDeps["runtime"], index: DirectoryIndexState, entry: DirectoryEntry) {
+  const origin = originOf(index, entry);
+  // An update says what it changes against the version that runs now; the question itself is the same as any install's.
+  const reachChange = reachChangeAgainstInstalled(runtime, entry, index);
+  // What the listing says that this node does not read, so the question does not claim to show all of it.
+  const unreadFields = unreadFieldsOf(index, entry);
+  const notLoaded = unloadedFacetKinds(entry.facets);
+  return {
+    ...(origin === undefined ? {} : { directorySource: directorySourceRecordOf(origin) }),
+    permissions: [...entry.permissionsSummary],
+    ...(entry.declaredReach === undefined || declaredReachIsEmpty(entry.declaredReach) ? {} : { reach: canonicalReach(entry.declaredReach) }),
+    ...(reachChange === undefined ? {} : { reachChange }),
+    ...(unreadFields === undefined ? {} : { unreadFields }),
+    ...(notLoaded.length === 0 ? {} : { notLoaded }),
+    ...eventSourcesOf(entry),
+  };
+}
+
 /**
  * The choices and lasting answers a gap question offers, read from the listing as it is now: a choice whose listing
  * changed since the question could only be refused, so it is not offered.
@@ -120,8 +140,8 @@ function gapRequestView(
           version: entry.version,
           displayName: entry.displayName,
           riskTier: option.trustLane,
-          permissions: entry.permissionsSummary,
-          ...(entry.declaredReach === undefined || declaredReachIsEmpty(entry.declaredReach) ? {} : { reach: entry.declaredReach }),
+          scopes: consentScopesFor(gap.plan, option),
+          ...listingFacts(runtime, index, entry),
           steps: option.actions.map((action) => ({
             kind: action.kind,
             items:
@@ -173,11 +193,6 @@ export function listPendingInstallApprovals(
     if (!localFilesUnchanged(entry, asked.localDigest)) return [];
     const origin = originOf(index, entry);
     if (approvalSourceRefusal({ ...asked, origin, askedSourceId: asked.sourceId }) !== undefined) return [];
-    // An update says what it changes against the version that runs now; the question itself is the same as any install's.
-    const reachChange = reachChangeAgainstInstalled(runtime, entry, index);
-    // What the listing says that this node does not read, so the question does not claim to show all of it.
-    const unreadFields = unreadFieldsOf(index, entry);
-    const notLoaded = unloadedFacetKinds(entry.facets);
     // A question about turning on parts stands only while they can still be turned on.
     const parts = asked.turnOnParts === true ? newPartsOf(runtime, entry.packageId, index) : undefined;
     if (parts !== undefined && parts.state !== "offered") return [];
@@ -190,15 +205,7 @@ export function listPendingInstallApprovals(
         displayName: entry.displayName,
         riskTier: parts === undefined ? entry.riskTier : riskLaneFor([entry.riskTier, parts.view.lane]),
         ...(parts === undefined ? {} : { newParts: parts.view }),
-        ...(origin === undefined ? {} : { directorySource: directorySourceRecordOf(origin) }),
-        permissions: [...entry.permissionsSummary],
-        ...(entry.declaredReach === undefined || declaredReachIsEmpty(entry.declaredReach)
-          ? {}
-          : { reach: canonicalReach(entry.declaredReach) }),
-        ...(reachChange === undefined ? {} : { reachChange }),
-        ...(unreadFields === undefined ? {} : { unreadFields }),
-        ...(notLoaded.length === 0 ? {} : { notLoaded }),
-        ...eventSourcesOf(entry),
+        ...listingFacts(runtime, index, entry),
         ...(asked.gap === undefined ? {} : { gapRequest: gapRequestView(runtime, index, asked.gap) }),
         description: row.operation_description,
         operationDigest: row.operation_digest,

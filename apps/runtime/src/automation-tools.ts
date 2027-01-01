@@ -153,13 +153,13 @@ function describeWhen(intent: PersistentIntent): string {
 function describeDo(action: IntentAction, named = false): string {
   if (action.kind === "remind") return `remind: ${action.message}`;
   if (action.capabilities !== undefined) {
-    return `task: ${action.goal} · no folder, uses ${action.capabilities.join(", ")} · may ${action.allowedCategories.join(", ") || "only read"}`;
+    return `task: ${action.goal} · no folder, uses ${action.capabilities.join(", ")} · may ${action.allowedCategories.join(", ") || "only what the execution policy allows unasked"}`;
   }
   const places = action.resources.map((resource) =>
     resource.kind === "repository" ? `${named ? basename(resource.path) : resource.path} (repository, in its own worktree)` : `${resource.path} (${resource.access})`,
   );
   const where = action.executor === undefined ? "" : ` · runs on ${action.executor}`;
-  return `task: ${action.goal} · in ${places.join(", ")} · may ${action.allowedCategories.join(", ") || "only read"}${where}`;
+  return `task: ${action.goal} · in ${places.join(", ")} · may ${action.allowedCategories.join(", ") || "only what the execution policy allows unasked"}${where}`;
 }
 
 function describe(intent: PersistentIntent, runs: readonly { state: string; createdAt: string; reason?: string | undefined }[]): string {

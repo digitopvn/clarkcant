@@ -68,7 +68,12 @@ export function createRequestCapabilityTool(deps: RequestCapabilityDeps): ToolDe
       if (packageId !== undefined && installed.has(packageId)) {
         return refused("ALREADY_INSTALLED", `${packageId} is already installed, so the user was not asked.`, "Use it, or check manage_package for what it still lacks.");
       }
-      const found = packageId === undefined ? (await deps.findCapabilities({ need, limit: 20 })).candidates : [];
+      // What a coding agent has of its own is usable only by work handed to it, so it closes no gap of Clark's.
+      const found = packageId === undefined
+        ? (await deps.findCapabilities({ need, limit: 20 })).candidates.filter(
+            (candidate) => candidate.source !== "runtime" || candidate.form === "runtime",
+          )
+        : [];
       if (packageId === undefined) {
         const here = found
           .filter((candidate) => candidate.availability === "available" && candidate.form !== "project")

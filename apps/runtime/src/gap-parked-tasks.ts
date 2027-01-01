@@ -18,26 +18,47 @@ export type ParkedTaskServices = Pick<NodeServices, "runtime" | "conductor" | "s
   Partial<Pick<NodeServices, "serviceHost" | "browserTokens">>;
 
 const running = new WeakSet<object>();
+/** Tasks whose last try failed, and when each may be tried again. Forgotten on restart, which is one more try. */
+const held = new WeakMap<object, Map<string, { failures: number; nextAt: number }>>();
+const MAX_BACKOFF_MS = 6 * 60 * 60_000;
 
-export async function raiseGapsForParkedTasks(services: ParkedTaskServices): Promise<void> {
+export async function raiseGapsForParkedTasks(services: ParkedTaskServices, now: () => number = Date.now): Promise<void> {
   // One pass at a time, so a slow install is not asked about twice.
   if (running.has(services.runtime)) return;
   running.add(services.runtime);
   try {
     const { db, identity } = services.runtime;
+    const failing = held.get(services.runtime) ?? new Map<string, { failures: number; nextAt: number }>();
+    held.set(services.runtime, failing);
+    const later = (taskId: string, why: string): void => {
+      const failures = (failing.get(taskId)?.failures ?? 0) + 1;
+      failing.set(taskId, { failures, nextAt: now() + Math.min(60_000 * 2 ** (failures - 1), MAX_BACKOFF_MS) });
+      process.stderr.write(`capability gap: task ${taskId} is tried again later (${redactSecrets(why).slice(0, 200)})\n`);
+    };
     for (const task of listTasksWaitingOnCapability(db, identity.nodeId)) {
       const capabilityRef = task.waitingCapabilityRef;
       if (capabilityRef === undefined || task.origin?.kind === "delegated") continue;
-      if (chooseCapability(services.conductor, capabilityRef as CapabilityRef) !== undefined) continue;
-      const outcome = await askAboutGap(packageInstallDepsOf(services), {
-        conversationId: task.conversationId,
-        goal: oneLine(redactSecrets(task.goal), 300).trim(),
-        task: { taskId: task.taskId, capabilityRef },
-      });
-      // A yes given earlier covered it, so the task may go at once.
-      if (outcome.kind === "installed") {
-        await services.serviceHost?.reconcile();
-        resumeTasksWaitingOnCapability(services);
+      if ((failing.get(task.taskId)?.nextAt ?? 0) > now()) continue;
+      // One task's trouble does not keep the others from their question.
+      try {
+        if (chooseCapability(services.conductor, capabilityRef as CapabilityRef) !== undefined) continue;
+        const outcome = await askAboutGap(packageInstallDepsOf(services), {
+          conversationId: task.conversationId,
+          goal: oneLine(redactSecrets(task.goal), 300).trim(),
+          task: { taskId: task.taskId, capabilityRef },
+        });
+        if (outcome.kind === "failed") {
+          later(task.taskId, outcome.code);
+          continue;
+        }
+        failing.delete(task.taskId);
+        // A yes given earlier covered it, so the task may go at once.
+        if (outcome.kind === "installed") {
+          await services.serviceHost?.reconcile();
+          resumeTasksWaitingOnCapability(services);
+        }
+      } catch (cause) {
+        later(task.taskId, cause instanceof Error ? cause.message : String(cause));
       }
     }
   } finally {

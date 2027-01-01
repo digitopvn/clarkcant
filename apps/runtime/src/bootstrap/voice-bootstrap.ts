@@ -621,14 +621,17 @@ export async function answerSpokenSentence(
     }
   }
   // A capability gap's question lives in the inbox rather than on a card here: it is read out when this turn raised it.
-  pending ??= spokenGapQuestion(
-    packageInstallDepsOf(services),
-    conversationId,
-    askedBefore,
-    preferredAppIntentLocale(appIntentDepsFor(services), services.runtime.identity.ownerPrincipalId),
-  );
+  const gap = pending === undefined
+    ? spokenGapQuestion(
+        packageInstallDepsOf(services),
+        conversationId,
+        askedBefore,
+        preferredAppIntentLocale(appIntentDepsFor(services), services.runtime.identity.ownerPrincipalId),
+      )
+    : undefined;
+  if (gap?.kind === "approval") pending = gap;
   return {
-    reply,
+    reply: gap?.kind === "notice" ? [reply, gap.say].filter((part) => part !== "").join(" ") : reply,
     recordedMessages: outcome.messages.length,
     ...(pending === undefined ? {} : { pendingInteraction: pending }),
   };

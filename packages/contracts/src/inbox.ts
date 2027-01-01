@@ -534,12 +534,24 @@ export const waitingItemSchema = z.discriminatedUnion("kind", [
               riskTier: riskLaneSchema,
               permissions: z.array(z.string()),
               reach: declaredReachSchema.optional(),
+              /** How long a yes to this choice may last: only `once` for code that runs unconfined. */
+              scopes: z.array(consentScopeSchema).min(1),
+              /** The rest of what the question says about a listing, for this choice (as on the item itself). */
+              directorySource: directorySourceRefSchema.optional(),
+              reachChange: reachChangeViewSchema.optional(),
+              unreadFields: unreadListingFieldsSchema.optional(),
+              notLoaded: z.array(z.enum(UNLOADED_FACET_KINDS)).min(1).optional(),
+              eventSources: z
+                .array(z.strictObject({ name: z.string().min(1).max(80), events: z.array(z.string().min(1).max(40)).min(1).max(32) }))
+                .min(1)
+                .optional(),
+              eventSourcesUnnamed: z.literal(true).optional(),
               /** What saying yes does, and what is left for the person: `connect` is their own sign-in afterwards. */
               steps: z.array(z.strictObject({ kind: acquisitionStepKindSchema, items: z.array(z.string()) })),
             }),
           )
           .max(REACH_EXPANSION_ALTERNATIVES_MAX + 1),
-        /** How long the person may let the yes last. */
+        /** The longest-lasting answers any choice offers; each choice says its own. */
         scopes: z.array(consentScopeSchema).min(1),
       })
       .optional(),

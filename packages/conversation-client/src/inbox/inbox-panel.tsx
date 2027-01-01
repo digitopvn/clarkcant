@@ -1,6 +1,6 @@
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 
-import { GapChoices, StandingPermissions, type GapChoice } from "./gap-choices.tsx";
+import { GapChoices, StandingPermissions, shownFacts, type GapChoice, type InstallFacts } from "./gap-choices.tsx";
 import type {
   ApprovalStanding,
   EffectReconcileResponse,
@@ -1411,7 +1411,7 @@ export function InboxPanel({
                               </div>
                             </>
                           )}
-                          {item.kind === "install-approval" && (
+                          {item.kind === "install-approval" && ((shown: InstallFacts) => (
                             <>
                               <span className="cc-card-title">
                                 {t("inbox.install.title").replace("{name}", item.displayName).replace("{version}", item.version)}
@@ -1437,37 +1437,37 @@ export function InboxPanel({
                               )}
                               {/* What the person decides on, in the listing's own words: what it asks for and where it runs. */}
                               <p style={{ margin: 0 }} data-inbox-install-permissions="true">
-                                {item.permissions.length === 0
+                                {shown.permissions.length === 0
                                   ? t("inbox.install.asksNothing")
-                                  : t("inbox.install.asks").replace("{permissions}", item.permissions.join(", "))}
+                                  : t("inbox.install.asks").replace("{permissions}", shown.permissions.join(", "))}
                               </p>
                               {/* Which directory lists it: approving records it, and updates come from there. */}
-                              {item.directorySource === undefined ? null : (
-                                <p style={{ margin: 0, overflowWrap: "anywhere" }} data-inbox-install-source={item.directorySource.kind}>
-                                  {t("inbox.install.listedBy").replace("{source}", item.directorySource.label)}
+                              {shown.directorySource === undefined ? null : (
+                                <p style={{ margin: 0, overflowWrap: "anywhere" }} data-inbox-install-source={shown.directorySource.kind}>
+                                  {t("inbox.install.listedBy").replace("{source}", shown.directorySource.label)}
                                 </p>
                               )}
                               {/* Each origin, key and browser-token provider approving agrees to; the install refuses anything else. */}
-                              <PackageReach reach={item.reach} />
+                              <PackageReach reach={shown.reach} />
                               {/* For an update: what this version adds to or drops from what the installed one reaches. */}
-                              <PackageReachChange change={item.reachChange} />
+                              <PackageReachChange change={shown.reachChange} />
                               {/* What the package can tell Clark about, by the sources' own names. */}
-                              {item.eventSources === undefined ? null : (
+                              {shown.eventSources === undefined ? null : (
                                 <p style={{ margin: 0, overflowWrap: "anywhere" }} data-inbox-install-events="named">
                                   {t("inbox.install.events").replace(
                                     "{sources}",
-                                    item.eventSources.map((source) => `${source.name} (${source.events.join(", ")})`).join("; "),
+                                    shown.eventSources.map((source) => `${source.name} (${source.events.join(", ")})`).join("; "),
                                   )}
                                 </p>
                               )}
-                              {item.eventSourcesUnnamed === undefined ? null : (
+                              {shown.eventSourcesUnnamed === undefined ? null : (
                                 <p style={{ margin: 0 }} data-inbox-install-events="unnamed">{t("inbox.install.eventsUnnamed")}</p>
                               )}
-                              <UnloadedPartsNote kinds={item.notLoaded} />
+                              <UnloadedPartsNote kinds={shown.notLoaded} />
                               <NewPartsNote parts={item.newParts} />
                               {/* What the listing says that this node does not read, so the question does not pass for all of it. */}
-                              <UnreadListingFieldsNote fields={item.unreadFields} />
-                              <p style={{ margin: 0 }}>{t("inbox.install.lane").replace("{lane}", riskLaneLabel(t, item.riskTier))}</p>
+                              <UnreadListingFieldsNote fields={shown.unreadFields} />
+                              <p style={{ margin: 0 }}>{t("inbox.install.lane").replace("{lane}", riskLaneLabel(t, shown.riskTier))}</p>
                               <p className="cc-freshness" style={{ margin: 0 }}>
                                 {t("inbox.install.note")}
                                 {left === undefined ? "" : ` · ${left}`}
@@ -1506,7 +1506,7 @@ export function InboxPanel({
                                 </button>
                               </div>
                             </>
-                          )}
+                          ))(shownFacts(item, gapChoices[item.approvalId]))}
                           {item.kind === "question" && (
                             <>
                               <span className="cc-card-title">{t("inbox.question.title")}</span>

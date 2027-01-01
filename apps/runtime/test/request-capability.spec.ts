@@ -249,6 +249,25 @@ describe("asking to close a capability gap", () => {
     expect(await waiting()).toEqual([]);
   });
 
+  it("does not count what only a coding agent has as something usable here", async () => {
+    const other = createRequestCapabilityTool({
+      packages: packageInstallDepsOf(services),
+      conversationId: await conversation(),
+      findCapabilities: async () =>
+        ({
+          candidates: [
+            { source: "runtime", availability: "available", form: "skill", title: "agenda-reader" },
+            { source: "runtime", availability: "needs-connection", form: "mcp-server", title: "agenda-server" },
+          ],
+        }) as unknown as CapabilityGraphResponse,
+    });
+
+    const answer = (await other.execute({ need: "compact agenda", goal: "Show next week" })).text;
+
+    expect(answer).not.toMatch(/agenda-reader|agenda-server/u);
+    expect(await waiting()).toHaveLength(1);
+  });
+
   it("names what is installed but not signed in instead of asking for more, unless a package is named", async () => {
     const blocked = createRequestCapabilityTool({
       packages: packageInstallDepsOf(services),
@@ -397,6 +416,9 @@ describe("how long a yes lasts, and the other choices", () => {
   const uninstall = async (): Promise<void> => {
     expect((await call("POST", `/packages/${PACKAGE_ID}/uninstall`, {})).status).toBe(200);
   };
+  const drop = (): void => {
+    services.runtime.db.prepare("DELETE FROM package_generations WHERE package_id = ?").run(PACKAGE_ID);
+  };
   const consents = async (): Promise<{ consentId: string; scope: string }[]> =>
     (((await call("GET", "/packages/consents")).body as { consents: { consentId: string; scope: string }[] }).consents);
   const answer = (approvalId: string, extra: Record<string, unknown>) =>
@@ -409,7 +431,8 @@ describe("how long a yes lasts, and the other choices", () => {
     expect(item.gapRequest?.scopes).toEqual(["once", "standing"]);
     expect((await answer(item.approvalId, { scope: "standing" })).status).toBe(200);
     expect(await consents()).toMatchObject([{ scope: "standing" }]);
-    await uninstall();
+    // Gone from the node without the person removing it, as a development session's build goes.
+    drop();
 
     expect(await ask(await conversation())).toContain("permission the user gave earlier");
     expect(await waiting()).toEqual([]);
@@ -417,16 +440,50 @@ describe("how long a yes lasts, and the other choices", () => {
 
     const [held] = await consents();
     expect((await call("POST", `/packages/consents/${held?.consentId ?? ""}/revoke`, {})).status).toBe(200);
-    await uninstall();
+    drop();
     expect(await ask(await conversation())).toContain("hộp thư");
     expect(await waiting()).toHaveLength(1);
+  });
+
+  it("takes a standing yes back when the person removes the package", async () => {
+    await ask(await conversation());
+    const item = await onlyQuestion();
+    expect((await answer(item.approvalId, { scope: "standing" })).status).toBe(200);
+
+    await uninstall();
+
+    expect(await consents()).toEqual([]);
+    expect(await ask(await conversation())).toContain("hộp thư");
+    expect(allRows(services.runtime.db, "SELECT 1 FROM package_generations WHERE superseded_at IS NULL")).toEqual([]);
+    expect(await waiting()).toHaveLength(1);
+  });
+
+  it("never keeps a lasting yes for unconfined code offered beside a confined choice", async () => {
+    writeIndex([
+      entry(),
+      entry({ packageId: OTHER_ID, displayName: "Agenda Other", isolations: [{ facetKind: "ui", isolation: "trusted-native" }], riskTier: "trusted-native" }),
+    ]);
+    await tool(await conversation()).execute({ need: "compact agenda", goal: "Show next week" });
+    const item = await onlyQuestion();
+    expect(item.gapRequest?.options.map((option) => [option.riskTier, option.scopes])).toEqual([
+      ["isolated-ui", ["once", "standing"]],
+      ["trusted-native", ["once"]],
+    ]);
+    const native = item.gapRequest?.options[1];
+
+    expect(codeOf(await answer(item.approvalId, { candidateId: native?.candidateId, scope: "standing" }))).toBe("CHOICE_NOT_OFFERED");
+    expect(approvalDecision(item.approvalId)).toBe("pending");
+    expect(installedVersions()).toEqual([]);
+
+    expect((await answer(item.approvalId, { candidateId: native?.candidateId })).status).toBe(200);
+    expect(await consents()).toEqual([]);
   });
 
   it("does not stretch a standing yes to other bytes, and keeps none for a single yes", async () => {
     await ask(await conversation());
     const first = await onlyQuestion();
     expect((await answer(first.approvalId, { scope: "standing" })).status).toBe(200);
-    await uninstall();
+    drop();
     ({ digest: gitDigest } = commit(JSON.stringify({ id: PACKAGE_ID, changed: true })));
     writeIndex([entry()]);
 
@@ -555,6 +612,43 @@ describe("a background task parked on a capability", () => {
     await vi.waitFor(() => expect(ran).toEqual([parked.taskId]), { timeout: 20_000 });
   });
 
+  it("goes on to the next task when one cannot be asked about, and waits longer before each new try", async () => {
+    await park();
+    await park();
+    const said: string[] = [];
+    const write = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => (said.push(String(chunk)), true));
+    const newId = services.conductor.newId;
+    let tries = 0;
+    services.conductor.newId = (prefix: string) => {
+      if (prefix === "rxp") {
+        tries += 1;
+        throw new Error("no id to be had");
+      }
+      return newId(prefix);
+    };
+    let clock = 1_000_000;
+    const pass = () => raiseGapsForParkedTasks(services, () => clock);
+
+    await pass();
+    expect(tries).toBe(2);
+    await pass();
+    expect(tries).toBe(2);
+    clock += 60_000;
+    await pass();
+    expect(tries).toBe(4);
+    clock += 60_000;
+    await pass();
+    expect(tries).toBe(4);
+
+    services.conductor.newId = newId;
+    clock += 60_000;
+    await pass();
+    write.mockRestore();
+    // Each task's own conversation has its question.
+    expect(await waiting()).toHaveLength(2);
+    expect(said.join("")).toContain("tried again later");
+  });
+
   it("says the task stays waiting after a no", async () => {
     const parked = await park();
     await raiseGapsForParkedTasks(services);
@@ -627,12 +721,33 @@ describe("answering the gap question by voice", () => {
   it("reads the question out and installs on a spoken yes, once only", async () => {
     await askAloud();
     expect(saidAloud()).toContain("Calendar Plus");
+    expect(saidAloud()).toContain("khung cách ly");
 
     say("đồng ý");
 
     await vi.waitFor(() => expect(installedVersions()).toEqual([VERSION]), { timeout: 20_000 });
     await vi.waitFor(() => expect(saidAloud()).toContain("Đã cài"), { timeout: 20_000 });
     expect(((await call("GET", "/packages/consents")).body as { consents: unknown[] }).consents).toEqual([]);
+  });
+
+  it("says how the code runs, and takes no spoken yes for code that runs unconfined", async () => {
+    writeIndex([entry({ isolations: [{ facetKind: "ui", isolation: "trusted-native" }], riskTier: "trusted-native" })]);
+    const conversationId = await conversation();
+    services.conductor.respondWithModel = async () => {
+      const text = await ask(conversationId);
+      return { text, segments: [{ kind: "text", text }], provider: "test", model: "test", elapsedMs: 1 };
+    };
+    await open(conversationId);
+    say("add an agenda view");
+    await vi.waitFor(() => expect(saidAloud()).toContain("toàn quyền trên máy tính này"), { timeout: 20_000 });
+    expect(saidAloud()).toContain("Tui không nhận đồng ý bằng giọng nói");
+    expect(saidAloud()).not.toContain("Bạn đồng ý cài lần này hay không?");
+
+    services.conductor.respondWithModel = async () => ({ text: "ok", segments: [{ kind: "text", text: "ok" }], provider: "test", model: "test", elapsedMs: 1 });
+    say("đồng ý");
+    await vi.waitFor(() => expect(saidAloud()).toContain("ok"), { timeout: 20_000 });
+    expect(installedVersions()).toEqual([]);
+    expect(await waiting()).toHaveLength(1);
   });
 
   it("does not take a sentence that is not a yes, and a spoken no installs nothing", async () => {

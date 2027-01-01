@@ -158,6 +158,8 @@ describe("a routine with capabilities and no folder", () => {
 
     const made = await create({ ...routine, capabilities: [LIST] });
     expect(made.text).toContain(`no folder, uses ${LIST}`);
+    // With no category agreed ahead, the policy still decides; that is not said as a promise to only read.
+    expect(made.text).not.toContain("only read");
     const [intent] = listPersistentIntents(services.runtime.db, services.runtime.identity.ownerPrincipalId);
     expect(intent?.envelope).toMatchObject({ resources: [], capabilities: [LIST], allowedEffects: ["read"] });
   });
