@@ -86,7 +86,7 @@ test("this line, spoken, is the line that was pointed at, said back before anyth
     writeFileSync(copy, "export function getUserId() { return 3; }\n");
     await composer(page).fill("dòng này đổi thành 60");
     await composer(page).press("Enter");
-    await expect(sheet.locator("[data-diff-review-stale]")).toContainText("Mình không làm gì với bản cũ", { timeout: 30_000 });
+    await expect(sheet.locator("[data-diff-review-stale]")).toContainText("Tui không làm gì với bản cũ", { timeout: 30_000 });
     await expect(sheet.locator("[data-diff-review-reply]")).toContainText("thuộc bản cũ");
     await expect(page.getByText(/Fixture: nhận dòng/u).filter({ hasText: "60" })).toHaveCount(0);
     await shoot(page, "stale");

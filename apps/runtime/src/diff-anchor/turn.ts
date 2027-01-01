@@ -59,9 +59,10 @@ export function checkPointedLine(services: PointerHost, conversationId: string, 
 }
 
 /**
- * A message that cannot answer the line question (a slash command, or one carrying files) still closes it.
+ * Whatever cannot answer the line question still closes it: a slash command, a message with files, an answer to another
+ * card, or a turn the host starts from one. What Clark says after that may ask something else, and its yes is not this one.
  */
-export function closeLineQuestion(services: PointerHost, conversationId: string): void {
+export function closeLineQuestion(services: Pick<PointerHost, "runtime">, conversationId: string): void {
   const held = heldPointer(services, conversationId);
   if (held?.pending === undefined) return;
   delete held.pending;
@@ -182,14 +183,14 @@ interface Words {
 const WORDS: Record<"vi" | "en", Words> = {
   vi: {
     understood: (line, text, sentence) =>
-      `Mình hiểu là: dòng ${String(line.number)}${line.side === "old" ? " (bản trước)" : ""} của ${redactSecrets(line.path)}, đang là “${text}”. Bạn muốn: “${sentence}”. Nói “đúng” để mình sửa, hoặc “không” để bỏ qua.`,
+      `Tui hiểu là: dòng ${String(line.number)}${line.side === "old" ? " (bản trước)" : ""} của ${redactSecrets(line.path)}, đang là “${text}”. Bạn muốn: “${sentence}”. Nói “đúng” để tui sửa, hoặc “không” để bỏ qua.`,
     stale: (line) =>
-      `${line ? `Dòng ${String(line.number)} của ${redactSecrets(line.path)} bạn chỉ` : "Diff bạn đang mở"} thuộc bản cũ: các thay đổi đã khác đi từ lúc đó, nên mình chưa làm gì. Bạn tải lại diff rồi chỉ lại dòng nhé.`,
+      `${line ? `Dòng ${String(line.number)} của ${redactSecrets(line.path)} bạn chỉ` : "Diff bạn đang mở"} thuộc bản cũ: các thay đổi đã khác đi từ lúc đó, nên tui chưa làm gì. Bạn tải lại diff rồi chỉ lại dòng nhé.`,
     noLine: "Bạn chưa chỉ dòng nào trong diff. Bấm vào một dòng, hoặc dùng phím mũi tên rồi Enter, rồi nói lại nhé.",
-    unavailable: "Lúc này mình không đọc được diff đó nên chưa làm gì. Bạn mở lại diff rồi thử lại nhé.",
-    leftAlone: "Được, mình không sửa gì. Bạn chỉ dòng khác nếu muốn.",
-    moved: "Dòng được chỉ vừa đổi trong lúc mình đọc, nên mình chưa làm gì. Bạn nói lại giúp mình nhé.",
-    expired: "Câu hỏi về dòng đó đã hết hạn nên mình chưa làm gì. Bạn nói lại yêu cầu về dòng này nhé.",
+    unavailable: "Lúc này tui không đọc được diff đó nên chưa làm gì. Bạn mở lại diff rồi thử lại nhé.",
+    leftAlone: "Được, tui không sửa gì. Bạn chỉ dòng khác nếu muốn.",
+    moved: "Dòng được chỉ vừa đổi trong lúc tui đọc, nên tui chưa làm gì. Bạn nói lại giúp tui nhé.",
+    expired: "Câu hỏi về dòng đó đã hết hạn nên tui chưa làm gì. Bạn nói lại yêu cầu về dòng này nhé.",
   },
   en: {
     understood: (line, text, sentence) =>

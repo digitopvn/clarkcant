@@ -581,7 +581,8 @@ in [`diff-anchor.ts`](../packages/contracts/src/diff-anchor.ts). The routes are 
   Only a sentence that is plainly one of a few whole questions ("what does this line do?", "giải thích dòng này") reaches
   the model turn at once, with the line in its data. Every other sentence is taken for a request: it is repeated back with
   the line first and reaches the turn only after "yes"; "no" changes nothing. Whatever the person sends next ends the
-  wait, including a command or a message with files. A word that stops something ("stop", "cancel", "thôi") is never an
+  wait, including a command or a message with files, and so does answering a question card or a turn the node starts by
+  itself after a card (an approval, a refusal or a saved key), since Clark may then ask something else. A word that stops something ("stop", "cancel", "thôi") is never an
   answer and stops what it would otherwise stop. After two minutes a late "yes" or "no" is answered by the host, which
   says the question has expired. A change that has moved on is refused with that reason.
 

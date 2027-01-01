@@ -1018,6 +1018,8 @@ in reach.
   line;
 - before anything is edited, Clark says which line it understood and repeats the request, and waits for yes or no. A
   question about the line is answered straight away;
+- that yes or no is only for what Clark just asked: anything said, any card answered, or Clark carrying on by itself ends
+  the wait, and a word that stops is never an answer;
 - closing the sheet forgets the line.
 
 ---

@@ -1000,6 +1000,8 @@ trong tầm tay.
 - Một dòng thuộc về một phiên bản của thay đổi. Khi thay đổi đã khác đi, Clark nói rõ và không làm gì với dòng cũ;
 - trước khi sửa bất cứ gì, Clark nói mình hiểu là dòng nào, đọc lại yêu cầu, rồi chờ đúng hay không. Câu hỏi về dòng đó
   được trả lời ngay;
+- tiếng đúng hay không đó chỉ dành cho điều Clark vừa hỏi: nói gì khác, trả lời một thẻ, hay Clark tự chạy tiếp đều kết
+  thúc lời chờ, và một từ để dừng không bao giờ là câu trả lời;
 - đóng tấm xem thì dòng đang chỉ cũng được quên.
 
 ---
