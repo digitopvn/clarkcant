@@ -152,6 +152,13 @@ test("a design canvas: Clark draws frames and a variant, the person edits with t
   await expect(page.locator("[data-artifact-prompt='notice']")).toContainText("Chọn giọng.png");
   expect(readFileSync(await file.path()).subarray(1, 4).toString()).toBe("PNG");
 
+  // The same frame as SVG: shapes, with its words still text.
+  await canvas.locator("[data-canvas-export-format]").selectOption("svg");
+  await canvas.locator("[data-canvas-export-frame]").click();
+  const vector = readFileSync(await (await saveFromHost(page)).path(), "utf8");
+  expect(vector.startsWith("<svg ")).toBe(true);
+  expect(vector).toContain("Chọn giọng đọc</tspan>");
+
   await reload(page);
   const again = frameOf(page);
   await expect(again.locator("[data-frame]")).toHaveCount(4, { timeout: 30_000 });

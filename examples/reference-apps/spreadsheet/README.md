@@ -49,6 +49,15 @@ document bounded, describes itself to Clark, and applies a change Clark chose.
   Undo restores only the cells that still hold what Clark wrote. One fill waits at a time.
 - **Chart.** "Chart" (or the offered `chart` action) draws one bar per row under the header from one column's computed
   numbers, labelled by the first column; a total row is left out, and the chart changes with the sheet.
+- **Filter.** "Filter" keeps the header and the rows whose chosen column contains the words typed, whatever their case
+  and accents. It only hides rows: the cursor steps over them, Delete on a range clears only the shown cells, and export
+  and charts still use every row. A format applied to a range covers its hidden rows too. The filter is not saved.
+  Escape closes it.
+- **What Clark noticed.** The widget offers a `notice` action (`{text, range?}`), so Clark can leave one short note
+  beside the sheet in its own words, with "Show cells" to select the range and "Dismiss". The note is kept with the
+  sheet until dismissed, replaced by the next one and cleared by an import. It changes no cell. The widget never writes
+  one itself.
+- There is no share button, and the sheet does not list the documents it was copied into: a copy is not a live link.
 - **Formatting from the composer.** The widget offers Clark a `format` action (`{format: percent|number|plain,
   range?}`) through `actions.perform@1`. A request typed in the composer, such as "format this as a percentage", lets
   Clark call `perform_widget_action`; the sheet formats the given range, or the selection, says so in its status line
@@ -66,7 +75,8 @@ Pointer and touch: click, Shift+click or drag with a mouse. On touch, tap a cell
 extend the selection. Buttons are at least 40 px high.
 
 Run `clark widget test examples/reference-apps/spreadsheet` and `clark widget pack examples/reference-apps/spreadsheet`.
-Unit tests are in `test/`, and the browser journey is `apps/web/e2e/spreadsheet.spec.ts`.
+Unit tests are in `test/`, and the browser journeys are `apps/web/e2e/spreadsheet.spec.ts` and, for filling, filtering and
+Clark's note, `apps/web/e2e/artifact-docs.spec.ts`.
 
 ## npm package: CSV Explorer
 

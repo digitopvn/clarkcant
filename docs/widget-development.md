@@ -2053,6 +2053,11 @@ The shipped types are `WidgetAuthorApi` in `packages/widget-sdk/src/index.ts`. W
   reason when it is not. `actions.subscribe(handler)` is called when that changes. The host sends it only for
   service-backed bindings, and only when the answer changed. Disable that control and show the reason; the rest of the
   widget keeps working.
+- `artifacts.create` takes the attachment types. It also takes two types that exist only to be saved, a Word document
+  (`application/vnd.openxmlformats-officedocument.wordprocessingml.document`) and an SVG drawing (`image/svg+xml`):
+  make one, `finalize` it, `export` it and `discard` it. The node checks their bytes, never attaches one to a
+  conversation or reads it for Clark, and never serves one to be shown in place. An SVG must be a static drawing: one
+  with a script, an event handler, a style, a link or anything loaded from outside is refused.
 - `host.resize({ height })` is honoured: the host sizes the frame to the request, clamped to 80–1200 px. A frame opens
   at 200 px until the widget asks.
 - Messages the host sends before the SDK runtime has loaded are buffered and replayed in order, so an early
@@ -4212,7 +4217,8 @@ Each version is a file written through `artifacts@1` and the state names the las
 and every write is checked against the revision it was built from. It offers `rewrite`, `write` and `comment` through
 `actions.perform@1` ([§10.3](#103-actions-clark-performs-actionsperform1)): a change Clark makes stays marked with the
 old words until the person keeps or undoes it, a comment changes no text and grants nothing, and a comment whose
-passage is gone says it is stale. Its [README](../examples/reference-apps/text-editor/README.md#documents) lists the
+passage is gone says it is stale. It saves PDF, Word, Markdown and text copies through the host's export prompt and
+copies a CSV or TSV the person picks into the text as a table or a chart. Its [README](../examples/reference-apps/text-editor/README.md#documents) lists the
 limits, [document.spec.ts](../examples/reference-apps/text-editor/test/document.spec.ts) tests the rules, and
 [artifact-docs.spec.ts](../apps/web/e2e/artifact-docs.spec.ts) is the browser journey.
 
@@ -4279,8 +4285,12 @@ decision (the manifests declare Apache-2.0 while the `LICENSE` file holds MIT te
   restores only the cells that still hold what Clark wrote, and one fill waits at a time.
 - **Chart.** The "Chart" button and the offered `chart` action draw one bar per row from one column's computed numbers,
   read from the sheet, so the chart changes with it.
+- **Filter.** A view-only row filter on one column. It changes no cell and is not saved; Delete over a range clears only
+  the shown rows, and export and charts still read every row.
+- **What Clark noticed.** The offered `notice` action (`{text, range?}`) leaves one short note in Clark's words beside
+  the sheet, with the cells it is about, until the person dismisses it. The widget never writes one itself.
 - **Semantic document.** The selected A1 range, an excerpt of at most 12 rows by 8 columns, the active cell's formula
-  and value, the sheet's size, the sheets' names and headers and whether a fill waits, sized to fit the host's semantic
+  and value, the sheet's size, the sheets' names and headers, what a filter leaves shown and whether a fill waits, sized to fit the host's semantic
   limits so nothing is cut.
 - **Formatting through Clark.** The widget's "format as percent" button presses an `agent` binding whose id arrives
   as the `formatBinding` prop and whose context is `selection` and `widget`. The press sends nothing: the host reads
@@ -4465,11 +4475,10 @@ document is larger than widget state allows. It ships with ClarkCant ([§18](#18
 - **Clark's part.** Clark acts through offered actions ([§10.3](#103-actions-clark-performs-actionsperform1)):
   frames, variants, layers and comments on the canvas; slides and the theme in the deck. A variant may announce how many
   layers it will have, and the progress shown is the count that has arrived.
-- **Export.** The canvas draws a frame or a page to PNG. The deck draws each slide on a canvas and writes a PDF whose
+- **Export.** The canvas draws a frame or a page to PNG, or writes the same layers as SVG with its words still text. The deck draws each slide on a canvas and writes a PDF whose
   pages are those pictures ([`pdf.js`](../examples/reference-apps/studio/widgets/slides/pdf.js)), so it needs no
   library; its text is therefore not selectable. It also exports one slide as PNG and the deck as Markdown. Every file
   goes through the host's Save As.
-- **Not offered.** SVG export is not offered, because `artifacts@1` does not accept that type.
 
 Tests: [design-core.spec.ts](../examples/reference-apps/studio/test/design-core.spec.ts) and
 [slides-core.spec.ts](../examples/reference-apps/studio/test/slides-core.spec.ts) for the rules,

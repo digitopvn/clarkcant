@@ -49,6 +49,13 @@ một tài liệu lớn trong giới hạn, tự mô tả cho Clark và áp dụ
   Clark đã ghi. Mỗi lúc chỉ một lần điền chờ quyết định.
 - **Biểu đồ.** “Biểu đồ” (hoặc hành động `chart`) vẽ một cột thanh cho mỗi hàng dưới tiêu đề từ số đã tính của một cột,
   nhãn lấy ở cột đầu; hàng tổng không vẽ, và biểu đồ tự đổi theo bảng.
+- **Lọc.** “Lọc” giữ hàng tiêu đề và những hàng có cột đã chọn chứa chữ vừa gõ, không phân biệt hoa thường và dấu.
+  Lọc chỉ ẩn hàng: con trỏ bước qua chúng, phím Delete trên một vùng chỉ xoá các ô đang hiện, còn xuất tệp và biểu đồ
+  vẫn dùng mọi hàng. Định dạng áp lên một vùng thì gồm cả các hàng ẩn trong đó. Bộ lọc không được lưu. Escape để đóng.
+- **Clark để ý.** Widget cung cấp hành động `notice` (`{text, range?}`), để Clark đặt một ghi chú ngắn bằng lời của
+  mình cạnh bảng, kèm “Xem ô” để chọn vùng và “Bỏ qua”. Ghi chú được giữ cùng bảng cho tới khi bỏ qua, được thay bằng
+  ghi chú sau và bị xoá khi nhập tệp mới. Nó không đổi ô nào. Widget không bao giờ tự viết ghi chú.
+- Không có nút chia sẻ, và bảng tính không liệt kê các tài liệu đã chép nó vào: bản chép không phải liên kết sống.
 - **Định dạng từ ô soạn tin.** Widget cho Clark thực hiện hành động `format` (`{format: percent|number|plain,
   range?}`) qua `actions.perform@1`. Một yêu cầu gõ trong ô soạn tin, như "định dạng phần trăm cho vùng này", cho phép
   Clark gọi `perform_widget_action`; bảng định dạng vùng được nêu, hoặc vùng đang chọn, báo trên dòng trạng thái, và
@@ -67,7 +74,8 @@ Con trỏ và cảm ứng: bấm, Shift+bấm hoặc kéo chuột. Trên màn h�
 sau mở rộng vùng chọn. Các nút cao ít nhất 40 px.
 
 Chạy `clark widget test examples/reference-apps/spreadsheet` và `clark widget pack examples/reference-apps/spreadsheet`.
-Unit test nằm trong `test/`, và hành trình trình duyệt là `apps/web/e2e/spreadsheet.spec.ts`.
+Unit test nằm trong `test/`, và các hành trình trình duyệt là `apps/web/e2e/spreadsheet.spec.ts` cùng
+`apps/web/e2e/artifact-docs.spec.ts` cho phần điền ô, lọc và ghi chú của Clark.
 
 ## Gói npm: CSV Explorer
 

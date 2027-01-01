@@ -2051,6 +2051,11 @@ Kiểu đã ship là `WidgetAuthorApi` trong `packages/widget-sdk/src/index.ts`.
   không available. `actions.subscribe(handler)` được gọi khi điều đó thay đổi. Host chỉ gửi thông tin này cho binding
   có service phía sau, và chỉ khi câu trả lời thay đổi. Hãy vô hiệu hoá control đó và hiển thị lý do; phần còn lại của
   widget vẫn hoạt động.
+- `artifacts.create` nhận các kiểu của tệp đính kèm. Nó còn nhận hai kiểu chỉ có để lưu ra, tài liệu Word
+  (`application/vnd.openxmlformats-officedocument.wordprocessingml.document`) và hình SVG (`image/svg+xml`): tạo,
+  `finalize`, `export` rồi `discard`. Node kiểm tra byte của chúng, không bao giờ đính kèm vào cuộc trò chuyện, không đọc
+  cho Clark, và không phục vụ chúng để hiện ngay trong trang. SVG phải là hình tĩnh: hình có script, trình xử lý sự
+  kiện, style, liên kết hay thứ gì tải từ bên ngoài đều bị từ chối.
 - `host.resize({ height })` được host tôn trọng: host đặt chiều cao frame theo yêu cầu, giới hạn trong 80–1200 px.
   Frame mở ở 200 px cho tới khi widget yêu cầu.
 - Các message host gửi trước khi runtime của SDK load xong được đệm lại và phát lại đúng thứ tự, nên message
@@ -4211,7 +4216,8 @@ bản. Mỗi phiên bản là một tệp được ghi qua `artifacts@1` và tr�
 node giữ và mọi lần ghi đều được kiểm tra theo revision mà nó được dựng từ đó. Widget cho phép `rewrite`, `write` và
 `comment` qua `actions.perform@1` ([§10.3](#103-hành-động-clark-thực-hiện-actionsperform1)): thay đổi của Clark được
 đánh dấu kèm lời cũ cho tới khi người dùng giữ hoặc hoàn tác, một bình luận không đổi chữ nào và không cấp quyền gì, và
-bình luận mà đoạn của nó không còn nữa sẽ báo là đã cũ. [README](../examples/reference-apps/text-editor/README.md#documents)
+bình luận mà đoạn của nó không còn nữa sẽ báo là đã cũ. Widget lưu bản PDF, Word, Markdown và văn bản qua hộp xuất của
+host, và chép một tệp CSV hay TSV người dùng chọn vào bài dưới dạng bảng hoặc biểu đồ. [README](../examples/reference-apps/text-editor/README.md#documents)
 của nó liệt kê các giới hạn, [document.spec.ts](../examples/reference-apps/text-editor/test/document.spec.ts) kiểm thử
 các quy tắc, và [artifact-docs.spec.ts](../apps/web/e2e/artifact-docs.spec.ts) là hành trình trên trình duyệt.
 
@@ -4279,8 +4285,12 @@ manifest khai báo Apache-2.0 trong khi tệp `LICENSE` chứa văn bản MIT). 
   còn đúng thứ Clark đã ghi, và mỗi lúc chỉ một lần điền chờ quyết định.
 - **Biểu đồ.** Nút "Biểu đồ" và hành động `chart` vẽ một thanh cho mỗi hàng từ số đã tính của một cột, đọc thẳng từ
   bảng, nên biểu đồ đổi theo bảng.
+- **Lọc.** Bộ lọc hàng theo một cột, chỉ đổi những gì đang hiện. Nó không đổi ô nào và không được lưu; Delete trên một
+  vùng chỉ xoá các hàng đang hiện, còn xuất tệp và biểu đồ vẫn đọc mọi hàng.
+- **Clark để ý.** Hành động `notice` (`{text, range?}`) đặt một ghi chú ngắn bằng lời của Clark cạnh bảng, kèm các ô
+  liên quan, cho tới khi người dùng bỏ qua. Widget không bao giờ tự viết ghi chú.
 - **Tài liệu ngữ nghĩa.** Vùng chọn dạng A1, một đoạn trích tối đa 12 hàng × 8 cột, công thức và giá trị của ô hiện tại,
-  kích thước bảng, tên và tiêu đề cột của các trang, và việc có lần điền nào đang chờ, vừa trong giới hạn ngữ nghĩa của
+  kích thước bảng, tên và tiêu đề cột của các trang, những hàng bộ lọc đang giữ lại, và việc có lần điền nào đang chờ, vừa trong giới hạn ngữ nghĩa của
   host nên không gì bị cắt.
 - **Định dạng qua Clark.** Nút "định dạng phần trăm" của widget bấm một binding `agent` có id được truyền qua prop
   `formatBinding` và ngữ cảnh là `selection` và `widget`. Lần bấm không gửi gì: host đọc vùng chọn từ tài liệu ngữ
@@ -4464,11 +4474,10 @@ trình soạn mà tài liệu lớn hơn mức widget state cho phép. Package �
 - **Phần của Clark.** Clark làm việc qua các hành động được cung cấp
   ([§10.3](#103-actions-clark-performs-actionsperform1)): khung, biến thể, lớp và bình luận trên canvas; trang và giao
   diện trong bài trình bày. Một biến thể có thể báo trước số lớp, và tiến độ hiển thị là số lớp đã tới.
-- **Xuất.** Canvas vẽ một khung hoặc một trang ra PNG. Bài trình bày vẽ từng slide lên canvas rồi ghi một PDF mà mỗi
+- **Xuất.** Canvas vẽ một khung hoặc một trang ra PNG, hoặc ghi chính các lớp đó thành SVG với chữ vẫn là chữ. Bài trình bày vẽ từng slide lên canvas rồi ghi một PDF mà mỗi
   trang là hình đó ([`pdf.js`](../examples/reference-apps/studio/widgets/slides/pdf.js)), nên không cần thư viện; vì vậy
   chữ trong PDF không chọn được. Nó còn xuất một slide ra PNG và cả bài ra Markdown. Mọi tệp đều đi qua hộp Lưu của
   host.
-- **Chưa có.** Không xuất SVG, vì `artifacts@1` không nhận kiểu đó.
 
 Kiểm thử: [design-core.spec.ts](../examples/reference-apps/studio/test/design-core.spec.ts) và
 [slides-core.spec.ts](../examples/reference-apps/studio/test/slides-core.spec.ts) cho các quy tắc,

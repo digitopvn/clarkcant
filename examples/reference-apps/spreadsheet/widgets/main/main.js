@@ -24,8 +24,10 @@
 import { chartData, defaultChartColumn } from "./chart.js";
 import { delimiterFor, writeDelimited } from "./csv.js";
 import { MAX_FILL_RECORD_BYTES, fillRecord, planFill, readFillRecord, undoFill } from "./fill.js";
+import { matchingRows, positionOf, rowAfter } from "./filter.js";
 import { evaluateWorkbook, isError } from "./formula.js";
 import { FORMAT_KINDS, MAX_FORMATS, applyFormat, displayValue, formatAt, readFormatDirective } from "./formats.js";
+import { noticeFrom, readNoticed } from "./noticed.js";
 import { renameSheetReferences } from "./refs.js";
 import { headerRow, semanticDocument } from "./semantic.js";
 import {
@@ -135,6 +137,16 @@ const TEXT = {
     chartShown: (column) => `Đã vẽ biểu đồ cột ${column}.`,
     chartHidden: "Đã ẩn biểu đồ.",
     chartColumnBad: (column) => `“${column}” không phải một cột của bảng tính; không có gì thay đổi.`,
+    filter: "Lọc",
+    filterColumn: "Cột",
+    filterText: "Chứa chữ",
+    filterClear: "Bỏ lọc",
+    filterCount: (shown, all) => `Đang hiện ${String(shown)}/${String(all)} hàng. Lọc chỉ ẩn hàng; xuất tệp và biểu đồ vẫn dùng tất cả.`,
+    noticed: "Clark để ý",
+    noticedShow: "Xem ô",
+    noticedDismiss: "Bỏ qua",
+    noticedSaid: "Clark đã để một ghi chú cạnh bảng.",
+    noticedEmpty: "Ghi chú không có chữ nào; không có gì thay đổi.",
   },
   en: {
     import: "Import CSV/TSV",
@@ -213,6 +225,16 @@ const TEXT = {
     chartShown: (column) => `Drew a chart of column ${column}.`,
     chartHidden: "Hid the chart.",
     chartColumnBad: (column) => `“${column}” is not a column of this sheet; nothing was changed.`,
+    filter: "Filter",
+    filterColumn: "Column",
+    filterText: "Contains",
+    filterClear: "Clear filter",
+    filterCount: (shown, all) => `Showing ${String(shown)} of ${String(all)} rows. Filtering only hides rows; export and charts use them all.`,
+    noticed: "Clark noticed",
+    noticedShow: "Show cells",
+    noticedDismiss: "Dismiss",
+    noticedSaid: "Clark left a note beside the sheet.",
+    noticedEmpty: "The note had no words; nothing was changed.",
   },
 };
 
@@ -326,6 +348,12 @@ function mount(api) {
   let pendingFill = readFillRecord(initial.fill);
   /** The chart on screen, `{ sheet, column }`, or `null`. */
   let chart = initial.chart && typeof initial.chart.column === "string" ? { sheet: Number(initial.chart.sheet ?? 0), column: initial.chart.column } : null;
+  /** What Clark left beside the sheet, or `null`. */
+  let noticed = readNoticed(initial.noticed, { rows: MAX_ROWS, columns: MAX_COLUMNS });
+  /** The row filter, `{ column, text }`, and the rows it shows; view state, never saved. */
+  let filter = null;
+  let shownRows = null;
+  let filteredRows = 0;
   const recompute = () => {
     evaluation = evaluateWorkbook(book, parsedFormulas);
     parsedFormulas = evaluation.parsed;
@@ -346,8 +374,9 @@ function mount(api) {
   const selectRange = element("button", { type: "button", "data-sheet-select-range": "", "aria-pressed": "false" }, t().selectRange);
   const undoFormat = element("button", { type: "button", "data-sheet-undo-format": "", hidden: "" }, t().undoFormat);
   const chartToggle = element("button", { type: "button", "data-sheet-chart-toggle": "", "aria-pressed": "false" }, t().chart);
+  const filterToggle = element("button", { type: "button", "data-sheet-filter-toggle": "", "aria-pressed": "false" }, t().filter);
   const actions = element("div", { class: "actions" });
-  actions.append(chartToggle, importButton, exportCsv, exportTsv, askFormat, selectRange, undoFormat);
+  actions.append(filterToggle, chartToggle, importButton, exportCsv, exportTsv, askFormat, selectRange, undoFormat);
   const bar = element("header", { class: "bar" });
   bar.append(title, actions);
 
@@ -385,12 +414,32 @@ function mount(api) {
   tabBar.append(tabList, addSheetButton);
 
   const chartPanel = element("aside", { class: "chart", "data-sheet-chart": "", hidden: "" });
+  const noticedText = element("p", { "data-sheet-noticed-text": "" });
+  const noticedShow = element("button", { type: "button", "data-sheet-noticed-show": "" }, t().noticedShow);
+  const noticedDismiss = element("button", { type: "button", "data-sheet-noticed-dismiss": "" }, t().noticedDismiss);
+  const noticedActions = element("div", { class: "noticed-actions" });
+  noticedActions.append(noticedShow, noticedDismiss);
+  const noticedCard = element("section", { class: "noticed", "data-sheet-noticed": "", "aria-label": t().noticed, hidden: "" });
+  noticedCard.append(element("h3", {}, t().noticed), noticedText, noticedActions);
+  const side = element("div", { class: "side" });
+  side.append(chartPanel, noticedCard);
+
+  const filterColumn = element("select", { "data-sheet-filter-column": "" });
+  const filterText = element("input", { type: "search", "data-sheet-filter-text": "", maxlength: "100" });
+  const filterClear = element("button", { type: "button", "data-sheet-filter-clear": "" }, t().filterClear);
+  const filterCount = element("p", { class: "filter-count", "data-sheet-filter-count": "", "aria-live": "polite" });
+  const columnLabel = element("label", {}, t().filterColumn);
+  columnLabel.append(filterColumn);
+  const textLabel = element("label", {}, t().filterText);
+  textLabel.append(filterText);
+  const filterBar = element("div", { class: "filter", "data-sheet-filter": "", role: "group", "aria-label": t().filter, hidden: "" });
+  filterBar.append(columnLabel, textLabel, filterClear, filterCount);
   const gridColumn = element("div", { class: "grid-column" });
   gridColumn.append(formulaBar, viewport, tabBar);
   const work = element("div", { class: "work" });
-  work.append(gridColumn, chartPanel);
+  work.append(gridColumn, side);
 
-  root.append(bar, status, notice, fillBanner, work);
+  root.append(bar, status, notice, fillBanner, filterBar, work);
 
   /* --------------------------------------------------------- dimensions */
 
@@ -423,15 +472,16 @@ function mount(api) {
 
   const renderGrid = (force = false) => {
     const dims = shown();
+    const count = shownRows === null ? dims.rows : shownRows.length;
     viewport.setAttribute("aria-rowcount", String(dims.rows + 1));
     viewport.setAttribute("aria-colcount", String(dims.columns + 1));
-    canvas.style.height = `${String((dims.rows + 1) * ROW_HEIGHT)}px`;
+    canvas.style.height = `${String((count + 1) * ROW_HEIGHT)}px`;
     canvas.style.width = `${String(HEADER_WIDTH + dims.columns * COLUMN_WIDTH)}px`;
 
     const top = viewport.scrollTop;
     const height = viewport.clientHeight || ROW_HEIGHT * 12;
     const first = Math.max(0, Math.floor(top / ROW_HEIGHT) - OVERSCAN);
-    const last = Math.min(dims.rows - 1, Math.ceil((top + height) / ROW_HEIGHT) + OVERSCAN);
+    const last = Math.min(count - 1, Math.ceil((top + height) / ROW_HEIGHT) + OVERSCAN);
     const left = viewport.scrollLeft;
     const width = viewport.clientWidth || COLUMN_WIDTH * 6;
     const firstColumn = Math.max(0, Math.floor((left - HEADER_WIDTH) / COLUMN_WIDTH) - 1);
@@ -457,8 +507,9 @@ function mount(api) {
     }
 
     const rows = [];
-    for (let row = first; row <= last; row += 1) {
-      const line = element("div", { class: "row", role: "row", "aria-rowindex": String(row + 2), style: `top:${String((row + 1) * ROW_HEIGHT)}px` });
+    for (let at = first; at <= last; at += 1) {
+      const row = shownRows === null ? at : shownRows[at];
+      const line = element("div", { class: "row", role: "row", "aria-rowindex": String(row + 2), style: `top:${String((at + 1) * ROW_HEIGHT)}px` });
       const rowSelected = row >= range.top && row <= range.bottom;
       line.append(element("div", { class: rowSelected ? "rowhead selected" : "rowhead", role: "rowheader", "aria-colindex": "1" }, String(row + 1)));
       if (firstColumn > 0) line.append(spacer(firstColumn));
@@ -491,7 +542,8 @@ function mount(api) {
     }
     body.replaceChildren(...rows);
     canvas.setAttribute("data-rendered-rows", String(rows.length));
-    const activeShown = active.row >= first && active.row <= last && active.column >= firstColumn && active.column <= lastColumn;
+    const activeAt = shownRows === null ? active.row : shownRows.indexOf(active.row);
+    const activeShown = activeAt >= first && activeAt <= last && active.column >= firstColumn && active.column <= lastColumn;
     if (activeShown) viewport.setAttribute("aria-activedescendant", cellId(active.row, active.column));
     else viewport.removeAttribute("aria-activedescendant");
   };
@@ -520,6 +572,9 @@ function mount(api) {
         const size = entry.sheet.used();
         return { name: entry.name, rows: size.rows, columns: size.columns, headers: headerRow(size.columns, (column) => entry.sheet.raw(0, column)) };
       }),
+      ...(shownRows === null || filter === null
+        ? {}
+        : { filter: `only rows whose column ${columnName(filter.column)} contains “${filter.text}” are shown: ${String(shownRows.length - 1)} of them` }),
       ...(pendingFill === undefined
         ? {}
         : { pendingFill: `${String(Object.keys(pendingFill.cells).length)} cells on ${book[pendingFill.sheet]?.name ?? ""} wait for Keep or Undo` }),
@@ -540,7 +595,7 @@ function mount(api) {
   const renderChart = () => {
     chartToggle.setAttribute("aria-pressed", String(chart !== null));
     chartPanel.hidden = chart === null;
-    work.classList.toggle("with-chart", chart !== null);
+    work.classList.toggle("with-side", chart !== null || noticed !== null);
     if (chart === null) return;
     const index = Math.min(chart.sheet, book.length - 1);
     const target = book[index].sheet;
@@ -584,15 +639,104 @@ function mount(api) {
   };
 
   const render = (force = true) => {
+    // Rows added or removed change what the filter covers; an edit to a shown cell does not hide its row under the cursor.
+    if (filter !== null && sheet.used().rows !== filteredRows) refilter();
     renderGrid(force);
     renderFormula();
     renderNotice();
     renderFill();
     renderChart();
+    renderNoticed();
   };
 
+  const renderNoticed = () => {
+    if (noticed !== null && noticed.sheet >= book.length) noticed = null;
+    noticedCard.hidden = noticed === null;
+    noticedText.textContent = noticed?.text ?? "";
+    noticedShow.hidden = noticed?.range === undefined;
+    work.classList.toggle("with-side", chart !== null || noticed !== null);
+  };
+
+  /* ---------------------------------------------------------------- filter */
+
+  const refilter = () => {
+    const column = filter === null ? 0 : filter.column;
+    filteredRows = sheet.used().rows;
+    const textAt = (row) => displayValue(valueAt(row, column), formatAt(formatsOf(current), row, column));
+    shownRows = filter === null ? null : matchingRows(filteredRows, textAt, filter.text);
+    filterCount.textContent = shownRows === null ? "" : t().filterCount(shownRows.length - 1, Math.max(0, filteredRows - 1));
+    // The cursor never rests on a row the filter hides: typing there would change a cell nobody can see.
+    if (shownRows !== null && !shownRows.includes(active.row)) {
+      active = { row: shownRows[positionOf(shownRows, active.row)], column: active.column };
+      anchor = active;
+    }
+  };
+
+  const applyFilter = () => {
+    filter = { column: Number(filterColumn.value), text: filterText.value };
+    refilter();
+    viewport.scrollTop = 0;
+    renderGrid(true);
+    renderFormula();
+    publish();
+  };
+
+  const fillFilterColumns = () => {
+    const columns = Math.max(sheet.used().columns, 1);
+    const options = [];
+    for (let at = 0; at < columns; at += 1) {
+      const header = sheet.raw(0, at);
+      options.push(element("option", { value: String(at) }, header === "" ? columnName(at) : `${columnName(at)} · ${header.slice(0, 30)}`));
+    }
+    filterColumn.replaceChildren(...options);
+    filterColumn.value = String(Math.min(columns - 1, active.column));
+  };
+
+  const closeFilter = () => {
+    const open = filter !== null;
+    filter = null;
+    shownRows = null;
+    filterBar.hidden = true;
+    filterText.value = "";
+    filterCount.textContent = "";
+    filterToggle.setAttribute("aria-pressed", "false");
+    return open;
+  };
+
+  filterToggle.addEventListener("click", () => {
+    if (closeFilter()) {
+      render();
+      publish();
+      return;
+    }
+    if (editing) closeEditor(true, false);
+    fillFilterColumns();
+    filter = { column: Number(filterColumn.value), text: "" };
+    filteredRows = sheet.used().rows;
+    filterBar.hidden = false;
+    filterToggle.setAttribute("aria-pressed", "true");
+    filterText.focus();
+  });
+  filterColumn.addEventListener("change", applyFilter);
+  filterText.addEventListener("input", applyFilter);
+  const leaveFilter = () => {
+    closeFilter();
+    render();
+    scrollIntoView();
+    renderGrid(true);
+    publish();
+    filterToggle.focus();
+  };
+  filterClear.addEventListener("click", leaveFilter);
+  filterBar.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    leaveFilter();
+  });
+
   const scrollIntoView = () => {
-    const top = (active.row + 1) * ROW_HEIGHT;
+    const top = (positionOf(shownRows, active.row) + 1) * ROW_HEIGHT;
     const bottom = top + ROW_HEIGHT;
     if (top - ROW_HEIGHT < viewport.scrollTop) viewport.scrollTop = Math.max(0, top - ROW_HEIGHT);
     else if (bottom > viewport.scrollTop + viewport.clientHeight) viewport.scrollTop = bottom - viewport.clientHeight;
@@ -665,6 +809,8 @@ function mount(api) {
       row: Math.max(0, Math.min(MAX_ROWS - 1, Math.min(row, dims.rows))),
       column: Math.max(0, Math.min(MAX_COLUMNS - 1, Math.min(column, dims.columns))),
     };
+    // The cursor never rests on a row the filter hides.
+    if (shownRows !== null && !shownRows.includes(active.row)) active = { ...active, row: shownRows[positionOf(shownRows, active.row)] };
     if (!extend) anchor = active;
     scrollIntoView();
     renderGrid(true);
@@ -690,7 +836,7 @@ function mount(api) {
     if (readOnly()) return;
     editing = true;
     editor.hidden = false;
-    editor.style.top = `${String((active.row + 1) * ROW_HEIGHT)}px`;
+    editor.style.top = `${String((positionOf(shownRows, active.row) + 1) * ROW_HEIGHT)}px`;
     editor.style.left = `${String(HEADER_WIDTH + active.column * COLUMN_WIDTH)}px`;
     editor.value = initialText ?? sheet.raw(active.row, active.column);
     editor.setAttribute("data-cell", cellName(active.row, active.column));
@@ -718,7 +864,7 @@ function mount(api) {
     if (event.key === "Enter") {
       event.preventDefault();
       closeEditor(true);
-      moveTo(active.row + (event.shiftKey ? -1 : 1), active.column, false);
+      moveTo(rowAfter(shownRows, active.row, event.shiftKey ? -1 : 1), active.column, false);
     } else if (event.key === "Tab") {
       // Tab commits and moves along the row while editing; outside the editor Tab leaves the grid.
       event.preventDefault();
@@ -734,7 +880,12 @@ function mount(api) {
 
   const clearSelection = () => {
     if (readOnly()) return;
-    const cleared = clearRange(sheet, selection());
+    // Only what is on screen is cleared: a hidden row in the range keeps what it holds.
+    const range = selection();
+    const cleared =
+      shownRows === null
+        ? clearRange(sheet, range)
+        : shownRows.filter((row) => row >= range.top && row <= range.bottom).flatMap((row) => clearRange(sheet, { ...range, top: row, bottom: row }));
     if (cleared.length === 0) return;
     store.record(cleared.map((name) => [editKey(current, name), ""]));
     recompute();
@@ -786,10 +937,10 @@ function mount(api) {
     let handled = true;
     switch (event.key) {
       case "ArrowUp":
-        moveTo(active.row - 1, active.column, extend);
+        moveTo(rowAfter(shownRows, active.row, -1), active.column, extend);
         break;
       case "ArrowDown":
-        moveTo(active.row + 1, active.column, extend);
+        moveTo(rowAfter(shownRows, active.row, 1), active.column, extend);
         break;
       case "ArrowLeft":
         moveTo(active.row, active.column - 1, extend);
@@ -806,10 +957,10 @@ function mount(api) {
         else moveTo(active.row, Math.max(0, size.columns - 1), extend);
         break;
       case "PageDown":
-        moveTo(active.row + pageRows(), active.column, extend);
+        moveTo(rowAfter(shownRows, active.row, pageRows()), active.column, extend);
         break;
       case "PageUp":
-        moveTo(active.row - pageRows(), active.column, extend);
+        moveTo(rowAfter(shownRows, active.row, -pageRows()), active.column, extend);
         break;
       case "Escape":
         // A range collapses to its active cell; a single cell lets Escape go on to the host.
@@ -892,7 +1043,7 @@ function mount(api) {
   const setBusy = (next) => {
     busy = next;
     for (const button of [importButton, exportCsv, exportTsv]) button.disabled = next || !filesAvailable;
-    for (const button of [addSheetButton, keepFill, undoFillButton]) button.disabled = next;
+    for (const button of [addSheetButton, keepFill, undoFillButton, filterToggle, noticedDismiss]) button.disabled = next;
     askFormat.disabled = next || typeof props.formatBinding !== "string" || props.formatBinding === "";
     undoFormat.disabled = next;
   };
@@ -932,6 +1083,8 @@ function mount(api) {
       current = 0;
       pendingFill = undefined;
       chart = null;
+      noticed = null;
+      closeFilter();
       // The picked file is the sheet now, whatever happened to the saved one.
       loading = false;
       unreadable = false;
@@ -958,6 +1111,7 @@ function mount(api) {
         sheetNames: sheetNames(),
         fill: null,
         chart: null,
+        noticed: null,
       });
       const size = sheet.used();
       say("loaded", t().loaded(String(ref.name ?? ""), size.rows, size.columns));
@@ -1046,6 +1200,7 @@ function mount(api) {
     if (editing) closeEditor(true, false);
     current = index;
     sheet = book[index].sheet;
+    closeFilter();
     active = { row: 0, column: 0 };
     anchor = active;
     viewport.scrollTop = 0;
@@ -1234,6 +1389,8 @@ function mount(api) {
     if (index !== current) switchSheet(index);
     const first = plan.cells[0];
     const last = plan.cells[plan.cells.length - 1];
+    // Filled cells wait for Keep or Undo, so every one of them has to be on screen.
+    closeFilter();
     anchor = { row: first.row, column: first.column };
     active = { row: last.row, column: last.column };
     scrollIntoView();
@@ -1264,6 +1421,45 @@ function mount(api) {
     say("formatted", t().chartShown(columnName(column)));
     return t().chartShown(columnName(column));
   };
+
+  /* ----------------------------------------------------- what Clark noticed */
+
+  const setNoticed = (next) => {
+    noticed = next;
+    renderNoticed();
+    return store.persist({ noticed });
+  };
+
+  const leaveNote = async (input) => {
+    if (busy || readOnly()) throw api.actions.refuse("SHEET_BUSY", t().performBusy);
+    const made = noticeFrom(input, current, { rows: MAX_ROWS, columns: MAX_COLUMNS });
+    if (made.problem === "empty") throw api.actions.refuse("NOTE_EMPTY", t().noticedEmpty);
+    if (made.problem === "range") throw api.actions.refuse("RANGE_INVALID", t().performRange(String(input.range ?? "")));
+    await setNoticed(made.note);
+    say("formatted", t().noticedSaid);
+    return t().noticedSaid;
+  };
+
+  noticedDismiss.addEventListener("click", () => {
+    if (busy || readOnly()) return;
+    void setNoticed(null);
+    viewport.focus();
+  });
+
+  noticedShow.addEventListener("click", () => {
+    const range = noticed?.range === undefined ? undefined : parseRangeName(noticed.range);
+    if (range === undefined || asking) return;
+    if (editing) closeEditor(true, false);
+    if (noticed.sheet !== current) switchSheet(noticed.sheet);
+    else closeFilter();
+    anchor = { row: range.top, column: range.left };
+    active = { row: range.bottom, column: range.right };
+    scrollIntoView();
+    render();
+    publish();
+    saveCursor();
+    viewport.focus();
+  });
 
   /* ---------------------------------------------------- Clark formatting */
 
@@ -1321,6 +1517,7 @@ function mount(api) {
   if (typeof api.actions.offer === "function") {
     api.actions.offer("fill", fill);
     api.actions.offer("chart", showChart);
+    api.actions.offer("notice", leaveNote);
     api.actions.offer("format", async (input) => {
       // A refusal is made with actions.refuse, and only before anything changed: that is what tells Clark nothing did.
       if (busy || readOnly()) throw api.actions.refuse("SHEET_BUSY", t().performBusy);

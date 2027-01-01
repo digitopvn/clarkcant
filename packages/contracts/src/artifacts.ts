@@ -1,6 +1,12 @@
 import { z } from "zod";
 
-import { ATTACHMENT_LIMITS, ATTACHMENT_MIME_ALLOWLIST, looksLikePathOrUrl } from "./attachments.ts";
+import {
+  ATTACHMENT_LIMITS,
+  ATTACHMENT_MIME_ALLOWLIST,
+  looksLikePathOrUrl,
+  validateAttachmentCandidate,
+  type AttachmentCandidateOutcome,
+} from "./attachments.ts";
 import { artifactIdSchema, digestSchema } from "./primitives.ts";
 
 /**
@@ -309,8 +315,27 @@ export function artifactAcceptMatches(accept: readonly string[], mimeType: strin
   return accept.some((pattern) => pattern === mimeType || (pattern.endsWith("/*") && pattern.slice(0, -2) === type));
 }
 
-/** The types a widget may create or pick: the attachment allowlist, so every artifact can be attached. */
+/** The types a widget may create or pick: the attachment allowlist, so every such artifact can be attached. */
 export const ARTIFACT_MIME_ALLOWLIST: readonly string[] = ATTACHMENT_MIME_ALLOWLIST;
+
+export const DOCX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+/**
+ * Types a widget may also create, only to hand the person a copy through Save As. The node never takes one from a
+ * picker, attaches it to a conversation, quotes it to a model or shows it in place: an SVG can carry script, and
+ * nothing here reads an office file.
+ */
+export const ARTIFACT_EXPORT_TYPES: readonly string[] = Object.freeze([DOCX_MIME_TYPE, "image/svg+xml"]);
+
+export const isArtifactExportType = (mimeType: string): boolean =>
+  ARTIFACT_EXPORT_TYPES.includes(mimeType.trim().toLowerCase().split(";")[0]?.trim() ?? "");
+
+/** `validateAttachmentCandidate` for a file a widget makes: an export type meets the same name, size and quota rules. */
+export function validateArtifactCandidate(input: Parameters<typeof validateAttachmentCandidate>[0]): AttachmentCandidateOutcome {
+  if (!isArtifactExportType(input.mime)) return validateAttachmentCandidate(input);
+  const checked = validateAttachmentCandidate({ ...input, mime: "text/plain" });
+  return checked.ok ? { ...checked, mime: input.mime.trim().toLowerCase().split(";")[0]?.trim() ?? "" } : checked;
+}
 
 /**
  * The file extensions each allowed type is saved under, the first being the one the host writes.
@@ -330,6 +355,8 @@ export const ARTIFACT_EXTENSIONS: Readonly<Record<string, readonly string[]>> = 
   "image/webp": ["webp"],
   "image/gif": ["gif"],
   "audio/wav": ["wav"],
+  [DOCX_MIME_TYPE]: ["docx"],
+  "image/svg+xml": ["svg"],
 });
 
 /**

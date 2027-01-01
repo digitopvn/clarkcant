@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { type AppIntentHost, runAppIntent } from "../src/app-intents.ts";
 import { ArtifactOpenRefused } from "../src/artifact-library/artifact-library.tsx";
+import { carriesCreation, creationSteps } from "../src/artifact-library/creation-progress.ts";
 import { LibraryBrowse, type LibraryBrowseProps } from "../src/artifact-library/library-browse.tsx";
 import { relativeTime, sizeLabel, tableRows } from "../src/artifact-library/library-format.ts";
 import { previewShape } from "../src/artifact-library/library-preview.tsx";
@@ -259,5 +260,38 @@ describe("the app intent that opens the library", () => {
     const run = await runAppIntent(decision, {} as AppIntentHost);
     expect(run.ran).toBe(false);
     expect([CATALOGS.en["artifacts.intent.unavailable"], CATALOGS.vi["artifacts.intent.unavailable"]]).toContain(run.say);
+  });
+});
+
+describe("what is being made", () => {
+  it("counts the steps that ended and names the one under way, without a percentage", () => {
+    const step = (status: string, label: string) => ({ kind: "tool" as const, block: { status, label } });
+    expect(creationSteps([step("done", "Read"), { kind: "text", text: "x" }, step("failed", "Fetch"), step("running", "Write")])).toEqual({ done: 1, step: "Write" });
+    expect(creationSteps([])).toEqual({ done: 0, step: undefined });
+  });
+
+  it("follows only the send that still carries the create sentence", () => {
+    const armed = { kindId: "document", prompt: "Create a document about " };
+    expect(carriesCreation(armed, "Create a document about the beta launch")).toBe(true);
+    expect(carriesCreation(armed, "notes first\nCreate a document about costs")).toBe(true);
+    expect(carriesCreation(armed, "what time is it")).toBe(false);
+  });
+
+  it("shows the request, the step and a Cancel while the reply runs, and no card once it ends", () => {
+    const html = page({
+      data: { ...data, items: [], total: 0 },
+      creating: { kindId: "mini-app", request: "Make a tool that splits a bill", done: 2, step: "Saving the tool" },
+    });
+    expect(html).toContain('data-library-creating="mini-app"');
+    expect(html).toContain("Make a tool that splits a bill");
+    expect(html).toContain("Saving the tool");
+    expect(html).toContain("2 steps done");
+    expect(html).toContain('aria-label="Cancel making the mini-app name"');
+    expect(html).not.toContain("%");
+    expect(page()).not.toContain("data-library-creating");
+    // A filter for another kind, and a search, show only what they asked for.
+    const other = { kindId: "mini-app", request: "r", done: 0, step: undefined };
+    expect(page({ creating: other, kindId: "document" })).not.toContain("data-library-creating");
+    expect(page({ creating: other, asked: "plan" })).not.toContain("data-library-creating");
   });
 });

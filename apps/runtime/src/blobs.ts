@@ -16,7 +16,10 @@ import {
 import { type FileHandle, open } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
+import { DOCX_MIME_TYPE } from "@clarkcant/contracts";
+
 import { isWithinRoot } from "./path-roots.ts";
+import { isStaticSvg } from "./svg-static.ts";
 
 /**
  * The node's blob store.
@@ -500,6 +503,28 @@ export function sniffContentType(bytes: Uint8Array, declaredMime: string): Conte
     code: "ATTACHMENT_TYPE_UNSUPPORTED",
     message: declared === "" ? "the file is not an image, a pdf, a wav or readable text" : `${declared} does not match the file's bytes`,
   };
+}
+
+/**
+ * `sniffContentType` for a file a widget made, which may also be an export type: an office document is a zip holding a
+ * Word document, and an SVG is text whose root is `<svg>`.
+ */
+export function sniffArtifactType(bytes: Uint8Array, declaredMime: string): ContentTypeSniff {
+  const declared = declaredMime.trim().toLowerCase().split(";")[0]?.trim() ?? "";
+  if (declared === DOCX_MIME_TYPE) {
+    const zip = bytes.byteLength > 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
+    // Entry names are stored in the clear, whatever each entry's bytes are compressed with.
+    const names = zip ? Buffer.from(bytes) : undefined;
+    return names?.includes("[Content_Types].xml") === true && names.includes("word/document.xml")
+      ? { ok: true, mime: declared, extension: "docx" }
+      : { ok: false, code: "ATTACHMENT_TYPE_MISMATCH", message: "the bytes are not a Word document" };
+  }
+  if (declared === "image/svg+xml") {
+    return looksLikeText(bytes) && isStaticSvg(new TextDecoder().decode(bytes))
+      ? { ok: true, mime: declared, extension: "svg" }
+      : { ok: false, code: "ATTACHMENT_TYPE_MISMATCH", message: "the bytes are not an SVG drawing that runs and loads nothing" };
+  }
+  return sniffContentType(bytes, declaredMime);
 }
 
 const TEXT_MIMES: readonly string[] = ["text/plain", "text/markdown", "text/csv", "text/tab-separated-values", "application/json"];

@@ -37,7 +37,8 @@ export function headerRow(columns, raw) {
  * `input` holds: `title`, `locale`, `size` ({ rows, columns } in use), `selection` (a range), `active` ({ row, column }),
  * `raw(row, column)`, `value(row, column)`, `formats`, `truncated` (whether the file was not loaded whole) and `cycles`
  * (cell names on a circular reference). With more than one sheet, `sheetName` is the one shown and `sheets` lists each as
- * `{ name, rows, columns, headers }`; `pendingFill` says which cells Clark filled that wait for Keep or Undo.
+ * `{ name, rows, columns, headers }`; `pendingFill` says which cells Clark filled that wait for Keep or Undo; `filter` says
+ * which rows the person's filter leaves on screen.
  */
 export function semanticDocument(input) {
   const vi = input.locale === "vi";
@@ -90,6 +91,7 @@ export function semanticDocument(input) {
       .map((entry) => clip(`${entry.name} (${String(entry.rows)}×${String(entry.columns)}): ${entry.headers.join(" | ")}`, SEMANTIC_BOUNDS.entryChars));
   }
   if (input.pendingFill !== undefined) values.pendingFill = clip(input.pendingFill, SEMANTIC_BOUNDS.stringChars);
+  if (input.filter !== undefined) values.filter = clip(input.filter, SEMANTIC_BOUNDS.stringChars);
   if (input.cycles.length > 0) {
     values.circular = input.cycles.slice(0, SEMANTIC_BOUNDS.listEntries).map((name) => clip(name, SEMANTIC_BOUNDS.entryChars));
   }
