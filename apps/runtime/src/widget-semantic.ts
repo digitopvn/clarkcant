@@ -469,7 +469,10 @@ export function focusedSemanticView(deps: SemanticDeps, instanceId: string): Sem
     const proposal = getActionBinding(deps, action.actionBindingId)?.proposal;
     // Neither can be said as a name alone: which row, and what it becomes, is a sentence for Clark's own turn.
     if (proposal?.kind === "view" && (proposal.operation === "data.edit" || proposal.operation === "data.propose")) return [];
-    return [action.requiresApproval && proposal?.kind === "perform" ? { ...action, requiresApproval: false } : action];
+    // A perform and a capability call are the execution policy's to ask about, with its card as the one gate: a spoken
+    // question first would have the person confirm the same press twice. Any other action gets no card, so its flag stays.
+    const carded = proposal?.kind === "perform" || proposal?.kind === "invoke";
+    return [action.requiresApproval && carded ? { ...action, requiresApproval: false } : action];
   });
   return withSemanticState(deps, { ...view, availableActions });
 }
