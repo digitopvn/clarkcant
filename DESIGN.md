@@ -30,7 +30,7 @@ AI should make ClarkCant simpler over time, not more complex: simple enough that
 
 ### 1.1 Work stays within reach
 
-- With chat closed, use the Orb or direct controls to summon past sessions, running work, sign-in, model and thinking choices, settings or diagnostics. Keep the chat header, natural-language requests and slash commands such as `/sessions` and `/settings <tab>`.
+- With chat closed, use the Orb or direct controls to summon past sessions, running work, sign-in, model and thinking choices, settings or diagnostics. Keep the chat header, natural-language requests and slash commands such as `/sessions` and `/settings <tab>`. The header's running-work list gives Clark's own background work the same Stop as the other work lists, and opens the conversation that asked for it when that is another one.
 - Show a result where the person is working. A canvas frame, pin, detached window and chat message can refer to one widget. Changing views preserves drafts and selection. Closing a frame never cancels its task.
 - Let people describe a new tool, combine approved sources, change one part, save it and remix it with different data. For example, a field team could combine a map and inspection notes, change the filters and reuse the tool at another site. Test unfamiliar combinations with developers and general users.
 - Keep settings and marketplace secondary. Return to the original view and focus. Avoid fixed navigation, session pickers and parallel dashboards.
