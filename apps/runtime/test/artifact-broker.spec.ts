@@ -925,7 +925,7 @@ describe("a copy a widget makes only to be saved", () => {
     expect(JSON.stringify(attached.body)).toContain("ARTIFACT_TYPE_UNSUPPORTED");
 
     // The document editor's own Word file, and a zip that holds none.
-    const word = await made(DOCX, "Kế hoạch", docxOf({ title: "Kế hoạch", blocks: parseBlocks("Một đoạn."), locale: "vi" }));
+    const word = await made(DOCX, "Kế hoạch", docxOf({ title: "Kế hoạch", blocks: parseBlocks("Một đoạn."), locale: "vi", chartImage: undefined }));
     expect(word.finalized.status).toBe(200);
     expect((await made(DOCX, "khác", "PK\u0003\u0004 notes.txt")).finalized.status).toBeGreaterThanOrEqual(400);
     expect((await made("image/svg+xml", "giả", "<html><svg/></html>")).finalized.status).toBeGreaterThanOrEqual(400);
