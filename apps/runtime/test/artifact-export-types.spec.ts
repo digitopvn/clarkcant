@@ -1,5 +1,11 @@
+import { crc32 } from "node:zlib";
+
 import { describe, expect, it } from "vitest";
 
+import { DOCX_MIME_TYPE } from "@clarkcant/contracts";
+
+import { parseBlocks } from "../../../examples/reference-apps/text-editor/widgets/document/blocks.js";
+import { docxOf } from "../../../examples/reference-apps/text-editor/widgets/document/docx.js";
 import { sniffArtifactType } from "../src/blobs.ts";
 
 /**
@@ -76,5 +82,182 @@ describe("an SVG a widget saves", () => {
     ["words outside the root", `${drawing("")}x`],
   ])("refuses %s", (_, source) => {
     expect(takes(SVG, bytes(source))).toBe(false);
+  });
+});
+
+/* -------------------------------------------------------------- Word */
+
+const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
+const SOURCE = [
+  "# Một",
+  "## Hai",
+  "### Ba",
+  "#### Bốn",
+  "**đậm** *nghiêng* `mã` [liên kết](https://example.com/?a=1&b=\"2\") <http://example.com> thường\u0007",
+  "- a\n- b",
+  "1. một\n2. hai",
+  "Đoạn giữa.",
+  "1. lại từ một",
+  "> trích",
+  "| Nhà | Chi phí |\n|---|---|\n| A | 1 |",
+  "```\nmã <b> & thô\n```",
+  "```chart\n| Nhà | Chi phí |\n|---|---|\n| A | 1 |\n```",
+  "---",
+].join("\n\n");
+
+const made = docxOf({ title: "Tất cả <các> khối \u0085", blocks: parseBlocks(SOURCE), locale: "vi", chartImage: () => ({ png: PNG, width: 40, height: 20 }) }) as Uint8Array;
+
+type Entry = { name: string; data: Uint8Array | string };
+type Twist = {
+  /** What the local header says, where it differs from the central directory. */
+  local?: { name?: string; method?: number; flags?: number; crc?: number; size?: number };
+  method?: number;
+  flags?: number;
+  crc?: number;
+  extra?: number;
+  centralExtra?: number;
+  /** Bytes put before this entry's local header. */
+  gap?: number;
+  /** Written to the file and left out of the directory. */
+  hidden?: boolean;
+};
+
+const le = (size: 2 | 4, value: number): number[] => Array.from({ length: size }, (_, at) => (value >>> (8 * at)) & 0xff);
+
+/** A stored zip, each entry as asked. */
+function zip(entries: readonly (Entry & Twist)[], tail: number[] = [], comment = 0): Uint8Array {
+  const out: number[] = [];
+  const central: number[] = [];
+  let listed = 0;
+  for (const entry of entries) {
+    const data = typeof entry.data === "string" ? bytes(entry.data) : entry.data;
+    out.push(...Array<number>(entry.gap ?? 0).fill(0));
+    const offset = out.length;
+    const common = (name: string, say: Twist["local"] & object, extra: number): number[] => [
+      ...le(2, 20),
+      ...le(2, say.flags ?? 0x0800),
+      ...le(2, say.method ?? 0),
+      ...le(2, 0),
+      ...le(2, 0x21),
+      ...le(4, say.crc ?? crc32(data)),
+      ...le(4, say.size ?? data.length),
+      ...le(4, say.size ?? data.length),
+      ...le(2, bytes(name).length),
+      ...le(2, extra),
+    ];
+    const said = { flags: entry.flags, method: entry.method, crc: entry.crc };
+    const localName = entry.local?.name ?? entry.name;
+    out.push(...le(4, 0x04034b50), ...common(localName, { ...said, ...entry.local }, entry.extra ?? 0));
+    out.push(...bytes(localName), ...Array<number>(entry.extra ?? 0).fill(0), ...data);
+    if (entry.hidden === true) continue;
+    listed += 1;
+    central.push(...le(4, 0x02014b50), ...le(2, 20), ...common(entry.name, said, entry.centralExtra ?? 0));
+    central.push(...le(2, 0), ...le(2, 0), ...le(2, 0), ...le(4, 0), ...le(4, offset), ...bytes(entry.name));
+    central.push(...Array<number>(entry.centralExtra ?? 0).fill(0));
+  }
+  const directory = out.length;
+  out.push(...central, ...le(4, 0x06054b50), ...le(2, 0), ...le(2, 0), ...le(2, listed), ...le(2, listed));
+  out.push(...le(4, central.length), ...le(4, directory), ...le(2, comment), ...tail);
+  return Uint8Array.from(out);
+}
+
+/** The parts of the editor's own file, read back so each case changes one thing about a document that passes. */
+function partsOf(docx: Uint8Array): Entry[] {
+  const file = Buffer.from(docx);
+  const parts: Entry[] = [];
+  let at = 0;
+  while (file.readUInt32LE(at) === 0x04034b50) {
+    const size = file.readUInt32LE(at + 18);
+    const nameLength = file.readUInt16LE(at + 26);
+    const name = file.subarray(at + 30, at + 30 + nameLength).toString("utf8");
+    parts.push({ name, data: Uint8Array.from(file.subarray(at + 30 + nameLength, at + 30 + nameLength + size)) });
+    at += 30 + nameLength + size;
+  }
+  return parts;
+}
+
+const PARTS = partsOf(made);
+const textOf = (name: string): string => new TextDecoder().decode(PARTS.find((part) => part.name === name)?.data as Uint8Array);
+/** The parts with one of them written again. */
+const withText = (name: string, change: (text: string) => string): Entry[] => {
+  const next = change(textOf(name));
+  expect(next, `${name} was changed`).not.toBe(textOf(name));
+  return PARTS.map((part) => (part.name === name ? { name, data: next } : part));
+};
+const inBody = (markup: string): Entry[] => withText("word/document.xml", (text) => text.replace("<w:body>", `<w:body>${markup}`));
+const inRels = (markup: string): Entry[] => withText("word/_rels/document.xml.rels", (text) => text.replace("</Relationships>", `${markup}</Relationships>`));
+const plus = (name: string, data = "x"): Entry[] => [...PARTS, { name, data }];
+const twisted = (twist: Twist, name = "word/document.xml"): Uint8Array => zip(PARTS.map((part) => (part.name === name ? { ...part, ...twist } : part)));
+
+const OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+describe("a Word document a widget saves", () => {
+  it("is what the document editor writes, with every kind of block", () => {
+    expect(PARTS.map((part) => part.name)).toContain("word/media/chart1.png");
+    expect(takes(DOCX_MIME_TYPE, made)).toBe(true);
+    // The same parts through this file's own zip writer, so the cases below differ from a passing file by one thing.
+    expect(takes(DOCX_MIME_TYPE, zip(PARTS))).toBe(true);
+  });
+
+  it.each<[string, () => Entry[]]>([
+    ["a macro project", () => plus("word/vbaProject.bin")],
+    ["a settings part", () => plus("word/settings.xml", "<w:settings/>")],
+    ["another relationships part", () => plus("word/_rels/settings.xml.rels")],
+    ["a name in another case", () => plus("Word/Document.xml")],
+    ["a path that climbs", () => plus("word/media/../vbaProject.bin")],
+    ["the same name twice", () => [...PARTS, PARTS.find((part) => part.name === "word/document.xml") as Entry]],
+    ["a missing main part", () => PARTS.filter((part) => part.name !== "word/document.xml")],
+    ["an archive that only mentions the names", () => [{ name: "payload.exe", data: "[Content_Types].xml word/document.xml" }]],
+    ["a picture that is not a PNG", () => PARTS.map((part) => (part.name === "word/media/chart1.png" ? { ...part, data: "MZ" } : part))],
+    ["an external relationship", () => inRels(`<Relationship Id="rId9" Type="${OFFICE}/attachedTemplate" Target="http://127.0.0.1/a.dotm" TargetMode="External"/>`)],
+    ["a picture fetched from an address", () => inRels(`<Relationship Id="rId9" Type="${OFFICE}/image" Target="http://127.0.0.1/a.png"/>`)],
+    ["an external target on a listed one", () => withText("word/_rels/document.xml.rels", (text) => text.replace('Target="styles.xml"', 'Target="styles.xml" TargetMode="External"'))],
+    ["an address spelled in character references", () => inRels(`<Relationship Id="rId9" Type="${OFFICE}/image" Target="&#104;ttp://127.0.0.1/a.png"/>`)],
+    ["a template in the package relationships", () => withText("_rels/.rels", (text) => text.replace('Target="word/document.xml"', 'Target="http://127.0.0.1/a"'))],
+    ["a field instruction", () => inBody("<w:p><w:r><w:instrText>INCLUDEPICTURE \"http://127.0.0.1/a\"</w:instrText></w:r></w:p>")],
+    ["a simple field", () => inBody('<w:p><w:fldSimple w:instr="DDEAUTO a b"/></w:p>')],
+    ["a field character", () => inBody('<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r></w:p>')],
+    ["a field under another prefix", () => inBody(`<x:instrText xmlns:x="${W}">DDEAUTO</x:instrText>`)],
+    ["a prefix bound to something else", () => inBody('<w:p xmlns:w="urn:other"/>')],
+    ["a default namespace", () => inBody(`<w:p xmlns="${W}"/>`)],
+    ["an imported chunk", () => inBody('<w:altChunk r:id="rIdStyles"/>')],
+    ["a linked picture", () => withText("word/document.xml", (text) => text.replace(/r:embed=/u, "r:link="))],
+    ["another encoding", () => withText("word/document.xml", (text) => text.replace('encoding="UTF-8"', 'encoding="UTF-7"'))],
+    ["a document type", () => withText("word/document.xml", (text) => text.replace("<w:document", '<!DOCTYPE w:document SYSTEM "http://127.0.0.1/a"><w:document'))],
+    ["a CDATA section", () => inBody("<w:t><![CDATA[x]]></w:t>")],
+    ["a comment", () => inBody("<!-- x -->")],
+    ["an escape character", () => inBody(`<w:t>${ESC}</w:t>`)],
+    ["a part in UTF-16", () => PARTS.map((part) => (part.name === "word/document.xml" ? { ...part, data: Buffer.from(`\uFEFF${textOf(part.name)}`, "utf16le") } : part))],
+    ["a second root", () => withText("word/styles.xml", (text) => `${text}<w:styles/>`)],
+    ["a macro-enabled main part", () => withText("[Content_Types].xml", (text) => text.replace("wordprocessingml.document.main+xml", "ms-word.document.macroEnabled.main+xml"))],
+    ["a content type for a macro", () => withText("[Content_Types].xml", (text) => text.replace("</Types>", '<Default Extension="bin" ContentType="application/vnd.ms-office.vbaProject"/></Types>'))],
+    ["another element in the properties", () => withText("docProps/core.xml", (text) => text.replace("</cp:coreProperties>", "<cp:template>x</cp:template></cp:coreProperties>"))],
+  ])("refuses %s", (_, parts) => {
+    expect(takes(DOCX_MIME_TYPE, zip(parts()))).toBe(false);
+  });
+
+  it.each<[string, () => Uint8Array]>([
+    ["a local header naming another file", () => twisted({ local: { name: "word/vbaProject.b" } })],
+    ["a local header with another method", () => twisted({ local: { method: 8 } })],
+    ["a local header with another size", () => twisted({ local: { size: 1 } })],
+    ["a local header with another checksum", () => twisted({ local: { crc: 1 } })],
+    ["a compressed entry", () => twisted({ method: 8 })],
+    ["sizes told after the data", () => twisted({ flags: 0x0808 })],
+    ["an encrypted entry", () => twisted({ flags: 0x0801 })],
+    ["a wrong checksum", () => twisted({ crc: 1 })],
+    ["an extra field in the local header", () => twisted({ extra: 4 })],
+    ["an extra field in the directory", () => twisted({ centralExtra: 4 })],
+    ["bytes before the first entry", () => twisted({ gap: 8 }, "[Content_Types].xml")],
+    ["bytes between entries", () => twisted({ gap: 8 })],
+    ["an entry the directory leaves out", () => zip([...PARTS, { name: "word/vbaProject.bin", data: "x", hidden: true }])],
+    ["bytes after the end", () => zip(PARTS, [0])],
+    ["a second archive after the end", () => Uint8Array.from([...zip(PARTS), ...zip([{ name: "payload.exe", data: "x" }])])],
+    ["an archive comment", () => zip(PARTS, [0x21], 1)],
+    ["an archive with nothing in it", () => zip([])],
+    ["a cut-off file", () => made.subarray(0, made.length - 1)],
+    ["a zip signature alone", () => bytes("PK\u0003\u0004 [Content_Types].xml word/document.xml")],
+  ])("refuses %s", (_, file) => {
+    expect(takes(DOCX_MIME_TYPE, file())).toBe(false);
   });
 });

@@ -17,6 +17,8 @@ import {
   recordWorkingArtifactWrite,
 } from "@clarkcant/storage";
 
+import { parseBlocks } from "../../../examples/reference-apps/text-editor/widgets/document/blocks.js";
+import { docxOf } from "../../../examples/reference-apps/text-editor/widgets/document/docx.js";
 import {
   type ArtifactBrokerDeps,
   readArtifactForContext,
@@ -905,7 +907,7 @@ describe("retention", () => {
 describe("a copy a widget makes only to be saved", () => {
   const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
-  async function made(mimeType: string, name: string, bytes: string): Promise<{ artifactId: string; finalized: GatewayResponse }> {
+  async function made(mimeType: string, name: string, bytes: string | Uint8Array): Promise<{ artifactId: string; finalized: GatewayResponse }> {
     const artifactId = await create(mimeType, name);
     expect((await write(artifactId, 0, bytes)).status).toBe(200);
     return { artifactId, finalized: await call("POST", widget(`/${artifactId}/finalize`)) };
@@ -922,8 +924,8 @@ describe("a copy a widget makes only to be saved", () => {
     expect(attached.status).toBeGreaterThanOrEqual(400);
     expect(JSON.stringify(attached.body)).toContain("ARTIFACT_TYPE_UNSUPPORTED");
 
-    // A zip that holds a Word document, and one that does not.
-    const word = await made(DOCX, "Kế hoạch", "PK\u0003\u0004 [Content_Types].xml word/document.xml");
+    // The document editor's own Word file, and a zip that holds none.
+    const word = await made(DOCX, "Kế hoạch", docxOf({ title: "Kế hoạch", blocks: parseBlocks("Một đoạn."), locale: "vi" }));
     expect(word.finalized.status).toBe(200);
     expect((await made(DOCX, "khác", "PK\u0003\u0004 notes.txt")).finalized.status).toBeGreaterThanOrEqual(400);
     expect((await made("image/svg+xml", "giả", "<html><svg/></html>")).finalized.status).toBeGreaterThanOrEqual(400);
