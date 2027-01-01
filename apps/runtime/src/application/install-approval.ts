@@ -5,6 +5,8 @@ import {
   nowInstant,
   reachConsentFor,
   riskLaneFor,
+  type ConsentScope,
+  type ReachConsent,
   unloadedFacetKinds,
   type DirectoryEntry,
   type Principal,
@@ -31,7 +33,9 @@ import {
   type GapAsk,
   type PackageInstallDeps,
 } from "./package-install.ts";
-import { acquisitionOptionFor, listingBinding } from "../capability-gap-plan.ts";
+import { acquisitionOptionFor, listedCapabilities, listingBinding } from "../capability-gap-plan.ts";
+import { grantConsentedCapabilities } from "../gap-capability-grant.ts";
+import { keepReachConsent } from "../reach-consents.ts";
 import { newPartsOf } from "../package-new-parts.ts";
 import { reachChangeAgainstInstalled } from "../package-reach-change.ts";
 import { readNodeDirectory } from "./widget-dev-store.ts";
@@ -84,6 +88,54 @@ function askedOperation(asked: { digest: string; consentScope?: string }): strin
 function stillListedAsAsked(entry: DirectoryEntry | undefined, asked: { digest: string; consentScope?: string }): entry is DirectoryEntry {
   if (entry === undefined || entry.digest !== asked.digest) return false;
   return asked.consentScope === undefined || devConsentScopeOf(entry) === asked.consentScope;
+}
+
+/**
+ * The choices and lasting answers a gap question offers, read from the listing as it is now: a choice whose listing
+ * changed since the question could only be refused, so it is not offered.
+ */
+function gapRequestView(
+  runtime: PackageInstallDeps["runtime"],
+  index: DirectoryIndexState,
+  gap: GapAsk,
+): NonNullable<InstallApprovalItem["gapRequest"]> {
+  const pinned = new Map((gap.alternatives ?? []).map((other) => [other.candidateId, other]));
+  const options = [gap.plan.recommended, ...gap.plan.alternatives].flatMap(
+    (option): NonNullable<InstallApprovalItem["gapRequest"]>["options"] => {
+      const source = option.acquisition?.kind === "package" ? option.acquisition.source : undefined;
+      const alternative = pinned.get(option.candidateId);
+      const recommended = option.candidateId === gap.plan.recommended.candidateId;
+      if (source === undefined || (!recommended && alternative === undefined)) return [];
+      const entry =
+        alternative === undefined
+          ? index.kind === "configured"
+            ? index.entries.find((candidate) => acquisitionOptionFor(candidate, runtime.identity.nodeId, listedCapabilities(candidate))?.candidateId === option.candidateId)
+            : undefined
+          : listedEntry(index, alternative.packageId, alternative.version);
+      if (entry === undefined || (alternative !== undefined && (entry.digest !== alternative.digest || listingBinding(entry) !== alternative.binding))) return [];
+      return [
+        {
+          candidateId: option.candidateId,
+          packageId: entry.packageId,
+          version: entry.version,
+          displayName: entry.displayName,
+          riskTier: option.trustLane,
+          permissions: entry.permissionsSummary,
+          ...(entry.declaredReach === undefined || declaredReachIsEmpty(entry.declaredReach) ? {} : { reach: entry.declaredReach }),
+          steps: option.actions.map((action) => ({
+            kind: action.kind,
+            items:
+              action.kind === "enable"
+                ? [...option.provides]
+                : action.kind === "connect"
+                  ? option.reach.credentials.map((credential) => credential.name)
+                  : [],
+          })),
+        },
+      ];
+    },
+  );
+  return { goal: gap.goal, options, scopes: gap.plan.consentOptions };
 }
 
 /**
@@ -147,7 +199,7 @@ export function listPendingInstallApprovals(
         ...(unreadFields === undefined ? {} : { unreadFields }),
         ...(notLoaded.length === 0 ? {} : { notLoaded }),
         ...eventSourcesOf(entry),
-        ...(asked.gap === undefined ? {} : { gapRequest: { goal: asked.gap.goal } }),
+        ...(asked.gap === undefined ? {} : { gapRequest: gapRequestView(runtime, index, asked.gap) }),
         description: row.operation_description,
         operationDigest: row.operation_digest,
         requestedAt: row.requested_at as InstallApprovalItem["requestedAt"],
@@ -206,6 +258,10 @@ export async function decideInstallApproval(
     decision: "granted" | "denied";
     decidingPrincipal: Principal;
     seenOperationDigest: string;
+    /** Which offered choice of a gap question the yes is for; the recommended one when left out. */
+    candidateId?: string;
+    /** How long a yes to a gap question lasts; this question only when left out. */
+    scope?: ConsentScope;
   },
 ): Promise<InstallApprovalDecisionOutcome> {
   const { runtime, conductor } = deps;
@@ -218,12 +274,33 @@ export async function decideInstallApproval(
   if (asked === undefined || row === undefined || row.task_id !== null || row.operation_digest !== askedOperation(asked)) {
     return { ok: false, status: 409, code: "NOT_AN_INSTALL_APPROVAL", message: "this approval is not an install that was asked about" };
   }
+  const plan = asked.gap?.plan;
+  if (plan === undefined && (input.candidateId !== undefined || input.scope !== undefined)) {
+    return { ok: false, status: 400, code: "CHOICE_NOT_OFFERED", message: "this question offers no other choice and nothing to remember" };
+  }
+  /** What the yes is for: the asked listing, or the alternative the person chose, as it was pinned when they were asked. */
+  let target: { packageId: string; version: string; digest: string; localDigest?: string; sourceId?: string } = asked;
+  let binding = asked.gap?.binding;
+  let consent: ReachConsent | undefined;
+  if (plan !== undefined && input.decision === "granted") {
+    const candidateId = input.candidateId ?? plan.recommended.candidateId;
+    const built = reachConsentFor(plan, { candidateId: candidateId as never, scope: input.scope ?? "once", decidedAt: nowInstant() });
+    const alternative = asked.gap?.alternatives?.find((other) => other.candidateId === candidateId);
+    if (typeof built === "string" || (candidateId !== plan.recommended.candidateId && alternative === undefined)) {
+      return { ok: false, status: 400, code: "CHOICE_NOT_OFFERED", message: typeof built === "string" ? built : "this question does not offer that choice" };
+    }
+    consent = built;
+    if (alternative !== undefined && candidateId !== plan.recommended.candidateId) {
+      target = alternative;
+      binding = alternative.binding;
+    }
+  }
   const audit = (result: "installed" | "denied" | "expired" | "refused" | "failed", extra: { code?: string; generationId?: string } = {}) =>
     auditInstallApproval(deps, {
       approvalId: input.approvalId,
-      packageId: asked.packageId,
-      version: asked.version,
-      digest: asked.digest,
+      packageId: target.packageId,
+      version: target.version,
+      digest: target.digest,
       ...(asked.consentScope === undefined ? {} : { consentScope: asked.consentScope }),
       result,
       ...extra,
@@ -239,23 +316,29 @@ export async function decideInstallApproval(
     };
   }
 
+  const named = `${target.packageId}@${target.version}`;
   if (input.decision === "granted") {
     const index = readNodeDirectory(runtime.dataDir);
-    const entry = listedEntry(index, asked.packageId, asked.version);
-    if (!stillListedAsAsked(entry, asked)) {
+    const entry = listedEntry(index, target.packageId, target.version);
+    if (!stillListedAsAsked(entry, { digest: target.digest, ...(asked.consentScope === undefined ? {} : { consentScope: asked.consentScope }) })) {
       audit("refused", { code: "DIGEST_MISMATCH" });
       return {
         ok: false,
         status: 409,
         code: "DIGEST_MISMATCH",
-        message: `${asked.packageId}@${asked.version} changed in the directory after you were asked, so nothing was installed; install it again to be asked about what it is now`,
+        message: `${named} changed in the directory after you were asked, so nothing was installed; install it again to be asked about what it is now`,
       };
     }
-    if (!localFilesUnchanged(entry, asked.localDigest)) {
+    if (!localFilesUnchanged(entry, target.localDigest)) {
       audit("refused", { code: "DIGEST_MISMATCH" });
-      return { ok: false, status: 409, code: "DIGEST_MISMATCH", message: localFilesChangedMessage(asked.packageId, asked.version) };
+      return { ok: false, status: 409, code: "DIGEST_MISMATCH", message: localFilesChangedMessage(target.packageId, target.version) };
     }
-    const sourceChanged = approvalSourceRefusal({ ...asked, origin: originOf(index, entry), askedSourceId: asked.sourceId });
+    const sourceChanged = approvalSourceRefusal({
+      packageId: target.packageId,
+      version: target.version,
+      origin: originOf(index, entry),
+      askedSourceId: target.sourceId,
+    });
     if (sourceChanged !== undefined) {
       audit("refused", { code: sourceChanged.code });
       return { ok: false, ...sourceChanged };
@@ -266,18 +349,14 @@ export async function decideInstallApproval(
    * A gap question is also bound to the plan it was asked with: a yes covers what that plan reached, so a listing that
    * now reaches further is a new question even where the artifact digest did not change.
    */
-  if (input.decision === "granted" && asked.gap !== undefined) {
-    const plan = asked.gap.plan;
-    const consent = reachConsentFor(plan, { candidateId: plan.recommended.candidateId, scope: "once", decidedAt: nowInstant() });
-    const entry = listedEntry(readNodeDirectory(runtime.dataDir), asked.packageId, asked.version);
-    const option = entry === undefined ? undefined : acquisitionOptionFor(entry, runtime.identity.nodeId);
+  if (consent !== undefined && plan !== undefined) {
+    const entry = listedEntry(readNodeDirectory(runtime.dataDir), target.packageId, target.version);
+    const option = entry === undefined ? undefined : acquisitionOptionFor(entry, runtime.identity.nodeId, listedCapabilities(entry));
     const why =
-      typeof consent === "string"
-        ? consent
-        : entry === undefined || option === undefined
-          ? "the listing can no longer be read as a plan"
-          : (consentDoesNotCover(consent, { planId: plan.planId, option }) ??
-            (listingBinding(entry) === asked.gap.binding ? undefined : "what it says it reaches has changed"));
+      entry === undefined || option === undefined
+        ? "the listing can no longer be read as a plan"
+        : (consentDoesNotCover(consent, { planId: plan.planId, ...(plan.taskId === undefined ? {} : { taskId: plan.taskId }), option }) ??
+          (listingBinding(entry) === binding ? undefined : "what it says it reaches has changed"));
     if (why !== undefined) {
       // The question can no longer be answered yes, so it is closed: left pending it would hold back asking again.
       const closed = runtime.db
@@ -288,7 +367,7 @@ export async function decideInstallApproval(
         ok: false,
         status: 409,
         code: "REACH_CHANGED",
-        message: `${asked.packageId}@${asked.version} is no longer what you were asked about (${why}), so nothing was installed; ask again`,
+        message: `${named} is no longer what you were asked about (${why}), so nothing was installed; ask again`,
         ...(Number(closed.changes) === 0 ? {} : { settled: true as const }),
       };
     }
@@ -325,13 +404,13 @@ export async function decideInstallApproval(
 
   const installed = await installPackage(
     deps,
-    { packageId: asked.packageId, version: asked.version },
+    { packageId: target.packageId, version: target.version },
     {
       approved: {
         approvalId: input.approvalId,
-        digest: askedOperation(asked),
-        ...(asked.localDigest === undefined ? {} : { localDigest: asked.localDigest }),
-        ...(asked.sourceId === undefined ? {} : { sourceId: asked.sourceId }),
+        digest: target === asked ? askedOperation(asked) : target.digest,
+        ...(target.localDigest === undefined ? {} : { localDigest: target.localDigest }),
+        ...(target.sourceId === undefined ? {} : { sourceId: target.sourceId }),
       },
       ...(asked.consentScope === undefined ? {} : { consentScope: asked.consentScope }),
       ...(asked.turnOnParts === true ? { turnOnParts: true } : {}),
@@ -339,6 +418,29 @@ export async function decideInstallApproval(
   );
   if (installed.kind === "installed") {
     audit("installed", { generationId: installed.generationId });
+    // The enable step of the same yes, and the yes itself where the person asked for it to last.
+    const pendingCapabilities =
+      consent === undefined
+        ? installed.pendingCapabilities
+        : grantConsentedCapabilities(deps, {
+            pending: installed.pendingCapabilities,
+            consented: consent.provides,
+            decidingPrincipal: input.decidingPrincipal,
+          });
+    if (consent !== undefined && consent.scope !== "once" && binding !== undefined) {
+      keepReachConsent(
+        { db: runtime.db, nodeId: runtime.identity.nodeId, newId: conductor.newId },
+        {
+          consent,
+          packageId: target.packageId,
+          version: target.version,
+          digest: target.digest,
+          binding,
+          ...(target.localDigest === undefined ? {} : { localDigest: target.localDigest }),
+          ...(target.sourceId === undefined ? {} : { sourceId: target.sourceId }),
+        },
+      );
+    }
     return {
       settled: true,
       ok: true,
@@ -347,7 +449,7 @@ export async function decideInstallApproval(
       version: installed.version,
       generationId: installed.generationId,
       state: installed.state,
-      pendingCapabilities: installed.pendingCapabilities,
+      pendingCapabilities,
       deniedCapabilities: installed.deniedCapabilities,
     };
   }

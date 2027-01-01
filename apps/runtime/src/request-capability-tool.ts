@@ -1,24 +1,11 @@
-import {
-  entryFitsHost,
-  nowInstant,
-  platformForHost,
-  redactSecrets,
-  type CapabilityGraphResponse,
-  type DirectoryEntry,
-  type MessageRecord,
-  type TurnOrigin,
-} from "@clarkcant/contracts";
-import { HOST_API_VERSION, listInstalledPackages, originOf, readDirectory } from "@clarkcant/core";
+import { nowInstant, redactSecrets, type CapabilityGraphResponse, type TurnOrigin } from "@clarkcant/contracts";
+import { listInstalledPackages } from "@clarkcant/core";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
-import { allRows, latestMessages } from "@clarkcant/storage";
 
-import { INSTALL_APPROVAL_STREAM, findInstallApprovalRequest, installPackage, type PackageInstallDeps } from "./application/package-install.ts";
-import { listPendingInstallApprovals } from "./application/install-approval.ts";
-import { acquisitionOptionFor, gapReachPlan, leastReachFirst, listingBinding, type GapOption } from "./capability-gap-plan.ts";
-import { needWords } from "./capability-graph.ts";
-import { listingOffer } from "./directory-candidates.ts";
+import type { PackageInstallDeps } from "./application/package-install.ts";
+import { notReady } from "./capability-gap-resume.ts";
+import { askAboutGap } from "./gap-question.ts";
 import { oneLine } from "./read-inbox-tool.ts";
-import { isNewerVersion } from "./update-checks.ts";
 import { refused } from "./tool-outcome.ts";
 
 /**
@@ -41,63 +28,6 @@ export interface RequestCapabilityDeps {
 }
 
 const GOAL_SHOWN_MAX = 300;
-
-function listedPackages(deps: PackageInstallDeps, need: string, packageId: string | undefined, installed: ReadonlySet<string>): GapOption[] {
-  const state = readDirectory({ env: process.env, dataDir: deps.runtime.dataDir });
-  const platform = platformForHost(process.platform, process.arch);
-  if (state.kind !== "configured" || platform === undefined) return [];
-  const wanted = [...new Set(needWords(need))];
-  const newest = new Map<string, DirectoryEntry>();
-  for (const entry of state.entries) {
-    if (installed.has(entry.packageId) || entry.digest.trim() === "") continue;
-    if (packageId !== undefined && entry.packageId !== packageId) continue;
-    const origin = originOf(state, entry);
-    if (origin !== undefined && listingOffer(entry, origin).offer === "refused") continue;
-    if (!entryFitsHost({ entry, hostApi: HOST_API_VERSION, platform }).ok) continue;
-    const held = newest.get(entry.packageId);
-    if (held === undefined || isNewerVersion(entry.version, held.version)) newest.set(entry.packageId, entry);
-  }
-  return [...newest.values()].flatMap((entry): GapOption[] => {
-    const named = new Set(needWords(`${entry.packageId} ${entry.displayName} ${entry.description} ${entry.permissionsSummary.join(" ")}`));
-    const matched = wanted.filter((word) => named.has(word)).length;
-    if (packageId === undefined && matched === 0) return [];
-    const option = acquisitionOptionFor(entry, deps.runtime.identity.nodeId);
-    return option === undefined ? [] : [{ entry, option, matched }];
-  });
-}
-
-/**
- * The packages this conversation's gap questions were turned down for: every denied one, and every one that ran out of
- * time while the person has said nothing since, so an unanswered question cannot raise itself again in a loop.
- */
-function turnedDownPackages(deps: RequestCapabilityDeps): Set<string> {
-  const { db, identity } = deps.packages.runtime;
-  const rows = allRows<{ package_id: string; result: string; occurred_at: string }>(
-    db,
-    `SELECT json_extract(asked.document, '$.packageId') AS package_id,
-            json_extract(outcome.document, '$.result') AS result,
-            outcome.occurred_at AS occurred_at
-       FROM events AS asked
-       JOIN events AS outcome
-         ON outcome.stream = asked.stream AND outcome.source_node_id = asked.source_node_id
-        AND json_extract(outcome.document, '$.approvalId') = json_extract(asked.document, '$.approvalId')
-      WHERE asked.source_node_id = ? AND asked.stream = ?
-        AND json_extract(asked.document, '$.result') = 'asked'
-        AND json_extract(asked.document, '$.gap.conversationId') = ?
-        AND json_extract(outcome.document, '$.result') IN ('denied', 'expired')`,
-    identity.nodeId,
-    INSTALL_APPROVAL_STREAM,
-    deps.conversationId,
-  );
-  // SAFETY: stored messages are the node's own writes.
-  const messages = latestMessages(db, deps.conversationId, 200) as unknown as MessageRecord[];
-  const spokeAt = messages
-    .filter((message) => message.role === "user" && message.hostWritten === undefined)
-    .reduce((latest, message) => (message.createdAt > latest ? message.createdAt : latest), "");
-  return new Set(
-    rows.filter((row) => row.result === "denied" || spokeAt <= row.occurred_at).map((row) => row.package_id),
-  );
-}
 
 export function createRequestCapabilityTool(deps: RequestCapabilityDeps): ToolDefinition {
   return {
@@ -175,43 +105,30 @@ export function createRequestCapabilityTool(deps: RequestCapabilityDeps): ToolDe
         }
       }
 
-      // One question at a time for a conversation: a second gap waits for the first answer.
-      const waiting = listPendingInstallApprovals(deps.packages).find(
-        (item) =>
-          findInstallApprovalRequest(runtime.db, runtime.identity.nodeId, item.approvalId)?.gap?.conversationId === deps.conversationId,
-      );
-      if (waiting !== undefined) {
+      const origin = deps.origin?.();
+      const outcome = await askAboutGap(deps.packages, {
+        conversationId: deps.conversationId,
+        goal,
+        need,
+        ...(packageId === undefined ? {} : { packageId }),
+        ...(origin === undefined ? {} : { origin }),
+      });
+      if (outcome.kind === "waiting") {
+        return { text: `Đang chờ người dùng trả lời về ${outcome.packageId}@${outcome.version} trong hộp thư, nên chưa hỏi thêm gì. Kết thúc lượt.` };
+      }
+      if (outcome.kind === "turned-down") {
         return {
-          text: `Đang chờ người dùng trả lời về ${waiting.packageId}@${waiting.version} trong hộp thư, nên chưa hỏi thêm gì. Kết thúc lượt.`,
+          text: `Người dùng đã không đồng ý hoặc chưa trả lời về ${outcome.packageId} trong cuộc trò chuyện này, nên không hỏi lại. Làm phần làm được mà không cần nó; họ có thể tự cài trong danh mục.`,
         };
       }
-
-      // A package the person said no to, or left unanswered, is not put to them again by the model's own choice.
-      const turnedDown = turnedDownPackages(deps);
-      if (packageId !== undefined && turnedDown.has(packageId)) {
-        return {
-          text: `Người dùng đã không đồng ý hoặc chưa trả lời về ${packageId} trong cuộc trò chuyện này, nên không hỏi lại. Làm phần làm được mà không cần nó; họ có thể tự cài trong danh mục.`,
-        };
-      }
-      const best = listedPackages(deps.packages, need, packageId, new Set([...installed, ...turnedDown])).sort(leastReachFirst)[0];
-      if (best === undefined) {
+      if (outcome.kind === "none") {
         return {
           text: "Danh mục đã cấu hình không có gói nào đáp ứng mà máy này cài được, nên chưa hỏi gì. Nói thật với người dùng là còn thiếu khả năng này.",
         };
       }
-      const origin = deps.origin?.();
-      const plan = gapReachPlan({ planId: conductor.newId("rxp"), goal, option: best.option, at: nowInstant() });
-      const outcome = await installPackage(
-        deps.packages,
-        { packageId: best.entry.packageId, version: best.entry.version },
-        {
-          intent: origin === undefined ? { kind: "proposed" } : { kind: "proposed", origin },
-          gap: { conversationId: deps.conversationId, goal, plan, binding: listingBinding(best.entry), ...(origin === undefined ? {} : { origin }) },
-        },
-      );
-      const named = `${best.entry.packageId}@${best.entry.version} (${best.option.trustLane})`;
-      if (outcome.kind === "approval-required") {
-        const { networkOrigins, credentials } = best.option.reach;
+      const named = `${outcome.best.entry.packageId}@${outcome.best.entry.version} (${outcome.best.option.trustLane})`;
+      if (outcome.kind === "asked") {
+        const { networkOrigins, credentials } = outcome.best.option.reach;
         return {
           text:
             `Đã hỏi người dùng trong hộp thư về việc cài ${named}; listing khai ${String(networkOrigins.length)} origin, ` +
@@ -219,7 +136,17 @@ export function createRequestCapabilityTool(deps: RequestCapabilityDeps): ToolDe
             "cuộc trò chuyện sẽ tự đi tiếp khi họ trả lời.",
         };
       }
-      if (outcome.kind === "installed") return { text: `Installed ${named}. Check with find_capabilities before using it.` };
+      if (outcome.kind === "installed") {
+        const why = outcome.consented
+          ? await notReady(deps.packages, { packageId: outcome.best.entry.packageId, version: outcome.version, pendingCapabilities: outcome.pending })
+          : undefined;
+        const note = outcome.consented ? " under a permission the user gave earlier (they can take it back in their inbox)" : "";
+        return {
+          text: why === undefined
+            ? `Installed ${named}${note}. Check with find_capabilities before using it.`
+            : `Installed ${named}${note}, but it is not ready: ${why}. Say exactly that.`,
+        };
+      }
       return refused("INSTALL_FAILED", `Could not install ${named}: ${outcome.message} (${outcome.code}). Nothing changed.`, "Tell the user it was not installed and why.");
     },
   };

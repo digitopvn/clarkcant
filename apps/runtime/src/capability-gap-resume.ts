@@ -2,6 +2,7 @@ import { isUsable, nowInstant } from "@clarkcant/contracts";
 import { activeGeneration, getCapability, packageProvidedCapabilities } from "@clarkcant/core";
 
 import { stopHolding } from "./application/emergency-stop.ts";
+import { resumeTasksWaitingOnCapability } from "./capability-waiters.ts";
 import type { GapAsk } from "./application/package-install.ts";
 import type { InstallApprovalDecisionOutcome } from "./application/install-approval.ts";
 import { continueConversationAfterInteraction, type ContinuationServices } from "./continue-after-interaction.ts";
@@ -16,12 +17,18 @@ import type { NodeServices } from "./services.ts";
  * the task never resumes on a capability that is not there.
  */
 
-export type GapResumeServices = ContinuationServices & Partial<Pick<NodeServices, "serviceHost">>;
+export type GapResumeServices = ContinuationServices &
+  Pick<NodeServices, "peerDelivery" | "search"> &
+  Partial<Pick<NodeServices, "serviceHost">>;
 
 /** Why the installed package cannot be used yet, or undefined when it can. */
-async function notReady(
-  services: GapResumeServices,
-  answer: Extract<InstallApprovalDecisionOutcome, { ok: true; decision: "granted" }>,
+export async function notReady(
+  services: {
+    runtime: { db: GapResumeServices["runtime"]["db"]; identity: { nodeId: string } };
+    conductor: Pick<GapResumeServices["conductor"], "newId">;
+    serviceHost?: Pick<NonNullable<GapResumeServices["serviceHost"]>, "reconcile" | "status"> | undefined;
+  },
+  answer: { packageId: string; version: string; pendingCapabilities: readonly { ref: string }[] },
 ): Promise<string | undefined> {
   const { db, identity } = services.runtime;
   const registry = { db, nodeId: identity.nodeId };
@@ -48,12 +55,48 @@ async function notReady(
   return unusable.length === 0 ? undefined : `${unusable.map((entry) => entry.ref).join(", ")} is not ready to use`;
 }
 
+/**
+ * A parked background task goes on without a model turn: once the capability is usable the waiters run it and say so.
+ * Anything else is said in its conversation as it is, and the task stays parked.
+ */
+async function resumeParkedTask(
+  services: GapResumeServices,
+  gap: GapAsk,
+  packageId: string,
+  answer: InstallApprovalDecisionOutcome,
+): Promise<void> {
+  let why: string | undefined;
+  if (answer.ok && answer.decision === "granted") {
+    await services.serviceHost?.reconcile();
+    if (resumeTasksWaitingOnCapability(services).some((task) => task.conversationId === gap.conversationId)) return;
+    why = await notReady(services, answer);
+  }
+  const english = ownerLocale(services.runtime) === "en";
+  const said =
+    answer.ok && answer.decision === "denied"
+      ? english
+        ? `You said no to ${packageId}, so the task is still waiting and has not run.`
+        : `Bạn không đồng ý cài ${packageId}, nên việc vẫn đang chờ và chưa chạy.`
+      : answer.ok
+        ? english
+          ? `${packageId} is installed, but the task is still waiting${why === undefined ? "" : `: ${why}`}.`
+          : `Đã cài ${packageId} nhưng việc vẫn đang chờ${why === undefined ? "" : `: ${why}`}.`
+        : english
+          ? `${packageId} was not installed (${answer.code}), so the task is still waiting.`
+          : `Chưa cài được ${packageId} (${answer.code}), nên việc vẫn đang chờ.`;
+  appendHostReply(services, { conversationId: gap.conversationId, text: said, at: nowInstant() });
+}
+
 export async function resumeAfterGapDecision(
   services: GapResumeServices,
   input: { approvalId: string; packageId: string; gap: GapAsk; answer: InstallApprovalDecisionOutcome },
 ): Promise<void> {
   const { runtime } = services;
   const { gap, answer, packageId } = input;
+  if (gap.plan.taskId !== undefined) {
+    await resumeParkedTask(services, gap, packageId, answer);
+    return;
+  }
   let text: string;
   let note: string;
   if (answer.ok && answer.decision === "denied") {

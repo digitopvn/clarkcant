@@ -4,7 +4,8 @@ import { declaredReachSchema } from "./declared-reach.ts";
 import { reachChangeViewSchema } from "./reach-change.ts";
 import { riskLaneSchema, unreadListingFieldsSchema } from "./directory.ts";
 import { UNLOADED_FACET_KINDS, directorySourceRefSchema } from "./install.ts";
-import { effectCategorySchema, instantSchema } from "./primitives.ts";
+import { capabilityCandidateIdSchema, effectCategorySchema, instantSchema } from "./primitives.ts";
+import { REACH_EXPANSION_ALTERNATIVES_MAX, acquisitionStepKindSchema, consentScopeSchema } from "./reach-expansion.ts";
 
 /**
  * The inbox: what is waiting for the person, and what happened while they were somewhere else.
@@ -519,7 +520,29 @@ export const waitingItemSchema = z.discriminatedUnion("kind", [
      * Set when Clark asked for this install to close a capability gap. `goal` is the model's own sentence: a surface
      * shows it quoted and attributed to Clark, never as the node's words about the package.
      */
-    gapRequest: z.strictObject({ goal: z.string().min(1).max(300) }).optional(),
+    gapRequest: z
+      .strictObject({
+        goal: z.string().min(1).max(300),
+        /** The choices the question offers, the recommended one first. A choice whose listing changed is left out. */
+        options: z
+          .array(
+            z.strictObject({
+              candidateId: capabilityCandidateIdSchema,
+              packageId: z.string().min(1),
+              version: z.string().min(1),
+              displayName: z.string().min(1),
+              riskTier: riskLaneSchema,
+              permissions: z.array(z.string()),
+              reach: declaredReachSchema.optional(),
+              /** What saying yes does, and what is left for the person: `connect` is their own sign-in afterwards. */
+              steps: z.array(z.strictObject({ kind: acquisitionStepKindSchema, items: z.array(z.string()) })),
+            }),
+          )
+          .max(REACH_EXPANSION_ALTERNATIVES_MAX + 1),
+        /** How long the person may let the yes last. */
+        scopes: z.array(consentScopeSchema).min(1),
+      })
+      .optional(),
     description: z.string(),
     operationDigest: z.string().min(1),
     requestedAt: instantSchema,

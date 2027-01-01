@@ -1,5 +1,6 @@
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 
+import { GapChoices, StandingPermissions, type GapChoice } from "./gap-choices.tsx";
 import type {
   ApprovalStanding,
   EffectReconcileResponse,
@@ -444,6 +445,8 @@ export function InboxPanel({
       .catch((cause: unknown) => settleDecideFailure(cause, key));
   };
 
+  // What the person picked on each gap question: which choice, and how long the yes lasts.
+  const [gapChoices, setGapChoices] = useState<Readonly<Record<string, GapChoice>>>({});
   /**
    * An install the execution policy asked about. Approving installs exactly the version shown, through the node's own
    * install with every check it makes; denying installs nothing. What the node answered is said in the package's name,
@@ -451,13 +454,17 @@ export function InboxPanel({
    */
   const decideInstall = (item: Extract<WaitingItem, { kind: "install-approval" }>, decision: "granted" | "denied") => {
     const key = waitingKey(item);
+    const choice = decision === "granted" && item.gapRequest !== undefined ? gapChoices[item.approvalId] : undefined;
+    // What is said afterwards names what the yes was for, which may be an alternative.
+    const chosen = item.gapRequest?.options.find((option) => option.candidateId === choice?.candidateId);
     if (inFlight.current !== undefined) return;
     inFlight.current = key;
     setBusy({ key, decision });
     setStatus(undefined);
-    const named = (text: string) => text.replace("{name}", item.displayName).replace("{version}", item.version);
+    const named = (text: string) =>
+      text.replace("{name}", chosen?.displayName ?? item.displayName).replace("{version}", chosen?.version ?? item.version);
     void client
-      .decideInstallApproval(item, decision)
+      .decideInstallApproval(item, decision, choice)
       .then((answer) =>
         settle({
           tone: "done",
@@ -1418,6 +1425,16 @@ export function InboxPanel({
                                   </blockquote>
                                 </figure>
                               )}
+                              {item.gapRequest === undefined ? null : (
+                                <GapChoices
+                                  approvalId={item.approvalId}
+                                  gap={item.gapRequest}
+                                  choice={gapChoices[item.approvalId] ?? {}}
+                                  disabled={busy !== undefined}
+                                  onChoose={(choice) => setGapChoices((held) => ({ ...held, [item.approvalId]: choice }))}
+                                  t={t}
+                                />
+                              )}
                               {/* What the person decides on, in the listing's own words: what it asks for and where it runs. */}
                               <p style={{ margin: 0 }} data-inbox-install-permissions="true">
                                 {item.permissions.length === 0
@@ -1566,6 +1583,7 @@ export function InboxPanel({
               )}
             </section>
 
+            <StandingPermissions client={client} refreshKey={load} t={t} />
             <section className="cc-inbox-section" aria-labelledby="cc-inbox-notices">
               <h3 id="cc-inbox-notices" className="cc-inbox-heading" ref={noticesHeading} tabIndex={-1}>
                 {t("inbox.notices.heading")}

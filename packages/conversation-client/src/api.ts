@@ -191,6 +191,7 @@ import {
   type WebSessionView,
   type WebSignInCodeState,
   type TableViewReport,
+  type ConsentScope,
 } from "@clarkcant/contracts";
 import { JOB_LIST_LIMIT, browserTokenWireSchema, jobSnapshotWireSchema, type BrowserToken, type JobSnapshot, type TokenRequest } from "@clarkcant/widget-sdk";
 import { answerWidgetPerform } from "./frame-performs.ts";
@@ -1041,6 +1042,15 @@ export function attachmentFilename(header: string | null): string | undefined {
     ? undefined
     : [...name].filter((char) => char !== "/" && char !== "\\" && char.charCodeAt(0) >= 0x20).join("").trim();
   return cleaned === undefined || cleaned === "" || /^\.+$/.test(cleaned) ? undefined : cleaned;
+}
+
+/** A yes that lasts past its question, as `GET /packages/consents` lists it. */
+export interface StandingPermission {
+  consentId: string;
+  packageId: string;
+  version: string;
+  scope: ConsentScope;
+  grantedAt: string;
 }
 
 export class GatewayError extends Error {
@@ -2971,6 +2981,8 @@ export class GatewayClient {
   decideInstallApproval(
     approval: { approvalId: string; operationDigest: string },
     decision: "granted" | "denied",
+    /** On a capability gap's question: which offered choice, and how long the yes lasts. */
+    choice?: { candidateId?: string; scope?: ConsentScope },
   ): Promise<{
     decision: "granted" | "denied";
     installed?: { packageId: string; version: string };
@@ -2982,8 +2994,18 @@ export class GatewayClient {
       this.#call("POST", `/packages/approvals/${encodeURIComponent(approval.approvalId)}/decision`, {
         decision,
         digest: approval.operationDigest,
+        ...choice,
       }),
     );
+  }
+
+  /** The yeses that outlast one question, until taken back. */
+  standingPermissions(): Promise<{ consents: StandingPermission[] }> {
+    return this.#call("GET", "/packages/consents");
+  }
+
+  revokeStandingPermission(consentId: string): Promise<{ revoked: boolean }> {
+    return this.#call("POST", `/packages/consents/${encodeURIComponent(consentId)}/revoke`, {});
   }
 
   /**

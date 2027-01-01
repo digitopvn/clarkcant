@@ -26,6 +26,7 @@ import { startChannelService } from "../channels/channel-service.ts";
 import { resumeTasksWaitingOnCapability } from "../capability-waiters.ts";
 import { startArtifactSweep } from "../artifact-broker.ts";
 import { startExpiryNoticeSweep } from "../expiry-notices.ts";
+import { startParkedTaskGapSweep } from "../gap-parked-tasks.ts";
 import { followUpWorkSource, releaseFollowUps } from "../coding-agents/follow-up.ts";
 import { releaseIsolationWaiters } from "../isolation-release.ts";
 import { appendHostReply } from "../routes/conversations.ts";
@@ -413,7 +414,15 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
    * approvals table and the transcript, and reuses `expireQuestions`, the same idempotent close a real answer
    * route would race against.
    */
-  deps.services.expirySweep = startExpiryNoticeSweep(deps.services);
+  const expirySweep = startExpiryNoticeSweep(deps.services);
+  // Background tasks parked on a capability a listed package would provide are asked about, on the same cadence.
+  const parkedGapSweep = startParkedTaskGapSweep(deps.services);
+  deps.services.expirySweep = {
+    stop: () => {
+      expirySweep.stop();
+      parkedGapSweep.stop();
+    },
+  };
 
   // A message not sent for its data class offers a model of the pool that may receive it.
   deps.services.conductor.dataClassRecovery = (input) => nodeModelForDataClass(deps.services, process.env, input);

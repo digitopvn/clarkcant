@@ -481,7 +481,8 @@ export interface VoiceGateway {
  * recording either answer.
  */
 export type PendingVoiceInteraction =
-  | { kind: "approval"; approvalId: string; digest: string; description: string }
+  /** `question` replaces the generic wording where the host has its own, as for a capability gap. */
+  | { kind: "approval"; approvalId: string; digest: string; description: string; question?: string }
   | {
       kind: "question";
       questionId: string;
@@ -2410,7 +2411,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             // yes-or-no phrasing, and a question is read through the host-generated voice prompt.
             const question =
               proposed.kind === "approval"
-                ? spokenApprovalQuestion(proposed.description, locale())
+                ? (proposed.question ?? spokenApprovalQuestion(proposed.description, locale()))
                 : proposed.voicePrompt;
             send({ type: "transcript", role: "assistant", text: question, final: true });
             say(proposed.kind === "question" && proposed.questionId.startsWith(SYMBOL_QUESTION)

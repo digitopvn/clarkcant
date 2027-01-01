@@ -1,20 +1,29 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WebSocket } from "ws";
 
 import {
+  DEFAULT_EXECUTION_POLICY_CONFIG,
   type CapabilityGraphResponse,
   type Instant,
+  capabilityRefSchema,
   directoryEntrySchema,
   inboxResponseSchema,
   platformForHost,
 } from "@clarkcant/contracts";
-import { digestOfDirectory } from "@clarkcant/core";
+import { EXECUTION_POLICY_PREFERENCE_KEY, advanceResolving, applyTaskEvent, createTask, digestOfDirectory, registerCapability, writeRegisteredPreference } from "@clarkcant/core";
+import { CONTROLLED_CODE_TASK } from "@clarkcant/project-work";
 import { allRows, latestMessages } from "@clarkcant/storage";
 
 import { packageInstallDepsOf } from "../src/application/package-install.ts";
+import { attachNodeVoice } from "../src/bootstrap/voice-bootstrap.ts";
+import { raiseGapsForParkedTasks } from "../src/gap-parked-tasks.ts";
+import { FixtureLiveAdapter } from "../src/test-support/voice-fixture.ts";
 import { acquisitionOptionFor, leastReachFirst } from "../src/capability-gap-plan.ts";
 import { queryCapabilityGraph } from "../src/capability-graph.ts";
 import { sweepExpired } from "../src/expiry-notices.ts";
@@ -379,5 +388,262 @@ describe("which listing is recommended", () => {
       "service",
       "keyed",
     ]);
+  });
+});
+
+describe("how long a yes lasts, and the other choices", () => {
+  const OTHER_ID = "com.example.zz-agenda";
+  const CAPABILITY = `${PACKAGE_ID}.agenda@1`;
+  const uninstall = async (): Promise<void> => {
+    expect((await call("POST", `/packages/${PACKAGE_ID}/uninstall`, {})).status).toBe(200);
+  };
+  const consents = async (): Promise<{ consentId: string; scope: string }[]> =>
+    (((await call("GET", "/packages/consents")).body as { consents: { consentId: string; scope: string }[] }).consents);
+  const answer = (approvalId: string, extra: Record<string, unknown>) =>
+    call("POST", `/packages/approvals/${approvalId}/decision`, { decision: "granted", digest: gitDigest, ...extra });
+
+  it("goes on without asking under a standing yes, asks again once it is taken back", async () => {
+    const conversationId = await conversation();
+    await ask(conversationId);
+    const item = await onlyQuestion();
+    expect(item.gapRequest?.scopes).toEqual(["once", "standing"]);
+    expect((await answer(item.approvalId, { scope: "standing" })).status).toBe(200);
+    expect(await consents()).toMatchObject([{ scope: "standing" }]);
+    await uninstall();
+
+    expect(await ask(await conversation())).toContain("permission the user gave earlier");
+    expect(await waiting()).toEqual([]);
+    expect(installedVersions().length).toBeGreaterThan(0);
+
+    const [held] = await consents();
+    expect((await call("POST", `/packages/consents/${held?.consentId ?? ""}/revoke`, {})).status).toBe(200);
+    await uninstall();
+    expect(await ask(await conversation())).toContain("hộp thư");
+    expect(await waiting()).toHaveLength(1);
+  });
+
+  it("does not stretch a standing yes to other bytes, and keeps none for a single yes", async () => {
+    await ask(await conversation());
+    const first = await onlyQuestion();
+    expect((await answer(first.approvalId, { scope: "standing" })).status).toBe(200);
+    await uninstall();
+    ({ digest: gitDigest } = commit(JSON.stringify({ id: PACKAGE_ID, changed: true })));
+    writeIndex([entry()]);
+
+    expect(await ask(await conversation())).toContain("hộp thư");
+    const second = await onlyQuestion();
+    const again = await answer(second.approvalId, {});
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(await consents()).toHaveLength(1);
+  });
+
+  it("refuses a lifetime or a choice the question did not offer", async () => {
+    await ask(await conversation());
+    const item = await onlyQuestion();
+
+    expect(codeOf(await answer(item.approvalId, { scope: "task" }))).toBe("CHOICE_NOT_OFFERED");
+    expect(codeOf(await answer(item.approvalId, { candidateId: "cand_00000000000000000000000000000000" }))).toBe("CHOICE_NOT_OFFERED");
+    expect(approvalDecision(item.approvalId)).toBe("pending");
+    expect(installedVersions()).toEqual([]);
+  });
+
+  it("offers the other listing that could do it, and installs the one the person picks", async () => {
+    writeIndex([
+      entry(),
+      entry({ packageId: OTHER_ID, displayName: "Agenda Other" }),
+    ]);
+    await tool(await conversation()).execute({ need: "compact agenda", goal: "Show next week" });
+    const item = await onlyQuestion();
+    expect(item.gapRequest?.options.map((option) => option.packageId)).toEqual([PACKAGE_ID, OTHER_ID]);
+
+    const other = item.gapRequest?.options[1];
+    const picked = await answer(item.approvalId, { candidateId: other?.candidateId });
+    expect(picked.status, JSON.stringify(picked.body)).toBe(200);
+
+    expect(allRows<{ package_id: string }>(services.runtime.db, "SELECT package_id FROM package_generations").map((row) => row.package_id)).toEqual([OTHER_ID]);
+  });
+
+  it("names the enable step in the same question and grants it with the same yes", async () => {
+    writeFileSync(
+      join(repo, "clarkcant.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        id: PACKAGE_ID,
+        version: VERSION,
+        displayName: "Calendar Plus",
+        description: "A compact agenda and week view.",
+        hostApi: { min: 1, max: 1 },
+        facets: [{ kind: "widget", id: `${PACKAGE_ID}.main`, entry: "tool.js", definition: "tool.json", isolation: "isolated-ui" }],
+        requestedCapabilities: [CAPABILITY],
+        permissions: { networkOrigins: [], filesystem: [], microphone: false, camera: false, lifecycleScripts: [] },
+        platforms: ["linux-x64", "darwin-arm64", "darwin-x64", "win32-x64"],
+        publisher: { id: "example", sourceUrl: "https://example.com", license: "MIT" },
+      }),
+    );
+    git("add", ".");
+    git("commit", "--quiet", "-m", "manifest");
+    const digest = digestOfDirectory(repo, { exclude: [".git"] });
+    if (!digest.ok) throw new Error(digest.message);
+    gitDigest = digest.digest;
+    writeIndex([entry({ riskTier: "service", isolations: [{ facetKind: "ui", isolation: "service" }] })]);
+    // The mode would ask about a capability in the service lane on its own; the gap's yes names it.
+    const written = writeRegisteredPreference(
+      { db: services.runtime.db, now: deps.now as () => Instant },
+      {
+        principalId: services.runtime.identity.ownerPrincipalId,
+        key: EXECUTION_POLICY_PREFERENCE_KEY,
+        value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules: [{ effectCategory: "destructive", decision: "ask" }] },
+        source: "user",
+      },
+    );
+    expect(written.ok).toBe(true);
+    const conversationId = await conversation();
+    const said = await ask(conversationId);
+    expect(said).toContain("hộp thư");
+    const item = await onlyQuestion();
+    expect(item.gapRequest?.options[0]?.steps).toEqual([
+      { kind: "install", items: [] },
+      { kind: "enable", items: [CAPABILITY] },
+    ]);
+
+    const answered = await answer(item.approvalId, {});
+
+    expect(answered.status, JSON.stringify(answered.body)).toBe(200);
+    expect((answered.body as { pendingCapabilities: unknown[] }).pendingCapabilities).toEqual([]);
+  });
+});
+
+describe("a background task parked on a capability", () => {
+  const CAPABILITY = capabilityRefSchema.parse(`${PACKAGE_ID}.agenda@1`);
+
+  async function park(): Promise<{ conversationId: string; taskId: string }> {
+    const conversationId = await conversation();
+    const task = createTask(services.conductor, {
+      conversationId: conversationId as never,
+      goal: "Send me next week's agenda",
+      principal: { principalId: services.runtime.identity.ownerPrincipalId, kind: "user", nodeId: services.runtime.identity.nodeId } as never,
+    });
+    applyTaskEvent(services.conductor, task.taskId, "resolve.start");
+    advanceResolving(services.conductor, task.taskId, { kind: "needs-capability", capabilityRef: CAPABILITY });
+    return { conversationId, taskId: task.taskId };
+  }
+
+  it("raises the question once, may be allowed for the task, and runs after the yes", async () => {
+    const ran: string[] = [];
+    services.conductor.runTask = ({ taskId }) => void ran.push(taskId);
+    const parked = await park();
+
+    await raiseGapsForParkedTasks(services);
+    await raiseGapsForParkedTasks(services);
+    const item = await onlyQuestion();
+    expect(item.gapRequest?.scopes).toEqual(["once", "task", "standing"]);
+    expect(ran).toEqual([]);
+
+    registerCapability(
+      { db: services.runtime.db, nodeId: services.runtime.identity.nodeId },
+      {
+        ...CONTROLLED_CODE_TASK,
+        ref: CAPABILITY,
+        executionNodeId: services.runtime.identity.nodeId as never,
+        summary: "Read the agenda.",
+        effectCategory: "read",
+        readiness: CONTROLLED_CODE_TASK.readiness,
+      } as never,
+    );
+    expect((await call("POST", `/packages/approvals/${item.approvalId}/decision`, { decision: "granted", digest: gitDigest, scope: "task" })).status).toBe(200);
+
+    await vi.waitFor(() => expect(ran).toEqual([parked.taskId]), { timeout: 20_000 });
+  });
+
+  it("says the task stays waiting after a no", async () => {
+    const parked = await park();
+    await raiseGapsForParkedTasks(services);
+    const item = await onlyQuestion();
+
+    await decide(item.approvalId, "denied");
+
+    await vi.waitFor(() => expect(saidIn(parked.conversationId)).toContain("vẫn đang chờ"), { timeout: 20_000 });
+    await raiseGapsForParkedTasks(services);
+    expect(await waiting()).toEqual([]);
+  });
+});
+
+describe("answering the gap question by voice", () => {
+  let server: Server;
+  let voice: ReturnType<typeof attachNodeVoice>;
+  let words = "";
+  let socket: WebSocket;
+  const heard: { type: string; text?: string; role?: string }[] = [];
+
+  beforeEach(async () => {
+    heard.length = 0;
+    server = createServer();
+    voice = attachNodeVoice({
+      server,
+      services,
+      env: {},
+      fixtureVoice: { service: { setWords: () => undefined }, createAdapter: () => new FixtureLiveAdapter({ words: () => words }) },
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  });
+
+  afterEach(async () => {
+    socket.close();
+    await voice.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  async function open(conversationId: string): Promise<void> {
+    socket = new WebSocket(`ws://127.0.0.1:${String((server.address() as AddressInfo).port)}/voice`);
+    socket.on("message", (data: Buffer, binary: boolean) => {
+      if (!binary) heard.push(JSON.parse(data.toString()) as (typeof heard)[number]);
+    });
+    await new Promise((resolve) => socket.once("open", resolve));
+    socket.send(JSON.stringify({ type: "auth", token: services.runtime.identity.localToken, playbackVersion: 1, conversationId }));
+    await vi.waitFor(() => expect(heard.some((frame) => frame.type === "ready")).toBe(true), { timeout: 5_000 });
+  }
+
+  /** One spoken sentence: enough audio for the fixture to hear it. */
+  function say(text: string): void {
+    words = text;
+    socket.send(Buffer.alloc(32_000), { binary: true });
+  }
+
+  const saidAloud = (): string => heard.filter((frame) => frame.type === "transcript" && frame.role === "assistant").map((frame) => frame.text).join("\n");
+
+  async function askAloud(): Promise<string> {
+    const conversationId = await conversation();
+    services.conductor.respondWithModel = async () => {
+      const text = await ask(conversationId);
+      return { text, segments: [{ kind: "text", text }], provider: "test", model: "test", elapsedMs: 1 };
+    };
+    await open(conversationId);
+    say("add an agenda view");
+    await vi.waitFor(() => expect(saidAloud()).toContain("Bạn đồng ý cài lần này hay không?"), { timeout: 20_000 });
+    services.conductor.respondWithModel = async () => ({ text: "ok", segments: [{ kind: "text", text: "ok" }], provider: "test", model: "test", elapsedMs: 1 });
+    return conversationId;
+  }
+
+  it("reads the question out and installs on a spoken yes, once only", async () => {
+    await askAloud();
+    expect(saidAloud()).toContain("Calendar Plus");
+
+    say("đồng ý");
+
+    await vi.waitFor(() => expect(installedVersions()).toEqual([VERSION]), { timeout: 20_000 });
+    await vi.waitFor(() => expect(saidAloud()).toContain("Đã cài"), { timeout: 20_000 });
+    expect(((await call("GET", "/packages/consents")).body as { consents: unknown[] }).consents).toEqual([]);
+  });
+
+  it("does not take a sentence that is not a yes, and a spoken no installs nothing", async () => {
+    await askAloud();
+
+    say("để tui nghĩ đã nha bạn");
+    await vi.waitFor(() => expect(saidAloud().split("\n").length).toBeGreaterThan(2), { timeout: 20_000 });
+    expect(installedVersions()).toEqual([]);
+
+    say("không");
+    await vi.waitFor(() => expect(saidAloud()).toContain("Đã từ chối"), { timeout: 20_000 });
+    expect(installedVersions()).toEqual([]);
   });
 });

@@ -1,3 +1,7 @@
+import { decideInstallApproval, isInstallApproval } from "../application/install-approval.ts";
+import { findInstallApprovalRequest, packageInstallDepsOf } from "../application/package-install.ts";
+import { resumeAfterGapDecision } from "../capability-gap-resume.ts";
+import { gapApprovalIds, spokenGapQuestion } from "../gap-voice.ts";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 
@@ -497,6 +501,7 @@ export async function answerSpokenSentence(
     conductor = { ...conductor };
     delete conductor.resolveProjectCorrection;
   }
+  const askedBefore = gapApprovalIds(packageInstallDepsOf(services), conversationId);
   const outcome = await handleUserMessage(clarification === undefined ? conductor : {
     ...conductor,
     composeFromIntent: async () => ({
@@ -615,6 +620,13 @@ export async function answerSpokenSentence(
       break;
     }
   }
+  // A capability gap's question lives in the inbox rather than on a card here: it is read out when this turn raised it.
+  pending ??= spokenGapQuestion(
+    packageInstallDepsOf(services),
+    conversationId,
+    askedBefore,
+    preferredAppIntentLocale(appIntentDepsFor(services), services.runtime.identity.ownerPrincipalId),
+  );
   return {
     reply,
     recordedMessages: outcome.messages.length,
@@ -741,6 +753,8 @@ export async function decideSpokenApproval(
   services: NodeServices,
   { conversationId, approvalId, decision, digest, onWidgetPerform }: SpokenApprovalInput,
 ): Promise<{ ok: boolean; message: string }> {
+  // An install is decided by the inbox's own decision, which also carries the conversation on.
+  if (isInstallApproval(services, approvalId)) return decideSpokenInstall(services, approvalId, decision, digest);
   const result = await decideApprovalForNode(services, {
     conversationId,
     approvalId,
@@ -770,6 +784,47 @@ export async function decideSpokenApproval(
   return {
     ok: true,
     message: said === undefined ? spokenApprovalDecided("granted", locale) : `${said}${spokenWidgetWords(result.widgetOutput, locale)}`,
+  };
+}
+
+/** The person's spoken yes or no to an install question, for this once and for the choice that was read out. */
+async function decideSpokenInstall(
+  services: NodeServices,
+  approvalId: string,
+  decision: "granted" | "denied",
+  digest: string,
+): Promise<{ ok: boolean; message: string }> {
+  const answer = await decideInstallApproval(packageInstallDepsOf(services), {
+    approvalId,
+    decision,
+    decidingPrincipal: {
+      principalId: services.runtime.identity.ownerPrincipalId,
+      kind: "user",
+      nodeId: services.runtime.identity.nodeId,
+    },
+    seenOperationDigest: digest,
+  });
+  const asked = findInstallApprovalRequest(services.runtime.db, services.runtime.identity.nodeId, approvalId);
+  if (asked?.gap !== undefined && answer.settled === true) {
+    const packageId = answer.ok ? answer.packageId : asked.packageId;
+    // Not awaited: the turn that follows may run for minutes, and the person's answer is already recorded.
+    void resumeAfterGapDecision(services, { approvalId, packageId, gap: asked.gap, answer }).catch((cause: unknown) => {
+      process.stderr.write(`capability gap: could not carry the conversation on: ${cause instanceof Error ? cause.message : String(cause)}\n`);
+    });
+  }
+  if (!answer.ok) return { ok: false, message: answer.message };
+  const english = preferredAppIntentLocale(appIntentDepsFor(services), services.runtime.identity.ownerPrincipalId) === "en";
+  const named = `${answer.packageId} ${answer.version}`;
+  return {
+    ok: true,
+    message:
+      answer.decision === "granted"
+        ? english
+          ? `Installed ${named}.`
+          : `Đã cài ${named}.`
+        : english
+          ? "Declined. Nothing was installed."
+          : "Đã từ chối. Chưa cài gì.",
   };
 }
 

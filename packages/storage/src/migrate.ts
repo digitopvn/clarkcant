@@ -2822,6 +2822,26 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 69,
+    name: "reach_consents",
+    // A new table an older build never reads: it asks again where this build would have gone on, which is the safe way round.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- A person's standing or per-task yes to one reach-expansion option, until they take it back. A "once" yes is the
+        -- approval itself and is not kept here.
+        CREATE TABLE reach_consents (
+          consent_id  TEXT PRIMARY KEY,
+          node_id     TEXT NOT NULL,
+          summary     TEXT NOT NULL,
+          document    TEXT NOT NULL,
+          granted_at  TEXT NOT NULL,
+          revoked_at  TEXT
+        );
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {
