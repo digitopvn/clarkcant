@@ -1,11 +1,20 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { CapabilityDescriptor, EffectCategory, Instant } from "@clarkcant/contracts";
-import { advanceResolving, applyTaskEvent, createTask, getCapability, registerCapability, updateReadiness } from "@clarkcant/core";
+import { DEFAULT_EXECUTION_POLICY_CONFIG, type CapabilityDescriptor, type EffectCategory, type Instant } from "@clarkcant/contracts";
+import {
+  advanceResolving,
+  applyTaskEvent,
+  createTask,
+  EXECUTION_POLICY_PREFERENCE_KEY,
+  getCapability,
+  registerCapability,
+  updateReadiness,
+  writeRegisteredPreference,
+} from "@clarkcant/core";
 import { allRows, getTask, listPersistentIntents } from "@clarkcant/storage";
 
 import type { CapabilityInvokeDeps } from "../src/application/capability-invoke.ts";
@@ -37,6 +46,7 @@ let calls: { ref: string; args: Record<string, unknown> }[];
 let briefs: WorkerProcessOptions["brief"][];
 let settled: { outcome: string; message: string }[];
 let conversationId: string;
+const made: string[] = [];
 
 const host = {
   serves: (ref: string) => (ref === LIST || ref === SEND ? { packageId: "com.example.notes", generationId: "gen_1" } : undefined),
@@ -124,6 +134,7 @@ afterEach(async () => {
   service?.stop();
   services.runtime.close();
   await removeTestDirectory(dir);
+  for (const folder of made.splice(0)) await removeTestDirectory(folder);
 });
 
 function create(params: Record<string, unknown>, owned: string[] = [dir]): Promise<{ text: string }> {
@@ -229,6 +240,79 @@ describe("a routine with capabilities and no folder", () => {
 
     expect(settled[0]?.outcome).toBe("succeeded");
     await removeTestDirectory(folder);
+  }, 60_000);
+
+  /** A routine over one folder it may write and one it may only read, fired once on a booted node with a model. */
+  async function writeRoutine(
+    write: { path: (folders: { out: string; kept: string }) => string },
+    effects: string[] = ["read", "local-write"],
+  ): Promise<{ out: string; kept: string }> {
+    const out = mkdtempSync(join(tmpdir(), "cc-write-routine-"));
+    const kept = mkdtempSync(join(tmpdir(), "cc-kept-routine-"));
+    made.push(out, kept);
+    await bootedPack();
+    withDispatcher(
+      { name: "write_project_file", params: { path: write.path({ out, kept }), contents: "viết rồi" } },
+      "with-model",
+      () => [out, kept],
+    );
+    await create(
+      { ...routine, folders: [{ path: out, access: "write" }, { path: kept, access: "read" }], allowedEffects: effects },
+      [out, kept],
+    );
+    await fire();
+    return { out, kept };
+  }
+
+  it("writes into the folder it was given, on a booted node", async () => {
+    const { out } = await writeRoutine({ path: () => "note.txt" });
+
+    expect(settled[0]?.outcome).toBe("succeeded");
+    expect(readFileSync(join(out, "note.txt"), "utf8")).toBe("viết rồi");
+    expect(approvals()).toBe(0);
+  }, 60_000);
+
+  it("is refused a write it was not given the effect for, before any worker", async () => {
+    const { out } = await writeRoutine({ path: () => "note.txt" }, ["read"]);
+
+    expect(settled[0]?.outcome).not.toBe("succeeded");
+    expect(settled[0]?.message).toContain("local-write");
+    expect(briefs).toEqual([]);
+    expect(existsSync(join(out, "note.txt"))).toBe(false);
+    expect(approvals()).toBe(0);
+  }, 60_000);
+
+  it("is refused, not asked about, where the policy would ask before a write", async () => {
+    const written = writeRegisteredPreference(
+      { db: services.runtime.db, now: () => AT },
+      {
+        principalId: services.runtime.identity.ownerPrincipalId,
+        key: EXECUTION_POLICY_PREFERENCE_KEY,
+        value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules: [{ effectCategory: "local-write", decision: "ask" }] },
+        source: "user",
+      },
+    );
+    expect(written.ok).toBe(true);
+    const { out } = await writeRoutine({ path: () => "note.txt" });
+
+    expect(settled[0]?.message).toContain("needs a person");
+    expect(briefs).toEqual([]);
+    expect(approvals()).toBe(0);
+    expect(existsSync(join(out, "note.txt"))).toBe(false);
+    expect(allRows<{ state: string }>(services.runtime.db, "SELECT state FROM tasks")).not.toContainEqual({ state: "waiting_approval" });
+  }, 60_000);
+
+  it.each([
+    ["the folder it may only read", (folders: { kept: string }) => join(folders.kept, "note.txt")],
+    ["a path that climbs out of its folder", () => "../cc-escaped-routine.txt"],
+  ])("cannot write %s", async (_name, path) => {
+    const folders = await writeRoutine({ path });
+
+    expect(briefs).toHaveLength(1);
+    expect(settled).toHaveLength(1);
+    expect(settled[0]?.outcome).not.toBe("succeeded");
+    expect(existsSync(join(folders.kept, "note.txt"))).toBe(false);
+    expect(existsSync(join(tmpdir(), "cc-escaped-routine.txt"))).toBe(false);
   }, 60_000);
 
   it("waits on a booted node with no model to run it", async () => {

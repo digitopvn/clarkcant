@@ -486,10 +486,10 @@ export function prepareIntentRun(
     /** The host can admit an attempt for this local timer only. This never changes registry readiness. */
     localTimerAttempt?: (task: TaskRecord) => boolean;
     /**
-     * Whether this node's built-in reader can be tried for a routine that only reads: loaded here, with a model to work
-     * it. Like the timer attempt it admits one run and never changes registry readiness.
+     * Whether this node's built-in worker can be tried for a routine: loaded here, with a model to work it. Like the
+     * timer attempt it admits one run and never changes registry readiness.
      */
-    builtInReaderAttempt?: () => boolean;
+    builtInWorkerAttempt?: (capabilityRef: CapabilityRef) => boolean;
   } = {},
 ): PreparedRun {
   const intent = getPersistentIntent(deps.db, run.intentId);
@@ -567,11 +567,9 @@ export function prepareIntentRun(
   const choose = (candidate: TaskRecord): { executionNodeId: string } | undefined => {
     if (localAttempt) return localAttempt(candidate) ? { executionNodeId: deps.nodeId } : undefined;
     if (action.executor !== undefined) return { executionNodeId: action.executor };
-    // The built-in reader is never marked usable by a boot probe, so a routine that only reads is admitted by the host.
+    // The built-in worker is never marked usable by a boot probe, so a routine is admitted to it by the host.
     return chooseCapability(deps, capabilityRef) ??
-      (capabilityRef === "project.file.read@1" && context.builtInReaderAttempt?.() === true
-        ? { executionNodeId: deps.nodeId }
-        : undefined);
+      (context.builtInWorkerAttempt?.(capabilityRef) === true ? { executionNodeId: deps.nodeId } : undefined);
   };
   // Parked on a capability that has since become usable — a worker that finished loading after the node started, most
   // often — goes back to be resolved again, rather than waiting for something that already happened.

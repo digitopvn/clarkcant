@@ -33,6 +33,10 @@ export type DispatchRefusal =
   | { code: "folder-moved"; path: string }
   /** A standing run was asked for something its envelope does not give. */
   | { code: "capability-not-given"; ref: string }
+  /** A routine's run would have had an effect the routine was not given. */
+  | { code: "effect-not-given"; category: string }
+  /** The policy would ask before a routine's run, and nobody is there to be asked. */
+  | { code: "unattended-ask"; category: string }
   | { code: "data-class"; dataClass: DataClass; model: string; checked: "model" | "every-candidate"; unread: boolean }
   | { code: "no-model" }
   | { code: "model-not-chosen"; detail: string }
@@ -95,6 +99,10 @@ export function dispatchRefusalMessage(reason: DispatchRefusal): string {
       return `stopped: ${reason.path} no longer leads where it did when the run was checked, so the run was ended; nothing it did was verified`;
     case "capability-not-given":
       return `refused: this automation was not given ${reason.ref}, so the worker was never started`;
+    case "effect-not-given":
+      return `refused: this automation was not given the ${reason.category} effect, so the worker was never started`;
+    case "unattended-ask":
+      return `refused: a ${reason.category} effect needs a person's approval under this node's execution policy, and a routine does not wait on one; the worker was never started`;
     case "root-not-owned":
       return `refused: ${reason.path} is not a root this node owns, so the worker was never started`;
     case "data-class":

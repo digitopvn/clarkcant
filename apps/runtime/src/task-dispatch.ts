@@ -40,6 +40,7 @@ import {
   decideExecution,
   decideScheduledEdit,
   executionIntentOf,
+  intentCovers,
   turnOriginOfIntent,
   getCapability,
   readExecutionPolicy,
@@ -486,10 +487,11 @@ export interface TaskDispatcher {
   /** Evaluate a local scheduled project before consuming its pending run. */
   scheduledProjectWait?: (task: TaskRecord, resume?: () => void) => ScheduledWait | "checking" | undefined;
   /**
-   * Whether the built-in reader may be tried for a routine: a worker loaded the pack on this node and there is a model
-   * to work it. Not a claim that it is authorized; each run is still held to its folders, capabilities and the policy.
+   * Whether the built-in worker may be tried for a routine: a worker loaded the pack on this node and there is a model
+   * to work it. Not a claim that it is authorized; each run is still held to its folders, effects, capabilities and the
+   * execution policy.
    */
-  builtInReaderReady?: () => boolean;
+  builtInWorkerReady?: (capabilityRef: string) => boolean;
   /**
    * Queue one task for execution, honouring the concurrency cap. Never throws: failures settle the task
    * instead. Returns whether the task was actually queued - `false` when this node refused it outright
@@ -1347,6 +1349,13 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       return;
     }
     const intent = executionIntentOf(task.origin);
+    const routine = task.origin?.kind === "persistent" && !scheduled;
+    /*
+     * A routine let run only because the built-in worker can, with no provider having answered for the capability.
+     * Nothing it may do unattended is asked about: where the policy or an unconfined command would ask, it is refused.
+     */
+    const builtInRoutine = routine &&
+      getCapability(deps.conductor, job.capabilityRef as CapabilityRef, job.executionNodeId)?.readiness.authorized !== true;
     // Who asked for this task — a turn's origin, an automation, a peer — for the activity record of what it ran.
     const askedBy = turnOriginOfIntent(task.origin);
     /** How the gate below let a browser task on; undefined when it never decided, which a browser task is refused for. */
@@ -1392,6 +1401,17 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         }
 
         /*
+         * A routine's run writes only with an effect it was given. The policy alone would not hold it to that: an
+         * autonomous node lets a write that stays on this machine through whoever asked. A timer over a local
+         * repository has its own, stricter check of the same thing.
+         */
+        if (routine && !intentCovers(intent, descriptor.effectCategory)) {
+          freeLease();
+          await refuse(job, { code: "effect-not-given", category: descriptor.effectCategory });
+          return;
+        }
+
+        /*
          * A re-dispatch of this same task after its approval was granted must not ask again — the person
          * already decided this exact operation, and asking a second time would be the node ignoring its own
          * record. Only consulted when the policy itself would otherwise ask: a grant authorizes skipping the
@@ -1432,6 +1452,12 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
             await refuse(job, { code: "guardrail-refused", reason: refusedByGuard });
             return;
           }
+        }
+
+        if (decision.kind === "ask" && builtInRoutine) {
+          freeLease();
+          await refuse(job, { code: "unattended-ask", category: descriptor.effectCategory });
+          return;
         }
 
         if (decision.kind === "ask") {
@@ -1683,17 +1709,20 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
               runId,
               ...(deps.onTaskEffect === undefined ? {} : { onEffect: () => deps.onTaskEffect?.(job.taskId) }),
             },
-            unisolated: {
-              allowed: () => taskMayRunUnisolated(deps.conductor.db, job.taskId),
-              // The worker ends here: it could do nothing but wait, holding its capability and a slot for as long as the
-              // person is away. Commands already running are left to end, which the settling below waits for.
-              waitForPermission: (asked) => {
-                if (isolation.stoppedAt !== undefined) return;
-                isolation.stoppedAt = asked;
-                const live = liveChildren.get(runId);
-                if (live !== undefined) void stopTree(live.child);
+            // Without this hook a command this computer cannot confine is refused rather than asked about.
+            ...(builtInRoutine ? {} : {
+              unisolated: {
+                allowed: () => taskMayRunUnisolated(deps.conductor.db, job.taskId),
+                // The worker ends here: it could do nothing but wait, holding its capability and a slot for as long as the
+                // person is away. Commands already running are left to end, which the settling below waits for.
+                waitForPermission: (asked) => {
+                  if (isolation.stoppedAt !== undefined) return;
+                  isolation.stoppedAt = asked;
+                  const live = liveChildren.get(runId);
+                  if (live !== undefined) void stopTree(live.child);
+                },
               },
-            },
+            }),
           });
 
     /*
@@ -2604,9 +2633,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     ...(deps.scheduledProjects ? {
       scheduledProjectWait: localWait,
     } : {}),
-    builtInReaderReady() {
+    builtInWorkerReady(capabilityRef) {
       if (!deps.conductor.db.isOpen || deps.workerModel?.available() !== true) return false;
-      const runner = getCapability(deps.conductor, READ_FILE_QUESTION.ref, deps.conductor.nodeId);
+      if (capabilityRef !== READ_FILE_QUESTION.ref && capabilityRef !== CONTROLLED_CODE_TASK.ref) return false;
+      const runner = getCapability(deps.conductor, capabilityRef as CapabilityRef, deps.conductor.nodeId);
       return runner?.providedBy === undefined && runner?.readiness.installed === true && runner.readiness.loaded &&
         Boolean(runner.readiness.lastProbeAt);
     },
