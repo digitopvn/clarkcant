@@ -43,7 +43,7 @@ import { withCalendarViewBinding } from "./calendar-binding.ts";
 import { withNoteSaveBinding } from "./note-binding.ts";
 import { loadLocalEmbedder } from "./embeddings-local.ts";
 import { readModelPool } from "./model-registry.ts";
-import { allowedDataClassesForModel } from "./model-router.ts";
+import { allowedDataClassesForModel, hasLocalModelFor } from "./model-router.ts";
 import { type NodeModelInfo, type Runtime, type RuntimeOptions, bootRuntime } from "./node.ts";
 import type { SkillCatalog } from "./composer-references.ts";
 import type { ServiceHost } from "./service-host.ts";
@@ -814,6 +814,7 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
     // What the session's model may be sent, read from the pool when the session starts.
     allowedDataClasses: (model) =>
       allowedDataClassesForModel(readModelPool(runtime.db, runtime.identity.ownerPrincipalId), model),
+    hasLocalModel: (dataClass) => hasLocalModelFor(readModelPool(runtime.db, runtime.identity.ownerPrincipalId), dataClass),
     onSessionFile: ({ sessionId, sessionFile, conversationId }) => {
       registerSessionFile(sessions, {
         sessionId,

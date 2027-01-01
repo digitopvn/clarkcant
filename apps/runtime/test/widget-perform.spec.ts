@@ -1229,6 +1229,18 @@ describe("a spoken press of an offered action", () => {
     const offered = focusedSemanticView(services.conductor, placed.instanceId)?.availableActions.find((action) => action.actionBindingId === placed.bindingId);
     expect(offered).toMatchObject({ requiresApproval: false });
   });
+
+  it.each([
+    ["a capability call", { kind: "invoke" as const, capabilityRef: "cap.sheet@1", args: {} }, false],
+    ["an action no card follows", { kind: "view" as const, operation: "view.save" as const, args: {} }, true],
+  ])("leaves the spoken question only where no card can follow: %s", (_name, proposal, asks) => {
+    const placed = placeSheet();
+    const binding = getActionBinding(services.conductor, placed.bindingId);
+    if (binding === undefined) throw new Error("the binding should exist");
+    saveActionBinding(services.conductor, { ...binding, proposal: proposal as typeof binding.proposal, requiresApproval: true });
+    const offered = focusedSemanticView(services.conductor, placed.instanceId)?.availableActions.find((action) => action.actionBindingId === placed.bindingId);
+    expect(offered).toMatchObject({ requiresApproval: asks });
+  });
 });
 
 describe("pressing a widget and answering its confirmation or approval card out loud", () => {

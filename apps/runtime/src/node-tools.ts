@@ -67,7 +67,7 @@ import { createReadJobTool } from "./read-job-tool.ts";
 import { createRequestSecretTool, type RequestSecretDeps } from "./request-secret.ts";
 import type { InteractionDeps } from "./interactions.ts";
 import { applyGuardrailConstraints, ownedResources, preflightCommand, type CommandEnvelope, type OwnedResources, preflightFailure } from "./preflight.ts";
-import type { SecretBroker } from "./secret-broker.ts";
+import { commandConsumerNote, type SecretBroker } from "./secret-broker.ts";
 import type { OperationGuardInput, OperationGuardOutcome } from "./jev-decider.ts";
 import { extractPdfText } from "./pdf-text.ts";
 import { commandDigest, runGuardedCommand, type CommandOutcome, type CommandSecret } from "./run-command.ts";
@@ -1753,7 +1753,10 @@ export function createRunCommandTool(
       if (secret !== undefined && input.broker !== undefined) {
         const executable = guarded.command.split(/\s+/)[0] ?? "";
         const built = input.broker.environmentFor({ name: secret.ref, consumer: `command:${executable}` }, secret.envVar);
-        if (!built.ok) return refused("SECRET_UNAVAILABLE", `${built.message} The command did not run.`, "Ask for the secret with request_secret, naming this command as consumer.");
+        if (!built.ok) return refused(
+          "SECRET_UNAVAILABLE", `${built.message}${commandConsumerNote(built, executable)} The command did not run.`,
+          "Ask for the secret with request_secret, naming this command as consumer.",
+        );
         env = built.env;
       }
 

@@ -13,6 +13,7 @@
 | `schema.json` | JSON Schema của một khung |
 | `rules.json` | phiên bản, giới hạn kích thước, ai được gửi loại nào, khả năng mà mỗi loại cần |
 | `scenarios/*.json` | các khung theo thứ tự, kết luận cho từng khung, đôi khi cả trạng thái cuối |
+| `text/*.json` | câu đã nói, điều bản cài đặt nghe hoặc dịch ra, và kết quả đạt hay không |
 | `manifest.json` | SHA-256 của từng tệp trên, tính với xuống dòng LF |
 
 Đây là khung của ClarkCant. Giao thức riêng của nhà cung cấp nằm trong adapter. Socket giọng nói giữa trang và node vẫn dùng các thông điệp cũ; hiện chỉ bản cập nhật ngữ cảnh theo hợp đồng này.
@@ -34,7 +35,24 @@ Chép `fixtures/realtime/v1` tại một commit cố định, kiểm tra digest 
 
 Repository này sở hữu hợp đồng. Thêm kịch bản là tương thích. Xóa hoặc đổi tên trường hay loại, siết giới hạn hoặc đổi kết luận cần một thư mục phiên bản mới. Sau một thay đổi có chủ ý, chạy `UPDATE_REALTIME_CONTRACT=1 corepack pnpm exec vitest run packages/contracts/test/realtime-conformance.spec.ts` rồi xem lại diff.
 
-Chưa có lượt kiểm tra tuân thủ trực tiếp. Fixture riêng theo nhà cung cấp, âm thanh dùng chung cho tiếng Việt và nói trộn ngôn ngữ, độ trung thực khi dịch, cùng số đo độ trễ và chi phí trên tài khoản thật chưa thuộc phiên bản 1.
+Fixture dạng văn bản kiểm ba việc: thuật ngữ kỹ thuật được giữ đúng từng chữ, không thay bằng một từ gần giống, và bản dịch giữ nguyên con số cùng ý phủ định. Mỗi tệp ghi tên phép kiểm, và [bài kiểm tuân thủ](../packages/contracts/test/realtime-conformance.spec.ts) là cách đọc tham chiếu. Chúng chỉ xét văn bản, không nói gì về chất lượng của nhà cung cấp nào.
+
+Chưa có lượt kiểm tra tuân thủ trực tiếp. Fixture riêng theo nhà cung cấp, âm thanh dùng chung cho tiếng Việt và nói trộn ngôn ngữ, cùng số đo độ trung thực, độ trễ và chi phí trên tài khoản thật chưa thuộc phiên bản 1.
+
+### Đo độ trễ và chi phí
+
+Báo số đo kèm nhà cung cấp, model, ngày, commit, số lượt, trung vị và phân vị 95. ClarkCant chưa ghi nhận số đo nào.
+
+| Trường | Ý nghĩa |
+| --- | --- |
+| `firstTranscriptMs` | từ lúc người nói dứt lời đến mẩu bản ghi lời đầu tiên |
+| `firstAudioMs` | từ lúc người nói dứt lời đến byte âm thanh đầu tiên của câu trả lời |
+| `bargeInStopMs` | từ lúc bắt đầu nói chen vào câu trả lời đến byte âm thanh cuối cùng được phát |
+| `contextAckMs` | từ lúc đưa bản cập nhật ngữ cảnh cho nhà cung cấp đến khi được xác nhận (`ms` trong log ngữ cảnh) |
+| `promptTokenCount`, `responseTokenCount`, `totalTokenCount` | đúng như nhà cung cấp báo, không ước lượng |
+| `contextBytes` | kích thước bản cập nhật ngữ cảnh (`bytes` trong log ngữ cảnh) |
+
+Lượt chạy trực tiếp phải tự bật, có thể tính phí vào tài khoản của bạn và không nằm trong `pnpm verify` hay CI. Export `GEMINI_API_KEY` rồi chạy `pnpm test:live` (lệnh này đặt `CC_LIVE_PROVIDER_TEST=1`); thiếu biến đó hoặc thiếu key thì bộ kiểm thử bị bỏ qua. Hành trình dùng micro cần thêm bản ghi âm của bạn, chỉ bằng `CC_LIVE_VOICE_WAV`. Node khởi động với `CC_VOICE_LOG_USAGE=1` ghi số token và các lần gửi ngữ cảnh ra stderr.
 
 ## Ngữ cảnh giọng nói trực tiếp
 

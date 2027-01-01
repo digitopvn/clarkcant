@@ -23,6 +23,10 @@ describe("the statusline under the composer", () => {
     expect(latestTurnMetrics([{ blocks: [] }, { blocks: [null, 7, { type: "system-card" }] }])).toBeUndefined();
   });
 
+  it("does not repeat a model already named beside the composer", () => {
+    expect(statuslineParts({ model: { id: "claude-opus-5-5" }, modelNamedElsewhere: true }, t)).toEqual(["suy nghĩ: tự động"]);
+  });
+
   it("names the model the next turn runs and its thinking level before the numbers", () => {
     expect(
       statuslineParts(

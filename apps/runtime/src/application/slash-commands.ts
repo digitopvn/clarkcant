@@ -22,7 +22,7 @@ import {
 } from "@clarkcant/contracts";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import { listAutomations, listPermissionGrants, readThinkingLevel, writeRegisteredPreference } from "@clarkcant/core";
+import { listAutomations, listPermissionGrants, readExecutionPolicy, readThinkingLevel, writeRegisteredPreference } from "@clarkcant/core";
 import { appendAuditEvent, getConversation, getTask, listConversations, listProjects } from "@clarkcant/storage";
 
 import { type PageNow, preferredAppIntentLocale } from "../app-intents.ts";
@@ -320,9 +320,30 @@ async function terminalAnswer(
   return { text: say("Đã mở terminal trong cuộc trò chuyện.", "Opened a terminal in the conversation."), extraBlocks: [card as MessageBlock] };
 }
 
+/** The rows of `/policy` that say which mode is in force, and offer the other two to the person's press. */
+function modeRows(services: SlashServices, say: Say): CommandCard["rows"] {
+  const now = readExecutionPolicy(
+    { db: services.runtime.db, now: services.conductor.now },
+    services.runtime.identity.ownerPrincipalId,
+  ).mode;
+  const modes = [
+    ["autonomous", say("Tự chủ", "Autonomous"), say("Làm luôn; chỉ hỏi khi có rủi ro đáng kể.", "Acts; asks only when a risk is material.")],
+    ["guarded", say("Có rào chắn", "Guarded"), say("Rào chắn xem xét trước những loại việc bạn đã chọn.", "Guardrails judge the classes you chose first.")],
+    ["ask", say("Hỏi trước", "Ask first"), say("Hỏi bạn trước mỗi việc có tác động.", "Asks you before every effect.")],
+  ] as const;
+  return modes.map(([mode, label, note]) => ({
+    rowId: `mode-${mode}`,
+    label,
+    note,
+    ...(mode === now
+      ? { current: true, actions: [] }
+      : { actions: [{ actionId: "switch", label: say("Chuyển", "Switch"), tone: "neutral" as const, action: { kind: "set-execution-mode" as const, mode } }] }),
+  }));
+}
+
 /**
- * `/policy`: the permissions remembered for the person, each revoked with a press. Nothing is granted from here: a
- * permission is only ever remembered from the approval card of the effect it covers.
+ * `/policy`: the mode in force, switched with a press, and the permissions remembered for the person, each revoked with
+ * a press. Nothing is granted from here: a permission is only ever remembered from the approval card of its effect.
  */
 function policyAnswer(services: SlashServices, at: () => Instant, say: Say, card: CardOf): SlashCommandAnswer {
   const grants = listPermissionGrants(services.runtime.db, services.runtime.identity.ownerPrincipalId, at());
@@ -330,7 +351,8 @@ function policyAnswer(services: SlashServices, at: () => Instant, say: Say, card
     if (subject.kind === "capability") return say(`Công cụ ${subject.capabilityRef}, với bất kỳ người nhận hay nội dung nào`, `The ${subject.capabilityRef} tool, with any recipient or content`);
     return subject.words.join(" ");
   };
-  const shown = grants.slice(0, 60);
+  const modes = modeRows(services, say);
+  const shown = grants.slice(0, 60 - modes.length);
   return {
     text:
       grants.length === 0
@@ -340,11 +362,11 @@ function policyAnswer(services: SlashServices, at: () => Instant, say: Say, card
             `${grants.length} remembered permission${grants.length === 1 ? "" : "s"}. Press "Revoke" to be asked again next time.`,
           ),
     card: card("policy", {
-      title: say("Quyền đã nhớ", "Saved permissions"),
+      title: say("Chế độ và quyền đã nhớ", "Mode and saved permissions"),
       ...(grants.length > shown.length
         ? { detail: say(`Hiện ${shown.length} quyền đầu; xem tất cả trong Cài đặt → Kiểm soát.`, `Showing the first ${shown.length}; see all in Settings → Control.`) }
         : {}),
-      rows: shown.map((grant) => ({
+      rows: [...modes, ...shown.map((grant) => ({
         rowId: grant.grantId,
         label: clip(covered(grant.subject), 300),
         note: clip(
@@ -357,8 +379,7 @@ function policyAnswer(services: SlashServices, at: () => Instant, say: Say, card
           500,
         ),
         actions: [{ actionId: "revoke", label: say("Thu hồi", "Revoke"), tone: "danger" as const, action: { kind: "revoke-permission" as const, grantId: grant.grantId } }],
-      })),
-      ...(grants.length === 0 ? { empty: say("Chưa nhớ quyền nào.", "No saved permissions.") } : {}),
+      }))],
     }),
   };
 }

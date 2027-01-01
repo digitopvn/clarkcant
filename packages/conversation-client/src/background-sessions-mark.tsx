@@ -24,6 +24,11 @@ function movedIn(before: readonly WorkEntry[], now: readonly WorkEntry[]): strin
   }))];
 }
 
+/** The conversation a piece of work was asked in, when it is not the one on screen. */
+export function askedElsewhere(entry: Pick<WorkEntry, "conversationId">, conversationId: string | undefined): string | undefined {
+  return entry.conversationId === conversationId ? undefined : entry.conversationId;
+}
+
 /**
  * The work running behind the conversation, as a mark in the header: Clark's own, and what coding agents are at or
  * wait to do.
@@ -39,8 +44,14 @@ export function BackgroundSessionsMark({
   client,
   refreshKey = 0,
   onWorkMoved,
+  conversationId,
+  onOpenConversation,
 }: {
   client: GatewayClient;
+  /** The conversation on screen, so work asked for in another one can be followed back to it. */
+  conversationId?: string | undefined;
+  /** Opens another conversation. Absent when this page may not leave the one it is in. */
+  onOpenConversation?: ((conversationId: string) => void) | undefined;
   /**
    * An agent's work ended, was stopped, or stopped waiting and began. The node has written that in the conversation it
    * was asked in, and this is how an open one hears of it.
@@ -119,21 +130,29 @@ export function BackgroundSessionsMark({
             <PutOnCanvas result={{ thing: { kind: "background-work", workId: session.sessionId } }} />
           </li>
         ))}
-        {agents.map((entry) => (
-          <li key={entry.workId} data-background-agent={entry.workId} data-background-status={entry.state}>
-            <span data-background-title="true">{entry.title}</span>
-            <span className="cc-freshness">
-              {" — "}
-              {[entry.agent, waitsForWords(entry, t) ?? t(entry.state === "queued" ? "canvas.activity.queued" : "canvas.activity.running")].join(" · ")}
-            </span>
-            <AgentWords agent={entry.agent} words={entry.lastWords} />
-            <div className="cc-card-actions">
-              <StopWork client={client} workId={entry.workId} title={entry.title} onStopped={again} />
-              {/* What still waits has nothing on the node to stand on the canvas yet. */}
-              {entry.waitsFor === undefined && <PutOnCanvas result={{ thing: { kind: "task", taskId: entry.workId } }} />}
-            </div>
-          </li>
-        ))}
+        {agents.map((entry) => {
+          const elsewhere = askedElsewhere(entry, conversationId);
+          return (
+            <li key={entry.workId} data-background-agent={entry.workId} data-background-status={entry.state}>
+              <span data-background-title="true">{entry.title}</span>
+              <span className="cc-freshness">
+                {" — "}
+                {[entry.agent, waitsForWords(entry, t) ?? t(entry.state === "queued" ? "canvas.activity.queued" : "canvas.activity.running")].join(" · ")}
+              </span>
+              <AgentWords agent={entry.agent} words={entry.lastWords} />
+              <div className="cc-card-actions">
+                <StopWork client={client} workId={entry.workId} title={entry.title} onStopped={again} />
+                {onOpenConversation !== undefined && elsewhere !== undefined && (
+                  <button type="button" className="cc-action" data-open-conversation={elsewhere} onClick={() => onOpenConversation(elsewhere)}>
+                    {t("inbox.openConversation")}
+                  </button>
+                )}
+                {/* What still waits has nothing on the node to stand on the canvas yet. */}
+                {entry.waitsFor === undefined && <PutOnCanvas result={{ thing: { kind: "task", taskId: entry.workId } }} />}
+              </div>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

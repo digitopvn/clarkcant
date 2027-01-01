@@ -820,7 +820,10 @@ export function ControlSettings({
               const askedBy = askedByKey(effect.origin);
               return (
                 <li key={`${effect.at}-${effect.description}`} data-effect-entry="true">
-                  <code>{effect.category}</code> {recentEffectText(effect, t)}
+                  <span data-effect-category={effect.category}>
+                    {effectCategoryLabels(t)[effect.category as EffectCategory] ?? effect.category}:
+                  </span>{" "}
+                  {recentEffectText(effect, t)}
                   <span className="cc-setting-desc">
                     {" "}
                     · {effect.mode}
