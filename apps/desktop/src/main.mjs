@@ -1979,6 +1979,7 @@ async function runSmokeTest(desktopContext) {
             "publishSemantic",
             "release",
             "reportPerform",
+            "resize",
             "saveState",
             "tokens",
           ]),
