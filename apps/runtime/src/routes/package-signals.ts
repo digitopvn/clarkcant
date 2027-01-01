@@ -56,7 +56,8 @@ export function handlePackageSignalRoute(deps: PackageSignalRouteDeps): GatewayR
     { db: runtime.db, nodeId: runtime.identity.nodeId, dataDir: runtime.dataDir },
     packageId,
   ).find((candidate) => candidate.facetId === facetId);
-  if (source === undefined) return unknown();
+  // A polled source takes no delivery: nothing it says could be checked.
+  if (source === undefined || source.document.verify === undefined) return unknown();
 
   const adapter = createDeclaredAdapter(source, deps.at);
   const delivery: SourceDelivery = { headers: request.headers, rawBody: request.rawBody ?? Buffer.from(request.body, "utf8") };

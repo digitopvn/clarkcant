@@ -33,6 +33,29 @@ export const SIGNAL_SOURCE_TIMESTAMP_TOLERANCE_SECONDS = 300;
 
 const headerNameSchema = z.string().regex(/^[A-Za-z0-9-]{1,64}$/);
 
+/** How often a polled source is asked, when it does not say. */
+export const SIGNAL_SOURCE_POLL_SECONDS = 300;
+
+/**
+ * A source the node asks rather than one that delivers to it: a URL answering JSON, and where its list of events is.
+ * The URL's origin has to be one the facet declares, so what the package reaches is shown before it is installed.
+ */
+const pollSchema = z.strictObject({
+  url: z.string().max(2000).refine((value) => {
+    try {
+      const url = new URL(value);
+      return url.username === "" && url.password === "" && url.hash === "";
+    } catch {
+      return false;
+    }
+  }, "a URL without credentials or a fragment"),
+  /** The field holding the list of events; absent when the answer is the list. */
+  items: fieldPathSchema.optional(),
+  intervalSeconds: z.number().int().min(60).max(86_400).default(SIGNAL_SOURCE_POLL_SECONDS),
+  /** The header the person's key is sent in, when the source needs one. */
+  auth: z.strictObject({ header: headerNameSchema, prefix: z.string().max(16).default("Bearer ") }).optional(),
+});
+
 export const signalSourceDocumentSchema = z.strictObject({
   schemaVersion: z.literal(SIGNAL_SOURCE_SCHEMA_VERSION),
   /** How a delivery proves it came from whoever holds the shared secret: HMAC over the exact bytes of the body. */
@@ -54,7 +77,8 @@ export const signalSourceDocumentSchema = z.strictObject({
         signedPrefix: z.string().max(16).default(""),
       })
       .optional(),
-  }),
+  }).optional(),
+  poll: pollSchema.optional(),
   event: z.strictObject({
     /** The sender's own id for the event. Read from the signed body, so a resend is recorded once. */
     id: fieldPathSchema,
@@ -75,5 +99,8 @@ export const signalSourceDocumentSchema = z.strictObject({
     /** A field whose value marks an event Clark's own work caused, which standing requests then ignore. */
     selfGenerated: z.strictObject({ path: fieldPathSchema, equals: z.array(z.string().max(200)).min(1).max(16) }).optional(),
   }),
+}).refine((document) => (document.verify === undefined) !== (document.poll === undefined), {
+  message: "a source says how a delivery is verified (verify) or where it is polled (poll), one of the two",
+  path: ["verify"],
 });
 export type SignalSourceDocument = z.infer<typeof signalSourceDocumentSchema>;

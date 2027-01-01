@@ -93,6 +93,11 @@ export interface NoticeText {
     tokenRefused: (secretName: string, repository: string, status: number) => string;
     refused: (repository: string, status: number) => string;
   };
+  /** A package's polled signal source that keeps failing. */
+  signalPolling: {
+    title: (source: string) => string;
+    keepsFailing: (source: string, failures: number, reason: string) => string;
+  };
   /** What a start found out about the node's data folder (`data-folder-notices.ts`). No `command` is one too long to show. */
   dataFolder: {
     restoreFinished: { title: string; body: (before: string | undefined) => string };
@@ -265,6 +270,11 @@ const VI: NoticeText = {
     interrupted: (what) =>
       `Việc ${what} của gói bị gián đoạn khi Clark khởi động lại. Gói có thể đã làm xong một phần; ` +
       "hãy xem lại trước khi thử lại.",
+  },
+  signalPolling: {
+    title: (source) => `Chưa hỏi được nguồn ${source}`,
+    keepsFailing: (source, failures, reason) =>
+      `Chưa đọc được sự kiện từ ${source} sau ${String(failures)} lần thử (${reason}). Clark vẫn thử lại, thưa dần. Nếu nguồn cần khóa, hãy nói với Clark để lưu lại khóa.`,
   },
   githubPolling: {
     title: (repository) => `Chưa theo dõi được ${repository}`,
@@ -485,6 +495,11 @@ const EN: NoticeText = {
     interrupted: (what) =>
       `${opening(what)} was interrupted when Clark restarted. The package may have finished part of it; ` +
       "review it before retrying.",
+  },
+  signalPolling: {
+    title: (source) => `Cannot poll ${source} yet`,
+    keepsFailing: (source, failures, reason) =>
+      `Could not read events from ${source} after ${String(failures)} ${failures === 1 ? "try" : "tries"} (${reason}). Clark keeps trying, less and less often. If the source needs a key, ask Clark to save it again.`,
   },
   githubPolling: {
     title: (repository) => `Cannot watch ${repository} yet`,

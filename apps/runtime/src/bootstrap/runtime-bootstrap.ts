@@ -32,6 +32,7 @@ import { followUpWorkSource, releaseFollowUps } from "../coding-agents/follow-up
 import { releaseIsolationWaiters } from "../isolation-release.ts";
 import { appendHostReply } from "../routes/conversations.ts";
 import { createGithubPolling } from "../github-polling.ts";
+import { createPackageSignalPolling, pollAll } from "../package-signal-polling.ts";
 import { tellNoticeTurnedDown } from "../peer-notices.ts";
 import { tellSkipped, tellStuck } from "../peer-skip.ts";
 import { watchPeerOutages } from "../peer-outage.ts";
@@ -447,7 +448,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
    */
   deps.services.automation = startAutomationService(
     deps.services,
-    sessionFixture ? {} : { pollSignals: createGithubPolling(deps.services).pollDue },
+    sessionFixture ? {} : { pollSignals: pollAll(createGithubPolling(deps.services), createPackageSignalPolling(deps.services)) },
   );
 
   /*

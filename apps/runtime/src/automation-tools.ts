@@ -529,7 +529,18 @@ function packageSignalSetup(deps: AutomationToolDeps, topic: string): string {
     return `No installed package yields ${topic}, so nothing will arrive for it. ` +
       (topics.length === 0 ? "No installed package declares a signal source." : `Installed topics: ${topics.join(", ")}.`);
   }
-  const { header, prefix, timestamp } = source.document.verify;
+  const { poll, verify } = source.document;
+  if (verify === undefined) {
+    const asked =
+      `This node asks ${new URL(poll?.url ?? "http://unknown.invalid").origin} for it about every ` +
+      `${String(Math.round((poll?.intervalSeconds ?? 0) / 60))} minutes; events already listed the first time are not taken as new.`;
+    if (poll?.auth === undefined || hasSecret(deps.db, deps.principalId, source.secretName)) return asked;
+    return (
+      `${asked} It needs a key, and nothing is asked until there is one: call request_secret with name ` +
+      `"${source.secretName}", secretKind "token", consumer "${source.consumer}".`
+    );
+  }
+  const { header, prefix, timestamp } = verify;
   const signed =
     timestamp === undefined
       ? "the exact body"

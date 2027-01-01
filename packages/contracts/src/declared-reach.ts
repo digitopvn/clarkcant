@@ -61,6 +61,8 @@ export interface ReachFacet {
   egress?: ServiceEgress | undefined;
   browserTokens?: BrowserTokens | undefined;
   connection?: ServiceConnectionRequirement | undefined;
+  /** A polled signal source's origins. */
+  origins?: readonly { origin: string; purpose: string }[] | undefined;
 }
 
 /** Sorted by a key and with repeats removed, so two lists of the same items compare equal. */
@@ -127,6 +129,9 @@ export function declaredReachOf(manifest: { facets: readonly ReachFacet[] }): De
         scopes: facet.connection.scopes,
         endpoints: facet.connection.endpoints,
       });
+    }
+    if (facet.kind === "signal-source" && facet.origins !== undefined) {
+      for (const entry of facet.origins) reach.origins.push({ origin: entry.origin, purpose: entry.purpose });
     }
     if (facet.kind === "ui" && facet.browserTokens !== undefined) reach.browserTokens.push(...facet.browserTokens.providers);
   }

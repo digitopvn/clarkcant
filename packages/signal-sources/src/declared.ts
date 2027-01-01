@@ -82,6 +82,7 @@ export function createDeclaredAdapter(source: DeclaredSource, clock: () => strin
   return {
     provider: PACKAGE_PROVIDER,
     verify(delivery, secret) {
+      if (verify === undefined) return { ok: false, reason: "this source is polled, so nothing delivers to it" };
       const signature = headerValue(delivery.headers, verify.header);
       const { timestamp } = verify;
       if (timestamp === undefined) return verifySha256Signature(delivery.rawBody, signature, secret, verify.header, verify.prefix);

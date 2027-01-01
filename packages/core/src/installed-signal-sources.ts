@@ -49,7 +49,7 @@ export function installedSignalSources(input: {
     const problem = (message: string): void => {
       problems.push({ facetId: facet.id, message: `signal source ${facet.id}: ${message}` });
     };
-    if (facet.ingress !== "webhook") {
+    if (facet.ingress !== "webhook" && facet.ingress !== "poll") {
       problem(`this node does not host ${facet.ingress} sources yet`);
       continue;
     }
@@ -72,6 +72,15 @@ export function installedSignalSources(input: {
     const read = signalSourceDocumentSchema.safeParse(json);
     if (!read.success) {
       problem(read.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; "));
+      continue;
+    }
+    if (facet.ingress === "webhook" ? read.data.verify === undefined : read.data.poll === undefined) {
+      problem(`a ${facet.ingress} source needs ${facet.ingress === "webhook" ? "verify" : "poll"}`);
+      continue;
+    }
+    const polled = read.data.poll === undefined ? undefined : new URL(read.data.poll.url).origin;
+    if (polled !== undefined && facet.origins?.some((entry) => entry.origin === polled) !== true) {
+      problem(`${polled} is not an origin this source declared`);
       continue;
     }
     sources.push({ facetId: facet.id, document: read.data });

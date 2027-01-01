@@ -196,8 +196,8 @@ export type InstructionsFacet = z.infer<typeof instructionsFacetSchema>;
 
 /**
  * A source of signals the package describes (`signal-source.ts`): how a delivery arrives, and in `entry` how the host
- * verifies and reads it. Declarative: the host does the receiving and nothing of the package runs, so the source reaches
- * nothing and can only yield Signals. Only `webhook` is hosted today; a source declaring another mode is accepted and
+ * verifies and reads it. Declarative: the host does the receiving or asking and nothing of the package runs, so the
+ * source can only yield Signals. `webhook` and `poll` are hosted; a source declaring another mode is accepted and
  * reported as not hosted by this node.
  */
 export const signalSourceFacetSchema = z.strictObject({
@@ -206,6 +206,8 @@ export const signalSourceFacetSchema = z.strictObject({
   entry: packagePathSchema,
   isolation: z.literal("declarative"),
   ingress: ingressModeSchema,
+  /** The origins a `poll` source is asked at: what this facet reaches. A `webhook` source reaches nothing. */
+  origins: z.array(z.strictObject({ origin: networkOriginSchema, purpose: z.string().min(1).max(300) })).min(1).max(4).optional(),
 });
 export type SignalSourceFacet = z.infer<typeof signalSourceFacetSchema>;
 
