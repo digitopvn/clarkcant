@@ -14,6 +14,7 @@ import {
   type WaitingItem,
 } from "@clarkcant/contracts";
 import {
+  askedAgain,
   decideApproval,
   devConsentScopeOf,
   installedSignalSources,
@@ -407,6 +408,10 @@ export async function decideInstallApproval(
   if (input.decision === "denied") {
     audit("denied");
     return { settled: true, ok: true, decision: "denied", packageId: asked.packageId, version: asked.version };
+  }
+  // Before the install: it can start a service that resumes what waited, ahead of this answer's own follow-up.
+  if (plan?.taskId !== undefined) {
+    askedAgain({ db: runtime.db, nodeId: runtime.identity.nodeId, now: () => nowInstant(), newId: conductor.newId }, plan.taskId);
   }
 
   const installed = await installPackage(

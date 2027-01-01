@@ -107,7 +107,7 @@ async function resumeParkedTask(
   let why: Unready | undefined;
   if (answer.ok && answer.decision === "granted") {
     await services.serviceHost?.reconcile();
-    if (resumeTasksWaitingOnCapability(services, { asked: gap.plan.taskId }).some((task) => task.conversationId === gap.conversationId)) return;
+    if (resumeTasksWaitingOnCapability(services).some((task) => task.conversationId === gap.conversationId)) return;
     why = await unready(services, answer);
     // The service may have come up while it was being looked at, and taken the task with it.
     if (gap.plan.taskId !== undefined && getTask(services.runtime.db, gap.plan.taskId)?.state !== "waiting_capability") return;

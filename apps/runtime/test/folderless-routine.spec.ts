@@ -8,6 +8,7 @@ import { DEFAULT_EXECUTION_POLICY_CONFIG, type CapabilityDescriptor, type Effect
 import {
   advanceResolving,
   applyTaskEvent,
+  askedAgain,
   clearEmergencyStop,
   createTask,
   EXECUTION_POLICY_PREFERENCE_KEY,
@@ -535,7 +536,8 @@ describe("work that parked while nothing could run it", () => {
     const answered = parkedTask("2026-01-01T00:00:00.000Z" as Instant);
     const started = arrives();
 
-    resumeTasksWaitingOnCapability(services, { asked: answered });
+    askedAgain({ db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: () => services.conductor.now(), newId: services.conductor.newId }, answered);
+    resumeTasksWaitingOnCapability(services);
 
     expect(started).toEqual([answered]);
     expect(getTask(services.runtime.db, old)?.state).toBe("cancelled");

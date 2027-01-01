@@ -18,9 +18,10 @@ import {
 } from "@clarkcant/contracts";
 import { EXECUTION_POLICY_PREFERENCE_KEY, advanceResolving, applyTaskEvent, createTask, digestOfDirectory, registerCapability, writeRegisteredPreference } from "@clarkcant/core";
 import { CONTROLLED_CODE_TASK } from "@clarkcant/project-work";
-import { allRows, latestMessages } from "@clarkcant/storage";
+import { allRows, getTask, latestMessages } from "@clarkcant/storage";
 
 import { packageInstallDepsOf } from "../src/application/package-install.ts";
+import { resumeTasksWaitingOnCapability } from "../src/capability-waiters.ts";
 import { attachNodeVoice } from "../src/bootstrap/voice-bootstrap.ts";
 import { raiseGapsForParkedTasks } from "../src/gap-parked-tasks.ts";
 import { FixtureLiveAdapter } from "../src/test-support/voice-fixture.ts";
@@ -573,15 +574,16 @@ describe("how long a yes lasts, and the other choices", () => {
 describe("a background task parked on a capability", () => {
   const CAPABILITY = capabilityRefSchema.parse(`${PACKAGE_ID}.agenda@1`);
 
-  async function park(): Promise<{ conversationId: string; taskId: string }> {
+  async function park(at?: Instant): Promise<{ conversationId: string; taskId: string }> {
     const conversationId = await conversation();
-    const task = createTask(services.conductor, {
+    const conductor = at === undefined ? services.conductor : { ...services.conductor, now: () => at };
+    const task = createTask(conductor, {
       conversationId: conversationId as never,
       goal: "Send me next week's agenda",
       principal: { principalId: services.runtime.identity.ownerPrincipalId, kind: "user", nodeId: services.runtime.identity.nodeId } as never,
     });
-    applyTaskEvent(services.conductor, task.taskId, "resolve.start");
-    advanceResolving(services.conductor, task.taskId, { kind: "needs-capability", capabilityRef: CAPABILITY });
+    applyTaskEvent(conductor, task.taskId, "resolve.start");
+    advanceResolving(conductor, task.taskId, { kind: "needs-capability", capabilityRef: CAPABILITY });
     return { conversationId, taskId: task.taskId };
   }
 
@@ -689,6 +691,37 @@ describe("a background task parked on a capability", () => {
     await raiseGapsForParkedTasks(services);
     await raiseGapsForParkedTasks(services);
     expect(ran).toEqual([parked.taskId]);
+  });
+
+  it("runs a task that waited more than a day after the yes, though the package's start resumes waiters first", async () => {
+    const ran: string[] = [];
+    services.conductor.runTask = ({ taskId }) => void ran.push(taskId);
+    // As the node boots it: a service that starts resumes what waited, before the answer's own follow-up runs.
+    services.serviceHost = {
+      reconcile: async () => {
+        registerCapability(
+          { db: services.runtime.db, nodeId: services.runtime.identity.nodeId },
+          {
+            ...CONTROLLED_CODE_TASK,
+            ref: CAPABILITY,
+            executionNodeId: services.runtime.identity.nodeId as never,
+            summary: "Read the agenda.",
+            effectCategory: "read",
+            readiness: CONTROLLED_CODE_TASK.readiness,
+          } as never,
+        );
+        resumeTasksWaitingOnCapability(services);
+      },
+      status: () => [],
+    } as unknown as NonNullable<NodeServices["serviceHost"]>;
+    const parked = await park(new Date(Date.now() - 25 * 60 * 60_000).toISOString() as Instant);
+    await raiseGapsForParkedTasks(services);
+    const item = await onlyQuestion();
+
+    await decide(item.approvalId, "granted");
+
+    await vi.waitFor(() => expect(ran).toEqual([parked.taskId]), { timeout: 20_000 });
+    expect(getTask(services.runtime.db, parked.taskId)?.state).not.toBe("cancelled");
   });
 
   it("says the task stays waiting after a no", async () => {

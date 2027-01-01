@@ -1,15 +1,39 @@
 import type { CapabilityRef, TaskRecord } from "@clarkcant/contracts";
-import { listTasksWaitingOnCapability } from "@clarkcant/storage";
+import { getTask, listTasksWaitingOnCapability, pendingIntentRuns } from "@clarkcant/storage";
 
 import { canRunHere, parkedTooLong, waiterRunner } from "./automation.ts";
 import type { ConductorDeps } from "./conductor.ts";
-import { advanceResolving, applyTaskEvent, cancelTask } from "./task-service.ts";
+import { advanceResolving, applyTaskEvent, cancelTask, type TaskServiceDeps } from "./task-service.ts";
 
 export interface ResumedTask {
   taskId: string;
   conversationId: string;
   capabilityRef: string;
   executionNodeId: string;
+}
+
+/**
+ * The person has just said yes to what a parked task was waiting for, so its wait counts from now.
+ *
+ * Written on the task itself, before anything is installed: installing can start a service that resumes waiters before
+ * the answer's own follow-up runs, and every path to running it reads this same time. For a routine it is the newest
+ * parked run that is marked, since that is the only one of its runs that is ever run.
+ */
+export function askedAgain(deps: TaskServiceDeps, taskId: string): void {
+  let task = getTask(deps.db, taskId);
+  if (task?.origin?.kind === "persistent") {
+    const intentId = task.origin.intentId;
+    const newest = pendingIntentRuns(deps.db)
+      .filter((run) => run.intentId === intentId && getTask(deps.db, run.taskId)?.state === "waiting_capability")
+      .at(-1);
+    task = newest === undefined ? task : getTask(deps.db, newest.taskId);
+  }
+  const capabilityRef = task?.waitingCapabilityRef as CapabilityRef | undefined;
+  if (task?.state !== "waiting_capability" || capabilityRef === undefined) return;
+  // Parked again by the ordinary moves, in one synchronous step.
+  applyTaskEvent(deps, task.taskId, "capability.ready");
+  applyTaskEvent(deps, task.taskId, "resolve.start");
+  advanceResolving(deps, task.taskId, { kind: "needs-capability", capabilityRef });
 }
 
 /**
@@ -26,15 +50,15 @@ export interface ResumedTask {
  * only on this node's own capability: it runs here or not at all.
  *
  * `onResume` is called before the runner starts, so what it says reaches the conversation ahead of the run's report.
- * A task that has been parked for more than a day is closed instead of run, and handed to `onSkip`, unless it is the
- * one the person just answered a question for (`asked`).
+ * A task that has been parked for more than a day is closed instead of run, and handed to `onSkip` (`askedAgain`
+ * restarts that wait).
  *
  * A node with no runner moves nothing: a task dispatched to nobody would sit there claiming to run.
  */
 export function resumeCapabilityWaiters(
   deps: ConductorDeps,
   onResume?: (task: ResumedTask) => void,
-  options: { asked?: string | undefined; onSkip?: (task: TaskRecord) => void } = {},
+  onSkip?: (task: TaskRecord) => void,
 ): ResumedTask[] {
   const runTask = deps.runTask;
   if (runTask === undefined) return [];
@@ -50,8 +74,8 @@ export function resumeCapabilityWaiters(
           : undefined
         : waiterRunner(deps, task, capabilityRef);
     if (chosen === undefined) continue;
-    if (task.taskId !== options.asked && parkedTooLong(task, deps.now())) {
-      if (cancelTask(deps, task.taskId).ok) options.onSkip?.(task);
+    if (parkedTooLong(task, deps.now())) {
+      if (cancelTask(deps, task.taskId).ok) onSkip?.(task);
       continue;
     }
     if (!applyTaskEvent(deps, task.taskId, "capability.ready").ok) continue;

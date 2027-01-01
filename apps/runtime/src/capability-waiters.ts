@@ -19,7 +19,7 @@ import type { NodeServices } from "./services.ts";
  */
 export function resumeTasksWaitingOnCapability(
   services: Pick<NodeServices, "runtime" | "conductor" | "search" | "peerDelivery">,
-  input: { now?: () => Instant; asked?: string | undefined } = {},
+  input: { now?: () => Instant } = {},
 ): ResumedTask[] {
   const now = input.now ?? ((): Instant => new Date().toISOString() as Instant);
   const { runtime, conductor } = services;
@@ -46,7 +46,7 @@ export function resumeTasksWaitingOnCapability(
       { taskId: task.taskId, state: "running", message: "what the task was waiting for is ready", capabilityRef: task.capabilityRef },
     );
     toPeers ||= told;
-  }, { asked: input.asked, onSkip: (task) => skipped.push(task) });
+  }, (task) => skipped.push(task));
   for (const task of skipped) {
     // Nothing for a task no peer handed over.
     const told = reportDelegatedOutcome(

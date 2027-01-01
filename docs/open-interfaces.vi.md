@@ -114,7 +114,7 @@ có thể thay đổi. Phần cốt lõi của bề mặt ổn định là:
 | GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=&kind=project` | – những gì ô soạn tin gợi ý sau `/` hoặc `@` |
 | POST | `/stop` | – dừng khẩn cấp |
 
-Một việc tự động trong `GET /automations` có thể mang `schedule.calendar` (`rrule`, `timezone`, `startAt`, `endAt`, `misfire`, `jitterMinutes`; lịch theo chu kỳ cũng có thể mang `jitterMinutes`) và `envelope` (`resources`, `allowedEffects`, `executor.nodeIds`, `deliveryTargets` loại `inbox` hoặc `channel`, và `connections` cho loại sau): xem [system-architecture.vi.md](system-architecture.vi.md).
+Một việc tự động trong `GET /automations` có thể mang `schedule.calendar` (`rrule`, `timezone`, `startAt`, `endAt`, `misfire`, `jitterMinutes`; lịch theo chu kỳ cũng có thể mang `jitterMinutes`) và `envelope` (`resources`, `allowedEffects`, `executor.nodeIds`, `deliveryTargets` loại `inbox` hoặc `channel`, và `connections` cho loại sau): xem [system-architecture.vi.md](system-architecture.vi.md). Mỗi phần tử của `recentRuns` có `state` là `pending`, `started`, `reminded`, `failed` hoặc `skipped`; `skipped` là lần chạy đang chờ được đóng mà không chạy, không phải thất bại.
 
 Một tin nhắn mang tối đa 20.000 ký tự (đơn vị UTF-16). Tin dài hơn bị từ chối với `413 MESSAGE_TOO_LONG` và không phần
 nào được lưu: node không bao giờ cắt tin nhắn. Phần mô tả trong lệnh `/report` gõ tay mang tối đa 4.000 ký tự.

@@ -113,7 +113,7 @@ The core of the stable surface is:
 | GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=&kind=project` | – what the composer offers after `/` or `@` |
 | POST | `/stop` | – emergency stop |
 
-An automation in `GET /automations` may carry `schedule.calendar` (`rrule`, `timezone`, `startAt`, `endAt`, `misfire`, `jitterMinutes`; an interval schedule may carry `jitterMinutes` too) and `envelope` (`resources`, `allowedEffects`, `executor.nodeIds`, `deliveryTargets` of kind `inbox` or `channel`, and `connections` for the latter): see [system-architecture.md](system-architecture.md).
+An automation in `GET /automations` may carry `schedule.calendar` (`rrule`, `timezone`, `startAt`, `endAt`, `misfire`, `jitterMinutes`; an interval schedule may carry `jitterMinutes` too) and `envelope` (`resources`, `allowedEffects`, `executor.nodeIds`, `deliveryTargets` of kind `inbox` or `channel`, and `connections` for the latter): see [system-architecture.md](system-architecture.md). Each entry of `recentRuns` has a `state` of `pending`, `started`, `reminded`, `failed` or `skipped`; `skipped` is a parked run closed without being run, which is not a failure.
 
 A message carries at most 20,000 characters (UTF-16 units). A longer one is refused with `413 MESSAGE_TOO_LONG` and
 nothing of it is stored: the node never cuts a message. The description in a typed `/report` may carry at most 4,000.
