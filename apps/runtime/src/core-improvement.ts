@@ -380,6 +380,9 @@ export type FeedbackHandoff =
   | { ok: false; code: "unknown-task" | "no-agent" | "no-checkout" | "no-pull-request" | "closed" | "unchecked" | "nothing-said" | "no-branch" | "already-working" }
   | { ok: false; code: "agent-refused"; why: string };
 
+/** Improvements whose fix is being started right now, so that the command sent twice starts one. */
+const startingFix = new Set<string>();
+
 /**
  * Send what reviewers and checks said about an improvement's pull request back to a coding agent, on the owner's own
  * command. The words are quoted as outside text and give nothing: the run keeps the agent inside its own limits at the
@@ -407,51 +410,57 @@ export async function handFeedbackToAgent(
   const open = allRows<{ state: TaskState }>(
     db, "SELECT state FROM tasks WHERE json_extract(origin, '$.coreImprovement.followUpOf') = ?", rootId,
   ).some(({ state }) => !isTerminal(state));
-  if (open) return { ok: false, code: "already-working" };
-
-  const wanted = (input.agent ?? root.origin.codingAgent?.runtimeId ?? "").trim().toLowerCase();
-  const agent = input.host.agents.find(({ adapter }) =>
-    [adapter.runtimeId, adapter.displayName, ...adapter.spokenNames].some((name) => name.toLowerCase() === wanted));
-  if (agent === undefined) return { ok: false, code: "no-agent" };
-
-  const checkouts = clarkCheckouts(services, input.readRemote ?? readOriginRemote);
-  const checkout = checkouts[0];
-  if (checkout === undefined || checkouts.length > 1) return { ok: false, code: "no-checkout" };
-
-  const branch = managedBranchFor(rootId);
-  const feedback = await readPullRequestFeedback({
-    repository: improvement.repository, branch, env: input.env, ...(input.gh === undefined ? {} : { run: input.gh }),
-  });
-  if (feedback.kind !== "found") return { ok: false, code: feedback.kind === "none" ? "no-pull-request" : "unchecked" };
-  if (feedback.state !== "OPEN") return { ok: false, code: "closed" };
-  if (feedback.said.length === 0 && feedback.failedChecks.length === 0) return { ok: false, code: "nothing-said" };
-
-  const signal = AbortSignal.timeout(60_000);
-  const target = await resolveBranch(checkout, { said: "", asked: "", signal });
-  if (!("head" in target)) return { ok: false, code: "no-branch" };
-  const env = commandEnvironment({});
-  let head: string;
+  if (open || startingFix.has(rootId)) return { ok: false, code: "already-working" };
+  // Reserved before the first await: the task that would show this fix as open is made only after GitHub and git answer.
+  startingFix.add(rootId);
   try {
-    const git = withSshAgent(input.git ?? runGit);
-    const run = (...args: string[]): Promise<string> => git(args, checkout.path, env);
-    await fetchPublicBase(run);
-    head = await fetchBranch(run, branch);
-  } catch {
-    return { ok: false, code: "no-branch" };
+
+    const wanted = (input.agent ?? root.origin.codingAgent?.runtimeId ?? "").trim().toLowerCase();
+    const agent = input.host.agents.find(({ adapter }) =>
+      [adapter.runtimeId, adapter.displayName, ...adapter.spokenNames].some((name) => name.toLowerCase() === wanted));
+    if (agent === undefined) return { ok: false, code: "no-agent" };
+
+    const checkouts = clarkCheckouts(services, input.readRemote ?? readOriginRemote);
+    const checkout = checkouts[0];
+    if (checkout === undefined || checkouts.length > 1) return { ok: false, code: "no-checkout" };
+
+    const branch = managedBranchFor(rootId);
+    const feedback = await readPullRequestFeedback({
+      repository: improvement.repository, branch, env: input.env, ...(input.gh === undefined ? {} : { run: input.gh }),
+    });
+    if (feedback.kind !== "found") return { ok: false, code: feedback.kind === "none" ? "no-pull-request" : "unchecked" };
+    if (feedback.state !== "OPEN") return { ok: false, code: "closed" };
+    if (feedback.said.length === 0 && feedback.failedChecks.length === 0) return { ok: false, code: "nothing-said" };
+
+    const signal = AbortSignal.timeout(60_000);
+    const target = await resolveBranch(checkout, { said: "", asked: "", signal });
+    if (!("head" in target)) return { ok: false, code: "no-branch" };
+    const env = commandEnvironment({});
+    let head: string;
+    try {
+      const git = withSshAgent(input.git ?? runGit);
+      const run = (...args: string[]): Promise<string> => git(args, checkout.path, env);
+      await fetchPublicBase(run);
+      head = await fetchBranch(run, branch);
+    } catch {
+      return { ok: false, code: "no-branch" };
+    }
+    const taskId = agentTaskId([nodeId, input.conversationId, rootId, input.at]);
+    const started = await launch(
+      { services, host: input.host, conversationId: input.conversationId, messageId: input.messageId, signal, owner: services.runtime.identity.ownerPrincipalId },
+      {
+        agent, path: checkout.path, goal: feedbackBrief({ url: feedback.url, evidence: evidenceOf(root.task.goal), feedback }),
+        head, pinnedBranch: target.pinnedBranch, taskId, posture: "restricted",
+        improvement: { hypothesisId: improvement.hypothesisId, repository: improvement.repository, followUpOf: taskIdSchema.parse(rootId) },
+      },
+    );
+    if (!started.ok) return { ok: false, code: "agent-refused", why: started.why ?? "" };
+    return {
+      ok: true, taskId, agent: agent.adapter.displayName, url: feedback.url, branch, entries: feedback.said.length,
+      failedChecks: feedback.failedChecks.length, leftOut: feedback.leftOut,
+      ...(started.notice === undefined ? {} : { notice: started.notice }),
+    };
+  } finally {
+    startingFix.delete(rootId);
   }
-  const taskId = agentTaskId([nodeId, input.conversationId, rootId, input.at]);
-  const started = await launch(
-    { services, host: input.host, conversationId: input.conversationId, messageId: input.messageId, signal, owner: services.runtime.identity.ownerPrincipalId },
-    {
-      agent, path: checkout.path, goal: feedbackBrief({ url: feedback.url, evidence: evidenceOf(root.task.goal), feedback }),
-      head, pinnedBranch: target.pinnedBranch, taskId, posture: "restricted",
-      improvement: { hypothesisId: improvement.hypothesisId, repository: improvement.repository, followUpOf: taskIdSchema.parse(rootId) },
-    },
-  );
-  if (!started.ok) return { ok: false, code: "agent-refused", why: started.why ?? "" };
-  return {
-    ok: true, taskId, agent: agent.adapter.displayName, url: feedback.url, branch, entries: feedback.said.length,
-    failedChecks: feedback.failedChecks.length, leftOut: feedback.leftOut,
-    ...(started.notice === undefined ? {} : { notice: started.notice }),
-  };
 }
