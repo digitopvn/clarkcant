@@ -30,6 +30,13 @@ export function AddPhone({ client, openAt, onUsed }: { client: GatewayClient; op
   const [copied, setCopied] = useState<Copied | undefined>(undefined);
   const [stuck, setStuck] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
+  const focusOpener = useRef(false);
+  // Once the button is back on the page: a frame asked for earlier can run before it is drawn.
+  useEffect(() => {
+    if (link !== undefined || !focusOpener.current) return;
+    focusOpener.current = false;
+    opener.current?.focus();
+  }, [link]);
 
   const used = useRef(onUsed);
   useEffect(() => {
@@ -86,10 +93,10 @@ export function AddPhone({ client, openAt, onUsed }: { client: GatewayClient; op
     setStuck(false);
     try {
       const state = await client.withdrawPhoneLink(link.ref);
+      focusOpener.current = true;
       setLink(undefined);
       setOutcome(state === "waiting" ? "failed" : state);
       if (state === "used") onUsed();
-      requestAnimationFrame(() => opener.current?.focus());
     } catch {
       // Still good, so still shown: hiding it would say a phone can no longer come in with it.
       setStuck(true);
