@@ -436,6 +436,17 @@ describe("work nobody asked for in the conversation names what it may touch", ()
     }
     expect(settled[0]).toContain("not a root this node owns");
     expect(given).toEqual([[join(owned, "shared")]]);
+
+    // A folder allowed for reading and since swapped for a link is not a way to what lies below where it leads.
+    mkdirSync(join(owned, "private", "sub"));
+    const below = dispatchedTask(conductor, runtime.identity.nodeId, {
+      origin: { kind: "delegated", principalId: "user_test", peerNodeId: "node_peer", delegationId: "del_1", allowedCategories: [] } as IntentOrigin,
+      resources: [{ kind: "folder", path: join(owned, "swapped", "sub"), access: "read" }],
+    });
+    dispatcher.dispatch({ taskId: below.taskId, capabilityRef: "project.file.read@1", executionNodeId: runtime.identity.nodeId });
+    await waitUntil(() => settled.length > 2, 5_000);
+    expect(settled[2]).toContain("not a root this node owns");
+    expect(given).toHaveLength(1);
   });
 
   it("makes a standing run's worktree where a repository link was checked to lead, only inside what the node owns", async () => {
