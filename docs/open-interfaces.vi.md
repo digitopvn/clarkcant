@@ -407,6 +407,13 @@ widget có nội dung sống, nên chuyển qua lại không tải lại widget 
 Mọi cách yêu cầu đều đi tới cùng một nhóm app intent, qua `POST /app-intents`, câu gõ hoặc câu nói, `/canvas` và công cụ
 `control_app` của agent:
 
+Cửa sổ và ứng dụng chủ có thêm ba ý định. `window.orb` thu cửa sổ desktop về Orb ("chỉ hiện biểu tượng").
+`widget.detach` bấm Tách trên widget tách được duy nhất đang hiện ("tách widget ra cửa sổ riêng"); không có hoặc có nhiều
+thì báo rõ. `work.stop-all` là dừng khẩn cấp ("dừng khẩn cấp"): chỉ người dùng gọi được, nguồn agent và `control_app`
+không gọi được.
+
+Các ý định của canvas:
+
 | Intent | Tác dụng |
 |---|---|
 | `canvas.open` | Mở canvas. `canvasPlace` là `beside` (cạnh chat) hoặc `instead` (thay chỗ chat); bỏ trống thì mở ở chỗ người dùng để lần trước. |
@@ -2577,7 +2584,8 @@ Discovery document ghi điều này ở mục `personDecisions`.
 key `execution.*` (chính sách, chế độ và các quy tắc của nó, các câu trả lời đặt sẵn, số việc chạy cùng lúc và mức coding
 agent được chạm tới), và với `ai.decisionProvider`, `ai.personalInstructions`, `images.editProvider`,
 `instructions.packages`, `maps.tilePolicy`, `memory.learning`, `signals.github.selfLogins` và `voice.wake`. `POST /autonomy`
-ghi cùng chính sách nên cũng bị từ chối. Đọc các cài đặt này, và ghi những gì chỉ đổi giao diện hay chọn model đã đăng nhập
+ghi cùng chính sách nên cũng bị từ chối. Ở route đó, chỉ nêu một chính sách khác không bao giờ gỡ "Từ chối tất cả":
+Cài đặt → Kiểm soát gửi thêm `liftProhibition: true` khi người dùng, sau khi được thấy lệnh cấm, chọn mức khác. Đọc các cài đặt này, và ghi những gì chỉ đổi giao diện hay chọn model đã đăng nhập
 nào trả lời, vẫn mở. Danh sách nằm ở `isPersonOnlyPreference`. Như mọi lời từ chối ở đây, nó chặn các bề mặt node nhận ra;
 một chương trình gọi HTTP trực tiếp bằng token của node mà không nói mình là gì thì không phân biệt được với chính app của
 người dùng.

@@ -11,6 +11,12 @@ sự đồng ý ở B09 bên dưới vẫn áp dụng cho mọi chế độ xem.
 
 ## Unreleased
 
+- You can leave "Deny everything" from Settings → Control. Opening the theme list no longer reopens it later, backup copies are not listed as projects, and the Devices panel notices a computer that stopped pairing.
+- Bạn có thể rời "Từ chối tất cả" ngay trong Cài đặt → Kiểm soát. Mở danh sách chủ đề không còn làm nó tự mở lại, bản sao lưu không bị liệt kê thành dự án, và mục Thiết bị nhận ra máy đã ngừng ghép cặp.
+
+- Say "just show the icon", "pop the chart out into its own window" or "stop everything". Settings → Control has an emergency stop and lists of what cannot be undone and what can. Selected text offers "Continue from here".
+- Bạn có thể nói "chỉ hiện biểu tượng", "tách widget ra cửa sổ riêng" hoặc "dừng khẩn cấp". Cài đặt → Kiểm soát có nút dừng khẩn cấp, danh sách việc không hoàn tác được và thay đổi hoàn tác được. Đoạn được bôi chọn có thêm "Tiếp từ đây".
+
 - Voice Mode acknowledges requests such as cancelling one booking in the focused widget when no background job could be the target. Job cancellation and stopping playback keep their existing behavior.
 - Khi không có tác vụ nền nào có thể là đích của yêu cầu, chế độ thoại ghi nhận ngay những câu như “Hủy một chỗ” trong tiện ích đang chọn. Cách hủy tác vụ và ngắt lời vẫn giữ nguyên.
 

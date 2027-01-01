@@ -129,6 +129,19 @@ describe("the scan", () => {
     expect(listProjects(db, deps.nodeId)).toEqual([]);
   });
 
+  it("does not offer the copies of projects kept inside a backup or set aside by a restore", async () => {
+    const data = join(home, "data");
+    mkdirSync(join(data, "app", ".git"), { recursive: true });
+    writeFileSync(join(data, "node.sqlite"), "");
+    for (const copy of [join(data, "backups", "2026-01-01T00-00-00Z"), join(data, "before-restore-2026-01-01T00-00-00Z")]) {
+      mkdirSync(join(copy, "app", ".git"), { recursive: true });
+      writeFileSync(join(copy, "node.sqlite"), "");
+    }
+    writeFileSync(join(data, "backups", "2026-01-01T00-00-00Z", "manifest.json"), "{}");
+    const scan = await scanProjects({ roots: [home], ignore: [] });
+    expect(scan.projects.map((project) => project.path)).toEqual([join(data, "app")]);
+  });
+
   it("treats an unregistered Git root as a search location and keeps looking inside", async () => {
     mkdirSync(join(home, ".git"));
     mkdirSync(join(home, "child", ".git"), { recursive: true });

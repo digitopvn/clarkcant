@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore, type ReactElement } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
 
 import type { EffectCategory, ExecutionRule, InboxNotificationGroup, InboxNotificationsPreference } from "@clarkcant/contracts";
 import {
@@ -17,6 +17,7 @@ import { CommandIsolationSettings } from "./CommandIsolationSettings.tsx";
 import { SavedPermissionsSettings } from "./SavedPermissionsSettings.tsx";
 import { CodingAgentCopies } from "./CodingAgentCopies.tsx";
 import { CodingAgentSettings } from "./CodingAgentSettings.tsx";
+import { SafetyControls } from "./SafetyControls.tsx";
 import type { GatewayClient, RecentEffectAction } from "../api.ts";
 import { hasDesktopChrome } from "../desktop-compact.ts";
 import {
@@ -90,6 +91,18 @@ export function recentEffectText(effect: Pick<RecentEffectEntry, "description" |
   return t("settings.control.effects.browserClick")
     .replace("{label}", () => action.label)
     .replace("{page}", () => action.page);
+}
+
+const NARROWING_KEYS: Readonly<Record<string, MessageKey>> = {
+  "timeout-30s": "settings.control.narrowing.timeout30s",
+  "timeout-10s": "settings.control.narrowing.timeout10s",
+  "output-2k": "settings.control.narrowing.output2k",
+};
+
+/** A narrowing in the reader's language, by its id; one this build does not know keeps the node's own words. */
+export function narrowingText(entry: { id: string; description: string }, t: (key: MessageKey) => string): string {
+  const key = Object.hasOwn(NARROWING_KEYS, entry.id) ? NARROWING_KEYS[entry.id] : undefined;
+  return key === undefined ? entry.description : t(key);
 }
 
 /** The words the node acts on, rather than a summary of them. */
@@ -168,6 +181,8 @@ function ExecutionPolicySettings({
 }): ReactElement {
   const t = useT();
   const [settings, setSettings] = useState<AutonomySettings | undefined>(undefined);
+  // What the node holds, as last read: leaving "Deny everything" is only asked for when the person was shown it.
+  const storedPolicy = useRef<ExecutionPolicy | undefined>(undefined);
   const [narrowing, setNarrowing] = useState<{ id: string; description: string }[]>([]);
   const [status, setStatus] = useState("");
   const [pending, setPending] = useState(false);
@@ -179,6 +194,7 @@ function ExecutionPolicySettings({
       .autonomy()
       .then((answer) => {
         if (!live) return;
+        storedPolicy.current = answer.settings.executionPolicy;
         setSettings(answer.settings);
         setNarrowing(answer.narrowing);
       })
@@ -219,8 +235,12 @@ function ExecutionPolicySettings({
   const save = (): void => {
     setPending(true);
     client
-      .putAutonomy(settings)
-      .then(() => {
+      .putAutonomy(settings, {
+        liftProhibition: storedPolicy.current === "deny" && settings.executionPolicy !== "deny",
+      })
+      .then((answer) => {
+        storedPolicy.current = answer.settings.executionPolicy;
+        setSettings(answer.settings);
         setStatus(t("settings.control.saved"));
         onPolicyChange?.();
       })
@@ -316,9 +336,8 @@ function ExecutionPolicySettings({
       {narrowing.length === 0 ? null : (
         <p className="cc-panel-note">
           {t("settings.control.narrowing.prefix")} {narrowing.length} {t("settings.control.narrowing.waysSuffix")}{" "}
-          {/* Each narrowing's description is worded by the node (apps/runtime/src/autonomy-settings.ts), not
-              this catalog's copy, so it is marked as node data rather than swept up as UI text. */}
-          <span data-node-narrowing="true">{narrowing.map((entry) => entry.description).join("; ")}</span>.
+          {/* Worded by id from this catalog; an id this build does not know shows the node's own words. */}
+          <span data-node-narrowing="true">{narrowing.map((entry) => narrowingText(entry, t)).join("; ")}</span>.
         </p>
       )}
 
@@ -814,6 +833,8 @@ export function ControlSettings({
           </ul>
         )}
       </section>
+
+      <SafetyControls client={client} prefs={prefs} recentEffects={recentEffects} effectText={(effect) => recentEffectText(effect, t)} />
 
       <InboxNotificationSettings prefs={prefs} />
     </>

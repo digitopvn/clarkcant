@@ -2091,8 +2091,13 @@ export class GatewayClient {
     return this.#call("GET", "/autonomy");
   }
 
-  async putAutonomy(settings: AutonomySettings): Promise<{ ok: boolean; settings: AutonomySettings }> {
-    return this.#call("POST", "/autonomy", { settings });
+  async putAutonomy(
+    settings: AutonomySettings,
+    options: { liftProhibition?: boolean } = {},
+  ): Promise<{ ok: boolean; settings: AutonomySettings }> {
+    return this.#call("POST", "/autonomy", {
+      settings: options.liftProhibition === true ? { ...settings, liftProhibition: true } : settings,
+    });
   }
 
   /**
@@ -2369,6 +2374,11 @@ export class GatewayClient {
   /** Whether an emergency stop is still holding new work back. */
   stopState(): Promise<{ stopped: boolean; requestedAt?: string }> {
     return this.#call("GET", "/stop");
+  }
+
+  /** The emergency stop: every running reply, task, terminal and service call ends, and new work waits. */
+  async emergencyStop(): Promise<{ ok: boolean }> {
+    return this.#call("POST", "/stop");
   }
 
   /** Lets new work start again after an emergency stop. Nothing that was stopped is restarted. */

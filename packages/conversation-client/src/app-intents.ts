@@ -186,6 +186,12 @@ export interface AppIntentHost {
   minimiseWindow?(): HostEffect;
   setFullScreen?(value: boolean): HostEffect;
   setMinimal?(compact: boolean): HostEffect;
+  /** Shrinks the window to the Orb. Absent in a browser and in a shell that has no Orb window. */
+  showOrbWindow?(): HostEffect;
+  /** Moves the one detachable widget on screen into its own window; throws why when there is none or several. */
+  detachWidget?(): HostEffect;
+  /** The emergency stop, as the inbox and `/stop` route have it. */
+  stopAllWork?(): HostEffect;
   quit?(): HostEffect;
 }
 
@@ -235,6 +241,8 @@ function missingCapabilitySay(intent: AppIntent): string {
       return catalog["shell.intent.notInbox"];
     case "turn.stop":
       return catalog["shell.intent.notTurn"];
+    case "work.stop-all":
+      return catalog["shell.intent.notStopAll"];
     case "orb.select":
       return catalog["shell.intent.notOrb"];
     case "shell.select":
@@ -441,6 +449,12 @@ function carryOut(intent: AppIntent, host: AppIntentHost): HostEffect {
       return host.setFullScreen?.(true);
     case "window.windowed":
       return host.setFullScreen?.(false);
+    case "window.orb":
+      return host.showOrbWindow?.();
+    case "widget.detach":
+      return host.detachWidget?.();
+    case "work.stop-all":
+      return host.stopAllWork?.();
     case "app.quit":
       return host.quit?.();
     case "widgets.open":
@@ -484,6 +498,12 @@ function hostHasCapability(host: AppIntentHost, intent: AppIntent): boolean {
     case "window.fullscreen":
     case "window.windowed":
       return host.setFullScreen !== undefined;
+    case "window.orb":
+      return host.showOrbWindow !== undefined;
+    case "widget.detach":
+      return host.detachWidget !== undefined;
+    case "work.stop-all":
+      return host.stopAllWork !== undefined;
     case "app.quit":
       return host.quit !== undefined;
     case "widgets.open":

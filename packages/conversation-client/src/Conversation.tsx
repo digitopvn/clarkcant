@@ -32,7 +32,7 @@ import { applyLibraryAction } from "./widget-library/widget-library-state.ts";
 import { COMPOSED, newestComposed } from "./saved-tools/newest-composed.ts";
 import { useOpenSavedTool } from "./saved-tools/use-open-saved-tool.ts";
 import { usePlaceWidget } from "./widget-library/use-place-widget.ts";
-import { attachedPrompt, explainPrompt } from "./selection.ts";
+import { attachedPrompt, continuePrompt, explainPrompt } from "./selection.ts";
 import { SelectionToolbar } from "./selection-toolbar.tsx";
 import { DesktopControls, useDesktopWindow } from "./desktop-chrome.tsx";
 import { DotGrid } from "./dot-grid.tsx";
@@ -1430,6 +1430,7 @@ export function Conversation({
         container={scroller}
         onAttach={(text) => setDraft((current) => attachedPrompt(text, current))}
         onExplain={(text) => void send(explainPrompt(text, localeState.t))}
+        onContinue={(text) => void send(continuePrompt(text, localeState.t))}
         canBackground={conversationId !== undefined}
         onBackground={async (text) => {
           if (conversationId === undefined) return;

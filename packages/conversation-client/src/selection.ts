@@ -18,7 +18,7 @@ export const SELECTION_MAX_CHARS = 2000;
 /** Below this, a click that happened to drag is not a selection anybody meant. */
 export const SELECTION_MIN_CHARS = 3;
 
-export type SelectionAction = "attach" | "explain" | "background";
+export type SelectionAction = "attach" | "explain" | "continue" | "background";
 
 /** The text worth offering, or `undefined` when the drag was not a selection. */
 export function selectedText(raw: string): string | undefined {
@@ -41,6 +41,12 @@ export function attachedPrompt(selection: string, draft: string): string {
     .join("\n");
   const rest = draft.trim();
   return rest === "" ? `${quoted}\n` : `${quoted}\n\n${rest}`;
+}
+
+/** What "Continue from here" asks: carry on from the passage, not explain it. */
+export function continuePrompt(selection: string, t: (key: MessageKey) => string): string {
+  // A function replacement, so a `$` in the passage is kept as written.
+  return t("widgets.selection.continuePrompt").replace("{selection}", () => selection);
 }
 
 /** What asking for an explanation actually asks. */

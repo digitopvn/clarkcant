@@ -44,6 +44,9 @@ function mint() {
  * a table tested against itself proves nothing.
  */
 const DOCUMENTED: readonly { kind: AppIntentKind; vietnamese: readonly string[]; english: string }[] = [
+  { kind: "window.orb", vietnamese: ["chỉ hiện biểu tượng", "thu về orb"], english: "just show the icon" },
+  { kind: "widget.detach", vietnamese: ["tách widget ra cửa sổ riêng"], english: "pop the chart out into its own window" },
+  { kind: "work.stop-all", vietnamese: ["dừng khẩn cấp", "ngừng tất cả"], english: "stop all work" },
   {
     kind: "shell.select",
     vietnamese: ["chuyển sang bố cục sân khấu", "chuyển về bố cục cổ điển"],
@@ -942,5 +945,20 @@ describe("the audit record", () => {
     // have been parked in.
     expect(Object.keys(JSON.parse(row.document)).sort()).toEqual(["confirmed", "kind", "source", "tab"]);
     expect(row.conversation_id).toBeNull();
+  });
+});
+
+describe("the window, widget and stop sentences", () => {
+  it.each([
+    ["just show the icon", "window.orb"],
+    ["chỉ hiện biểu tượng", "window.orb"],
+    ["shrink the window", "window.minimal"],
+    ["pop the chart out into its own window", "widget.detach"],
+    ["tách widget ra cửa sổ riêng", "widget.detach"],
+    ["stop everything", "work.stop-all"],
+    ["dừng khẩn cấp", "work.stop-all"],
+    ["stop", "turn.stop"],
+  ])("reads %s as %s", (sentence, kind) => {
+    expect(resolveAppIntent({ text: sentence, mintConfirmationToken: mint as never })).toMatchObject({ kind: "intent", intent: { kind } });
   });
 });

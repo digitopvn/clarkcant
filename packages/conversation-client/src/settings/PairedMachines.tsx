@@ -55,6 +55,15 @@ export interface PairedMachinesViewProps {
 
 /** While somebody is standing at two screens, the other one's half shows up here without asking for it. */
 const WATCH_MS = 3_000;
+/** A settled pairing is read less often: this is how the panel learns the other computer stopped it. */
+const SETTLED_WATCH_MS = 5_000;
+
+/** How often the list is read again, or nothing when no other computer can change it. */
+export function watchEvery(code: string | undefined, reading: MachinesReading): number | undefined {
+  const peers = reading.kind === "known" ? reading.list.peers.filter((machine) => machine.revokedAt === null) : [];
+  if (code !== undefined || peers.some((machine) => machine.trustedAt === null)) return WATCH_MS;
+  return peers.length > 0 ? SETTLED_WATCH_MS : undefined;
+}
 
 export function machineName(machine: Pick<PairedMachine, "label" | "endpoint">): string {
   if (machine.label !== null) return machine.label;
@@ -102,12 +111,12 @@ export function PairedMachines({ client }: { client: GatewayClient }): ReactElem
     void read();
   }, [read]);
 
-  const watching = code !== undefined || (reading.kind === "known" && reading.list.peers.some((machine) => machine.trustedAt === null && machine.revokedAt === null));
+  const every = watchEvery(code, reading);
   useEffect(() => {
-    if (!watching) return;
-    const timer = setInterval(() => void read(), WATCH_MS);
+    if (every === undefined) return;
+    const timer = setInterval(() => void read(), every);
     return () => clearInterval(timer);
-  }, [watching, read]);
+  }, [every, read]);
 
   const act = async (work: () => Promise<MachinesOutcome | undefined>): Promise<boolean> => {
     if (busy) return false;

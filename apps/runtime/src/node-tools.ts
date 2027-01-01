@@ -486,6 +486,8 @@ export function createNodeTools(input: {
  * sibling tools and the view surface instead, not through this generic channel.
  */
 const CONTROL_APP_KINDS = [
+  "window.orb",
+  "widget.detach",
   "settings.open",
   "settings.tab",
   "nav.home",
