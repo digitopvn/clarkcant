@@ -1,6 +1,33 @@
 import type { AppIntentLocale, PeerSkipLost, RiskLane } from "@clarkcant/contracts";
 
+import type { PollFailure } from "./package-signal-polling.ts";
 import type { PeerNoticeRefusalCode } from "./peer-notices.ts";
+
+function pollReasonVi(failure: PollFailure): string {
+  switch (failure.kind) {
+    case "status": return `máy chủ trả mã ${String(failure.status)}`;
+    case "private-address": return "địa chỉ trỏ vào máy này hoặc mạng nội bộ";
+    case "too-large": return "câu trả lời quá lớn";
+    case "not-json": return "câu trả lời không phải JSON";
+    case "no-list": return "câu trả lời không có danh sách sự kiện";
+    case "bad-key": return "khóa đã lưu có ký tự không gửi được";
+    case "network": return "không kết nối được";
+    case "internal": return "lỗi trên máy này";
+  }
+}
+
+function pollReasonEn(failure: PollFailure): string {
+  switch (failure.kind) {
+    case "status": return `the server answered ${String(failure.status)}`;
+    case "private-address": return "the address points at this machine or a private network";
+    case "too-large": return "the answer is too large";
+    case "not-json": return "the answer is not JSON";
+    case "no-list": return "the answer holds no list of events";
+    case "bad-key": return "the saved key holds characters that cannot be sent";
+    case "network": return "no connection";
+    case "internal": return "a fault on this machine";
+  }
+}
 
 /**
  * The words of the inbox notices this node writes for its owner, in the owner's interface language.
@@ -96,7 +123,7 @@ export interface NoticeText {
   /** A package's polled signal source that keeps failing. */
   signalPolling: {
     title: (source: string) => string;
-    keepsFailing: (source: string, failures: number, reason: string) => string;
+    keepsFailing: (source: string, failures: number, failure: PollFailure) => string;
   };
   /** What a start found out about the node's data folder (`data-folder-notices.ts`). No `command` is one too long to show. */
   dataFolder: {
@@ -273,8 +300,8 @@ const VI: NoticeText = {
   },
   signalPolling: {
     title: (source) => `Chưa hỏi được nguồn ${source}`,
-    keepsFailing: (source, failures, reason) =>
-      `Chưa đọc được sự kiện từ ${source} sau ${String(failures)} lần thử (${reason}). Clark vẫn thử lại, thưa dần. Nếu nguồn cần khóa, hãy nói với Clark để lưu lại khóa.`,
+    keepsFailing: (source, failures, failure) =>
+      `Chưa đọc được sự kiện từ ${source} sau ${String(failures)} lần thử (${pollReasonVi(failure)}). Clark vẫn thử lại, thưa dần. Nếu nguồn cần khóa, hãy nói với Clark để lưu lại khóa.`,
   },
   githubPolling: {
     title: (repository) => `Chưa theo dõi được ${repository}`,
@@ -498,8 +525,8 @@ const EN: NoticeText = {
   },
   signalPolling: {
     title: (source) => `Cannot poll ${source} yet`,
-    keepsFailing: (source, failures, reason) =>
-      `Could not read events from ${source} after ${String(failures)} ${failures === 1 ? "try" : "tries"} (${reason}). Clark keeps trying, less and less often. If the source needs a key, ask Clark to save it again.`,
+    keepsFailing: (source, failures, failure) =>
+      `Could not read events from ${source} after ${String(failures)} ${failures === 1 ? "try" : "tries"} (${pollReasonEn(failure)}). Clark keeps trying, less and less often. If the source needs a key, ask Clark to save it again.`,
   },
   githubPolling: {
     title: (repository) => `Cannot watch ${repository} yet`,

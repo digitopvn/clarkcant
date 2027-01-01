@@ -454,3 +454,127 @@ describe("a package's polled signal source", () => {
     expect(notices[0]?.body).not.toContain(SECRET);
   });
 });
+
+describe("what the poller will not do", () => {
+  let server: Server;
+  let items: Record<string, unknown>[];
+  let origin: string;
+  let asked: number;
+  let clock: string;
+  const POLL_ID = "com.example.feed";
+  const event = (uid: string) => ({ kind: "alert_raised", alert: { uid, service: uid } });
+
+  beforeEach(async () => {
+    items = [event("old")];
+    asked = 0;
+    clock = now;
+    server = createServer((_request, response) => {
+      asked += 1;
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ items }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    origin = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
+  });
+
+  afterEach(async () => {
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  /** The feed installed from `at`, listened to, with its key stored. */
+  async function watch(at: string, key = SECRET): Promise<{ intentId: string }> {
+    const root = join(dir, "feed");
+    mkdirSync(join(root, "signals"), { recursive: true });
+    const manifest = JSON.parse(readFileSync(join(dir, "package", "clarkcant.json"), "utf8")) as Record<string, unknown>;
+    writeFileSync(join(root, "clarkcant.json"), JSON.stringify({
+      ...manifest,
+      id: POLL_ID,
+      facets: [{ kind: "signal-source", id: "feed", entry: "signals/feed.json", isolation: "declarative", ingress: "poll", origins: [{ origin: at, purpose: "Read alerts" }] }],
+    }));
+    writeFileSync(join(root, "signals", "feed.json"), JSON.stringify({
+      schemaVersion: 1,
+      poll: { url: `${at}/alerts`, items: "items", intervalSeconds: 60, auth: { header: "Authorization" } },
+      event: { id: "alert.uid", name: "kind", events: ["alert_raised"], payload: { service: "alert.service" } },
+    }));
+    const digest = list(root, VERSION, { packageId: POLL_ID, declaredReach: { origins: [{ origin: at, purpose: "Read alerts" }], secrets: [], browserTokens: [] } });
+    expect((await authed("POST", "/packages/install", { packageId: POLL_ID, version: VERSION, localDigest: digest })).body).toMatchObject({ state: "active" });
+    const opened = await authed("POST", "/conversations", { title: "Feed" });
+    const tool = createAutomationTools({
+      db: services.runtime.db,
+      nodeId: services.runtime.identity.nodeId,
+      principalId: services.runtime.identity.ownerPrincipalId,
+      conversationId: (opened.body as { conversationId: string }).conversationId,
+      now: () => now as Instant,
+      newId: services.conductor.newId,
+      ownedRoots: () => [dir],
+      dataDir: dir,
+    }).find((candidate) => candidate.name === "create_automation")!;
+    await tool.execute({ summary: "Báo cảnh báo", topic: `package.${POLL_ID}.feed.alert_raised`, action: "remind", message: "có cảnh báo" } as never);
+    const { secretName, consumer } = polled();
+    expect((await authed("POST", "/credentials", { fields: [{ name: secretName, value: key, kind: "token", consumer }] })).status).toBe(201);
+    const [made] = allRows<{ intent_id: string }>(services.runtime.db, "SELECT intent_id FROM persistent_intents");
+    return { intentId: made!.intent_id };
+  }
+
+  const polled = () => packageSignalSources({ db: services.runtime.db, nodeId: services.runtime.identity.nodeId, dataDir: dir }, POLL_ID)[0]!;
+  const polling = (options: Parameters<typeof createPackageSignalPolling>[1] = {}) =>
+    createPackageSignalPolling(services, { now: () => clock as Instant, env: { CC_EGRESS_ALLOW_PRIVATE_NETWORK: "1" }, ...options });
+  const pass = async (options: Parameters<typeof createPackageSignalPolling>[1] = {}) => {
+    clock = new Date(Date.parse(clock) + 7 * 60 * 60_000).toISOString();
+    return polling(options).pollDue();
+  };
+  const kept = () =>
+    JSON.stringify([
+      allRows(services.runtime.db, "SELECT last_error FROM signal_poll_state"),
+      allRows(services.runtime.db, "SELECT title, body FROM notifications"),
+    ]);
+
+  it("never keeps or shows the key, whatever goes wrong", async () => {
+    await watch(origin, "tok-AAA\nBBB-secret");
+    for (let attempt = 0; attempt < 3; attempt += 1) await pass();
+    expect(asked).toBe(0);
+    expect(kept()).toContain("bad-key");
+    // A client that repeats the request in its error.
+    const echoing: typeof globalThis.fetch = (_url, init) => Promise.reject(new Error(`failed with ${JSON.stringify(init?.headers)}`));
+    const { secretName, consumer } = polled();
+    await authed("POST", "/credentials", { fields: [{ name: secretName, value: SECRET, kind: "token", consumer }] });
+    for (let attempt = 0; attempt < 3; attempt += 1) await pass({ fetch: echoing });
+    expect(kept()).toContain("network");
+    expect(kept()).not.toMatch(/BBB-secret|shared with the monitoring|Bearer/u);
+  });
+
+  it("replays nothing when an answer comes back shorter and then whole, and reads past a hundred items", async () => {
+    await watch(origin);
+    await pass();
+    items = [];
+    await pass();
+    items = [event("old")];
+    expect(await pass()).toBe(0);
+    items = [...Array.from({ length: 100 }, (_, index) => event(`n${String(index)}`)), event("old")];
+    expect(await pass()).toBe(100);
+    items = [...items, event("last")];
+    expect(await pass()).toBe(1);
+  });
+
+  it("starts over after nothing listened, instead of raising what happened meanwhile", async () => {
+    const { intentId } = await watch(origin);
+    await pass();
+    expect((await authed("POST", `/automations/${intentId}/state`, { state: "paused" })).status).toBe(200);
+    await pass();
+    items = [event("old"), event("while-paused")];
+    expect((await authed("POST", `/automations/${intentId}/state`, { state: "active" })).status).toBe(200);
+    expect(await pass()).toBe(0);
+    items = [...items, event("after")];
+    expect(await pass()).toBe(1);
+  });
+
+  it("looks the name up and connects only to the address it checked", async () => {
+    // A public name whose answers are this machine or a private network, in the spellings a literal check misses.
+    await watch("https://feed.example.com");
+    for (const address of ["127.0.0.1", "100.64.0.1", "64:ff9b::7f00:1"]) {
+      await pass({ env: {}, lookup: async () => [{ address, family: address.includes(":") ? 6 : 4 }] });
+    }
+    expect(asked).toBe(0);
+    expect(kept()).toContain("private-address");
+  });
+});

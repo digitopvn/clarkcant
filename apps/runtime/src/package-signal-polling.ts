@@ -1,3 +1,9 @@
+import { lookup as dnsLookup } from "node:dns/promises";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { isIP, type LookupFunction } from "node:net";
+import { Readable } from "node:stream";
+
 import type { Instant } from "@clarkcant/contracts";
 import { ingestSignal } from "@clarkcant/core";
 import { createDeclaredAdapter } from "@clarkcant/signal-sources";
@@ -10,6 +16,7 @@ import { type PackageSignalSource, packageSignalSources } from "./package-signal
 import { createSecretBroker } from "./secret-broker.ts";
 import { egressAllowsPrivateNetwork, isPrivateNetworkHost, readBounded } from "./service-egress.ts";
 import type { NodeServices } from "./services.ts";
+import { isPrivateAddress, type SiteLookup } from "./task-browser.ts";
 
 /**
  * The polled signal sources of installed packages.
@@ -19,14 +26,66 @@ import type { NodeServices } from "./services.ts";
  * topics, only at the origin its facet declared, never following a redirect, and with the person's key when it needs one.
  *
  * The first answer is the baseline: what it already lists is not news. Each source keeps the ids it has seen, so a
- * restart goes on from there, and the intake records an event once however often it is listed.
+ * restart goes on from there, and the intake records an event once however often it is listed. A source nothing listens
+ * to starts from a new baseline when it is listened to again.
+ *
+ * Why a try failed is said in the node's own words only: an error from the network or the HTTP client can repeat the
+ * request, and the request carries the person's key.
  */
 
 const MAX_ANSWER_BYTES = 1024 * 1024;
-const MAX_ITEMS = 100;
+/** Ids kept beyond those of the last answer, so an answer that shrinks and grows again replays nothing. */
+const REMEMBERED_IDS = 5_000;
+/** What an HTTP header value may hold. */
+const HEADER_VALUE = /^[\t\x20-\x7e\x80-\xff]*$/u;
 const TIMEOUT_MS = 30_000;
 const MAX_BACKOFF_MS = 6 * 60 * 60_000;
 const NOTICE_AFTER_FAILURES = 3;
+
+export type PollFailure =
+  | { kind: "private-address" | "network" | "too-large" | "not-json" | "no-list" | "bad-key" | "internal" }
+  | { kind: "status"; status: number };
+
+class PollError extends Error {
+  readonly failure: PollFailure;
+  constructor(failure: PollFailure) {
+    super(failure.kind);
+    this.failure = failure;
+  }
+}
+
+interface PinnedAddress {
+  address: string;
+  family: number;
+}
+
+/** A GET whose connection goes to the checked address, whatever the name says by then. Follows no redirect. */
+function pinnedFetch(pinned: PinnedAddress): typeof globalThis.fetch {
+  const lookup: LookupFunction = (_hostname, options, callback) => {
+    if (options.all === true) callback(null, [pinned]);
+    else callback(null, pinned.address, pinned.family);
+  };
+  return (input, init) =>
+    new Promise<Response>((resolve, reject) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      const send = url.protocol === "https:" ? httpsRequest : httpRequest;
+      const request = send(
+        url,
+        { headers: init?.headers as Record<string, string>, lookup, ...(init?.signal ? { signal: init.signal } : {}) },
+        (response) => {
+          const status = response.statusCode ?? 502;
+          if (status >= 300) {
+            response.resume();
+            resolve(new Response(null, { status: status >= 600 || status < 200 ? 502 : status }));
+            return;
+          }
+          resolve(new Response(Readable.toWeb(response) as ReadableStream<Uint8Array>, { status: status === 204 || status === 205 ? 200 : status }));
+        },
+      );
+      request.once("error", reject);
+      request.end();
+    });
+}
 
 export interface SignalPolling {
   /** Poll each source that is due. Answers how many new signals were recorded; never rejects. */
@@ -44,35 +103,57 @@ export function pollAll(...sources: readonly SignalPolling[]): () => Promise<num
 
 export function createPackageSignalPolling(
   services: Pick<NodeServices, "runtime" | "conductor">,
-  options: { fetch?: typeof globalThis.fetch; now?: () => Instant; env?: Readonly<Record<string, string | undefined>> } = {},
+  options: { fetch?: typeof globalThis.fetch; lookup?: SiteLookup; now?: () => Instant; env?: Readonly<Record<string, string | undefined>> } = {},
 ): SignalPolling {
   const now = options.now ?? ((): Instant => new Date().toISOString() as Instant);
-  const doFetch = options.fetch ?? globalThis.fetch;
+  const lookup = options.lookup ?? ((hostname: string) => dnsLookup(hostname, { all: true, verbatim: true }));
   const env = options.env ?? process.env;
   const { db, identity, dataDir } = services.runtime;
   const principalId = identity.ownerPrincipalId;
   const later = (at: Instant, ms: number): Instant => new Date(Date.parse(at) + ms).toISOString() as Instant;
 
-  /** Where to ask and with what, or nothing while a key it needs is not there. Errors never carry the key. */
+  /**
+   * The address to connect to: looked up once, every answer checked, and the connection made to that one, so a name
+   * cannot point at this machine or a private network, or be moved there between the check and the request.
+   */
+  async function allowedAddress(url: URL): Promise<PinnedAddress | undefined> {
+    if (egressAllowsPrivateNetwork(env)) return undefined;
+    const host = url.hostname.replace(/^\[|\]$/gu, "").replace(/\.$/u, "");
+    if (isPrivateNetworkHost(url) || isPrivateAddress(host)) throw new PollError({ kind: "private-address" });
+    const literal = isIP(host);
+    const addresses = literal === 0 ? await lookup(host).catch(() => []) : [{ address: host, family: literal }];
+    const [first] = addresses;
+    if (first === undefined) throw new PollError({ kind: "network" });
+    if (addresses.some((entry) => isPrivateAddress(entry.address))) throw new PollError({ kind: "private-address" });
+    return first;
+  }
+
+  /** Where to ask and with what, or nothing while a key it needs is not there. Throws only `PollError`. */
   async function ask(source: PackageSignalSource): Promise<unknown> {
     const poll = source.document.poll!;
     const url = new URL(poll.url);
-    if (!egressAllowsPrivateNetwork(env) && isPrivateNetworkHost(url)) {
-      throw new Error(`${url.origin} is a loopback or private address, which this node does not ask`);
-    }
+    const address = await allowedAddress(url);
+    const doFetch = options.fetch ?? (address === undefined ? globalThis.fetch : pinnedFetch(address));
     const get = async (headers: Record<string, string>): Promise<unknown> => {
+      if (Object.values(headers).some((value) => !HEADER_VALUE.test(value))) throw new PollError({ kind: "bad-key" });
       const signal = AbortSignal.timeout(TIMEOUT_MS);
-      const response = await doFetch(url, { headers: { accept: "application/json", ...headers }, redirect: "error", signal });
-      if (!response.ok) {
-        await response.body?.cancel().catch(() => undefined);
-        throw new Error(`HTTP ${String(response.status)}`);
+      let response: Response;
+      let body: Buffer | "too-large";
+      try {
+        response = await doFetch(url, { headers: { accept: "application/json", ...headers }, redirect: "error", signal });
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => undefined);
+          throw new PollError({ kind: "status", status: response.status });
+        }
+        body = await readBounded(response, MAX_ANSWER_BYTES, signal);
+      } catch (cause) {
+        throw cause instanceof PollError ? cause : new PollError({ kind: "network" });
       }
-      const body = await readBounded(response, MAX_ANSWER_BYTES, signal);
-      if (body === "too-large") throw new Error("the answer is too large");
+      if (body === "too-large") throw new PollError({ kind: "too-large" });
       try {
         return JSON.parse(body.toString("utf8")) as unknown;
       } catch {
-        throw new Error("the answer is not JSON");
+        throw new PollError({ kind: "not-json" });
       }
     };
     const { auth } = poll;
@@ -90,15 +171,22 @@ export function createPackageSignalPolling(
     for (const key of path?.split(".") ?? []) {
       value = typeof value === "object" && value !== null && Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : undefined;
     }
-    if (!Array.isArray(value)) throw new Error("the answer holds no list of events");
-    return value.slice(0, MAX_ITEMS);
+    if (!Array.isArray(value)) throw new PollError({ kind: "no-list" });
+    // The whole list: the answer is already bounded, and a source may list its newest last.
+    return value;
   }
 
-  /** The ids of the last answer, as kept. Absent before the first one. */
+  /** The ids seen so far, as kept: the last answer's first. Absent before the first one. */
   const seenIn = (state: SignalPollState | undefined): Set<string> | undefined => {
     if (state?.cursor === undefined) return undefined;
     return new Set(JSON.parse(state.cursor) as string[]);
   };
+
+  /** Every id of this answer, then the newest of those seen before, up to the bound. */
+  function remembered(seen: ReadonlySet<string>, before: ReadonlySet<string> | undefined): string[] {
+    const older = [...(before ?? [])].filter((id) => !seen.has(id));
+    return [...seen, ...older.slice(0, Math.max(0, REMEMBERED_IDS - seen.size))];
+  }
 
   async function pollOne(source: PackageSignalSource, sourceKey: string, state: SignalPollState | undefined): Promise<number> {
     const answer = await ask(source);
@@ -106,7 +194,7 @@ export function createPackageSignalPolling(
     const items = listed(answer, source.document.poll?.items);
     const adapter = createDeclaredAdapter(source, now);
     const before = seenIn(state);
-    const seen: string[] = [];
+    const seen = new Set<string>();
     let recorded = 0;
     const intake = { db, nodeId: identity.nodeId, now, newId: services.conductor.newId };
     // Oldest first when the source lists newest first makes no difference to the intake: each is its own signal.
@@ -115,8 +203,9 @@ export function createPackageSignalPolling(
       if (normalized.kind !== "signal") continue;
       const id = normalized.signal.dedupeKey;
       if (id === undefined) continue;
-      seen.push(id);
-      if (before === undefined || before.has(id)) continue;
+      const again = seen.has(id);
+      seen.add(id);
+      if (again || before === undefined || before.has(id)) continue;
       const ingested = ingestSignal(intake, normalized.signal);
       if (ingested.ok && ingested.created) recorded += 1;
     }
@@ -124,7 +213,7 @@ export function createPackageSignalPolling(
     const at = now();
     putSignalPollState(db, {
       sourceKey,
-      cursor: JSON.stringify(seen),
+      cursor: JSON.stringify(remembered(seen, before)),
       nextPollAt: later(at, (source.document.poll?.intervalSeconds ?? 300) * 1000),
       failures: 0,
       updatedAt: at,
@@ -134,7 +223,8 @@ export function createPackageSignalPolling(
 
   function failed(source: PackageSignalSource, sourceKey: string, state: SignalPollState | undefined, cause: unknown, conversationId: string): void {
     const at = now();
-    const reason = (cause instanceof Error ? cause.message : String(cause)).slice(0, 200);
+    // Only a fixed reason is kept or said; any other error may quote the request.
+    const failure: PollFailure = cause instanceof PollError ? cause.failure : { kind: "internal" };
     const failures = (state?.failures ?? 0) + 1;
     const failingSince = state?.failingSince ?? at;
     const interval = (source.document.poll?.intervalSeconds ?? 300) * 1000;
@@ -144,7 +234,7 @@ export function createPackageSignalPolling(
       nextPollAt: later(at, Math.min(interval * 2 ** (failures - 1), Math.max(interval, MAX_BACKOFF_MS))),
       failures,
       failingSince,
-      lastError: reason,
+      lastError: failure.kind === "status" ? `status ${String(failure.status)}` : failure.kind,
       updatedAt: at,
     });
     if (failures < NOTICE_AFTER_FAILURES) return;
@@ -155,7 +245,7 @@ export function createPackageSignalPolling(
       category: "alert",
       severity: "warning",
       title: say.title(name),
-      body: say.keepsFailing(name, failures, reason),
+      body: say.keepsFailing(name, failures, failure),
       conversationId,
       subject: { kind: "signal-source", sourceKey, label: name, conversationId },
       dedupKey: `signal-poll:${sourceKey}:${failingSince}`,
@@ -177,10 +267,14 @@ export function createPackageSignalPolling(
         if (source.document.poll === undefined) continue;
         // Nothing listening means nothing is asked.
         const [listening] = activeIntentsForTopicFamily(db, `${source.topicPrefix}.`);
-        if (listening === undefined) continue;
         // The secret's name is bound to where the package came from, so another source's package starts afresh.
         const sourceKey = `package-poll:${source.secretName}:${source.document.poll.url}`;
         const state = getSignalPollState(db, sourceKey);
+        if (listening === undefined) {
+          // What happens while nothing listens is not news later: drop the baseline, so the next one starts over.
+          if (state?.cursor !== undefined) putSignalPollState(db, { sourceKey, nextPollAt: now(), failures: 0, updatedAt: now() });
+          continue;
+        }
         if (state !== undefined && state.nextPollAt > now()) continue;
         try {
           recorded += await pollOne(source, sourceKey, state);
