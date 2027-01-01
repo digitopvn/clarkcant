@@ -964,8 +964,8 @@ async function feedbackHandoffAnswer(
     kind: "interaction", summary: `sent a pull request's review back to ${result.agent}`, outcome: "done", ref: result.taskId, at: input.at(),
   });
   const skipped = result.leftOut === 0 ? "" : say(
-    ` ${String(result.leftOut)} mục của người không có quyền ghi vào kho đã được bỏ ra.`,
-    ` ${String(result.leftOut)} entr${result.leftOut === 1 ? "y" : "ies"} by people who cannot write to the repository were left out.`,
+    ` ${String(result.leftOut)} mục đã được bỏ ra vì không xác nhận được người viết có quyền ghi vào kho.`,
+    ` ${String(result.leftOut)} entr${result.leftOut === 1 ? "y" : "ies"} were left out: their authors could not be confirmed to have write access to the repository.`,
   );
   const sent = say(
     `Đã gửi cho ${result.agent}: ${String(result.entries)} nhận xét và ${String(result.failedChecks)} kiểm tra lỗi của ${result.url}.${skipped}\nNó làm ở mức hạn chế trên bản sao riêng, chỉ sửa tệp. Khi xong, bạn nhận thẻ duyệt đúng commit; chỉ khi bạn đồng ý mới đẩy lên nhánh ${result.branch}. Không có gì được merge hay phát hành.`,

@@ -169,6 +169,27 @@ export const runGh: RunGh = (args, env) =>
 const FAILED = new Set(["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"]);
 const PASSED = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
 
+/**
+ * The node's own pull request for a branch, or null. `gh pr list --head` matches the branch name alone, so a fork's
+ * pull request from a branch of the same name is listed too, and that name is public once the real one is. Only a pull
+ * request from this repository into its default branch is ours. Anyone can open the others, so they are never read.
+ */
+async function ownPullRequest(
+  run: RunGh, repository: string, branch: string, env: Record<string, string>, fields: string,
+): Promise<Record<string, unknown> | null> {
+  const repo: unknown = JSON.parse(await run(["api", `repos/${repository}`], env));
+  const base = (repo as { default_branch?: unknown } | null)?.default_branch;
+  if (typeof base !== "string" || base === "") throw new Error("The default branch is not known.");
+  const listed: unknown = JSON.parse(await run(
+    ["pr", "list", "--repo", repository, "--head", branch, "--base", base, "--state", "all", "--limit", "100",
+      "--json", `${fields},isCrossRepository,baseRefName`],
+    env,
+  ));
+  if (!Array.isArray(listed)) throw new Error("GitHub did not answer with a list.");
+  const own = (listed as (Record<string, unknown> | null)[]).find((entry) => entry?.["isCrossRepository"] === false && entry["baseRefName"] === base);
+  return own ?? null;
+}
+
 export async function checkPullRequest(input: {
   repository: string;
   branch: string;
@@ -176,18 +197,13 @@ export async function checkPullRequest(input: {
   env: Record<string, string>;
   run?: RunGh;
 }): Promise<PullRequestCheck> {
-  let listed: unknown;
+  let found: Record<string, unknown> | null;
   try {
-    listed = JSON.parse(await (input.run ?? runGh)(
-      ["pr", "list", "--repo", input.repository, "--head", input.branch, "--state", "all", "--limit", "1", "--json", "url,isDraft,state,body,statusCheckRollup,reviewDecision,reviews,headRefOid"],
-      input.env,
-    ));
+    found = await ownPullRequest(input.run ?? runGh, input.repository, input.branch, input.env, "url,isDraft,state,body,statusCheckRollup,reviewDecision,reviews,headRefOid");
   } catch {
     return { kind: "unchecked" };
   }
-  if (!Array.isArray(listed)) return { kind: "unchecked" };
-  if (listed.length === 0) return { kind: "none" };
-  const found = (listed[0] ?? {}) as Record<string, unknown>;
+  if (found === null) return { kind: "none" };
   const { url, isDraft, state, body, statusCheckRollup, reviewDecision, reviews, headRefOid } = found;
   if (typeof url !== "string" || !url.startsWith(`https://github.com/${input.repository}/pull/`)) return { kind: "unchecked" };
   const checks = { passed: 0, failed: 0, pending: 0 };
@@ -224,14 +240,21 @@ export type PullRequestFeedback =
       /** One entry per review, comment or line comment of someone who may write to the repository. */
       said: { by: string; about: string; text: string }[];
       failedChecks: string[];
-      /** How many entries were left out because their author may not write to the repository. */
+      /** How many entries were left out because their author's write access was not confirmed. */
       leftOut: number;
     }
   | { kind: "none" }
   | { kind: "unchecked" };
 
-/** GitHub's own word for how an author relates to the repository. Only these may write to it. */
-const MAY_WRITE = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+/**
+ * GitHub's own word for how an author relates to the repository. It is not a grant: a member of the organisation or a
+ * read or triage collaborator cannot write, so each of these authors' permission is asked for as well.
+ */
+const MAY_BE_ABLE_TO_WRITE = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+/** What the permission endpoint calls write access; it reports maintain as `write` and triage as `read`. */
+const WRITES = new Set(["admin", "maintain", "write"]);
+/** How many different authors are asked about; anyone past this is left out. */
+const AUTHORS_ASKED = 20;
 const FEEDBACK_ENTRIES = 30;
 
 /** Outside text made safe to store and quote: no secrets, no control or direction characters, bounded. */
@@ -248,33 +271,33 @@ export async function readPullRequestFeedback(input: {
   let view: Record<string, unknown>;
   let lines: unknown;
   try {
-    const listed: unknown = JSON.parse(await run(
-      ["pr", "list", "--repo", input.repository, "--head", input.branch, "--state", "all", "--limit", "1", "--json", "number,url,state,reviews,comments,statusCheckRollup"],
-      input.env,
-    ));
-    if (!Array.isArray(listed)) return { kind: "unchecked" };
-    if (listed.length === 0) return { kind: "none" };
-    view = (listed[0] ?? {}) as Record<string, unknown>;
+    const own = await ownPullRequest(run, input.repository, input.branch, input.env, "number,url,state,reviews,comments,statusCheckRollup");
+    if (own === null) return { kind: "none" };
+    view = own;
     const number = view["number"];
     if (typeof number !== "number" || !Number.isInteger(number)) return { kind: "unchecked" };
-    lines = JSON.parse(await run(["api", `repos/${input.repository}/pulls/${String(number)}/comments?per_page=100`], input.env));
+    // Newest first, so that a long review drops its oldest line comments and not the ones just written.
+    lines = JSON.parse(await run(["api", `repos/${input.repository}/pulls/${String(number)}/comments?per_page=100&sort=created&direction=desc`], input.env));
   } catch {
     return { kind: "unchecked" };
   }
   const { url, state } = view;
   if (typeof url !== "string" || !url.startsWith(`https://github.com/${input.repository}/pull/`)) return { kind: "unchecked" };
-  const said: { by: string; about: string; text: string }[] = [];
+  const entries: { login: string; about: string; text: string; at: string }[] = [];
   let leftOut = 0;
   const take = (entry: unknown, about: string): void => {
     const record = (entry ?? {}) as Record<string, unknown>;
     const text = outsideText(record["body"], 600);
     if (text === "") return;
-    if (!MAY_WRITE.has(String(record["authorAssociation"] ?? record["author_association"] ?? ""))) {
+    const author = (record["author"] ?? record["user"] ?? {}) as Record<string, unknown>;
+    const login = typeof author["login"] === "string" ? author["login"] : "";
+    // A login goes into the path of the permission question, so only GitHub's own shape of one is taken.
+    if (!MAY_BE_ABLE_TO_WRITE.has(String(record["authorAssociation"] ?? record["author_association"] ?? "")) || !/^[a-z\d][a-z\d-]{0,38}$/iu.test(login)) {
       leftOut += 1;
       return;
     }
-    const author = (record["author"] ?? record["user"] ?? {}) as Record<string, unknown>;
-    said.push({ by: outsideText(author["login"], 60).replace(/[^\w[\]-]/gu, ""), about, text });
+    const at = record["submittedAt"] ?? record["createdAt"] ?? record["created_at"];
+    entries.push({ login, about, text, at: typeof at === "string" ? at : "" });
   };
   for (const review of Array.isArray(view["reviews"]) ? view["reviews"] : []) {
     if ((review as { state?: unknown } | null)?.state !== "PENDING") take(review, "review");
@@ -284,6 +307,21 @@ export async function readPullRequestFeedback(input: {
     const { path, line: at } = (line ?? {}) as Record<string, unknown>;
     take(line, `on ${outsideText(path, 200).replace(/\s+/gu, " ")}${typeof at === "number" ? `:${String(at)}` : ""}`);
   }
+  entries.sort((a, b) => a.at.localeCompare(b.at));
+  // The newest authors are asked first, so that a crowd of older ones cannot use up the questions.
+  const writes = new Map<string, boolean>();
+  for (const { login } of entries.toReversed()) {
+    if (writes.has(login) || writes.size >= AUTHORS_ASKED) continue;
+    try {
+      const answer: unknown = JSON.parse(await run(["api", `repos/${input.repository}/collaborators/${login}/permission`], input.env));
+      writes.set(login, WRITES.has(String((answer as { permission?: unknown } | null)?.permission)));
+    } catch {
+      // Access that cannot be confirmed is not access.
+      writes.set(login, false);
+    }
+  }
+  const said = entries.flatMap(({ login, about, text }) => (writes.get(login) === true ? [{ by: login, about, text }] : []));
+  leftOut += entries.length - said.length;
   const failedChecks = (Array.isArray(view["statusCheckRollup"]) ? view["statusCheckRollup"] : []).flatMap((entry) => {
     const { conclusion, state: status, name, context } = (entry ?? {}) as Record<string, unknown>;
     const label = outsideText(name ?? context, 120).replace(/\s+/gu, " ");

@@ -155,7 +155,11 @@ export async function reviewImprovement(input: Omit<PublishInput, "gh" | "eviden
     if (made.some((seconds) => Number(seconds) < Math.floor(input.since / 1000))) return held("local-commits");
     // NUL-separated so that no name is quoted, and without rename detection so that both ends of a move are listed.
     const files = (await git("diff", "--name-only", "-z", "--no-renames", `${BASE_REF}...HEAD`)).split("\0").filter((name) => name !== "");
-    if (files.length === 0) return held("nothing-changed");
+    // A fix is added to a pull request already read, so the card names what this fix changes, not the whole of it.
+    const changed = input.followUp
+      ? (await git("diff", "--name-only", "-z", "--no-renames", input.head, "HEAD")).split("\0").filter((name) => name !== "")
+      : files;
+    if (files.length === 0 || changed.length === 0) return held("nothing-changed");
     // A pushed workflow runs with the repository's credentials before anyone has read it.
     if (files.some((name) => name.toLowerCase().startsWith(".github/"))) return held("workflows-changed");
     // Every commit is pushed, so every commit is read, a merge's own resolution included.
@@ -163,7 +167,7 @@ export async function reviewImprovement(input: Omit<PublishInput, "gh" | "eviden
     const added = patches.split("\n").filter((line) => line.startsWith("+") && !line.startsWith("+++ ")).join("\n");
     const messages = await git("log", "--format=%B", range);
     if ([added, messages, files.join("\n")].some((text) => redactSecrets(text) !== text)) return held("secret-in-changes");
-    return { kind: "ready", commit: (await git("rev-parse", "--verify", "HEAD^{commit}")).trim(), files };
+    return { kind: "ready", commit: (await git("rev-parse", "--verify", "HEAD^{commit}")).trim(), files: changed };
   } catch {
     return held("push-failed");
   }
