@@ -157,7 +157,7 @@ describe("pointing at a line of an agent's diff", () => {
 
     await type("đổi dòng này để trả về 50");
     expect(turns).toEqual([]);
-    expect(node.said()).toContain("Mình hiểu là: dòng 1 của account.ts, đang là “export function getUserId() { return 2; }”.");
+    expect(node.said()).toContain("Tui hiểu là: dòng 1 của account.ts, đang là “export function getUserId() { return 2; }”.");
     expect((await state()).heard).toEqual({ sentence: "đổi dòng này để trả về 50", lineId: lineId("return 2"), state: "asking" });
 
     await type("đúng, sửa đi");
@@ -210,7 +210,7 @@ describe("pointing at a line of an agent's diff", () => {
     node.services.turnControl = replying(interrupt, async () => false);
     await type("stop");
     expect(interrupt).toHaveBeenCalledWith(conversationId);
-    expect(node.said()).not.toContain("mình không sửa gì");
+    expect(node.said()).not.toContain("tui không sửa gì");
     expect((await state()).heard?.state).toBe("declined");
     delete node.services.turnControl;
     await type("đúng");
@@ -285,7 +285,7 @@ describe("pointing at a line of an agent's diff", () => {
     await point(taskId, revision, lineId("return 2"));
     await type("dòng này đổi thành 50");
     await type("không phải dòng này");
-    expect(node.said()).toContain("mình không sửa gì");
+    expect(node.said()).toContain("tui không sửa gì");
     expect(turns).toEqual([]);
     expect((await state()).heard?.state).toBe("declined");
 
