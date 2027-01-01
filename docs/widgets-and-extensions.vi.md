@@ -551,7 +551,7 @@ Không có mã nào của package được chạy. Node nhận lượt gửi, ki
 
 Khi chính sách thực thi yêu cầu hỏi trước khi cài, câu hỏi nêu tên các nguồn sự kiện của package và sự kiện mỗi nguồn báo, đọc từ tệp của package. Với listing mà tệp chưa có trên node này, câu hỏi cho biết package có nguồn sự kiện và tên của chúng đọc được sau khi cài.
 
-Node host `webhook` với HMAC-SHA256 và `poll`, trên mọi nền tảng node chạy được. Một nguồn dùng chế độ `ingress` khác vẫn cài được nhưng không được host, và `clark widget validate` báo lỗi. Bên gửi có ký cả thời điểm gửi thì khai thêm `verify.timestamp`: header mang thời gian Unix tính bằng giây, và phần được ký quanh nó, `<signedPrefix><time><separator><body>` (mặc định: rỗng và `.`). Lượt gửi có thời gian lệch quá năm phút so với đồng hồ của node bị từ chối, nên lượt gửi bị chụp lại không thể phát lại về sau. Với cách ký của Slack:
+Node host `webhook` với HMAC-SHA256 và `poll`, trên mọi nền tảng node chạy được. Một nguồn dùng chế độ `ingress` khác vẫn cài được nhưng không được host, và `clark widget test` báo lỗi. Bên gửi có ký cả thời điểm gửi thì khai thêm `verify.timestamp`: header mang thời gian Unix tính bằng giây, và phần được ký quanh nó, `<signedPrefix><time><separator><body>` (mặc định: rỗng và `.`). Lượt gửi có thời gian lệch quá năm phút so với đồng hồ của node bị từ chối, nên lượt gửi bị chụp lại không thể phát lại về sau. Với cách ký của Slack:
 
 ```json
 { "scheme": "hmac-sha256", "header": "X-Slack-Signature", "prefix": "v0=", "timestamp": { "header": "X-Slack-Request-Timestamp", "separator": ":", "signedPrefix": "v0:" } }

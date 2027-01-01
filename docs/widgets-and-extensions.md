@@ -552,7 +552,7 @@ No package code runs. The node receives the delivery, checks the signature over 
 
 When the execution policy asks before installing, the question names the package's event sources and the events each one reports, read from the package's files. For a listing whose files are not on this node yet, it says the package has event sources that can be named once installed.
 
-`webhook` with HMAC-SHA256 and `poll` are hosted, on every platform the node runs on. A source with another `ingress` mode installs and is not hosted, and `clark widget validate` fails it. A sender that signs when it sent adds `verify.timestamp`: the header carrying the Unix time in seconds, and what is signed around it, `<signedPrefix><time><separator><body>` (defaults: nothing and `.`). A delivery whose time is more than five minutes from the node's clock is refused, so a captured one cannot be replayed later. For Slack's scheme:
+`webhook` with HMAC-SHA256 and `poll` are hosted, on every platform the node runs on. A source with another `ingress` mode installs and is not hosted, and `clark widget test` fails it. A sender that signs when it sent adds `verify.timestamp`: the header carrying the Unix time in seconds, and what is signed around it, `<signedPrefix><time><separator><body>` (defaults: nothing and `.`). A delivery whose time is more than five minutes from the node's clock is refused, so a captured one cannot be replayed later. For Slack's scheme:
 
 ```json
 { "scheme": "hmac-sha256", "header": "X-Slack-Signature", "prefix": "v0=", "timestamp": { "header": "X-Slack-Request-Timestamp", "separator": ":", "signedPrefix": "v0:" } }
