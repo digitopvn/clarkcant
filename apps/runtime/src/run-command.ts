@@ -6,7 +6,7 @@ import { confineLaunch } from "@clarkcant/execution-supervisor";
 
 import { fitHead, fitTail } from "./card-text.ts";
 import { commandEnvironment } from "./child-env.ts";
-import type { SecretBroker } from "./secret-broker.ts";
+import { commandConsumerNote, type SecretBroker } from "./secret-broker.ts";
 import type { CommandReach, CommandTerms, ExecutionScopes, ProcessScope } from "./execution-scope.ts";
 import { hostText } from "./host-text.ts";
 import { isIsolationCardFor } from "./isolation-question.ts";
@@ -758,8 +758,9 @@ export async function runApprovedCommand(input: {
     if (input.broker === undefined) {
       return { ok: false, code: "SECRET_BROKER_UNAVAILABLE", message: "this node has no secret broker, so nothing was run" };
     }
-    const built = input.broker.environmentFor({ name: secret.ref, consumer: `command:${command.split(/\s+/)[0] ?? ""}` }, secret.envVar);
-    if (!built.ok) return { ok: false, code: built.code, message: built.message };
+    const executable = command.split(/\s+/)[0] ?? "";
+    const built = input.broker.environmentFor({ name: secret.ref, consumer: `command:${executable}` }, secret.envVar);
+    if (!built.ok) return { ok: false, code: built.code, message: `${built.message}${commandConsumerNote(built, executable)}` };
     env = built.env;
   }
 
