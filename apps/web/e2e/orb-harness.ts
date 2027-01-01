@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { GATEWAY, token } from "./desktop-harness.ts";
+import { openVoiceScreen } from "./layout-journeys.ts";
 
 /** The Orb in a browser journey: its microphone, which lets one sentence through at a time, and the parts of its tray. */
 
@@ -66,6 +67,7 @@ export async function gateVoice(page: Page, node = () => ({ origin: GATEWAY, tok
 export async function openOrb(page: Page): Promise<void> {
   await page.locator('button[data-voice-open="true"]').click();
   await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
+  await openVoiceScreen(page);
 }
 
 export const orb = (page: Page) => page.locator(".cc-voice-scrim");

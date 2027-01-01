@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { expect, type Page } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { openVoiceScreen, test } from "./layout-journeys.ts";
 
 import { closePageAfterEach } from "./close-page.ts";
 import { lock, openApp, openDesktop, png, setNodeLanguage } from "./desktop-harness.ts";
@@ -170,6 +170,7 @@ test("the microphone check does not capture beside a talk with Clark", async ({ 
     await page.locator('button[data-voice-open="true"]').click();
     await expect.poll(() => hearing(page)).toBe(true);
     // The Orb covers the page; folded away, the talk goes on and Settings can be reached.
+    await openVoiceScreen(page);
     await page.locator("[data-voice-minimize]").click();
     await page.locator('[data-settings="true"]').click();
     await page.locator("#cc-tab-devices").click();
@@ -247,6 +248,7 @@ test("the keyboard stays on the Orb while it covers the page, and goes back to w
   const opener = page.locator('button[data-voice-open="true"]');
   await opener.press("Enter");
   await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
+  await openVoiceScreen(page, "keyboard");
   const on = () => page.evaluate(() => {
     const here = document.activeElement;
     return here?.closest(".cc-voice") === null ? `behind the Orb: ${here.outerHTML.slice(0, 80)}` : (here?.getAttributeNames().find((name) => name.startsWith("data-voice-") || name.startsWith("data-tray-")) ?? "");
@@ -281,6 +283,7 @@ test("the keyboard stays on the Orb while it covers the page, and goes back to w
 
   // Out of the way it covers nothing, and the page behind is there for the keyboard too.
   await opener.press("Enter");
+  await openVoiceScreen(page, "keyboard");
   await page.locator("[data-voice-minimize]").press("Enter");
   await expect(page.getByRole("dialog")).not.toHaveAttribute("aria-modal", "true");
   await page.locator("[data-voice-type-instead]").focus();
@@ -293,6 +296,7 @@ test("the keyboard stays on the Orb in a browser that cannot be asked what is vi
   await openApp(page, "vi");
   await page.locator('button[data-voice-open="true"]').press("Enter");
   await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
+  await openVoiceScreen(page, "keyboard");
   for (const key of ["Tab", "Shift+Tab"]) for (let step = 0; step < 14; step += 1) {
     await page.keyboard.press(key);
     expect(await page.evaluate(() => document.activeElement?.closest(".cc-voice") !== null), `${key} ${String(step)}`).toBe(true);
