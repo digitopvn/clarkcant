@@ -52,9 +52,10 @@ export const test = base.extend<{ stageChat: "open" | "closed"; drawerInEveryCon
     },
     { auto: true },
   ],
-  page: async ({ page, stageChat }, use) => {
-    if (stageChat === "open") await openDrawerInStageRun(page);
-    await use(page);
+  // The context and not only its first page: a journey may open a second window beside it.
+  context: async ({ context, stageChat }, use) => {
+    if (STAGE_RUN && stageChat === "open") await context.addInitScript(openDrawerOnce);
+    await use(context);
   },
 });
 

@@ -59,7 +59,8 @@ test("a reminder set up in the conversation is said there, and left in the inbox
   expect(again.status()).toBe(200);
 
   // In the conversation that is still open, without a reload, and once.
-  const reminder = page.getByText(`Nhắc bạn — Nhắc khi có ${topic}: kiểm tra bản build`, { exact: true });
+  // Looked for in the transcript: with chat open the stage also repeats the latest reply under the Orb.
+  const reminder = page.locator(".cc-timeline").getByText(`Nhắc bạn — Nhắc khi có ${topic}: kiểm tra bản build`, { exact: true });
   await expect(reminder).toBeVisible({ timeout: 20_000 });
   await expect(reminder).toHaveCount(1);
   await page.screenshot({ path: join(EVIDENCE, "automation-01-reminder.png"), fullPage: true, animations: "disabled" });

@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:https";
 import { join } from "node:path";
 
 import { expect, type Locator, type Page } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { replyCards, test } from "./layout-journeys.ts";
 
 import { toneWav, unplayableWav } from "../../../apps/runtime/src/test-support/media-fixtures.ts";
 
@@ -107,7 +107,8 @@ async function place(page: Page, prompt: string, role: "audio" | "document"): Pr
   const before = await page.locator(selector).count();
   await say(page, `đặt ${prompt}`);
   await expect(page.locator(selector)).toHaveCount(before + 1, { timeout: 30_000 });
-  return page.locator(selector).nth(before);
+  // The newest one. Not by page order: the stage lifts the current turn's card ahead of the transcript.
+  return replyCards(page, selector).last();
 }
 
 /** Every request the page makes, so a test can say none left the app and the node. */

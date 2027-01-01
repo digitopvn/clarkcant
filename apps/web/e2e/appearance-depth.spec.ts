@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
-import { STAGE_RUN, test } from "./layout-journeys.ts";
+import { replyCards, STAGE_RUN, test } from "./layout-journeys.ts";
 
 /**
  * A theme's look beyond colour, in the browser.
@@ -336,7 +336,9 @@ test("a theme's button recipe never reaches the host's answers or Stop", async (
 
     await page.locator("[data-composer]").fill("chạy lệnh thử");
     await page.locator("[data-send]").click();
-    const card = page.locator('[data-host-card="approval"][data-decision="pending"]').last();
+    // Not the last in page order: the stage lifts the newest card ahead of the transcript, where one answered earlier
+    // keeps `data-decision="pending"` until the record is read again.
+    const card = replyCards(page, '[data-host-card="approval"][data-decision="pending"]').last();
     await expect(card).toBeVisible({ timeout: 20_000 });
     await page.mouse.move(0, 0);
     for (const scheme of ["dark", "light"] as const) {
