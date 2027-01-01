@@ -664,7 +664,7 @@ function projectsAnswer(services: SlashServices, say: Say, card: CardOf): SlashC
 /**
  * `/improvements`: what the host noticed recurring in its own records. The message keeps none of it: the card reads the
  * list when it is drawn, so deleting the records it came from deletes it here too. The card has no buttons on purpose: a
- * proposal changes nothing. Acting on one is the person's own `/improvements work <number>`.
+ * proposal changes nothing. Acting on one is the person's own `/improvements work <id>`.
  */
 function improvementsAnswer(say: Say, card: CardOf): SlashCommandAnswer {
   return {
@@ -680,7 +680,7 @@ function improvementsAnswer(say: Say, card: CardOf): SlashCommandAnswer {
 }
 
 /**
- * `/improvements work <number or id>`: the person asks for one finding to be worked on in ClarkCant's own repository.
+ * `/improvements work <id>`: the person asks for one finding to be worked on in ClarkCant's own repository.
  * Only their own message starts it: an agent or another program can read the list and cannot act on it.
  */
 function workOnImprovement(
@@ -690,9 +690,9 @@ function workOnImprovement(
   say: Say,
   locale: Locale,
 ): SlashCommandAnswer {
-  const ref = /^work\s+(\S+)$/iu.exec(input.typed.argument)?.[1];
+  const ref = /^work\s+(\S.*)$/iu.exec(input.typed.argument)?.[1];
   if (ref === undefined) {
-    return { text: say("Gõ /improvements để xem danh sách, hoặc /improvements work <số> để giao một mục.", "Type /improvements for the list, or /improvements work <number> to hand one over.") };
+    return { text: say("Gõ /improvements để xem danh sách, hoặc /improvements work <id> để giao một mục.", "Type /improvements for the list, or /improvements work <id> to hand one over.") };
   }
   if (input.origin !== "person" || principal.principalId !== services.runtime.identity.ownerPrincipalId) {
     return { text: say("Chỉ chủ máy mới giao được việc này, bằng tin nhắn của chính họ. Chưa bắt đầu gì.", "Only the owner can start this, with their own message. Nothing was started.") };
@@ -705,8 +705,8 @@ function workOnImprovement(
     });
     return {
       text: say(
-        `Đã giao việc: ${result.finding}\nNó làm trên bản sao riêng của ${result.path}, nhánh ${result.branch}, và được dặn mở pull request nháp. Nó không merge hay phát hành; bạn review rồi quyết định. Kết quả sẽ báo ở đây.`,
-        `Handed over: ${result.finding}\nIt works on its own copy of ${result.path}, on branch ${result.branch}, and is asked to open a draft pull request. It cannot merge or release with its commands; you review and decide. The result is reported here.`,
+        `Đã giao việc: ${result.finding}\nNó làm trên bản sao riêng của ${result.path}, nhánh ${result.branch}, và được dặn mở pull request nháp. Nó được dặn không merge hay phát hành, và lệnh git, gh của nó bị giới hạn; đây không phải sandbox, nên hãy giữ branch protection cho main. Kết quả sẽ báo ở đây.`,
+        `Handed over: ${result.finding}\nIt works on its own copy of ${result.path}, on branch ${result.branch}, and is asked to open a draft pull request. It is asked not to merge or release, and its git and gh commands are limited; this is not a sandbox, so keep branch protection on main. The result is reported here.`,
       ),
     };
   }

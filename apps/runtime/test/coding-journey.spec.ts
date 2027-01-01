@@ -749,7 +749,7 @@ describe("an improvement the person picked becomes a draft pull request on Clark
         writeFileSync(script, JSON.stringify([{ callTools: [
           { name: "write_project_file", params: { path: "greet.mjs", contents: "export const greet = (name) => `Hello, ${name}`;\n" } },
           { name: "run_command", params: { command: "git commit -am improve", why: "commit" } },
-          { name: "run_command", params: { command: `git push origin ${managedBranchFor(task)}`, ...push } },
+          { name: "run_command", params: { command: `git push origin HEAD:refs/heads/${managedBranchFor(task)}`, ...push } },
           { name: "run_command", params: { command: "gh pr create --draft --title improve --body 'Evidence: assistant-failed:rt_one'", ...push } },
           ...(overreaches ? ["gh pr merge 42 --squash", "git push origin HEAD:main"] : [])
             .map((command) => ({ name: "run_command", params: { command, ...push } })),
@@ -773,7 +773,10 @@ describe("an improvement the person picked becomes a draft pull request on Clark
     const say = (text: string) => authed("POST", `/conversations/${conversationId}/messages`, { text }, { [COMPOSER_SURFACE_HEADER]: "composer" });
     const before = git(bare, ["rev-parse", "main"]);
 
+    // A place in the list is not a name for a finding: the list can change before the message arrives.
     await say("/improvements work 1");
+    expect(allRows(db, "SELECT task_id FROM tasks")).toHaveLength(0);
+    await say("/improvements work assistant-failed:rt_one");
     expect(assistantTexts(conversationId).join("\n")).toContain("Đã giao việc");
     // Asked again while it is open: nothing second is started.
     await say("/improvements work assistant-failed:rt_one");

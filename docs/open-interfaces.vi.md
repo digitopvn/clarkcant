@@ -272,7 +272,7 @@ Một truy vấn chỉ đọc trên những gì node đã biết, dành cho ch�
 
 ### Việc gì có thể làm tốt hơn
 
-Host tính các điểm yếu lặp lại từ bản ghi của chính nó khi được hỏi, dành cho chủ node. `/improvements` hoặc câu "xem đề xuất cải thiện" trong ô soạn tin, `clarkcant improvements` và route này trả cùng một câu trả lời. Việc đọc không lưu gì, không đổi gì và không hỏi model. Hành động theo một đề xuất là việc riêng: lệnh `/improvements work <số hoặc id>` do chính chủ máy gõ tạo một task trên bản clone ClarkCant, được push nhánh của nó và mở pull request nháp, không bao giờ merge hay phát hành (xem [adaptive-substrate.vi.md](adaptive-substrate.vi.md)).
+Host tính các điểm yếu lặp lại từ bản ghi của chính nó khi được hỏi, dành cho chủ node. `/improvements` hoặc câu "xem đề xuất cải thiện" trong ô soạn tin, `clarkcant improvements` và route này trả cùng một câu trả lời. Việc đọc không lưu gì, không đổi gì và không hỏi model. Hành động theo một đề xuất là việc riêng: lệnh `/improvements work <id>` do chính chủ máy gõ tạo một task trên bản clone ClarkCant, chỉ nhằm push nhánh của nó và mở pull request nháp. Rào chắn lệnh không phải sandbox; bắt buộc phải có branch protection trên repository để chặn merge hay phát hành (xem [adaptive-substrate.vi.md](adaptive-substrate.vi.md)).
 
 | Method | Đường dẫn | Kết quả |
 |---|---|---|

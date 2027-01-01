@@ -21,9 +21,8 @@ import type { NodeServices } from "./services.ts";
  * It is a task like any other: a repository resource, so the node works in its own worktree and branch and never in the
  * checkout or in the running node; the person's execution policy for what it writes and runs; the command broker and
  * effect ledger for the push and the pull request. What is added is narrower than an ordinary task: the only things it
- * may change outside this node are pushing its own branch and opening a draft pull request, so it cannot merge or
- * release. That guard reads the command line; the repository's branch protection is what holds against a program that
- * reaches GitHub some other way.
+ * are meant to change outside this node are pushing its own branch and opening a draft pull request. The guard reads
+ * command lines and is not a sandbox; the repository's branch protection is what holds against merge or release.
  */
 
 type Hypothesis = ImprovementsResponse["hypotheses"][number];
@@ -35,33 +34,90 @@ export interface CoreImprovementTarget {
 
 const HOW_TO = "Write the pull request with `gh pr create --draft --title '...' --body '...'` (single quotes, no backticks).";
 
-/** Why this command may not run for a core-improvement task, or nothing. */
+/** Programs that run a command given to them, so the line does not say what runs. */
+const WRAPPERS = new Set([
+  "sh", "bash", "zsh", "dash", "fish", "ksh", "cmd", "powershell", "pwsh", "env", "sudo", "doas", "xargs", "nohup", "setsid",
+  "timeout", "time", "nice", "stdbuf", "eval", "exec", "command", "builtin", "source", ".", "trap", "start", "call",
+]);
+/** Runners that can start `git` or `gh` from their own arguments. */
+const RUNNERS = new Set(["npx", "bunx", "pnpm", "yarn", "npm", "corepack"]);
+/** Git steps that stay in this checkout and change no configuration, remote or upstream. */
+const LOCAL_GIT = new Set(["add", "blame", "commit", "diff", "grep", "log", "ls-files", "mv", "restore", "rev-parse", "rm", "show", "status"]);
+const BRANCH_READS = new Set(["--show-current", "--list", "-a", "-r", "-v", "-vv"]);
+const GH_READS: Readonly<Record<string, ReadonlySet<string>>> = {
+  issue: new Set(["list", "view"]),
+  pr: new Set(["checks", "diff", "list", "status", "view"]),
+  repo: new Set(["view"]),
+  run: new Set(["list", "view", "watch"]),
+};
+
+const programOf = (word: string): string => (word.split(/[\\/]/u).pop() ?? "").toLowerCase().replace(/\.(exe|cmd|bat)$/u, "");
+
+/** Whether these are the flags of a draft pull request from this branch to its own repository, carrying the evidence. */
+function draftWithEvidence(flags: readonly string[], hypothesisId: string): boolean {
+  const names: Readonly<Record<string, string>> = { "--title": "title", "-t": "title", "--body": "body", "-b": "body", "--base": "base", "-B": "base" };
+  const given = new Map<string, string>();
+  let draft = false;
+  for (let index = 0; index < flags.length; index += 1) {
+    const flag = flags[index] ?? "";
+    if (flag === "--draft" || flag === "-d") {
+      draft = true;
+      continue;
+    }
+    const equals = flag.startsWith("--") ? flag.indexOf("=") : -1;
+    const name = names[equals === -1 ? flag : flag.slice(0, equals)];
+    const value = equals === -1 ? flags[(index += 1)] : flag.slice(equals + 1);
+    if (name === undefined || value === undefined || given.has(name)) return false;
+    given.set(name, value);
+  }
+  return draft && given.get("body")?.includes(hypothesisId) === true;
+}
+
+/**
+ * Why this command may not run for a core-improvement task, or nothing. `git` and `gh` are held to a list of what is
+ * allowed, and a line that hides what it runs is refused. This is not a sandbox: a script or a test the agent writes can
+ * still run either, so branch protection on the repository is what keeps `main` safe.
+ */
 export function coreImprovementCommandRefusal(
   command: string,
   secretRef: string | undefined,
   input: { branch: string; hypothesisId: string; platform?: NodeJS.Platform },
 ): string | undefined {
-  // A secret is only for the two outward steps: never handed to a script or a tool that could use it for anything else.
-  if (secretRef === undefined && !changesSomethingOutside(command, input.platform)) return undefined;
+  const push = `git push origin HEAD:refs/heads/${input.branch}`;
+  const only = `This task may only push with \`${push}\` and open a draft pull request; other git and gh commands that change things, and commands run through a shell or wrapper, are refused. The person merges and releases after review. ${HOW_TO}`;
+  const refused = `not run. ${only}`;
   const line = readShellLine(command, input.platform);
-  const words = !line.opaque && line.segments.length === 1 ? line.segments[0]?.words : undefined;
-  const only = `This task may only run \`git push origin ${input.branch}\` and open a draft pull request. It never merges, releases, tags or changes anything else outside this machine; the person does that after review. ${HOW_TO}`;
-  if (words === undefined) return `not run: the line could not be read as one command. ${only}`;
-  if (words[0] === "git" && words[1] === "push") {
-    const rest = words.slice(2).filter((word) => word !== "-u" && word !== "--set-upstream");
-    return rest.length === 2 && rest[0] === "origin" && rest[1] === input.branch ? undefined : `not run. ${only}`;
+  if (line.opaque) return `not run: the line could not be read. ${only}`;
+  const alone = line.segments.length === 1;
+  for (const { words } of line.segments) {
+    const head = words[0] ?? "";
+    const program = programOf(head);
+    if (head.includes("=") || WRAPPERS.has(program)) return refused;
+    if (program === "find" && words.some((word) => /^-(exec|execdir|ok|okdir)$/u.test(word))) return refused;
+    if (RUNNERS.has(program) && words.slice(1).some((word) => ["git", "gh"].includes(programOf(word)))) return refused;
+    const [, sub = "", action = ""] = words;
+    // The two outward steps, each as a command of its own.
+    const pushes = program === "git" && sub === "push";
+    const opens = program === "gh" && sub === "pr" && action === "create";
+    if (pushes || opens) {
+      const rest = words.slice(2).filter((word) => word !== "-u" && word !== "--set-upstream");
+      const exact = pushes
+        ? rest.length === 2 && rest[0] === "origin" && rest[1] === `HEAD:refs/heads/${input.branch}`
+        : draftWithEvidence(words.slice(3), input.hypothesisId);
+      if (!alone || !exact) return refused;
+      continue;
+    }
+    // A secret is only for those two: never handed to anything else.
+    if (secretRef !== undefined) return refused;
+    if (program === "git") {
+      if (sub === "branch" ? !words.slice(2).every((word) => BRANCH_READS.has(word)) : !LOCAL_GIT.has(sub)) return refused;
+    } else if (program === "gh") {
+      if (GH_READS[sub]?.has(action) !== true) return refused;
+    } else if (changesSomethingOutside(words.join(" "), input.platform)) {
+      return refused;
+    }
   }
-  if (words[0] === "gh" && words[1] === "pr" && words[2] === "create") {
-    const draft = words.includes("--draft") || words.includes("-d");
-    const elsewhere = words.some((word) => /^(-R|-H|--repo|--head|--web|-w)(=|$)|^-R./u.test(word));
-    if (!draft || elsewhere) return `not run: the pull request must be a draft, from this branch to its own repository. ${only}`;
-    const at = words.findIndex((word) => word === "--body" || word === "-b");
-    const body = at === -1 ? words.find((word) => word.startsWith("--body="))?.slice("--body=".length) : words[at + 1];
-    return body?.includes(input.hypothesisId) === true
-      ? undefined
-      : `not run: the pull request body must carry the evidence for ${input.hypothesisId}. ${only}`;
-  }
-  return `not run. ${only}`;
+  return changesSomethingOutside(command, input.platform) && !alone ? refused : undefined;
 }
 
 /** The instructions the agent gets. Counts and record ids only: the observer never reads recorded words. */
@@ -80,7 +136,7 @@ function brief(hypothesis: Hypothesis, branch: string): string {
     "The suggestion is a lead, not a design: read the repository's instructions and find what ClarkCant can do better.",
     "If no code change in this repository would help, change nothing, say why and stop.",
     "1. Make the change with tests. 2. Run the relevant tests and checks. 3. Commit with a conventional commit message.",
-    `4. Push with \`git push origin ${branch}\`. 5. ${HOW_TO} The body has the evidence block above, and what you ran and what it reported.`,
+    `4. Push with \`git push origin HEAD:refs/heads/${branch}\`. 5. ${HOW_TO} The body has the evidence block above, and what you ran and what it reported.`,
     "Do not merge, release, tag or push any other branch. A person reviews and merges. If a command is refused, say what is left to do and do not claim a pull request exists.",
   ].join("\n").slice(0, 4000);
 }
@@ -103,8 +159,8 @@ export type CoreImprovementStart =
   | { ok: false; code: CoreImprovementRefusal; taskId?: string; paths?: string[] };
 
 /**
- * `ref` is a hypothesis id, or its number in the list as `GET /improvements` answers it now. The evidence is read from
- * the node's records here and never taken from the request.
+ * `ref` is a hypothesis id, never a place in the list, which can change between reading it and asking. The evidence is
+ * read from the node's records here and never taken from the request.
  */
 export function startCoreImprovement(
   services: Pick<NodeServices, "runtime" | "conductor" | "projects" | "taskDispatch">,
@@ -113,9 +169,7 @@ export function startCoreImprovement(
   const { conductor, taskDispatch } = services;
   const { db, nodeId } = conductor;
   const listed = readImprovements(services, { at: input.at, locale: input.locale }).hypotheses;
-  const hypothesis = /^\d{1,2}$/u.test(input.ref)
-    ? listed[Number(input.ref) - 1]
-    : listed.find(({ hypothesisId }) => hypothesisId === input.ref);
+  const hypothesis = listed.find(({ hypothesisId }) => hypothesisId === input.ref);
   if (hypothesis === undefined) return { ok: false, code: "unknown-hypothesis" };
 
   // One open piece of work per finding.
