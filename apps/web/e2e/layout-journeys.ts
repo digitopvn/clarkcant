@@ -68,6 +68,9 @@ export const replyCards = (page: Page, selector: string): Locator =>
     `.cc-onstage-result ${selector}, body:not(:has(.cc-onstage-result ${selector})) .cc-row[data-role="assistant"] ${selector}`,
   );
 
+/** The conversation itself. With chat open the stage also repeats the latest reply under the Orb, outside it. */
+export const inTranscript = (page: Page): Locator => page.locator(".cc-timeline");
+
 /** What names the model in use: the composer's label, or the stage header's button. */
 export const modelName = (page: Page): Locator => page.locator(STAGE_RUN ? "[data-stage-model]" : "[data-model-label]");
 

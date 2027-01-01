@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type Page } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { inTranscript, test } from "./layout-journeys.ts";
 
 import { openBench } from "./journeys/release-bench.ts";
 
@@ -68,7 +68,7 @@ test("the changed files go into the project as chosen, beside the person's own w
     expect(existsSync(mine("cai-dat/ghi-chu.md"))).toBe(false);
     expect(readFileSync(mine("account.ts"), "utf8")).toContain("return 7;");
     // The conversation has it too, for whoever reads on elsewhere.
-    await expect(page.getByText(/Thay đổi của Claude Code đã nằm trong thư mục demo-app/u)).toBeVisible();
+    await expect(inTranscript(page).getByText(/Thay đổi của Claude Code đã nằm trong thư mục demo-app/u)).toBeVisible();
 
     // On a phone in the dark, the rest goes in and all of it comes out.
     await page.emulateMedia({ colorScheme: "dark" });
