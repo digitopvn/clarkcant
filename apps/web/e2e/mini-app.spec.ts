@@ -219,6 +219,25 @@ test("the live view changes while the transcript keeps what it showed", async ({
   await expect(page.locator("[data-pin-live] [data-slot='filter'] select")).toHaveValue("month");
 });
 
+test("a monthly mini-app keeps the chosen week after reopening its pin", async ({ page }) => {
+  await openApp(page);
+  await ask(page, "bố cục JSON " + JSON.stringify({
+    period: "month",
+    layout: { kind: "stack", children: [
+      { kind: "widget", widget: "canvas.filter@1" },
+      { kind: "widget", widget: "canvas.table@1", props: { title: "Task days" } },
+    ] },
+  }));
+  await page.locator("[data-open-live]").last().click({ timeout: 30_000 });
+  const period = page.locator("[data-pin-live] [data-period-select]");
+  await expect(period).toHaveValue("month");
+  await period.selectOption("week");
+  await expect(period).toHaveValue("week");
+  await expect(page.locator("[data-snapshot][data-snapshot-stale='true']").last()).toBeVisible();
+  await page.reload();
+  await expect(period).toHaveValue("week", { timeout: 30_000 });
+});
+
 test("the expanded view is operable and dismissible from the keyboard alone", async ({ page, context }) => {
   mkdirSync(EVIDENCE, { recursive: true });
 
@@ -285,6 +304,27 @@ test("the expanded view is operable and dismissible from the keyboard alone", as
   await expect(page.locator("[data-open-live]").first()).toBeFocused();
 
   await context.close();
+});
+
+test("a pinned view is kept up to date only when the person asks", async ({ page }) => {
+  await openApp(page);
+  await openOverview(page);
+  await page.locator("[data-open-live]").first().click();
+  const row = page.locator("[data-pin-live] [data-pin-refresh]");
+  await expect(row).toHaveAttribute("data-pin-refresh", "on-open", { timeout: 30_000 });
+  await expect(row).toContainText("Đọc lại mỗi khi mở.");
+
+  // Turning it on asks the node before reading again, and the node allows the first read.
+  const asked = page.waitForResponse((response) => response.url().endsWith("/refresh") && response.request().method() === "POST");
+  await row.locator("[data-refresh-toggle]").click();
+  expect(await (await asked).json()).toEqual({ allowed: true, nextInMs: 900_000 });
+  await expect(row).toHaveAttribute("data-pin-refresh", "bounded-interval");
+  await expect(row).toContainText("Cứ 15 phút kiểm tra lại");
+
+  await row.locator("[data-refresh-toggle]").click();
+  await expect(row).toHaveAttribute("data-pin-refresh", "on-open");
+  await page.locator("[data-close-live]").click();
+  await expect(page.locator("[data-pin-live]")).toHaveCount(0);
 });
 
 test("a second surface is refused the live view and says so instead of taking over", async ({ browser }) => {

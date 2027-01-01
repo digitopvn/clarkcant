@@ -13,10 +13,10 @@ import { DEFAULT_NARROWING } from "../autonomy-settings.ts";
 import { contextBundlesFor } from "../context-bundle.ts";
 import { contextPlannerFromEnv } from "../context-planner.ts";
 import { interactionDepsFor } from "../gateway.ts";
-import { guardOperation } from "../jev-decider.ts";
+import { nodeOperationGuard } from "../operation-guard.ts";
 import { type InteractionDeps } from "../interactions.ts";
 import { createModelCatalogue, type ModelTurn, type ViewDescriptor } from "../model-turn.ts";
-import { nodeAllowedDataClasses, nodeConditionalInstructions, workerModelCandidates } from "./model-bootstrap.ts";
+import { nodeAllowedDataClasses, nodeConditionalInstructions, nodeModelForDataClass, workerModelCandidates } from "./model-bootstrap.ts";
 import { type CommandToolDeps } from "../node-tools.ts";
 import { executionScopesOf, workFoldersOf } from "../execution-scope.ts";
 import { ownedResources } from "../preflight.ts";
@@ -43,7 +43,7 @@ import { resumeArtifactIntake } from "../delegated-artifacts.ts";
 import { createMemoryReader, type MemoryReader } from "../memory-reader.ts";
 import { taskDispatchReports } from "../task-reporting.ts";
 import { startMemory } from "./memory-bootstrap.ts";
-import { createSecretBroker } from "../secret-broker.ts";
+import { createSecretBroker, nodeSecretBroker } from "../secret-broker.ts";
 import { type RequestSecretDeps } from "../request-secret.ts";
 import { detectServiceEngine, readEngineCapacity } from "../service-container.ts";
 import { createServiceHost, engineContainers, packageRootFrom, resourceProfilePolicy } from "../service-host.ts";
@@ -187,7 +187,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
     // The same line, for the same reason: the adapter exists above this and the services below it.
     deps.services.extensions = modelTurn.extensions;
     deps.services.piSettings = modelTurn.piSettings;
-    deps.services.skills = { list: modelTurn.skills, body: modelTurn.skillBody };
+    deps.services.skills = { list: modelTurn.skills, body: modelTurn.skillBody, source: modelTurn.skillSource };
   }
   /*
    * A turn control for a fixture node.
@@ -217,6 +217,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
    */
   if (modelTurn !== undefined) {
     deps.services.modelCatalogue = modelTurn.catalogue;
+    if (modelTurn.usage !== undefined) deps.services.usage = modelTurn.usage;
     if (modelTurn.providerAuth !== undefined) deps.services.providerAuth = modelTurn.providerAuth;
     deps.services.currentModel = () => {
       const limitMs = modelTurn.turnLimitMs();
@@ -255,19 +256,18 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
     // that checkout by a person. How far it may go from there is `scopes`.
     resources: () => workFoldersOf(deps.services),
     scopes,
+    grants: () => ({
+      db: deps.services.runtime.db,
+      principalId: deps.services.runtime.identity.ownerPrincipalId,
+      now: () => new Date().toISOString() as Instant,
+    }),
     fallbackCwd: () => scopes.startFolder(process.cwd()),
     // The owner's interface language, read per command, for the card's description and the row a command leaves.
     language: () => ownerLocale(deps.services.runtime),
     // The same decision layer the finder uses: one adapter, one policy, one fallback chain. A node with
     // no configured selector reports `unavailable`, and the person's fail-open setting decides what that
     // means — which is not the same thing as a guardrail that said yes.
-    guardrails: (input) => {
-      const decider = deps.services.projects.decider;
-      if (decider === undefined) {
-        return Promise.resolve({ status: "unavailable" as const, reason: "Clark chưa có rào chắn nào" });
-      }
-      return guardOperation(decider, input);
-    },
+    guardrails: nodeOperationGuard(() => deps.services.projects),
     narrowing: DEFAULT_NARROWING,
     /**
      * The secret broker, with the trail attached.
@@ -276,21 +276,11 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
      * secret passes through `withSecret` or `environmentFor`, so this is the one place an audit entry cannot be
      * forgotten.
      */
-    broker: createSecretBroker({
+    broker: nodeSecretBroker({
       db: deps.services.runtime.db,
       principalId: deps.services.runtime.identity.ownerPrincipalId,
-      now: () => new Date().toISOString() as Instant,
-      audit: (event) =>
-        appendAuditEvent(deps.services.runtime.db, {
-          auditId: deps.services.conductor.newId("audit"),
-          principalId: deps.services.runtime.identity.ownerPrincipalId,
-          nodeId: deps.services.runtime.identity.nodeId,
-          kind: "secret-use",
-          summary: event.summary,
-          outcome: "done",
-          ref: event.ref,
-          at: new Date().toISOString() as Instant,
-        }),
+      nodeId: deps.services.runtime.identity.nodeId,
+      newId: (prefix) => deps.services.conductor.newId(prefix),
     }),
     newId: () => deps.services.conductor.newId("run"),
     // Where a finished command is written down. The trail is the node's, and the sink is how a tool that does not know
@@ -315,6 +305,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
     newId: deps.services.conductor.newId,
     now: () => new Date().toISOString() as Instant,
     nodeId: deps.services.runtime.identity.nodeId,
+    forms: deps.services.secretForms,
   };
 
   // A fixture node arranges its own precondition: the scripted command proposal has to have somewhere to
@@ -336,6 +327,8 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
    * exports it for exactly this reason (`startBackgroundWork` uses the same shape).
    */
   let memoryReader = modelFixture ? fixtures?.createMemoryFixture() : undefined;
+  // A fixture node evaluates skills with the same scripted reader it checks memory with.
+  if (memoryReader !== undefined) deps.services.skillModel = memoryReader;
   if (!sessionFixture) {
     const workerModel = nodeWorkerModel({
       modelTurn,
@@ -349,12 +342,15 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
         (model) => nodeAllowedDataClasses(deps.services, model));
     }
     memoryReader ??= createMemoryReader(deps.services, workerModel, (model) => nodeAllowedDataClasses(deps.services, model));
+    deps.services.skillModel = memoryReader;
     const codingAgents = createCodingAgentHost(deps.services);
     deps.services.codingAgents = codingAgents;
     const dispatcher = createTaskDispatcher({
       conductor: deps.services.conductor,
+      guard: nodeOperationGuard(() => deps.services.projects),
       workerModel,
       codingAgents,
+      dataDir: deps.services.runtime.dataDir,
       projectRoots: () => deps.services.projects.roots(),
       ownedRoots: () =>
         ownedResources([...deps.services.projects.roots(), deps.services.runtime.dataDir, process.cwd()]).roots,
@@ -418,6 +414,9 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
    * route would race against.
    */
   deps.services.expirySweep = startExpiryNoticeSweep(deps.services);
+
+  // A message not sent for its data class offers a model of the pool that may receive it.
+  deps.services.conductor.dataClassRecovery = (input) => nodeModelForDataClass(deps.services, process.env, input);
 
   // Keeping useful things the owner says, once they turn that on, and the names they corrected.
   startMemory(deps.services, memoryReader);
@@ -491,6 +490,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
   const services = deps.services;
   services.connections = createPackageConnectionBroker({
     db: services.runtime.db,
+    nodeId: services.runtime.identity.nodeId,
     principalId: services.runtime.identity.ownerPrincipalId,
     newId: services.conductor.newId,
     // The same node setting that lets services reach loopback providers lets the node connect to one.
@@ -773,6 +773,7 @@ function serviceEgressDeps(services: NodeServices) {
     secrets: createSecretBroker({
       db,
       principalId,
+      nodeId,
       now,
       audit: (event: { summary: string; ref: string }) =>
         appendAuditEvent(db, {
@@ -786,7 +787,7 @@ function serviceEgressDeps(services: NodeServices) {
           at: now(),
         }),
     }),
-    secretProblem: (packageId: string, name: string) => egressSecretProblem({ db, principalId }, packageId, name),
+    secretProblem: (packageId: string, name: string) => egressSecretProblem({ db, principalId, nodeId }, packageId, name),
     // Loopback, private and link-local origins only when the person started the node saying so.
     allowPrivateNetwork: egressAllowsPrivateNetwork(process.env),
     audit: (event: EgressAuditEvent) =>

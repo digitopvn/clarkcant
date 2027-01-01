@@ -1,4 +1,5 @@
 import {
+  type PersistentIntent,
   type AppIntentDecision,
   type ChangelogCard,
   type CommandCard,
@@ -6,22 +7,39 @@ import {
   type FeedbackKind,
   type Instant,
   type MessageBlock,
+  type PermissionGrant,
   type Principal,
+  type TurnOrigin,
+  FEEDBACK_REPOSITORY,
   type SlashCommand,
   type TypedSlashCommand,
   THINKING_LEVELS,
   appIntentNotUnderstood,
+  type SkillReach,
+  type IntentRun,
+  terminalSessionCardSchema,
+  isTerminal,
 } from "@clarkcant/contracts";
-import { readThinkingLevel, writeRegisteredPreference } from "@clarkcant/core";
-import { appendAuditEvent, getConversation, listConversations } from "@clarkcant/storage";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
+import { listAutomations, listPermissionGrants, readThinkingLevel, writeRegisteredPreference } from "@clarkcant/core";
+import { appendAuditEvent, getConversation, getTask, listConversations, listProjects } from "@clarkcant/storage";
 
 import { type PageNow, preferredAppIntentLocale } from "../app-intents.ts";
 import { conversationLabel } from "../composer-suggestions.ts";
+import { startCoreImprovement, type CoreImprovementRefusal } from "../core-improvement.ts";
 import { startBackgroundWork, typedAppIntent } from "../routes/conversations.ts";
 import { type NodeServices } from "../services.ts";
-import { nodeWork } from "../work-supervisor.ts";
+import { type WorkView, nodeWork } from "../work-supervisor.ts";
 import { CHANGELOG_FALLBACK_URL, changelogCard, readChangelog } from "./changelog.ts";
 import { composeFeedback, feedbackComposeCard } from "./product-feedback.ts";
+import { usageCardBody } from "./usage-card.ts";
+import { capabilityRow } from "./capability-rows.ts";
+import { skillStatuses } from "../skill-revisions.ts";
+import { instantWords, scheduleWords, scheduleZone } from "../schedule-words.ts";
+import { terminalCard } from "../terminal-tools.ts";
+import { queryCapabilityGraph } from "../capability-graph.ts";
+import { boundProjectRequest } from "../scheduled-project-scope.ts";
 
 /**
  * The host's answers to the composer's slash commands.
@@ -33,7 +51,7 @@ import { composeFeedback, feedbackComposeCard } from "./product-feedback.ts";
  */
 
 type Locale = "vi" | "en";
-type SlashServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "turnControl" | "providerAuth" | "currentModel" | "feedbackGithub" | "widgetDev" | "model" | "modelCatalogue">;
+type SlashServices = Pick<NodeServices, "runtime" | "conductor" | "serviceHost" | "skills" | "extensions" | "codingAgents" | "taskDispatch" | "search" | "turnControl" | "providerAuth" | "currentModel" | "feedbackGithub" | "widgetDev" | "model" | "modelCatalogue" | "usage" | "projects" | "terminals" | "skillModel">;
 
 export interface SlashCommandAnswer {
   text: string;
@@ -62,6 +80,18 @@ const NOTES: Record<SlashCommand, Record<Locale, string>> = {
   tray: { vi: "Đổi những gì sẽ đi cùng tin nhắn: /tray remove 2, /tray clear", en: "Change what goes with your message: /tray remove 2, /tray clear" },
   library: { vi: "Mở thư viện những gì bạn và Clark đã tạo", en: "Open the library of what you and Clark made" },
   agents: { vi: "Xem các agent lập trình đang làm gì", en: "See what your coding agents are doing" },
+  processes: { vi: "Việc đang chạy hoặc đang chờ, kèm nút Dừng", en: "What is running or waiting, with Stop" },
+  automations: { vi: "Việc tự động: tạm dừng, chạy lại hoặc xoá", en: "Automations: pause, resume or remove" },
+  projects: { vi: "Dự án đã lập chỉ mục và thư mục được phép", en: "Indexed projects and approved folders" },
+  inbox: { vi: "Mở hộp thư", en: "Open the inbox" },
+  memory: { vi: "Mở phần Bộ nhớ", en: "Open Memory" },
+  usage: { vi: "Xem mức dùng và giới hạn của nhà cung cấp", en: "See usage and provider limits" },
+  policy: { vi: "Xem và thu hồi các quyền đã nhớ", en: "See and revoke remembered permissions" },
+  improvements: { vi: "Xem việc gì hay trục trặc và nên đổi gì", en: "See what keeps going wrong and what might help" },
+  terminal: { vi: "Mở terminal trong cuộc trò chuyện: /terminal <thư mục>", en: "Open a terminal in the conversation: /terminal <folder>" },
+  voice: { vi: "Bật giọng nói", en: "Start voice" },
+  skills: { vi: "Xem phiên bản kỹ năng: dùng thử, áp dụng, quay lại", en: "See skill versions: try, use or undo one" },
+  capabilities: { vi: "Xem thứ gì đang có có thể giúp: /capabilities lịch", en: "See what is here that could help: /capabilities calendar" },
 };
 
 /** What the composer's picker says beside a command, in the person's language. */
@@ -80,7 +110,8 @@ export function slashCommandBlocks(answer: SlashCommandAnswer): MessageBlock[] {
 export async function answerSlashCommand(
   services: SlashServices,
   principal: Principal,
-  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant } & PageNow,
+  /** `origin` is who the words came from; absent reads as not the person, so nothing that needs them runs. */
+  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant; origin?: TurnOrigin } & PageNow,
 ): Promise<SlashCommandAnswer> {
   const deps = { db: services.runtime.db, now: input.at };
   const principalId = services.runtime.identity.ownerPrincipalId;
@@ -210,9 +241,32 @@ export async function answerSlashCommand(
     case "tray":
     case "library":
     case "agents":
+    case "inbox":
+    case "memory":
+    case "voice":
       return appIntentAnswer(services, input, locale);
+    case "terminal":
+      return terminalAnswer(services, input, say);
     case "model":
       return modelAnswer(services, argument, say, card);
+    case "usage": {
+      const { text, ...body } = await usageCardBody({ db: services.runtime.db, conversationId: input.conversationId, port: services.usage, locale, at: input.at() });
+      return { text, card: card("usage", body) };
+    }
+    case "policy":
+      return policyAnswer(services, input.at, say, card);
+    case "capabilities":
+      return capabilitiesAnswer(services, input.typed.argument, input.at, locale, say, card);
+    case "processes":
+      return processesAnswer(services, input.conversationId, say, card);
+    case "automations":
+      return automationsAnswer(services, input.conversationId, locale, say, card);
+    case "projects":
+      return projectsAnswer(services, say, card);
+    case "improvements":
+      return argument === "" ? improvementsAnswer(say, card) : workOnImprovement(services, principal, input, say, locale);
+    case "skills":
+      return skillsAnswer(services, say, card);
   }
 }
 
@@ -244,6 +298,71 @@ function appIntentAnswer(
       // carry out, so it says so rather than claiming the screen changed.
       return { text: appIntentNotUnderstood(locale) };
   }
+}
+
+/**
+ * `/terminal`: a shell of the person's own, drawn in the conversation by the same host card `POST /terminals` writes.
+ * Opening one runs nothing, so no policy decides it; what keeps it theirs is that only their own words open it.
+ */
+async function terminalAnswer(
+  services: SlashServices,
+  input: { conversationId: string; typed: TypedSlashCommand; origin?: TurnOrigin },
+  say: Say,
+): Promise<SlashCommandAnswer> {
+  if (input.origin !== "person") {
+    return { text: say("Chỉ chính bạn mới mở được terminal. Chưa mở gì.", "Only you can open a terminal. Nothing was opened.") };
+  }
+  const named = input.typed.argument.replace(/^~(?=$|[\\/])/u, homedir());
+  const cwd = named === "" ? homedir() : resolve(homedir(), named);
+  const opened = await services.terminals.open({ cwd, conversationId: input.conversationId });
+  if (!opened.ok) {
+    return { text: say(`Không mở được terminal: ${opened.reason}`, `Couldn't open a terminal: ${opened.reasonEn}`) };
+  }
+  const card = terminalSessionCardSchema.parse(terminalCard(services.conductor.newId, opened.info, {}));
+  return { text: say("Đã mở terminal trong cuộc trò chuyện.", "Opened a terminal in the conversation."), extraBlocks: [card as MessageBlock] };
+}
+
+/**
+ * `/policy`: the permissions remembered for the person, each revoked with a press. Nothing is granted from here: a
+ * permission is only ever remembered from the approval card of the effect it covers.
+ */
+function policyAnswer(services: SlashServices, at: () => Instant, say: Say, card: CardOf): SlashCommandAnswer {
+  const grants = listPermissionGrants(services.runtime.db, services.runtime.identity.ownerPrincipalId, at());
+  const covered = (subject: PermissionGrant["subject"]): string => {
+    if (subject.kind === "capability") return say(`Công cụ ${subject.capabilityRef}, với bất kỳ người nhận hay nội dung nào`, `The ${subject.capabilityRef} tool, with any recipient or content`);
+    return subject.words.join(" ");
+  };
+  const shown = grants.slice(0, 60);
+  return {
+    text:
+      grants.length === 0
+        ? say("Chưa nhớ quyền nào, nên mọi việc cần hỏi vẫn được hỏi.", "No permissions are remembered, so everything that needs asking is still asked.")
+        : say(
+            `Đang nhớ ${grants.length} quyền. Bấm “Thu hồi” để lần sau được hỏi lại.`,
+            `${grants.length} remembered permission${grants.length === 1 ? "" : "s"}. Press "Revoke" to be asked again next time.`,
+          ),
+    card: card("policy", {
+      title: say("Quyền đã nhớ", "Saved permissions"),
+      ...(grants.length > shown.length
+        ? { detail: say(`Hiện ${shown.length} quyền đầu; xem tất cả trong Cài đặt → Kiểm soát.`, `Showing the first ${shown.length}; see all in Settings → Control.`) }
+        : {}),
+      rows: shown.map((grant) => ({
+        rowId: grant.grantId,
+        label: clip(covered(grant.subject), 300),
+        note: clip(
+          [
+            ...(grant.subject.kind === "command" ? [grant.subject.root] : []),
+            grant.scope === "session"
+              ? say("trong một cuộc trò chuyện, tối đa 12 giờ", "one conversation, at most 12 hours")
+              : say("luôn cho phép", "always"),
+          ].join(" · "),
+          500,
+        ),
+        actions: [{ actionId: "revoke", label: say("Thu hồi", "Revoke"), tone: "danger" as const, action: { kind: "revoke-permission" as const, grantId: grant.grantId } }],
+      })),
+      ...(grants.length === 0 ? { empty: say("Chưa nhớ quyền nào.", "No saved permissions.") } : {}),
+    }),
+  };
 }
 
 /**
@@ -405,7 +524,7 @@ async function reportAnswer(
     };
   }
   const composed = await composeFeedback(services, {
-    request: { kind, description: text.slice(0, 4000), source: "slash", includeDiagnostics: true },
+    request: { kind, description: text, source: "slash", includeDiagnostics: true },
     conversationId,
     at,
   });
@@ -448,6 +567,277 @@ const WORK_BADGE: Record<string, { vi: string; en: string; tone: NonNullable<Row
   interrupted: { vi: "bị ngắt", en: "interrupted", tone: "warning" },
 };
 
+/** Stop, offered only for work that can still be stopped. */
+function stopActions(view: WorkView, say: Say): Row["actions"] {
+  return view.state === "running" || view.state === "queued"
+    ? [{ actionId: "stop", label: say("Dừng", "Stop"), tone: "danger", action: { kind: "stop-work", workId: view.workId } }]
+    : [];
+}
+
+const clip = (value: string, max: number): string => (value.length > max ? `${value.slice(0, max - 1)}…` : value);
+
+const WORK_KIND: Record<WorkView["kind"], { vi: string; en: string }> = {
+  background: { vi: "Việc nền", en: "Background" },
+  command: { vi: "Lệnh", en: "Command" },
+  task: { vi: "Tác vụ", en: "Task" },
+  terminal: { vi: "Terminal", en: "Terminal" },
+  job: { vi: "Cài đặt gói", en: "Package job" },
+};
+
+/** `/processes`: everything running or waiting on this node, from the same list the header mark and `/sessions` read. */
+function processesAnswer(services: SlashServices, currentId: string, say: Say, card: CardOf): SlashCommandAnswer {
+  const work = nodeWork().list();
+  const rows: Row[] = work.slice(0, 60).map((view) => {
+    const badge = view.idle === true ? { vi: "đang rảnh", en: "idle", tone: "neutral" as const } : WORK_BADGE[view.state];
+    const conversation = view.conversationId === undefined ? undefined : getConversation(services.runtime.db, view.conversationId);
+    return {
+      rowId: `work:${view.workId}`.slice(0, 160),
+      label: clip(view.title || say("(chưa có tiêu đề)", "(untitled)"), 300),
+      note: [say(WORK_KIND[view.kind].vi, WORK_KIND[view.kind].en), view.agent, shortTime(view.startedAt)].filter((part) => part !== undefined).join(" · "),
+      ...(badge === undefined ? {} : { badge: { text: say(badge.vi, badge.en), tone: badge.tone } }),
+      actions: [
+        ...stopActions(view, say),
+        ...(conversation === undefined || view.conversationId === currentId || view.conversationId === undefined
+          ? []
+          : [{ actionId: "open", label: say("Mở trò chuyện", "Open conversation"), tone: "primary" as const, action: { kind: "open-conversation" as const, conversationId: view.conversationId } }]),
+      ],
+    };
+  });
+  return {
+    text:
+      rows.length === 0
+        ? say("Không có việc gì đang chạy.", "Nothing is running.")
+        : say(`${work.length} việc đang chạy hoặc đang chờ. Đóng thẻ này không dừng việc nào.`, `${work.length} running or waiting. Leaving this card stops nothing.`),
+    card: card("processes", { title: say("Việc đang chạy", "Running work"), rows, empty: say("Không có việc gì đang chạy.", "Nothing is running.") }),
+  };
+}
+
+const RUN_WORDS: Record<IntentRun["state"], { vi: string; en: string }> = {
+  pending: { vi: "đang chờ", en: "waiting" },
+  started: { vi: "đã bắt đầu", en: "started" },
+  reminded: { vi: "đã nhắc", en: "reminded" },
+  failed: { vi: "không xong", en: "failed" },
+};
+
+const DELIVERY_WORDS = {
+  succeeded: { vi: "kết quả xong", en: "successes" },
+  report: { vi: "báo cáo", en: "reports" },
+} as const;
+
+/** The run time limit and the Inbox narrowing kept on an automation, in words. */
+function limitWords(intent: PersistentIntent, locale: Locale, say: Say): string[] {
+  const limit = intent.do.kind === "task" ? intent.envelope?.budget?.maxWallClockMs : undefined;
+  const inbox = intent.envelope?.deliveryTargets?.find((target) => target.kind === "inbox");
+  // Failures and questions always reach the Inbox, so they are said whatever was chosen.
+  const chosen = (["succeeded", "report"] as const).filter((on) => inbox?.on.includes(on)).map((on) => DELIVERY_WORDS[on][locale]);
+  const kept = new Intl.ListFormat(locale, { type: "conjunction" }).format([...chosen, say("lỗi", "failures"), say("câu hỏi", "questions")]);
+  return [
+    ...(limit === undefined ? [] : [say(`Mỗi lượt dừng sau ${String(limit / 60_000)} phút`, `Each run stops after ${String(limit / 60_000)} min`)]),
+    ...(inbox === undefined ? [] : [say(`Hộp thư chỉ nhận ${kept}`, `Inbox gets only ${kept}`)]),
+  ];
+}
+
+/** `/automations`: what happens on its own, what each last did, and pause, resume or remove. */
+function automationsAnswer(services: SlashServices, currentId: string, locale: Locale, say: Say, card: CardOf): SlashCommandAnswer {
+  const { db } = services.runtime;
+  const nodeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const listed = listAutomations({ db }, services.runtime.identity.ownerPrincipalId, { recentRuns: 1 }).filter(
+    (entry) => entry.intent.state !== "removed",
+  );
+  const rows: Row[] = listed.slice(0, 60).map(({ intent, recentRuns }) => {
+    const paused = intent.state === "paused";
+    const last = recentRuns[0];
+    // A schedule with no time left, whose last run is no longer waiting, has nothing to pause.
+    const spent = !paused && intent.schedule !== undefined && intent.nextFireAt === undefined && last !== undefined && last.state !== "pending";
+    // "started" stays on the run for good; whether the work is still going is the task's to say.
+    const task = spent && last.state === "started" ? getTask(db, last.taskId) : undefined;
+    const unfinished = task !== undefined && !isTerminal(task.state);
+    const over = spent && !unfinished;
+    const state = paused ? ("active" as const) : ("paused" as const);
+    // A scheduled project edit resumes only while the message that asked for it can still be read as the owner's.
+    const resumable = intent.localProjectRequest === undefined ||
+      boundProjectRequest({ db, nodeId: services.runtime.identity.nodeId }, intent.conversationId, intent.principalId, intent.localProjectRequest.messageId);
+    const why = say(
+      "Không chạy lại được từ đây: không còn đọc được tin nhắn đã yêu cầu việc này. Hãy nhờ Clark đặt lại.",
+      "Cannot be resumed here: the message that asked for it can no longer be read. Ask Clark to set it up again.",
+    );
+    // Times are read in the zone the schedule was written in; without one, in this node's own.
+    const when = intent.schedule === undefined ? [] : [
+      scheduleWords(intent.schedule, locale, nodeZone, paused ? undefined : intent.nextFireAt),
+      ...(paused || intent.nextFireAt === undefined
+        ? []
+        : [say("Lần tới: ", "Next run: ") + instantWords(intent.nextFireAt, scheduleZone(intent.schedule, nodeZone), locale)]),
+    ];
+    const lastRun = last === undefined
+      ? say("Chưa chạy lần nào", "Has not run yet")
+      : say(
+          `Lần cuối: ${RUN_WORDS[last.state].vi}, ${instantWords(last.createdAt, scheduleZone(intent.schedule, nodeZone), locale)}`,
+          `Last run: ${RUN_WORDS[last.state].en}, ${instantWords(last.createdAt, scheduleZone(intent.schedule, nodeZone), locale)}`,
+        );
+    return {
+      rowId: intent.intentId,
+      label: clip(intent.summary, 300),
+      note: clip([...when, ...limitWords(intent, locale, say), lastRun, ...(resumable ? [] : [why])].join(" · "), 500),
+      badge: paused ? { text: say("tạm dừng", "paused"), tone: "warning" } : unfinished ? { text: say("chưa xong", "not finished"), tone: "neutral" } : over ? { text: say("đã xong", "finished"), tone: "neutral" } : { text: say("đang bật", "on"), tone: "success" },
+      actions: [
+        ...(spent || (paused && !resumable)
+          ? []
+          : [{ actionId: "toggle", label: paused ? say("Chạy lại", "Resume") : say("Tạm dừng", "Pause"), tone: "primary" as const, action: { kind: "set-automation" as const, intentId: intent.intentId, state, ...(resumable ? {} : { resumable: false as const }) } }]),
+        { actionId: "remove", label: say("Xoá", "Remove"), tone: "danger", action: { kind: "set-automation", intentId: intent.intentId, state: "removed" } },
+        ...(intent.conversationId === currentId || getConversation(db, intent.conversationId) === undefined
+          ? []
+          : [{ actionId: "open", label: say("Mở trò chuyện", "Open conversation"), action: { kind: "open-conversation" as const, conversationId: intent.conversationId } }]),
+      ],
+    };
+  });
+  const empty = say("Chưa có việc tự động nào. Nói với Clark điều bạn muốn tự diễn ra.", "No automations yet. Tell Clark what you want to happen on its own.");
+  return {
+    text: rows.length === 0 ? empty : say(`${listed.length} việc tự động.`, `${listed.length} automation${listed.length === 1 ? "" : "s"}.`),
+    card: card("automations", { title: say("Việc tự động", "Automations"), rows, empty }),
+  };
+}
+
+/** `/projects`: the folders Clark may work in and the projects it has indexed there. Read only. */
+function projectsAnswer(services: SlashServices, say: Say, card: CardOf): SlashCommandAnswer {
+  const projects = listProjects(services.runtime.db, services.runtime.identity.nodeId, 60);
+  const roots = services.projects.roots();
+  const rows: Row[] = projects.map((project) => ({
+    rowId: project.projectId.slice(0, 160),
+    label: clip(project.name, 300),
+    note: clip(project.path, 500),
+    actions: [],
+  }));
+  return {
+    text:
+      rows.length === 0
+        ? say("Chưa lập chỉ mục dự án nào.", "No projects are indexed yet.")
+        : say(`${rows.length} dự án gần đây nhất.`, `${rows.length} most recent project${rows.length === 1 ? "" : "s"}.`),
+    card: card("projects", {
+      title: say("Dự án", "Projects"),
+      ...(roots.length === 0 ? {} : { detail: clip(say(`Thư mục được phép: ${roots.join(", ")}`, `Approved folders: ${roots.join(", ")}`), 2000) }),
+      rows,
+      empty: say("Chưa lập chỉ mục dự án nào.", "No projects are indexed yet."),
+    }),
+  };
+}
+
+/**
+ * `/improvements`: what the host noticed recurring in its own records. The message keeps none of it: the card reads the
+ * list when it is drawn, so deleting the records it came from deletes it here too. The card has no buttons on purpose: a
+ * proposal changes nothing. Acting on one is the person's own `/improvements work <id>`.
+ */
+function improvementsAnswer(say: Say, card: CardOf): SlashCommandAnswer {
+  return {
+    text: say("Đây là danh sách những gì nhận thấy có thể làm tốt hơn, nếu có.", "This lists anything noticed that could work better."),
+    card: card("improvements", {
+      title: say("Điều có thể làm tốt hơn", "What could work better"),
+      detail: say("Đây chỉ là đề xuất. Chưa có gì được thay đổi.", "These are suggestions only. Nothing has been changed."),
+      rows: [],
+      picker: { kind: "improvements" },
+      empty: say("Danh sách được đọc khi mở trong ứng dụng.", "The list is read when this is open in the app."),
+    }),
+  };
+}
+
+/**
+ * `/improvements work <id>`: the person asks for one finding to be worked on in ClarkCant's own repository.
+ * Only their own message starts it: an agent or another program can read the list and cannot act on it.
+ */
+function workOnImprovement(
+  services: SlashServices,
+  principal: Principal,
+  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant; origin?: TurnOrigin },
+  say: Say,
+  locale: Locale,
+): SlashCommandAnswer {
+  const ref = /^work\s+(\S.*)$/iu.exec(input.typed.argument)?.[1];
+  if (ref === undefined) {
+    return { text: say("Gõ /improvements để xem danh sách, hoặc /improvements work <id> để giao một mục.", "Type /improvements for the list, or /improvements work <id> to hand one over.") };
+  }
+  if (input.origin !== "person" || principal.principalId !== services.runtime.identity.ownerPrincipalId) {
+    return { text: say("Chỉ chủ máy mới giao được việc này, bằng tin nhắn của chính họ. Chưa bắt đầu gì.", "Only the owner can start this, with their own message. Nothing was started.") };
+  }
+  const result = startCoreImprovement(services, { principal, conversationId: input.conversationId, ref, at: input.at(), locale });
+  if (result.ok) {
+    appendAuditEvent(services.runtime.db, {
+      auditId: services.conductor.newId("audit"), principalId: principal.principalId, nodeId: services.runtime.identity.nodeId,
+      kind: "interaction", summary: "started core improvement work from /improvements", outcome: "done", ref: result.taskId, at: input.at(),
+    });
+    return {
+      text: say(
+        `Đã giao việc: ${result.finding}\nNó làm trên bản sao riêng của ${result.path}, nhánh ${result.branch}, và được dặn mở pull request nháp. Nó được dặn không merge hay phát hành, và lệnh git, gh của nó bị giới hạn; đây không phải sandbox, nên hãy giữ branch protection cho main. Kết quả sẽ báo ở đây.`,
+        `Handed over: ${result.finding}\nIt works on its own copy of ${result.path}, on branch ${result.branch}, and is asked to open a draft pull request. It is asked not to merge or release, and its git and gh commands are limited; this is not a sandbox, so keep branch protection on main. The result is reported here.`,
+      ),
+    };
+  }
+  const why: Record<CoreImprovementRefusal, string> = {
+    "unknown-hypothesis": say("Danh sách hiện không có mục đó. Gõ /improvements để xem lại.", "The list has no such item now. Type /improvements to see it."),
+    "no-checkout": say(`Chưa thấy bản clone nào của ${FEEDBACK_REPOSITORY} trong thư mục được phép.`, `No clone of ${FEEDBACK_REPOSITORY} was found in the approved folders.`),
+    "several-checkouts": say(`Có nhiều bản clone của ${FEEDBACK_REPOSITORY}: ${result.paths?.join(", ") ?? ""}. Chỉ giữ một bản trong thư mục được phép.`, `There are several clones of ${FEEDBACK_REPOSITORY}: ${result.paths?.join(", ") ?? ""}. Keep one in the approved folders.`),
+    "already-working": say(`Mục này đang được làm (${result.taskId ?? ""}).`, `This one is already being worked on (${result.taskId ?? ""}).`),
+    unavailable: say("Máy này hiện không nhận được việc viết mã.", "This node cannot take code work right now."),
+  };
+  return { text: why[result.code] };
+}
+
+/** `/skills`: the skills kept under revisions, and what the person can do with each now. */
+async function skillsAnswer(services: SlashServices, say: Say, card: CardOf): Promise<SlashCommandAnswer> {
+  const rows: Row[] = [];
+  for (const skill of await skillStatuses(services)) {
+    const trial = skill.canary;
+    const actions: Row["actions"] = [];
+    const press = (actionId: string, label: string, action: "try" | "promote" | "stop-trial" | "rollback" | "report-failure", revisionId?: string, consentedReach?: SkillReach, tone?: "primary" | "danger") =>
+      actions.push({
+        actionId,
+        label,
+        ...(tone === undefined ? {} : { tone }),
+        action: { kind: "skill-revision", action, skillName: skill.skillName, ...(revisionId === undefined ? {} : { revisionId }), ...(consentedReach === undefined ? {} : { consentedReach }) },
+      });
+    const candidate = trial === undefined
+      ? skill.candidates.find((entry) => entry.ready)
+      : skill.candidates.find((entry) => entry.revisionId === trial.revisionId);
+    const added = candidate === undefined ? [] : [...candidate.addedReach.tools, ...candidate.addedReach.networkHosts, ...candidate.addedReach.paths];
+    if (!skill.setAside && candidate !== undefined) {
+      if (trial === undefined) press("try", say("Dùng thử", "Try it"), "try", candidate.revisionId, candidate.addedReach, "primary");
+      else if (trial.state === "healthy") press("promote", say("Áp dụng", "Use it"), "promote", candidate.revisionId, candidate.addedReach, "primary");
+    }
+    if (trial !== undefined) press("stop", say("Dừng thử", "Stop trial"), "stop-trial");
+    if (skill.canRollback) press("back", say("Quay lại bản trước", "Go back"), "rollback", undefined, undefined, "danger");
+    if (!skill.setAside && (trial !== undefined || skill.activeReason === "promoted")) press("wrong", say("Vừa bị sai", "It went wrong"), "report-failure");
+
+    const state = skill.setAside
+      ? say("Tệp kỹ năng đã được sửa nên đang dùng đúng tệp đó.", "The skill's file was changed, so that file is what is used.")
+      : trial !== undefined
+        ? say(`Đang dùng thử bản ${trial.revisionId.slice(0, 8)}, đã ghi nhận ${trial.outcomes} lần dùng.`, `Trying version ${trial.revisionId.slice(0, 8)}; ${trial.outcomes} use(s) recorded.`)
+        : say(`Đang dùng bản ${skill.activeRevisionId.slice(0, 8)}.`, `Using version ${skill.activeRevisionId.slice(0, 8)}.`);
+    const undone = skill.regressedRevisionId === undefined
+      ? ""
+      : say(` Bản ${skill.regressedRevisionId.slice(0, 8)} bị lỗi và đã được hoàn lại.`, ` Version ${skill.regressedRevisionId.slice(0, 8)} failed and was undone.`);
+    const reach = added.length === 0 ? "" : say(` Bản mới dùng thêm: ${added.join(", ")}.`, ` The new version also reaches: ${added.join(", ")}.`);
+    rows.push({
+      rowId: clip(skill.skillName, 160),
+      label: clip(skill.skillName, 300),
+      // What a button consents to comes first, so clipping cannot hide it.
+      note: clip(`${reach}${state}${undone}${skill.evaluationSpend.tokens === 0 ? "" : say(` Đánh giá đã dùng ${skill.evaluationSpend.tokens} token.`, ` Evaluations used ${skill.evaluationSpend.tokens} tokens.`)}`.trim(), 500),
+      badge: skill.setAside
+        ? { text: say("tệp đã sửa", "file changed"), tone: "warning" }
+        : trial !== undefined
+          ? { text: say("dùng thử", "on trial"), tone: "active" }
+          : { text: skill.activeReason === "rolled-back" ? say("đã quay lại", "went back") : say("đang dùng", "in use"), tone: "success" },
+      // A consent too long to show in full is given from the command line, where all of it is printed.
+      actions: `${reach}`.length > 400 ? actions.filter((entry) => entry.actionId !== "try" && entry.actionId !== "promote") : actions.slice(0, 4),
+    });
+  }
+  const empty = say(
+    "Chưa theo dõi phiên bản kỹ năng nào. Dùng `clarkcant skills track <tên>` để bắt đầu.",
+    "No skill is kept under versions yet. Start with `clarkcant skills track <name>`.",
+  );
+  return {
+    text: rows.length === 0 ? empty : say(`${rows.length} kỹ năng có phiên bản.`, `${rows.length} skill${rows.length === 1 ? "" : "s"} with versions.`),
+    card: card("skills", { title: say("Phiên bản kỹ năng", "Skill versions"), rows: rows.slice(0, 60), empty }),
+  };
+}
+
 function sessionsAnswer(services: SlashServices, currentId: string, say: Say, card: CardOf): SlashCommandAnswer {
   const { db } = services.runtime;
   const untitled = say("(chưa có tiêu đề)", "(untitled)");
@@ -473,7 +863,10 @@ function sessionsAnswer(services: SlashServices, currentId: string, say: Say, ca
         label: view.title || untitled,
         note: [say("Việc nền", "Background"), where, shortTime(view.startedAt)].filter((part) => part !== undefined).join(" · "),
         ...(badge === undefined ? {} : { badge: { text: say(badge.vi, badge.en), tone: badge.tone } }),
-        actions: view.conversationId === undefined || where === undefined ? [] : open(view.conversationId),
+        actions: [
+          ...stopActions(view, say),
+          ...(view.conversationId === undefined || where === undefined ? [] : open(view.conversationId)),
+        ],
       };
     });
 
@@ -538,7 +931,7 @@ async function providersAnswer(services: SlashServices, command: "login" | "logo
       case "runtime":
         return say("Khoá được trao lúc khởi động", "Key handed over at startup");
       case "models_json":
-        return say("Khoá trong tệp models.json", "Key in the models.json file");
+        return say("Khoá trong tệp cài đặt trên máy", "Key from a settings file on this computer");
       default:
         return undefined;
     }
@@ -627,4 +1020,49 @@ async function providersAnswer(services: SlashServices, command: "login" | "logo
 /** `2026-10-05 14:03` from an instant: enough to tell conversations apart, without a locale's clock. */
 function shortTime(instant: string): string {
   return instant.slice(0, 16).replace("T", " ");
+}
+
+/** A command card's rows are bounded; what is past them is counted, not dropped in silence. */
+const CAPABILITY_ROWS = 40;
+
+/** `/capabilities [words]`: the capability graph's answer, as a card with nothing on it that grants or installs. */
+async function capabilitiesAnswer(
+  services: SlashServices,
+  need: string,
+  at: () => Instant,
+  locale: Locale,
+  say: (vi: string, en: string) => string,
+  card: (command: SlashCommand, fields: Omit<CommandCard, "type" | "owner" | "cardId" | "command" | "updatedAt">) => CommandCard,
+): Promise<SlashCommandAnswer> {
+  const answer = await queryCapabilityGraph(services, { need, limit: CAPABILITY_ROWS }, at);
+  const shown = answer.candidates.length;
+  const state = {
+    available: say("sẵn sàng", "ready"),
+    "needs-enable": say("cần bật", "needs enabling"),
+    "needs-connection": say("cần kết nối", "needs a connection"),
+    "needs-acquisition": say("cần cài", "needs installing"),
+    unavailable: say("chưa dùng được", "not usable now"),
+  } as const;
+  const incomplete = answer.providers.some((report) => report.state === "failed" || report.state === "timed-out" || report.note !== undefined);
+  const detail = [
+    ...(answer.matched > shown ? [say(`Còn ${String(answer.matched - shown)} mục nữa không hiện.`, `${String(answer.matched - shown)} more not shown.`)] : []),
+    ...(incomplete ? [say("Một vài nguồn chưa trả lời, nên danh sách có thể thiếu.", "Some sources did not answer, so this may be incomplete.")] : []),
+  ].join(" ");
+  return {
+    text:
+      shown === 0
+        ? say("Không thấy thứ gì đang có khớp với các từ đó.", "Nothing here matches those words.")
+        : say(`Có ${String(answer.matched)} mục đang biết có thể giúp.`, `${String(answer.matched)} known things could help.`),
+    card: card("capabilities", {
+      title: say("Thứ có thể giúp", "What could help"),
+      ...(detail === "" ? {} : { detail }),
+      rows: answer.candidates.map((candidate) => ({
+        rowId: candidate.candidateId,
+        ...capabilityRow(candidate, locale),
+        badge: { text: state[candidate.availability], tone: candidate.availability === "available" ? "success" : "neutral" },
+        actions: [],
+      })),
+      ...(shown === 0 ? { empty: say("Thử từ khác, hoặc gõ /capabilities để xem tất cả.", "Try other words, or type /capabilities to see everything.") } : {}),
+    }),
+  };
 }

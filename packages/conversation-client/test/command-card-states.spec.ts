@@ -615,7 +615,8 @@ describe("the credential card's save", () => {
     submitCredentialSave(deps, { requestId: "x", fields: [{ name: "X_KEY", value: "placeholder" }] });
     submitCredentialSave(deps, { requestId: "y", fields: [{ name: "Y_KEY", value: "placeholder" }] });
     // X answers after Y's save began: a later attempt on another card, which must not drop X's answer.
-    saves[0]!.resolve({ names: ["X_KEY"] });
+    // The node lists every name it holds; the card names only its own.
+    saves[0]!.resolve({ names: ["OLDER_KEY", "X_KEY"] });
     await answered();
     saves[1]!.reject(new Error("offline"));
     await answered();
@@ -623,6 +624,26 @@ describe("the credential card's save", () => {
       x: { requestId: "x", phase: "success", message: en("shell.credential.saved").replace("{names}", "X_KEY"), attempt: 1 },
       y: { requestId: "y", phase: "error", message: en("shell.credential.saveFailed"), attempt: 2 },
     });
+  });
+
+  it("sends the card's id, and says what to do when the node refuses the form", async () => {
+    const sent: unknown[] = [];
+    const status = stateOf<CredentialSaveStatus>();
+    let attempts = 0;
+    const fields = [{ name: "X_KEY", value: "placeholder" }];
+    for (const code of ["SECRET_SOURCE_CHANGED", "SECRET_FORM_CLOSED"]) {
+      const client = {
+        putCredential: (input: unknown) => {
+          sent.push(input);
+          return Promise.reject(new GatewayError(400, code, "that credential was not stored"));
+        },
+      };
+      submitCredentialSave({ client, t: en, nextAttempt: () => ++attempts, update: status.update }, { requestId: code, fields });
+    }
+    await answered();
+    expect(sent).toEqual([{ requestId: "SECRET_SOURCE_CHANGED", fields }, { requestId: "SECRET_FORM_CLOSED", fields }]);
+    expect(status.current().SECRET_SOURCE_CHANGED?.message).toBe(en("shell.credential.sourceChanged"));
+    expect(status.current().SECRET_FORM_CLOSED?.message).toBe(en("shell.credential.formClosed"));
   });
 
   it("draws only the card's own save", () => {
@@ -655,5 +676,43 @@ describe("the terminal's state", () => {
     expect(terminalNotice({ ...attached, driver: false })).toBe("observer");
     expect(terminalNotice({ ...attached, inSession: true, exited: true })).toBe("session");
     expect(terminalNotice({ ...attached, exited: true })).toBe("exited");
+  });
+});
+
+describe("a row whose press changed what it lists", () => {
+  const card = (resumable?: false): CommandCard => ({
+    ...CARD,
+    command: "automations",
+    rows: [
+      {
+        rowId: "int_1",
+        label: "Stand up",
+        badge: { text: "on", tone: "success" },
+        actions: [
+          { actionId: "toggle", label: "Pause", action: { kind: "set-automation", intentId: "int_1", state: "paused", ...(resumable === false ? { resumable } : {}) } },
+          { actionId: "remove", label: "Remove", action: { kind: "set-automation", intentId: "int_1", state: "removed" } },
+        ],
+      },
+    ],
+  });
+  const draw = (block: CommandCard, commandAction: Record<string, CommandActionState>): string =>
+    renderToStaticMarkup(createElement(CommandCardBlock, { block, t: en, actions: { onCommandAction: () => undefined, commandAction } as BlockActions }));
+  const done = (now: "paused" | "removed" | "stopped"): CommandActionState => ({ status: "done", message: "ok", now, attempt: 1 });
+
+  it("shows the new badge and only the buttons that still apply", () => {
+    const paused = draw(card(), { "card_1/int_1/toggle": done("paused") });
+    expect(paused).toContain("Resume");
+    expect(paused).not.toContain(">Pause<");
+    expect(paused).toContain(">paused<");
+    expect(draw(card(false), { "card_1/int_1/toggle": done("paused") })).not.toContain("Resume");
+    const removed = draw(card(), { "card_1/int_1/remove": done("removed") });
+    expect(removed).not.toContain("<button");
+    expect(removed).toContain(">removed<");
+    const stopped = draw(
+      { ...card(), rows: [{ rowId: "w", label: "job", badge: { text: "running", tone: "active" }, actions: [{ actionId: "stop", label: "Stop", action: { kind: "stop-work", workId: "work_1" } }] }] },
+      { "card_1/w/stop": done("stopped") },
+    );
+    expect(stopped).not.toContain("<button");
+    expect(stopped).toContain(">stopped<");
   });
 });

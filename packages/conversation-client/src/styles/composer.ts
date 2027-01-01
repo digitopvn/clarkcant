@@ -76,6 +76,7 @@ export const COMPOSER_CSS = `
 }
 .cc-chip-index { color: var(--cc-text-muted); font-variant-numeric: tabular-nums; }
 .cc-chip-preview { width: 72px; height: 44px; object-fit: contain; border-radius: var(--cc-radius-badge); }
+span.cc-chip-preview { display: inline-block; flex: none; }
 .cc-chip-info { display: flex; flex-direction: column; min-width: 0; flex: 1 1 3rem; overflow-wrap: anywhere; }
 .cc-chip-reason { flex-basis: 100%; overflow-wrap: anywhere; }
 .cc-attachment-list button {
@@ -588,6 +589,18 @@ div.cc-attachment { flex-wrap: wrap; }
   transition: opacity var(--cc-motion-orb) var(--cc-motion-easing), filter var(--cc-motion-orb) var(--cc-motion-easing);
 }
 .cc-stage-orb[data-docked="true"] > .cc-empty-orb { opacity: 0.5; filter: blur(1px) brightness(0.85); }
+/*
+ * Without WebGL the canvas shows a still picture as its background, which is opaque and would fill the whole drawing
+ * buffer: a dark square far larger than the ball. Cut it to the ball (ORB_RADIUS of the canvas, 54% across), and put
+ * the stage behind the page, since unlike the glass a painted disc would dim the transcript it lies over.
+ * !important because the component sets the background inline, which resets size and position.
+ */
+.cc-empty-orb[data-orb="fallback"],
+.cc-onstage-orb canvas[data-orb="fallback"] {
+  clip-path: circle(27%);
+  background-size: 54% 54% !important; background-position: center !important; background-repeat: no-repeat !important;
+}
+.cc-orb-stage:has(canvas[data-orb="fallback"]) { z-index: -1; }
 /*
  * The docked orb reports what the agent is doing.
  *

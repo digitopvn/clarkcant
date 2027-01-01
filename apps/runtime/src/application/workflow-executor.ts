@@ -416,7 +416,8 @@ async function runSteps(
       continue;
     }
     if (outcome.kind === "approval-required") {
-      approvalCard = outcome.card;
+      // A card already waiting on this same step is in the conversation, and is not placed twice.
+      if (outcome.alreadyWaiting !== true) approvalCard = outcome.card;
       settle(step, { stepId: step.stepId, kind: step.kind, status: "awaiting-approval", detail: outcome.approval.approvalId });
       return finish({
         step,

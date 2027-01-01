@@ -197,7 +197,10 @@ The merge gate is `.github/required-checks.json`, enforced by the
   `.github/workflows/review-attestation.yml` when the newest attestation by a
   writer is `ready` for the exact head; PRs that change only Markdown under
   `docs/` and `plans/` pass without one (`AGENTS.md`, `DESIGN.md`, `README.md`
-  and this file are rules, and are reviewed like code);
+  and this file are rules, and are reviewed like code). A new head is evaluated
+  when CI is requested for it, and a change of base branch by
+  `review-attestation-base.yml`. A PR with a merge conflict, or whose head commit
+  skips CI, gets neither: attest or run the workflow by hand;
 - not strict until the first release: a PR may merge without being up to date
   with `main`. CI runs again on `main` after each merge and checks the combined
   tree; a red `main` is fixed before anything else merges. Update the branch

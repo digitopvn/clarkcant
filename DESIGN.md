@@ -229,6 +229,10 @@ rules hold for anything added to it:
 - Everything a drag does has a key, a place in the list view and a sentence. The list is the same canvas, not a lesser one.
 - What a person changed can be taken back and done again (Ctrl or Cmd+Z, with Shift to do it again), also after a reload.
   It takes back this screen's own changes only, and never writes over what somebody else changed since.
+- Undo asked for in words means the newest thing the person changed, on the canvas or inside a composed view (a cell of
+  a table), also when that view is scrolled or panned out of sight: it is taken back with the view's own Undo, and is
+  said to be done only once the node has done it. A view of another conversation that is not on the canvas is left alone. A view leaves the canvas only when adding or moving it was the last
+  thing done. The canvas's button and Ctrl or Cmd+Z stay with the canvas.
 - Taking things off asks nothing first, also when it is everything: one step brings all of it back, and what comes back is
   the same thing, so whatever pointed at it still does. Which thing lies on top can be taken back too: sending one behind,
   and a press that brings a covered one forward, are each a step. A drag that drops a thing over another is one step.
@@ -504,6 +508,15 @@ A page opened from a node needs one thing first: a code from the computer Clark 
 
 The following interactions apply when chat is open. Keep its history, drafts, attachments and commands usable without voice. Opening chat returns to the same work without repeating any action.
 
+A message written and not sent is still there after the desktop app exits and starts again. It comes back only on the home
+and conversation it was written in, and in the start screen for a first message. It stays in that computer's app profile:
+nothing is uploaded or sent because of it, and only the names of its files are kept, never a path or the contents. A
+message sent or cleared does not come back, and deleting a conversation removes its draft.
+
+In Vietnamese, Clark has one word for itself: **tui**. Every reply, spoken line, card and setting that is Clark speaking
+uses it, and the model is told the same. What Clark listens for accepts "tôi", "tui" and "mình", because people use all
+three. A button or message in the person's own voice, and "mình" meaning "your own", are not Clark speaking.
+
 ### 6.1 Header
 
 The default header should only have:
@@ -551,6 +564,7 @@ Required:
 - paste/drag-drop;
 - mic/voice button;
 - send/stop in the same location;
+- a message may be files only: Send is enabled once a file is ready, and the sent message names its files;
 - file chip states;
 - status/error near the relevant field;
 - typewriter placeholder only when empty/idle;
@@ -637,6 +651,9 @@ A reversible action should create an ephemeral Undo affordance in the timeline/s
 - local note edit;
 - file move when the underlying capability supports rollback.
 
+The pin shelf's Expand, offered where a pinned view has a live one, opens it, and closing a view opened that way puts it back on the shelf; its ×
+unpins it.
+
 Do not promise Undo for irreversible external actions.
 
 ### 6.7 Inbox
@@ -670,6 +687,10 @@ Shipped:
   reports it as such — no item is left hanging "waiting" forever. Waiting items are described in readable sentences, no
   internal codes. Approve/Deny in the inbox goes through the card's own route (or a dedicated route when there's no
   card); a question only offers "Open conversation", because the answer belongs to the conversation that asked it.
+- **A secret Clark is asking for is a waiting item too**, with "Open conversation" only: the value is typed into the
+  card, never into the inbox. When its time runs out it is reported once and the card says it expired.
+- **Answering a card never leaves Clark stalled.** Approve, Deny (with an optional reason, closed until asked for) and
+  saving a secret each carry the conversation on, shown as one quiet line from the host.
 - **Waiting items are always derived at read time**, from cards and the approval record, so the inbox can never say an
   item is still waiting after it's already been decided on the card, or after it expired.
 - **Clark can answer "is there anything waiting for me?"** via the read-only tool `read_inbox`, using the same data as
@@ -910,7 +931,9 @@ The focused widget publishes a semantic summary:
 
 Bind “this” to the selection, client, scene and revision at speech time. A late transcript or reflow cannot retarget an action. Highlight the intended item and clarify a stale or ambiguous reference. Only the final corrected intent may act, once.
 
-Interrupting speech stops playback. Cancelling a task names the run and reports the actual outcome. Keep emergency Stop separate and available through the host.
+Interrupting speech stops playback. Cancelling a task names the run and reports the actual outcome. Keep emergency Stop separate and available through the host. An emergency Stop stays latched: the conversation says what is held and offers one control to resume.
+
+An approval card offers to remember an answer only where the host can honour it, names exactly what would be allowed, and keeps plain "once" the default. Saved permissions are one press to remove.
 
 ### 7.5 The context tray and answers on the Orb
 
@@ -933,6 +956,8 @@ The small Orb is one even row of buttons without words. Each keeps its name for 
 **Quiet room.** Clark's voice and the microphone are two switches and two words in the status line. Turning the voice off stops what is playing and leaves the captions, the choices and the microphone as they were. Clark does not say whether the computer's own sound is off, since it cannot know.
 
 **Not listening.** No key, an expired session and a refused or missing microphone each say why and offer one next step on the Orb: the key, start again, try again. Writing always works, and the tray keeps what it held.
+
+**One microphone.** A talk takes the microphone from the microphone check. A check started during a talk says Clark is using the microphone and captures nothing.
 
 **Hidden window.** The Orb stops moving, playback stops and the microphone goes off. Coming back does not play what was missed and does not turn the microphone on; the person does that. Reopening or unfolding the Orb never starts capture a person had turned off.
 
@@ -1014,6 +1039,21 @@ in reach.
    Iframe/origin sandbox, typed bridge, CSP, bounded capabilities.
 
 All lanes share the same instance/state/action model at the host.
+
+A widget that changes its height moves what stands around its frame, so it could bring a host button under a spot the
+person is pressing. A host button in the page is held while it stands where a widget frame has been in the last ten
+seconds, or where the person has just pressed on a widget: it shows as unavailable, and takes only a press made after it
+has been there for one second with nothing else pressed in the second before. That covers the buttons of an approval card
+and of any other host card, a package's Install, and every button in the page that saves a file to the computer (an
+attachment's Download, a file card's Save as, a table's or dashboard's export), since a widget may have made the file.
+This is the rule of the host's own questions about a widget, for buttons that cannot be placed clear of it. Every other
+host button answers at once, and Stop never waits. The host does not hear presses inside a frame, so a person who presses
+there a second apart or slower is not told apart from one who has stopped to read.
+
+A button never looks ready while it would refuse a press. Under this rule and in the host's questions it shows as
+unavailable until presses have stopped for a second, so somebody who keeps pressing sees it held, and a run that goes on
+past the ten seconds is still refused. The choice in a saved note that changed elsewhere (Save my text, Use the newer
+note) waits the same way wherever the card stands, because Save my text is the Save button under a new name.
 
 ### 8.2 Widget chrome
 
@@ -1133,6 +1173,8 @@ Effect actions go through the host:
 - workflow;
 - external mutation.
 
+A press the person makes and a call a frame makes are not the same thing. A button the host draws, a spoken request and a typed request are the person's instruction. A package widget or MCP app runs its own script, so its call counts as the person's only for a read, or for one write straight after a press inside that frame. Anything else, and every destructive, financial, communication or media-capture action, asks on the host card, which names the widget and says whether there was a press. What the person refused there is not asked again for five minutes. A frame can never report the press itself. Details: [widgets and extensions §8.2](docs/widgets-and-extensions.md#82-a-call-from-a-frames-script).
+
 The UI must look different enough for the user to tell "viewing" apart from "doing."
 
 ---
@@ -1232,7 +1274,8 @@ Do not embed a privileged browser origin.
 The `terminal-session-card` is a real shell (PTY) inside the conversation, belonging to lane 1 because a shell has
 the user's full authority: it's never an isolated widget, never in the marketplace, and only the host creates it.
 
-- **Open:** through the conversation ("open a terminal in folder X") or voice; there's no permanent "new terminal"
+- **Open:** through the conversation ("open a terminal in folder X") or voice, and with `/terminal [folder]` or the
+  whole sentence "open a terminal", which only the person's own words can use; there's no permanent "new terminal"
   button.
 - **In the Widget Library:** Terminal sits under "System cards", apart from the built-in catalog. The entry has only a
   description, a static illustration labelled as an illustration and a hint for opening it through the conversation.

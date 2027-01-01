@@ -6,10 +6,11 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { PACKAGE_INSTRUCTION_LIMITS } from "@clarkcant/contracts";
+import { MACHINE_SURFACE_HEADER, PACKAGE_INSTRUCTION_LIMITS } from "@clarkcant/contracts";
 import { bootNodeServices, createNodeServer, type NodeServices } from "@clarkcant/runtime";
 
 import { type CliIo, resolveConnection, runCli } from "../src/cli.ts";
+import { readCommand } from "../src/conversation-commands.ts";
 
 /**
  * The CLI against a real node over real HTTP.
@@ -500,5 +501,142 @@ describe("commands", () => {
     });
     await runCli(["mcp"], run);
     expect(JSON.parse(run.out.join(""))).toMatchObject({ id: 7, error: { code: -32000 } });
+  });
+});
+
+describe("resume", () => {
+  it("leaves an emergency stop on: only the person lifts it, in the app", async () => {
+    expect(await runCli(["stop"], io())).toBe(0);
+    const session = io();
+    expect(await runCli(["resume"], session)).toBe(1);
+    expect(await runCli(["api", "POST", "/stop/resume"], session)).toBe(1);
+    expect(session.err.join("")).toContain("press Resume");
+
+    const held = io();
+    await runCli(["api", "GET", "/stop"], held);
+    expect(JSON.parse(held.out.join(""))).toMatchObject({ stopped: true });
+
+    const pressed = await fetch(`${url}/stop/resume`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, [MACHINE_SURFACE_HEADER]: "composer" },
+    });
+    expect(await pressed.json()).toMatchObject({ stopped: false, resumed: true });
+  });
+});
+
+describe("reading, the inbox, work and answering", () => {
+  const run = async (argv: string[], extra: Partial<CliIo> = {}) => {
+    const captured = io(extra);
+    const code = await runCli(argv, captured);
+    return { code, out: captured.out.join(""), err: captured.err.join("") };
+  };
+  const conversation = async (messages: number): Promise<string> => {
+    const id = (await run(["new", "pages"])).out.trim();
+    for (let index = 1; index <= messages; index += 1) await run(["ask", "-c", id, `message number ${String(index)}`]);
+    return id;
+  };
+
+  it("reads the newest page by default, and the page asked for", async () => {
+    const id = await conversation(3);
+    const newest = await run(["read", id, "--limit", "1"]);
+    expect(newest.code).toBe(0);
+    expect(newest.out).not.toContain("message number 1");
+    expect(newest.err).toContain("older messages: --before ");
+
+    const oldest = await run(["read", id, "--window", "oldest", "--limit", "1"]);
+    expect(oldest.out).toContain("you: message number 1");
+    expect(oldest.err).toContain("newer messages: --after ");
+
+    const next = await run(["read", id, "--after", "1", "--limit", "1", "--json"]);
+    expect(JSON.parse(next.out).messages).toHaveLength(1);
+
+    expect((await run(["read", id, "--window", "middle"])).err).toContain("--window is latest or oldest");
+    expect((await run(["read", id, "--window", "latest", "--after", "1"])).code).toBe(1);
+  });
+
+  it("prints the inbox and the background work as JSON and as text", async () => {
+    const inbox = await run(["inbox", "--json"]);
+    expect(inbox.code).toBe(0);
+    expect(JSON.parse(inbox.out)).toMatchObject({ waiting: [], notices: [] });
+    expect((await run(["inbox"])).out).toContain("Nothing is waiting for you.");
+
+    const work = await run(["work", "--all", "--json"]);
+    expect(work.code).toBe(0);
+    expect(JSON.parse(work.out).work).toEqual([]);
+    expect((await run(["work"])).out).toContain("No background work.");
+    const unknown = await run(["work", "stop", "nothing-like-this"]);
+    expect(unknown.code).toBe(1);
+    expect(unknown.err).toContain("WORK_NOT_FOUND");
+    expect(unknown.err).not.toContain("..");
+  });
+
+  it("sends an answer as a program, and sends nothing from a shell Clark started", async () => {
+    const sent: { path: string; headers: Record<string, string>; body: unknown }[] = [];
+    const spy: typeof fetch = async (input, init) => {
+      sent.push({
+        path: new URL(String(input)).pathname,
+        headers: init?.headers as Record<string, string>,
+        body: JSON.parse(String(init?.body)),
+      });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+    const answered = await run(["answer", "c1", "q1", "--option", "a", "--option", "b", "--json"], { fetch: spy });
+    expect(answered.code).toBe(0);
+    expect(sent).toEqual([
+      expect.objectContaining({ path: "/conversations/c1/questions/q1/answer", body: { optionIds: ["a", "b"] } }),
+    ]);
+    expect(sent[0]?.headers[MACHINE_SURFACE_HEADER]).toBe("cli-api");
+
+    for (const extra of [{ env: { CLARKCANT_AGENT_SHELL: "1" } }, { markedAncestor: () => true }]) {
+      const refused = await run(["answer", "c1", "q1", "--yes"], { fetch: spy, ...extra });
+      expect(refused.code).toBe(1);
+      expect(refused.err).toContain("for you to answer");
+    }
+    expect((await run(["answer", "c1", "q1"], { fetch: spy })).code).toBe(1);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("passes a progress stream of the MCP bridge on line by line", async () => {
+    const lines = [
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "ask_clark", arguments: { text: "hello" }, _meta: { progressToken: "p" } },
+      }),
+    ];
+    const bridged = await run(["mcp"], {
+      stdinLines: async function* () {
+        yield* lines;
+      },
+    });
+    expect(bridged.code).toBe(0);
+    const messages = bridged.out.trim().split("\n").map((line) => JSON.parse(line) as { method?: string; id?: number });
+    expect(messages[0]?.method).toBe("notifications/progress");
+    expect(messages.at(-1)?.id).toBe(1);
+  });
+});
+
+describe("reading a page with an answered question", () => {
+  it("says the question was answered, not that it still waits", async () => {
+    const card = { type: "question-card", owner: "host", questionId: "q_1", prompt: "Which?", questionType: "text", options: [], status: "waiting" };
+    const record = { type: "tool-activity", name: "ask_user_question", label: "Answered", status: "done", args: { questionId: "q_1", decision: "answered" } };
+    let printed = "";
+    await readCommand({
+      rest: ["conv_1"],
+      flags: new Map(),
+      env: {},
+      markedAncestor: () => false,
+      call: async () => ({ status: 200, body: { messages: [{ role: "assistant", blocks: [card] }, { role: "user", blocks: [record] }] } }),
+      expectOk: (result) => result.body,
+      print: (_value, text) => {
+        printed = text();
+      },
+      notice: () => undefined,
+      refuse: (message) => {
+        throw new Error(message);
+      },
+    });
+    expect(printed).toContain("[question q_1 — answered] Which?");
   });
 });

@@ -611,9 +611,9 @@ export function renderShell(input: ShellInput, state: DevShellState): string {
       * { box-sizing: border-box; }
       body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; }
       header, aside { padding: 12px; border-bottom: 1px solid var(--line); }
-      main { display: grid; grid-template-columns: 1fr 360px; min-height: 100vh; }
+      main { display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-height: 100vh; }
       .stage { padding: 16px; }
-      .frame-holder { width: var(--frame-width, 480px); max-width: 100%; border: 1px solid var(--line); }
+      .frame-holder { width: var(--frame-width, 480px); max-width: 100%; outline: 1px solid var(--line); }
       iframe { width: 100%; height: 420px; border: 0; background: #fff; display: block; }
       button { background: transparent; color: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; cursor: pointer; }
       button[data-dev-selected="true"] { border-color: currentColor; }

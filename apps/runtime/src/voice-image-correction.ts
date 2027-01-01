@@ -15,7 +15,7 @@ export type PreviousImages = SpokenFiles & { messageId: string; text: string };
 export function imageClarification(text: string, refs: readonly AttachmentRef[] | undefined): string | undefined {
   if (!refs?.length && repeatsImages(text)) {
     return /\bvào\b/iu.test(text.normalize())
-      ? "Hãy kiểm tra yêu cầu trước rồi chọn lại ảnh. Mình chưa tạo bản nháp mới."
+      ? "Hãy kiểm tra yêu cầu trước rồi chọn lại ảnh. Tui chưa tạo bản nháp mới."
       : "Check the earlier request and select the images again. I haven’t started a new draft.";
   }
   if (!refs?.length || !refs.every((ref) => ref.mime === "image/png")) return;

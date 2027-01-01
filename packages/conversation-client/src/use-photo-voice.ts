@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
 import type { PhotoEdits } from "@clarkcant/contracts";
+import { randomUuid } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "./api.ts";
 import { desktopIsAway, onDesktopAway } from "./desktop-away.ts";
@@ -77,7 +78,7 @@ export function usePhotoVoice(client: PhotoVoiceClient | undefined, apply: (edit
     try {
       await client.openVoiceSession({
         signal,
-        photoEdit: { version: 1, revision: crypto.randomUUID() },
+        photoEdit: { version: 1, revision: randomUuid() },
         onPhotoEdit(edits) {
           if (signal.aborted || document.hidden) return;
           // A queued socket message can run before an overdue timer on a busy page.

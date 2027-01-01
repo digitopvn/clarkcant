@@ -54,11 +54,11 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function request(method: string, path: string, body?: unknown): Promise<GatewayResponse> {
+async function request(method: string, path: string, body?: unknown, query: Record<string, string> = {}): Promise<GatewayResponse> {
   return handleRequest(deps, {
     method,
     path,
-    query: {},
+    query,
     headers: { authorization: `Bearer ${services.runtime.identity.localToken}` },
     body: body === undefined ? "" : JSON.stringify(body),
   });
@@ -119,6 +119,16 @@ describe("a sample turn's host-written words follow the interface language", () 
     expect(blocks.find((block) => block.type === "system-card")).toMatchObject({ title: "Dữ liệu mẫu / demo tương tác" });
     expect(JSON.stringify(instances.map((instance) => instance.props))).toMatch(VIETNAMESE_LETTER);
   });
+
+  it.each([["vi", "Ghim lại", /nói cho tui|muốn xem gì/u], ["en", "Pin", /tell me/iu]] as const)(
+    "points the %s table sample at its Pin button rather than at talking, which needs a model",
+    async (language, button, invitation) => {
+      await request("PUT", "/preferences/experience.language", { value: language });
+      const written = JSON.stringify((await sampleTurn("cho tui xem bảng dữ liệu")).blocks);
+      expect(written).toContain(`\\"${button}\\"`);
+      expect(written).not.toMatch(invitation);
+    },
+  );
 
   it("stays Vietnamese when no language was ever chosen", async () => {
     const { blocks } = await sampleTurn("cho tui xem bảng");
@@ -270,6 +280,13 @@ describe("the start screen's chips follow the owner's interface language", () =>
       sourceLabel: "carry on where you left off",
     });
     expect(JSON.stringify(offered)).not.toMatch(VIETNAMESE_LETTER);
+  });
+
+  it("writes them in the language the screen asks in, before the preference has caught up", async () => {
+    await newConversation();
+    const response = await request("GET", "/suggestions", undefined, { language: "en" });
+
+    expect(JSON.stringify((response.body as { items: Chip[] }).items)).not.toMatch(VIETNAMESE_LETTER);
   });
 
   it("writes them in the same Vietnamese as before when no language was ever chosen", async () => {

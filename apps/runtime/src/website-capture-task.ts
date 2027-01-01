@@ -149,14 +149,14 @@ export function websiteCaptureRefused(vi: boolean, reason: CaptureRefusal, page:
   const own = vi ? "Bạn có thể tự chụp trang đó trong trình duyệt của mình rồi đính kèm ảnh vào tin nhắn."
     : "You can take that picture in your own browser and attach it to a message.";
   const said: Partial<Record<CaptureRefusal, string>> = vi ? {
-    error: `${page} trả về một trang báo lỗi chứ không phải nội dung của trang, nên tôi không giữ ảnh. Hãy mở trang để kiểm tra rồi yêu cầu lại.`,
-    challenge: `${page} yêu cầu chứng minh người truy cập là người thật, nên tôi dừng ở đó. ${own}`,
-    maintenance: `${page} đang báo bảo trì, nên tôi không giữ ảnh. Hãy yêu cầu lại khi trang hoạt động trở lại.`,
-    scripts: `${page} vẫn trống dù tôi đã mở lại và cho chạy mã của trang, nên chưa có gì để chụp. ${own}`,
-    restless: `${page} vẫn đang tải hoặc còn thiếu nội dung khi hết giờ chờ, nên tôi không lấy ảnh dở dang. ${own}`,
-    unstyled: `${page} lấy kiểu trình bày từ một địa chỉ khác mà tôi không tải, nên ảnh sẽ không giống trang thật. ${own}`,
-    layout: `Tôi đã mở được ${page} nhưng phần đầu trang bị che, đang chuyển động hoặc thiếu nội dung, nên không có ảnh nào trọn vẹn. ${own}`,
-    unavailable: `Tôi không mở được ${page}: trang không trả lời, chuyển sang địa chỉ khác hoặc không mở công khai. Hãy kiểm tra địa chỉ trang chủ của dự án rồi yêu cầu lại.`,
+    error: `${page} trả về một trang báo lỗi chứ không phải nội dung của trang, nên tui không giữ ảnh. Hãy mở trang để kiểm tra rồi yêu cầu lại.`,
+    challenge: `${page} yêu cầu chứng minh người truy cập là người thật, nên tui dừng ở đó. ${own}`,
+    maintenance: `${page} đang báo bảo trì, nên tui không giữ ảnh. Hãy yêu cầu lại khi trang hoạt động trở lại.`,
+    scripts: `${page} vẫn trống dù tui đã mở lại và cho chạy mã của trang, nên chưa có gì để chụp. ${own}`,
+    restless: `${page} vẫn đang tải hoặc còn thiếu nội dung khi hết giờ chờ, nên tui không lấy ảnh dở dang. ${own}`,
+    unstyled: `${page} lấy kiểu trình bày từ một địa chỉ khác mà tui không tải, nên ảnh sẽ không giống trang thật. ${own}`,
+    layout: `Tui đã mở được ${page} nhưng phần đầu trang bị che, đang chuyển động hoặc thiếu nội dung, nên không có ảnh nào trọn vẹn. ${own}`,
+    unavailable: `Tui không mở được ${page}: trang không trả lời, chuyển sang địa chỉ khác hoặc không mở công khai. Hãy kiểm tra địa chỉ trang chủ của dự án rồi yêu cầu lại.`,
   } : {
     error: `${page} answered with an error page instead of its content, so I kept no picture. Open the page to check it, then ask again.`,
     challenge: `${page} asks visitors to prove that they are human, so I stopped there. ${own}`,
@@ -186,7 +186,7 @@ function scriptedNote(vi: boolean, taken: readonly TakenPage[]): string {
   const start = names[0]!.toUpperCase() + names.slice(1);
   const several = pages.length > 1;
   let said = vi
-    ? ` ${start} chỉ hiện nội dung khi chạy mã của trang, nên tôi đã mở lại trong một trình duyệt riêng, không dùng đăng nhập nào của bạn.`
+    ? ` ${start} chỉ hiện nội dung khi chạy mã của trang, nên tui đã mở lại trong một trình duyệt riêng, không dùng đăng nhập nào của bạn.`
     : ` ${start} ${several ? "show" : "shows"} nothing until ${several ? "their" : "its"} own code runs, so I opened ${several ? "them" : "it"} again in a separate browser without any of your sign-ins.`;
   if (pages.some(({ scripted }) => scripted?.partial)) said += vi
     ? " Phần lấy từ địa chỉ khác hoặc cập nhật trực tiếp có thể còn thiếu."
@@ -208,12 +208,12 @@ export function websiteCaptureSummary(
   if ("index" in asked) {
     const number = asked.index + 1;
     const said = vi
-      ? asked.unchanged ? `Tôi đã chụp lại ảnh ${number}, nhưng ảnh mới giống hệt ảnh trước.` : `Tôi đã chụp lại ảnh ${number}.${asked.others ? " Các ảnh khác giữ nguyên." : ""}`
+      ? asked.unchanged ? `Tui đã chụp lại ảnh ${number}, nhưng ảnh mới giống hệt ảnh trước.` : `Tui đã chụp lại ảnh ${number}.${asked.others ? " Các ảnh khác giữ nguyên." : ""}`
       : asked.unchanged ? `I retook picture ${number}, but it is identical to the one before.` : `I retook picture ${number}.${asked.others ? " The other pictures are unchanged." : ""}`;
     return said + scriptedNote(vi, taken);
   }
   const names = taken.map(({ page }) => PAGE_NAMES[vi ? "vi" : "en"][page]).join(vi ? " và " : " and ");
-  let summary = vi ? `Tôi đã chụp ${names}.` : `I took ${names}.`;
+  let summary = vi ? `Tui đã chụp ${names}.` : `I took ${names}.`;
   if (taken.length < 2 && asked.multiple) {
     if (asked.pricing) summary += vi ? " Chưa có ảnh trang giá." : " There is no picture of the pricing page.";
     else if (second === "unverified") summary += vi ? " Chưa có ảnh trang hướng dẫn." : " There is no picture of the guide.";
@@ -372,7 +372,7 @@ export async function runWebsiteCapture(input: {
   let summary = websiteCaptureSummary(vi, outcome, taken, guidePath ? "unverified" : "none");
   if (!second && guideRefused) summary += " " + guideRefused;
   if (capturedGuidePath && capturedGuidePath !== guidePath) summary += vi
-    ? " Trang hướng dẫn đầu tiên không chụp được nên tôi dùng trang thứ hai."
+    ? " Trang hướng dẫn đầu tiên không chụp được nên tui dùng trang thứ hai."
     : " The first guide could not be captured, so this is the second one.";
   const observed = retake ? [fresh] : shots;
   // The private half is never opened here and never counted as done. It waits for the person, who adds it in the same

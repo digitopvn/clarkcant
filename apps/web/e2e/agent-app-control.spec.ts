@@ -56,7 +56,7 @@ async function hasModel(page: Page): Promise<void> {
 
 async function openApp(page: Page): Promise<void> {
   await hasModel(page);
-  await page.route("**/suggestions", (route) =>
+  await page.route("**/suggestions?language=*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }),
   );
   await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);

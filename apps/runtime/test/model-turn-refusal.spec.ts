@@ -11,7 +11,7 @@ import { createConversation, getWorkRun, latestMessages } from "@clarkcant/stora
 
 import { readInbox } from "../src/inbox.ts";
 import { createModelTurn } from "../src/model-turn.ts";
-import { createAskUserTool } from "../src/node-tools.ts";
+import { createAskUserTool } from "../src/ask-user-question.ts";
 import { createSearchFilesTool } from "../src/search-files-tool.ts";
 import { createFindProjectTool, indexDirectoryPath } from "../src/project-finder.ts";
 import { startBackgroundWork } from "../src/routes/conversations.ts";
@@ -228,7 +228,7 @@ describe("a turn the provider refused", () => {
 
 describe("a named local project request that reaches the model", () => {
   const message = { conversationId: CONVERSATION, principal: PRINCIPAL };
-  const recovery = ["ask_user", "ask_user_question", "stop_work"];
+  const recovery = ["ask_user", "stop_work"];
   const otherTools = ["run_command", "terminal_open", "terminal_run", "terminal_read", "start_browser_task",
     "invoke_capability", "create_automation", "capture_project_homepage", "read_attachment", "another_tool"];
   const tool = (name: string): ToolDefinition => ({
@@ -241,7 +241,7 @@ describe("a named local project request that reaches the model", () => {
     const services = bootNodeServices({ dataDir: join(dir, "node"), label: "form lookup" });
     try {
       const projects = { ...services.projects, roots: () => [dir] };
-      const form = createAskUserTool(services.conductor.newId);
+      const form = createAskUserTool({ newId: services.conductor.newId, now: () => new Date().toISOString() as never });
       const params = { question: "Where?", fields: [{ label: "Folder" }] };
       const prepared = await form.execute(params);
       expect(prepared.text).not.toContain("Đã gửi");
@@ -780,5 +780,81 @@ describe("falling back to a model that may not receive the message", () => {
     const reply = await ask();
     expect(reply.fallback?.from).toBe("anthropic/claude-opus-5-5");
     expect(adapter.prompted).toEqual(["anthropic/claude-opus-5-5", "openai/gpt-6"]);
+  });
+});
+
+describe("a refusal after the turn already did something", () => {
+  /** Runs one tool call, then has the provider fail the run, as it does when a later model request is refused. */
+  class ToolThenRefusingAdapter extends FakePiAdapter {
+    readonly #listeners = new Map<string, ((event: WorkerEvent) => void)[]>();
+    prompted = 0;
+    readonly tool: string;
+
+    constructor(tool: string) {
+      super({ script: ["ok"] });
+      this.tool = tool;
+    }
+
+    override subscribe(sessionId: string, listener: (event: WorkerEvent) => void): () => void {
+      this.#listeners.set(sessionId, [...(this.#listeners.get(sessionId) ?? []), listener]);
+      return super.subscribe(sessionId, listener);
+    }
+
+    override async prompt(sessionId: string, _text: string): Promise<void> {
+      this.prompted += 1;
+      if (this.prompted > 1) return await super.prompt(sessionId, _text);
+      await this.callTool(sessionId, this.tool, {});
+      for (const listener of this.#listeners.get(sessionId) ?? []) listener({ type: "error", sessionId, message: REFUSAL });
+      throw new Error("the run failed");
+    }
+  }
+
+  async function run(tool: string) {
+    let ran = 0;
+    const adapter = new ToolThenRefusingAdapter(tool);
+    const turn = await createModelTurn({
+      env: BOOT,
+      cwd: process.cwd(),
+      adapter,
+      model: () => CHOSEN,
+      fallbackModels: async () => [{ provider: "openai", id: "gpt-x" }],
+      language: () => "en",
+      extraTools: () => [{
+        name: tool,
+        label: tool,
+        description: "A tool.",
+        parameters: { type: "object", properties: {} },
+        execute: async () => {
+          ran += 1;
+          return { text: "done" };
+        },
+      }],
+    });
+    if (turn === undefined) throw new Error("the model turn was not built");
+    const reply = await turn.answer({ conversationId: CONVERSATION, principal: PRINCIPAL, text: "do it", messageId: "msg_1" });
+    return { turn, reply, ran: () => ran, prompted: adapter.prompted };
+  }
+
+  it("does not run an effectful call again on another model, and keeps what was done", async () => {
+    const { reply, ran, prompted } = await run("run_command");
+    expect(ran()).toBe(1);
+    expect(prompted).toBe(1);
+    expect(reply.text).toContain("was not repeated");
+    expect(reply.segments?.some((segment) => segment.kind === "block")).toBe(true);
+  });
+
+  it("marks that reply as unfinished and passes the failed model over for the next message", async () => {
+    const { turn, reply } = await run("run_command");
+    expect(reply.incomplete).toEqual({ model: "anthropic/claude-opus-5-5", reason: expect.any(String) });
+    const next = await turn.answer({ conversationId: CONVERSATION, principal: PRINCIPAL, text: "finish it", messageId: "msg_2" });
+    expect(`${next.provider}/${next.model}`).toBe("openai/gpt-x");
+    expect(next.fallback?.from).toBe("anthropic/claude-opus-5-5");
+    expect(next.incomplete).toBeUndefined();
+  });
+
+  it("still answers on another model when the call only read", async () => {
+    const { reply, prompted } = await run("search_history");
+    expect(prompted).toBe(2);
+    expect(reply.fallback?.from).toBe("anthropic/claude-opus-5-5");
   });
 });

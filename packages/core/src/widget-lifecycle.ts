@@ -258,6 +258,102 @@ export function discardDraft(
 }
 
 /* ------------------------------------------------------------------ *
+ * The draft a person's page keeps
+ * ------------------------------------------------------------------ */
+
+/**
+ * The words a person has typed into a widget and not saved, as their page keeps them.
+ *
+ * Unlike `saveDraft`, no editor token locks it to one surface: a page that reloads, or a node that restarts, is a new
+ * surface and must still give the words back. A count of changes stands in for the token, so a window that has not seen
+ * the newer words is told instead of writing over them.
+ */
+export interface KeptDraft {
+  version: number;
+  body?: WidgetStateBody;
+  /** The revision of what was saved that these words were typed over. */
+  baseRevision?: number;
+  savedAt?: Instant;
+}
+
+export type KeptDraftWrite = { ok: true; version: number } | { ok: false; code: "DRAFT_CHANGED"; draft: KeptDraft };
+
+interface KeptDraftRow {
+  draft: string | null;
+  draft_revision: number | null;
+  draft_saved_at: string | null;
+  draft_version: number;
+}
+
+function keptDraftRow(db: Database, instanceId: string): KeptDraftRow | undefined {
+  return oneRow<KeptDraftRow>(
+    db,
+    "SELECT draft, draft_revision, draft_saved_at, draft_version FROM widget_state WHERE instance_id = ?",
+    instanceId,
+  );
+}
+
+function keptDraft(row: KeptDraftRow | undefined): KeptDraft {
+  if (row === undefined) return { version: 0 };
+  return {
+    version: row.draft_version,
+    ...(row.draft === null ? {} : { body: parseJson<WidgetStateBody>(row.draft, "widget_state.draft") }),
+    ...(row.draft === null || row.draft_revision === null ? {} : { baseRevision: row.draft_revision }),
+    ...(row.draft === null || row.draft_saved_at === null ? {} : { savedAt: row.draft_saved_at as Instant }),
+  };
+}
+
+export function readKeptDraft(deps: Pick<LifecycleDeps, "db">, instanceId: string): KeptDraft {
+  return keptDraft(keptDraftRow(deps.db, instanceId));
+}
+
+/** Keep `body` as the widget's draft, or drop the draft when it is `undefined`. */
+export function writeKeptDraft(
+  deps: Pick<LifecycleDeps, "db" | "now">,
+  input: { instanceId: string; expectedVersion: number; body: WidgetStateBody | undefined; baseRevision?: number },
+): KeptDraftWrite {
+  return transaction(deps.db, (): KeptDraftWrite => {
+    const row = keptDraftRow(deps.db, input.instanceId);
+    const version = row?.draft_version ?? 0;
+    const next = input.body === undefined ? null : toJson(input.body);
+    // The same words again, such as a retry whose answer was lost, change nothing whatever count they came with.
+    if ((row?.draft ?? null) === next) return { ok: true, version };
+    if (input.expectedVersion !== version) return { ok: false, code: "DRAFT_CHANGED", draft: keptDraft(row) };
+
+    const at = deps.now();
+    const base = next === null ? null : (input.baseRevision ?? null);
+    const editor = next === null ? null : "page";
+    const savedAt = next === null ? null : at;
+    if (row === undefined) {
+      // A widget nobody has saved yet gets its state row here, empty, so the words have somewhere to be.
+      deps.db
+        .prepare(
+          `INSERT INTO widget_state
+             (instance_id, state_version, state_revision, document, draft, draft_revision, draft_editor, draft_saved_at, draft_version, updated_at)
+           VALUES (?, 1, 0, '{}', ?, ?, ?, ?, 1, ?)`,
+        )
+        .run(input.instanceId, next, base, editor, savedAt, at);
+    } else {
+      deps.db
+        .prepare(
+          "UPDATE widget_state SET draft = ?, draft_revision = ?, draft_editor = ?, draft_saved_at = ?, draft_version = draft_version + 1, updated_at = ? WHERE instance_id = ?",
+        )
+        .run(next, base, editor, savedAt, at, input.instanceId);
+    }
+    return { ok: true, version: version + 1 };
+  });
+}
+
+/** Drop a draft that holds exactly what was just saved. A different one is newer work, and is kept. */
+export function dropSavedDraft(deps: Pick<LifecycleDeps, "db" | "now">, input: { instanceId: string; body: WidgetStateBody }): void {
+  deps.db
+    .prepare(
+      "UPDATE widget_state SET draft = NULL, draft_revision = NULL, draft_editor = NULL, draft_saved_at = NULL, draft_version = draft_version + 1, updated_at = ? WHERE instance_id = ? AND draft = ?",
+    )
+    .run(deps.now(), input.instanceId, toJson(input.body));
+}
+
+/* ------------------------------------------------------------------ *
  * State migration (T51)
  * ------------------------------------------------------------------ */
 

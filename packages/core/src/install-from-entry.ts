@@ -7,7 +7,7 @@ import type {
   RecordedSkippedFacet,
 } from "@clarkcant/contracts";
 
-import { installFromSource, type InstallOutcome } from "./install-from-source.ts";
+import { installFromSource, type InstallFromSourceInput, type InstallOutcome } from "./install-from-source.ts";
 import type { InstallDeps } from "./install-lifecycle.ts";
 
 /**
@@ -48,12 +48,17 @@ export interface InstallFromEntryRequest {
   dependencyLock?: DependencyLockBinding;
   /** The widget ids the fetched package's manifest declares; see `InstallFromSourceInput.widgetIds`. */
   widgetIds?: readonly string[];
+  ownsInstance?: InstallFromSourceInput["ownsInstance"];
   /** For a local entry: the digest of the snapshot it installs from; see `InstallFromSourceInput.snapshotDigest`. */
   snapshotDigest?: string;
   /** The directory source the entry was listed by; see `InstallFromSourceInput.directorySource`. */
   directorySource?: DirectorySourceRef;
   /** The facets the fetched package declares that this node skipped; see `InstallFromSourceInput.skippedFacets`. */
   skippedFacets?: readonly RecordedSkippedFacet[];
+  /** See `InstallFromSourceInput.replaceFinishedPlan`. */
+  replaceFinishedPlan?: boolean;
+  /** The entry's source as listed, when `entry` was re-pointed at a fetched copy; see `InstallFromSourceInput.listedSource`. */
+  listedSource?: DirectoryEntry["source"];
 }
 
 /**
@@ -78,9 +83,12 @@ export function installFromEntry(deps: InstallDeps, request: InstallFromEntryReq
     ownerPrincipalId: request.ownerPrincipalId,
     ...(request.dependencyLock === undefined ? {} : { dependencyLock: request.dependencyLock }),
     ...(request.widgetIds === undefined ? {} : { widgetIds: request.widgetIds }),
+    ...(request.ownsInstance === undefined ? {} : { ownsInstance: request.ownsInstance }),
     ...(request.snapshotDigest === undefined ? {} : { snapshotDigest: request.snapshotDigest }),
     ...(request.directorySource === undefined ? {} : { directorySource: request.directorySource }),
     ...(request.skippedFacets === undefined ? {} : { skippedFacets: request.skippedFacets }),
+    ...(request.replaceFinishedPlan === true ? { replaceFinishedPlan: true } : {}),
+    ...(request.listedSource === undefined ? {} : { listedSource: request.listedSource }),
     // One plan per package version, so two turns that ask for the same package share it rather than installing it
     // twice — which is what the requirement key exists for.
     requirementKey: `pkg:${request.entry.packageId}@${request.entry.version}`,

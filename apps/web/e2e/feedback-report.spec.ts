@@ -186,3 +186,27 @@ test("a publish whose answer never arrives is not known, never not filed, and Tr
   await expect(results).toHaveCount(before + 1, { timeout: 20_000 });
   await expect(results.last()).toHaveAttribute("data-feedback-status", "published");
 });
+
+test("words pasted past what a report holds are all kept, and nothing is previewed or filed until they fit", async ({ page }) => {
+  await openApp(page);
+  const composer = page.locator("[data-composer]");
+  await composer.click();
+  await composer.fill("/report");
+  await composer.press("Enter");
+
+  const card = page.locator('.cc-row[data-role="assistant"] [data-feedback-stage="compose"]').last();
+  await expect(card).toBeVisible({ timeout: 20_000 });
+  const box = card.locator("[data-feedback-description]");
+  const words = `The orb stops. ${"a".repeat(4_000)} The last words matter.`;
+  await box.fill(words);
+
+  await expect(box).toHaveValue(words);
+  await expect(box).toHaveAttribute("aria-invalid", "true");
+  await expect(card.locator("[data-feedback-too-long]")).toContainText(/4[.,]000/u);
+  await expect(card.locator("[data-feedback-preview-button]")).toBeDisabled();
+  await expect(card.locator("[data-feedback-create]")).toBeDisabled();
+
+  await box.fill("The orb stops");
+  await expect(card.locator("[data-feedback-too-long]")).toHaveCount(0);
+  await expect(card.locator("[data-feedback-create]")).toBeEnabled();
+});

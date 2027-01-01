@@ -1,24 +1,29 @@
 import { join } from "node:path";
 
-import { nowInstant, type DirectoryEntry, type PackageGeneration, type TurnOrigin } from "@clarkcant/contracts";
+import { nowInstant, type DirectoryEntry, type TurnOrigin } from "@clarkcant/contracts";
 import {
+  currentPackageSource,
   decideExecution,
   declaredWidgetIds,
   listInstalledPackages,
+  mayReceive,
   packageGenerations,
   readExecutionPolicy,
   recordEffectExecution,
-  resolveLocalSource,
   restorePackage,
   rollbackPackage,
+  storingSource,
   uninstallPackage,
   type GenerationAvailable,
   type InstallDeps,
   type PackageLifecycleRefusal,
 } from "@clarkcant/core";
 
+import { ownerLocale } from "../host-text.ts";
 import type { PackageInstallDeps } from "./package-install.ts";
 import { forgetPackageInstructionsQuietly } from "./package-instructions.ts";
+import { packageName, packageRefusalText } from "./package-refusal-text.ts";
+import { installedRoots, installedWidgetIdsReader, instanceOwnership } from "./package-widget-ids.ts";
 import { readNodeDirectory } from "./widget-dev-store.ts";
 
 /**
@@ -64,10 +69,17 @@ const REFUSAL_STATUS: Record<PackageLifecycleRefusal, number> = {
   ALREADY_INSTALLED: 409,
   NO_PREVIOUS_VERSION: 409,
   VERSION_UNAVAILABLE: 409,
+  WIDGET_ID_TAKEN: 409,
 };
 
 function installDeps(deps: PackageInstallDeps): InstallDeps {
-  return { db: deps.runtime.db, nodeId: deps.runtime.identity.nodeId, now: nowInstant, newId: deps.conductor.newId };
+  return {
+    db: deps.runtime.db,
+    nodeId: deps.runtime.identity.nodeId,
+    now: nowInstant,
+    newId: deps.conductor.newId,
+    legacyWidgetIds: installedWidgetIdsReader(deps.runtime.dataDir, { db: deps.runtime.db, nodeId: deps.runtime.identity.nodeId }),
+  };
 }
 
 /**
@@ -80,30 +92,6 @@ function entriesOf(entries: readonly DirectoryEntry[], packageId: string): Direc
   return entries.filter(
     (entry) => entry.packageId === packageId || (entry.source.kind === "local" && entry.source.path === packageId),
   );
-}
-
-/**
- * Every widget definition id any listed version of the package declares.
- *
- * Every version rather than the active one: an instance created under 1.0 names the definition 1.0 declared, and
- * uninstalling 2.0 must take that instance offline too. What the manifest declares rather than what loads: a widget
- * whose definition this node cannot read still has instances, and they must go offline with the rest. A version
- * whose files are not on this node adds nothing here; core adds the ids its generation recorded at install.
- *
- * A version listed by a path on this machine is read from what a generation of it installed: its snapshot, or the path
- * for a generation installed before snapshots. Never from the path otherwise, whose files may have been edited since
- * and could name another package's widgets. A local version never installed here has no instances to reach.
- */
-function widgetIdsOf(entries: readonly DirectoryEntry[], cacheRoot: string, generations: readonly PackageGeneration[]): string[] {
-  const ids = new Set<string>();
-  for (const entry of entries) {
-    const installs = entry.source.kind === "local" ? generations.filter((generation) => generation.version === entry.version) : [undefined];
-    for (const generation of installs) {
-      const source = resolveLocalSource(entry, cacheRoot, generation);
-      if (source.kind === "local") for (const id of declaredWidgetIds(source.path)) ids.add(id);
-    }
-  }
-  return [...ids];
 }
 
 /** Whether the directory still lists exactly the bytes a generation recorded. A changed digest is different code. */
@@ -159,21 +147,43 @@ export function changePackage(
   const index = readNodeDirectory(deps.runtime.dataDir);
   const entries = index.kind === "configured" ? entriesOf(index.entries, input.packageId) : [];
   const core = installDeps(deps);
-  const widgetIds = widgetIdsOf(entries, join(deps.runtime.dataDir, "package-cache"), packageGenerations(core, input.packageId));
+  /*
+   * The folders any installed version of the package was read from: every version rather than the active one, since an
+   * instance created under 1.0 names the definition 1.0 declared, and uninstalling 2.0 must take it offline too.
+   */
+  const roots = installedRoots(core, entries, join(deps.runtime.dataDir, "package-cache"), packageGenerations(core, input.packageId));
+  /*
+   * What the manifest declares rather than what loads: a widget whose definition this node cannot read still has
+   * instances, and they must go offline with the rest. Core adds the ids each generation recorded at install.
+   */
+  const widgetIds = [...new Set(roots.flatMap((root) => declaredWidgetIds(root)))];
+  // The other ids this same package may be recorded under: its listed id, or the path of a local one.
+  const aliases = [...new Set(entries.flatMap((entry) => (entry.source.kind === "local" ? [entry.packageId, entry.source.path] : [entry.packageId])))];
   const available = availableIn(entries);
 
   // Native code is judged on the generation that was running before an uninstall and on the one running after a
   // restore or rollback: either way, it is the code Pi has to load or unload.
   const nativeBefore = input.action === "uninstall" ? isNative(deps, input.packageId) : false;
+  const sourceBefore = storingSource(core, input.packageId);
+  const ownsInstance = instanceOwnership(roots);
   const outcome =
     input.action === "uninstall"
-      ? uninstallPackage(core, { packageId: input.packageId, widgetIds })
+      ? uninstallPackage(core, { packageId: input.packageId, widgetIds, aliases, ownsInstance })
       : input.action === "restore"
-        ? restorePackage(core, { packageId: input.packageId, widgetIds, available })
-        : rollbackPackage(core, { packageId: input.packageId, available });
+        ? restorePackage(core, { packageId: input.packageId, widgetIds, aliases, available, ownsInstance })
+        : rollbackPackage(core, { packageId: input.packageId, widgetIds, aliases, available, ownsInstance });
 
   if (!outcome.ok) {
-    return { kind: "refused", status: REFUSAL_STATUS[outcome.code], code: outcome.code, message: outcome.message };
+    const message =
+      outcome.heldBy === undefined || input.action === "uninstall"
+        ? outcome.message
+        : packageRefusalText(ownerLocale(deps.runtime)).widgetIdTaken(
+            input.action,
+            packageName(entries, input.packageId),
+            packageName(index.kind === "configured" ? index.entries : [], outcome.heldBy.packageId),
+            outcome.heldBy,
+          );
+    return { kind: "refused", status: REFUSAL_STATUS[outcome.code], code: outcome.code, message };
   }
 
   // An uninstalled package's services stop, a restored or rolled-back one's start from the generation now active.
@@ -201,9 +211,10 @@ export function changePackage(
   /*
    * An uninstalled package's instructions are forgotten right after it, and a restored one starts with none: installed
    * again, under any source, it states nothing until the person decides again. A rollback keeps the package installed,
-   * so what the person turned on stays on. Last, and never failing the change: the cleanup above is what must run.
+   * so what the person turned on stays on, unless it lands on a version from another source. Last, and never failing
+   * the change: the cleanup above is what must run.
    */
-  if (input.action !== "rollback") {
+  if (input.action !== "rollback" || !mayReceive(sourceBefore, currentPackageSource(core, input.packageId))) {
     forgetPackageInstructionsQuietly({ db: deps.runtime.db, now: nowInstant }, { principalId, packageId: input.packageId, source: input.source });
   }
   return {

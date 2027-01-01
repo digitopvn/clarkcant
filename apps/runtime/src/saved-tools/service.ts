@@ -30,15 +30,13 @@ import {
   type SurfaceCompositionSpec,
   blueprintOf,
   currentPart,
-  readSavedToolFile,
   savedToolBlockers,
   savedToolPartName,
   savedToolProblems,
   savedToolRecipeSchema,
 } from "@clarkcant/contracts";
-import { type CompositionHost, liveStateOf, openCompositionData } from "@clarkcant/core";
+import { type CompositionHost, liveStateOf, openCompositionData, readSavedToolText, savedToolDigest } from "@clarkcant/core";
 import {
-  type JsonValue,
   type NewSavedToolVersion,
   type SavedToolRecord,
   appendSavedToolVersion,
@@ -50,7 +48,6 @@ import {
   insertSavedTool,
   listSavedToolVersions,
   listSavedTools,
-  payloadDigest,
   setSavedToolDeleted,
 } from "@clarkcant/storage";
 
@@ -75,7 +72,7 @@ import { SOURCE_LIMITS, readSource } from "./sources.ts";
 import { tablesInUnits } from "./tables.ts";
 import { savedToolText } from "./text.ts";
 import { mentionsUnit, sameUnit, unitLabel, unitNamed } from "./values.ts";
-import { editWords, renameHeadings, toolWords } from "./words.ts";
+import { editWords, renameHeadings, toolWords, wordsToSave } from "./words.ts";
 
 /**
  * Everything a person can do with a saved tool.
@@ -116,8 +113,6 @@ const changedMeanwhile = (current: number): SavedToolRefusal =>
 
 const localeOf = (deps: SavedToolDeps): AppIntentLocale => composeLocale(deps.compose, deps.principalId);
 
-/** The digest a file carries. Of the tool as it is written, so any change to the text of the file is a change to it. */
-export const toolDigest = (tool: unknown): string => payloadDigest(tool as JsonValue);
 
 /* ------------------------------------------------------------------ *
  * Reading
@@ -143,7 +138,7 @@ function usable(deps: SavedToolDeps, toolId: string, version?: number): SavedToo
 
 const stateOf = (compatibility: SavedToolCompatibility): SavedToolSummary["state"] => compatibility.status;
 
-function summaryOf(deps: SavedToolDeps, tool: SavedToolRecord): SavedToolSummary {
+export function savedToolSummary(deps: SavedToolDeps, tool: SavedToolRecord): SavedToolSummary {
   const { db, registry } = deps.compose;
   const current = getSavedToolVersion(db, tool.toolId, tool.currentVersion);
   const read = readTool(current?.document, current?.schemaVersion ?? 0);
@@ -162,7 +157,7 @@ function summaryOf(deps: SavedToolDeps, tool: SavedToolRecord): SavedToolSummary
 }
 
 export function listTools(deps: SavedToolDeps): SavedToolSummary[] {
-  return listSavedTools(deps.compose.db, deps.principalId).map((tool) => summaryOf(deps, tool));
+  return listSavedTools(deps.compose.db, deps.principalId).map((tool) => savedToolSummary(deps, tool));
 }
 
 export function toolDetail(deps: SavedToolDeps, toolId: string, version?: number): SavedToolResult<SavedToolDetail> {
@@ -170,7 +165,7 @@ export function toolDetail(deps: SavedToolDeps, toolId: string, version?: number
   if (!found.ok) return found;
   const read = readTool(found.value.document, found.value.schemaVersion);
   return done({
-    summary: summaryOf(deps, found.value.tool),
+    summary: savedToolSummary(deps, found.value.tool),
     version: found.value.version,
     versions: listSavedToolVersions(deps.compose.db, toolId).map(({ version: number, origin, createdAt, fromVersion }) => ({
       version: number, origin, createdAt, ...(fromVersion === undefined ? {} : { fromVersion }),
@@ -264,25 +259,32 @@ function finished(deps: SavedToolDeps, changed: SavedToolRecipe): SavedToolResul
   return done(parsed.data);
 }
 
-function insertTool(deps: SavedToolDeps, recipe: SavedToolRecipe, origin: NewSavedToolVersion["origin"], variantOf?: string): SavedToolResult<SavedToolSummary> {
+function insertTool(deps: SavedToolDeps, recipe: SavedToolRecipe, origin: NewSavedToolVersion["origin"], variantOf?: string, id?: string): SavedToolResult<SavedToolSummary> {
   const checked = finished(deps, recipe);
   if (!checked.ok) return checked;
   const { db, newId, now } = deps.compose;
-  const toolId = newId("stool");
+  const toolId = id ?? newId("stool");
   insertSavedTool(db, { toolId, ownerPrincipalId: deps.principalId, first: entryOf(checked.value, origin), at: now(), ...(variantOf === undefined ? {} : { variantOf }) });
-  return done(summaryOf(deps, getSavedTool(db, toolId, deps.principalId) as SavedToolRecord));
+  return done(savedToolSummary(deps, getSavedTool(db, toolId, deps.principalId) as SavedToolRecord));
 }
 
 export function createTool(deps: SavedToolDeps, request: SavedToolCreateRequest): SavedToolResult<SavedToolSummary> {
   // Read again rather than taken from the page: what is stored is what the node took out, not what it was sent back.
   const draft = draftOf(deps, request.instanceId);
   if (!draft.ok) return draft;
-  const { values, rows } = draft.value;
-  const { recipe } = draft.value.draft;
+  const { values, rows, shown } = draft.value;
+  const { recipe, contents } = draft.value.draft;
   const edited = editWords(recipe, request.words ?? []);
   if (!edited.ok) return refuse(400, "SAVED_TOOL_WORD_UNKNOWN", "one of the words is empty or is not on this tool", { path: edited.path });
+  // A part that carries its own content stays only when the person asked to keep what it shows.
+  const asked = new Set(request.keepContent ?? []);
+  const omitted = new Set(contents.map((part) => part.sectionId).filter((sectionId) => !asked.has(sectionId)));
+  const content = edited.recipe.composition.sections.flatMap(({ sectionId }) => {
+    const part = shown.get(sectionId);
+    return part === undefined || !asked.has(sectionId) ? [] : [{ sectionId, ...part }];
+  });
   const keep = new Set(request.keepWords ?? []);
-  const sampled = recipe.inputs.flatMap(({ inputId }) => {
+  const sampled = edited.recipe.inputs.flatMap(({ inputId }) => {
     const first = (request.sampleInputs ?? []).includes(inputId) ? rows.get(inputId)?.slice(0, MAX_SAVED_TOOL_SAMPLE_ROWS) ?? [] : [];
     return first.length === 0 ? [] : [{ inputId, rows: first }];
   });
@@ -291,8 +293,11 @@ export function createTool(deps: SavedToolDeps, request: SavedToolCreateRequest)
     ...edited.recipe, name: request.name,
     ...(request.description === undefined || request.description === "" ? {} : { description: request.description }),
     ...(sampled.length === 0 ? {} : { sample: { inputs: sampled } }),
+    ...(content.length === 0 ? {} : { kept: content }),
   }, recipe, request.words ?? []);
-  const traces = toolWords(named, values).filter((word) => word.trace !== undefined && !keep.has(word.path));
+  const chosen = withoutParts(named, omitted);
+  if (chosen === undefined) return refuse(409, "SAVED_TOOL_NO_PART_LEFT", "every part of this mini-app shows its own content; choose one to keep");
+  const traces = wordsToSave(named, chosen, values).filter((word) => word.trace !== undefined && !keep.has(word.path));
   for (const [path, text] of [["name", named.name], ["description", named.description ?? ""]] as const) {
     const trace = values.trace(text);
     if (trace !== undefined && !keep.has(path)) traces.push({ path, text, role: path, trace });
@@ -300,7 +305,7 @@ export function createTool(deps: SavedToolDeps, request: SavedToolCreateRequest)
   if (traces.length > 0) {
     return refuse(409, "SAVED_TOOL_WORDS_REPEAT_DATA", "some words on the tool repeat its data; change them or keep them on purpose", { words: traces });
   }
-  return insertTool(deps, named, "saved");
+  return insertTool(deps, chosen, "saved");
 }
 
 /* ------------------------------------------------------------------ *
@@ -313,7 +318,7 @@ function append(deps: SavedToolDeps, toolId: string, expectedVersion: number, en
     const tool = getSavedTool(db, toolId, deps.principalId);
     return tool === undefined ? noTool() : changedMeanwhile(tool.currentVersion);
   }
-  return done(summaryOf(deps, getSavedTool(db, toolId, deps.principalId) as SavedToolRecord));
+  return done(savedToolSummary(deps, getSavedTool(db, toolId, deps.principalId) as SavedToolRecord));
 }
 
 export function editTool(deps: SavedToolDeps, toolId: string, request: SavedToolEditRequest): SavedToolResult<SavedToolSummary> {
@@ -356,7 +361,7 @@ export function editTool(deps: SavedToolDeps, toolId: string, request: SavedTool
   }
   const checked = finished(deps, renameHeadings(next, found.value.recipe, request.words ?? []));
   if (!checked.ok) return checked;
-  if (compareTools(found.value.recipe, checked.value).length === 0) return done(summaryOf(deps, found.value.tool));
+  if (compareTools(found.value.recipe, checked.value).length === 0) return done(savedToolSummary(deps, found.value.tool));
   return append(deps, toolId, request.expectedVersion, entryOf(checked.value, "edited"));
 }
 
@@ -630,7 +635,7 @@ export function saveVariant(deps: SavedToolDeps, toolId: string, request: SavedT
     [input.inputId, filled.get(input.inputId) ?? { inputId: input.inputId, rows: [], columns: new Map(), units: new Map() }] as const));
   // Needs are not allowed or refused by a variant: it still says what it could use, and is still given none of it.
   const gone = leftOut.size === 0 ? new Set<string>() : partsLeftOut(recipe, stand, new Set(recipe.needs.map((need) => need.needId)));
-  const left = withoutParts(recipe, gone);
+  const left = withoutParts(recipe, new Set([...gone, ...keptParts(recipe)]));
   if (left === undefined) return refuse(409, "SAVED_TOOL_NO_PART_LEFT", "every part of the tool is left out");
   const { sample: _sample, ...kept } = left;
   const { composition } = left;
@@ -675,6 +680,9 @@ function reunitColumn(column: unknown, units: readonly { was: SavedToolUnit; now
 
 export type SavedToolExport = { file: SavedToolFile; filename: string };
 
+/** The parts whose content the person asked the tool to keep. */
+const keptParts = (recipe: SavedToolRecipe): Set<string> => new Set(recipe.kept?.map((part) => part.sectionId));
+
 const blocked = (blockers: SavedToolBlocker[]): SavedToolRefusal =>
   refuse(409, "SAVED_TOOL_NOT_PORTABLE", "the tool holds something a file must not carry; no file was made", { blockers });
 
@@ -687,7 +695,12 @@ function fileNameFor(name: string): string {
 export function exportTool(deps: SavedToolDeps, toolId: string, options: { version?: number; withoutSample: boolean }): SavedToolResult<SavedToolExport> {
   const found = usable(deps, toolId, options.version);
   if (!found.ok) return found;
-  const { sample, ...stored } = found.value.recipe;
+  // A part that kept what it showed stays behind with it: that content never leaves this node.
+  const portable = withoutParts(found.value.recipe, keptParts(found.value.recipe));
+  if (portable === undefined) return refuse(409, "SAVED_TOOL_NOTHING_PORTABLE", "every part of the tool keeps what it showed, which stays on this node; there is nothing to put in a file");
+  const { sample, ...stored } = portable === found.value.recipe
+    ? portable
+    : { ...portable, textFallback: describeTool(portable, localeOf(deps)) };
   // The headings other data had help to match the next file here. No page lists them as words on the tool, so a file
   // carries none but the name the tool itself reads the column by.
   const tool = { ...stored, inputs: stored.inputs.map((input) => ({ ...input, fields: input.fields.map(({ knownAs, ...field }) =>
@@ -696,13 +709,13 @@ export function exportTool(deps: SavedToolDeps, toolId: string, options: { versi
   if (blockers.length > 0) return blocked(blockers);
   return done({
     filename: fileNameFor(tool.name),
-    file: { format: SAVED_TOOL_FORMAT, schemaVersion: SAVED_TOOL_SCHEMA_VERSION, exportedAt: deps.compose.now(), tool, digest: toolDigest(tool) },
+    file: { format: SAVED_TOOL_FORMAT, schemaVersion: SAVED_TOOL_SCHEMA_VERSION, exportedAt: deps.compose.now(), tool, digest: savedToolDigest(tool) },
   });
 }
 
 /** What a file holds, read and not kept. Nothing in it is opened, fetched or run to answer this. */
 export function inspectFile(deps: SavedToolDeps, text: string): SavedToolImportAnswer {
-  const read = readSavedToolFile(text, toolDigest);
+  const read = readSavedToolText(text);
   if (!read.ok) return read.answer;
   const { recipe } = read;
   return {
@@ -716,7 +729,12 @@ export function inspectFile(deps: SavedToolDeps, text: string): SavedToolImportA
 }
 
 export function importTool(deps: SavedToolDeps, text: string): SavedToolResult<SavedToolSummary> {
-  const read = readSavedToolFile(text, toolDigest);
+  const read = readSavedToolText(text);
   if (!read.ok) return refuse(409, "SAVED_TOOL_FILE_REFUSED", "the file cannot be kept as a tool; nothing was imported", { answer: read.answer });
-  return insertTool(deps, { ...read.recipe, provenance: { ...read.recipe.provenance, from: "file" } }, "imported");
+  return keepImported(deps, read.recipe);
+}
+
+/** Keep a tool that was read from a file and passed its checks, under `toolId` when the caller names one. */
+export function keepImported(deps: SavedToolDeps, recipe: SavedToolRecipe, toolId?: string): SavedToolResult<SavedToolSummary> {
+  return insertTool(deps, { ...recipe, provenance: { ...recipe.provenance, from: "file" } }, "imported", undefined, toolId);
 }

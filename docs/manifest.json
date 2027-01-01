@@ -14,8 +14,8 @@
   "files": [
     {
       "path": "CHANGELOG.md",
-      "bytes": 5383,
-      "sha256": "7e0991b85bf2369c2e4a65dc7d8501d5957cb7f0490902995066e6909a57f8af",
+      "bytes": 11084,
+      "sha256": "829f7b4644ceb589638dba9c934eb855730487f4dac87b7296755435faf97252",
       "reconstructed": "Reconstructed from research-and-decisions.md §2 and scope-lock.md §3; the original file was absent from the delivered document set. Its manifest entry was updated to match the reconstructed content."
     },
     {
@@ -40,13 +40,13 @@
     },
     {
       "path": "distributed-runtime.md",
-      "bytes": 50973,
-      "sha256": "d08f5d3cec3510d1f888da00d593f4872ad9afb14b191d2b96b304b12a00a90c"
+      "bytes": 51546,
+      "sha256": "463993e4f987a6ae5248be11236dc2b9d83b4481a859e2a78ae0a9f7217fe126"
     },
     {
       "path": "distributed-runtime.vi.md",
-      "bytes": 61522,
-      "sha256": "3dfe8e2495540e03e41379ae6afd81f4b5035703df65c2a041eae03e61f4bc55"
+      "bytes": 62371,
+      "sha256": "dce9f9ed4d69cdc371746a045b0501c39a397eb70e2e5bd0ae8dd7ede3cce8e0"
     },
     {
       "path": "examples/README.md",
@@ -65,8 +65,8 @@
     },
     {
       "path": "examples/note-pack.json",
-      "bytes": 1067,
-      "sha256": "a7a49665abb91c5de747e1b2cb7fbfdfd4bbc1c25e2c203415e7de06d2da090a"
+      "bytes": 1014,
+      "sha256": "e1c7d5f2df7cd720029888ae66cf98d2d66adbf782fa1b93a241bcd8f0857175"
     },
     {
       "path": "examples/onboarding-recipe.json",
@@ -100,13 +100,13 @@
     },
     {
       "path": "platform-smoke.md",
-      "bytes": 19611,
-      "sha256": "c0eb5447057080eed8a433dc1f18c8ac3c9b8c2defcc3ba92fbda23da1754c76"
+      "bytes": 19731,
+      "sha256": "0f7089be63cbd7ffec27b198ece2b94284d2cb978cfc043143c5c992984c34f3"
     },
     {
       "path": "platform-smoke.vi.md",
-      "bytes": 23930,
-      "sha256": "b94b2f8663b825cc129d994db7d58c40d62e32ea658d9069618e9fd43c57cfcf"
+      "bytes": 24070,
+      "sha256": "a584185760eaa94a47acdd3330e0268fb44b4506df0ab0fd2b89c533db10512f"
     },
     {
       "path": "research-and-decisions.md",
@@ -130,33 +130,33 @@
     },
     {
       "path": "system-architecture.md",
-      "bytes": 203759,
-      "sha256": "10919bf8832246d84a9003e39f946a053faaeab55da0fae117fcb9d5b1f09c52"
+      "bytes": 222051,
+      "sha256": "b41a4b6ebcb7700c01425892f77dd31cee8a7cdac9fc02ed752d018fb4c61ba4"
     },
     {
       "path": "system-architecture.vi.md",
-      "bytes": 248704,
-      "sha256": "f3f3d04d0b67d6720e66d7f050df8c3c3d9687fff84125d3ea6e91aa57a288d8"
+      "bytes": 272847,
+      "sha256": "7083a29e525d4c3a9f155db5cf1860bedb9c878b0469817b67c04fb75f25a4b4"
     },
     {
       "path": "widget-development.md",
-      "bytes": 348477,
-      "sha256": "beb0bd37c92adeaeb03188095c20fa16aec990a01e74a6ce92d8ce11c008c194"
+      "bytes": 382639,
+      "sha256": "a47fd45029d84e92d54d2cd943474ee9348fff1ab5fa19263a68e864f11cb47a"
     },
     {
       "path": "widget-development.vi.md",
-      "bytes": 423709,
-      "sha256": "ad8d798be9dbf089a3e8391351191cc90ef7ec1f0099ac4400e07544e50d20e4"
+      "bytes": 465981,
+      "sha256": "873c20120b1a2266ea83f7c375c93a5e8d45722b4c51f406ce3db38c280832b6"
     },
     {
       "path": "widgets-and-extensions.md",
-      "bytes": 88027,
-      "sha256": "4ca2011cd1359bc1bd97fdd7cd96eb097eb7f0cdbf98bf34b332114735e454f6"
+      "bytes": 106857,
+      "sha256": "8c8abede1a9f3c1aa5922aede4973323ca20107ba18fa70975c2f4673444f4aa"
     },
     {
       "path": "widgets-and-extensions.vi.md",
-      "bytes": 100318,
-      "sha256": "1866439ef412ceedb7d9584519133fc25f29d1238bc5633cd700f18b7373f8a9"
+      "bytes": 123419,
+      "sha256": "5ba8b8266e70e49015707590c6887636bd69f71a16801e7d8a2b253680802fab"
     },
     {
       "path": "mini-app/jev-configuration.md",
@@ -177,6 +177,16 @@
       "path": "voice-live-provider.vi.md",
       "bytes": 37819,
       "sha256": "bde56a305dc9514347ed6cd47d52bbb3de4334ad2da1816218e0b9d4fb381071"
+    },
+    {
+      "path": "realtime-protocol.md",
+      "bytes": 5374,
+      "sha256": "366943a28e41748c8adff19baf1de38aba91e67d163c73e92d0a74732e6d6ff4"
+    },
+    {
+      "path": "realtime-protocol.vi.md",
+      "bytes": 6670,
+      "sha256": "44d6f62306c1cd3ebe720fc35acc41dbcf968e85849fe6cc1db114d700b22415"
     }
   ]
 }

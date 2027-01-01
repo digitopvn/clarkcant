@@ -51,8 +51,8 @@ import {
   nowInstant,
   openMiniAppSchema,
 } from "@clarkcant/contracts";
-import { type ModelTurnInput, matchAppIntent, recordVoiceTranscript } from "@clarkcant/core";
-import { getConversation, latestMessages } from "@clarkcant/storage";
+import { type ModelTurnInput, getInstance, matchAppIntent, readWidgetStateRow, recordVoiceTranscript } from "@clarkcant/core";
+import { getConversation, instanceIsInConversation, latestMessages, oneRow } from "@clarkcant/storage";
 import {
   DEFAULT_LIVE_MODEL,
   GeminiLiveAdapter,
@@ -71,6 +71,7 @@ import { type RawData, WebSocketServer, type WebSocket } from "ws";
 
 import { hostText } from "./host-text.ts";
 import { createReplyReader } from "./live-reply-reader.ts";
+import { createVoiceContextBroker, type VoiceContextDelivery, type VoiceHostState } from "./voice-context.ts";
 import { readVoicePreview, selectedVoice } from "./voice-preview.ts";
 import { type SpeechLocale, spokenApprovalDecided, spokenApprovalQuestion } from "./application/action-speech.ts";
 import { attachmentBytesMatch, resolveAttachmentRefs } from "./attachments.ts";
@@ -96,9 +97,10 @@ import type { MeantTurn } from "./scene-grounding/index.ts";
 import type { TurnEvidence } from "./scene-grounding/resolve.ts";
 import { settleSpokenTurn, VoiceTurnScene, type SpokenTurn } from "./scene-grounding/voice-turns.ts";
 import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
-import { prepareVoiceProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
+import { mayReadSymbols, prepareVoiceProject, selectedProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
 import { currentProjectPrompt, projectCorrection } from "./local-project-turn.ts";
-import { isWorkStopRequest, spokenWorkName, workRevision } from "./work-stop-target.ts";
+import { asksWhichWork } from "./work-cancellation.ts";
+import { cancellableWork, isWorkStopRequest, spokenWorkName, workRevision } from "./work-stop-target.ts";
 import { asksWorkProgress, spokenWorkProgress } from "./voice-work-progress.ts";
 import { VoiceWebsiteRequest, websiteCorrection, websiteDestination } from "./voice-website-request.ts";
 import { indexMessages } from "./session-search.ts";
@@ -228,6 +230,10 @@ export interface VoiceGatewayOptions {
   credential: () => string | undefined;
   /** Model id, without the `models/` prefix. */
   model?: string;
+  /** Size and acknowledgement time of each context update a provider applied. No content. */
+  onVoiceContext?: (delivery: VoiceContextDelivery) => void;
+  /** Shortens the context broker's timers in a test. */
+  contextBudget?: Parameters<typeof createVoiceContextBroker>[0]["budget"];
   /** Provider counters only. Never sent to the voice client or treated as a bill. */
   onLiveUsage?: (role: "microphone" | "reader", counts: GeminiLiveUsage) => void;
   /**
@@ -538,15 +544,16 @@ const DEFAULT_RECOGNIZER_START_TIMEOUT_MS = 4000;
 const PHOTO_CAPTURE_MS = 30_000;
 /** An acknowledgement that arrives after the page was unresponsive cannot establish visibility. */
 const REVIEW_TIMEOUT_MS = 2000;
+const NO_JOBS = workRevision(undefined);
 
-const ATTENTION_REPLY = { vi: "Mình đây.", en: "I'm here." };
+const ATTENTION_REPLY = { vi: "Tui đây.", en: "I'm here." };
 type ConversationCue = "attention" | "pause" | "echo";
 const cueWords = (text: string) => text.normalize().trim().replace(/\s+/gu, " ")
   .replace(/[.!?…。]+$/u, "").trimEnd().replace("’", "'").toLowerCase();
 
 // Receipts never assert that a tool ran, or repeat arbitrary words from a transcript.
 const RECEIPTS = {
-  vi: ["Được, chờ mình chút!", "Rõ, để mình xem nhé.", "Được rồi, để mình xem nào."],
+  vi: ["Được, chờ tui chút!", "Rõ, để tui xem nhé.", "Được rồi, để tui xem nào."],
   en: ["Sure, one moment.", "Got it, let me check.", "Okay, give me a moment."],
 } as const;
 
@@ -556,7 +563,7 @@ function conversationCue(text: string, echo: string | undefined): ConversationCu
   if (echo && words === cueWords(echo)) return "echo";
   // Live can render the Vietnamese call phonetically. Never rewrite the name inside a command.
   if (/^(?:clark,? ơi|cờ lạc ơi|hey,? clark|(?:hey,? )?clark,? are you there)$/u.test(words)) return "attention";
-  if (/^(?:(?:ờ,? )?để (?:mình|tôi|anh|em) nghĩ|let me think)$/u.test(words)) return "pause";
+  if (/^(?:(?:ờ,? )?để (?:mình|tôi|tui|anh|em) nghĩ|let me think)$/u.test(words)) return "pause";
   return undefined;
 }
 
@@ -640,6 +647,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let photo: { revision: string; takes?: "removal" | "edits"; ready: boolean; started: boolean; expiresAt: number; timeout: ReturnType<typeof setTimeout> } | undefined;
     let projectMode = false;
     let projectOpening: { revision: string; pinned: VoiceProject; current: () => boolean } | undefined;
+    // The pin is spent by the first request. The session stays about this project while the node still allows reading it.
+    let contextProject: { pinned: VoiceProject; revision: string } | undefined;
     let conversationId: ConversationId | undefined;
     // This socket alone owns the selection. No persistent grant or implicit microphone attachment.
     let selection: SpokenFiles | undefined;
@@ -703,6 +712,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       locale() === "en" ? "I did not catch that. Say “yes” or “no”, please." : "Tui chưa rõ ý bạn. Bạn nói “đồng ý” hoặc “không” giúp tui nhé.";
     let adapter: VoiceProviderAdapter | undefined;
     let reader: ReturnType<typeof createReplyReader> | undefined;
+    let contextBroker: ReturnType<typeof createVoiceContextBroker> | undefined;
 
     /*
      * The person's words, when a dedicated recognizer hears them.
@@ -821,7 +831,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let startsWithoutWords = 0;
     let conflictingStarts = 0;
     let conflictingFocus = 0;
-    let jobsAtActivity = "[]";
+    let jobsAtActivity = NO_JOBS;
     let answerAtActivity: AnswerTarget | null | undefined;
     let replyNumber = 0;
     let outputFrames = 0;
@@ -1181,7 +1191,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       selectionLifetime.abort();
       const message = clarification ?? (locale() === "en"
         ? "I couldn’t match the files to this sentence. Your files are still in the composer. Choose them again as you speak."
-        : "Mình chưa xác định được tệp cho câu này. Các tệp vẫn ở ô soạn tin. Bạn hãy chọn lại khi nói.");
+        : "Tui chưa xác định được tệp cho câu này. Các tệp vẫn ở ô soạn tin. Bạn hãy chọn lại khi nói.");
       send({ type: "error", code: "VOICE_ATTACHMENTS_UNAVAILABLE", message });
       ws.close(CLOSE_POLICY, "VOICE_ATTACHMENTS_UNAVAILABLE");
     };
@@ -1306,7 +1316,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         type: "error", code: "VOICE_ANSWER_FAILED",
         message: locale() === "en"
           ? "I missed part of that request and skipped it. Please say the whole sentence again."
-          : "Mình không nghe đủ câu nên đã bỏ qua yêu cầu này. Bạn hãy nói lại cả câu.",
+          : "Tui không nghe đủ câu nên đã bỏ qua yêu cầu này. Bạn hãy nói lại cả câu.",
       });
     };
 
@@ -1332,7 +1342,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (!playbackOnly && selection && (ambiguousBranchEdit(heard) || (heard !== text && ambiguousBranchEdit(text)))) {
         return discardPicks(locale() === "en"
           ? "I heard more than one branch. Your files are still in the composer. Repeat the edit with just one branch."
-          : "Mình nghe thấy nhiều tên nhánh. Tệp vẫn ở ô soạn tin. Hãy nói lại yêu cầu sửa với đúng một nhánh.");
+          : "Tui nghe thấy nhiều tên nhánh. Tệp vẫn ở ô soạn tin. Hãy nói lại yêu cầu sửa với đúng một nhánh.");
       }
       // Shown and answered under the name the owner taught, never while something waits for these exact words.
       if (conversationId && !playbackOnly && !retryId && !cue && !projectMode && !selection && !pickContextCurrent &&
@@ -1360,7 +1370,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (request.dispatched) {
           const late = en
             ? "The first action has already been sent. Please repeat the new destination."
-            : "Mình đã gửi lệnh trước rồi. Bạn nói lại trang mới cần mở nhé.";
+            : "Tui đã gửi lệnh trước rồi. Bạn nói lại trang mới cần mở nhé.";
           send({ type: "transcript", role: "assistant", text: late, final: true });
           speakerFor(sentence, onset.epoch)(late);
           return;
@@ -1379,7 +1389,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         }
         const acknowledgement = en
           ? onset.heard ? `Switching to ${target}.` : `Got it, switching to ${target}.`
-          : onset.heard ? `Để mình đổi sang ${target}.` : `Rõ, để mình đổi sang ${target}.`;
+          : onset.heard ? `Để tui đổi sang ${target}.` : `Rõ, để tui đổi sang ${target}.`;
         speakReceipt(sentence, onset.epoch, acknowledgement);
         return;
       }
@@ -1410,7 +1420,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }
       const addition = !playbackOnly && !projectMode && !selection && !pickContextCurrent && !retryId &&
         !onset.questionId && !onset.intent && !onset.approval && !onset.widget && editAddition(heard);
-      if (conversationId && addition && (onset.jobs !== "[]" || workRevision(conversationId) !== "[]" ||
+      if (conversationId && addition && (onset.jobs !== NO_JOBS || workRevision(conversationId) !== NO_JOBS ||
           onset.answerTarget !== undefined || outstandingAnswers.size > 0 ||
           options.services.turnControl?.running().includes(conversationId))) {
         localTurn = sentence;
@@ -1422,15 +1432,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           !onset.fromShadow && !onset.ambiguousStart &&
           !onset.ambiguousFocus && !onset.focus && !focusedTarget() && !previousImages &&
           onset.epoch === inputEpoch && turn === sentence &&
-          ("edits" in target || (onset.jobs === "[]" && !target.commandLimit.forbidden));
+          ("edits" in target || (onset.jobs === NO_JOBS && !target.commandLimit.forbidden));
         const feedback = (result: "queued" | "skipped" | "unknown" | "ambiguous") => {
           if (!currentSession() || muted || turn !== sentence || onset.epoch !== inputEpoch) return;
           const en = locale() === "en";
           const message = target && "edits" in target ? editAdditionReply(result, en) : result === "queued"
-            ? en ? "I queued that addition for the current task." : "Mình đã gửi yêu cầu bổ sung vào hàng đợi của việc đang làm."
+            ? en ? "I queued that addition for the current task." : "Tui đã gửi yêu cầu bổ sung vào hàng đợi của việc đang làm."
             : result === "skipped"
-              ? en ? "I couldn't verify the same task, so I skipped that addition." : "Mình chưa xác minh được đúng việc nên đã bỏ qua yêu cầu bổ sung."
-              : en ? "I couldn't verify delivery. Check the task before trying again." : "Mình chưa xác minh được việc gửi. Hãy kiểm tra tác vụ trước khi thử lại.";
+              ? en ? "I couldn't verify the same task, so I skipped that addition." : "Tui chưa xác minh được đúng việc nên đã bỏ qua yêu cầu bổ sung."
+              : en ? "I couldn't verify delivery. Check the task before trying again." : "Tui chưa xác minh được việc gửi. Hãy kiểm tra tác vụ trước khi thử lại.";
           send({ type: "transcript", role: "assistant", text: message, final: true });
           say(message);
         };
@@ -1669,6 +1679,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (pendingInterim?.text.trim() && !pendingInterim.pathRetryId) {
         const leftover = canonicalWithoutRetry(pendingInterim.text, `${sessionId}:leftover`, now(), recognizer ?? liveSource());
         keepUnanswered(leftover, pendingInterim.onset);
+        // Said so a kept sentence can be told apart from a finalized one. Never the words.
+        process.stderr.write("voice: a hypothesis that never became final was kept in the conversation without acting on it\n");
       }
       pendingInterim = undefined;
       // With an agent in the path every answered utterance is already a message in the conversation,
@@ -1709,7 +1721,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     const staleWidget = (say: (text: string) => void): void => {
       const message = locale() === "en"
         ? "The widget or selection changed. I didn't run the action. Select it again and repeat your request."
-        : "Tiện ích hoặc vùng chọn đã thay đổi. Mình chưa thực hiện thao tác. Hãy chọn lại rồi nói lại yêu cầu.";
+        : "Tiện ích hoặc vùng chọn đã thay đổi. Tui chưa thực hiện thao tác. Hãy chọn lại rồi nói lại yêu cầu.";
       send({ type: "transcript", role: "assistant", text: message, final: true });
       say(message);
     };
@@ -1801,7 +1813,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (!currentSession()) return;
         const said = locale() === "en"
           ? "The conversation changed. I skipped that correction. Ask me to find the project again."
-          : "Cuộc trò chuyện đã thay đổi. Mình đã bỏ qua lời đính chính. Hãy yêu cầu tìm lại dự án.";
+          : "Cuộc trò chuyện đã thay đổi. Tui đã bỏ qua lời đính chính. Hãy yêu cầu tìm lại dự án.";
         send({ type: "transcript", role: "assistant", text: said, final: true });
         say(said);
       };
@@ -1885,14 +1897,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const staleWorkChoice = () => {
         const said = locale() === "en"
           ? "I skipped that choice. Check the current list and choose one number."
-          : "Mình đã bỏ qua lựa chọn đó. Hãy xem danh sách hiện tại và chọn một số.";
+          : "Tui đã bỏ qua lựa chọn đó. Hãy xem danh sách hiện tại và chọn một số.";
         send({ type: "transcript", role: "assistant", text: said, final: true });
         say(said);
       };
       if (onset.ambiguousStart && (pending || waitingWidget || waitingIntent)) {
         const said = locale() === "en"
           ? "I couldn't tell when that answer started, so I skipped it. Try again after the question. If this continues, restart voice."
-          : "Mình không xác định được lúc bạn bắt đầu trả lời nên đã bỏ qua câu đó. Hãy chờ hỏi xong rồi trả lời lại. Nếu vẫn gặp lỗi, hãy bắt đầu nói chuyện lại.";
+          : "Tui không xác định được lúc bạn bắt đầu trả lời nên đã bỏ qua câu đó. Hãy chờ hỏi xong rồi trả lời lại. Nếu vẫn gặp lỗi, hãy bắt đầu nói chuyện lại.";
         send({ type: "transcript", role: "assistant", text: said, final: true });
         say(said);
         return;
@@ -1904,7 +1916,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (!currentSession()) return;
         const said = locale() === "en"
           ? "The question changed while you were speaking. I skipped that answer. Check the current question and answer again."
-          : "Câu hỏi đã thay đổi khi bạn đang nói. Mình đã bỏ qua câu trả lời đó. Hãy kiểm tra câu hỏi hiện tại và trả lời lại.";
+          : "Câu hỏi đã thay đổi khi bạn đang nói. Tui đã bỏ qua câu trả lời đó. Hãy kiểm tra câu hỏi hiện tại và trả lời lại.";
         send({ type: "transcript", role: "assistant", text: said, final: true });
         say(said);
       };
@@ -2177,6 +2189,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
        * through the typed tool path. A withdrawn or ambiguous press ends here, even with an agent wired.
        */
       let focusedAtSentence: WidgetTarget | undefined;
+      let widgetReceipt = false;
       const stopWork = isWorkStopRequest(text);
       if (!symbolEdit && !projectMode && !pickContextCurrent && !reviewIntent && !symbolCollisions.length && options.widgetAction !== undefined) {
         const target = onset.focus;
@@ -2191,7 +2204,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             // Asked before anything runs. A widget says which of its actions need a person, and a spoken sentence is
             // not a person deciding.
             waitingWidget = press;
-            const question = describeVoiceWidgetAction(resolved.action);
+            const question = describeVoiceWidgetAction(resolved.action, locale());
             send({ type: "transcript", role: "assistant", text: question, final: true });
             say(question);
             return;
@@ -2206,6 +2219,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           return;
         }
         if (resolved.focused && !stopWork) focusedAtSentence = target;
+        // "Cancel" can refer to an item in the open widget. Acknowledge hearing it only when
+        // no job could be targeted. Keep the normal stop guards and the same routing below.
+        widgetReceipt = stopWork && target !== undefined && !onset.ambiguousFocus && onset.jobs === NO_JOBS &&
+          !asksWhichWork(text) && workRevision(askIn) === onset.jobs && stillFocused(target);
       }
       const focusedWidgetContext = options.focusedWidgetContext;
       // The focused widget's offered actions, read when the turn starts: only while the same widget is still focused,
@@ -2273,7 +2290,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }
       // A sentence queued behind an earlier request still deserves immediate
       // feedback. Never wait for Pi, or replay a receipt when the queue drains.
-      if (options.acknowledgeRequests && !stopWork && !bareStop(text)) acknowledge(onset, turn);
+      if (options.acknowledgeRequests && !bareStop(text) && (!stopWork || (widgetReceipt && !reserved))) acknowledge(onset, turn);
       answerQueue = queueModelAnswer(
         forbidden,
         async (commandLimit) => {
@@ -2401,7 +2418,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           answeredMessages += result.recordedMessages;
           const reply = openingSite?.refused ? (locale() === "en"
             ? "I couldn't verify the corrected destination. I didn't open it. Please say the full website address."
-            : "Mình chưa xác minh được trang mới nên chưa mở. Bạn đọc đầy đủ tên miền nhé.") : result.reply.trim();
+            : "Tui chưa xác minh được trang mới nên chưa mở. Bạn đọc đầy đủ tên miền nhé.") : result.reply.trim();
           // Preserve the stored text even when playback fails. A prompt takes
           // priority over the summary, including when there is no summary.
           if (reply) send({ type: "transcript", role: "assistant", text: reply, final: true });
@@ -2459,6 +2476,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       picks?.cancel();
       turnScene?.drop();
       selectionLifetime.abort();
+      contextBroker?.stop();
       const readingStopped = reader?.stop();
       const disconnecting = adapter?.disconnect().catch(() => undefined);
       // An utterance still settling - its retry is bounded - is waited for, so it is kept in the record instead of
@@ -2484,6 +2502,43 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (!photo && !preview) send({ type: "ended", recordedMessages });
     };
 
+    /** What this node holds for this socket now. A widget counts only when this conversation shows or pins it. */
+    const hostState = (): VoiceHostState => {
+      const { db, identity } = options.services.runtime;
+      const id = conversationId;
+      const authorized = id !== undefined && oneRow(db,
+        "SELECT 1 FROM conversations JOIN conversation_authority USING (conversation_id, home_node_id) WHERE conversation_id = ? AND home_node_id = ?",
+        id, identity.nodeId) !== undefined;
+      if (!id || !authorized) return { authorized: false, work: { running: 0, queued: 0 }, approvalPending: false };
+      const shown = (instanceId: string | undefined) =>
+        instanceId !== undefined && instanceIsInConversation(db, { conversationId: id, instanceId }) ? instanceId : undefined;
+      const focused = shown(focusedInstanceId);
+      const instance = focused === undefined ? undefined : getInstance({ db, nodeId: identity.nodeId, now, newId: (prefix) => `${prefix}_${randomUUID()}` }, focused);
+      const miniApp = shown(openMiniApp);
+      const jobs = cancellableWork(id);
+      return {
+        authorized,
+        conversationId: id,
+        ...(contextProject && mayReadSymbols(options.services, contextProject.revision) &&
+          selectedProject(options.services, contextProject.pinned.reference)?.repositoryId === contextProject.pinned.repositoryId &&
+          { projectId: contextProject.pinned.reference.projectId }),
+        ...(instance && {
+          focus: {
+            instanceId: instance.instanceId,
+            revision: instance.revision,
+            stateRevision: readWidgetStateRow(db, instance.instanceId)?.revision ?? 0,
+            actions: instance.actionBindingIds.length,
+          },
+        }),
+        ...(miniApp && { miniAppInstanceId: miniApp }),
+        work: {
+          running: jobs.filter((job) => job.state === "running").length,
+          queued: jobs.filter((job) => job.state === "queued").length,
+        },
+        approvalPending: hasPendingApproval(options.services, id, now()),
+      };
+    };
+
     const rejectOversizedInput = () => {
       // Both readings heard the same audio. Neither can establish what the lost words changed.
       pendingInterim = undefined;
@@ -2491,7 +2546,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       void finish();
       deny("VOICE_INPUT_TOO_LONG", locale() === "en"
         ? "That request was too long to capture in full. I skipped it. Reopen voice and try a shorter sentence."
-        : "Câu nói quá dài nên mình không nhận được đầy đủ và đã bỏ qua yêu cầu này. Hãy mở lại mic và nói ngắn hơn.");
+        : "Câu nói quá dài nên tui không nhận được đầy đủ và đã bỏ qua yêu cầu này. Hãy mở lại mic và nói ngắn hơn.");
     };
 
     // Use the same voice lease and input adapters, with no conversation, vocabulary, playback or
@@ -2688,10 +2743,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (next !== focusedInstanceId) focusEpoch++;
         focusReported = true;
         focusedInstanceId = next;
+        contextBroker?.refreshSoon();
         return;
       }
       if (control?.["type"] === "mini-app") {
         openMiniApp = openMiniAppSchema.safeParse(control["instanceId"]).data;
+        contextBroker?.refreshSoon();
         return;
       }
     });
@@ -2826,6 +2883,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (!currentSession()) return;
         if (!pinned || !current()) return rejectProject();
         projectOpening = { revision: selected.revision, pinned, current };
+        contextProject = { pinned, revision: selected.revision };
       }
 
       const canReview = !projectMode && options.answer !== undefined && !selection && !machineSurfaceOf(request.headers[MACHINE_SURFACE_HEADER]);
@@ -3159,6 +3217,24 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         // the transcript will not be stored instead of finding out later.
         willRecord: conversationId !== undefined,
       });
+      // Only a provider that can take context mid-session is told anything about the workspace.
+      if (gatewayReady && adapter.context) {
+        contextBroker = createVoiceContextBroker({
+          channel: adapter.context,
+          read: hostState,
+          reset: () => {
+            if (!currentSession()) return;
+            void finish();
+            deny("VOICE_CONTEXT_CHANGED", locale() === "en"
+              ? "What voice was allowed to see has changed, so I closed this session. The conversation is kept. Open voice again to continue."
+              : "Những gì phiên thoại được phép biết đã thay đổi nên tui đã đóng phiên này. Cuộc trò chuyện vẫn còn. Hãy mở lại mic để tiếp tục.",
+              {}, CLOSE_TRY_LATER);
+          },
+          ...(options.onVoiceContext && { delivered: options.onVoiceContext }),
+          ...(options.contextBudget && { budget: options.contextBudget }),
+        });
+        contextBroker.start();
+      }
     }
 
     /*

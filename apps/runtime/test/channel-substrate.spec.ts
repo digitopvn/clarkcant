@@ -250,6 +250,18 @@ describe("a bound group", () => {
     expect(channelInputsInState(services.runtime.db, ["coalesced"])).toHaveLength(2);
   });
 
+  it("carries a burst too long for one turn into the next, losing none of it", async () => {
+    bind({ space: "group-1", kind: "group", burstWindowMs: 1_500 });
+    const long = (name: string) => `@clark ${name} ${"a".repeat(11_000)} ${name}-end`;
+    await deliver({ id: "g-1", space: "group-1", from: "u-lan", text: long("một"), mentionsBot: true });
+    await deliver({ id: "g-2", space: "group-1", from: "u-lan", text: long("hai"), mentionsBot: true });
+
+    advance(2_000);
+    await channels.idle();
+    await channels.idle();
+    expect(turns.map((turn) => turn.text)).toEqual([long("một"), long("hai")]);
+  });
+
   it("never answers itself: Clark's own account and the echo of its own reply are ignored", async () => {
     bind({ space: "group-1", kind: "group" });
     await deliver({ id: "g-1", space: "group-1", from: "u-lan", text: "@clark chào", mentionsBot: true });

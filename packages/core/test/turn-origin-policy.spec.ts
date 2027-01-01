@@ -47,12 +47,12 @@ function decide(config: ExecutionPolicyConfig, category: EffectCategory, origin:
   });
 }
 
-describe("with the default policy, every origin decides as the person does", () => {
+describe("with the default policy, every origin but a widget decides as the person does", () => {
   it("answers the same for every mode, category and origin", () => {
     for (const mode of MODES) {
       for (const category of CATEGORIES) {
         const person = decide(policy({ mode }), category, "person");
-        for (const origin of TURN_ORIGINS) {
+        for (const origin of TURN_ORIGINS.filter((candidate) => candidate !== "widget")) {
           expect(decide(policy({ mode }), category, origin), `${mode} ${category} ${origin}`).toEqual(person);
         }
         // An interactive turn with no recorded origin is the person's too.
@@ -67,6 +67,60 @@ describe("with the default policy, every origin decides as the person does", () 
     for (const category of CATEGORIES) {
       expect(decide(explicit, category, "mcp")).toEqual(decide(policy({ mode: "autonomous" }), category, "person"));
     }
+  });
+});
+
+describe("what a widget's frame asks for", () => {
+  const HELD = ["destructive", "financial", "communication", "media-capture"] as const;
+  const frame = (config: ExecutionPolicyConfig, category: EffectCategory, pressed: boolean) =>
+    decideExecution({
+      policy: config,
+      action: { kind: "effect", category, operationDigest: DIGEST },
+      intent: { kind: "frame", pressed },
+    });
+
+  it("reads as before and asks for anything else without a press, in every mode", () => {
+    for (const mode of MODES) {
+      expect(frame(policy({ mode }), "read", false)).toEqual(decide(policy({ mode }), "read", "person"));
+      for (const category of CATEGORIES.filter((candidate) => candidate !== "read")) {
+        expect(frame(policy({ mode }), category, false).kind, `${mode} ${category}`).toBe("ask");
+      }
+    }
+  });
+
+  it("runs a write after a press as the person's own, and still asks for what a press cannot stand for", () => {
+    for (const mode of MODES) {
+      for (const category of ["read", "local-write", "external-write"] as const) {
+        expect(frame(policy({ mode }), category, true), `${mode} ${category}`).toEqual(decide(policy({ mode }), category, "person"));
+      }
+      for (const category of HELD) expect(frame(policy({ mode }), category, true).kind, `${mode} ${category}`).toBe("ask");
+    }
+  });
+
+  it("is not let past by an execute rule, and keeps the person's deny, ask and prohibition", () => {
+    for (const category of HELD) {
+      const allowed = policy({ mode: "guarded", rules: [{ effectCategory: category, decision: "execute" }] });
+      expect(frame(allowed, category, true).kind).toBe("ask");
+      const denied = policy({ rules: [{ effectCategory: category, decision: "deny" }] });
+      expect(frame(denied, category, false).kind).toBe("deny");
+    }
+    expect(frame(policy({ rules: [{ effectCategory: "local-write", decision: "ask" }] }), "local-write", true).kind).toBe("ask");
+    expect(frame(policy({ prohibition: "all" }), "read", true).kind).toBe("deny");
+  });
+
+  it("holds a turn a press inside a widget started to the same, whether asked for or proposed", () => {
+    for (const mode of MODES) {
+      for (const category of HELD) expect(decide(policy({ mode }), category, "widget").kind, `${mode} ${category}`).toBe("ask");
+      for (const category of ["read", "local-write", "external-write"] as const) {
+        expect(decide(policy({ mode }), category, "widget")).toEqual(decide(policy({ mode }), category, "person"));
+      }
+    }
+    const proposed = decideExecution({
+      policy: policy({ mode: "guarded", rules: [{ effectCategory: "destructive", decision: "execute" }] }),
+      action: { kind: "effect", category: "destructive", operationDigest: DIGEST },
+      intent: { kind: "proposed", origin: "widget" },
+    });
+    expect(proposed.kind).toBe("ask");
   });
 });
 

@@ -1,4 +1,6 @@
+import { grantOfferSchema } from "./permission-grants.ts";
 import { z } from "zod";
+import { jsonObject } from "./any-json.ts";
 
 import { attachmentRefSchema } from "./attachments.ts";
 import { referenceBlockSchema, referenceToken } from "./composer-references.ts";
@@ -77,7 +79,7 @@ export const toolActivityBlockSchema = z.strictObject({
   label: z.string().min(1).max(300),
   status: z.enum(["running", "done", "failed"]),
   /** The arguments the model passed, as data rather than as a string to be parsed again. */
-  args: z.record(z.string(), z.unknown()),
+  args: jsonObject,
   /** What the tool returned, once it has. */
   result: z.string().max(20_000).optional(),
   /** A language hint for the arguments and the result, so the widget can colour them. */
@@ -278,7 +280,7 @@ export const marketplaceResultSchema = z.strictObject({
    * Clark reads them.
    */
   unreadFields: unreadListingFieldsSchema.optional(),
-  facets: z.array(facetKindSchema).max(10),
+  facets: z.array(facetKindSchema).max(facetKindSchema.options.length),
   platforms: z.array(platformSchema).max(10),
   /**
    * Which configured directory source listed this row: the person's index file, a marketplace they added, or the
@@ -434,6 +436,20 @@ export const systemCardBlockSchema = z.strictObject({
     }),
   ).max(64),
   /**
+   * What the host offers after a message was not sent for its data class: send that message again on a model of the
+   * person's pool that may receive it (when one exists), or open AI & Routing. The node accepts only what it wrote here.
+   */
+  recovery: z
+    .strictObject({
+      kind: z.literal("data-class"),
+      messageId: z.string().min(1).max(128),
+      dataClass: z.string().min(1).max(40),
+      /** `provider/id` of the model that refused, so a retry looks the offer up the way it was made. */
+      blocked: z.string().max(330).optional(),
+      model: z.strictObject({ provider: z.string().min(1).max(128), id: z.string().min(1).max(200) }).optional(),
+    })
+    .optional(),
+  /**
    * The same numbers as `fields`, typed, for interfaces that draw a statusline of their own.
    *
    * The card shows them as rows for a reader; the composer shows a subset of them on one line. Reading the
@@ -482,6 +498,11 @@ export const approvalCardBlockSchema = z.strictObject({
    * together, and there is no second copy to drift.
    */
   payload: z.string().min(1).max(4000).optional(),
+  /**
+   * What the node offers to remember with a yes. Written by the host; the node holds its own copy and acts only on that
+   * one, so this is what the card shows and not what is granted.
+   */
+  remember: grantOfferSchema.optional(),
   effectCategory: z.enum([
     "read",
     "local-write",
@@ -513,6 +534,11 @@ export const credentialCardBlockSchema = z.strictObject({
   type: z.literal("credential-card"),
   owner: z.literal("host"),
   requestId: z.string().min(1).max(128),
+  /**
+   * Who asked for the turn that raised it, written by the host when the card is made. The turn that carries on after the
+   * value is saved keeps it; a card without one starts no turn.
+   */
+  origin: turnOriginSchema.optional(),
   /** What the credential is for, in plain language. */
   purpose: z.string().min(1).max(1000),
   /**
@@ -715,7 +741,7 @@ export const selectedPatchReviewSchema = z.strictObject({
 export type SelectedPatchReview = z.infer<typeof selectedPatchReviewSchema>;
 
 /** A host-only pointer. The local preview expires and no pixels are stored in the message. */
-const websitePreviewBinding = z.strictObject({
+export const websitePreviewBinding = z.strictObject({
   version: z.literal(1),
   conversationId: conversationIdSchema,
   digest: digestSchema,
@@ -1134,9 +1160,10 @@ export function assertBlockProvenance(
 /**
  * What kind of user-role message the host wrote itself, rather than the person (`MessageRecord.hostWritten`).
  *
- * - `host-continuation`: after a person approves a command on a card, the node runs it and opens a new turn so the
- *   model reads the outcome and carries on. That turn needs a user message to exist, but nobody typed it, so a client
- *   draws it as a quiet line from the host — in its own words and language — and never as the person's bubble.
+ * - `host-continuation`: after a person answers a host card (approve, deny, or save a secret), the node opens a new
+ *   turn so the model reads what happened and carries on. That turn needs a user message to exist, but nobody typed it,
+ *   so a client draws it as a quiet line from the host — in its own words and language — and never as the person's
+ *   bubble. `cause` picks that line when it was not an approval: `denied` or `secret-saved`.
  *
  * Versioned: a record written now says `version: 1`. A reader that meets a version or kind it does not know still
  * treats the message as host-written, so a newer node's marker never turns back into words put in the person's mouth.
@@ -1146,6 +1173,7 @@ export const HOST_WRITTEN_MESSAGE_KINDS = ["host-continuation"] as const;
 export const hostWrittenMessageSchema = z.strictObject({
   kind: z.enum(HOST_WRITTEN_MESSAGE_KINDS),
   version: z.literal(HOST_WRITTEN_MESSAGE_VERSION),
+  cause: z.enum(["denied", "secret-saved"]).optional(),
 });
 export type HostWrittenMessage = z.infer<typeof hostWrittenMessageSchema>;
 
@@ -1195,6 +1223,12 @@ export const messageRecordSchema = z.strictObject({
   authorPrincipalId: z.string().min(1).max(128).optional(),
   /** The message in this conversation this one answers, when its channel said so. Set only by the host. */
   inReplyToMessageId: z.string().min(1).max(128).optional(),
+  /**
+   * Set by the host on a reply written in a turn whose sender was not the owner: the channel binding it was asked on.
+   * Whatever the reply offers — a question, an approval card, a button — carries on with that sender's standing, not
+   * the standing of whoever answers or presses it. Never from a body or a model.
+   */
+  participantBindingId: z.string().min(1).max(128).optional(),
 });
 export type MessageRecord = z.infer<typeof messageRecordSchema>;
 

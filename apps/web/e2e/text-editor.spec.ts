@@ -507,6 +507,8 @@ test("the editor is usable by keyboard alone", async ({ page }) => {
   await expect(prompt.locator("[data-artifact-title]")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(prompt.locator("[data-artifact-choose]")).toBeFocused();
+  // It answers once the question has been in front of the person for a moment.
+  await expect(prompt.locator("[data-artifact-choose]")).toBeEnabled();
   const chooser = page.waitForEvent("filechooser");
   await page.keyboard.press("Enter");
   await (await chooser).setFiles({ name: FILE_NAME, mimeType: "text/plain", buffer: Buffer.from(FILE_TEXT) });
@@ -554,6 +556,7 @@ test("the editor is usable by keyboard alone", async ({ page }) => {
   await expect(savePrompt.locator("[data-artifact-title]")).toBeFocused({ timeout: 20_000 });
   await page.keyboard.press("Tab");
   await expect(savePrompt.locator("[data-artifact-save]")).toBeFocused();
+  await expect(savePrompt.locator("[data-artifact-save]")).toBeEnabled();
   const download = page.waitForEvent("download");
   await page.keyboard.press("Enter");
   expect(readFileSync(await (await download).path(), "utf8")).toBe(FILE_TEXT.replace(SENTENCE, SENTENCE.toLocaleUpperCase("vi")));

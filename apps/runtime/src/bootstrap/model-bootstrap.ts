@@ -8,6 +8,7 @@ import { credentialNames, getNotification, latestMessages } from "@clarkcant/sto
 import { keyVariableFor } from "@clarkcant/pi-adapter";
 
 import { preferredAppIntentLocale } from "../app-intents.ts";
+import { skillFileFor, skillUse } from "../skill-revisions.ts";
 import { capabilityInvokeDeps } from "../application/capability-invoke.ts";
 import { readModelChoice } from "../application/model-choice.ts";
 import { packageInstallDepsOf } from "../application/package-install.ts";
@@ -31,6 +32,7 @@ import {
 import { type BrowserTaskToolDeps, personTextOf } from "../browser-task-tool.ts";
 import { acceptedHomepageTarget } from "../homepage-launch.ts";
 import { contextPlannerFromEnv } from "../context-planner.ts";
+import { queryCapabilityGraph } from "../capability-graph.ts";
 import { readInbox } from "../inbox.ts";
 import { whichWorkQuestion } from "../work-cancellation.ts";
 import { type InteractionDeps } from "../interactions.ts";
@@ -53,7 +55,7 @@ import { ownedResources } from "../preflight.ts";
 import type { RequestSecretDeps } from "../request-secret.ts";
 import type { SessionSearchDeps } from "../session-search.ts";
 import { registerSessionFile } from "../session-store.ts";
-import { keepStatedDataset } from "../stated-data.ts";
+import { discardStatedDataset, keepStatedDataset } from "../stated-data.ts";
 import { type NodeServices } from "../services.ts";
 import { registerNodeTools } from "../tool-catalogue.ts";
 import { conversationUiContext } from "../widget-semantic.ts";
@@ -321,6 +323,21 @@ export async function nodeFallbackModels(
 }
 
 /**
+ * A model to send a message on when the chosen one may not receive its data class: one of the person's enabled,
+ * credentialed profiles that may, as `provider/id`. Nothing is switched; the send boundary checks it again when used.
+ */
+export async function nodeModelForDataClass(
+  services: NodeServices,
+  env: NodeJS.ProcessEnv,
+  input: { dataClass: string; blocked: string },
+): Promise<{ provider: string; id: string } | undefined> {
+  const eligible = await nodeFallbackModels(services, env);
+  return eligible.find((model) =>
+    `${model.provider}/${model.id}` !== input.blocked &&
+    nodeAllowedDataClasses(services, model).some((allowed) => allowed === input.dataClass));
+}
+
+/**
  * The node's route, with a failure answered as a fallback rather than thrown: the work goes to the configured model,
  * the same as when nothing is eligible — and, the same as then, only if that model may receive it — and the failure is
  * said once on stderr — that it failed, never what with — the same way the data-class fallback is. The services are asked for inside the same guard, so a node that cannot give them
@@ -418,6 +435,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
       }
     },
     views: () => deps.viewCatalog(),
+    skillFile: (name, filePath) => skillFileFor(deps.services(), name, filePath),
     // Which notes each session was given, so one that holds a removed note ends (`memory-sessions.ts`).
     memorySessions: {
       given: (sessionId, notes) => deps.services().memorySessions.given(sessionId, notes),
@@ -451,6 +469,8 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
             getNotification(deps.services().runtime.db, deps.services().runtime.identity.ownerPrincipalId, noticeId)?.notice,
         }),
       skillsFor: (conversationId, messageId) => referencedSkillIds(referenceBlocksOf(conversationId, messageId)),
+      useSkills: (_conversationId, messageId, included) =>
+        skillUse(deps.services(), included, messageId ?? deps.services().conductor.newId("skilluse")),
     },
     // The node registers the sample dataset itself, so this is the complete set it holds rather
     // than a guess. The model is told these names because a view over data that is not there
@@ -467,6 +487,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
         },
         input,
       ),
+    discardStatedDataset: (input) => discardStatedDataset({ db: deps.services().runtime.db }, input),
     // Project guidance whose condition the conversation's work meets (#433): what its tool calls touched and what the
     // message points at. Off with `CLARKCANT_CONDITIONAL_INSTRUCTIONS=off`.
     ...(conditionalInstructionsFromEnv(deps.env) === "off"
@@ -506,6 +527,8 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
     // The Session Manager's read-only reports, including the project finder. Built by a function a
     // test can call: an inline list here is how `find_project` came to exist without ever being
     // registered, and nothing could see the difference.
+    // The Tools tab lists exactly what a session holds: a list built separately would drift from it.
+    catalogue: (tools) => registerNodeTools(tools.map((tool) => ({ name: tool.name, label: tool.label, description: tool.description }))),
     extraTools: (turn) => {
       const search = deps.wiring.search();
       const projects = deps.wiring.projects();
@@ -584,7 +607,11 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           conversationId: turn.conversationId,
         },
         // Always passed: an unconfigured directory is something the tool reports, not a reason to hide it.
-        directory: { directory: { env: deps.env, dataDir: deps.dataDir }, newId: deps.services().conductor.newId },
+        directory: {
+          directory: { env: deps.env, dataDir: deps.dataDir },
+          newId: deps.services().conductor.newId,
+          participantTurn: turn.participantTurn,
+        },
         // Remembering is scoped to the turn's conversation the same way, and the id comes from the node's own
         // generator: the model supplies what to remember, never who it belongs to.
         memory: {
@@ -593,6 +620,20 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           nodeId: deps.services().runtime.identity.nodeId,
           userMessageId: () => turn.userMessageId?.(),
           given: turn.notesGiven,
+          forgotten: () => deps.services().memorySessions.refresh(),
+        },
+        jobs: { ownerPrincipalId: deps.services().runtime.identity.ownerPrincipalId, conversationId: turn.conversationId },
+        // "What could help with this?" goes to the same graph query the route and `/capabilities` ask.
+        findCapabilities: (ask) =>
+          queryCapabilityGraph(deps.services(), { ...ask, reason: "capability-missing" }, () => instantSchema.parse(new Date().toISOString())),
+        // Closing a gap by adding a package: asked once, and the conversation goes on when the person answers.
+        requestCapability: {
+          packages: packageInstallDepsOf(deps.services()),
+          conversationId: turn.conversationId,
+          findCapabilities: (ask) =>
+            queryCapabilityGraph(deps.services(), { ...ask, reason: "capability-missing" }, () => instantSchema.parse(new Date().toISOString())),
+          origin: turn.origin,
+          participantTurn: turn.participantTurn,
         },
         // "Anything waiting for me?" is answered from the same read the inbox panel makes, at the moment it is asked.
         inbox: () => readInbox(deps.services(), instantSchema.parse(new Date().toISOString())),
@@ -604,9 +645,9 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           channel: turn.channel,
         },
         // What the widgets the person changed show now, read from the same documents the turn's UI note is built from.
-        ui: { deps: () => deps.services().conductor, conversationId: turn.conversationId },
+        ui: { deps: () => deps.services().conductor, conversationId: turn.conversationId, messageId: () => turn.messageId?.() },
         // "Make every scene 10% shorter": the same typed edit the view's own controls send, through the same binding.
-        editView: { services: deps.services, conversationId: turn.conversationId, widgetTarget: turn.widgetTarget, origin: turn.origin },
+        editView: { services: deps.services, conversationId: turn.conversationId, widgetTarget: turn.widgetTarget, viewInFront: turn.viewInFront, origin: turn.origin },
         // "From now on, when X happens, do Y": kept for the owner, reporting in the conversation it was set up in, and
         // given only folders this node owns — the same set the dispatcher checks again before a worker starts.
         automations: {
@@ -673,6 +714,8 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           origin: turn.origin,
           // A long-running capability starts through this conversation's widget binding to it, which follows the job.
           widgets: () => deps.services(),
+          // Where a tool's MCP app is shown: in the message this turn answers with.
+          messageId: () => turn.messageId?.(),
         },
         // "Put a spreadsheet here", then "format this as a percentage": the widget placed with its offered actions
         // bound, and each perform through the same widget-action path a press takes, asked of the page showing it.
@@ -727,9 +770,6 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
         },
         resolveFolder: (intent) => resolveCommandFolder(projects, intent),
       });
-      // Published for the Tools tab, from the same call that hands them to the model: a tab that built its own list
-      // would be a second source of truth for what this node can do, and the first thing to drift from it.
-      registerNodeTools(tools.map((tool) => ({ name: tool.name, label: tool.label, description: tool.description })));
       return tools;
     },
   });

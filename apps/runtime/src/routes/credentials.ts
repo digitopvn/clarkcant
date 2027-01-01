@@ -1,7 +1,9 @@
 import { credentialNames, deleteCredential } from "@clarkcant/storage";
 
+import { type Instant, nowInstant } from "@clarkcant/contracts";
 import { type NodeServices } from "../services.ts";
 import { storeCredentialFields } from "../application/credential-vault.ts";
+import { resumeAfterSecretSaved } from "../credential-requests.ts";
 import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from "./http.ts";
 
 /**
@@ -15,9 +17,15 @@ import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from 
  * branches lived in the gateway.
  */
 export interface CredentialRouteDeps {
-  services: Pick<NodeServices, "runtime" | "conductor"> & Partial<Pick<NodeServices, "serviceHost">>;
+  services: Pick<NodeServices, "runtime" | "conductor" | "secretForms" | "search"> & Partial<Pick<NodeServices, "serviceHost">>;
   request: GatewayRequest;
   segments: string[];
+}
+
+/** The names a submission carried. The vault has already checked each field; values are not read. */
+function submittedNames(fields: unknown): string[] {
+  return (Array.isArray(fields) ? fields : []).flatMap((field: { name?: unknown }) =>
+    typeof field?.name === "string" ? [field.name.trim()] : []);
 }
 
 /**
@@ -37,19 +45,36 @@ export function handleCredentialRoutes(deps: CredentialRouteDeps): GatewayRespon
   if (segments.length === 1 && segments[0] === "credentials" && request.method === "POST") {
     const parsed = readJson(request);
     if (!parsed.ok) return parsed.response;
+    // Sent by a form in the conversation. A value for a package is stored only while that form is still that source's.
+    const { requestId } = parsed.value;
     const stored = storeCredentialFields(
       {
         db: runtime.db,
         ownerPrincipalId: runtime.identity.ownerPrincipalId,
         nodeId: runtime.identity.nodeId,
         newId: deps.services.conductor.newId,
+        ...(typeof requestId === "string"
+          ? { formRefusal: (consumers: readonly string[]) => deps.services.secretForms.refusal(requestId, consumers) }
+          : {}),
       },
       parsed.value.fields,
     );
     if (!stored.ok) return fail(400, stored.code, stored.message);
     // A package service waiting for this key is signed in now, without a restart.
     deps.services.serviceHost?.refreshAuthentication?.();
-    return json(201, { ok: true, names: stored.names });
+    // The card of a model's turn is waited on: that turn carries on with the names, never the values. It runs after this
+    // answer, so the card does not read as saving while the model writes.
+    const resumed = typeof requestId === "string"
+      ? resumeAfterSecretSaved(deps.services, {
+          requestId,
+          names: submittedNames(parsed.value.fields),
+          at: nowInstant() as Instant,
+        })
+      : { resumed: false };
+    resumed.turn?.catch((cause: unknown) => {
+      process.stderr.write(`credential request: the turn could not carry on (${cause instanceof Error ? cause.message : String(cause)})\n`);
+    });
+    return json(201, { ok: true, names: stored.names, resumed: resumed.resumed });
   }
 
   /*

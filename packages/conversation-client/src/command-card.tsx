@@ -4,6 +4,7 @@ import { COMMAND_BADGE_PHASE, type CommandCard, type SurfacePhase, type SurfaceS
 
 import type { BlockActions, CommandActionState, FolderEntryReason } from "./blocks.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
+import { ImprovementList } from "./improvement-list.tsx";
 import { AfterSignIn, ModelPicker } from "./model-picker.tsx";
 import { SignInPanel } from "./provider-sign-in-panel.tsx";
 import { LiveNote, PhaseBadge, phaseOf } from "./surface-status.tsx";
@@ -51,6 +52,25 @@ function latestCommandIndex(states: readonly (CommandActionState | undefined)[])
   return latest;
 }
 
+/** The buttons that still apply once a press has changed the row: no Stop for stopped work, Resume for a paused one. */
+export function rowActionsNow(
+  actions: CardRow["actions"],
+  now: Extract<CommandActionState, { status: "done" }>["now"],
+  t: (key: MessageKey) => string,
+): CardRow["actions"] {
+  if (now === undefined) return actions;
+  return actions.flatMap((entry) => {
+    const { action } = entry;
+    if (action.kind === "stop-work") return [];
+    if (action.kind !== "set-automation") return [entry];
+    if (now === "removed" || (now === "paused" && action.resumable === false)) return action.state === "removed" && now !== "removed" ? [entry] : [];
+    if (action.state === "removed") return [entry];
+    const state = now === "paused" ? ("active" as const) : ("paused" as const);
+    const label = t(state === "active" ? "commandCard.automation.resume" : "commandCard.automation.pause");
+    return [{ ...entry, label, action: { ...action, state } }];
+  });
+}
+
 /** The press a row speaks for: the latest among its buttons, so an older press on a sibling button never shows over it. */
 export function latestCommandAction(states: readonly (CommandActionState | undefined)[]): CommandActionState | undefined {
   const index = latestCommandIndex(states);
@@ -79,7 +99,8 @@ export function CommandCardBlock({
   if (block.owner !== "host") return null;
   const live = actions?.onCommandAction !== undefined;
   // The picker is drawn from what the node holds now, so only a live card with the page's reads draws it.
-  const picker = block.picker !== undefined && live && actions?.readModelChoices !== undefined;
+  const picker = block.picker?.kind === "model" && live && actions?.readModelChoices !== undefined ? block.picker : undefined;
+  const improvements = block.picker?.kind === "improvements" && live ? actions?.readImprovements : undefined;
   return (
     <section className="cc-card" data-owner="host" data-command={block.command} aria-label={block.title}>
       <header className="cc-card-head">
@@ -87,8 +108,10 @@ export function CommandCardBlock({
       </header>
       <div className="cc-card-body">
         {block.detail === undefined ? null : <p className="cc-list-subtitle">{block.detail}</p>}
-        {picker ? (
-          <ModelPicker t={t} pickerKey={`${block.cardId}/picker`} initialQuery={block.picker?.query ?? ""} port={actions} />
+        {picker !== undefined && actions !== undefined ? (
+          <ModelPicker t={t} pickerKey={`${block.cardId}/picker`} initialQuery={picker.query ?? ""} port={actions} />
+        ) : improvements !== undefined ? (
+          <ImprovementList t={t} read={improvements} />
         ) : block.rows.length === 0 ? (
           <p className="cc-list-subtitle">{block.empty ?? t("commandCard.empty")}</p>
         ) : (
@@ -130,7 +153,7 @@ function CommandRow({
   const latest = latestIndex === -1 ? undefined : states[latestIndex];
   const settled = latest === undefined || latest.status === "pending" ? undefined : latest;
   // Try again repeats the press the row shows, through the same path its button takes.
-  const retryEntry = commandActionRetryable(settled) ? row.actions[latestIndex] : undefined;
+  const retried = commandActionRetryable(settled) ? row.actions[latestIndex]?.actionId : undefined;
   const signingIn = signIn !== undefined && (signIn.state === "running" || signIn.state === "waiting");
   const busy = pending || signingIn;
   /** The row's buttons, so focus returns to the one that opened a folder path field once that field closes. */
@@ -145,9 +168,26 @@ function CommandRow({
   // A `/develop` row's badge is what was true when the card was drawn; once a press on the row has settled, the status
   // line beside it says what is true now (a session started, a folder forgotten), so the old badge is not shown with it.
   const superseded = settled?.status === "done" && row.actions.some((entry) => entry.action.kind === "develop-folder" || entry.action.kind === "develop-folder-forget");
-  const badge = superseded ? undefined : row.badge;
+  // The last thing a press here actually changed, kept while a later press is pending or fails.
+  const changes = states.map((state) => (state?.status === "done" && state.now !== undefined ? state : undefined));
+  const changed = latestCommandAction(changes);
+  const fresh = changed?.status === "done" ? changed.now : undefined;
+  const [now, setNow] = useState(fresh);
+  if (fresh !== undefined && fresh !== now) setNow(fresh);
+  const entries = rowActionsNow(row.actions, now, t);
+  const badge = superseded
+    ? undefined
+    : now === undefined
+      ? row.badge
+      : { text: t(`commandCard.now.${now}`), tone: now === "active" ? ("success" as const) : now === "paused" || now === "stopping" ? ("warning" as const) : ("neutral" as const) };
+  const item = useRef<HTMLLIElement>(null);
+  // A button that no longer applies goes away, so focus that was on it stays on its row rather than on the page.
+  useEffect(() => {
+    if (now !== undefined && document.activeElement === document.body) item.current?.focus();
+  }, [now]);
+  const retryEntry = entries.find((entry) => entry.actionId === retried);
   return (
-    <li className="cc-list-item cc-command-row" data-row-id={row.rowId} data-current={row.current === true ? "true" : undefined}>
+    <li ref={item} tabIndex={-1} className="cc-list-item cc-command-row" data-row-id={row.rowId} data-current={row.current === true ? "true" : undefined}>
       <div className="cc-list-main">
         <div className="cc-list-text">
           <span className="cc-list-title">
@@ -158,9 +198,9 @@ function CommandRow({
         </div>
         {badge === undefined ? null : <PhaseBadge phase={phaseOf(COMMAND_BADGE_PHASE, badge.tone)}>{badge.text}</PhaseBadge>}
       </div>
-      {live && row.actions.length > 0 ? (
+      {live && entries.length > 0 ? (
         <div className="cc-command-actions">
-          {row.actions.map((entry) => (
+          {entries.map((entry) => (
             <button
               key={entry.actionId}
               ref={(element) => {

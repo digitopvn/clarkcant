@@ -7,11 +7,12 @@ import { nowInstant } from "@clarkcant/contracts";
 
 import { ModelSwitchUnsureError, NotImplementedError, type ModelCatalogue, type ModelSwitch,
   type PiExtension,
-  type PiSetting, type PiSkill, type PiSkillBody, type PiAdapter, type ProviderAuthEntry, type ProviderSignInInteraction,
-  type ProviderSignInMethod, type ResourceRefreshRequest, type ToolDefinition, type WorkerBrief, type WorkerEvent, type WorkerSessionHandle, type WorkerUsage } from "./types.ts";
+  type PiSetting, type PiSkill, type PiSkillBody, type PiSkillLoad, type PiAdapter, type ProviderAuthEntry, type ProviderSignInInteraction,
+  type ProviderSignInMethod, type ResourceRefreshRequest, type ToolDefinition, type WorkerBrief, type ProviderBilling, type ProviderSignal, type WorkerEvent, type WorkerSessionHandle, type WorkerUsage } from "./types.ts";
 import { canonicalRoots, createScopedFsTools, SCOPED_FS_TOOL_NAMES } from "./scoped-fs.ts";
 import { guardToolResult } from "./tool-result-guard.ts";
 import { contextGuardOverrides, readSkillBody, skillCheckedText } from "./context-guard-overrides.ts";
+import { skillReadTracker } from "./skill-reads.ts";
 
 /**
  * Real Pi SDK adapter.
@@ -153,6 +154,7 @@ export function toSdkTool(sdk: SdkModule, tool: ToolDefinition): SdkTool {
             : [{ type: "image" as const, data: result.image.dataBase64, mimeType: result.image.mimeType }]),
         ],
         details: {},
+        ...(result.isError === true ? { isError: true } : {}),
         ...(result.structuredContent === undefined ? {} : { structuredContent: result.structuredContent }),
       };
     },
@@ -170,9 +172,16 @@ export const REQUIRED_SDK_EXPORTS = [
 ] as const;
 
 import { composePersonalInstructions } from "./personal-instructions.ts";
+import { withSelfWord } from "./self-word.ts";
 import { providerErrorReason } from "./provider-error.ts";
 
 export interface RealPiAdapterOptions {
+  /** How long reading a provider's current credential may take before it counts as unknown. Default 3 s. */
+  accountTimeoutMs?: number;
+
+  /** Told what each provider response said about rate limits (`ProviderSignal`). */
+  onProviderSignal?: (signal: ProviderSignal) => void;
+
   /** Working directory for the worker; also the loader's discovery root. */
   cwd: string;
   /** Directory holding Pi's own configuration and credentials. */
@@ -222,6 +231,11 @@ export interface RealPiAdapterOptions {
    * than what happens when nobody chose.
    */
   builtinTools?: readonly string[];
+  /**
+   * The host's choice of the file a skill is read from: its own, or a copy of another revision. Applied to the listing,
+   * to a referenced skill's words and to what a session loads. The skill's folder stays what its references resolve in.
+   */
+  skillFile?: (name: string, filePath: string) => string;
   /**
    * The user's own instructions, read fresh on every turn.
    *
@@ -320,6 +334,8 @@ export class RealPiAdapter implements PiAdapter {
        */
       baseline: readonly string[];
       brief: WorkerBrief;
+      /** Skills loaded since they were last taken, by the path each was read from. */
+      skillLoads: Map<string, string>;
       /**
        * Whether this session's filesystem reach is the approved project roots and nothing else.
        *
@@ -515,6 +531,49 @@ export class RealPiAdapter implements PiAdapter {
       .sort((left, right) => Number(right.configured) - Number(left.configured) || left.name.localeCompare(right.name));
   }
 
+  async providerBilling(): Promise<readonly ProviderBilling[]> {
+    const sdk = await this.#load();
+    const runtime = await this.#runtime(sdk);
+    const configured = runtime.getProviders().filter((provider) => runtime.getProviderAuthStatus(provider.id).configured);
+    return Promise.all(
+      configured.map(async (provider) => {
+        const account = await this.#accountOf(sdk, provider.id);
+        return {
+          providerId: provider.id,
+          name: provider.name,
+          billing: runtime.isUsingOAuth(provider.id) && provider.auth.oauth?.isSubscription === true ? "subscription" : "api",
+          ...(account === undefined ? {} : { account }),
+        };
+      }),
+    );
+  }
+
+  /**
+   * A fingerprint of the credential a request to this provider would use now, read where the requests read it, so a
+   * sign-in changed outside this process is seen. Codex names its account; elsewhere the credential itself is hashed,
+   * so a refreshed token counts as new. Nothing when it cannot be read.
+   */
+  async #accountOf(sdk: SdkModule, providerId: string): Promise<string | undefined> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      // Reading may refresh an expired token over the network, which has no time limit of its own. The refresh is left
+      // to finish; only the wait for it ends.
+      const resolved = await Promise.race([
+        (await this.#runtime(sdk)).getAuth(providerId),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), this.#options.accountTimeoutMs ?? 3_000);
+        }),
+      ]);
+      const secret = resolved?.auth.apiKey ?? resolved?.auth.headers?.["authorization"] ?? resolved?.auth.headers?.["Authorization"];
+      if (typeof secret !== "string" || secret === "") return undefined;
+      return createHash("sha256").update(codexAccountId(secret) ?? secret).digest("hex").slice(0, 16);
+    } catch {
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /**
    * The provider's own sign-in, through pi: pi opens the page or asks for the code or key, and stores what it gets
    * where it keeps credentials. What the person types passes straight through `interaction` and is never held here.
@@ -616,6 +675,43 @@ export class RealPiAdapter implements PiAdapter {
     return listed.sort((left, right) => left.name.localeCompare(right.name));
   }
 
+  async skillSource(name: string): Promise<string | undefined> {
+    const skill = (await this.#discoverSkills()).find((candidate) => candidate.name === name);
+    return skill === undefined ? undefined : readSkillFile(skill.ownPath);
+  }
+
+  /** Which file a served copy stands for. */
+  readonly #ownPaths = new Map<string, string>();
+
+  /** The file a load of this skill reads now, whatever a session listed when it was made. */
+  #currentPath(skill: { name: string; filePath: string }): string {
+    return this.#served(skill.name, this.#ownPaths.get(skill.filePath) ?? skill.filePath);
+  }
+
+  #served(name: string, filePath: string): string {
+    try {
+      const served = this.#options.skillFile?.(name, filePath) ?? filePath;
+      if (served !== filePath) this.#ownPaths.set(served, filePath);
+      return served;
+    } catch {
+      // A node that cannot tell which revision to serve serves the skill's own file.
+      return filePath;
+    }
+  }
+
+  skillsOutdated(sessionId: string): boolean {
+    const entry = this.#sessions.get(sessionId);
+    if (entry === undefined || this.#options.skillFile === undefined) return false;
+    return entry.loader.getSkills().skills.some((skill) => this.#currentPath(skill) !== skill.filePath);
+  }
+
+  takeSkillLoads(sessionId: string): PiSkillLoad[] {
+    const loads = this.#sessions.get(sessionId)?.skillLoads;
+    const taken = [...(loads ?? [])].map(([path, name]) => ({ name, path }));
+    loads?.clear();
+    return taken;
+  }
+
   async skillBody(name: string, revision: string): Promise<PiSkillBody> {
     const sdk = await this.#load();
     const skill = (await this.#discoverSkills()).find((candidate) => candidate.name === name);
@@ -625,7 +721,7 @@ export class RealPiAdapter implements PiAdapter {
     return { ok: true, name, body: sdk.stripFrontmatter(content).trim() };
   }
 
-  async #discoverSkills(): Promise<{ name: string; description: string; filePath: string; source: PiSkill["source"] }[]> {
+  async #discoverSkills(): Promise<{ name: string; description: string; filePath: string; ownPath: string; source: PiSkill["source"] }[]> {
     const sdk = await this.#load();
     try {
       const loader = new sdk.DefaultResourceLoader({
@@ -648,7 +744,7 @@ export class RealPiAdapter implements PiAdapter {
                 : undefined;
         return source === undefined
           ? []
-          : [{ name: skill.name, description: skill.description, filePath: skill.filePath, source }];
+          : [{ name: skill.name, description: skill.description, filePath: this.#served(skill.name, skill.filePath), ownPath: skill.filePath, source }];
       });
     } catch {
       // A loader that cannot read pi's configuration offers no skills: the composer then has nothing to suggest, which
@@ -683,6 +779,14 @@ export class RealPiAdapter implements PiAdapter {
     const projectRelativePaths = this.#options.isolated === true && brief.projectRelativePaths === true &&
       brief.projectRoots.length === 1;
     const shareLoader = guard === undefined && !projectRelativePaths && !textOnly;
+    const guarded = guard === undefined ? undefined : contextGuardOverrides(guard);
+    // The served file is chosen first, so the guard reads the words that would reach the model.
+    const skillsOverride = this.#options.skillFile === undefined
+      ? guarded?.skillsOverride
+      : <T extends { skills: { name: string; description: string; filePath: string; baseDir: string }[] }>(base: T): T => {
+          const served = { ...base, skills: base.skills.map((skill) => ({ ...skill, filePath: this.#served(skill.name, skill.filePath) })) };
+          return guarded === undefined ? served : guarded.skillsOverride(served);
+        };
     const extensionFactories: import("@earendil-works/pi-coding-agent").InlineExtension[] = [];
     if (projectRelativePaths || textOnly) {
       extensionFactories.push({
@@ -701,6 +805,47 @@ export class RealPiAdapter implements PiAdapter {
             delete event.systemPromptOptions.model;
             return { systemPrompt: event.systemPrompt };
           });
+        },
+      });
+    }
+    const onProviderSignal = this.#options.onProviderSignal;
+    if (onProviderSignal !== undefined) {
+      extensionFactories.push({
+        name: "clark-provider-limits",
+        hidden: true,
+        factory: (api) => {
+          // The credential each session's request went out with: a late answer must not pass for another account's.
+          const accounts = new Map<string, string | undefined>();
+          const report = (signal: ProviderSignal, sessionId: string): void => {
+            const account = accounts.get(sessionId);
+            onProviderSignal({ ...signal, ...(account === undefined ? {} : { account }) });
+          };
+          api.on("before_provider_request", async (_event, ctx) => {
+            const providerId = ctx.model?.provider;
+            if (providerId !== undefined) accounts.set(ctx.sessionManager.getSessionId(), await this.#accountOf(sdk, providerId));
+          });
+          api.on("after_provider_response", (event, ctx) => {
+            const providerId = ctx.model?.provider;
+            if (providerId === undefined) return;
+            report({ providerId, status: event.status, headers: limitHeaders(event.headers) }, ctx.sessionManager.getSessionId());
+          });
+          // Codex over WebSocket (the default transport) has no response headers: limits, refusals and successes
+          // are all events of the stream.
+          api.on("provider_stream_event", (event, ctx) => {
+            if (event.provider !== "openai-codex") return;
+            const signal = codexStreamSignal(event.data);
+            if (signal !== undefined) report({ providerId: event.provider, ...signal }, ctx.sessionManager.getSessionId());
+          });
+        },
+      });
+    }
+    // Before the personal instructions, which are always the last section and may ask for another word.
+    if (!textOnly) {
+      extensionFactories.push({
+        name: "clark-self-word",
+        hidden: true,
+        factory: (api) => {
+          api.on("before_agent_start", (event) => ({ systemPrompt: withSelfWord(event.systemPrompt) }));
         },
       });
     }
@@ -734,7 +879,8 @@ export class RealPiAdapter implements PiAdapter {
           ? { noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true }
           : {}),
         ...(textOnly ? { settingsManager, systemPrompt: "", appendSystemPrompt: [] } : {}),
-        ...(guard === undefined ? {} : contextGuardOverrides(guard)),
+        ...guarded,
+        ...(skillsOverride === undefined ? {} : { skillsOverride }),
         ...(extensionFactories.length === 0 ? {} : { extensionFactories }),
       } as never);
     if (shareLoader) this.#loader = loader;
@@ -857,7 +1003,10 @@ export class RealPiAdapter implements PiAdapter {
       };
     }
 
+    const trackSkillRead = skillReadTracker(this.#options.cwd, () => loader.getSkills().skills);
     const unsubscribe = session.subscribe((raw) => {
+      const load = trackSkillRead(raw);
+      if (load !== undefined) this.#sessions.get(sessionId)?.skillLoads.set(load.path, load.name);
       const mapped = mapPiEvent(sessionId, raw);
       if (!mapped) return;
       for (const listener of listeners) listener(mapped);
@@ -872,6 +1021,7 @@ export class RealPiAdapter implements PiAdapter {
       // allowlist. The adapter keeps names only and never holds or edits the SDK's tool objects.
       baseline: Object.freeze([...session.getActiveToolNames()]),
       brief,
+      skillLoads: new Map(),
       confined,
       turns: 0,
     });
@@ -1017,21 +1167,24 @@ export class RealPiAdapter implements PiAdapter {
       loader: {
         getSkills(): { skills: readonly { name: string; description: string; filePath: string; baseDir: string }[] };
       };
+      skillLoads: Map<string, string>;
     },
     text: string,
   ): string {
     const guard = entry.brief.contextGuard;
-    if (guard === undefined || !text.startsWith("/skill:")) return text;
+    if ((guard === undefined && this.#options.skillFile === undefined) || !text.startsWith("/skill:")) return text;
     const end = text.indexOf(" ");
     const name = end === -1 ? text.slice("/skill:".length) : text.slice("/skill:".length, end);
     const args = end === -1 ? "" : text.slice(end + 1).trim();
     const skill = entry.loader.getSkills().skills.find((candidate) => candidate.name === name);
     if (skill === undefined) return text;
-    const file = readSkillBody(skill.filePath);
+    const filePath = this.#currentPath(skill);
+    const file = readSkillBody(filePath);
     let allowed: boolean;
     try {
       // The same text the loader checked, as the file is now.
-      allowed = file !== undefined && guard({ source: `skill:${skill.name}`, text: skillCheckedText(skill, file) });
+      allowed = file !== undefined &&
+        (guard === undefined || guard({ source: `skill:${skill.name}`, text: skillCheckedText({ ...skill, filePath }, file) }));
     } catch {
       // A guard that cannot decide does not let the file through.
       allowed = false;
@@ -1039,7 +1192,8 @@ export class RealPiAdapter implements PiAdapter {
     if (!allowed || file === undefined) return ` ${text}`;
     // Without the SDK's own reader of a skill's heading the file goes whole: all of it was checked.
     const body = (this.#sdk?.stripFrontmatter?.(file) ?? file).trim();
-    const block = `<skill name="${skill.name}" location="${skill.filePath}">\nReferences are relative to ${skill.baseDir}.\n\n${body}\n</skill>`;
+    const block = `<skill name="${skill.name}" location="${filePath}">\nReferences are relative to ${skill.baseDir}.\n\n${body}\n</skill>`;
+    entry.skillLoads.set(filePath, skill.name);
     return args === "" ? block : `${block}\n\n${args}`;
   }
 
@@ -1419,6 +1573,53 @@ export async function sdkVersion(): Promise<string> {
 }
 
 /** Where pi says a configured credential comes from, in the adapter's smaller vocabulary. */
+const LIMIT_HEADER = /^(?:retry-after|anthropic-ratelimit-unified-(?:5h|7d)-(?:utilization|reset)|x-codex-(?:primary|secondary)-(?:used-percent|window-minutes|reset-at))$/u;
+
+function limitHeaders(headers: unknown): Record<string, string> {
+  const kept: Record<string, string> = {};
+  if (typeof headers !== "object" || headers === null) return kept;
+  for (const [name, value] of Object.entries(headers)) {
+    const key = name.toLowerCase();
+    if (LIMIT_HEADER.test(key) && (typeof value === "string" || typeof value === "number")) kept[key] = String(value);
+  }
+  return kept;
+}
+
+/** What one Codex stream event says about the account: its limits, a refusal, or that the request was answered. */
+function codexStreamSignal(data: unknown): Omit<ProviderSignal, "providerId"> | undefined {
+  const record = (value: unknown): Record<string, unknown> =>
+    typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+  const event = record(data);
+  const type = event["type"];
+  if (type === "codex.rate_limits") return { codexRateLimits: event["rate_limits"] };
+  if (type === "response.completed" || type === "response.done" || type === "response.incomplete") return { status: 200 };
+  const error = record(type === "response.failed" ? record(event["response"])["error"] : event["error"]);
+  const headers = { ...limitHeaders(error["headers"]), ...limitHeaders(event["headers"]) };
+  let status: number | undefined;
+  if (type === "error" || type === "response.failed") {
+    const stated = event["status_code"] ?? event["status"];
+    const limited = [error["code"], error["type"], event["code"]].some(
+      (code) => code === "usage_limit_reached" || code === "rate_limit_exceeded",
+    );
+    status = typeof stated === "number" ? stated : limited ? 429 : undefined;
+    const wait = error["resets_in_seconds"];
+    if (status === 429 && headers["retry-after"] === undefined && typeof wait === "number") headers["retry-after"] = String(wait);
+  }
+  if (status === undefined && Object.keys(headers).length === 0) return undefined;
+  return { ...(status === undefined ? {} : { status }), headers };
+}
+
+/** The ChatGPT account a Codex access token belongs to, which stays the same when the token is refreshed. */
+function codexAccountId(token: string): string | undefined {
+  try {
+    const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as Record<string, { chatgpt_account_id?: unknown }>;
+    const id = claims["https://api.openai.com/auth"]?.chatgpt_account_id;
+    return typeof id === "string" ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function providerAuthSource(source: string | undefined): ProviderAuthEntry["source"] {
   if (source === "stored" || source === "runtime" || source === "environment" || source === "fallback") return source;
   if (source === "models_json_key" || source === "models_json_command") return "models_json";

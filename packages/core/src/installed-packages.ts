@@ -6,6 +6,7 @@ import {
   riskLaneFor,
   skippedFacetsRecordLanes,
   type DirectorySourceRef,
+  type PackageGeneration,
   type RecordedSkippedFacet,
   type RiskLane,
 } from "@clarkcant/contracts";
@@ -13,6 +14,7 @@ import { allRows, parseJson, oneRow } from "@clarkcant/storage";
 
 import type { InstallDeps } from "./install-lifecycle.ts";
 import { previousPackageVersion } from "./package-lifecycle.ts";
+import { installedSourceIdentity, type InstalledSourceIdentity } from "./package-source-identity.ts";
 
 /**
  * What is installed, and what it is.
@@ -66,6 +68,11 @@ export interface InstalledPackageView {
    * this source only. Absent for a package installed before the source was recorded.
    */
   directorySource?: DirectorySourceRef;
+  /**
+   * The npm name, git repository or folder the installed files came from (`installedSourceIdentity`). Updates are
+   * offered from the same one only.
+   */
+  fetchedFrom?: InstalledSourceIdentity;
   /**
    * The facets the install left out because this node did not know their kind (`PackageGeneration.skippedFacets`):
    * declared but not understood, so never run, shown or granted for this generation. Their lanes count in `lane`.
@@ -163,6 +170,7 @@ export function listInstalledPackages(deps: InstallDeps): InstalledPackageView[]
       previousVersion: previousPackageVersion(deps, row.package_id),
       ...(generation.snapshotDigest === undefined ? {} : { snapshotDigest: generation.snapshotDigest }),
       ...(directorySource.success ? { directorySource: directorySource.data } : {}),
+      fetchedFrom: installedSourceIdentity(deps, parseJson<PackageGeneration>(row.document, "package_generations.document")),
       ...(skippedFacets !== UNREADABLE_SKIPPED_FACETS && skippedFacets.length === 0 ? {} : { skippedFacets }),
     };
   });

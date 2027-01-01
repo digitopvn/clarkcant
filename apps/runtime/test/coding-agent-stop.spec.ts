@@ -8,7 +8,7 @@ import type { WorkRunRecord } from "@clarkcant/storage";
 import { afterEach, beforeEach, describe, expect } from "vitest";
 
 import { endLeftover } from "../src/coding-agents/recovery.ts";
-import { processRows, processStartedAt, readProcesses, treeOf } from "../src/process-table.ts";
+import { endRecoveredGroups, processRows, processStartedAt, readProcesses, treeOf } from "../src/process-table.ts";
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { agentNode, until, type AgentNode } from "./fixtures/coding-agents/node.ts";
 
@@ -118,6 +118,30 @@ describe("telling whose a process is", () => {
 
   const row = (pid: number, ppid: number, pgid: number, startedAt = "then") => ({ pid, ppid, pgid, startedAt });
 
+  it("keeps the copy held on a denied signal, an incomplete table or a still-running child group", () => {
+    const mine = row(process.pid, 1, process.pid);
+    const traced = [row(100, 1, 100), row(101, 100, 101)];
+    const sent: number[] = [];
+    expect(endRecoveredGroups(traced, "linux", (target) => {
+      sent.push(target);
+      if (target === -100) throw Object.assign(new Error("Denied"), { code: "EPERM" });
+      return true;
+    }, () => [mine])).toBe(false);
+    expect(sent).toEqual([-100, -101]);
+    const partial = `${process.pid} 1 ${process.pid} S Wed Dec 23 09:15:00 2026\n101 100`;
+    expect(endRecoveredGroups(traced, "darwin", () => true, () => processRows(partial, true))).toBe(false);
+    // The child is now parented by init and only its group identifies it.
+    expect(endRecoveredGroups(traced, "linux", () => true, () => [mine, row(102, 1, 101)])).toBe(false);
+  });
+
+  it("waits for every signalled group to stop before freeing the copy", () => {
+    const mine = row(process.pid, 1, process.pid);
+    const traced = [row(100, 1, 100), row(101, 100, 101)];
+    const snapshots = [[mine, ...traced], [mine, row(101, 1, 101)], [mine]];
+    expect(endRecoveredGroups(traced, "linux", () => true, () => snapshots.shift() ?? [])).toBe(true);
+    expect(snapshots).toHaveLength(0);
+  });
+
   it("follows who started whom into other sessions, and takes nothing that is somebody else's", () => {
     const rows = [
       row(1, 0, 1), row(process.pid, 1, process.pid), row(50, process.pid, process.pid),
@@ -171,7 +195,7 @@ describe.skipIf(process.platform === "win32")("an agent that outlived its node, 
   it("is known by when it started, and ended with what it started", async () => {
     const { pid, inner } = await outlives();
     expect(endLeftover(left(pid, processStartedAt(pid, "darwin")), undefined, "darwin")).toBe(true);
-    await until("both have gone", () => !running(pid) && !running(inner));
+    expect(running(pid) || running(inner)).toBe(false);
   });
 
   it("frees the copy and touches nothing when its id is another process's now", async () => {

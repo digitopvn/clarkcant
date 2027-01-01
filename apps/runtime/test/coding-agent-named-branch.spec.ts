@@ -67,6 +67,19 @@ describe("the branch a person's words name", () => {
     expect(branchCalled("staging", HEADS)).toBeUndefined();
   });
 
+  it("reads a destination when applying changes, separate from the base of new work", () => {
+    for (const where of ["to dev", "into the dev branch", "vào dev", "vao nhanh dev", "to dev please", "sang dev"]) {
+      expect(branchNamedIn(`Apply Claude's changes ${where}`, HEADS, "apply")).toEqual({ kind: "one", branch: "dev" });
+    }
+    expect(branchNamedIn("Apply from dev to main", HEADS, "apply")).toEqual({ kind: "one", branch: "main" });
+    expect(branchNamedIn("Apply to main, no, dev", HEADS, "apply")).toEqual({ kind: "one", branch: "dev" });
+    expect(branchNamedIn("Apply to staging", HEADS, "apply")).toEqual({ kind: "unknown", name: "staging" });
+    expect(branchNamedIn("Apply to main or dev", HEADS, "apply")).toMatchObject({ kind: "several" });
+    expect(branchNamedIn("Apply to the project", HEADS, "apply")).toEqual({ kind: "none" });
+    expect(branchNamedIn("I want to apply Claude's changes", HEADS, "apply")).toEqual({ kind: "none" });
+    expect(branchNamedIn("merge dev into main", HEADS)).toEqual({ kind: "none" });
+  });
+
   it("tells a branch that is asked for from one that is ruled out", () => {
     expect(saysBranch("start from dev and fix it", "dev", HEADS)).toBe("yes");
     expect(saysBranch("work on dev, not main", "main", HEADS)).toBe("not-that-one");
@@ -74,6 +87,14 @@ describe("the branch a person's words name", () => {
     expect(saysBranch("fix it", "dev", HEADS)).toBe("no");
     expect(saysBranch("dev thay vì main", "main", HEADS)).toBe("not-that-one");
     expect(saysBranch("không làm trên main", "main", HEADS)).toBe("not-that-one");
+  });
+
+  it("checks the person's target when a branch is expressly excluded", () => {
+    expect(rulesOutBranch("Keep these off main", "main", HEADS, "apply")).toBe(true);
+    expect(rulesOutBranch("Keep these off the main branch", "main", HEADS, "apply")).toBe(true);
+    expect(rulesOutBranch("Apply to main but keep these off dev", "main", HEADS, "apply")).toBe(false);
+    expect(branchNamedIn("Undo those changes from dev", HEADS, "undo")).toEqual({ kind: "one", branch: "dev" });
+    expect(branchNamedIn("Hoàn tác thay đổi từ nhánh dev", HEADS, "undo")).toEqual({ kind: "one", branch: "dev" });
   });
 
   it.each([

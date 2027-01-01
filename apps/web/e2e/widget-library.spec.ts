@@ -113,7 +113,17 @@ test("on a phone every catalog card fits inside the library", async ({ page }) =
 });
 
 test("the terminal is listed as a host card, described and never opened from the library", async ({ page }) => {
-  await openLibraryFromExtensions(page);
+  const inventory = (response: import("@playwright/test").Response) =>
+    response.request().method() === "GET" && new URL(response.url()).pathname === "/packages/widgets" && response.ok();
+  // Settings reads its own inventory. Count only the Library's reads after the handoff.
+  await Promise.all([page.waitForResponse(inventory), openExtensions(page)]);
+  let reads = 0;
+  page.on("request", (request) => {
+    if (request.method() === "GET" && new URL(request.url()).pathname === "/packages/widgets") reads++;
+  });
+  const listed = page.waitForResponse(inventory);
+  await page.locator("[data-widget-library-open='browse']").click();
+  await listed;
   const host = page.locator("[data-widget-provenance='host']");
   const terminal = host.locator("[data-host-card-entry='terminal-session-card']");
   await expect(terminal).toBeVisible();
@@ -129,8 +139,11 @@ test("the terminal is listed as a host card, described and never opened from the
   // Search finds it without tone marks, and a query it does not match hides it.
   await page.locator("[data-widget-library-search='true']").fill("dong lenh");
   await expect(terminal).toBeVisible();
+  await expect(page.locator("[data-widget-library-empty]")).toHaveCount(0);
   await page.locator("[data-widget-library-search='true']").fill("donut");
   await expect(host).toHaveCount(0);
+  await expect(page.locator("[data-widget-card]").first()).toBeVisible();
+  expect(reads).toBe(1);
 });
 
 test("every catalog card previews through the production renderer", async ({ page }) => {

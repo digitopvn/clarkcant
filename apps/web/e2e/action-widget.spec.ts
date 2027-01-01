@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { holdNodeEvents } from "./node-events-hold.ts";
 
 /**
  * The generic action button, pressed for each kind of action the host can bind it to.
@@ -260,6 +261,7 @@ test("Stop cancels an invoke still waiting on the service, and says whether it t
 
 test("a press the node refuses shows the reason, and an unknown or stale binding is refused", async ({ page, request }) => {
   test.setTimeout(180_000);
+  const events = await holdNodeEvents(page);
   await openApp(page);
   const button = await place(page, "invoke");
   await expect(button).toHaveAttribute("data-action-actionable", "true");
@@ -267,6 +269,7 @@ test("a press the node refuses shows the reason, and an unknown or stale binding
   // The service goes away after the button was drawn as available: the press is checked again and refused.
   const running = serviceContainers();
   expect(running.length, "the node should be running the notes service in a container").toBeGreaterThan(0);
+  events.hold();
   execFileSync("docker", ["kill", ...running]);
   await page.waitForTimeout(300);
   const pressed = page.waitForRequest((sent) => sent.method() === "POST" && /\/widgets\/[^/]+\/actions$/u.test(sent.url()));
@@ -274,6 +277,7 @@ test("a press the node refuses shows the reason, and an unknown or stale binding
   const refused = button.locator("[data-action-result='refused']");
   await expect(refused).toBeVisible({ timeout: 15_000 });
   await expect(refused).not.toHaveText("");
+  events.release();
 
   // The node names what is wrong with a binding the button does not hold, and with one whose digest is not the one it
   // compiled. The press above says which conversation, button and binding these are.
@@ -294,8 +298,9 @@ test("a press the node refuses shows the reason, and an unknown or stale binding
   expect(stale.status).toBeGreaterThanOrEqual(400);
   expect(stale.code).toBe("BINDING_STALE");
 
-  // The service comes back, and the next press works.
+  // The service comes back, the page is told so with nothing pressed, and the next press works.
   await serviceReady(request);
+  await expect(button).toHaveAttribute("data-action-actionable", "true", { timeout: 30_000 });
   await button.getByRole("button", { name: "Tải ghi chú" }).click();
   await expect(button.locator("[data-action-result='done']")).toBeVisible({ timeout: 30_000 });
 });

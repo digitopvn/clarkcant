@@ -40,6 +40,7 @@ import {
 import { bindingAvailability } from "./application/action-bindings.ts";
 import { forgetUninstalledPackageInstructions } from "./application/package-instructions.ts";
 import { withCalendarViewBinding } from "./calendar-binding.ts";
+import { withNoteSaveBinding } from "./note-binding.ts";
 import { loadLocalEmbedder } from "./embeddings-local.ts";
 import { readModelPool } from "./model-registry.ts";
 import { allowedDataClassesForModel } from "./model-router.ts";
@@ -75,6 +76,8 @@ import { resolveCorrectionAndOffer } from "./heard-name-offer.ts";
 import { resolveLocalProject } from "./local-project-turn.ts";
 import type { MemoryLearning } from "./memory-learning.ts";
 import { forgetTakenBack } from "./memory.ts";
+import type { MemoryReader } from "./memory-reader.ts";
+import { skillFileFor } from "./skill-revisions.ts";
 import { type ProjectSessionStarter, createProjectSessionStarter } from "./project-session.ts";
 import { loadProjectWorkPack as loadPack, type PackLoadResult } from "./pack-load.ts";
 import {
@@ -85,10 +88,12 @@ import {
 } from "./jev-decider.ts";
 import type { RuntimeCandidate } from "./runtime-candidates.ts";
 import type { SessionSearchDeps } from "./session-search.ts";
+import type { UsagePort } from "./application/usage-card.ts";
 import type { BackgroundRunInput, VoiceSteerTarget } from "./model-turn.ts";
 import { createMemorySessions, type MemorySessions } from "./memory-sessions.ts";
 import { createTerminalRegistry, type TerminalRegistry } from "./terminal-sessions.ts";
 import { createHostControlAcks, type HostControlAcks } from "./host-control-acks.ts";
+import { createSecretForms, type SecretForms } from "./secret-forms.ts";
 import { createWidgetPerformAcks, type WidgetPerformAcks } from "./widget-perform-acks.ts";
 import type { WidgetDevSessions } from "./application/widget-dev-sessions.ts";
 import { LOOPBACK_ONLY, type Exposure } from "./exposure.ts";
@@ -155,6 +160,8 @@ export interface NodeServices {
   hostControl: HostControlAcks;
   /** The page's reports on actions Clark asked a widget's frame to perform, held per node like hostControl. */
   widgetPerforms: WidgetPerformAcks;
+  /** Which package source each open secret form was asked for, so a value typed on it reaches no other source. */
+  secretForms: SecretForms;
   /**
    * Live widget authoring sessions on this node (`/widget-dev/sessions`, `develop_widget`). Assigned after boot, beside
    * the service host its installs tell; absent on a node that has not started it, which the routes answer as unavailable.
@@ -191,6 +198,8 @@ export interface NodeServices {
    * after boot beside the catalogue; absent where there is no pi to sign in through, which the commands say in words.
    */
   providerAuth?: ProviderAuthPort;
+  /** What `/usage` reads from the running model turn. Assigned after boot; absent on a node that runs no model. */
+  usage?: UsagePort;
   /**
    * The provider and model the next session runs: a pick made in Settings while the node is running, else the one it
    * booted with. Assigned after boot beside the catalogue; `model` alone is the boot snapshot and goes stale on a pick.
@@ -214,6 +223,9 @@ export interface NodeServices {
   /** The skills pi offers on this node, for the composer's slash. Absent on a node with no model. */
   skills?: SkillCatalog;
 
+  /** The node's own model for a one-off text answer, which a skill evaluation runs its cases with. */
+  skillModel?: MemoryReader;
+
   /**
    * The words a scripted voice provider will say, when this node is running one.
    *
@@ -222,7 +234,7 @@ export interface NodeServices {
    * fixture is otherwise a fixed sentence, and a browser journey that cannot say a command cannot test the command
    * path - which is what left phase 5's evidence unwritten.
    */
-  voiceFixture?: { setWords(words: string, seconds?: number): void };
+  voiceFixture?: { setWords(words: string, seconds?: number, speakingMs?: number): void };
 
   /**
    * A shorter lifetime for the frame grants this node mints, when it is running the frame-grant fixture.
@@ -678,6 +690,7 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
         },
       );
 
+      if (decision.status === "none") return "none";
       if (decision.status !== "selected") return undefined;
       return pairs.get(decision.id);
     },
@@ -797,6 +810,7 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
       : { model: { provider: options.model.provider, id: options.model.id } }),
     ...(process.env.CC_PI_AGENT_DIR === undefined ? {} : { agentDir: process.env.CC_PI_AGENT_DIR }),
     ...(options.projectSessionAdapter === undefined ? {} : { createAdapter: options.projectSessionAdapter }),
+    skillFile: (name, filePath) => skillFileFor({ runtime, conductor }, name, filePath),
     // What the session's model may be sent, read from the pool when the session starts.
     allowedDataClasses: (model) =>
       allowedDataClassesForModel(readModelPool(runtime.db, runtime.identity.ownerPrincipalId), model),
@@ -832,6 +846,7 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
     terminals: createTerminalRegistry({ dataDir: runtime.dataDir }),
     hostControl: createHostControlAcks(),
     widgetPerforms: createWidgetPerformAcks(),
+    secretForms: createSecretForms({ db: runtime.db, nodeId: runtime.identity.nodeId }),
     piSessions: createPiSessionWatcher({ roots: () => defaultPiSessionRoots(runtime.dataDir) }),
     webAccess: new WebAccess({ db: runtime.db, identity: runtime.identity, dataDir: runtime.dataDir, now: () => nowInstant() }),
     uploads: new UploadLedger(),
@@ -1016,7 +1031,8 @@ export function buildTimeline(
     if (!placed) continue;
     // A calendar placed before it had views gets the view binding a new one is placed with, so what a person switches
     // to is saved and described like on any other calendar.
-    const instance = withCalendarViewBinding(deps, placed);
+    // A note placed before notes could be saved is given the binding its Save writes through, the same way.
+    const instance = withNoteSaveBinding(deps, withCalendarViewBinding(deps, placed));
     // A built-in widget's state saved by an older version of it is read in the shape its renderer draws today.
     const definition = CATALOG_WIDGETS.find((candidate) => candidate.id === instance.definitionRef.id);
     const state = liveStateOf(deps, instance.instanceId, definition);

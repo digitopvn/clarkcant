@@ -284,6 +284,17 @@ describe("N1: resolving a pending capability approval", () => {
     expect(effects.some((effect) => effect.kind === "effect.executed" && effect.description === `grant ${ref} to ${PACKAGE_ID}@${VERSION}`)).toBe(true);
   });
 
+  it("takes no yes while an emergency stop holds, and takes it after resume", async () => {
+    const { approvalId, digest } = await installAndGetPending();
+    const path = `/packages/approvals/${approvalId}/decision`;
+    await request({ method: "POST", path: "/stop", body: {} });
+    const refused = await request({ method: "POST", path, body: { decision: "granted", digest } });
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.body)).toContain("EMERGENCY_STOPPED");
+    await request({ method: "POST", path: "/stop/resume", body: {} });
+    expect((await request({ method: "POST", path, body: { decision: "granted", digest } })).status).toBe(200);
+  });
+
   it("records a denied capability as denied, and grants nothing", async () => {
     const { approvalId, ref, digest } = await installAndGetPending();
 

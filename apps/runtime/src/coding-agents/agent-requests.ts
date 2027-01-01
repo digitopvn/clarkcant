@@ -4,9 +4,10 @@ import type { AppIntentLocale, EffectCategory, Principal } from "@clarkcant/cont
 import { decideApproval, decideExecution, readExecutionPolicy, recordEffectExecution, requestApproval, type CoordinationDeps } from "@clarkcant/core";
 import { appendAuditEvent, oneRow } from "@clarkcant/storage";
 
-import { classifyCommand } from "../preflight.ts";
+import { asksForSignInCode, classifyCommand } from "../preflight.ts";
 import type { AgentQuestion } from "./protocol.ts";
 import { agentTexts } from "./texts.ts";
+import { stopHolding } from "../application/emergency-stop.ts";
 
 /**
  * What a running agent asks before going past its limits, put to the person through the node's own approvals.
@@ -101,6 +102,9 @@ export function createAgentRequests(deps: {
       return { ok: false, code: "TASK_NOT_WAITING", message: "the agent is no longer waiting for this answer; nothing was changed" };
     }
     const { approvalId, decision, decidingPrincipal, seenOperationDigest } = input;
+    if (decision === "granted" && stopHolding(coordination.db, coordination.nodeId) !== undefined) {
+      return { ok: false, code: "EMERGENCY_STOPPED", message: "an emergency stop is holding new work back; nothing was decided, so resume first" };
+    }
     const decided = decideApproval(coordination, { approvalId, decision, decidingPrincipal, seenOperationDigest });
     if (!decided.ok) {
       if (decided.code === "APPROVAL_EXPIRED") entry.answer(false);
@@ -128,6 +132,11 @@ export function createAgentRequests(deps: {
       if (principalId === undefined || !coordination.db.isOpen) return false;
       if ([...waiting.values()].filter((entry) => entry.run.runId === run.runId).length >= MAX_OPEN) return false;
       const category = categoryOf(question);
+      // Not the person's to grant to an agent: the code is for them alone.
+      if (question.kind === "command" && asksForSignInCode(question.target ?? "")) {
+        audit(run, "was refused a browser sign-in code, which only the person may ask for", "refused");
+        return false;
+      }
       // Nothing about one question can be answered by a decision made about another, even one worded the same.
       const operationDigest = `${question.kind === "files" ? AGENT_FILES_DIGEST : AGENT_REQUEST_DIGEST}${run.runId}:${createHash("sha256").update(JSON.stringify([randomUUID(), question])).digest("hex")}`;
       const policy = decideExecution({

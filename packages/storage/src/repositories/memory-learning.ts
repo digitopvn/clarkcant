@@ -309,6 +309,13 @@ export function forgottenAt(db: Database, principalId: string, digest: string): 
 }
 
 /** Only the owner's own later direction takes a removal back. */
+/** Whether a note was removed at or after this instant. */
+export function forgottenSince(db: Database, principalId: string, at: string): boolean {
+  return oneRow(
+    db, "SELECT 1 AS found FROM memory_forgotten WHERE principal_id = ? AND counted = 1 AND forgotten_at >= ? LIMIT 1", principalId, at,
+  ) !== undefined;
+}
+
 export function clearForgotten(db: Database, principalId: string, digest: string): void {
   db.prepare("DELETE FROM memory_forgotten WHERE principal_id = ? AND digest = ?").run(principalId, digest);
 }

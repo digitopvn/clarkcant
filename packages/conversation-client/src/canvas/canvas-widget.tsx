@@ -1,4 +1,4 @@
-import { Component, createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 
 import type { AttachmentRef, SceneItem, SceneItemContents } from "@clarkcant/contracts";
 
@@ -136,15 +136,4 @@ function VisitingWidget({ target, contents, client }: { target: WidgetTarget; co
       )}
     </>
   );
-}
-
-/** A widget that throws while it is drawn takes its own place with it and nothing else on the canvas. */
-export class WidgetBoundary extends Component<{ fallback: (again: () => void) => ReactNode; children: ReactNode }, { failed: boolean }> {
-  override state = { failed: false };
-  static getDerivedStateFromError(): { failed: boolean } {
-    return { failed: true };
-  }
-  override render(): ReactNode {
-    return this.state.failed ? this.props.fallback(() => this.setState({ failed: false })) : this.props.children;
-  }
 }

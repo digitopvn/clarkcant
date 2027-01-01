@@ -16,12 +16,12 @@ import {
 
 import { FILM, FILM_ROWS, editContext } from "../../contracts/test/composition-data-fixtures.ts";
 import { CompositionBar } from "../src/composition/composition-bar.tsx";
-import { describeSummary } from "../src/composition/composition-view.ts";
+import { describeSummary } from "../src/composition/describe-summary.ts";
 import { PartFooter } from "../src/composition/part-footer.tsx";
 import { type PartHost, PartHostProvider } from "../src/composition/part-host.tsx";
 import { PicksView, placeBefore } from "../src/composition/picks-view.tsx";
 import { RowFields } from "../src/composition/row-fields.tsx";
-import { MAX_UNKEPT, type UnkeptEdit, stillUnkept, unkeptValues, withUnkept, withoutGesture } from "../src/composition/unkept-edits.ts";
+import { MAX_UNKEPT, type UnkeptEdit, afterLater, readUnkept, rememberUnkept, reviseUnkept, stillUnkept, unkeptValues, withUnkept, withoutGesture } from "../src/composition/unkept-edits.ts";
 import type { CompositionHandle } from "../src/composition/use-composition.ts";
 import { LocaleProvider } from "../src/i18n/locale-context.tsx";
 import { CATALOGS, type MessageKey } from "../src/i18n/messages.ts";
@@ -126,6 +126,102 @@ describe("a change the node did not keep", () => {
     expect(reading).toContain("bạn sửa thành “7 s”");
     expect(reading).not.toContain("data-unkept-again");
     expect(entry.summary === undefined ? "" : describeSummary(t, entry.summary, spec)).not.toBe("");
+  });
+
+  it("is said at once when the node cannot be reached, with nothing to compare it with and nothing to press yet", () => {
+    const document = changed(start(), LONGER);
+    const nothing = () => undefined;
+    const handle = {
+      spec: FILM, derived: deriveTables(FILM, document.tables), sections: [], availability: {}, projected: new Map(), document, kept: document,
+      editable: true, waiting: false, unkept: [unkept(start(), { answer: "unreachable" })], unreached: true, settleUnkept: nothing, edit: () => true, draft: nothing, propose: () => ({ ok: true }), step: nothing,
+    } as unknown as CompositionHandle;
+    const host = { sectionId: "", locale: "vi", editable: true, spec: FILM, tables: handle.derived, shown: [], edit: () => true, draft: nothing } as PartHost;
+    const markup = draw(createElement(CompositionBar, { handle, host, history: false }));
+    expect(markup).toContain(CATALOGS.vi["composition.unkept.unreachable"]);
+    expect(markup).toContain("Dài: “7 s”");
+    expect(markup).not.toContain("đang là");
+    expect(markup).not.toContain("data-unkept-again");
+    expect(markup).not.toContain("data-unkept-drop");
+  });
+});
+
+describe("a change not yet saved when the page is reloaded", () => {
+  const tab = () => {
+    const kept = new Map<string, string>();
+    return { kept, getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) };
+  };
+  const words: Omit<UnkeptEdit, "base"> = { operation: "data.edit", edit: LONGER, gesture: "g1", answer: "unreachable", summary: { kind: "set", table: "scenes", row: "s2", name: "Chợ nổi", fields: ["title", "length"] } };
+
+  it("comes back with the surface, and is judged against the first rows read", () => {
+    const storage = tab();
+    rememberUnkept("instance-1", "g1", { ...words, base: start() }, storage);
+    // Signing this browser out removes everything under this prefix.
+    expect([...storage.kept.keys()]).toEqual(["cc_unkept:instance-1"]);
+    const back = readUnkept("instance-1", storage);
+    expect(back).toEqual([words]);
+    expect(stillUnkept(back, start(), editContext(FILM))).toEqual(back);
+    // The node had it after all: the answer was what got lost.
+    expect(stillUnkept(back, changed(start(), LONGER, "g1"), editContext(FILM))).toEqual([]);
+    expect(readUnkept("instance-2", storage)).toEqual([]);
+  });
+
+  it("keeps nothing once the node has it, and reads nothing it cannot trust", () => {
+    const storage = tab();
+    rememberUnkept("instance-1", "g1", words, storage);
+    rememberUnkept("instance-1", "g1", undefined, storage);
+    expect(storage.kept.size).toBe(0);
+    for (const bad of ["not json", "{}", JSON.stringify([{ ...words, edit: { kind: "drop-everything" } }]), JSON.stringify([{ ...words, answer: "fine" }]), JSON.stringify([null])]) {
+      storage.kept.set("cc_unkept:instance-1", bad);
+      expect(readUnkept("instance-1", storage)).toEqual([]);
+    }
+  });
+});
+
+describe("a change not yet saved that the person has since written over", () => {
+  const held = (edit: CompositionEdit, extra: Partial<UnkeptEdit> = {}) => unkept(start(), { edit, ...extra });
+  const after = (entry: UnkeptEdit, later: CompositionEdit) => afterLater(entry, later, "g2", FILM);
+  const set = (cells: Record<string, string | number>, row = "s2"): CompositionEdit => ({ kind: "set", table: "scenes", row, cells });
+
+  it("is gone when all of it was written over, so the value written last is the only one left to offer", () => {
+    // Changed to seven while the node could not be reached, then back to what it was.
+    expect(after(held(set({ length: 7 })), set({ length: 10 }))).toBeUndefined();
+    expect(after(held({ kind: "move", table: "scenes", row: "s2", duration: 7 }), set({ length: 9 }))).toBeUndefined();
+    expect(after(held(set({ length: 7 })), { kind: "move", table: "scenes", row: "s2", duration: 9 })).toBeUndefined();
+    expect(after(held(set({ title: "Chợ nổi" })), { kind: "remove", table: "scenes", row: "s2" })).toBeUndefined();
+    expect(after(held({ kind: "gap", gap: "stems", choice: "manual", step: "Cũ" }), { kind: "gap", gap: "stems", choice: "manual", step: "Mới" })).toBeUndefined();
+  });
+
+  it("keeps what the later change did not write", () => {
+    expect(after(held(LONGER), set({ length: 10 }))?.edit).toEqual(set({ title: "Chợ nổi" }));
+    for (const later of [set({ length: 9 }, "s1"), set({ rate: 1 }), { kind: "rank", table: "audio", rank: { by: { field: "start" }, order: "asc", label: "Sớm trước" } } as CompositionEdit]) {
+      const entry = held(set({ length: 7 }));
+      expect(after(entry, later), JSON.stringify(later)).toBe(entry);
+    }
+  });
+
+  it("puts a later value on a row that was added and not yet saved", () => {
+    const added = held({ kind: "add", table: "scenes", cells: { title: "Cảnh mới", length: 3 } }, { summary: { kind: "add", table: "scenes", row: "r1", name: "Cảnh mới", fields: ["title", "length"] } });
+    expect(after(added, set({ length: 5 }, "r1"))?.edit).toEqual({ kind: "add", table: "scenes", cells: { title: "Cảnh mới", length: 5 } });
+    expect(after(added, { kind: "remove", table: "scenes", row: "r1" })).toBeUndefined();
+  });
+
+  it("is left alone by the next move of its own drag, and by a proposal that writes nothing yet", () => {
+    const moving = held({ kind: "move", table: "scenes", row: "s2", duration: 7 });
+    expect(afterLater(moving, set({ length: 8 }), "g1", FILM)).toBe(moving);
+    const proposed = held(set({ length: 7 }), { operation: "data.propose" });
+    expect(after(proposed, set({ length: 8 }))).toBe(proposed);
+  });
+
+  it("is written over in what is kept through a reload too, in the same order", () => {
+    const kept = new Map<string, string>();
+    const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) };
+    const words = (gesture: string, edit: CompositionEdit) => ({ operation: "data.edit" as const, edit, gesture, answer: "unreachable" as const });
+    rememberUnkept("instance-1", "g1", words("g1", LONGER), storage);
+    rememberUnkept("instance-1", "g3", words("g3", set({ length: 9 }, "s1")), storage);
+    reviseUnkept("instance-1", (entry) => afterLater(entry, set({ length: 10 }), "g2", FILM), storage);
+    expect(readUnkept("instance-1", storage).map((entry) => entry.edit)).toEqual([set({ title: "Chợ nổi" }), set({ length: 9 }, "s1")]);
+    reviseUnkept("instance-1", () => undefined, storage);
+    expect(kept.size).toBe(0);
   });
 });
 

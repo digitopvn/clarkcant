@@ -28,6 +28,9 @@ import type {
   CompositionSourceRows,
   ConnectionStatus,
   DecisionProviderId,
+  ImprovementsResponse,
+  SkillRevisionAnswer,
+  SkillRevisionRequest,
   DecisionProviderSelection,
   DecisionProviderView,
   GitObservationBinding,
@@ -59,7 +62,12 @@ import type {
   TimelineWindow,
   WebsiteReview,
   WidgetFixture,
+  WidgetDraftRead,
+  WidgetDraftWriteRequest,
+  PinRefreshAnswer,
 } from "@clarkcant/contracts";
+import { openNodeEventsSocket } from "./node-events-socket.ts";
+import { createNodeEvents, type NodeEvents } from "./node-events.ts";
 
 import {
   desktopShotRequestSchema,
@@ -86,7 +94,7 @@ import {
   artifactRefSchema,
   attachmentRefSchema,
   type ArtifactRef,
-  type ApprovalStanding,
+  type ApprovalStanding, type GrantScope, type PermissionGrant,
   type AttachmentRef,
   composerSuggestionsResponseSchema,
   effectReconcileResponseSchema,
@@ -135,6 +143,7 @@ import {
   type SettingsTab,
   type Suggestion,
   type VoiceCapabilities,
+  type WidgetDevFixtures,
   type WidgetDevFolderForgetResult,
   type WidgetDevSessionCreate,
   type UnreadListingFields,
@@ -173,6 +182,7 @@ import {
   webSessionListSchema,
   webSignInCodeSchema,
   webSignInCodeStateSchema,
+  widgetDevFixturesSchema,
   widgetDevFolderForgetResultSchema,
   widgetDevSessionViewSchema,
   type NodeEnvironment,
@@ -180,6 +190,7 @@ import {
   type PairingList,
   type WebSessionView,
   type WebSignInCodeState,
+  type TableViewReport,
 } from "@clarkcant/contracts";
 import { JOB_LIST_LIMIT, browserTokenWireSchema, jobSnapshotWireSchema, type BrowserToken, type JobSnapshot, type TokenRequest } from "@clarkcant/widget-sdk";
 import { answerWidgetPerform } from "./frame-performs.ts";
@@ -256,6 +267,32 @@ export interface GatewayClientOptions {
    */
   session?: BrowserSession;
 }
+/**
+ * A tool result drawn by the tool's own MCP app (MCP Apps). The node serves the app in its sandbox document at `frame`,
+ * and each tool the app may call is a binding the node compiled for this view.
+ */
+export interface McpAppLiveResponse {
+  kind: "mcp-app";
+  instanceId: string;
+  revision: number;
+  title: string;
+  /** The result's text, shown when the app cannot run. */
+  textFallback: string;
+  /** Whose app this is. The name and source are known while the service that answered runs that code. */
+  package: { id: string; version?: string; name?: string; source?: string };
+  /** Null when the service that answered the call no longer runs that code. */
+  frame: { url: string; urlExpiresInMs?: number; urlExpiresAt?: number; document: string } | null;
+  app?: {
+    tool: { name: string; description?: string; inputSchema: Record<string, unknown> };
+    args: Record<string, unknown>;
+    result: { content: { type: "text"; text: string }[]; structuredContent?: Record<string, unknown> };
+    csp: { connectDomains: string[]; resourceDomains: string[] };
+    prefersBorder?: boolean;
+  };
+  /** `usesPress`: a call to it uses up the press it was made on (asking Clark, or a change to something). */
+  tools?: { name: string; actionBindingId: string; bindingDigest: string; usesPress?: boolean }[];
+}
+
 /** What a live composed surface resolves to right now. */
 /**
  * A widget that runs in its own frame.
@@ -321,6 +358,8 @@ export interface IsolatedFrameLiveResponse {
     label: string;
     effectCategory: string;
     bindingDigest: string;
+    /** A call to it uses up the press it was made on (asking Clark, or a change to something). */
+    usesPress?: boolean;
     /**
      * Present only on a binding that calls a service capability: the capability, and whether the registry says it can
      * run right now — false with the registry's own reason when the service is down, starting, or has no engine.
@@ -360,7 +399,7 @@ export interface IsolatedFrameLiveResponse {
  * A frame read with its grant's expiry in this client's clock (`urlExpiresAt`), counted from `sentAt`, the moment the
  * request went out: the node starts the grant's lifetime later than that, so the deadline can only be early, never late.
  */
-export function withFrameExpiry(live: IsolatedFrameLiveResponse, sentAt: number): IsolatedFrameLiveResponse {
+export function withFrameExpiry<Live extends IsolatedFrameLiveResponse | McpAppLiveResponse>(live: Live, sentAt: number): Live {
   if (live.frame === null || typeof live.frame.urlExpiresInMs !== "number") return live;
   return { ...live, frame: { ...live.frame, urlExpiresAt: sentAt + live.frame.urlExpiresInMs } };
 }
@@ -387,6 +426,8 @@ export interface LiveWidgetResponse {
   }[];
   sections: CompositionResponse["sections"];
   availability: Record<string, "live" | "missing" | "denied">;
+  /** Whether reading the view again can show something else: some part is drawn from records that change. */
+  followsRecords: boolean;
   revision: number;
   stateRevision: number;
   state: Record<string, unknown>;
@@ -520,7 +561,7 @@ export interface TimelineMessage {
    * Present when the host wrote this message itself so a turn could run (`MessageRecord.hostWritten`). Its text is
    * for the model; the transcript draws a quiet line from the host instead of the person's bubble.
    */
-  hostWritten?: { kind: string; version: number };
+  hostWritten?: { kind: string; version: number; cause?: string };
 }
 
 export interface TimelineInstance {
@@ -573,7 +614,7 @@ export interface Timeline {
   conversationId: string;
   cursor: number;
   messages: TimelineMessage[];
-  pins: { pinId: string; instanceId: string; displayMode: string; position: number; refreshPolicy: string }[];
+  pins: { pinId: string; instanceId: string; displayMode: string; position: number; refreshPolicy: string; fromShelf?: boolean }[];
   instances: TimelineInstance[];
   /** The authoritative staleness and capture identity, which the message document cannot carry. */
   snapshots: TimelineSnapshotView[];
@@ -618,6 +659,8 @@ export interface CompositionResponse {
       /** The rows of the surface's own tables this part shows. */
       rowsFrom?: PartRows;
       textAlternative: string;
+      statedAt?: string;
+      valuesFrom?: "given" | "sample";
     }[];
     initialState: { period: "week" | "month"; selectedDate?: string; timezone: string };
     actions: { actionBindingId: string; sectionId: string; label: string; kind: string; effectCategory: string; operation?: string }[];
@@ -639,6 +682,8 @@ export interface CompositionResponse {
     dataRefs: string[];
     rows?: Record<string, unknown>[];
     textAlternative: string;
+    statedAt?: string;
+    valuesFrom?: "given" | "sample";
   }[];
   capturedAt: string | null;
   byteSize: number;
@@ -733,6 +778,14 @@ export interface ControlSessionView {
 }
 
 /** An installed package, as the node reports it. */
+export interface PackageSignalSourceView {
+  id: string;
+  /** The path on the node the sender delivers to. */
+  path: string;
+  topics: readonly string[];
+  ready: boolean;
+}
+
 export interface InstalledPackageView {
   packageId: string;
   version: string;
@@ -742,6 +795,10 @@ export interface InstalledPackageView {
   source: { sourceTier: string; rationale: string; artifactUrl: string };
   /** The strongest lane among the package's facets: a package is as trusted as its least isolated part. */
   lane: "isolated-ui" | "service" | "declarative" | "trusted-native";
+  /** Parts it installed that the node does not load (skills, prompts, setup, drivers, voices). Absent when none. */
+  notLoaded?: readonly string[];
+  /** Event sources it declares and the node hosts. `ready` means the shared secret is saved. Absent when none. */
+  signalSources?: readonly PackageSignalSourceView[];
   consentedDigest?: string;
   /**
    * The frozen build input this generation was activated against, when there was one.
@@ -752,6 +809,10 @@ export interface InstalledPackageView {
   lock?: { ref: string; digest: string; coverage: string };
   /** The version a rollback would make active again; absent when no other version was ever active here. */
   previousVersion?: string;
+  /** The directory source it was installed from, when the node recorded one. */
+  directorySource?: { id: string; kind: string; label: string };
+  /** What the node can say beyond its record: its name, the id a directory lists it under, and a newer version. */
+  listing?: { displayName?: string; listingId: string; sourceId: string; update?: { version: string } };
   /**
    * The resource profile the package asked for and what this node decided. Absent when the node could not read the
    * package's manifest, which is not the same as the light profile.
@@ -796,6 +857,8 @@ export type ResourceProfileName = "interactive-light" | "interactive-heavy" | "m
 /** A package that was uninstalled here and can be restored without fetching anything. */
 export interface RestorablePackageView {
   packageId: string;
+  /** The name a directory lists it under, when one still does. */
+  displayName?: string;
   version: string;
   digest: string;
   uninstalledAt: string;
@@ -839,6 +902,11 @@ export interface InstalledWidgetRead {
   facetId: string;
   definition: WidgetDefinition;
   fixtures: WidgetFixture[];
+  /**
+   * How this node can put it into a conversation: at once, or through Clark because it needs a button bound to its
+   * package's service. Absent when it cannot be placed (it is not a frame widget, or its package is not running).
+   */
+  placement?: "direct" | "ask-clark";
 }
 
 /**
@@ -853,6 +921,11 @@ export type InstalledPackageRead =
       packageId: string;
       version: string;
       ok: true;
+      /** The identity the package is installed under, when it differs from the listed one (a path on this machine). */
+      installedAs?: string;
+      /** The package's own name. */
+      displayName?: string;
+      sourceKind?: "local" | "git" | "npm";
       widgets: InstalledWidgetRead[];
       /** Facets that did not parse, named rather than silently dropped. */
       problems: string[];
@@ -1190,6 +1263,8 @@ export class GatewayClient {
   readonly #packageListeners = new Set<() => void>();
   readonly #modelListeners = new Set<() => void>();
   readonly #credentialListeners = new Set<() => void>();
+  readonly #lostListeners = new Set<() => void>();
+  readonly #reconnectListeners = new Set<() => void>();
 
   /**
    * The workspace, its scenes and references to things on the node. Every write carries an id the node answers once, so
@@ -1217,6 +1292,28 @@ export class GatewayClient {
     this.#call(method, path, body, { signal: AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS) }),
   );
 
+  /**
+   * What the node says has changed, over one stream for the whole page (`use-node-events.ts`). Over the API socket, so
+   * pages and windows on one origin do not use up the browser's six HTTP connections (`node-events-socket.ts`).
+   */
+  readonly events: NodeEvents = createNodeEvents({
+    open: (cursor, signal) =>
+      openNodeEventsSocket({
+        nodeBaseUrl: this.#baseUrl,
+        token: this.#token,
+        cursor,
+        signal,
+        onUnauthenticated: this.#session?.onEnded,
+        onUnreachable: () => {
+          for (const listener of this.#lostListeners) listener();
+        },
+      }),
+    // A stream that drops is the first sign the node has gone, so the connection is checked at once.
+    onLost: () => {
+      for (const listener of this.#lostListeners) listener();
+    },
+  });
+
   readonly #appVersion: string | undefined;
   readonly #session: BrowserSession | undefined;
   /** The node's version as last asked: a lookup in flight, or one that answered. A failed lookup is never kept. */
@@ -1225,7 +1322,18 @@ export class GatewayClient {
   constructor(options: GatewayClientOptions) {
     this.#baseUrl = options.baseUrl.replace(/\/$/, "");
     this.#token = options.token;
-    const send = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    const transport = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    const send: typeof fetch = async (input, init) => {
+      try {
+        return await transport(input, init);
+      } catch (cause) {
+        // A request the caller gave up on says nothing about the node; one that could not arrive may.
+        if (cause instanceof TypeError || (cause instanceof Error && cause.name === "TimeoutError")) {
+          for (const listener of this.#lostListeners) listener();
+        }
+        throw cause;
+      }
+    };
     const session = options.session;
     this.#session = session;
     this.#fetch =
@@ -1237,6 +1345,28 @@ export class GatewayClient {
             return response;
           };
     this.#appVersion = options.appVersion;
+  }
+
+  /** Told of every request that did not reach the node, whatever sent it, so the connection can be checked at once. */
+  onRequestLost(listener: () => void): () => void {
+    this.#lostListeners.add(listener);
+    return () => {
+      this.#lostListeners.delete(listener);
+    };
+  }
+
+  /** Told when the node answers again after it did not, so what could not be read then is read now. */
+  onReconnect(listener: () => void): () => void {
+    this.#reconnectListeners.add(listener);
+    return () => {
+      this.#reconnectListeners.delete(listener);
+    };
+  }
+
+  /** Called by whatever watches the connection (`useConnectionStatus`). */
+  noteReconnected(): void {
+    this.events.retry();
+    for (const listener of this.#reconnectListeners) listener();
   }
 
   /** The desktop bridge may still be handing over this window’s session. Only the node can authenticate it. */
@@ -1500,8 +1630,8 @@ export class GatewayClient {
    * it would render whatever an older or newer node happened to send. A node that answers with a shape this build
    * does not know is an error here, which the caller turns into the fallback chips - not a broken first screen.
    */
-  async suggestions(): Promise<Suggestion[]> {
-    const body = await this.#call<unknown>("GET", "/suggestions");
+  async suggestions(language?: "vi" | "en"): Promise<Suggestion[]> {
+    const body = await this.#call<unknown>("GET", language === undefined ? "/suggestions" : `/suggestions?language=${language}`);
     // Read known fields strictly and tolerate additions. Conversation navigation checks the offered identity
     // again before opening it. Other chips send the node's text.
     const envelope = readNodeView(suggestionsResponseSchema, { ...(isRecord(body) ? body : {}), items: [] });
@@ -1599,6 +1729,10 @@ export class GatewayClient {
       onDone: (result: SendMessageResult) => void;
       /** What the message was taken to point at, for the screen to show. */
       onTargets?: (marks: Pick<TurnTargets, "state" | "targets">) => void;
+      /**
+       * Stops listening to the reply. It never cancels the request: the node has the message once it was sent, and it
+       * goes on answering and storing it. Only the reading ends, and the connection is released.
+       */
       signal?: AbortSignal;
     },
     options: MessageOptions = {},
@@ -1616,7 +1750,6 @@ export class GatewayClient {
         [WIDGET_PERFORM_HEADER]: String(WIDGET_PERFORM_VERSION),
       },
       body: JSON.stringify(messageBody(conversationId, text, options)),
-      ...(listeners.signal === undefined ? {} : { signal: listeners.signal }),
     });
 
     if (!response.ok) {
@@ -1640,12 +1773,19 @@ export class GatewayClient {
     let buffer = "";
     let finished = false;
 
+    const signal = listeners.signal;
+    const leave = (): void => void reader.cancel().catch(() => undefined);
+    if (signal?.aborted === true) leave();
+    else signal?.addEventListener("abort", leave, { once: true });
+
     for (;;) {
       const chunk = await reader.read().catch((cause: unknown): never => {
-        if (listeners.signal?.aborted === true) throw cause;
+        if (signal?.aborted === true) throw cause;
         // The node took the message before the connection dropped, which "it never reached the node" would deny.
         throw new GatewayError(response.status, "STREAM_INCOMPLETE", "the connection dropped before the answer was finished");
       });
+      // Nothing that arrives after the caller left is acted on.
+      signal?.throwIfAborted();
       if (chunk.done) break;
       buffer += decoder.decode(chunk.value, { stream: true });
       const parsed = parseSseChunk(buffer);
@@ -1763,6 +1903,29 @@ export class GatewayClient {
 
   unpin(conversationId: string, pinId: string): Promise<{ removed: boolean; timeline: Timeline }> {
     return this.#call("DELETE", `/conversations/${conversationId}/pins/${pinId}`);
+  }
+
+  setPinDisplayMode(conversationId: string, pinId: string, displayMode: "compact" | "expanded"): Promise<{ timeline: Timeline }> {
+    return this.#call("PUT", `/conversations/${conversationId}/pins/${pinId}/display-mode`, { displayMode });
+  }
+
+  setPinRefreshPolicy(conversationId: string, pinId: string, refreshPolicy: "on-open" | "bounded-interval"): Promise<{ timeline: Timeline }> {
+    return this.#call("PUT", `/conversations/${conversationId}/pins/${pinId}/refresh-policy`, { refreshPolicy });
+  }
+
+  /** Asked before a pinned view reads itself again on its own; the node holds the bound. */
+  refreshPin(conversationId: string, pinId: string): Promise<PinRefreshAnswer> {
+    return this.#call("POST", `/conversations/${conversationId}/pins/${pinId}/refresh`, {});
+  }
+
+  /** One thing done to a skill kept under revisions; the person's own buttons. */
+  actOnSkillRevision(request: SkillRevisionRequest): Promise<SkillRevisionAnswer> {
+    return this.#call("POST", "/skill-revisions", request);
+  }
+
+  /** What keeps going wrong and what might help, worked out by the node when asked. */
+  improvements(): Promise<ImprovementsResponse> {
+    return this.#call("GET", "/improvements");
   }
 
   capabilities(): Promise<{ capabilities: { ref: string; summary: string; usable: boolean; blockedReason?: string }[] }> {    return this.#call("GET", "/capabilities");
@@ -2078,7 +2241,6 @@ export class GatewayClient {
   tools(): Promise<{
     self: { name: string; label: string; description: string }[];
     agent: { name: string; label: string; description: string }[];
-    agentNote?: string;
   }> {
     return this.#call("GET", "/tools");
   }
@@ -2210,10 +2372,30 @@ export class GatewayClient {
    * that was displayed, so a payload that changed between display and decision is refused rather than
    * executed. This is the only route that can start a command, and it takes a decision from a user.
    */
+  /** Whether an emergency stop is still holding new work back. */
+  stopState(): Promise<{ stopped: boolean; requestedAt?: string }> {
+    return this.#call("GET", "/stop");
+  }
+
+  /** Lets new work start again after an emergency stop. Nothing that was stopped is restarted. */
+  resumeAfterStop(): Promise<{ stopped: boolean; resumed: boolean }> {
+    return this.#call("POST", "/stop/resume");
+  }
+
+  /** The permissions the person asked to have remembered. */
+  permissionGrants(): Promise<{ grants: PermissionGrant[] }> {
+    return this.#call("GET", "/permission-grants");
+  }
+
+  /** Takes one back. The next effect it covered asks again. */
+  revokePermissionGrant(grantId: string): Promise<unknown> {
+    return this.#call("DELETE", `/permission-grants/${encodeURIComponent(grantId)}`);
+  }
+
   async decideApproval(
     conversationId: string,
     approvalId: string,
-    decision: { decision: "granted" | "denied"; digest: string; standing?: ApprovalStanding },
+    decision: { decision: "granted" | "denied"; digest: string; standing?: ApprovalStanding; remember?: GrantScope; note?: string },
   ): Promise<{ decision: string; timeline: Timeline; outcome?: string }> {
     const answered = await this.#call<{ decision: string; timeline: Timeline; outcome?: string; perform?: unknown }>(
       "POST",
@@ -2331,15 +2513,15 @@ export class GatewayClient {
   async liveWidget(
     conversationId: string,
     instanceId: string,
-  ): Promise<LiveWidgetResponse | IsolatedFrameLiveResponse> {
+  ): Promise<LiveWidgetResponse | IsolatedFrameLiveResponse | McpAppLiveResponse> {
     // Read before the request goes out: the node starts the grant's lifetime later than this, so a deadline counted
     // from here can only be early, never late.
     const sentAt = Date.now();
-    const live = await this.#call<LiveWidgetResponse | IsolatedFrameLiveResponse>(
+    const live = await this.#call<LiveWidgetResponse | IsolatedFrameLiveResponse | McpAppLiveResponse>(
       "GET",
       `/conversations/${conversationId}/widgets/${instanceId}/live`,
     );
-    return live.kind === "isolated-frame" ? withFrameExpiry(live, sentAt) : live;
+    return live.kind === "composition" ? live : withFrameExpiry(live, sentAt);
   }
 
   /** The immutable presentation a message captured. Never carries an action binding. */
@@ -2352,6 +2534,13 @@ export class GatewayClient {
    */
   startSession(conversationId: string, text: string): Promise<StartSessionResponse> {
     return this.#call("POST", `/conversations/${conversationId}/start-session`, { text });
+  }
+
+  /** Sends a message that was not sent again, on the model its recovery card offered, for that turn only. */
+  retryWithModel(conversationId: string, messageId: string, model: { provider: string; id: string }): Promise<{ timeline: Timeline }> {
+    return this.#call("POST", `/conversations/${conversationId}/messages/${encodeURIComponent(messageId)}/retry-with-model`, model, {
+      headers: { [COMPOSER_SURFACE_HEADER]: "composer" },
+    });
   }
 
   snapshotPresentation(conversationId: string, snapshotId: string): Promise<SnapshotPresentationResponse> {
@@ -2374,6 +2563,8 @@ export class GatewayClient {
       expectedBindingDigest: string;
       input: Record<string, unknown>;
       invocationId: string;
+      /** The name of the press the page saw the person make inside a frame, for that frame's call. */
+      framePress?: string;
     },
     options: { keepalive?: boolean } = {},
   ): Promise<ActionInvocationResult> {
@@ -2413,6 +2604,21 @@ export class GatewayClient {
       { instanceId, ...invocation, variant: "view-state" },
       options.keepalive === true ? { keepalive: true } : {},
     );
+  }
+
+  /** What this person typed into a note or form and has not saved or sent. */
+  readWidgetDraft(conversationId: string, instanceId: string): Promise<WidgetDraftRead> {
+    return this.#call("GET", `/conversations/${conversationId}/widgets/${instanceId}/draft`);
+  }
+
+  /** Keep or drop that draft. A newer one written elsewhere is refused with `DRAFT_CHANGED` and the one the node holds. */
+  writeWidgetDraft(
+    conversationId: string,
+    instanceId: string,
+    request: WidgetDraftWriteRequest,
+    options: { keepalive?: true } = {},
+  ): Promise<{ version: number }> {
+    return this.#call("PUT", `/conversations/${conversationId}/widgets/${instanceId}/draft`, request, options);
   }
 
   /**
@@ -2482,7 +2688,7 @@ export class GatewayClient {
 
   /** What a coding agent changed, against the project folder as it is now. */
   async readAgentChanges(taskId: string, binding: GitObservationBinding, signal: AbortSignal): Promise<CodingAgentChangesResponse> {
-    return codingAgentChangesResponseSchema.parse(await this.#agentChanges(taskId, "", codingAgentChangesRequestSchema.parse({ version: 1, binding }), signal));
+    return codingAgentChangesResponseSchema.parse(await this.#agentChanges(taskId, "", codingAgentChangesRequestSchema.parse({ version: 2, binding }), signal));
   }
 
   /** Put the revision that was shown into the project folder, all of it or the files named. */
@@ -2761,7 +2967,13 @@ export class GatewayClient {
   decideInstallApproval(
     approval: { approvalId: string; operationDigest: string },
     decision: "granted" | "denied",
-  ): Promise<{ decision: "granted" | "denied"; installed?: { packageId: string; version: string }; generationId?: string }> {
+  ): Promise<{
+    decision: "granted" | "denied";
+    installed?: { packageId: string; version: string };
+    generationId?: string;
+    pendingCapabilities?: readonly { ref: string; approvalId: string }[];
+    deniedCapabilities?: readonly string[];
+  }> {
     return this.#changedPackages(
       this.#call("POST", `/packages/approvals/${encodeURIComponent(approval.approvalId)}/decision`, {
         decision,
@@ -2779,6 +2991,19 @@ export class GatewayClient {
    */
   packageWidgets(): Promise<{ packages: InstalledPackageRead[] }> {
     return this.#call("GET", "/packages/widgets");
+  }
+
+  /**
+   * Put an installed package's widget into a conversation, as a new message holding it: the same placement Clark makes.
+   * `requestId` names this press, so a retry after a lost answer places nothing twice.
+   */
+  placeWidget(input: {
+    conversationId: string;
+    widgetId: string;
+    packageId: string;
+    requestId: string;
+  }): Promise<{ conversationId: string; messageId: string; instanceId: string }> {
+    return this.#call("POST", "/packages/widgets/place", input);
   }
 
   /**
@@ -2805,6 +3030,9 @@ export class GatewayClient {
     generationId?: string;
     /** What the node actually checked. `digest-only` means the plan was bound to a published digest. */
     verified?: string;
+    /** Permissions the package asked for that it runs without: waiting in the inbox, or refused by the policy. */
+    pendingCapabilities?: readonly { ref: string; approvalId: string }[];
+    deniedCapabilities?: readonly string[];
   }> {
     return this.#changedPackages(
       this.#call("POST", "/packages/install", {
@@ -2819,6 +3047,13 @@ export class GatewayClient {
   /** A live widget authoring session: its newest build, what runs, and whether that is the last good build. */
   async widgetDevSession(sessionId: string): Promise<WidgetDevSessionRead> {
     return this.#readDevSession(this.#call("GET", `/widget-dev/sessions/${encodeURIComponent(sessionId)}`));
+  }
+
+  /** The running build's fixtures, for previewing the widget's states beside it. */
+  async widgetDevFixtures(sessionId: string): Promise<WidgetDevFixtures> {
+    const read = widgetDevFixturesSchema.safeParse(await this.#call("GET", `/widget-dev/sessions/${encodeURIComponent(sessionId)}/fixtures`));
+    if (!read.success) throw await this.#unreadable(read.error);
+    return read.data;
   }
 
   /** Start developing the package in a folder on the node, placed in `conversationId` once a build of it runs. */
@@ -2882,6 +3117,19 @@ export class GatewayClient {
     }
     const blob = await response.blob();
     return URL.createObjectURL(blob);
+  }
+
+  /** Tell the node how a table is being looked at: its order, search, filters, page and selected rows, never rows. */
+  async reportTableView(conversationId: string, instanceId: string, tableView: TableViewReport): Promise<void> {
+    const response = await this.#fetch(
+      `${this.#baseUrl}/conversations/${encodeURIComponent(conversationId)}/widgets/${encodeURIComponent(instanceId)}/semantic`,
+      {
+        method: "POST",
+        headers: { authorization: `Bearer ${this.#token}`, "content-type": "application/json" },
+        body: JSON.stringify({ tableView }),
+      },
+    );
+    if (!response.ok) throw new GatewayError(response.status, "TABLE_VIEW_REFUSED", "the table view could not be reported");
   }
 
   /**
@@ -3425,21 +3673,27 @@ export class GatewayClient {
    * on this side of the wire.
    */
   async putCredential(input: {
+    /** The form the values were typed on, so the node can refuse one that is no longer for the package it names. */
+    requestId?: string;
     fields: { name: string; value: string; kind?: string; description?: string; consumer?: string }[];
   }): Promise<{ names: string[] }> {
     return this.#changingCredentials(this.#storeCredential(input));
   }
 
   async #storeCredential(input: {
+    requestId?: string;
     fields: { name: string; value: string; kind?: string; description?: string; consumer?: string }[];
   }): Promise<{ names: string[] }> {
     const response = await this.#fetch(`${this.#baseUrl}/credentials`, {
       method: "POST",
       headers: { authorization: `Bearer ${this.#token}`, "content-type": "application/json" },
-      body: JSON.stringify({ fields: input.fields }),
+      body: JSON.stringify({ requestId: input.requestId, fields: input.fields }),
     });
     if (!response.ok) {
-      throw new GatewayError(response.status, "CREDENTIAL_REFUSED", "that credential was not stored");
+      // Only the node's code is read: nothing about a request that carried a value is passed on in words.
+      const refused = (await response.json().catch(() => undefined)) as { code?: unknown } | undefined;
+      const code = typeof refused?.code === "string" ? refused.code : "CREDENTIAL_REFUSED";
+      throw new GatewayError(response.status, code, "that credential was not stored");
     }
     const body = (await response.json()) as { names?: unknown };
     return {
@@ -3810,6 +4064,10 @@ export class GatewayClient {
    * Stop one piece of work by the id a listing showed: a background request, a command the model ran, or a task
    * worker. The same stop the agent's `stop_work` reaches, so a button and a sentence end the same way.
    */
+  setAutomationState(intentId: string, state: "active" | "paused" | "removed"): Promise<{ intentId: string; state: string }> {
+    return this.#call("POST", `/automations/${encodeURIComponent(intentId)}/state`, { state });
+  }
+
   cancelWork(workId: string): Promise<{ workId: string; outcome: "requested" | "stopped" | "dequeued" | "already-ended" }> {
     return this.#call("POST", `/work/${encodeURIComponent(workId)}/cancel`, {});
   }

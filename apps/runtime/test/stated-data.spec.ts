@@ -9,6 +9,7 @@ import {
   MAX_STATED_DATASETS,
   MAX_STATED_ROWS,
   bindStatedRefs,
+  discardStatedDataset,
   keepStatedDataset,
   readStatedData,
   type StatedDatasetInput,
@@ -55,6 +56,12 @@ describe("reading stated rows", () => {
     expect(read.ok ? "" : read.problem).toContain(problem);
   });
 
+  it("takes an empty list that says its columns, so a table can start blank", () => {
+    expect(readStatedData({ s: { columns: ["name", "price"], rows: [] } })).toEqual({ ok: true, datasets: [{ name: "s", columns: ["name", "price"], rows: [] }] });
+    expect(readStatedData({ s: { columns: ["name", "name"], rows: [] } }).ok).toBe(false);
+    expect(readStatedData({ s: { columns: ["__proto__"], rows: [] } }).ok).toBe(false);
+  });
+
   it("refuses more datasets and more rows than a tool call should carry", () => {
     const many = Object.fromEntries(
       Array.from({ length: MAX_STATED_DATASETS + 1 }, (_, i) => [`d${String(i)}`, { rows: [{ a: 1 }] }]),
@@ -83,6 +90,21 @@ describe("binding a stated name to the kept dataset", () => {
 });
 
 describe("keeping stated rows", () => {
+  it("removes rows that were kept for a view that was not made, and only the person's own", () => {
+    const db = openDatabase({ path: ":memory:", enableWal: false });
+    migrate(db);
+    try {
+      const deps = { db, nodeId: "n1", newId: () => "dataset_stated", now: () => "2026-10-08T00:00:00.000Z" as Instant };
+      const datasetId = keepStatedDataset(deps, { principalId: "p_owner", dataset: { name: "scores", columns: ["a"], rows: [{ a: 1 }] } });
+      discardStatedDataset(deps, { principalId: "p_someone_else", datasetId });
+      expect(getDatasetForPrincipal(db, datasetId, "p_owner")).toBeDefined();
+      discardStatedDataset(deps, { principalId: "p_owner", datasetId });
+      expect(getDatasetForPrincipal(db, datasetId, "p_owner")).toBeUndefined();
+    } finally {
+      db.close();
+    }
+  });
+
   it("saves them for the person as saved data, never live and never sample", () => {
     const db = openDatabase({ path: ":memory:", enableWal: false });
     migrate(db);
@@ -115,7 +137,10 @@ class RecordingAdapter extends FakePiAdapter {
 const PRINCIPAL: Principal = { principalId: "p_owner" as Principal["principalId"], kind: "user", nodeId: "n1" as Principal["nodeId"] };
 const ENV = { CC_MODEL_PROVIDER: "test-provider", CC_MODEL_ID: "test-model" } satisfies NodeJS.ProcessEnv;
 
-async function chartTool(keep?: (input: StatedDatasetInput) => string) {
+async function chartTool(
+  keep?: (input: StatedDatasetInput) => string,
+  options: { discard?: (input: { principalId: string; datasetId: string }) => void; refuses?: string } = {},
+) {
   const built: ViewRequest[] = [];
   const adapter = new RecordingAdapter({ script: ["ok"] });
   const turn = await createModelTurn({
@@ -127,6 +152,7 @@ async function chartTool(keep?: (input: StatedDatasetInput) => string) {
         id: "canvas.bar@1",
         label: "Bar chart",
         build: (input) => {
+          if (options.refuses !== undefined) throw new Error(options.refuses);
           built.push(input);
           return { type: "evidence", kind: "test-output", summary: "chart", verdict: "verified" };
         },
@@ -134,6 +160,7 @@ async function chartTool(keep?: (input: StatedDatasetInput) => string) {
     ],
     datasetRefs: () => ["dataset_fixture_usage"],
     ...(keep === undefined ? {} : { keepStatedDataset: keep }),
+    ...(options.discard === undefined ? {} : { discardStatedDataset: options.discard }),
   });
   await turn!.answer({ conversationId: "c1" as ConversationId, principal: PRINCIPAL, text: "so sánh", messageId: "msg_1" });
   return { tool: (adapter.briefs[0]!.customTools ?? [])[0]!, built };
@@ -182,6 +209,36 @@ describe("show_view draws rows the model passes", () => {
     expect(built).toEqual([]);
   });
 
+  it("refuses a chart over no rows before keeping anything", async () => {
+    const kept: StatedDatasetInput[] = [];
+    const { tool, built } = await chartTool((input) => {
+      kept.push(input);
+      return "dataset_kept";
+    });
+    const result = await tool.execute({ view: "canvas.bar@1", props: { datasetRef: "bench" }, data: { bench: { columns: ["model", "score"], rows: [] } } });
+    expect(result.text).toContain("only a table in props.tables can start empty");
+    expect(kept).toEqual([]);
+    expect(built).toEqual([]);
+  });
+
+  it.each([
+    ["given without a datasetRef", { series: ["score"] }, ["bench"], "data.bench is unused"],
+    ["beside a datasetRef that names something else", { datasetRef: "dataset_fixture_usage" }, ["bench"], "data.bench is unused"],
+    ["under a second name nothing uses", { datasetRef: "bench" }, ["bench", "extra"], "data.extra is unused"],
+  ])("refuses rows %s, keeping and drawing nothing", async (_label, props, names, problem) => {
+    const kept: StatedDatasetInput[] = [];
+    const { tool, built } = await chartTool((input) => {
+      kept.push(input);
+      return "dataset_kept";
+    });
+    const data = Object.fromEntries(names.map((name) => [name, { rows: [{ score: 1 }] }]));
+    const result = await tool.execute({ view: "canvas.bar@1", props, data });
+    expect(result.text).toContain(`was not shown: ${problem}`);
+    expect(result.text).not.toContain("drawn from");
+    expect(kept).toEqual([]);
+    expect(built).toEqual([]);
+  });
+
   it("refuses a layout on a standalone chart before keeping any rows", async () => {
     const kept: StatedDatasetInput[] = [];
     const { tool, built } = await chartTool((input) => {
@@ -204,6 +261,30 @@ describe("show_view draws rows the model passes", () => {
     });
     const result = await tool.execute({ view: "canvas.bar@1", props: { datasetRef: "bench" }, data: { bench: { rows: [{ a: 1 }] } } });
     expect(result.text).toContain("could not be kept: disk full");
+    expect(built).toEqual([]);
+  });
+
+  it("removes the rows it kept when the view then cannot be built", async () => {
+    const discarded: { principalId: string; datasetId: string }[] = [];
+    const { tool } = await chartTool(() => "dataset_kept", { discard: (input) => discarded.push(input), refuses: "no such series" });
+    const result = await tool.execute({ view: "canvas.bar@1", props: { datasetRef: "bench" }, data: { bench: { rows: [{ a: 1 }] } } });
+    expect(result.text).toContain("could not be built: no such series");
+    expect(discarded).toEqual([{ principalId: "p_owner", datasetId: "dataset_kept" }]);
+  });
+
+  it("refuses a second set named deeper in the props, where a standalone view reads nothing", async () => {
+    const kept: StatedDatasetInput[] = [];
+    const { tool, built } = await chartTool((input) => {
+      kept.push(input);
+      return "dataset_kept";
+    });
+    const result = await tool.execute({
+      view: "canvas.bar@1",
+      props: { datasetRef: "first", other: { datasetRef: "second" } },
+      data: { first: { rows: [{ a: 1 }] }, second: { rows: [{ a: 2 }] } },
+    });
+    expect(result.text).toContain("data.second is unused");
+    expect(kept).toEqual([]);
     expect(built).toEqual([]);
   });
 

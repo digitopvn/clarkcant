@@ -1,13 +1,14 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
-import { inboxTargetSchema, parseInboxNotificationsPreference, type InboxNotificationsPreference } from "@clarkcant/contracts";
+import { inboxTargetSchema, parseInboxNotificationsPreference, type InboxNotificationsPreference, type WaitingItem } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "../api.ts";
 import { desktopBridge, hasDesktopChrome } from "../desktop-compact.ts";
 import type { WindowModeAttribute } from "../input-modality.ts";
 import type { MessageKey } from "../i18n/messages.ts";
+import { useNodeEvents } from "../use-node-events.ts";
 import { classifyDesktopNotifyResult, recordDesktopNotifyStatus } from "./desktop-notify-status.ts";
-import { decideInboxNotifications, notificationName, stillToTell, type InboxNotifyCandidate } from "./inbox-notify-decide.ts";
+import { NEAR_EXPIRY_MS, decideInboxNotifications, notificationName, stillToTell, type InboxNotifyCandidate } from "./inbox-notify-decide.ts";
 import { waitingKey } from "./inbox-model.ts";
 
 /**
@@ -17,16 +18,15 @@ import { waitingKey } from "./inbox-model.ts";
  * platform gets, whether the document currently has focus, and the two ways a click can open the inbox. The
  * decision of *whether* to notify stays in the pure module so it can be tested without any of this.
  *
- * This runs its own 5-second poll rather than sharing the header mark's `/inbox/summary` one: the mark only
- * ever needs two counts, and deciding a notification needs the full waiting/notice lists and the stored
- * preference, which `/inbox/summary` does not carry. The `/inbox` read runs even while no channel could deliver
+ * This reads for itself rather than sharing the header mark's `/inbox/summary`: the mark only ever needs two
+ * counts, and deciding a notification needs the full waiting/notice lists and the stored preference, which
+ * `/inbox/summary` does not carry. It reads when the node says the inbox changed (`useNodeEvents`), and keeps a
+ * hidden page's event stream open only while a notification could be shown. The `/inbox` read runs even while no channel could deliver
  * (no granted web permission, or both channels off): the set of ids already seen has to keep tracking what the
  * person could already see in the app, or turning notifications on mid-session would either flood them with
  * everything that arrived while it was off, or — re-seeding at that moment instead — silently swallow whatever
  * lands in the seconds right after they turned it on.
  */
-
-const POLL_INTERVAL_MS = 5000;
 
 interface NotifyState {
   initialized: boolean;
@@ -95,12 +95,17 @@ export interface UseInboxNotificationsInput {
    * conversation that is open reads itself again rather than waiting for a reload.
    */
   onNoticesArrived?: (conversationIds: readonly string[]) => void;
+  /**
+   * Everything waiting for the person, on every poll. A state rather than an arrival, so a conversation that could not
+   * show a card yet (a reply being written, a read that failed) is told again by the next poll.
+   */
+  onWaiting?: (waiting: readonly WaitingItem[]) => void;
   /** The person's other screens: which of the notices that arrived are this one's to show, and whether it could. */
   screens?: { tells: (notices: readonly string[]) => Promise<readonly string[]>; canNotify: RefObject<boolean> };
 }
 
 /**
- * Polls the inbox and the stored preference at the same cadence the header mark uses, and delivers whatever
+ * Reads the inbox and the stored preference whenever the inbox changes, and delivers whatever
  * `decideInboxNotifications` says is new.
  *
  * The first poll after mount only seeds what already exists — nothing notifies for a backlog that predates
@@ -113,6 +118,7 @@ export function useInboxNotifications({
   windowMode,
   onOpenInbox,
   onNoticesArrived,
+  onWaiting,
   screens,
 }: UseInboxNotificationsInput): void {
   const stateRef = useRef<NotifyState>({ initialized: false, knownIds: new Set(), remindedNearExpiryIds: new Set() });
@@ -120,6 +126,8 @@ export function useInboxNotifications({
   onOpenInboxRef.current = onOpenInbox;
   const onNoticesArrivedRef = useRef(onNoticesArrived);
   onNoticesArrivedRef.current = onNoticesArrived;
+  const onWaitingRef = useRef(onWaiting);
+  onWaitingRef.current = onWaiting;
   const screensRef = useRef(screens);
   screensRef.current = screens;
   const windowModeRef = useRef(windowMode);
@@ -138,124 +146,134 @@ export function useInboxNotifications({
     return () => unsubscribe();
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    // A poll still in flight when the timer fires again is skipped rather than started twice: two polls racing
-    // over the same `stateRef.current.knownIds` could each read it before the other's write lands, and the
-    // slower one's write would silently undo whatever the faster one just added.
-    let inFlight = false;
+  const [remindAt, setRemindAt] = useState<number>();
+  // Whether a notification could be shown now, which is what keeps a hidden page listening.
+  const canTell = useRef(false);
 
-    const deliver = (candidate: InboxNotifyCandidate, preference: InboxNotificationsPreference): void => {
-      if (hasDesktopChrome()) {
-        if (!preference.os) return;
-        const bridge = desktopBridge();
-        if (bridge?.notify === undefined) return;
-        // Not an app-level error, but kept so Settings can say why an OS toggle that is on shows nothing.
-        // Only the id travels with it: the payload passes through the operating system, and what the inbox shows for
-        // it is read from the node when it opens.
-        const target = inboxTargetOf(candidate.id);
-        bridge.notify({ title: candidate.title, body: candidate.body ?? "", ...(target === undefined ? {} : { target }) }).then(
-          (answer) => recordDesktopNotifyStatus(classifyDesktopNotifyResult(answer)),
-          () => recordDesktopNotifyStatus({ kind: "failed" }),
+  const deliver = (candidate: InboxNotifyCandidate, preference: InboxNotificationsPreference): void => {
+    if (hasDesktopChrome()) {
+      if (!preference.os) return;
+      const bridge = desktopBridge();
+      if (bridge?.notify === undefined) return;
+      // Not an app-level error, but kept so Settings can say why an OS toggle that is on shows nothing.
+      // Only the id travels with it: the payload passes through the operating system, and what the inbox shows for
+      // it is read from the node when it opens.
+      const target = inboxTargetOf(candidate.id);
+      bridge.notify({ title: candidate.title, body: candidate.body ?? "", ...(target === undefined ? {} : { target }) }).then(
+        (answer) => recordDesktopNotifyStatus(classifyDesktopNotifyResult(answer)),
+        () => recordDesktopNotifyStatus({ kind: "failed" }),
+      );
+      return;
+    }
+
+    if (!preference.web) return;
+    const NotificationApi = webNotificationApi();
+    if (NotificationApi === undefined || NotificationApi.permission !== "granted") return;
+    try {
+      // `tag` is the same id `decideInboxNotifications` already tracks: a second notification for the same
+      // waiting item or notice replaces the first tab's copy instead of stacking one per open tab, and
+      // `renotify` re-alerts for the one case that id legitimately fires twice — the near-expiry reminder.
+      const options: WebNotificationOptions = { tag: candidate.id, renotify: candidate.reason === "near-expiry" };
+      if (candidate.body !== undefined) options.body = candidate.body;
+      const shown = new NotificationApi(candidate.title, options);
+      shown.onclick = () => {
+        shown.close();
+        window.focus();
+        onOpenInboxRef.current(inboxTargetOf(candidate.id));
+      };
+    } catch {
+      // A browser that throws from the constructor (permission revoked mid-session, a platform quirk) is
+      // treated the same as one that silently drops it.
+    }
+  };
+
+
+  const poll = (live: () => boolean): Promise<void> =>
+    client
+      .preferences()
+      .then((preferencesAnswer) => {
+        const preference = parseInboxNotificationsPreference(
+          preferencesAnswer.preferences.find((entry) => entry.key === "inbox.notifications")?.value,
         );
-        return;
-      }
+        if (!live()) return undefined;
+        return client.inbox().then((inboxAnswer) => ({ preference, inboxAnswer }));
+      })
+      .then((result) => {
+        if (!live() || result === undefined) return;
+        const { preference, inboxAnswer } = result;
+        const among = screensRef.current;
+        const open = channelOpen(preference);
+        if (among !== undefined) among.canNotify.current = open;
+        if (canTell.current !== open) {
+          canTell.current = open;
+          client.events.review();
+        }
+        const state = stateRef.current;
+        onWaitingRef.current?.(inboxAnswer.waiting);
+        // Nothing is written when a waiting item comes close to expiring, so that moment is timed here.
+        const due = inboxAnswer.waiting
+          .map((item) => (item.expiresAt === undefined ? Number.NaN : Date.parse(item.expiresAt) - NEAR_EXPIRY_MS - Date.parse(inboxAnswer.readAt)))
+          .filter((ms) => ms > 0);
+        setRemindAt(due.length === 0 ? undefined : Date.now() + Math.min(...due));
 
-      if (!preference.web) return;
-      const NotificationApi = webNotificationApi();
-      if (NotificationApi === undefined || NotificationApi.permission !== "granted") return;
-      try {
-        // `tag` is the same id `decideInboxNotifications` already tracks: a second notification for the same
-        // waiting item or notice replaces the first tab's copy instead of stacking one per open tab, and
-        // `renotify` re-alerts for the one case that id legitimately fires twice — the near-expiry reminder.
-        const options: WebNotificationOptions = { tag: candidate.id, renotify: candidate.reason === "near-expiry" };
-        if (candidate.body !== undefined) options.body = candidate.body;
-        const shown = new NotificationApi(candidate.title, options);
-        shown.onclick = () => {
-          shown.close();
-          window.focus();
-          onOpenInboxRef.current(inboxTargetOf(candidate.id));
-        };
-      } catch {
-        // A browser that throws from the constructor (permission revoked mid-session, a platform quirk) is
-        // treated the same as one that silently drops it.
-      }
-    };
+        if (!state.initialized) {
+          for (const notice of inboxAnswer.notices) state.knownIds.add(`notice:${notice.noticeId}`);
+          for (const item of inboxAnswer.waiting) state.knownIds.add(waitingKey(item));
+          state.initialized = true;
+          return;
+        }
 
-    const poll = (): void => {
-      if (inFlight) return;
-      inFlight = true;
-      void client
-        .preferences()
-        .then((preferencesAnswer) => {
-          const preference = parseInboxNotificationsPreference(
-            preferencesAnswer.preferences.find((entry) => entry.key === "inbox.notifications")?.value,
-          );
-          if (cancelled) return undefined;
-          return client.inbox().then((inboxAnswer) => ({ preference, inboxAnswer }));
-        })
-        .then((result) => {
-          if (cancelled || result === undefined) return;
-          const { preference, inboxAnswer } = result;
-          const among = screensRef.current;
-          if (among !== undefined) among.canNotify.current = channelOpen(preference);
-          const state = stateRef.current;
-
-          if (!state.initialized) {
-            for (const notice of inboxAnswer.notices) state.knownIds.add(`notice:${notice.noticeId}`);
-            for (const item of inboxAnswer.waiting) state.knownIds.add(waitingKey(item));
-            state.initialized = true;
-            return;
+        const arrivedIn = new Set<string>();
+        for (const notice of inboxAnswer.notices) {
+          if (notice.conversationId !== undefined && !state.knownIds.has(`notice:${notice.noticeId}`)) {
+            arrivedIn.add(notice.conversationId);
           }
+        }
 
-          const arrivedIn = new Set<string>();
-          for (const notice of inboxAnswer.notices) {
-            if (notice.conversationId !== undefined && !state.knownIds.has(`notice:${notice.noticeId}`)) {
-              arrivedIn.add(notice.conversationId);
-            }
-          }
-
-          const now = new Date();
-          const decided = decideInboxNotifications({
-            preference,
-            notices: inboxAnswer.notices,
-            waiting: inboxAnswer.waiting,
-            knownIds: state.knownIds,
-            remindedNearExpiryIds: state.remindedNearExpiryIds,
-            now: inboxAnswer.readAt,
-            nowLocalMinutes: now.getHours() * 60 + now.getMinutes(),
-            documentHidden: isDocumentHidden(windowModeRef.current),
-            t: tRef.current,
-          });
-          state.knownIds = decided.seenIds;
-          state.remindedNearExpiryIds = decided.remindedNearExpiryIds;
-          if (decided.candidates.length > 0) {
-            // Every open screen found the same thing just now; the node says which one of them tells the person.
-            const arrived = decided.candidates.map(notificationName);
-            void (among?.tells(arrived) ?? Promise.resolve(arrived)).then(async (named) => {
-              const mine = decided.candidates.filter((candidate) => named.includes(notificationName(candidate)));
-              if (mine.length === 0 || cancelled) return;
-              // Waiting for another screen can take over a minute, and the person may have dealt with it there.
-              const inbox = among === undefined ? inboxAnswer : await client.inbox().catch(() => inboxAnswer);
-              if (!cancelled) for (const candidate of stillToTell(mine, inbox)) deliver(candidate, preference);
-            });
-          }
-          if (arrivedIn.size > 0) onNoticesArrivedRef.current?.([...arrivedIn]);
-        })
-        .catch(() => {
-          // A node that cannot answer this poll is not a reason to notify about nothing, or to crash the
-          // conversation surface — the next poll tries again.
-        })
-        .finally(() => {
-          inFlight = false;
+        const now = new Date();
+        const decided = decideInboxNotifications({
+          preference,
+          notices: inboxAnswer.notices,
+          waiting: inboxAnswer.waiting,
+          knownIds: state.knownIds,
+          remindedNearExpiryIds: state.remindedNearExpiryIds,
+          now: inboxAnswer.readAt,
+          nowLocalMinutes: now.getHours() * 60 + now.getMinutes(),
+          documentHidden: isDocumentHidden(windowModeRef.current),
+          t: tRef.current,
         });
-    };
+        state.knownIds = decided.seenIds;
+        state.remindedNearExpiryIds = decided.remindedNearExpiryIds;
+        if (decided.candidates.length > 0) {
+          // Every open screen found the same thing just now; the node says which one of them tells the person.
+          const arrived = decided.candidates.map(notificationName);
+          void (among?.tells(arrived) ?? Promise.resolve(arrived)).then(async (named) => {
+            const mine = decided.candidates.filter((candidate) => named.includes(notificationName(candidate)));
+            if (mine.length === 0 || !live()) return;
+            // Waiting for another screen can take over a minute, and the person may have dealt with it there.
+            const inbox = among === undefined ? inboxAnswer : await client.inbox().catch(() => inboxAnswer);
+            if (live()) for (const candidate of stillToTell(mine, inbox)) deliver(candidate, preference);
+          });
+        }
+        if (arrivedIn.size > 0) onNoticesArrivedRef.current?.([...arrivedIn]);
+      });
 
-    poll();
-    const timer = setInterval(poll, POLL_INTERVAL_MS);
+  useNodeEvents(client, {
+    topics: ["inbox.changed"],
+    load: poll,
+    whileHidden: () => canTell.current,
+  });
+  const pollRef = useRef(poll);
+  pollRef.current = poll;
+  useEffect(() => {
+    if (remindAt === undefined) return;
+    let waiting = true;
+    // A timer past 2^31 ms fires at once, and no approval lives that long.
+    // A node that cannot answer is not a reason to notify about nothing; the next change reads again.
+    const timer = setTimeout(() => void pollRef.current(() => waiting).catch(() => undefined), Math.min(Math.max(0, remindAt - Date.now()) + 50, 2 ** 31 - 1));
     return () => {
-      cancelled = true;
-      clearInterval(timer);
+      waiting = false;
+      clearTimeout(timer);
     };
-  }, [client]);
+  }, [remindAt]);
 }

@@ -66,8 +66,9 @@ export interface MeshTexts {
   /** It could not be started for a reason of the machine's own, which is in its log. */
   couldNotStart: string;
   alreadyStarted: string;
-  /** How a person who knows better may have work of unknown outcome run again. */
+  /** A repeat still depends on evidence from the executor. */
   stopToRepeat: string;
+  checkBeforeRepeating: (label: string) => string;
   /** It was stopped, or went on, while its machine was being asked. */
   noLongerWaiting: string;
   /** Asked to stop work on another machine when none is open there. */
@@ -209,9 +210,9 @@ const VI: MeshTexts = {
   nothingSaidYet: (label) => `${label} chưa báo gì về việc này.`,
   wentSilent: ({ label, work, last }) =>
     `${label} không còn trả lời trong khi giữ việc ${work}. ${last} ` +
-    "Tôi không gửi lại việc này và không chuyển nó sang dịch vụ hay máy khác, vì nó có thể đã chạy rồi.",
+    "Tui không gửi lại việc này và không chuyển nó sang dịch vụ hay máy khác, vì nó có thể đã chạy rồi.",
   silentTitle: (label) => `${label} không còn trả lời`,
-  silentChoices: "Bạn có thể đợi máy đó trở lại, bảo tôi hỏi lại nó, hoặc dừng việc.",
+  silentChoices: "Bạn có thể đợi máy đó trở lại, bảo tui hỏi lại nó, hoặc dừng việc.",
   answersAgain: (label, work, last) => `${label} đã trả lời lại về việc ${work}. ${last}`,
   reconciled: (label, outcome, message) =>
     `Đã đối chiếu với ${label}: ${outcome === "succeeded" ? "việc đã xong" : outcome === "failed" ? "việc không xong" : "việc đã dừng"}. ${message}`,
@@ -226,7 +227,8 @@ const VI: MeshTexts = {
   noSuchTask: "Không tìm thấy việc đó trên máy này.",
   couldNotStart: "Máy này không bắt đầu được việc đó, nên chưa có gì chạy.",
   alreadyStarted: "Việc này đã được bắt đầu rồi, nên không bắt đầu lần nữa.",
-  stopToRepeat: "Nếu bạn vẫn muốn chạy lại, hãy bảo tôi dừng việc đó trước rồi yêu cầu lại.",
+  stopToRepeat: "Nếu bạn vẫn muốn chạy lại, hãy bảo tui dừng việc đó trước. Tui cần máy kia xác nhận đã dừng và chưa gửi yêu cầu nào ra ngoài.",
+  checkBeforeRepeating: (label) => `Hãy kiểm tra việc gốc và biên nhận dịch vụ (nếu có) trên ${label}. Khi hai máy kết nối được với nhau, hãy bảo tui đối chiếu kết quả của việc đó.`,
   noLongerWaiting: "Việc đó không còn chờ được giao nữa, nên không có gì được gửi thêm.",
   nothingToStop: "Không có việc nào trên máy khác để dừng.",
 };
@@ -378,7 +380,8 @@ const EN: MeshTexts = {
   noSuchTask: "That work was not found on this machine.",
   couldNotStart: "This machine could not start it, so nothing has run.",
   alreadyStarted: "This was already started, so it is not started again.",
-  stopToRepeat: "If you still want it run again, tell me to stop that work first and then ask again.",
+  stopToRepeat: "If you still want it run again, tell me to stop that work first. I need confirmation that it stopped and sent no external requests.",
+  checkBeforeRepeating: (label) => `Check the original task and any service receipts on ${label}. Once the machines can reach each other, ask me to check that task again.`,
   noLongerWaiting: "That work is no longer waiting to be handed over, so nothing more was sent.",
   nothingToStop: "There is no work on another machine to stop.",
 };

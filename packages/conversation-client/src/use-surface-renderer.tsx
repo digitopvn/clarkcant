@@ -1,5 +1,16 @@
 import type { MessageKey } from "./i18n/messages.ts";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
+import {
+  cloneElement,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+  type ReactElement,
+  type RefAttributes,
+  type RefObject,
+} from "react";
 
 import {
   CALENDAR_ID,
@@ -20,8 +31,12 @@ import {
   MAP_ID,
   MAP_SELECT_OPERATION,
   MAP_VIEW_OPERATION,
+  DRAFT_WIDGET_IDS,
+  NOTE_ID,
+  NOTE_SAVE_OPERATION,
   XY_CHART_KIND,
   XY_CHART_VIEW_OPERATION,
+  randomUuid,
 } from "@clarkcant/contracts";
 
 import {
@@ -40,11 +55,15 @@ import { type ArtifactFileHost, type MapTileHost, resolveRenderer, toRendererDat
 import { createStateOnlyWriter, type StateOnlyWriter } from "./state-only-writes.ts";
 import { tableExportRequestFrom } from "./table-model.ts";
 import { pageForInstance } from "./timeline-window.ts";
+import { DraftedWidget } from "./widget-draft-surface.tsx";
+import { draftStoreFor, type HeldDraft } from "./widget-drafts.ts";
 import { desktopDialogLabels } from "./artifact-messages.ts";
 import { downloadBlob, saveForPerson } from "./download.ts";
 import { capturedCompositionData } from "./composition/composition-view.ts";
+import { tableViewReporterFor } from "./table-view-reports.ts";
 import { MiniAppSurface, type CompositeSurfaceView } from "./mini-app-surface.tsx";
 import type { ObjectUrls } from "./use-object-urls.ts";
+import { WidgetBoundary, WidgetFailed } from "./widget-boundary.tsx";
 
 /**
  * Turn a captured bundle into what the surface renders.
@@ -74,6 +93,8 @@ function toSurfaceViewFromSnapshot(captured: SnapshotPresentationResponse, revis
       dataRefs: section.dataRefs,
       ...(rows === undefined ? {} : { rows }),
       textAlternative: section.textAlternative,
+      ...(section.statedAt === undefined ? {} : { statedAt: section.statedAt }),
+      ...(section.valuesFrom === undefined ? {} : { valuesFrom: section.valuesFrom }),
     };
   });
 
@@ -185,12 +206,42 @@ export function planViewWrite(
   return { send: true, expectedRevision: (queue.revision ?? revision) + 1, keepalive: true };
 }
 
-function newInvocationId(): string {
-  const cryptoApi = globalThis.crypto as { randomUUID?: () => string } | undefined;
-  if (cryptoApi?.randomUUID !== undefined) return cryptoApi.randomUUID();
-  return `inv_${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+
+
+interface GuardedSurfaceProps {
+  draw: (input: SurfaceBlockRef) => ReactElement;
+  input: SurfaceBlockRef;
+  /** The chat measures the element drawn, whichever one it is. */
+  ref?: Ref<HTMLElement> | undefined;
 }
 
+/** Draws inside its own render, so a throw anywhere in `draw` or below it reaches the boundary around it. */
+function DrawnSurface({ draw, input, ref }: GuardedSurfaceProps): ReactElement {
+  const drawn = draw(input);
+  return ref === undefined ? drawn : cloneElement(drawn as ReactElement<RefAttributes<HTMLElement>>, { ref });
+}
+
+function GuardedSurface({ draw, input, ref, instance, readAgain }: GuardedSurfaceProps & {
+  instance: Timeline["instances"][number] | undefined;
+  readAgain: () => Promise<void>;
+}): ReactElement {
+  return (
+    <WidgetBoundary
+      resetKey={instance}
+      fallback={(again) => (
+        <WidgetFailed
+          ref={ref}
+          instanceId={input.instanceId}
+          textAlternative={input.textAlternative}
+          // Read first: drawing the same data again would only fail the same way.
+          onRetry={() => void readAgain().finally(again)}
+        />
+      )}
+    >
+      <DrawnSurface draw={draw} input={input} ref={ref} />
+    </WidgetBoundary>
+  );
+}
 
 export interface SurfaceRendererDeps {
   /** Passed, not read via `useT()`: this hook runs in `Conversation`'s body, before its provider mounts. */
@@ -262,8 +313,8 @@ export function useSurfaceRenderer({
         const held = now.pins.find((entry) => entry.instanceId === instanceId);
         if (held === undefined) return;
         if (displayMode === "expanded" && held.displayMode !== "expanded") {
-          await client.unpin(conversation, held.pinId);
-          applyTimeline((await client.pin(conversation, instanceId, displayMode)).timeline);
+          // The same pin opens, so its refresh grant stays and closing the view puts it back on the shelf.
+          applyTimeline((await client.setPinDisplayMode(conversation, held.pinId, "expanded")).timeline);
           return;
         }
         requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-pin-live="${held.pinId}"] [data-close-live], [data-unpin="${held.pinId}"]`)?.focus());
@@ -352,6 +403,40 @@ export function useSurfaceRenderer({
   /** The held timeline, read when a refusal asks for one widget's view again; a ref so that read keeps one identity. */
   const timelineNow = useRef(timeline);
   timelineNow.current = timeline;
+  /** Reads the widget's own message again, which may be far above the newest page. */
+  const readInstanceAgain = useCallback(
+    (conversation: string, instanceId: string): Promise<void> => {
+      const { page, limit } = pageForInstance(timelineNow.current, instanceId);
+      return client
+        .timelinePage(conversation, page, limit)
+        .then(applyTimeline)
+        .catch(() => undefined);
+    },
+    [applyTimeline, client],
+  );
+  /*
+   * Reads a note again after it may have changed elsewhere (the page is returned to, or a Save was refused): its saved
+   * words first, then the draft the node keeps, so what the note says about them is true.
+   */
+  const rereadNote = useCallback(
+    (conversation: string, instanceId: string): void => {
+      const { page, limit } = pageForInstance(timelineNow.current, instanceId);
+      const recheck = (view: typeof timeline): void => {
+        const note = view?.instances.find((entry) => entry.instanceId === instanceId);
+        if (note === undefined) return;
+        draftStoreFor(client).recheck(conversation, instanceId, { body: String(note.state?.body ?? note.props.body ?? "") });
+      };
+      void client
+        .timelinePage(conversation, page, limit)
+        .then((next) => {
+          applyTimeline(next);
+          recheck(next);
+        })
+        // The words held here are still set against what the node keeps, by the saved words this page last read.
+        .catch(() => recheck(timelineNow.current));
+    },
+    [applyTimeline, client],
+  );
   const refuseView = useCallback(
     (conversation: string, instanceId: string, datasetRef: string | undefined, cause: unknown, refused: MessageKey): void => {
       const code = cause instanceof GatewayError ? cause.code : undefined;
@@ -361,14 +446,9 @@ export function useSurfaceRenderer({
           : (bindingUnavailableMessage(t, code) ?? t(refused));
       setViewRefusals((current) => ({ ...current, [instanceId]: { message, count: (current[instanceId]?.count ?? 0) + 1 } }));
       if (datasetRef !== undefined) refreshDataset(datasetRef);
-      // The widget's own message is read again, which may be far above the newest page.
-      const { page, limit } = pageForInstance(timelineNow.current, instanceId);
-      void client
-        .timelinePage(conversation, page, limit)
-        .then(applyTimeline)
-        .catch(() => undefined);
+      void readInstanceAgain(conversation, instanceId);
     },
-    [applyTimeline, client, refreshDataset, t],
+    [readInstanceAgain, refreshDataset, t],
   );
   const sendView = useCallback(
     (conversation: string, instanceId: string, datasetRef: string | undefined, action: TimelineAction, revision: number, view: Record<string, unknown>, refused: MessageKey, onSettled?: (timeline: Timeline) => void, leaving = false): void => {
@@ -401,7 +481,7 @@ export function useSurfaceRenderer({
                 expectedRevision: plan.expectedRevision + index,
                 expectedBindingDigest: write.action.bindingDigest,
                 input: write.view,
-                invocationId: newInvocationId(),
+                invocationId: randomUuid(),
               },
               { keepalive: true },
             )
@@ -439,7 +519,7 @@ export function useSurfaceRenderer({
             expectedRevision: plan.expectedRevision,
             expectedBindingDigest: action.bindingDigest,
             input: view,
-            invocationId: newInvocationId(),
+            invocationId: randomUuid(),
           },
           plan.keepalive ? { keepalive: true } : {},
         )
@@ -480,7 +560,7 @@ export function useSurfaceRenderer({
           },
           keepalive ? { keepalive: true } : {},
         ),
-      newInvocationId,
+      newInvocationId: randomUuid,
       onSending: (instanceId) => writerDeps.current.clearViewRefusal(instanceId),
       // A node from before the variant took it as an ordinary action and moved the revision: its timeline says so.
       onTimeline: (timeline) => writerDeps.current.applyTimeline(timeline),
@@ -505,7 +585,7 @@ export function useSurfaceRenderer({
           expectedRevision: instance.revision,
           expectedBindingDigest: action.bindingDigest,
           input,
-          invocationId: newInvocationId(),
+          invocationId: randomUuid(),
         })
         .then((result) => {
           applyTimeline(result.timeline);
@@ -556,7 +636,22 @@ export function useSurfaceRenderer({
     }
   }, [actionRuns, conversationId, instanceById, sendView, timeline]);
 
-  return useCallback(
+  // A form sent to wait on an approval keeps its draft until the receipt says what was approved has run.
+  useEffect(() => {
+    if (conversationId === undefined || timeline === undefined) return;
+    const ran = new Set<string>();
+    for (const message of timeline.messages) for (const block of message.blocks) {
+      if (block.type !== "tool-activity") continue;
+      const args = (block.args ?? {}) as Record<string, unknown>;
+      if (typeof args.approvalId === "string" && (args.outcome === "done" || args.outcome === "job")) ran.add(args.approvalId);
+    }
+    if (ran.size === 0) return;
+    for (const instance of timeline.instances) {
+      if (instance.definitionId === FORM_DEFINITION_ID) draftStoreFor(client).approvalsRan(conversationId, instance.instanceId, ran);
+    }
+  }, [client, conversationId, timeline]);
+
+  const draw = useCallback(
     (input: SurfaceBlockRef): ReactElement => {
       const instance = input.instanceId === undefined ? undefined : instanceById.get(input.instanceId);
       const definitionId = instance?.definitionId ?? input.definitionId;
@@ -604,6 +699,12 @@ export function useSurfaceRenderer({
                 view={toSurfaceViewFromSnapshot(captured, instance.revision)}
                 title={typeof instance.props.title === "string" ? instance.props.title : undefined}
                 imageUrl={imageUrl}
+                {...(conversationId === undefined
+                  ? {}
+                  : {
+                      onTableView: (sectionId, view, cause) =>
+                        tableViewReporterFor(client)({ conversationId, instanceId: instance.instanceId, sectionId }, view, cause),
+                    })}
               />
             )}
             {conversationId !== undefined && input.bare !== true && (
@@ -716,32 +817,75 @@ export function useSurfaceRenderer({
               ...(isList && actionReady ? { itemActionReady: true } : {}),
             };
 
-      return (
-        // The revision says which of the node's answers this widget is drawn from.
-        <div data-widget-instance={instance.instanceId} data-widget-definition={definitionId} data-widget-revision={instance.revision}>
-          {Renderer === undefined ? (
-            /*
-             * No catalog renderer for this definition — which is exactly the case for a widget
-             * that runs in its own frame. The text alternative stands in for the inline view, and
-             * the live view is still offered below.
-             */
-            <div className="cc-card cc-freshness" data-widget-fallback="true" style={{ padding: "var(--cc-space-md)" }}>
-              {input.textAlternative}
-            </div>
-          ) : (
-            <Renderer
-              definitionId={definitionId}
-              props={instance.props}
-              dataset={dataset}
-              statedAt={input.capturedAt}
-              // The picture resolver, which used to reach only the composed surface. A widget that
-              // draws a picture cannot fetch one: it can only draw a URL it was handed, so leaving
-              // this out made every picture widget show its text alternative while the bytes sat
-              // unread on the node.
-              imageUrl={imageUrl}
-              mediaUrls={mediaUrls}
-              {...(widgetState === undefined ? {} : { state: widgetState })}
-              {...(keepsView
+      /*
+       * A note or a form in a conversation keeps what is typed into it on the node, so it is drawn with that draft and
+       * writes its changes back. The note's saved words are the node's; its Save goes through the binding placed with it.
+       */
+      const isNote = definitionId === NOTE_ID;
+      const drafts = conversationId !== undefined && DRAFT_WIDGET_IDS.includes(definitionId) ? draftStoreFor(client) : undefined;
+      const saveAction = isNote ? instance.actions?.find((candidate) => candidate.viewOperation === NOTE_SAVE_OPERATION) : undefined;
+      const noteState: Record<string, unknown> | undefined = !isNote
+        ? undefined
+        : {
+            ...(instance.state ?? {}),
+            ...(actionRun?.pending === true ? { pending: true } : {}),
+            ...(actionRun?.tone === "refused" && actionRun.message !== undefined ? { message: actionRun.message, tone: "refused" } : {}),
+            ...(saveAction?.available === true ? {} : { unavailableReason: t("widgets.note.viewOnly") }),
+          };
+      const stateWith = (held: HeldDraft | undefined): Record<string, unknown> | undefined => {
+        const base = noteState ?? widgetState;
+        if (held === undefined) return base;
+        if (isNote) return { ...base, draft: held.draft?.body, draftBase: held.baseRevision, draftSave: held.save };
+        return { ...base, ...(held.draft?.values === undefined ? {} : { draft: held.draft.values }) };
+      };
+      const changeDraft = (value: unknown): void => {
+        if (drafts === undefined || conversationId === undefined) return;
+        const id = instance.instanceId;
+        if (!isNote) {
+          const values = typeof value === "object" && value !== null ? { values: value } : undefined;
+          drafts.change(conversationId, id, values);
+          return;
+        }
+        // Typed over the version saved when the typing began, so a save made elsewhere since is said. A draft that says
+        // what is saved holds nothing unsaved, so what is typed next is typed over this version.
+        const saved = typeof instance.state?.revision === "number" ? instance.state.revision : 0;
+        const held = drafts.snapshot(conversationId, id);
+        const unsaved = held.draft !== undefined && held.draft.body !== String(instance.state?.body ?? instance.props.body ?? "");
+        const base = unsaved ? (held.baseRevision ?? saved) : saved;
+        drafts.change(conversationId, id, typeof value === "string" ? { body: value } : undefined, base);
+      };
+      const saveNote = (body: string, baseRevision: number): void => {
+        if (drafts === undefined || conversationId === undefined || saveAction?.available !== true || actionRun?.pending === true) return;
+        const id = instance.instanceId;
+        const sent = drafts.snapshot(conversationId, id).draft;
+        runAction(conversationId, instance, saveAction, { body, baseRevision }, (result) => {
+          if (result === undefined) {
+            rereadNote(conversationId, id);
+            return;
+          }
+          const revision = result.timeline.instances.find((entry) => entry.instanceId === id)?.state?.revision;
+          drafts.settle(conversationId, id, sent?.body === body ? sent : undefined, typeof revision === "number" ? revision : undefined);
+        });
+      };
+
+      const drawRenderer = (Drawn: NonNullable<typeof Renderer>, held: HeldDraft | undefined): ReactElement => {
+        const state = stateWith(held);
+        return (
+          <Drawn
+            definitionId={definitionId}
+            props={instance.props}
+            dataset={dataset}
+            statedAt={input.capturedAt}
+            // The picture resolver, which used to reach only the composed surface. A widget that
+            // draws a picture cannot fetch one: it can only draw a URL it was handed, so leaving
+            // this out made every picture widget show its text alternative while the bytes sat
+            // unread on the node.
+            imageUrl={imageUrl}
+            mediaUrls={mediaUrls}
+            {...(state === undefined ? {} : { state })}
+            {...(held !== undefined
+              ? { onStateChange: (patch: Record<string, unknown>) => { if ("draft" in patch) changeDraft(patch.draft); } }
+              : keepsView
                 ? {
                     onStateChange: (patch: Record<string, unknown>) => {
                       const id = instance.instanceId;
@@ -757,101 +901,172 @@ export function useSurfaceRenderer({
                     },
                   }
                 : {})}
-              {...(isTable ? { canExport: conversationId !== undefined } : {})}
-              {...(conversationId === undefined ? {} : { artifactFiles })}
-              {...(conversationId === undefined || definitionId !== MAP_ID ? {} : { mapTiles })}
-              {...(needsBinding && !actionReady
-                ? {}
-                : {
-                    onAction: (action: string, payload: Record<string, unknown>, options?: { leaving?: boolean; stateOnly?: boolean }) => {
-                      // A table's export is a read the node answers with a file, through its own person-only route.
-                      if (isTable && action === "export.requested" && conversationId !== undefined) {
-                        if (exportStatus !== "pending") exportTable(conversationId, instance.instanceId, payload);
-                        return;
-                      }
-                      // A chart's, a calendar's or a timeline's view goes through its own binding, without a "done" line: the widget itself
-                      // shows it.
-                      const viewAction = action === "media.select" ? MEDIA_VIEW_OPERATION : action;
-                      if (viewOperations.includes(viewAction)) {
-                        const matchingAction = instance.actions?.find((candidate) => candidate.viewOperation === viewAction) ?? boundAction;
-                        if (matchingAction !== undefined && matchingAction.available && conversationId !== undefined) {
-                          const datasetRef = instance.props.datasetRef;
-                          const viewInput = definitionId === BOARD_ID && action === BOARD_MOVE_OPERATION
-                            ? { ...payload, external: boundAction !== undefined }
-                            : payload;
-                          if (options?.stateOnly === true && viewAction === MEDIA_VIEW_OPERATION) {
-                            stateWriter.send(
-                              {
-                                conversation: conversationId,
-                                instanceId: instance.instanceId,
-                                revision: instance.revision,
-                                action: matchingAction,
-                                view: viewInput,
-                                refused: VIEW_REFUSED[viewAction] ?? "widgets.action.refusedGeneric",
-                              },
-                              options.leaving === true,
-                            );
+            {...(isTable ? { canExport: conversationId !== undefined } : {})}
+            {...(isTable && conversationId !== undefined
+              ? {
+                  onViewReport: (view, cause) => tableViewReporterFor(client)({ conversationId, instanceId: instance.instanceId }, view, cause),
+                }
+              : {})}
+            {...(conversationId === undefined ? {} : { artifactFiles })}
+            {...(conversationId === undefined || definitionId !== MAP_ID ? {} : { mapTiles })}
+            {...(needsBinding && !actionReady
+              ? {}
+              : {
+                  onAction: (action: string, payload: Record<string, unknown>, options?: { leaving?: boolean; stateOnly?: boolean }) => {
+                    // A table's export is a read the node answers with a file, through its own person-only route.
+                    if (isTable && action === "export.requested" && conversationId !== undefined) {
+                      if (exportStatus !== "pending") exportTable(conversationId, instance.instanceId, payload);
+                      return;
+                    }
+                    if (isNote && action === "save.requested") {
+                      if (typeof payload.body === "string" && typeof payload.baseRevision === "number") saveNote(payload.body, payload.baseRevision);
+                      return;
+                    }
+                    // A chart's, a calendar's or a timeline's view goes through its own binding, without a "done" line: the widget itself
+                    // shows it.
+                    const viewAction = action === "media.select" ? MEDIA_VIEW_OPERATION : action;
+                    if (viewOperations.includes(viewAction)) {
+                      const matchingAction = instance.actions?.find((candidate) => candidate.viewOperation === viewAction) ?? boundAction;
+                      if (matchingAction !== undefined && matchingAction.available && conversationId !== undefined) {
+                        const datasetRef = instance.props.datasetRef;
+                        const viewInput = definitionId === BOARD_ID && action === BOARD_MOVE_OPERATION
+                          ? { ...payload, external: boundAction !== undefined }
+                          : payload;
+                        if (options?.stateOnly === true && viewAction === MEDIA_VIEW_OPERATION) {
+                          stateWriter.send(
+                            {
+                              conversation: conversationId,
+                              instanceId: instance.instanceId,
+                              revision: instance.revision,
+                              action: matchingAction,
+                              view: viewInput,
+                              refused: VIEW_REFUSED[viewAction] ?? "widgets.action.refusedGeneric",
+                            },
+                            options.leaving === true,
+                          );
+                          return;
+                        }
+                        if (options?.leaving === true) {
+                          sendView(conversationId, instance.instanceId, typeof datasetRef === "string" ? datasetRef : undefined, matchingAction, instance.revision, viewInput, VIEW_REFUSED[viewAction] ?? "widgets.xyChart.viewRefused", undefined, true);
+                          return;
+                        }
+                        sendView(conversationId, instance.instanceId, typeof datasetRef === "string" ? datasetRef : undefined, matchingAction, instance.revision, viewInput, VIEW_REFUSED[viewAction] ?? "widgets.xyChart.viewRefused", (nextTimeline) => {
+                          if (definitionId !== BOARD_ID || action !== BOARD_MOVE_OPERATION || boundAction === undefined) return;
+                          const current = nextTimeline.instances.find((entry) => entry.instanceId === instance.instanceId);
+                          const invoke = current?.actions?.find((candidate) => candidate.viewOperation === undefined);
+                          if (current === undefined || invoke === undefined) return;
+                          if (!invoke.available) {
+                            const resolve = current.actions?.find((candidate) => candidate.viewOperation === BOARD_RESOLVE_OPERATION);
+                            if (resolve !== undefined) sendView(conversationId, current.instanceId, undefined, resolve, current.revision, { outcome: "refused" }, "widgets.action.refusedGeneric");
                             return;
                           }
-                          if (options?.leaving === true) {
-                            sendView(conversationId, instance.instanceId, typeof datasetRef === "string" ? datasetRef : undefined, matchingAction, instance.revision, viewInput, VIEW_REFUSED[viewAction] ?? "widgets.xyChart.viewRefused", undefined, true);
-                            return;
-                          }
-                          sendView(conversationId, instance.instanceId, typeof datasetRef === "string" ? datasetRef : undefined, matchingAction, instance.revision, viewInput, VIEW_REFUSED[viewAction] ?? "widgets.xyChart.viewRefused", (nextTimeline) => {
-                            if (definitionId !== BOARD_ID || action !== BOARD_MOVE_OPERATION || boundAction === undefined) return;
-                            const current = nextTimeline.instances.find((entry) => entry.instanceId === instance.instanceId);
-                            const invoke = current?.actions?.find((candidate) => candidate.viewOperation === undefined);
-                            if (current === undefined || invoke === undefined) return;
-                            if (!invoke.available) {
-                              const resolve = current.actions?.find((candidate) => candidate.viewOperation === BOARD_RESOLVE_OPERATION);
-                              if (resolve !== undefined) sendView(conversationId, current.instanceId, undefined, resolve, current.revision, { outcome: "refused" }, "widgets.action.refusedGeneric");
-                              return;
-                            }
-                            runAction(conversationId, current, invoke, payload, (result, cause) => {
-                              const latest = result?.timeline ?? nextTimeline;
-                              const settledInstance = latest.instances.find((entry) => entry.instanceId === instance.instanceId);
-                              if (settledInstance === undefined) return;
-                              const operation = result?.approvalRequired !== undefined ? BOARD_APPROVAL_OPERATION : BOARD_RESOLVE_OPERATION;
-                              const viewAction = settledInstance.actions?.find((candidate) => candidate.viewOperation === operation);
-                              if (viewAction === undefined || !viewAction.available) return;
-                              const input = result?.approvalRequired !== undefined
-                                ? { approvalId: result.approvalRequired.approvalId }
-                                : { outcome: result === undefined
-                                  ? cause instanceof GatewayError && pressMayHaveRun(cause.details) ? "uncertain" : "refused"
-                                  : result.outcome === "done" ? "done" : "uncertain",
-                                  ...(settledInstance.state?.pendingMove && typeof settledInstance.state.pendingMove === "object" && typeof (settledInstance.state.pendingMove as { approvalId?: unknown }).approvalId === "string"
-                                    ? { approvalId: (settledInstance.state.pendingMove as { approvalId: string }).approvalId }
-                                    : {}) };
-                              sendView(conversationId, settledInstance.instanceId, undefined, viewAction, settledInstance.revision, input, "widgets.action.refusedGeneric");
-                            });
+                          runAction(conversationId, current, invoke, payload, (result, cause) => {
+                            const latest = result?.timeline ?? nextTimeline;
+                            const settledInstance = latest.instances.find((entry) => entry.instanceId === instance.instanceId);
+                            if (settledInstance === undefined) return;
+                            const operation = result?.approvalRequired !== undefined ? BOARD_APPROVAL_OPERATION : BOARD_RESOLVE_OPERATION;
+                            const viewAction = settledInstance.actions?.find((candidate) => candidate.viewOperation === operation);
+                            if (viewAction === undefined || !viewAction.available) return;
+                            const input = result?.approvalRequired !== undefined
+                              ? { approvalId: result.approvalRequired.approvalId }
+                              : { outcome: result === undefined
+                                ? cause instanceof GatewayError && pressMayHaveRun(cause.details) ? "uncertain" : "refused"
+                                : result.outcome === "done" ? "done" : "uncertain",
+                                ...(settledInstance.state?.pendingMove && typeof settledInstance.state.pendingMove === "object" && typeof (settledInstance.state.pendingMove as { approvalId?: unknown }).approvalId === "string"
+                                  ? { approvalId: (settledInstance.state.pendingMove as { approvalId: string }).approvalId }
+                                  : {}) };
+                            sendView(conversationId, settledInstance.instanceId, undefined, viewAction, settledInstance.revision, input, "widgets.action.refusedGeneric");
                           });
+                        });
+                      }
+                      return;
+                    }
+                    if (boundAction === undefined || conversationId === undefined || actionRun?.pending === true) return;
+                    if (needsBinding && !isForm && action === "activate") {
+                      runAction(conversationId, instance, boundAction, {});
+                      return;
+                    }
+                    // What a form sends is its values, which the node checks against the fields before the action runs.
+                    if (isForm && action === "submit") {
+                      const values = payload.values;
+                      if (typeof values === "object" && values !== null && !Array.isArray(values)) {
+                        const id = instance.instanceId;
+                        const sent = drafts?.snapshot(conversationId, id).draft;
+                        const send = (): void => {
+                          runAction(conversationId, instance, boundAction, values as Record<string, unknown>, (result) => {
+                            if (result === undefined) return;
+                            // Sent and waiting on nobody: nothing is left to bring back. One waiting on a "yes" keeps
+                            // it, marked, until what was approved has run; a "no" leaves it.
+                            if (result.approvalRequired === undefined) drafts?.settle(conversationId, id, sent);
+                            else drafts?.awaitApproval(conversationId, id, sent, result.approvalRequired.approvalId);
+                          });
+                        };
+                        if (drafts === undefined) {
+                          send();
+                          return;
                         }
-                        return;
+                        // Another window may have sent these values since they were drawn, so the node is asked before
+                        // they go again. Pending from the press, so a second one meanwhile sends nothing.
+                        setActionRuns((current) => ({ ...current, [id]: { pending: true } }));
+                        void drafts.recheckForm(conversationId, id).then((changed) => {
+                          if (!changed) {
+                            send();
+                            return;
+                          }
+                          setActionRuns((current) => ({ ...current, [id]: { pending: false } }));
+                          void readInstanceAgain(conversationId, id);
+                        });
                       }
-                      if (boundAction === undefined || conversationId === undefined || actionRun?.pending === true) return;
-                      if (needsBinding && !isForm && action === "activate") {
-                        runAction(conversationId, instance, boundAction, {});
-                        return;
-                      }
-                      // What a form sends is its values, which the node checks against the fields before the action runs.
-                      if (isForm && action === "submit") {
-                        const values = payload.values;
-                        if (typeof values === "object" && values !== null && !Array.isArray(values)) {
-                          runAction(conversationId, instance, boundAction, values as Record<string, unknown>);
-                        }
-                        return;
-                      }
-                      // A list item is sent by its id alone, under the one argument the binding takes it as.
-                      if (isList && action === "item.activate" && typeof payload.itemId === "string") {
-                        const key = boundAction.inputKeys?.[0] ?? DEFAULT_ITEM_KEY;
-                        runAction(conversationId, instance, boundAction, { [key]: payload.itemId });
-                        return;
-                      }
-                      // Everything else is a view action: selection and paging stay in the view, and an action that
-                      // would cause an effect goes through the approval route, which no code path here bypasses.
-                    },
-                  })}
-            />
+                      return;
+                    }
+                    // A list item is sent by its id alone, under the one argument the binding takes it as.
+                    if (isList && action === "item.activate" && typeof payload.itemId === "string") {
+                      const key = boundAction.inputKeys?.[0] ?? DEFAULT_ITEM_KEY;
+                      runAction(conversationId, instance, boundAction, { [key]: payload.itemId });
+                      return;
+                    }
+                    // Everything else is a view action: selection and paging stay in the view, and an action that
+                    // would cause an effect goes through the approval route, which no code path here bypasses.
+                  },
+                })}
+          />
+        );
+      };
+
+      return (
+        // The revision says which of the node's answers this widget is drawn from.
+        <div data-widget-instance={instance.instanceId} data-widget-definition={definitionId} data-widget-revision={instance.revision}>
+          {Renderer === undefined ? (
+            /*
+             * No catalog renderer for this definition — which is exactly the case for a widget
+             * that runs in its own frame. The text alternative stands in for the inline view, and
+             * the live view is still offered below.
+             */
+            <div className="cc-card cc-freshness" data-widget-fallback="true" style={{ padding: "var(--cc-space-md)" }}>
+              {input.textAlternative}
+            </div>
+          ) : drafts !== undefined && conversationId !== undefined ? (
+            <DraftedWidget
+              store={drafts}
+              conversationId={conversationId}
+              instanceId={instance.instanceId}
+              savedRevision={isNote ? instance.state?.revision : undefined}
+              onReturn={() => {
+                // With nothing typed there is nothing whose standing could have changed.
+                if (drafts.snapshot(conversationId, instance.instanceId).draft === undefined) return;
+                if (isNote) {
+                  rereadNote(conversationId, instance.instanceId);
+                  return;
+                }
+                void drafts.recheckForm(conversationId, instance.instanceId).then((changed) => {
+                  if (changed) void readInstanceAgain(conversationId, instance.instanceId);
+                });
+              }}
+            >
+              {(held) => drawRenderer(Renderer, held)}
+            </DraftedWidget>
+          ) : (
+            drawRenderer(Renderer, undefined)
           )}
           {conversationId !== undefined && input.bare !== true && (
             <button
@@ -891,6 +1106,8 @@ export function useSurfaceRenderer({
       liveTrigger,
       mediaUrls,
       onSaveTool,
+      readInstanceAgain,
+      rereadNote,
       runAction,
       sendView,
       setError,
@@ -900,5 +1117,19 @@ export function useSurfaceRenderer({
       timeline,
       viewRefusals,
     ],
+  );
+
+  return useCallback(
+    (input: SurfaceBlockRef): ReactElement => {
+      const instance = input.instanceId === undefined ? undefined : instanceById.get(input.instanceId);
+      const readAgain = async (): Promise<void> => {
+        if (conversationId === undefined || instance === undefined) return;
+        const datasetRef = instance.props.datasetRef;
+        if (typeof datasetRef === "string") refreshDataset(datasetRef);
+        await readInstanceAgain(conversationId, instance.instanceId);
+      };
+      return <GuardedSurface draw={draw} input={input} instance={instance} readAgain={readAgain} />;
+    },
+    [conversationId, draw, instanceById, readInstanceAgain, refreshDataset],
   );
 }

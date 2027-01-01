@@ -1,5 +1,6 @@
 import {
   CHANNEL_MESSAGE_TOPIC,
+  MESSAGE_TEXT_MAX_CHARS,
   type ChannelBinding,
   type ChannelEvent,
   type ExternalConnection,
@@ -99,8 +100,16 @@ export function channelThreadKey(connectionRef: string, event: Pick<ChannelEvent
   return JSON.stringify([connectionRef, event.space.externalSpaceId, event.externalThreadId ?? ""]);
 }
 
-/** Most characters of a coalesced turn's text, inside what one message may carry. */
-const TURN_TEXT_MAX = 20_000;
+/**
+ * How many of these messages, from the first, one turn can carry whole. The rest wait for the next turn: cutting the
+ * joined text would drop the end of what somebody wrote. The first always fits, because one channel message is shorter
+ * than a turn may be.
+ */
+export function coalescedTurnCount(events: readonly Pick<ChannelEvent, "content">[]): number {
+  let count = 1;
+  while (count < events.length && coalescedTurnText(events.slice(0, count + 1)).length <= MESSAGE_TEXT_MAX_CHARS) count += 1;
+  return Math.min(count, events.length);
+}
 
 /**
  * Several messages one person sent in a burst, as the one message the turn answers. Joined in the order they were
@@ -110,8 +119,7 @@ export function coalescedTurnText(events: readonly Pick<ChannelEvent, "content">
   return events
     .map((event) => event.content.text.trim())
     .filter((text) => text !== "")
-    .join("\n\n")
-    .slice(0, TURN_TEXT_MAX);
+    .join("\n\n");
 }
 
 /** Most characters of context a turn is handed. */

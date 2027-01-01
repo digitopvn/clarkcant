@@ -6,6 +6,7 @@ import type { GatewayClient, Timeline } from "./api.ts";
 import { AwayOnCanvas, type DrawnOnCanvas } from "./canvas/chat-surface.tsx";
 import { LiveSlot } from "./canvas/live-surfaces.tsx";
 import { useT } from "./i18n/locale-context.tsx";
+import { resolveRenderer } from "./renderers.tsx";
 
 export interface ConversationPinSurfacesProps {
   client: GatewayClient;
@@ -76,6 +77,25 @@ export function ConversationPinSurfaces({
               data-refresh-policy={pin.refreshPolicy}
             >
               <span>{pinLabel(instance?.props) ?? t("widgets.pins.untitled")}</span>
+              {/* A widget this app draws itself is whole where it was shown and has no live view to open. */}
+              {pin.displayMode === "expanded" || instance === undefined || resolveRenderer(instance.definitionId) !== undefined ? null : (
+                <button
+                  type="button"
+                  aria-label={`${t("widgets.pins.expand")}: ${pinLabel(instance.props) ?? t("widgets.pins.untitled")}`}
+                  title={t("widgets.pins.expand")}
+                  data-expand-pin={pin.pinId}
+                  onClick={(event) => {
+                    if (conversationId === undefined) return;
+                    liveTrigger.current = event.currentTarget;
+                    void client
+                      .setPinDisplayMode(conversationId, pin.pinId, "expanded")
+                      .then((result) => applyTimeline(result.timeline))
+                      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
+                  }}
+                >
+                  ⤢
+                </button>
+              )}
               <button
                 aria-label={t("widgets.pins.unpin")}
                 data-unpin={pin.pinId}
@@ -108,6 +128,8 @@ export function ConversationPinSurfaces({
               client={client}
               conversationId={conversationId}
               instanceId={pin.instanceId}
+              pinId={pin.pinId}
+              refreshPolicy={pin.refreshPolicy}
               refreshSignal={liveRefresh}
               knownRevision={instanceById.get(pin.instanceId)?.revision}
               title={typeof instanceById.get(pin.instanceId)?.props.title === "string" ? String(instanceById.get(pin.instanceId)?.props.title) : undefined}
@@ -117,18 +139,24 @@ export function ConversationPinSurfaces({
                 if (covered) return;
                 // The canvas takes the widget over before this view of it goes, so it goes on instead of starting again.
                 canvas?.bringBack(pin.instanceId);
-                // Collapsing is an unpin: the expanded view exists because the pin says so, and
-                // leaving the pin behind would make the next render open it again.
-                void client
-                  .unpin(conversationId, pin.pinId)
+                // A view opened from the shelf goes back there. Any other expanded pin exists only because its view does,
+                // and leaving it behind would make the next render open it again.
+                // The node remembers which it was, so another screen or a restarted app closes it the same way.
+                void (pin.fromShelf === true
+                  ? client.setPinDisplayMode(conversationId, pin.pinId, "compact")
+                  : client.unpin(conversationId, pin.pinId))
                   .then((result) => applyTimeline(result.timeline))
                   .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
-                  .finally(() => {
+                  // After the shelf has been drawn again, so the pin's Expand button is there to take focus.
+                  .finally(() => requestAnimationFrame(() => {
                     const trigger = liveTrigger.current;
                     liveTrigger.current = null;
+                    // The pin's own Expand button is where the view went, so focus goes there when nothing opened it.
+                    const shelf = document.querySelector<HTMLElement>(`[data-expand-pin="${CSS.escape(pin.pinId)}"]`);
                     if (trigger !== null && trigger.isConnected) trigger.focus();
+                    else if (shelf !== null) shelf.focus();
                     else scroller.current?.focus();
-                  });
+                  }));
               }}
             />
           </div>

@@ -25,7 +25,7 @@ export async function answerForWebSession(
 
   if (response.stream !== undefined) {
     const { contentType, run } = response.stream;
-    return { ...response, stream: { contentType, run: (send) => runWhileSignedIn(webAccess, session, run, send) } };
+    return { ...response, stream: { contentType, run: (send, gone, closed) => runWhileSignedIn(webAccess, session, run, send, gone, closed) } };
   }
   if (response.binary !== undefined) return { ...response, binary: { ...response.binary, cache: "no-store" } };
   return { ...response, cache: "no-store" };
@@ -34,21 +34,28 @@ export async function answerForWebSession(
 async function runWhileSignedIn(
   webAccess: WebAccess,
   session: WebSessionIdentity,
-  run: (send: (chunk: string) => void) => Promise<void>,
+  run: NonNullable<GatewayResponse["stream"]>["run"],
   send: (chunk: string) => void,
+  gone: (() => boolean) | undefined,
+  closed: AbortSignal | undefined,
 ): Promise<void> {
   let open = true;
+  // Aborted when the reader leaves or the session ends, so a stream that only waits stops waiting either way.
+  const stop = new AbortController();
+  closed?.addEventListener("abort", () => stop.abort(), { once: true });
+  if (closed?.aborted === true) stop.abort();
   let forget = (): void => undefined;
   const ended = new Promise<void>((resolve) => {
     forget = webAccess.watch(session.sessionId, (reason) => {
       if (open) send(`event: error\ndata: ${JSON.stringify(sessionEnded(reason === "none" ? "revoked" : reason).body)}\n\n`);
       open = false;
+      stop.abort();
       resolve();
     });
   });
   const work = run((chunk) => {
     if (open) send(chunk);
-  });
+  }, gone, closed === undefined ? undefined : stop.signal);
   // The turn goes on after its reader is cut off, and a failure then has nobody waiting for it.
   work.catch(() => undefined);
   try {

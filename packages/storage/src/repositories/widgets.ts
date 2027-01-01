@@ -120,7 +120,8 @@ export function listPins(db: Database, conversationId: string): Pin[] {
     pinId: String(row.pin_id) as Pin["pinId"],
     conversationId: String(row.conversation_id) as Pin["conversationId"],
     instanceId: String(row.instance_id) as Pin["instanceId"],
-    displayMode: String(row.display_mode) as Pin["displayMode"],
+    // `shelf-open` is an expanded pin that also remembers it came from the shelf (`setPinDisplayMode`).
+    displayMode: row.display_mode === "shelf-open" ? "expanded" : (String(row.display_mode) as Pin["displayMode"]),
     position: Number(row.position),
     refreshPolicy: String(row.refresh_policy) as Pin["refreshPolicy"],
     ...(row.background_grant_id === null

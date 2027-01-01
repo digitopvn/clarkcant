@@ -37,7 +37,7 @@ async function chooseLayout(request: APIRequestContext, layout: "classic" | "sta
 }
 
 async function openApp(page: Page): Promise<void> {
-  await page.route("**/suggestions", (route) =>
+  await page.route("**/suggestions?language=*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }),
   );
   await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
@@ -246,7 +246,14 @@ test("the microphone leads the command bar, and the library opens from the heade
 test("talking keeps the stage in view, and the Orb shows listening, speaking and muted", async ({ page, request }) => {
   await chooseLayout(request, "stage");
   await openApp(page);
-  // Speaking can be brief, so every state the Orb takes is written down as it happens.
+  // The provider answers once and speaks for a while. Its states reported back to back reach the page together, and a
+  // busy page then never draws `speaking`.
+  const scripted = await request.post(`${GATEWAY}/voice-fixture/words`, {
+    headers: { authorization: `Bearer ${token()}` },
+    data: { words: MESSAGE, seconds: 1, speakingMs: 3000 },
+  });
+  expect(scripted.status()).toBe(200);
+  // Speaking passes, so every state the Orb takes is written down as it happens.
   await page.evaluate(() => {
     const seen = new Set<string>();
     Reflect.set(window, "orbStatesSeen", seen);
@@ -364,3 +371,19 @@ for (const [where, size] of [["a card beside the Orb", { width: 1440, height: 90
     await expect(question).toHaveCount(0);
   });
 }
+
+test("without WebGL the orb is cut to its ball instead of drawing a dark square", async ({ page, request }) => {
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, ...rest: unknown[]) {
+      return kind.startsWith("webgl") ? null : Reflect.apply(original, this, [kind, ...rest]);
+    } as typeof original;
+  });
+  await chooseLayout(request, "stage");
+  await openApp(page);
+  const orb = page.locator('.cc-onstage-orb canvas[data-orb="fallback"]');
+  await expect(orb).toBeVisible({ timeout: 20_000 });
+  expect(await orb.evaluate((node) => getComputedStyle(node).clipPath)).toBe("circle(27%)");
+  await page.screenshot({ path: "/tmp/stage-orb-fallback.png" });
+  await chooseLayout(request, "classic");
+});

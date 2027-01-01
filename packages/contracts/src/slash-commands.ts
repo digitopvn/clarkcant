@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { THINKING_LEVELS } from "./preferences.ts";
 import { instantSchema } from "./primitives.ts";
+import { skillReachSchema } from "./skill-evolution.ts";
 
 /**
  * The commands a person can type after `/` in the composer.
@@ -33,6 +34,28 @@ import { instantSchema } from "./primitives.ts";
  * `/tray` changes what the person has brought to the composer: `/tray attach`, `/tray remove 2`, `/tray pin 1`,
  * `/tray clear`. The same app intents a press and a sentence reach; the files themselves stay where they are.
  *
+ * `/usage` shows what this conversation's model session has used and the 5-hour and weekly subscription limits the
+ * providers themselves reported, each with its source and time; a figure nobody reported is named unknown.
+ *
+ * `/processes` lists the work running or waiting now, each with a Stop button and a way to its conversation.
+ * `/automations` lists what happens on its own, each with what it last did, and pauses, resumes or removes it.
+ * `/projects` lists the projects Clark has indexed and the folders it may work in. `/inbox` and `/memory` open the
+ * inbox and the Memory settings, through the same app intents a sentence and a click reach.
+ *
+ * `/terminal` opens a shell of the person's own in the conversation (`/terminal <folder>`: in that folder), and only for
+ * what the person typed or said themselves. `/voice` starts voice through the same `voice.open` app intent the button
+ * reaches.
+ *
+ * `/policy` lists the permissions the person asked to have remembered, each with a button that revokes it.
+ *
+ * `/improvements` lists what keeps going wrong, with how often and what might help. It only reads; nothing is changed.
+ * The list is read when the card is drawn and is not stored in the message, so it never outlives its records.
+ *
+ * `/skills` lists the skills kept under revisions, with buttons to try, use, undo or report a version.
+ *
+ * `/capabilities <words>` lists what is already known here that could help with those words (`/capabilities`: all of
+ * it), each with where it came from and whether it is ready: the same query Clark's own `find_capabilities` asks.
+ *
  * The node is the one place that decides what a command means; the composer offers the same list after `/`, so a
  * command is something a person can find rather than something they have to know.
  */
@@ -54,9 +77,47 @@ export const SLASH_COMMANDS = [
   "tray",
   "library",
   "agents",
+  "policy",
+  "usage",
+  "capabilities",
+  "processes",
+  "automations",
+  "projects",
+  "inbox",
+  "memory",
+  "improvements",
+  "terminal",
+  "voice",
+  "skills",
 ] as const;
 export const slashCommandSchema = z.enum(SLASH_COMMANDS);
 export type SlashCommand = z.infer<typeof slashCommandSchema>;
+
+/**
+ * Whole sentences, typed or spoken, that ask for one of the list commands. Only a whole sentence counts: "show my
+ * projects from last week" is for Clark to read, not a command.
+ */
+const LIST_SENTENCES: readonly (readonly [SlashCommand, RegExp])[] = [
+  [
+    "processes",
+    /^(?:(?:show|list|open)(?: me)?(?: my| the)? (?:processes|running work|running jobs)|what(?: is|'s) running(?: now)?|(?:mở|xem|hiện|liệt kê)(?: các| danh sách)? (?:tiến trình|việc đang chạy)|(?:có )?việc gì đang chạy)$/u,
+  ],
+  ["automations", /^(?:(?:show|list|open)(?: me)?(?: my| the)? automations|(?:mở|xem|hiện|liệt kê)(?: các| danh sách)? (?:việc tự động|tự động hóa))$/u],
+  [
+    "improvements",
+    // Only an explicit request for the list: "what could go better?" belongs to whatever is being discussed.
+    /^(?:(?:show|list|open)(?: me)?(?: my| the)? improvement suggestions|(?:mở|xem|hiện|liệt kê)(?: các| danh sách)? đề xuất cải thiện)$/u,
+  ],
+  ["terminal", /^(?:open(?: me)?(?: a| the| a new| new)? terminal|mở(?: một| cho (?:tui|tôi|mình))? (?:terminal|cửa sổ dòng lệnh)(?: mới)?)$/u],
+  ["projects", /^(?:(?:show|list|open)(?: me)?(?: my| the)? projects|(?:mở|xem|hiện|liệt kê)(?: các| danh sách)? dự án(?: của (?:tui|tôi|mình))?)$/u],
+];
+
+/** The list command a whole sentence asks for, if it is one of them. */
+export function sentenceSlashCommand(text: string): TypedSlashCommand | undefined {
+  const words = text.normalize("NFC").trim().toLowerCase().replace(/[.!?…]+$/u, "").replace(/\s+/gu, " ");
+  const found = LIST_SENTENCES.find(([, pattern]) => pattern.test(words));
+  return found === undefined ? undefined : { command: found[0], argument: "" };
+}
 
 /** A command as typed: its name, and whatever followed it, trimmed. */
 export interface TypedSlashCommand {
@@ -109,6 +170,29 @@ export const commandCardActionSchema = z.discriminatedUnion("kind", [
    * answer names that one). Sessions and what they run are left as they are.
    */
   z.strictObject({ kind: z.literal("develop-folder-forget"), root: z.string().min(1).max(1000) }),
+  /** Takes back a remembered permission, through `DELETE /permission-grants/{grantId}`. It only ever narrows. */
+  z.strictObject({ kind: z.literal("revoke-permission"), grantId: idSchema }),
+  /** Stops one piece of running or waiting work, through `POST /work/{workId}/cancel`, as the panel's Stop does. */
+  z.strictObject({ kind: z.literal("stop-work"), workId: idSchema }),
+  /**
+   * One thing done to a tracked skill, through the person-only `POST /skill-revisions`. `consentedReach` is what the row
+   * said this revision adds, so the press is the person's consent to exactly that.
+   */
+  z.strictObject({
+    kind: z.literal("skill-revision"),
+    action: z.enum(["try", "promote", "stop-trial", "rollback", "report-failure"]),
+    skillName: z.string().min(1).max(200),
+    revisionId: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
+    consentedReach: skillReachSchema.optional(),
+  }),
+  /** Pauses, resumes or removes an automation, through `POST /automations/{intentId}/state`. */
+  z.strictObject({
+    kind: z.literal("set-automation"),
+    intentId: idSchema,
+    state: z.enum(["active", "paused", "removed"]),
+    /** Set on a Pause the card cannot undo, so no Resume is offered after it. */
+    resumable: z.literal(false).optional(),
+  }),
 ]);
 export type CommandCardAction = z.infer<typeof commandCardActionSchema>;
 
@@ -163,8 +247,14 @@ export const commandCardSchema = z.strictObject({
    * list frozen into the message. `model` is the model picker: the node's catalogue, the model in use, which providers
    * are signed in, and a choice applied through `POST /model` only once the person confirms it. `query` is what the
    * picker searches for first (`/model <words>`). A record of the card, without the page's handlers, draws no picker.
+   * `improvements` is the list `GET /improvements` answers with, read the same way.
    */
-  picker: z.strictObject({ kind: z.literal("model"), query: z.string().min(1).max(200).optional() }).optional(),
+  picker: z
+    .discriminatedUnion("kind", [
+      z.strictObject({ kind: z.literal("model"), query: z.string().min(1).max(200).optional() }),
+      z.strictObject({ kind: z.literal("improvements") }),
+    ])
+    .optional(),
   updatedAt: instantSchema,
 });
 export type CommandCard = z.infer<typeof commandCardSchema>;

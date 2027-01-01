@@ -1,0 +1,165 @@
+{
+  "id": "cc.clarkcant.seat-ledger.main@1",
+  "version": "1.0.0",
+  "renderer": "isolated-app",
+  "propsSchema": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 80
+      }
+    },
+    "additionalProperties": false
+  },
+  "eventSchemas": {},
+  "stateSchema": {
+    "type": "object",
+    "properties": {
+      "classes": {
+        "type": "array",
+        "maxItems": 30,
+        "items": {
+          "type": "object",
+          "required": [
+            "name",
+            "capacity",
+            "booked"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 56
+            },
+            "capacity": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9999
+            },
+            "booked": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9999
+            }
+          }
+        }
+      },
+      "previous": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "maxItems": 30,
+        "items": {
+          "type": "object",
+          "required": [
+            "name",
+            "capacity",
+            "booked"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 56
+            },
+            "capacity": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9999
+            },
+            "booked": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9999
+            }
+          }
+        }
+      }
+    },
+    "additionalProperties": false
+  },
+  "stateVersion": 0,
+  "semanticDescription": "Track open seats and booked counts by class. Counts come from the person using this widget.",
+  "requestedCapabilities": [],
+  "offeredActions": [
+    {
+      "name": "add",
+      "label": "Add a class to Seat Ledger",
+      "description": "Record one new class with the supplied name, total capacity and number already booked. Use zero for booked when the person gives no starting bookings. This updates only this ledger.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 56 },
+          "capacity": { "type": "integer", "minimum": 1, "maximum": 9999 },
+          "booked": { "type": "integer", "minimum": 0, "maximum": 9999 }
+        },
+        "required": ["name", "capacity", "booked"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "plus",
+      "label": "Increase a class booking count",
+      "description": "Record one more booked seat for the exact class name given by the person. This changes a local count only and cannot exceed capacity.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 56 }
+        },
+        "required": ["name"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "minus",
+      "label": "Decrease a class booking count",
+      "description": "Subtract one booked seat for the exact class name given by the person. This changes a local count only and cannot go below zero.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 56 }
+        },
+        "required": ["name"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "remove",
+      "label": "Remove a class from Seat Ledger",
+      "description": "Remove the whole class and its counts from this ledger using the exact class name given by the person. Undo restores it until the next change.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 56 }
+        },
+        "required": ["name"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "undo",
+      "label": "Undo last ledger change",
+      "description": "Restore this ledger to its state before the most recent change. Only one step is available.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    }
+  ],
+  "sizing": {
+    "compact": true,
+    "expanded": true,
+    "minHeight": 180
+  },
+  "textFallback": "Seat Ledger · Sổ chỗ — Open the live widget to see the saved class counts. Mở tiện ích để xem số chỗ đã lưu.",
+  "effectCategories": [
+    "read",
+    "local-write"
+  ],
+  "datasetRefs": []
+}

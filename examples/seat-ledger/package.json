@@ -1,0 +1,29 @@
+{
+  "name": "clarkcant-seat-ledger",
+  "version": "1.0.0",
+  "description": "Track capacity, bookings and open seats for each class, with one-step undo. Keeps counts in this widget on your ClarkCant node.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "clarkcant": {
+    "phase": "P6",
+    "status": "implemented",
+    "blueprint": "docs/widgets-and-extensions.md"
+  },
+  "repository": {
+    "type": "git",
+    "directory": "examples/seat-ledger",
+    "url": "git+https://github.com/digitopvn/clarkcant.git"
+  },
+  "keywords": [
+    "clarkcant",
+    "clarkcant-widget",
+    "classes",
+    "capacity"
+  ],
+  "files": [
+    "clarkcant.json",
+    "widgets/",
+    "fixtures/",
+    "previews/"
+  ]
+}

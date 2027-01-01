@@ -159,6 +159,39 @@ export function getImageEdit(db: Database, requestId: string): ImageEditRecord |
   return row === undefined ? undefined : fromRow(row);
 }
 
+/** Submission checks cover the whole picture's history, independently of the page shown to the person. */
+export function imageEditConflict(
+  db: Database,
+  input: Pick<ImageEditRecord, "principalId" | "attachmentId" | "inputDigest"> & Pick<ImageEditDocument, "region" | "retryOf">,
+): "busy" | "repeated" | "unknown" | undefined {
+  const { principalId, attachmentId, inputDigest, retryOf, region } = input;
+  const exists = (where: string, ...args: (string | number)[]) => oneRow(
+    db, `SELECT 1 FROM image_edits WHERE principal_id = ? AND attachment_id = ? AND ${where} LIMIT 1`,
+    principalId, attachmentId, ...args,
+  ) !== undefined;
+  if (exists("decision = 'open' AND state IN ('submitting', 'running')")) return "busy";
+  if (retryOf !== undefined && exists("json_extract(document, '$.retryOf') = ?", retryOf)) return "repeated";
+  if (exists(
+    `decision = 'open' AND state = 'unknown' AND input_digest = ? AND request_id <> ?
+     AND json_extract(document, '$.region.x') = ? AND json_extract(document, '$.region.y') = ?
+     AND json_extract(document, '$.region.width') = ? AND json_extract(document, '$.region.height') = ?`,
+    inputDigest, retryOf ?? "", region.x, region.y, region.width, region.height,
+  )) return "unknown";
+  return undefined;
+}
+
+/** A result must keep its bytes for every later edit built on it, however old that edit now is. */
+export function imageEditInUse(db: Database, record: Pick<ImageEditRecord, "principalId" | "attachmentId" | "requestId">): boolean {
+  return oneRow(
+    db,
+    `SELECT 1 FROM image_edits e, json_each(e.document, '$.transformations') step
+      WHERE e.principal_id = ? AND e.attachment_id = ? AND e.decision <> 'discarded'
+        AND json_extract(step.value, '$.kind') = 'provider-edit' AND json_extract(step.value, '$.requestId') = ?
+      LIMIT 1`,
+    record.principalId, record.attachmentId, record.requestId,
+  ) !== undefined;
+}
+
 /** A person's requests in one conversation, or about one attached picture, newest first. */
 export function listImageEdits(
   db: Database,
@@ -178,12 +211,12 @@ export function listImageEdits(
   ).flatMap((row) => fromRow(row) ?? []);
 }
 
-/** Requests whose outcome is not known yet, oldest first: what a node has to look into when it starts. */
-export function unsettledImageEdits(db: Database, limit = 100): ImageEditRecord[] {
+/** Requests whose outcome is not known yet, oldest first. Recovery must consider the entire backlog. */
+export function unsettledImageEdits(db: Database, limit: number | "all" = 100): ImageEditRecord[] {
   return allRows<Record<string, unknown>>(
     db,
-    "SELECT * FROM image_edits WHERE state IN ('submitting', 'running', 'unknown') ORDER BY created_at LIMIT ?",
-    limit,
+    "SELECT * FROM image_edits WHERE state IN ('submitting', 'running', 'unknown') ORDER BY created_at, rowid LIMIT ?",
+    limit === "all" ? -1 : limit,
   ).flatMap((row) => fromRow(row) ?? []);
 }
 

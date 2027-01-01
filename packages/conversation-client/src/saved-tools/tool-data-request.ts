@@ -49,9 +49,29 @@ export function withField(choices: ToolDataChoices, inputId: string, key: string
   return withInput(choices, inputId, { fields: { ...choiceFor(choices, inputId).fields, [key]: choice } });
 }
 
-/** The choices with the table the node read for an input, so that what is chosen in it is sent as being about that table. */
-export function withShownTable(choices: ToolDataChoices, { inputId, sourceId }: Pick<SavedToolInputPreview, "inputId" | "sourceId">): ToolDataChoices {
-  return sourceId === null || choiceFor(choices, inputId).sourceId !== undefined ? choices : withInput(choices, inputId, { sourceId });
+/** A field edit belongs to the table it was shown for. A previous preview cannot supply choices for a new table. */
+export function withShownTable(choices: ToolDataChoices, { inputId, sourceId }: Pick<SavedToolInputPreview, "inputId" | "sourceId">): ToolDataChoices | undefined {
+  if (sourceId === null) return undefined;
+  const selected = choiceFor(choices, inputId).sourceId;
+  if (selected === undefined) return withInput(choices, inputId, { sourceId });
+  return selected === sourceId ? choices : undefined;
+}
+
+/** A column mapping can survive new rows. How to interpret those rows, and which to omit, is a fresh question. */
+export function choicesForSources(choices: ToolDataChoices, before: readonly SavedToolSource[], after: readonly SavedToolSource[]): ToolDataChoices {
+  let next = choices;
+  for (const [inputId, choice] of Object.entries(choices.inputs)) {
+    if (choice.sourceId === undefined || choice.sourceId === null) continue;
+    const source = after.find(({ sourceId }) => sourceId === choice.sourceId);
+    if (source === undefined) {
+      const { [inputId]: _removed, ...inputs } = next.inputs;
+      next = { ...next, inputs };
+    } else if (before.find(({ sourceId }) => sourceId === choice.sourceId)?.text !== source.text) {
+      const fields = Object.fromEntries(Object.entries(choice.fields).map(([key, { column }]) => [key, { column }]));
+      next = withInput(next, inputId, { fields, skipBlank: false });
+    }
+  }
+  return next;
 }
 
 export function toolDataRequest(version: number, sources: readonly SavedToolSource[], choices: ToolDataChoices): SavedToolPreviewRequest {
@@ -61,6 +81,7 @@ export function toolDataRequest(version: number, sources: readonly SavedToolSour
     const chosen = choice.sourceId === null || sources.some((source) => source.sourceId === choice.sourceId) ? choice.sourceId : undefined;
     const sourceId = chosen === undefined && more.length === 0 ? only?.sourceId : chosen;
     if (sourceId === undefined) return [];
+    if (choice.sourceId !== undefined && choice.sourceId !== sourceId) return [{ inputId, sourceId }];
     return [{
       inputId, sourceId,
       ...(Object.keys(choice.fields).length === 0 ? {} : { fields: { ...choice.fields } }),
@@ -99,15 +120,32 @@ export function reasonTexts({ reasons = [] }: Pick<SavedToolPreview, "reasons">,
   });
 }
 
-/** How many things still stop the tool from opening: every open issue, and every input with no data chosen. */
-export function openQuestions(preview: SavedToolPreview): number {
-  return preview.inputs.reduce((count, input) => count + questionsOf(input), 0);
+/** What in the data itself stops an input. There is nothing to choose: the data has to be changed and matched again. */
+export type DataBlocker = { inputId: string; label: string } & (
+  | { kind: "over-limit"; max: number; extra: number }
+  | { kind: "no-rows" }
+  | { kind: "unreadable" }
+);
+
+export function dataBlockers(preview: SavedToolPreview): DataBlocker[] {
+  return preview.inputs.flatMap((input): DataBlocker[] => {
+    if (input.ready || input.leftOut || input.sourceId === null) return [];
+    const at = { inputId: input.inputId, label: input.label };
+    if (preview.sources.find((source) => source.sourceId === input.sourceId)?.problem !== undefined) return [{ ...at, kind: "unreadable" }];
+    const rows = input.rowCount - (input.skipBlank ? input.blankRows : 0);
+    if (input.overLimit > 0) return [{ ...at, kind: "over-limit", max: rows - input.overLimit, extra: input.overLimit }];
+    return rows === 0 ? [{ ...at, kind: "no-rows" }] : [];
+  });
 }
 
-function questionsOf(input: SavedToolInputPreview): number {
-  if (input.ready) return 0;
-  const issues = input.fields.reduce((count, field) => count + field.issues.length, 0);
-  return Math.max(1, issues);
+/** How many things the person still has to choose: every open issue, and every input with no data chosen. */
+export function openQuestions(preview: SavedToolPreview): number {
+  const blocked = new Set(dataBlockers(preview).map((blocker) => blocker.inputId));
+  return preview.inputs.reduce((count, input) => {
+    if (input.ready) return count;
+    const issues = input.fields.reduce((sum, field) => sum + field.issues.length, 0);
+    return count + (issues > 0 || blocked.has(input.inputId) ? issues : 1);
+  }, 0);
 }
 
 /** What the mapping comes to: how many of the tool's columns have data that fits, and the ones that wait for an answer. */

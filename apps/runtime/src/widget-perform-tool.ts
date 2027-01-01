@@ -30,6 +30,7 @@ import {
 import { locateIsolatedFrame } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
 import type { WidgetPerformAcks } from "./widget-perform-acks.ts";
+import { refused } from "./tool-outcome.ts";
 
 /**
  * Clark and the widgets in a conversation: placing an installed package's widget, and performing the actions it offers.
@@ -302,12 +303,12 @@ export function createPerformWidgetActionTool(deps: PerformWidgetActionToolDeps)
     promptSnippet: "perform_widget_action — list or perform actions widgets in this conversation offer",
     execute: async (params: Record<string, unknown>): Promise<{ text: string; hostCard?: Record<string, unknown> }> => {
       const action = typeof params.action === "string" ? params.action : "";
-      if (!(PERFORM_ACTIONS as readonly string[]).includes(action)) return { text: `"${action}" is not an action here; use list or perform.` };
+      if (!(PERFORM_ACTIONS as readonly string[]).includes(action)) return refused("UNKNOWN_ACTION", `"${action}" is not an action here; use list or perform.`, "Call with action list or perform.");
       const services = deps.services();
       // A model can remember a binding even if the host withheld stale focus data from this prompt.
       const focus = deps.widgetTarget?.();
       if (focus && !focus.current()) {
-        return { text: "The focused widget or selection changed. Ask the person to reselect and repeat the request. Nothing was performed." };
+        return refused("FOCUS_CHANGED", "The focused widget or selection changed. Ask the person to reselect and repeat the request. Nothing was performed.", "Ask the person to reselect and repeat the request.");
       }
       const offered = conversationOfferedActions(services, deps.conversationId)
         .filter((entry) => !focus || entry.instanceId === focus.instanceId);
@@ -315,10 +316,10 @@ export function createPerformWidgetActionTool(deps: PerformWidgetActionToolDeps)
       const actionBindingId = typeof params.actionBindingId === "string" ? params.actionBindingId.trim() : "";
       const target = offered.find((entry) => entry.actionBindingId === actionBindingId);
       if (target === undefined) {
-        return { text: `No offered action ${actionBindingId === "" ? "was named" : `has binding ${actionBindingId}`} in this conversation; call list. Nothing was performed.` };
+        return refused("UNKNOWN_BINDING", `No offered action ${actionBindingId === "" ? "was named" : `has binding ${actionBindingId}`} in this conversation; call list. Nothing was performed.`, "Call with action list for the current bindings.");
       }
       if (typeof params.instanceId === "string" && params.instanceId.trim() !== "" && params.instanceId.trim() !== target.instanceId) {
-        return { text: `Binding ${actionBindingId} is on widget ${target.instanceId}, not ${params.instanceId.trim()}; call list. Nothing was performed.` };
+        return refused("BINDING_WIDGET_MISMATCH", `Binding ${actionBindingId} is on widget ${target.instanceId}, not ${params.instanceId.trim()}; call list. Nothing was performed.`, "Call with action list, then perform with the matching widget.");
       }
       const input =
         params.input !== null && typeof params.input === "object" && !Array.isArray(params.input) ? (params.input as Record<string, unknown>) : {};
@@ -334,7 +335,7 @@ export function createPerformWidgetActionTool(deps: PerformWidgetActionToolDeps)
         // The card a policy asks for goes into this turn's answer (`hostCard` below), not into a reply of its own.
         options: { cardInTurn: true, ...(perform === undefined ? {} : { perform }) },
       });
-      if (pressed.kind === "gone") return { text: `“${target.label}” is no longer on that widget. Nothing was performed.` };
+      if (pressed.kind === "gone") return refused("ACTION_GONE", `“${target.label}” is no longer on that widget. Nothing was performed.`, "Call with action list for what the widget offers now.");
       const result = pressed.result;
       // The card the policy asked for goes into this turn's answer, where the person — on screen or by voice — answers it.
       const card = result.ok && result.body.outcome === "approval-required" ? result.body.card : undefined;
@@ -488,7 +489,8 @@ export function listPlaceableWidgets(services: PlaceServices, locate: PlaceableW
     if (mine.length === 0) continue;
     // What a capability button on this package's widgets may call: the package's own service, nothing else.
     const own = provided
-      .filter((entry) => entry.generation === generation.generationId)
+      // A capability its service keeps for its own view (MCP Apps `visibility: ["app"]`) is not offered to the model.
+      .filter((entry) => entry.generation === generation.generationId && services.serviceHost?.visibleToModel?.(entry.ref) !== false)
       .flatMap((entry) => {
         const descriptor = getCapability(node, entry.ref, node.nodeId);
         if (descriptor === undefined) return [];
@@ -563,7 +565,7 @@ export function createPlaceWidgetTool(deps: PlaceWidgetToolDeps): ToolDefinition
     promptSnippet: "place_widget — list installed package widgets, or place one in the conversation",
     execute: async (params: Record<string, unknown>): Promise<{ text: string; hostBlocks?: Record<string, unknown>[] }> => {
       const action = typeof params.action === "string" ? params.action : "";
-      if (!(PLACE_ACTIONS as readonly string[]).includes(action)) return { text: `"${action}" is not an action here; use list or place.` };
+      if (!(PLACE_ACTIONS as readonly string[]).includes(action)) return refused("UNKNOWN_ACTION", `"${action}" is not an action here; use list or place.`, "Call with action list or place.");
       const services = deps.services();
       if (action === "list") {
         const rows = listPlaceableWidgets(services);
@@ -591,17 +593,17 @@ export function placeWidget(
   params: Record<string, unknown>,
 ): { text: string; hostBlocks?: Record<string, unknown>[]; instanceId?: string } {
   const widgetId = typeof params.widgetId === "string" ? params.widgetId.trim() : "";
-  if (widgetId === "") return { text: "Name the widget to place by its id from list. Nothing was placed." };
+  if (widgetId === "") return refused("WIDGET_ID_REQUIRED", "Name the widget to place by its id from list. Nothing was placed.", "Call with action list, then place one of those ids.");
   const messageId = deps.messageId();
-  if (messageId === undefined) return { text: "The widget could not be placed: this turn has no message yet. Nothing was placed." };
+  if (messageId === undefined) return refused("NO_MESSAGE_YET", "The widget could not be placed: this turn has no message yet. Nothing was placed.", "Tell the user it was not placed and offer to try again.", true);
   const found = (deps.locate ?? locateInstalled)(services, widgetId);
-  if (!found.ok) return { text: `Not placed: ${found.message}` };
-  if (!found.active || found.generationId === undefined) return { text: `Not placed: ${widgetId}'s package is not installed and running on this node.` };
+  if (!found.ok) return refused("WIDGET_UNAVAILABLE", `Not placed: ${found.message}`, "Call with action list for the widgets that can be placed.");
+  if (!found.active || found.generationId === undefined) return refused("WIDGET_NOT_RUNNING", `Not placed: ${widgetId}'s package is not installed and running on this node.`, "Ask the user to install or start the package, or place another widget.");
   const widgetGeneration = found.generationId;
   const definition = found.definition;
-  if (definition.renderer !== "isolated-app") return { text: `Not placed: ${widgetId} is not a widget that runs in its own frame.` };
+  if (definition.renderer !== "isolated-app") return refused("WIDGET_NOT_PLACEABLE", `Not placed: ${widgetId} is not a widget that runs in its own frame.`, "Use show_view for built-in views.");
   const buttons = buttonsOf(params.buttons);
-  if (typeof buttons === "string") return { text: `Not placed: ${buttons}.` };
+  if (typeof buttons === "string") return refused("INVALID_BUTTONS", `Not placed: ${buttons}.`, "Correct the buttons and place again.");
   const props =
     params.props !== null && typeof params.props === "object" && !Array.isArray(params.props) ? { ...(params.props as Record<string, unknown>) } : {};
 
@@ -626,23 +628,23 @@ export function placeWidget(
       // The generation the action is read from: its description is later taken from this generation only.
       widgetGeneration,
     });
-    if (!result.ok) return { text: `Not placed: the host refused the offered action ${offered.name}: ${result.message}` };
+    if (!result.ok) return refused("OFFERED_ACTION_REFUSED", `Not placed: the host refused the offered action ${offered.name}: ${result.message}`, "Correct what the message names and place again.");
     compiled.push(result);
   }
   const propertyTypes = (definition.propsSchema as { properties?: Record<string, { type?: unknown }> }).properties ?? {};
   const buttonProps = new Set<string>();
   for (const button of buttons) {
     // Two buttons in one prop would leave the first bound and unreachable.
-    if (buttonProps.has(button.prop)) return { text: `Not placed: two buttons name the prop ${button.prop}; give each button its own.` };
+    if (buttonProps.has(button.prop)) return refused("INVALID_BUTTONS", `Not placed: two buttons name the prop ${button.prop}; give each button its own.`, "Correct what the message names and place again.");
     buttonProps.add(button.prop);
     if (propertyTypes[button.prop]?.type !== "string") {
-      return { text: `Not placed: ${widgetId} has no string prop named ${button.prop} to put a button's id in.` };
+      return refused("INVALID_BUTTONS", `Not placed: ${widgetId} has no string prop named ${button.prop} to put a button's id in.`, "Correct what the message names and place again.");
     }
-    if (Object.hasOwn(props, button.prop)) return { text: `Not placed: ${button.prop} is given both as a prop and as a button.` };
+    if (Object.hasOwn(props, button.prop)) return refused("INVALID_BUTTONS", `Not placed: ${button.prop} is given both as a prop and as a button.`, "Correct what the message names and place again.");
     let result: ReturnType<typeof compileWidgetAction>;
     if (button.kind === "invoke") {
       const missing = notInState(definition, button.stateInputs);
-      if (missing.length > 0) return { text: `Not placed: ${widgetId}'s state holds no ${missing.join(", ")} for the button “${button.label}” to read.` };
+      if (missing.length > 0) return refused("INVALID_BUTTONS", `Not placed: ${widgetId}'s state holds no ${missing.join(", ")} for the button “${button.label}” to read.`, "Correct what the message names and place again.");
       const stateInputs = button.stateInputs;
       result = compileWidgetAction(bindingDeps, {
         definitionRef,
@@ -667,7 +669,7 @@ export function placeWidget(
         ownerPrincipalId: owner,
       });
     }
-    if (!result.ok) return { text: `Not placed: the host refused the button “${button.label}”: ${result.message}` };
+    if (!result.ok) return refused("BUTTON_REFUSED", `Not placed: the host refused the button “${button.label}”: ${result.message}`, "Correct what the message names and place again.");
     props[button.prop] = result.bindTo("pending").actionBindingId;
     compiled.push(result);
   }
@@ -681,7 +683,7 @@ export function placeWidget(
       return created;
     });
   } catch (cause) {
-    return { text: `Not placed: ${cause instanceof Error ? cause.message : String(cause)}` };
+    return refused("PLACE_FAILED", `Not placed: ${cause instanceof Error ? cause.message : String(cause)}`, "Tell the user it was not placed.");
   }
   const placed = getInstance(services.conductor, instance.instanceId) ?? instance;
   const snapshot = captureSnapshot(services.conductor, {

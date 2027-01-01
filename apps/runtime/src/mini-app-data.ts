@@ -120,7 +120,7 @@ interface TaskRow {
  * be unit tested without a database.
  */
 export function taskMetricsForRange(
-  deps: MiniAppDataDeps,
+  deps: Pick<MiniAppDataDeps, "db" | "nodeId" | "now">,
   /** `locale` is the language the tiles' labels and hints are written in; Vietnamese when absent. */
   input: { period: CompositionPeriod; timezone: string; reference?: Date; locale?: AppIntentLocale },
 ): TaskMetricsResult {
@@ -729,13 +729,34 @@ export function publishMiniAppData(
 export interface LiveSectionResolution {
   sections: CompiledSection[];
   availability: Record<string, RegionAvailabilityKind>;
+  /** Published once, on the first request for the node's task or calendar data. */
   published: PublishedMiniAppData;
   period: CompositionPeriod;
   timezone: string;
+  /** Whether any part reads records that change by themselves, so reading the view again can show something else. */
+  followsRecords: boolean;
+}
+
+/**
+ * Whether a part is drawn from the node's task and calendar records as they are when it is read. Everything else is what
+ * the view was composed with, or changes only when somebody changes it.
+ */
+function readsCurrentRecords(part: CompositionSection): boolean {
+  if (part.rowsFrom !== undefined) return false;
+  if (part.slot === "metrics" || part.slot === "calendar") return true;
+  if (part.slot !== "trend" && part.slot !== "table" && part.slot !== "area" && part.slot !== "scatter") return false;
+  return part.props.datasetRef === `inline:${part.slot}:week` || part.props.datasetRef === `inline:${part.slot}:month`;
 }
 
 /** How a region resolved for a live read. Mirrors what the client draws. */
 export type RegionAvailabilityKind = "live" | "cached" | "missing" | "denied";
+
+/** The live view and the model's description must read the same days after a filter change. */
+export function livePeriodOf(initial: SurfaceCompositionSpec["initialState"], state: Record<string, unknown>): { period: CompositionPeriod; timezone: string } {
+  const period = state.period === "week" || state.period === "month" ? state.period : initial.period;
+  const timezone = typeof state.timezone === "string" && state.timezone !== "" ? state.timezone : initial.timezone;
+  return { period, timezone };
+}
 
 /**
  * Resolve the rows a live composed surface shows right now.
@@ -757,20 +778,21 @@ export function resolveLiveSections(
     locale?: AppIntentLocale;
   },
 ): LiveSectionResolution {
-  const period: CompositionPeriod = input.state.period === "month" ? "month" : input.composition.initialState.period;
-  const timezone =
-    typeof input.state.timezone === "string" && input.state.timezone.length > 0
-      ? input.state.timezone
-      : input.composition.initialState.timezone;
+  const { period, timezone } = livePeriodOf(input.composition.initialState, input.state);
 
-  const published = publishMiniAppData(deps, {
-    principalId: input.principalId,
+  // A surface backed by its own document needs neither the original datasets nor fresh task and
+  // calendar rows. Share each read across the parts that actually use it, only for this response.
+  const { principalId, locale } = input;
+  let published: PublishedMiniAppData | undefined;
+  const readPublished = () => (published ??= publishMiniAppData(deps, {
+    principalId,
     period,
     timezone,
-    ...(input.locale === undefined ? {} : { locale: input.locale }),
-  });
+    ...(locale === undefined ? {} : { locale }),
+  }));
+  let saved: ReturnType<typeof statedLayoutRows> | undefined;
+  const readSaved = () => (saved ??= statedLayoutRows(deps.db, principalId, input.composition));
   const availability: Record<string, RegionAvailabilityKind> = {};
-  const saved = statedLayoutRows(deps.db, input.principalId, input.composition);
   const sections: CompiledSection[] = input.composition.sections.map((section) => {
     // The part as it is drawn now decides what it is given; the section itself stays as it was composed, so a client
     // that takes a change back has the part it goes back to.
@@ -779,7 +801,7 @@ export function resolveLiveSections(
       availability[section.sectionId] = input.data === undefined ? "missing" : "cached";
       return section;
     }
-    const { rows, state: availabilityState } = rowsForSlot(part, published, deps, input.principalId, saved);
+    const { rows, state: availabilityState } = rowsForSlot(part, readPublished, deps, principalId, readSaved);
     availability[section.sectionId] = availabilityState;
     return {
       ...section,
@@ -787,38 +809,49 @@ export function resolveLiveSections(
     };
   });
 
-  return { sections, availability, published, period, timezone };
+  const followsRecords = input.composition.sections.some((section) => readsCurrentRecords(currentPart(section, input.data)));
+  return {
+    sections, availability, period, timezone, followsRecords,
+    get published() { return readPublished(); },
+  };
 }
 
 function rowsForSlot(
   section: CompositionSection,
-  published: PublishedMiniAppData,
+  readPublished: () => PublishedMiniAppData,
   deps: MiniAppDataDeps,
   principalId: Principal["principalId"],
-  saved: ReadonlyMap<string, Record<string, unknown>[] | undefined>,
+  readSaved: () => ReadonlyMap<string, Record<string, unknown>[] | undefined>,
 ): { rows: Record<string, unknown>[] | undefined; state: RegionAvailabilityKind } {
   switch (section.slot) {
-    case "metrics":
-      return { rows: published.metrics.rows, state: published.metrics.rows.length === 0 ? "missing" : "live" };
+    case "metrics": {
+      const rows = readPublished().metrics.rows;
+      return { rows, state: rows.length === 0 ? "missing" : "live" };
+    }
     case "trend":
-    case "table": {
+    case "table":
+    case "area":
+    case "scatter": {
       const ref = section.props.datasetRef;
       if (typeof ref !== "string" || section.dataRefs.length !== 1 || section.dataRefs[0] !== ref) {
         return { rows: undefined, state: "missing" };
       }
       if (ref !== `inline:${section.slot}:week` && ref !== `inline:${section.slot}:month`) {
-        const rows = saved.get(ref);
+        const rows = readSaved().get(ref);
         return { rows, state: rows === undefined ? "missing" : "cached" };
       }
+      const rows = readPublished().metrics.trendRows;
       return {
-        rows: published.metrics.trendRows,
-        state: published.metrics.trendRows.every((row) => Number(row.completed ?? 0) + Number(row.created ?? 0) === 0)
+        rows,
+        state: rows.every((row) => Number(row.completed ?? 0) + Number(row.created ?? 0) === 0)
           ? "missing"
           : "live",
       };
     }
-    case "calendar":
-      return { rows: published.calendarRows, state: published.calendarRows.length === 0 ? "missing" : "live" };
+    case "calendar": {
+      const rows = readPublished().calendarRows;
+      return { rows, state: rows.length === 0 ? "missing" : "live" };
+    }
     case "image": {
       // An image reference that no longer resolves is reported as missing rather than drawn as a
       // broken picture, and the alt text stays part of the section so it can still be read.

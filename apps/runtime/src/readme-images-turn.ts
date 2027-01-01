@@ -75,7 +75,7 @@ async function draftReply(
       : "Quyền hiện tại không cho phép đọc dự án trên máy. Chưa tạo bản nháp." };
     if (result.kind === "unresolved" && spoken) return { text: en
       ? "I couldn't identify one project. In this voice conversation, repeat the full request with “those same images” and the exact project name."
-      : "Mình chưa xác định được dự án. Trong cuộc nói chuyện này, hãy nói lại cả câu với “mấy ảnh vừa rồi” và tên dự án chính xác." };
+      : "Tui chưa xác định được dự án. Trong cuộc nói chuyện này, hãy nói lại cả câu với “mấy ảnh vừa rồi” và tên dự án chính xác." };
     if (result.kind === "foreign") return { text: projectOwnerText(result.foreign, en ? "en" : "vi") };
     if (result.kind === "failed") return { text: en
       ? `I couldn't confirm the draft. Check that Git tracks ${result.file} and that the file has no local changes.`

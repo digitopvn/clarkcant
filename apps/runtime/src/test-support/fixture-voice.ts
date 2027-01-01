@@ -13,7 +13,7 @@ import { FixtureLiveAdapter, type FixtureUtterance } from "./voice-fixture.ts";
  */
 export interface VoiceFixture {
   /** The seam the node publishes, so a test can script what the next session will be understood to have heard. */
-  service: { setWords(words: string, seconds?: number): void };
+  service: { setWords(words: string, seconds?: number, speakingMs?: number): void };
   /** One adapter per session, carrying the words scripted for it and for no session after it. */
   createAdapter: () => FixtureLiveAdapter;
 }
@@ -28,8 +28,8 @@ export function createVoiceFixture(): VoiceFixture {
 
   return {
     service: {
-      setWords: (next, seconds) => {
-        words = seconds === undefined ? next : { words: next, seconds };
+      setWords: (next, seconds, speakingMs) => {
+        words = seconds === undefined ? next : { words: next, seconds, ...(speakingMs === undefined ? {} : { speakingMs }) };
       },
     },
     /*

@@ -34,7 +34,7 @@ import { isSecretFileName } from "./secret-files.ts";
  */
 
 /** Directories never descended into. Names, because that is what the walk sees. */
-const SKIPPED_DIRECTORIES = new Set([
+const SKIPPED_DIRECTORIES: ReadonlySet<string> = new Set([
   // Source-control and dependency trees: enormous, repetitive, and nobody's file is in one.
   ".git",
   ".hg",
@@ -242,6 +242,11 @@ async function readFolder(directory: string): Promise<FoundEntry[]> {
   return entries;
 }
 
+/** A folder a search does not enter by itself: a source-control or dependency tree, or one whose name is hidden. */
+export function isSkippedFolder(name: string): boolean {
+  return SKIPPED_DIRECTORIES.has(name) || name.startsWith(".");
+}
+
 /**
  * The line a match is on, for a reader who wants to see it rather than open the file.
  *
@@ -342,7 +347,7 @@ export async function searchFileSystem(
       const path = join(folder.path, entry.name);
       const real = join(folder.real, entry.name);
       if (entry.directory) {
-        if (!SKIPPED_DIRECTORIES.has(entry.name) && !entry.name.startsWith(".") && !hidden.has(real)) queue.push({ path, real });
+        if (!isSkippedFolder(entry.name) && !hidden.has(real)) queue.push({ path, real });
         continue;
       }
       if (SKIPPED_DIRECTORIES.has(entry.name)) continue;

@@ -279,6 +279,22 @@ export const widgetDevSessionViewSchema = z.strictObject({
 });
 export type WidgetDevSessionView = z.infer<typeof widgetDevSessionViewSchema>;
 
+/** The most fixtures, and the most bytes of one, that a session hands a client for its preview. */
+export const WIDGET_DEV_PREVIEW_LIMITS = Object.freeze({ fixtures: 32, fixtureBytes: 64 * 1024 });
+
+/**
+ * `GET /widget-dev/sessions/:id/fixtures`: the stand-in data the running build declares in its `fixtures/` folder, so the
+ * person can see the widget with each. A preview changes nothing on the node.
+ */
+export const widgetDevFixturesSchema = z.strictObject({
+  /** The running generation they were read from; absent when nothing runs. */
+  generation: z.number().int().positive().optional(),
+  fixtures: z
+    .array(z.strictObject({ id: z.string().min(1).max(80), props: z.record(z.string(), z.unknown()) }))
+    .max(WIDGET_DEV_PREVIEW_LIMITS.fixtures),
+});
+export type WidgetDevFixtures = z.infer<typeof widgetDevFixturesSchema>;
+
 /** `POST /widget-dev/sessions`. */
 export const widgetDevSessionCreateSchema = z.strictObject({
   /** An absolute path to the package folder on this node. */

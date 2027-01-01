@@ -23,6 +23,8 @@ const request: TaskFollowUpRequest = {
 };
 
 let dir: string;
+// Version 66 closes the database to older builds on purpose, so the way back is checked up to the step before it.
+const beforeClosing = MIGRATIONS.filter(({ version }) => version < 66);
 const known57 = MIGRATIONS.filter(({ version }) => version <= 57);
 const add = (db: Database, taskId: string, afterTaskId: string, minute = 1) =>
   addTaskFollowUp(db, { taskId, afterTaskId, nodeId: "node_1", conversationId, request, at: at(minute) });
@@ -48,20 +50,20 @@ describe("a database from before work could wait for other work", () => {
     copyFileSync(before, path);
 
     let db = openDatabase({ path });
-    expect(migrate(db).applied).toEqual([58, 59]);
+    expect(migrate(db, beforeClosing).applied).toEqual([58, 59, 60, 61, 62, 63, 64, 65]);
     expect(getConversation(db, conversationId)).toMatchObject({ conversationId });
     expect(add(db, "task_second", "task_first")).toBe("added");
     closeDatabase(db);
 
     // Going back to the version before: it opens, and what it deletes leaves nobody's words behind in a table it does not know.
     db = openDatabase({ path });
-    expect(migrate(db, known57)).toEqual({ from: 59, to: 59, applied: [] });
+    expect(migrate(db, known57)).toEqual({ from: 65, to: 65, applied: [] });
     expect(recordedOldestBuild(db)).toBe(57);
     transaction(db, () => { deleteConversationRows(db, conversationId); });
     closeDatabase(db);
 
     db = openDatabase({ path });
-    expect(migrate(db).applied).toEqual([]);
+    expect(migrate(db, beforeClosing).applied).toEqual([]);
     expect(taskFollowUp(db, "task_second")).toBeUndefined();
     closeDatabase(db);
   });

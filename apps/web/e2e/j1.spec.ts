@@ -65,7 +65,7 @@ async function openApp(page: Page): Promise<void> {
   // be in .data/e2e - so a test that clicked the first chip would be testing whatever the database happened to
   // hold. Asking the node for none is how this suite keeps testing the chip it means to test; the dynamic list has
   // its own journey.
-  await page.route("**/suggestions", (route) =>
+  await page.route("**/suggestions?language=*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }),
   );
   await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
@@ -147,10 +147,62 @@ test("pinning and unpinning keeps the widget data", async ({ page }) => {
   await expect(shelf.locator("[data-pin-id]").first()).toHaveAttribute("data-refresh-policy", "on-open");
   await page.screenshot({ path: join(EVIDENCE, "j1-04-pinned.png") });
 
+  // A chart this app draws itself has no live view, so the shelf offers nothing that would open one.
+  await expect(shelf.locator("[data-expand-pin]")).toHaveCount(0);
   await shelf.locator("[data-unpin]").first().click();
   await expect(page.locator("[data-pin-shelf='true']")).toHaveCount(0);
   // Unpinning is a presentation change: the widget is still there.
   await expect(page.locator('[data-widget-role="chart"]').first()).toBeVisible();
+});
+
+test("a pinned live view opens from the shelf and goes back there from any screen", async ({ page }) => {
+  await openApp(page);
+  await page.locator("[data-composer]").fill("cho tui xem tổng quan");
+  await page.locator("[data-composer]").press("Enter");
+  const instanceId = await page.locator("[data-open-live]").last().getAttribute("data-open-live");
+  const conversationId = await page.evaluate(() => window.sessionStorage.getItem("cc_conversation"));
+  const pinned = await page.request.post(`${GATEWAY}/conversations/${conversationId}/pins`, {
+    headers: { authorization: `Bearer ${token()}` },
+    data: { instanceId, displayMode: "compact" },
+  });
+  expect(pinned.ok()).toBe(true);
+  await page.reload();
+
+  const expand = page.locator("[data-pin-shelf='true'] [data-expand-pin]");
+  await expand.click();
+  await expect(page.locator("[data-pin-live] [data-slot='metrics']")).toBeVisible();
+  // Another screen, with nothing this one stored but the conversation, closes it the same way.
+  const other = await page.context().newPage();
+  await other.addInitScript((id) => window.sessionStorage.setItem("cc_conversation", id), conversationId ?? "");
+  await openApp(other);
+  await other.locator("[data-pin-live] [data-close-live]").click();
+  await expect(other.locator("[data-pin-shelf='true'] [data-expand-pin]")).toHaveCount(1);
+  await other.close();
+  await page.reload();
+  await expand.click();
+  await page.locator("[data-pin-live] [data-close-live]").click();
+  await expect(page.locator("[data-pin-live]")).toHaveCount(0);
+  await expect(expand).toBeFocused();
+  // The card's own way to the current view opens the same pin, so closing it returns the pin to the shelf.
+  const pinId = await expand.getAttribute("data-expand-pin");
+  await page.locator(`[data-open-live="${instanceId}"]`).last().click();
+  await expect(page.locator(`[data-pin-live="${pinId}"]`)).toBeVisible();
+  await page.locator("[data-pin-live] [data-close-live]").click();
+  await expect(expand).toHaveAttribute("data-expand-pin", pinId ?? "");
+  await page.locator("[data-pin-shelf='true'] [data-pin-id]").filter({ has: page.locator("[data-expand-pin]") }).locator("[data-unpin]").click();
+  await expect(expand).toHaveCount(0);
+});
+
+test("the Pin button's own words, typed, pin what was shown without a model", async ({ page }) => {
+  await openApp(page);
+  await page.locator("[data-suggestion]").first().click();
+  await expect(page.locator("[data-pin-instance]").first()).toBeVisible();
+
+  await page.locator("[data-composer]").fill("ghim lại");
+  await page.locator("[data-composer]").press("Enter");
+
+  await expect(page.locator("[data-pin-shelf='true'] [data-pin-id]")).toHaveCount(1);
+  await expect(page.getByText("Ghim rồi nhé.")).toBeVisible();
 });
 
 test("reopening the app resumes the same conversation", async ({ page }) => {

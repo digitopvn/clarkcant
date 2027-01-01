@@ -1,7 +1,11 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { main as attestMain, parseArguments } from "../attest-review.mjs";
-import { evaluatePullRequest, pullRequestsForEvent } from "../evaluate-review-attestation.mjs";
+import { evaluatePullRequest, main as attestationMain, pullRequestsForEvent, pullRequestsForHead } from "../evaluate-review-attestation.mjs";
 import { GitHubRequestError } from "../github-rest.mjs";
 import { REVIEW_ATTESTATION_CONTEXT, evaluateAttestations, formatAttestation, parseAttestation } from "../review-attestation.mjs";
 
@@ -132,13 +136,66 @@ describe("parseAttestation and formatAttestation", () => {
 
 describe("pullRequestsForEvent", () => {
   it("finds the PR for each trigger and every open PR for an empty manual run", () => {
-    expect(pullRequestsForEvent("pull_request_target", { pull_request: { number: 12 } }, undefined)).toEqual([12]);
     expect(pullRequestsForEvent("issue_comment", { issue: { number: 12, pull_request: {} } }, undefined)).toEqual([12]);
     expect(pullRequestsForEvent("issue_comment", { issue: { number: 12 } }, undefined)).toEqual([]);
     expect(pullRequestsForEvent("workflow_dispatch", {}, " 34 ")).toEqual([34]);
     expect(pullRequestsForEvent("workflow_dispatch", {}, "")).toBeNull();
     expect(() => pullRequestsForEvent("workflow_dispatch", {}, "1; rm -rf /")).toThrow(/PR number/u);
     expect(() => pullRequestsForEvent("push", {}, undefined)).toThrow(/unsupported/u);
+    expect(() => pullRequestsForEvent("pull_request_target", {}, undefined)).toThrow(/unsupported/u);
+  });
+});
+
+describe("a new head", () => {
+  const open = [
+    { number: 3, head: { sha: HEAD } },
+    { number: 4, head: { sha: OLD } },
+    { number: 5, head: { sha: HEAD } },
+  ];
+  const client = { async paginate(): Promise<unknown[]> { return open; }, async request(): Promise<unknown> { return {}; } };
+
+  it("is matched to every open PR that has it as its head", async () => {
+    await expect(pullRequestsForHead(client, "o/r", HEAD.toUpperCase())).resolves.toEqual([3, 5]);
+    await expect(pullRequestsForHead(client, "o/r", "d".repeat(40))).resolves.toEqual([]);
+    await expect(pullRequestsForHead(client, "o/r", undefined)).rejects.toThrow(/no head commit/u);
+  });
+
+  it("is picked up under the names CI and the base-change workflow really have", () => {
+    const read = (file: string): string => readFileSync(new URL(`../../.github/workflows/${file}`, import.meta.url), "utf8");
+    const name = (file: string): string | undefined => /^name: (.+)$/mu.exec(read(file))?.[1];
+    const workflow = read("review-attestation.yml");
+    expect(workflow).toContain(`workflows: [${name("ci.yml")}, ${name("review-attestation-base.yml")}]\n    types: [requested]`);
+    // GitHub does not run this trigger in a public repository, so a return to it would stop the gate silently.
+    expect(workflow).not.toMatch(/^ {2}pull_request_target:/mu);
+    // A dropped run would leave the status at whatever an older reading wrote.
+    expect(workflow).toContain("|| 'review-attestation' }}\n  queue: max\n  cancel-in-progress: false");
+    expect(read("review-attestation-base.yml")).toContain("types: [edited]");
+  });
+
+  it("sets the status when the workflow runs for it", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "attestation-event-"));
+    const statuses: string[] = [];
+    const github = {
+      async request(method: string, path: string): Promise<unknown> {
+        if (method === "POST") { statuses.push(path); return {}; }
+        return { state: "open", head: { sha: HEAD }, base: { ref: "main", repo: { default_branch: "main" } }, changed_files: 1 };
+      },
+      async paginate(path: string): Promise<unknown[]> {
+        if (path === "/repos/o/r/pulls?state=open") return [{ number: 9, head: { sha: HEAD } }];
+        return path.endsWith("/files") ? [{ filename: "tools/x.mjs" }] : [];
+      },
+    };
+    try {
+      const event = join(folder, "event.json");
+      writeFileSync(event, JSON.stringify({ workflow_run: { head_sha: HEAD } }));
+      await attestationMain(
+        { GITHUB_REPOSITORY: "o/r", GITHUB_EVENT_NAME: "workflow_run", GITHUB_EVENT_PATH: event },
+        { client: github, log: () => {} },
+      );
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+    expect(statuses).toEqual([`/repos/o/r/statuses/${HEAD}`]);
   });
 });
 

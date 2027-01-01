@@ -219,7 +219,7 @@ describe("a typed sentence that points at the screen", () => {
       candidates = candidates.slice(0, 1);
       await ask();
       await type(answer);
-      expect(messages().at(-1)?.blocks[0]?.content).toBe("Được, tôi không dùng ảnh nào cả.");
+      expect(messages().at(-1)?.blocks[0]?.content).toBe("Được, tui không dùng ảnh nào cả.");
       expect(carried(messages().findLast(({ role }) => role === "user")?.blocks)).toEqual([]);
       expect(asked).toEqual([]);
     });
@@ -287,7 +287,7 @@ describe("a request for the canvas that is Clark's to carry out", () => {
     const snapshot = await canvas(["prices", "Bảng giá", 0, 0], ["list", "Ghi chú họp", 600, 0], ["guests", "Khách mời", 1200, 0]);
     expect(await ask("mở bảng giá rồi xóa ghi chú họp", snapshot)).toEqual({
       steps: [{ do: "open", item: "sitem_prices" }, { do: "remove", items: ["sitem_list"] }],
-      said: "Tôi đã mở bảng giá và xóa ghi chú họp. Nói “hoàn tác” để lấy lại.",
+      said: "Tui đã mở bảng giá và xóa ghi chú họp. Nói “hoàn tác” để lấy lại.",
     });
     // The very next “hoàn tác” is about that, also from the chat.
     expect((await type("hoàn tác", { ...snapshot, surface: "chat" }))["done"]?.["appIntent"]).toMatchObject({ intent: { kind: "canvas.undo" } });
@@ -302,7 +302,7 @@ describe("a request for the canvas that is Clark's to carry out", () => {
 
   it("clears the canvas without a question, and says how many things and how to have them back", async () => {
     const snapshot = await canvas(["prices", "Bảng giá", 0, 0], ["list", "Ghi chú họp", 600, 0]);
-    expect(await ask("Xóa hết mọi thứ trên canvas", snapshot)).toEqual({ steps: [{ do: "remove", items: ["sitem_prices", "sitem_list"] }], said: "Tôi đã dọn 2 thứ khỏi canvas. Nói “hoàn tác” để lấy lại." });
+    expect(await ask("Xóa hết mọi thứ trên canvas", snapshot)).toEqual({ steps: [{ do: "remove", items: ["sitem_prices", "sitem_list"] }], said: "Tui đã dọn 2 thứ khỏi canvas. Nói “hoàn tác” để lấy lại." });
   });
 
   it("knows what “this” is for something the canvas has no words of its own for", async () => {
@@ -385,7 +385,7 @@ describe("a request for the canvas that is Clark's to carry out", () => {
   it("changes nothing for a program, though it holds the same key", async () => {
     await canvas(["prices", "Bảng giá", 0, 0]);
     for (const headers of [{}, { "x-clarkcant-surface": "mcp" }, { "x-clarkcant-surface": "cli-api" }]) {
-      expect(await ask("xóa hết mọi thứ trên canvas", undefined, headers as Record<string, string>)).toEqual({ steps: undefined, said: "Tôi chỉ đổi những gì trên canvas khi chính bạn nói với tôi ở đây, nên tôi chưa thay đổi gì cả." });
+      expect(await ask("xóa hết mọi thứ trên canvas", undefined, headers as Record<string, string>)).toEqual({ steps: undefined, said: "Tui chỉ đổi những gì trên canvas khi chính bạn nói với tui ở đây, nên tui chưa thay đổi gì cả." });
     }
   });
 });

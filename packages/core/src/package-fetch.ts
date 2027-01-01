@@ -128,6 +128,84 @@ function containedOrRefuse(cacheRoot: string, dest: string): { ok: true } | { ok
   return { ok: true };
 }
 
+/** The bound a package went past when it was too large to copy or digest. */
+export interface PackageLimit {
+  kind: "files" | "folders" | "bytes" | "depth";
+  max: number;
+}
+
+/** A byte count as a person reads it: `64 MiB` for a whole number of mebibytes, the exact count otherwise. */
+export function readableBytes(bytes: number): string {
+  const mib = 1024 * 1024;
+  return bytes >= mib && bytes % mib === 0 ? `${String(bytes / mib)} MiB` : `${String(bytes)} bytes`;
+}
+
+function limitMessage(limit: PackageLimit): string {
+  switch (limit.kind) {
+    case "files":
+      return `it holds more than ${String(limit.max)} files`;
+    case "folders":
+      return `it holds more than ${String(limit.max)} folders`;
+    case "bytes":
+      return `it holds more than ${readableBytes(limit.max)}`;
+    case "depth":
+      return `it has folders nested more than ${String(limit.max)} deep`;
+  }
+}
+
+function tooLargeRefusal(kind: PackageLimit["kind"], max: number): { ok: false; code: "ARTIFACT_TOO_LARGE"; message: string; limit: PackageLimit } {
+  return { ok: false, code: "ARTIFACT_TOO_LARGE", message: limitMessage({ kind, max }), limit: { kind, max } };
+}
+
+/** What `clark widget pack` and `publish` write into a package's `dist/`: the archive and the listing files. */
+const PACK_OUTPUTS: ReadonlySet<string> = new Set(["artifact.json", "directory-entry.json", "published-definitions.json"]);
+
+/**
+ * Whether a path in a package folder on this machine holds something no package made from it ships: `.git` at the root,
+ * `node_modules` anywhere unless the package runs code here (`keepDependencies`), npm's command links inside a kept
+ * `node_modules`, and pack's own output in `dist/`. `rel` uses `/` separators; any letter case matches, as Windows and
+ * macOS do not tell it apart.
+ *
+ * The rest of `dist/` stays, since a built widget's entry may live there. Everything that digests or copies a local
+ * folder leaves out the same paths (`localPackageSkip`), so the content digest a person is shown is the digest of the
+ * copy that installs.
+ */
+export function leftOutOfLocalPackage(rel: string, keepDependencies = false): boolean {
+  const segments = rel.toLowerCase().split("/");
+  const name = segments.at(-1) ?? "";
+  if (name === "node_modules") return !keepDependencies;
+  // npm puts links to its dependencies' commands here, and a package carries no links.
+  if (name === ".bin" && segments.at(-2) === "node_modules") return true;
+  if (segments.length === 1) return name === ".git";
+  return segments.length === 2 && segments[0] === "dist" && (name.endsWith(".tgz") || PACK_OUTPUTS.has(name));
+}
+
+/**
+ * Whether a package folder's manifest declares a facet that runs code on this node, as a service or with full
+ * privileges. Such code loads what its author vendored, so its `node_modules` is part of the package. Read from the file
+ * as written, so every host answers the same for the same folder; a manifest that cannot be read runs nothing.
+ */
+function runsCodeHere(root: string): boolean {
+  try {
+    const { facets } = JSON.parse(readFileSync(join(root, "clarkcant.json"), "utf8")) as { facets?: unknown };
+    return (
+      Array.isArray(facets) &&
+      facets.some((facet) => {
+        const isolation = (facet as { isolation?: unknown } | null)?.isolation;
+        return isolation === "service" || isolation === "trusted-native";
+      })
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** `leftOutOfLocalPackage` for the package in this folder. */
+export function localPackageSkip(root: string): (rel: string) => boolean {
+  const keepDependencies = runsCodeHere(root);
+  return (rel) => leftOutOfLocalPackage(rel, keepDependencies);
+}
+
 /**
  * sha256 over a directory's bytes and relative layout.
  *
@@ -149,11 +227,17 @@ function containedOrRefuse(cacheRoot: string, dest: string): { ok: true } | { ok
  *
  * `excludeAnyCase` matches `exclude` in any letter case. A path on this machine sets it, because on Windows and macOS
  * `.GIT` is the same folder as `.git`; a fetched artifact keeps the exact match its published digest was made with.
+ * `skip` leaves out paths anywhere in the tree (`leftOutOfLocalPackage` for a folder on this machine).
  */
 export function digestOfDirectory(
   dir: string,
-  options: { exclude?: readonly string[]; excludeAnyCase?: boolean; limits?: { maxFiles: number; maxBytes: number } } = {},
-): { ok: true; digest: string } | { ok: false; code: "ARTIFACT_SYMLINK_ESCAPE" | "ARTIFACT_TOO_LARGE"; message: string } {
+  options: {
+    exclude?: readonly string[];
+    excludeAnyCase?: boolean;
+    skip?: (rel: string) => boolean;
+    limits?: { maxFiles: number; maxBytes: number };
+  } = {},
+): { ok: true; digest: string } | { ok: false; code: "ARTIFACT_SYMLINK_ESCAPE" | "ARTIFACT_TOO_LARGE"; message: string; limit?: PackageLimit } {
   // `.git` (and any other caller-supplied exclusion) is only ever meaningful at the artifact root — a package that
   // legitimately ships a directory named `.git` deeper in its tree (a vendored git checkout, say) must not have it
   // silently dropped from the digest.
@@ -164,20 +248,16 @@ export function digestOfDirectory(
   const files: string[] = [];
   let folders = 0;
   let totalBytes = 0;
-  const tooLarge = (): { ok: false; code: "ARTIFACT_TOO_LARGE"; message: string } => ({
-    ok: false,
-    code: "ARTIFACT_TOO_LARGE",
-    message: `it holds more than ${String(limits?.maxFiles)} files, ${String(limits?.maxFiles)} folders or ${String(limits?.maxBytes)} bytes, or folders nested more than ${String(MAX_PACKAGE_DEPTH)} deep`,
-  });
 
   function walk(
     current: string,
     depth: number,
-  ): { ok: true } | { ok: false; code: "ARTIFACT_SYMLINK_ESCAPE" | "ARTIFACT_TOO_LARGE"; message: string } {
-    if (limits !== undefined && depth > MAX_PACKAGE_DEPTH) return tooLarge();
+  ): { ok: true } | { ok: false; code: "ARTIFACT_SYMLINK_ESCAPE" | "ARTIFACT_TOO_LARGE"; message: string; limit?: PackageLimit } {
+    if (limits !== undefined && depth > MAX_PACKAGE_DEPTH) return tooLargeRefusal("depth", MAX_PACKAGE_DEPTH);
     for (const name of readdirSync(current).sort()) {
       if (depth === 0 && exclude.has(anyCase ? name.toLowerCase() : name)) continue;
       const full = join(current, name);
+      if (options.skip?.(relative(root, full).split(sep).join("/")) === true) continue;
       const stat = lstatSync(full, { throwIfNoEntry: false });
       if (stat === undefined) continue;
 
@@ -201,7 +281,7 @@ export function digestOfDirectory(
       }
       if (stat.isDirectory()) {
         folders += 1;
-        if (limits !== undefined && folders > limits.maxFiles) return tooLarge();
+        if (limits !== undefined && folders > limits.maxFiles) return tooLargeRefusal("folders", limits.maxFiles);
         const sub = walk(full, depth + 1);
         if (!sub.ok) return sub;
         continue;
@@ -209,14 +289,15 @@ export function digestOfDirectory(
       if (stat.isFile()) {
         files.push(full);
         totalBytes += stat.size;
-        if (limits !== undefined && (files.length > limits.maxFiles || totalBytes > limits.maxBytes)) return tooLarge();
+        if (limits !== undefined && files.length > limits.maxFiles) return tooLargeRefusal("files", limits.maxFiles);
+        if (limits !== undefined && totalBytes > limits.maxBytes) return tooLargeRefusal("bytes", limits.maxBytes);
       }
     }
     return { ok: true };
   }
 
   const walked = walk(root, 0);
-  if (!walked.ok) return { ok: false, code: walked.code, message: walked.message };
+  if (!walked.ok) return walked;
   // The relative path is hashed with `/` separators and sorted in that form, so a package has one digest on every
   // OS: hashing `widgets\main\index.html` on Windows would never match the digest a directory published from POSIX.
   const entries = files
@@ -367,6 +448,63 @@ export function installedDirectoryEntries<G extends SnapshottedGeneration>(
   return { entries: readable, withheld };
 }
 
+/** Fetched folders already digested, so a request costs a walk of their file stats rather than a read of every byte. */
+const verifiedCopies = new Map<string, { signature: string; digest: string }>();
+const VERIFIED_COPIES = 256;
+
+/** The digest of a fetched copy as it is on disk now, or undefined when it cannot be read as a package. */
+export function fetchedCopyDigest(path: string, exclude: readonly string[]): string | undefined {
+  try {
+    const names = readdirSync(path, { recursive: true, encoding: "utf8" })
+      .filter((name) => !exclude.includes(name.split(/[\\/]/)[0] ?? ""))
+      .sort();
+    const signature = names
+      .map((name) => {
+        const stat = lstatSync(join(path, name));
+        return `${name}:${String(stat.ino)}:${String(stat.size)}:${String(stat.mtimeMs)}:${String(stat.ctimeMs)}`;
+      })
+      .join("\n");
+    const known = verifiedCopies.get(path);
+    if (known?.signature === signature) return known.digest;
+    const actual = digestOfDirectory(path, { exclude });
+    if (!actual.ok) return undefined;
+    verifiedCopies.set(path, { signature, digest: actual.digest });
+    if (verifiedCopies.size > VERIFIED_COPIES) verifiedCopies.delete(verifiedCopies.keys().next().value as string);
+    return actual.digest;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The folder to read an installed package from, only when its bytes are the ones `installed` recorded.
+ *
+ * A listing is re-read on every request and may keep an installed id, version and digest while naming another source,
+ * whose cached copy was fetched but never agreed to. So the listed digest is not trusted: a git or npm copy is digested
+ * again. A local snapshot is already named by its content. Returns the source unchanged when nothing here has its
+ * bytes, and undefined when the listing or the copy is not what was installed.
+ */
+export function installedSource(
+  entry: Pick<DirectoryEntry, "source" | "version" | "digest">,
+  cacheRoot: string,
+  installed: Pick<PackageGeneration, "version" | "digest" | "snapshotDigest" | "directorySource">,
+): PackageSource | undefined {
+  if (entry.source.kind === "local") {
+    // A local install is recorded under its path and runs its snapshot, whatever version the listing gives it. With
+    // neither a snapshot nor a recorded directory source it predates both and keeps reading its path. A recorded source
+    // without a snapshot was a git or npm install, so a listing that now names a path is not what was installed.
+    return installed.snapshotDigest !== undefined || installed.directorySource === undefined
+      ? resolveLocalSource(entry, cacheRoot, installed)
+      : undefined;
+  }
+  if (installed.version !== entry.version || installed.digest !== entry.digest) return undefined;
+  const source = resolveLocalSource(entry, cacheRoot, installed);
+  if (source.kind !== "local" || !existsSync(source.path)) return source;
+  // An npm digest covers every file of the archive; a git digest leaves out the checkout's own `.git`.
+  const digest = fetchedCopyDigest(source.path, entry.source.kind === "git" ? [".git"] : []);
+  return digest === installed.digest ? source : undefined;
+}
+
 /**
  * For a reader walking a listing: the facets the installed generation of each entry skipped at install
  * (`PackageGeneration.skippedFacets`), so it reads that package without them. Matched the way
@@ -407,9 +545,9 @@ export type SnapshotRefusal =
  */
 export type SnapshotOutcome =
   | { ok: true; artifact: FetchedArtifact; release: () => void }
-  | { ok: false; code: SnapshotRefusal; message: string };
+  | SnapshotRefused;
 
-type SnapshotRefused = { ok: false; code: SnapshotRefusal; message: string };
+type SnapshotRefused = { ok: false; code: SnapshotRefusal; message: string; limit?: PackageLimit };
 
 /** How deep a package's folders may nest for the node to copy or digest it within bounds. */
 export const MAX_PACKAGE_DEPTH = 64;
@@ -456,8 +594,8 @@ class PackageCacheFailure extends Error {
  * once it has been read. It is bounded by `limits` the same way (`LOCAL_DIGEST_MAX_FILES`, `LOCAL_DIGEST_MAX_BYTES` at
  * the install): at most `maxFiles` files and `maxFiles` folders, nested at most `MAX_PACKAGE_DEPTH` deep, and at most
  * `maxBytes` bytes, checked on each opened file's own size before it is read and read no further than that size, so a
- * file that grows during the copy cannot carry it past the bound. `.git` at the package root, in any letter case, is
- * left out, as the digest of a local path leaves it out.
+ * file that grows during the copy cannot carry it past the bound. What no package ships is left out
+ * (`localPackageSkip`), as the digest of a local path leaves it out.
  *
  * Asynchronous throughout, so a large package does not hold up the node while it is copied.
  *
@@ -475,21 +613,22 @@ export async function snapshotLocalPackage(input: {
   limits: { maxFiles: number; maxBytes: number };
   expectedDigest?: string;
   /**
-   * Names left out at the package root, in any letter case, besides `.git`: a development folder's `node_modules`,
-   * say, which its package does not ship and which may hold links the snapshot refuses. Left out of the copy, the
-   * listings and the digest alike, so the digest stays the digest of the copy.
+   * Names left out at the package root, in any letter case, besides what `leftOutOfLocalPackage` already leaves out.
+   * Left out of the copy, the listings and the digest alike, so the digest stays the digest of the copy.
    */
   excludeRootNames?: readonly string[];
 }): Promise<SnapshotOutcome> {
   const snapshotsRoot = join(input.cacheRoot, "local");
-  const leftOut = new Set([".git", ...(input.excludeRootNames ?? [])].map((name) => name.toLowerCase()));
+  const rootNames = new Set((input.excludeRootNames ?? []).map((name) => name.toLowerCase()));
   const tempDest = join(snapshotsRoot, `.tmp-${fingerprint(`${input.path}#${String(Date.now())}#${String(Math.random())}`)}`);
   const tempContained = containedOrRefuse(input.cacheRoot, tempDest);
   if (!tempContained.ok) return { ok: false, code: "CACHE_ESCAPE", message: tempContained.message };
   const source = resolve(input.path);
+  const keepDependencies = runsCodeHere(source);
+  const skip = (rel: string): boolean => leftOutOfLocalPackage(rel, keepDependencies) || rootNames.has(rel.toLowerCase());
 
   try {
-    const listed = await listPackageTree(source, input.limits, leftOut);
+    const listed = await listPackageTree(source, input.limits, skip);
     if (!listed.ok) return listed;
 
     await inCache(`could not create ${snapshotsRoot}`, () => mkdir(snapshotsRoot, { recursive: true }));
@@ -505,8 +644,12 @@ export async function snapshotLocalPackage(input: {
         message: `the files at ${input.path} hash to ${copied.digest}, not ${input.expectedDigest}`,
       };
     }
+    // What was left out was decided from the manifest before the copy; the copied manifest has to agree.
+    if (runsCodeHere(tempDest) !== keepDependencies) {
+      return { ok: false, code: "LOCAL_SOURCE_CHANGED", message: `the files at ${input.path} changed while they were being copied` };
+    }
     if (input.expectedDigest === undefined) {
-      const after = await listPackageTree(source, input.limits, leftOut);
+      const after = await listPackageTree(source, input.limits, skip);
       if (!after.ok || !sameTree(listed.tree, after.tree)) {
         return { ok: false, code: "LOCAL_SOURCE_CHANGED", message: `the files at ${input.path} changed while they were being copied` };
       }
@@ -568,8 +711,8 @@ const sameNode = (a: { dev: bigint; ino: bigint }, b: { dev: bigint; ino: bigint
 async function listPackageTree(
   root: string,
   limits: { maxFiles: number; maxBytes: number },
-  /** Lower-case names left out at the root (`.git`, and whatever the caller adds). */
-  leftOut: ReadonlySet<string>,
+  /** Whether a path, relative to the root with `/` separators, is left out. */
+  skip: (rel: string) => boolean,
 ): Promise<{ ok: true; tree: ListedTree } | SnapshotRefused> {
   const rootStat = await lstat(root, { bigint: true });
   if (rootStat.isSymbolicLink()) {
@@ -580,11 +723,6 @@ async function listPackageTree(
   const files: ListedFile[] = [];
   const folders: ListedFolder[] = [];
   let totalBytes = 0;
-  const tooLarge = (): SnapshotRefused => ({
-    ok: false,
-    code: "ARTIFACT_TOO_LARGE",
-    message: `it holds more than ${String(limits.maxFiles)} files, ${String(limits.maxFiles)} folders or ${String(limits.maxBytes)} bytes, or folders nested more than ${String(MAX_PACKAGE_DEPTH)} deep`,
-  });
 
   // A folder swapped for a link after its parent was read would be read through: its canonical path has to stay
   // inside the package's own.
@@ -596,7 +734,7 @@ async function listPackageTree(
   }
 
   async function walk(folder: string, relParts: readonly string[], listed: BigIntStats): Promise<{ ok: true } | SnapshotRefused> {
-    if (relParts.length > MAX_PACKAGE_DEPTH) return tooLarge();
+    if (relParts.length > MAX_PACKAGE_DEPTH) return tooLargeRefusal("depth", MAX_PACKAGE_DEPTH);
     const rel = relParts.join("/");
     const escaped = await inside(folder, rel);
     if (escaped !== undefined) return escaped;
@@ -610,10 +748,9 @@ async function listPackageTree(
     if (escapedAfter !== undefined) return escapedAfter;
 
     for (const name of names) {
-      // `.git` (and the caller's names) only at the root, in any letter case: Windows and macOS treat `.GIT` as `.git`.
-      if (relParts.length === 0 && leftOut.has(name.toLowerCase())) continue;
       const full = join(folder, name);
       const childRel = [...relParts, name].join("/");
+      if (skip(childRel)) continue;
       const stat = await lstatIfPresent(full);
       if (stat === undefined) continue;
       if (stat.isSymbolicLink()) {
@@ -624,7 +761,7 @@ async function listPackageTree(
       }
       if (stat.isDirectory()) {
         folders.push({ rel: childRel, dev: stat.dev, ino: stat.ino, mtimeNs: stat.mtimeNs });
-        if (folders.length > limits.maxFiles) return tooLarge();
+        if (folders.length > limits.maxFiles) return tooLargeRefusal("folders", limits.maxFiles);
         const sub = await walk(full, [...relParts, name], stat);
         if (!sub.ok) return sub;
         continue;
@@ -634,7 +771,8 @@ async function listPackageTree(
       const size = Number(stat.size);
       files.push({ rel: childRel, full, size, mode: Number(stat.mode), dev: stat.dev, ino: stat.ino, mtimeNs: stat.mtimeNs });
       totalBytes += size;
-      if (files.length > limits.maxFiles || totalBytes > limits.maxBytes) return tooLarge();
+      if (files.length > limits.maxFiles) return tooLargeRefusal("files", limits.maxFiles);
+      if (totalBytes > limits.maxBytes) return tooLargeRefusal("bytes", limits.maxBytes);
     }
     return { ok: true };
   }
@@ -713,7 +851,7 @@ async function copyAndDigest(
       const size = Number(opened.size);
       totalBytes += size;
       if (totalBytes > limits.maxBytes) {
-        return { ok: false, code: "ARTIFACT_TOO_LARGE", message: `it holds more than ${String(limits.maxBytes)} bytes` };
+        return tooLargeRefusal("bytes", limits.maxBytes);
       }
 
       // Owner-writable whatever the source said (a read-only attribute on Windows, `0444` elsewhere), with the rest of
@@ -764,7 +902,8 @@ async function writeAll(out: FileHandle, bytes: Buffer): Promise<void> {
 /** The digest of a snapshot folder already in the cache, or undefined when it cannot be read as one. */
 async function digestOfSnapshot(path: string, limits: { maxFiles: number; maxBytes: number }): Promise<string | undefined> {
   try {
-    const listed = await listPackageTree(path, limits, new Set([".git"]));
+    // A snapshot holds only what was copied into it, so nothing but `.git` is left out when it is read back.
+    const listed = await listPackageTree(path, limits, (rel) => rel.toLowerCase() === ".git");
     if (!listed.ok) return undefined;
     const digested = await copyAndDigest(listed.tree, undefined, limits);
     return digested.ok ? digested.digest : undefined;
@@ -1053,7 +1192,7 @@ function runGit(
 
     child.on("error", (cause) => {
       clearTimeout(timer);
-      resolvePromise({ ok: false, code: "GIT_FETCH_FAILED", message: `git ${fullArgs.join(" ")} could not start: ${String(cause)}` });
+      resolvePromise({ ok: false, code: "GIT_FETCH_FAILED", message: `git ${fullArgs.join(" ")} could not start: ${redactCredentialsInText(String(cause))}` });
     });
     child.on("close", (code) => {
       clearTimeout(timer);
@@ -1289,7 +1428,7 @@ export async function fetchNpmArtifact(input: {
   try {
     tarRes = await fetch(versionMeta.dist.tarball, { signal: AbortSignal.timeout(timeoutMs) });
   } catch (cause) {
-    return { ok: false, code: "NPM_FETCH_FAILED", message: `could not fetch tarball: ${String(cause)}` };
+    return { ok: false, code: "NPM_FETCH_FAILED", message: `could not fetch tarball: ${redactCredentialsInText(String(cause))}` };
   }
   if (!tarRes.ok) {
     return { ok: false, code: "NPM_FETCH_FAILED", message: `tarball fetch returned ${String(tarRes.status)}` };

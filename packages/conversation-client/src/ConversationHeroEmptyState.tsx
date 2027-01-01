@@ -15,21 +15,17 @@ import type { HeroPhase } from "./use-hero-orb-layout.ts";
  * missing, and the fourth chip says which of those is true.
  */
 /**
- * The static suggestion chips, with their `text` fixed regardless of UI language.
- *
- * `text` is the message the chip actually sends — a scripted recipe trigger for the sample-data
- * chips — so it stays as written rather than following the interface language: translating it
- * would silently break the recipe match. Only `label`/`detail`, the visible chrome, are looked up
- * per locale by `suggestionsFor`.
+ * `text` is the message the chip sends, in the language of the interface. For the sample-data chips it is also what the
+ * scripted recipe is matched on, so each language's sentence must keep the recipe's word (chart, note, table).
  */
 function suggestionsFor(t: (key: MessageKey) => string) {
   return [
     // `demo: true` is what makes these chips the only way a scripted sample runs: the label says the data is sample
     // data, and the flag is what the node reads to decide whether a scripted reply is allowed at all.
-    { label: t("shell.hero.suggestion1Label"), text: "cho tui xem biểu đồ", detail: t("shell.hero.sampleDataDetail"), demo: true },
-    { label: t("shell.hero.suggestion2Label"), text: "tạo note nhanh cho tui", detail: t("shell.hero.sampleDataDetail"), demo: true },
-    { label: t("shell.hero.suggestion3Label"), text: "cho tui xem bảng dữ liệu", detail: t("shell.hero.sampleDataDetail"), demo: true },
-    { label: t("shell.hero.suggestion4Label"), text: "chào bạn, bạn làm được gì?", detail: t("shell.hero.needsModelDetail"), demo: false },
+    { label: t("shell.hero.suggestion1Label"), text: t("shell.hero.suggestion1Text"), detail: t("shell.hero.sampleDataDetail"), demo: true },
+    { label: t("shell.hero.suggestion2Label"), text: t("shell.hero.suggestion2Text"), detail: t("shell.hero.sampleDataDetail"), demo: true },
+    { label: t("shell.hero.suggestion3Label"), text: t("shell.hero.suggestion3Text"), detail: t("shell.hero.sampleDataDetail"), demo: true },
+    { label: t("shell.hero.suggestion4Label"), text: t("shell.hero.suggestion4Text"), detail: t("shell.hero.needsModelDetail"), demo: false },
   ] as const;
 }
 

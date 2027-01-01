@@ -36,14 +36,19 @@ export interface BackupManifest {
 
 /** Read in pieces: a database can be larger than what fits in one buffer. */
 export function digestOfFile(path: string): string {
-  const hash = createHash("sha256");
-  const piece = Buffer.allocUnsafe(1 << 20);
   const file = openSync(path, "r");
   try {
-    for (let read = readSync(file, piece); read > 0; read = readSync(file, piece)) hash.update(piece.subarray(0, read));
+    return digestOfOpened(file);
   } finally {
     closeSync(file);
   }
+}
+
+/** The digest of what is left to read of an open file. */
+export function digestOfOpened(file: number): string {
+  const hash = createHash("sha256");
+  const piece = Buffer.allocUnsafe(1 << 20);
+  for (let read = readSync(file, piece); read > 0; read = readSync(file, piece)) hash.update(piece.subarray(0, read));
   return `sha256:${hash.digest("hex")}`;
 }
 

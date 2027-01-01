@@ -173,6 +173,38 @@ export function packageUpdateKeyPrefixes(packageId: string): string[] {
   return (["npm", "git", "local"] as const).map((sourceKind) => packageUpdateKeyPrefix(sourceKind, packageId));
 }
 
+/** Every "parts to turn on" notice about `packageId` starts with this. */
+export function packagePartsKeyPrefix(packageId: string): string {
+  return `parts:${packageId}@`;
+}
+
+/**
+ * The notice that an installed package has parts its install left out which this node understands now. One per generation
+ * and set of parts, so a later upgrade that understands more says so again and retires the earlier one.
+ */
+export function packagePartsNotice(input: {
+  packageId: string;
+  version: string;
+  codeGeneration: string;
+  parts: readonly { kind: string; id: string }[];
+  lane: RiskLane;
+  at: Instant;
+  language?: AppIntentLocale;
+}): NodeNotice {
+  const text = noticeText(input.language);
+  const kinds = [...new Set(input.parts.map((part) => part.kind))].join(", ");
+  return {
+    sourceKind: "package",
+    category: "update",
+    severity: "info",
+    title: text.packageParts.title(input.packageId),
+    body: text.packageParts.body(input.version, kinds, text.packageUpdate.lane[input.lane]),
+    subject: { kind: "package-parts", packageId: input.packageId, version: input.version },
+    dedupKey: `${packagePartsKeyPrefix(input.packageId)}${input.codeGeneration}:${input.parts.map((part) => part.id).sort().join(",")}`,
+    at: input.at,
+  };
+}
+
 /** Every Pi SDK update notice this node ever wrote starts with this. */
 const PI_UPDATE_KEY_PREFIX = "update:pi:";
 

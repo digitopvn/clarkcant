@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 
-import { isolatedPreferences, normalizeExternalUrl } from "./security.mjs";
+import { isolatedPreferences, normalizeExternalUrl, reviewBrowserLink } from "./security.mjs";
 
 /**
  * Clark on another computer, in a window of its own.
@@ -35,6 +35,7 @@ const WORDS = {
     again: "Thử lại",
     close: "Đóng",
     link: "Mở {link} trong trình duyệt?",
+    mail: "Mở ứng dụng thư để viết thư này?",
     linkFrom: "Clark trên {home} muốn mở địa chỉ này.",
     open: "Mở",
     no: "Không",
@@ -50,6 +51,7 @@ const WORDS = {
     again: "Try again",
     close: "Close",
     link: "Open {link} in your browser?",
+    mail: "Open your mail program to write this email?",
     linkFrom: "Clark on {home} wants to open this address.",
     open: "Open",
     no: "No",
@@ -267,12 +269,14 @@ export function createOtherHomes({ electron, openExternal, settings, icon, platf
     });
 
     const offerLink = async (target) => {
-      const link = normalizeExternalUrl(target);
+      // Another home's web links have to be https; a mail link only opens a draft on this computer.
+      const mail = /^mailto:/i.test(target);
+      const link = mail ? reviewBrowserLink(target) : normalizeExternalUrl(target);
       if (!link.ok) return;
       const chosen = await ask(home, {
         type: "question",
         defaultId: 1,
-        message: say(locale, "link", { link: new URL(link.url).host }),
+        message: mail ? say(locale, "mail") : say(locale, "link", { link: new URL(link.url).host }),
         detail: `${link.url.slice(0, 300)}\n\n${say(locale, "linkFrom", { home: name })}`,
         buttons: [say(locale, "open"), say(locale, "no")],
       });

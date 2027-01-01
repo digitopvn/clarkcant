@@ -15,7 +15,7 @@ export type TrayMatch = { kind: "intent"; intent: AppIntent } | { kind: "refused
 
 const words = (list: string): ReadonlySet<string> => new Set(list.split("|"));
 
-const POLITE_BEFORE = /^(?:(?:clark oi|clark|nay clark|hey clark|please|giup toi|giup minh|hay|lam on|can you|could you|would you) )+/;
+const POLITE_BEFORE = /^(?:(?:clark oi|clark|nay clark|hey clark|please|giup toi|giup minh|giup tui|hay|lam on|can you|could you|would you) )+/;
 const POLITE = /(?: (?:giup toi|giup minh|giup tui|cho toi|cho minh|cho tui|luon|voi|di|nhe|nha|a|please|for me|now))+$/;
 /** "… khỏi khay", "… from the tray": the tray is named. */
 const NAMED = / (?:(?:ra )?khoi khay|trong khay|o khay|cua khay|vao khay|out of the tray|from the tray|off the tray|in the tray|to the tray|in my tray|from my tray)$/;
@@ -102,7 +102,7 @@ function answer(intent: AppIntent, items: number | undefined, locale: AppIntentL
       say:
         locale === "en"
           ? `The tray holds ${count} ${items === 1 ? "thing" : "things"}, so nothing was changed.`
-          : `Trong khay có ${count} mục nên tôi chưa đổi gì.`,
+          : `Trong khay có ${count} mục nên tui chưa đổi gì.`,
     };
   }
   return { kind: "intent", intent };

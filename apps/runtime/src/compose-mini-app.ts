@@ -14,6 +14,8 @@ import {
   type WidgetDefinition,
   COMPOSITION_OPERATIONS,
   LAYOUT_COMPOSITION_SCHEMA_VERSION,
+  MEDIA_VIEW_OPERATION,
+  XY_CHART_VIEW_OPERATION,
   SECTION_TEXT_LIMIT,
   clipWithMarker,
   SURFACE_COMPOSITION_SCHEMA_VERSION,
@@ -964,6 +966,10 @@ function compileBindings(
     filter: { operation: "period.change", label: say.periodChange },
     calendar: { operation: "date.select", label: say.dateSelect },
     cta: { operation: "view.save", label: say.viewSave },
+    // What a person looks at in these parts is kept for the part, so it is still there after a reload.
+    area: { operation: XY_CHART_VIEW_OPERATION, label: say.chartView },
+    scatter: { operation: XY_CHART_VIEW_OPERATION, label: say.chartView },
+    document: { operation: MEDIA_VIEW_OPERATION, label: say.documentPage },
   };
   for (const section of sections) {
     const bound = OPERATIONS[section.slot];

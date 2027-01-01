@@ -22,7 +22,7 @@ import {
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 
 /** A folder whose `stat` fails with this code, as an antivirus or indexer holding it on Windows makes it fail. */
-const statFailure = vi.hoisted(() => ({ path: undefined as string | undefined, code: "EPERM" }));
+const statFailure = vi.hoisted(() => ({ path: undefined as string | undefined, code: "EPERM", once: false }));
 /** A folder whose file id reads as another one, as a FUSE mount without stable inode numbers reports a folder still there. */
 const statNewId = vi.hoisted(() => ({ path: undefined as string | undefined, flap: false, shift: 0n, step: 1n }));
 
@@ -44,6 +44,7 @@ vi.mock("node:fs", async (importOriginal) => {
   }) as typeof actual.readFileSync;
   const statSync = ((path: fs.PathLike, options?: fs.StatSyncOptions) => {
     if (statFailure.path !== undefined && resolve(String(path)) === statFailure.path) {
+      if (statFailure.once) statFailure.path = undefined;
       throw Object.assign(new Error(`${statFailure.code}: operation not permitted, stat '${String(path)}'`), { code: statFailure.code });
     }
     const stat = actual.statSync(path, options);
@@ -129,14 +130,13 @@ function engineFor(root: string, cacheRoot?: string): DevEngine {
  * it into place does: `remake(source, out)` copies into a sibling folder, then renames it to `out`, so the folder is
  * readable the moment it is back. Copied straight to `out`, a look could find the folder with only some of its files,
  * a pause a loaded runner can stretch past the debounce, and the engine would rightly build that half-written folder.
+ * `remove(out)` takes the old folder away in one step for the same reason.
  */
 const REMAKE_WHOLE = [
-  "const remake = (source, out) => {",
-  "  const next = out + '.next';",
-  "  fs.cpSync(source, next, { recursive: true });",
+  "const move = (from, to) => {",
   "  for (const until = Date.now() + 2000; ; ) {",
   "    try {",
-  "      return fs.renameSync(next, out);",
+  "      return fs.renameSync(from, to);",
   "    } catch (error) {",
   // Windows refuses the move for a moment while an antivirus or indexer holds a file just written.
   "      if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || Date.now() > until) throw error;",
@@ -144,12 +144,23 @@ const REMAKE_WHOLE = [
   "    }",
   "  }",
   "};",
+  "const remake = (source, out) => {",
+  "  const next = out + '.next';",
+  "  fs.cpSync(source, next, { recursive: true });",
+  "  move(next, out);",
+  "};",
+  // Gone in one step: a deletion that stalls halfway would otherwise be built as a folder with files missing.
+  "const remove = (out) => {",
+  "  move(out, out + '.old');",
+  "  fs.rmSync(out + '.old', { recursive: true, force: true });",
+  "};",
 ].join("\n");
 
 afterEach(() => {
   beforeRead.path = undefined;
   beforeRead.run = undefined;
   statFailure.path = undefined;
+  statFailure.once = false;
   statNewId.path = undefined;
   statNewId.flap = false;
   statNewId.shift = 0n;
@@ -694,12 +705,13 @@ describe("the dev engine", () => {
     await engine.ready;
     await new Promise((done) => setTimeout(done, DEV_ENGINE_WATCH_CATCH_UP_MS + 100));
 
-    // As a build tool in its own process: delete the output folder, work for a moment, then write it again.
+    // As a build tool in its own process: delete the output folder, work for a moment, then put the new one in place.
     const script = [
       "const fs = require('node:fs');",
+      REMAKE_WHOLE,
       "const [out, source] = process.argv.slice(1);",
-      "fs.rmSync(out, { recursive: true, force: true });",
-      "setTimeout(() => fs.cpSync(source, out, { recursive: true }), 400);",
+      "remove(out);",
+      "setTimeout(() => remake(source, out), 400);",
     ].join("\n");
     const child = spawn(process.execPath, ["-e", script, root, source], { stdio: "ignore" });
     expect(await new Promise((done) => child.on("exit", done))).toBe(0);
@@ -911,7 +923,7 @@ describe("the dev engine", () => {
       "const fs = require('node:fs');",
       REMAKE_WHOLE,
       "const [out, source, go] = process.argv.slice(1);",
-      "fs.rmSync(out, { recursive: true, force: true });",
+      "remove(out);",
       "const until = Date.now() + 1500;",
       "const wait = () => (fs.existsSync(go) || Date.now() > until ? remake(source, out) : setTimeout(wait, 10));",
       "wait();",
@@ -921,7 +933,7 @@ describe("the dev engine", () => {
     const missing = Date.now() + 5_000;
     while (existsSync(root) && Date.now() < missing) await new Promise((done) => setTimeout(done, 5));
     // Rebuilds asked for while the folder is missing, as saves and a person asking again would.
-    const rebuilds: Promise<{ kind: string }>[] = [];
+    const rebuilds: ReturnType<DevEngine["rebuild"]>[] = [];
     for (let round = 0; round < 4; round += 1) {
       rebuilds.push(engine.rebuild());
       await new Promise((done) => setTimeout(done, 60));
@@ -931,7 +943,14 @@ describe("the dev engine", () => {
     expect(await exited).toBe(0);
 
     const events = await Promise.all(rebuilds);
-    expect(events.map((event) => event.kind)).toEqual(["generation", "generation", "generation", "generation"]);
+    // Why a rebuild failed, should one: what a failure on a runner is read from.
+    const why = events.flatMap((event, round) => (event.kind === "failed" ? [{ round, diagnostics: event.build.diagnostics }] : []));
+    expect(events.map((event) => event.kind), JSON.stringify(why).replaceAll(JSON.stringify(base).slice(1, -1), "<tmp>")).toEqual([
+      "generation",
+      "generation",
+      "generation",
+      "generation",
+    ]);
     await new Promise((done) => setTimeout(done, DEV_ENGINE_WATCH_CATCH_UP_MS + 300));
     expect(built).toEqual(["rebuild:generation"]);
     expect(engine.latest()?.generation.generation).toBe(2);
@@ -939,6 +958,56 @@ describe("the dev engine", () => {
     expect(gone).toBe(0);
     expect(failures).toEqual([]);
     expect(engine.watching()).toBe(true);
+  });
+
+  it("says why a build failed while the watched folder could not be looked at, without a path or a file's text", async () => {
+    const root = tempDir("dev-engine-");
+    writePackage(root, "<p>one</p>");
+    const engine = startDevEngine({ root, watch: true, debounceMs: 30, rootCheckMs: 10_000 });
+    engines.push(engine);
+    expect((await engine.ready).kind).toBe("generation");
+    await new Promise((done) => setTimeout(done, DEV_ENGINE_WATCH_CATCH_UP_MS + 100));
+    const written: string[] = [];
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => written.push(String(chunk)) > 0);
+    try {
+      // A failure in the package's own files, with the folder there, says nothing here.
+      writeFileSync(join(engine.root, "clarkcant.json"), "{ not json");
+      expect((await engine.rebuild()).kind).toBe("failed");
+      expect(written.join("")).not.toContain("a build failed");
+
+      statFailure.path = engine.root;
+      expect((await engine.rebuild()).kind).toBe("failed");
+      expect(written.join("")).toContain("a build failed while the watched folder was unknown (EPERM); first diagnostic: a file is not valid JSON\n");
+      expect(written.join("")).not.toContain(engine.root);
+      expect(written.join("")).not.toContain("not json");
+    } finally {
+      stderr.mockRestore();
+    }
+  });
+
+  it("says why a build failed when the folder was back again before the failure was reported", async () => {
+    const root = tempDir("dev-engine-");
+    writePackage(root, "<p>one</p>");
+    const engine = startDevEngine({ root, watch: true, debounceMs: 30, rootCheckMs: 10_000 });
+    engines.push(engine);
+    expect((await engine.ready).kind).toBe("generation");
+    await new Promise((done) => setTimeout(done, DEV_ENGINE_WATCH_CATCH_UP_MS + 100));
+    const written: string[] = [];
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => written.push(String(chunk)) > 0);
+    try {
+      writeFileSync(join(engine.root, "clarkcant.json"), "{ not json");
+      // The folder cannot be looked at only while this build fails: the next look finds it there again.
+      beforeRead.path = join(engine.root, "clarkcant.json");
+      beforeRead.run = () => {
+        statFailure.path = engine.root;
+        statFailure.once = true;
+      };
+      expect((await engine.rebuild()).kind).toBe("failed");
+      expect(written.join("")).toContain("a build failed while the watched folder was unknown (EPERM); first diagnostic: a file is not valid JSON\n");
+      expect(written.join("")).not.toContain(engine.root);
+    } finally {
+      stderr.mockRestore();
+    }
   });
 
   it("builds a folder another process made again once, though the build's own reading makes the platform report changes", async () => {
@@ -958,7 +1027,7 @@ describe("the dev engine", () => {
       "const fs = require('node:fs');",
       REMAKE_WHOLE,
       "const [out, source] = process.argv.slice(1);",
-      "fs.rmSync(out, { recursive: true, force: true });",
+      "remove(out);",
       "remake(source, out);",
     ].join("\n");
     const child = spawn(process.execPath, ["-e", script, root, source], { stdio: "ignore" });

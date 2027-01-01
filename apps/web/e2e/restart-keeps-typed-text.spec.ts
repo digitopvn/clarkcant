@@ -36,7 +36,7 @@ function isIntentRequest(url: string): boolean {
 
 /** Every app-intent answer late, or failing late as a dropped connection does. */
 async function openStartScreen(page: Page, intents: "late" | "unreachable", open = true): Promise<void> {
-  await page.route("**/suggestions", (route) =>
+  await page.route("**/suggestions?language=*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }),
   );
   await page.route("**/app-intents", async (route) => {

@@ -246,7 +246,7 @@ test("on a phone the start screen's suggestions take two even rows and the orb f
     // Both start screens: with the setup card, and with a model, when nothing hedges about a missing one.
     await page.route("**/readiness", (route) => route.fulfill({ json: { model, credentials: [] } }));
     // The written chips, not what the node offers: an earlier spec's session would otherwise come back as a resume chip.
-    await page.route("**/suggestions", (route) => route.fulfill({ json: { items: [] } }));
+    await page.route("**/suggestions?language=*", (route) => route.fulfill({ json: { items: [] } }));
     await page.setViewportSize({ width: 375, height: 812 });
     await openApp(page);
     await expect(page.locator("[data-needs-model='true']")).toHaveCount(model ? 0 : 1);
@@ -276,7 +276,7 @@ test("on a phone the start screen's suggestions take two even rows and the orb f
     expect(layout.spills).toBeLessThanOrEqual(1);
     await expect(page.locator(".cc-empty > p.cc-freshness")).toHaveCount(0);
     await page.unroute("**/readiness");
-    await page.unroute("**/suggestions");
+    await page.unroute("**/suggestions?language=*");
   }
 });
 test("on a narrow window the transcript starts at the composer's edge, not a gutter inside it", async ({ page }) => {
@@ -338,23 +338,19 @@ test("the header is a gradient rather than a bar above the page", async ({ page 
   expect(header?.background).toContain("linear-gradient");
 });
 
-test("the extensions tab tells the node's tools from the agent's", async ({ page }) => {
-  // The list is the node's own, published by the same call that hands the tools to the model. An empty node list
-  // here would mean the publishing is missing rather than that this node can do nothing, which is why both lists are
-  // asserted rather than one.
+test("the extensions tab lists the node's own tools and no engine built-ins", async ({ page }) => {
+  // The list is the node's own, published by the same call that hands the tools to the model. An empty list here would
+  // mean the publishing is missing rather than that this node can do nothing.
   await openApp(page);
   await page.locator("[data-settings='true']").click();
   await page.locator("#cc-tab-extensions").click();
 
-  // The agent's built-ins are a fixed list, so this half is exact.
-  await expect(page.locator("[data-tool-list='agent'] code").first()).toHaveText("read");
-
-  // The node's half is whatever the node reported, which is the point: the tab renders both sections and lists what
-  // the node actually published - its tools, or a line saying it registered none. Asserting specific tool names here
-  // would make this test depend on how a fixture node happens to be configured rather than on whether the tab says
-  // what the node says. The registration itself is covered where it is built: apps/runtime/test/tool-catalogue.spec.ts.
+  // The tab lists what the node actually published - its tools, or a line saying it registered none. Asserting tool
+  // names would tie this test to how a fixture node is configured; apps/runtime/test/tool-catalogue.spec.ts covers
+  // the registration. The answering engine's own file and shell tools are turned off, so there is one list.
   await expect(page.getByRole("heading", { name: "Của Clark" })).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByRole("heading", { name: "Của bộ máy trả lời (Pi)", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Của bộ máy trả lời (Pi)", exact: true })).toHaveCount(0);
+  await expect(page.locator("[data-tool-list='agent']")).toHaveCount(0);
 
   await page.screenshot({ path: join(EVIDENCE, "tools-tab.png") });
 });

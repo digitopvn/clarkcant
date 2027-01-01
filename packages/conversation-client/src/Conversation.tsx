@@ -5,6 +5,7 @@ import {
   type NoticeOperationId,
   type NoticeOperationSource,
   type OrbProfileName,
+  type WaitingItem,
   attachmentRefSchema,
   nodeIdSchema,
   readNodeView,
@@ -19,6 +20,7 @@ import { Markdown } from "./markdown.tsx";
 import { Orb } from "./Orb.tsx";
 import { DesktopContextTray } from "./DesktopContextTray.tsx";
 import { onDesktopAway } from "./desktop-away.ts";
+import { guardPresses } from "./press-guard.ts";
 import { LocalPhotoTray, type LocalPhotos } from "./LocalPhotoTray.tsx";
 import { useTypewriterPlaceholder } from "./typewriter.ts";
 import { VoiceOverlay } from "./VoiceOverlay.tsx";
@@ -31,6 +33,7 @@ import { useLibraryHost } from "./artifact-library/use-library-host.ts";
 import { applyLibraryAction } from "./widget-library/widget-library-state.ts";
 import { COMPOSED, newestComposed } from "./saved-tools/newest-composed.ts";
 import { useOpenSavedTool } from "./saved-tools/use-open-saved-tool.ts";
+import { usePlaceWidget } from "./widget-library/use-place-widget.ts";
 import { attachedPrompt, explainPrompt } from "./selection.ts";
 import { SelectionToolbar } from "./selection-toolbar.tsx";
 import { DesktopControls, useDesktopWindow } from "./desktop-chrome.tsx";
@@ -38,7 +41,7 @@ import { DotGrid } from "./dot-grid.tsx";
 import { returnFocusTarget } from "./Modal.tsx";
 import { ConversationHeader, SettingsButton } from "./ConversationHeader.tsx";
 import { InboxPanel } from "./inbox/inbox-panel.tsx";
-import { canOpenOtherConversation, reconcileAlreadyRecorded, sanitizeReason } from "./inbox/inbox-model.ts";
+import { canOpenOtherConversation, reconcileAlreadyRecorded, sanitizeReason, waitingWithoutCard } from "./inbox/inbox-model.ts";
 import { useInboxNoticeActions } from "./inbox/use-inbox-notice-actions.ts";
 import { useInboxNotifications } from "./inbox/use-inbox-notifications.ts";
 import { ConversationHeroEmptyState } from "./ConversationHeroEmptyState.tsx";
@@ -46,6 +49,7 @@ import { ConversationComposerBar } from "./ConversationComposerBar.tsx";
 import { ConversationPinSurfaces } from "./ConversationPinSurfaces.tsx";
 import { ConversationLiveReplyRow } from "./ConversationLiveReplyRow.tsx";
 import { followScrollBehavior, scrollAsTranscript } from "./follow-bottom.ts";
+import { sweepLeftDrafts } from "./left-drafts.ts";
 import { visibleVoiceReply } from "./live-reply.ts";
 import { JumpToLatest } from "./VirtualTranscript.tsx";
 import { StageShell } from "./stage/stage-shell.tsx";
@@ -58,7 +62,9 @@ import { useTheme } from "./use-theme.ts";
 import { useLocale } from "./i18n/use-locale.ts";
 import { AgentAvatarProvider } from "./AgentAvatar.tsx";
 import { LocaleProvider } from "./i18n/locale-context.tsx";
+import { StopLatchBanner } from "./StopLatchBanner.tsx";
 import { useConnectionStatus } from "./use-connection-status.ts";
+import { useNodeEvents } from "./use-node-events.ts";
 import { ConnectionNotice } from "./connection-notice.tsx";
 import { useActiveModel } from "./use-active-model.ts";
 import { useModelAlias } from "./use-model-alias.ts";
@@ -73,7 +79,7 @@ import { useComposerReferences } from "./use-composer-references.ts";
 import { useVoiceSession } from "./use-voice-session.ts";
 import { useAppIntentSurfaces } from "./use-app-intent-surfaces.ts";
 import { useTurnScreen } from "./use-turn-screen.ts";
-import { useTurnSend } from "./use-turn-send.ts";
+import { restoredDraft, useTurnSend } from "./use-turn-send.ts";
 import { useSendWithFiles } from "./use-send-with-files.ts";
 import { useRememberedDraft, useSavedDraft } from "./use-saved-draft.ts";
 import { useLookForReply, useRefreshOnReturn, useReplyElsewhere } from "./use-reply-elsewhere.ts";
@@ -89,7 +95,7 @@ import type { CanvasIntent } from "./canvas/canvas-intent.ts";
 import { ChatSurface } from "./canvas/chat-surface.tsx";
 import { LiveSurfacesProvider } from "./canvas/live-surfaces.tsx";
 import { useCanvas } from "./canvas/use-canvas.ts";
-import { readyAttachmentIds, voiceAttachments } from "./attachments.ts";
+import { carriesMessage, readyAttachmentIds, voiceAttachments } from "./attachments.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { LensOverlay } from "./lens/lens-overlay.tsx";
 import { OrbAnswer, orbAnswer } from "./orb-tray/orb-answer.tsx";
@@ -126,6 +132,11 @@ export interface ConversationProps {
   client: GatewayClient;
   /** Pre-existing conversation, or `undefined` to create one on first send. */
   conversationId?: string;
+  /**
+   * The home the desktop shell handed this window over for. With it, the message being written is kept in this profile
+   * through a restart, for this home only. A browser is not handed one.
+   */
+  homeId?: string;
   /** Injected so tests can assert behaviour without waiting on a wall clock. */
   onTimelineChange?: (timeline: Timeline) => void;
   /** Called once a conversation exists, so the host can remember it across reloads. */
@@ -185,6 +196,8 @@ export interface ConversationProps {
  * say and a list of instructions reads as a menu of the only four things that work.
  */
 const PLACEHOLDER_PHRASE_KEYS = ["composer.placeholder.1", "composer.placeholder.2", "composer.placeholder.3"] as const;
+/** How often one waiting card that is missing is read for. */
+const CARD_READS_MAX = 3;
 
 const NO_MESSAGES: Timeline["messages"] = [];
 
@@ -192,6 +205,7 @@ export function Conversation({
   client,
   localPhotos,
   conversationId: initialConversationId,
+  homeId,
   onTimelineChange,
   onConversationReady,
   onSessionReset,
@@ -266,7 +280,7 @@ export function Conversation({
   const expandedMiniApp = !chatCovered && canvas.presented === undefined && focusedInstanceId !== undefined && instanceById.get(focusedInstanceId)?.definitionId === COMPOSED ? focusedInstanceId : undefined;
   const miniAppNow = useRef<string | undefined>(undefined);
   miniAppNow.current = expandedMiniApp ?? canvas.miniApp;
-  const openMiniApp = useCallback(() => miniAppNow.current, []);
+  const openMiniApp = useCallback(() => canvas.workingView() ?? miniAppNow.current, [canvas.workingView]);
 
   const { heroPhase, shell, heroOrb, composerWrap, orbPlacement, beginHeroExit, resetHero } = useHeroOrbLayout(
     blocks.length,
@@ -285,8 +299,9 @@ export function Conversation({
   const [inboxTick, setInboxTick] = useState(0);
   /** Bumped when a notice changed from outside the inbox panel (a sentence), so an open panel reads again. */
   const [inboxPanelRefresh, setInboxPanelRefresh] = useState(0);
-  /** What a browser signed in from another computer was writing here before it was reloaded or signed in again. */
-  const remembered = useRememberedDraft(client.isWebSession, initialConversationId);
+  /** What was being written here before a reload, a sign-in or a restart of the desktop app. */
+  const keeping = { webSession: client.isWebSession, homeId };
+  const remembered = useRememberedDraft(keeping, initialConversationId);
   const [draft, setDraft] = useState(remembered.text);
   /** The draft as last drawn, for a send whose late answer has to know whether it was edited since (`readDraft`). */
   const draftNow = useRef(draft);
@@ -354,13 +369,16 @@ export function Conversation({
   /** When the command being carried out was sent or began to be said: it is about the tray as it was then. */
   const trayAskedAt = useRef<number | undefined>(undefined);
 
-  useSavedDraft({ enabled: client.isWebSession, client, conversationId, text: draft, chips, remembered: remembered.chips, dispatchChips });
+  useSavedDraft({ keeping, client, conversationId, text: draft, chips, remembered: remembered.chips, dispatchChips });
 
   /** The chips as last drawn, for a send whose late answer has to know which were attached since (`readChips`). */
   const chipsNow = useRef(chips);
   chipsNow.current = chips;
 
   const references = useComposerReferences({ client, conversationId, draft, setDraft, input: composerInput });
+
+  // Typed words this browser set down for a note or a form that was never drawn again go after a week.
+  useEffect(() => sweepLeftDrafts(), []);
 
   /*
    * A file a widget in a detached window attached: the desktop hands it to this window, which owns the composer. Only
@@ -387,6 +405,7 @@ export function Conversation({
     chipsKept,
     pendingUser,
     live,
+    writing,
     send: sendNow,
     stop,
     restartSession,
@@ -425,7 +444,7 @@ export function Conversation({
     clearDraft: () => setDraft(""),
     readDraft: () => draftNow.current,
     onSendFailed: (originalText) => {
-      setDraft(originalText);
+      setDraft((current) => restoredDraft(current, originalText));
       connection.doubt();
     },
     onCutOff: elsewhere.follow,
@@ -437,6 +456,28 @@ export function Conversation({
   const awaited = elsewhere.running && !busy;
   useLookForReply(awaited, refreshTimeline);
   useRefreshOnReturn(client.isWebSession && !busy, refreshTimeline);
+  /*
+   * What the node or another surface writes here - a command line, an automation, a channel, another tab - is read as
+   * it happens, and so is a package or service coming or going, which decides what a widget's buttons can do. While
+   * this page's own reply streams it is left until the reply is done.
+   */
+  const writtenMeanwhile = useRef(false);
+  useNodeEvents(client, {
+    topics: ["conversation.updated", "readiness.changed"],
+    enabled: conversationId !== undefined,
+    readOnStart: false,
+    fallbackMs: 0,
+    accepts: (event) => event.conversationId === undefined || event.conversationId === conversationId,
+    load: () => {
+      if (busy) writtenMeanwhile.current = true;
+      else refreshTimeline();
+    },
+  });
+  useEffect(() => {
+    if (busy || !writtenMeanwhile.current) return;
+    writtenMeanwhile.current = false;
+    refreshTimeline();
+  }, [busy, refreshTimeline]);
   const send = useSendWithFiles({
     chips,
     uploadHeld,
@@ -563,6 +604,8 @@ export function Conversation({
     if (!voiceOpen) dropTalk();
   }, [dropTalk, voiceOpen]);
   useEffect(() => onDesktopAway(dropTalk), [dropTalk]);
+  // A widget that changes its height moves what is around it: the host's decisions are not taken by a run of presses.
+  useEffect(guardPresses, []);
   useEffect(() => {
     if (!talkAsked || (voiceOpen && chips.some((chip) => chip.state === "checking"))) return;
     setTalkAsked(false);
@@ -630,6 +673,7 @@ export function Conversation({
     heroPhase === "shown",
     canOpenOtherConversation(switchGuard),
     onOpenConversation,
+    localeState.locale,
   );
   const appIntents = useAppIntentSurfaces({
     requestMode: desktop.ask,
@@ -736,6 +780,27 @@ export function Conversation({
     applyTimeline,
     onOpened: () => setWidgetLibrary((current) => applyLibraryAction(current, { kind: "close" })),
   });
+  const placeWidget = usePlaceWidget({
+    client,
+    conversationId,
+    onConversationCreated: (id) => {
+      setConversationId(id);
+      onConversationReady?.(id);
+    },
+    applyTimeline,
+    onPlaced: (instanceId) => {
+      setWidgetLibrary((current) => applyLibraryAction(current, { kind: "close" }));
+      // The library closed over a screen that is gone, so focus goes to what was added: its button that opens it.
+      // Two frames, so that the closing library has handed focus back before it is taken here.
+      requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-open-live="${instanceId}"]`)?.focus()));
+    },
+  });
+  // Asking Clark for a widget is a message of its own: it takes neither the draft nor the files with it. While a reply
+  // is being written it waits in the composer instead, so it is never dropped.
+  const askForWidget = (text: string): void => {
+    if (busy) setDraft((current) => (current.trim() === "" ? text : `${current}\n${text}`));
+    else void send(text, { references: [] });
+  };
   // Read by the library while it reads back through the conversation, after each page is drawn.
   const newestLibraryHistory = useRef({ messages: blocks, hasOlder, olderFailed });
   newestLibraryHistory.current = { messages: blocks, hasOlder, olderFailed };
@@ -821,8 +886,20 @@ export function Conversation({
     runIntent: appIntents.runIntent,
     // An install the execution policy asked about waits in the inbox; the marketplace card leads there.
     openInbox: (target) => appIntents.clickIntent("inbox.open", { inboxTarget: target }),
+    onInboxChanged: () => setInboxTick((tick) => tick + 1),
     openModelSettings,
-    ...(onOpenConversation === undefined ? {} : { openConversation: onOpenConversation }),
+    ...(onOpenConversation === undefined
+      ? {}
+      : {
+          // The same guard as the inbox's button: a switch must not drop a draft, files or a voice session unasked.
+          openConversation: (id: string) => {
+            if (id !== conversationId && !canOpenOtherConversation(switchGuard)) {
+              appIntents.setIntentNotice(localeState.t("inbox.openConversation.blocked"));
+              return;
+            }
+            onOpenConversation(id);
+          },
+        }),
     newConversation: restartSession,
     addFiles,
     chips,
@@ -927,6 +1004,19 @@ export function Conversation({
   const readAgainIn = (conversationIds: readonly string[]): void => {
     if (conversationId !== undefined && conversationIds.includes(conversationId)) refreshTimeline();
   };
+  // What waits for the person here can be newer than the last read. Read again only while its card is missing, since a
+  // read that brings nothing still moves the page under the person; a reply being written is left to bring its own.
+  const cardReads = useRef(new Map<string, number>());
+  const showWaiting = (waiting: readonly WaitingItem[]): void => {
+    // No timeline at all is a conversation not read yet, such as one an attachment or Voice has just opened.
+    if (busy || conversationId === undefined || (timeline !== undefined && timeline.conversationId !== conversationId)) return;
+    const missing = waitingWithoutCard(waiting, conversationId, timeline?.messages ?? [])
+      // A card further back than the pages held would otherwise be asked for on every poll.
+      .filter((key) => (cardReads.current.get(key) ?? 0) < CARD_READS_MAX);
+    if (missing.length === 0) return;
+    for (const key of missing) cardReads.current.set(key, (cardReads.current.get(key) ?? 0) + 1);
+    refreshTimeline();
+  };
   useInboxNotifications({
     client,
     t: localeState.t,
@@ -935,6 +1025,7 @@ export function Conversation({
     // A notification leads to what it was about: the inbox opens on that notice or waiting item.
     onOpenInbox: (target) => appIntents.clickIntent("inbox.open", target === undefined ? undefined : { inboxTarget: target }),
     onNoticesArrived: readAgainIn,
+    onWaiting: showWaiting,
   });
   // Re-derived from the current locale on every render rather than memoized: a language switch mid-typewriter
   // must show the new language's phrases, not finish the cycle in the one that was active when it started.
@@ -1018,6 +1109,7 @@ export function Conversation({
         onOpenInbox={() => appIntents.clickIntent("inbox.open")}
         canvasMark={<CanvasMark canvas={canvas} />}
       />
+      <StopLatchBanner client={client} refreshKey={`${inboxTick}:${connection.state}`} />
       <ConnectionNotice
         status={connection}
         onCheckNow={connection.checkNow}
@@ -1093,12 +1185,12 @@ export function Conversation({
               {pendingUser !== undefined && (
                 <article className="cc-row" data-role="user" data-pending="true" style={{ "--cc-enter-delay": "0ms" } as CSSProperties}>
                   <div className="cc-bubble" data-bubble="user">
-                    <Markdown text={pendingUser.text} />
+                    {pendingUser.files === undefined ? <Markdown text={pendingUser.text} /> : <p data-pending-files="true">{pendingUser.files.join(", ")}</p>}
                   </div>
                 </article>
               )}
 
-              {busy && <ConversationLiveReplyRow live={live} />}
+              {writing && <ConversationLiveReplyRow live={live} />}
               {awaited && !voiceOpen && !voiceReply && (
                 <>
                   <ConversationLiveReplyRow live={[]} />
@@ -1173,7 +1265,7 @@ export function Conversation({
           setDraft={setDraft}
           placeholder={placeholder}
           // Stop takes the place of a Send that has nothing to send; a message being written keeps its Send.
-          busy={busy || actionRunning || (awaited && draft.trim() === "")}
+          busy={busy || actionRunning || (awaited && draft.trim() === "" && !carriesMessage(chips))}
           onSubmit={() => void send(draft, {
             readWebsiteReview: () => websiteReviews.capture()?.review,
             editWebsiteReview: () => websiteReviews.captureEdit(),
@@ -1327,6 +1419,7 @@ export function Conversation({
         state={appIntents.widgetLibrary}
         client={client}
         savedTools={{ hasConversation: conversationId !== undefined, onOpen: openSavedTool }}
+        placing={{ onPlace: placeWidget, onAskClark: askForWidget }}
         onAction={(action) => appIntents.setWidgetLibrary((current) => applyLibraryAction(current, action))}
       />
 

@@ -1,4 +1,4 @@
-import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactElement, useCallback, useRef, useState } from "react";
 
 import type { WorkEntry } from "@clarkcant/contracts";
 
@@ -6,6 +6,7 @@ import { AgentWords, StopWork, waitsForWords } from "./agent-work.tsx";
 import type { GatewayClient } from "./api.ts";
 import { PutOnCanvas } from "./canvas/canvas-entry.tsx";
 import { useT } from "./i18n/locale-context.tsx";
+import { useNodeEvents } from "./use-node-events.ts";
 
 interface BackgroundState {
   running: number;
@@ -32,9 +33,7 @@ function movedIn(before: readonly WorkEntry[], now: readonly WorkEntry[]): strin
  * a message in the conversation, which carries the result and outlives the node's process, while this mark is a glance
  * at work in flight.
  *
- * Polled rather than streamed: this is a value a person glances at, and a stream for it would be a connection held
- * open to watch a number change. The poll interval is also why the mark can survive a finished session for a few
- * seconds; five seconds is the resolution of a glance, and asking for finer would be asking for a stream.
+ * Read again when the node says work changed (`useNodeEvents`), and on a timer only while it cannot say.
  */
 export function BackgroundSessionsMark({
   client,
@@ -50,9 +49,7 @@ export function BackgroundSessionsMark({
   /**
    * Changes when something has just started work, to make this read again now.
    *
-   * A poll is the wrong shape for the start of work: the number has to appear when somebody causes it, not up to an
-   * interval later, and a session can end before the next tick ever comes. The end still comes from the poll, which is
-   * the right shape for it — nothing is waiting on it.
+   * The number has to appear when somebody on this page causes it, without waiting for the node to say so.
    */
   refreshKey?: number;
 }): ReactElement | null {
@@ -65,38 +62,31 @@ export function BackgroundSessionsMark({
   const moved = useRef(onWorkMoved);
   moved.current = onWorkMoved;
 
-  useEffect(() => {
-    let cancelled = false;
-    const load = (): void => {
-      void client.work().then(
-        (work) => {
-          if (cancelled) return;
-          const now = work.filter(({ kind, agent, state: how }) => kind === "task" && agent !== undefined && (how === "running" || how === "queued"));
-          const changed = movedIn(seen.current, now);
-          seen.current = now;
-          setAgents(now);
-          if (changed.length > 0) moved.current?.(changed);
-        },
-        // What an agent was at a moment ago is not what it is at now, so nothing is said of it until the node answers.
-        () => { if (!cancelled) setAgents([]); },
-      );
-      void client
-        .backgroundSessions()
-        .then((loaded) => {
-          if (!cancelled) setState(loaded);
-        })
-        .catch(() => {
-          // A node that cannot answer is not a reason to draw a mark: the header says what it knows, and nothing here
-          // is worth showing a failure for.
-        });
-    };
-    load();
-    const timer = setInterval(load, 5000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [client, refreshKey, asked]);
+  useNodeEvents(client, {
+    topics: ["work.changed"],
+    refreshKey: `${String(refreshKey)}:${String(asked)}`,
+    load: (live) =>
+      Promise.all([
+        client.work().then(
+          (work) => {
+            if (!live()) return;
+            const now = work.filter(({ kind, agent, state: how }) => kind === "task" && agent !== undefined && (how === "running" || how === "queued"));
+            const changed = movedIn(seen.current, now);
+            seen.current = now;
+            setAgents(now);
+            if (changed.length > 0) moved.current?.(changed);
+          },
+          // What an agent was at a moment ago is not what it is at now, so nothing is said of it until the node answers.
+          (cause: unknown) => {
+            if (live()) setAgents([]);
+            throw cause;
+          },
+        ),
+        // A node that cannot answer is not a reason to draw a mark: the header says what it knows, and nothing here
+        // is worth showing a failure for.
+        client.backgroundSessions().then((loaded) => { if (live()) setState(loaded); }),
+      ]),
+  });
 
   // Nothing running, nothing to say. A finished session is not drawn: its outcome is in the conversation, and a mark
   // that stayed after the work ended would be a permanent line about something that is over.

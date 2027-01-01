@@ -83,6 +83,60 @@ test("an action the widget invokes reaches the host and comes back", async ({ pa
    */
   await expect(document.locator("[data-widget-outcome-state='accepted']")).toBeVisible({ timeout: 20_000 });
   await expect(document.locator("[data-widget-outcome]")).toContainText("host đã nhận hành động");
+  // A connection the policy cannot limit is not offered to the widget.
+  expect(await document.locator("body").evaluate(() => typeof window.RTCPeerConnection)).toBe("undefined");
+});
+
+test("a widget that replaces the browser's own functions still gets no nested frame", async ({ page }) => {
+  await openFrame(page);
+  const document = page.frameLocator("[data-pin-live] [data-widget-frame] iframe");
+  await expect(document.locator("[data-widget-ready]")).toHaveCount(1, { timeout: 20_000 });
+  const kept = await document.locator("body").evaluate(async () => {
+    // Everything the guard could reach for once the widget runs, replaced with something that does nothing, and put
+    // back before the answer goes to the test.
+    const undo: (() => void)[] = [];
+    const replace = (owner: object, name: PropertyKey, value: PropertyDescriptor): void => {
+      const before = Object.getOwnPropertyDescriptor(owner, name);
+      Object.defineProperty(owner, name, { configurable: true, ...value });
+      undo.push(() => (before === undefined ? Reflect.deleteProperty(owner, name) : Object.defineProperty(owner, name, before)));
+    };
+    const none = { value: (): undefined => undefined, writable: true };
+    const empty = { value: (): unknown[] => [], writable: true };
+    const tamper = (): void => {
+      replace(NodeList.prototype, "forEach", none);
+      replace(NodeList.prototype, "item", none);
+      replace(NodeList.prototype, Symbol.iterator, { value: function* () {}, writable: true });
+      replace(Array.prototype, Symbol.iterator, { value: function* () {}, writable: true });
+      replace(Element.prototype, "matches", { value: () => false, writable: true });
+      replace(Element.prototype, "remove", none);
+      replace(Element.prototype, "querySelectorAll", empty);
+      replace(Document.prototype, "querySelectorAll", empty);
+      replace(DocumentFragment.prototype, "querySelectorAll", empty);
+      replace(MutationObserver.prototype, "observe", none);
+      replace(MutationRecord.prototype, "addedNodes", { get: () => [] });
+      replace(Node.prototype, "nodeType", { get: () => 0 });
+      replace(Function.prototype, "call", none);
+      replace(Function.prototype, "apply", none);
+      replace(Reflect, "apply", none);
+      replace(Object.prototype, "attributes", { value: false, writable: true });
+      replace(Object.prototype, "attributeFilter", { value: [], writable: true });
+    };
+    // Built before anything is replaced, since parsing and appending are what the widget does with them.
+    const direct = window.document.createElement("iframe");
+    const wrapper = window.document.createElement("div");
+    wrapper.innerHTML = "<p><iframe></iframe></p>";
+    const host = window.document.createElement("div");
+    window.document.body.append(host);
+    const hidden = window.document.createElement("iframe");
+    tamper();
+    window.document.body.append(direct);
+    window.document.body.append(wrapper);
+    host.attachShadow({ mode: "open" }).append(hidden);
+    await new Promise((done) => setTimeout(done, 0));
+    for (let step = undo.length - 1; step >= 0; step -= 1) undo[step]!();
+    return [direct.isConnected, wrapper.getElementsByTagName("iframe").length > 0, hidden.isConnected];
+  });
+  expect(kept).toEqual([false, false, false]);
 });
 
 /*
@@ -187,4 +241,145 @@ test("state the widget saves is stored by the node and is there when the frame i
   await open.click();
   const reopened = page.frameLocator("[data-pin-live] [data-widget-frame] iframe");
   await expect(reopened.locator("[data-widget-count]")).toHaveText("2", { timeout: 20_000 });
+});
+
+/** Longer than the host waits, after a person says no, before it asks the same thing again. */
+const ASK_AGAIN_AFTER_MS = 3_200;
+
+test("a link the widget asks for opens only when the person presses the host's button", async ({ page, context }) => {
+  // The address answers here, so the suite never leaves the machine.
+  await context.route("https://docs.example.test/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>Docs</title>" }));
+  await openFrame(page);
+
+  const frame = page.locator("[data-pin-live] [data-widget-frame]");
+  await expect(frame).toHaveAttribute("data-frame-status", "ready", { timeout: 20_000 });
+  const inner = await (await frame.locator("iframe").elementHandle())?.contentFrame();
+  const ask = async (url: string): Promise<void> => {
+    await inner?.evaluate((address) => {
+      (window as unknown as { clarkcantWidget: { api: () => { host: { openExternal: (url: string) => void } } } }).clarkcantWidget
+        .api()
+        .host.openExternal(address);
+    }, url);
+  };
+  const question = page.locator("[data-pin-live] [data-widget-link]");
+
+  await ask("https://docs.example.test/guide?x=1");
+  await expect(question.locator("[data-widget-link-address]")).toHaveText("https://docs.example.test/guide?x=1");
+  await expect(question).toContainText("docs.example.test");
+  // Asking opens nothing, and asking again does not swap the address under the person's press.
+  await ask("https://other.example.test/");
+  await expect(question.locator("[data-widget-link-address]")).toHaveText("https://docs.example.test/guide?x=1");
+  expect(context.pages()).toHaveLength(1);
+
+  await question.locator("[data-widget-link-close]").click();
+  await expect(question).toHaveCount(0);
+  expect(context.pages()).toHaveLength(1);
+  // A "no" holds for a moment, so the widget cannot put the question straight back.
+  await page.waitForTimeout(ASK_AGAIN_AFTER_MS);
+
+  // A press already on its way as the question appears, the second of a double press for one, is not an answer to it.
+  await page.evaluate(() => {
+    const early = new MutationObserver(() => {
+      const button = document.querySelector<HTMLButtonElement>("[data-widget-link-open]");
+      if (button === null) return;
+      early.disconnect();
+      button.click();
+    });
+    early.observe(document.body, { childList: true, subtree: true });
+  });
+  await ask("https://docs.example.test/guide?x=1");
+  const openButton = question.locator("[data-widget-link-open]");
+  await expect(openButton).toBeVisible();
+  await expect(openButton).toBeEnabled();
+  expect(context.pages()).toHaveLength(1);
+  await expect(question).toHaveCount(1);
+
+  // Coming back to the window starts the wait over, so the press that brought the person back opens nothing either.
+  await page.evaluate(() => {
+    document.hasFocus = () => false;
+  });
+  await expect(openButton).toHaveAttribute("aria-disabled", "true");
+  await openButton.dispatchEvent("click");
+  await expect(question).toHaveCount(1);
+  await page.evaluate(() => {
+    delete (document as { hasFocus?: unknown }).hasFocus;
+  });
+
+  const opened = context.waitForEvent("page");
+  await expect(openButton).toBeEnabled();
+  await openButton.click();
+  const tab = await opened;
+  await expect(tab).toHaveURL("https://docs.example.test/guide?x=1");
+  expect(await tab.evaluate(() => window.opener)).toBeNull();
+  await expect(question).toHaveCount(0);
+  await tab.close();
+
+  await ask("javascript:alert(1)");
+  await expect(question).toHaveAttribute("data-widget-link", "refused");
+  await expect(question.locator("[data-widget-link-open]")).toHaveCount(0);
+});
+
+test("a frame whose page cannot be served does not go on saying it is opening", async ({ page }) => {
+  // The node answers a missing page with a page of its own; it runs no widget, so nothing ever says `ready`.
+  await page.route(/\/frame\/[^/]+\/.*\.html$/, (route) =>
+    route.fulfill({ status: 404, contentType: "text/html; charset=utf-8", body: "<p>the package is missing this file</p>" }),
+  );
+  await openFrame(page);
+
+  const frame = page.locator("[data-pin-live] [data-widget-frame]");
+  await expect(page.frameLocator("[data-pin-live] [data-widget-frame] iframe").getByText("the package is missing this file")).toBeVisible();
+  await expect(frame.locator(".cc-freshness")).toHaveCount(0);
+});
+
+test("a widget whose script fails says so in words, and can be loaded again", async ({ page }) => {
+  // The widget's own script, served broken once: what a person sees must explain it rather than show an empty frame.
+  let broken = true;
+  await page.route(/\/frame\/[^/]+\/.*main\.js$/, async (route) => {
+    if (!broken) return route.fallback();
+    broken = false;
+    await route.fulfill({
+      status: 200,
+      contentType: "text/javascript; charset=utf-8",
+      headers: { "access-control-allow-origin": "*" },
+      body: 'const widget = undefined;\nwidget.render();\n',
+    });
+  });
+  await openFrame(page);
+
+  const frame = page.locator("[data-pin-live] [data-widget-frame]");
+  const explanation = frame.locator("[data-frame-script-failure]");
+  await expect(explanation).toBeVisible({ timeout: 20_000 });
+  await expect(explanation).toHaveAttribute("role", "alert");
+  // The widget's own words are not the host's to show.
+  await expect(explanation).not.toContainText("render");
+
+  await explanation.locator("[data-frame-retry]").click();
+  await expect(page.frameLocator("[data-pin-live] [data-widget-frame] iframe").locator("[data-widget-ready]")).toHaveCount(1);
+  await expect(explanation).toHaveCount(0);
+});
+
+test("a widget whose script file is missing says so as well", async ({ page }) => {
+  await page.route(/\/frame\/[^/]+\/.*main\.js$/, (route) =>
+    route.fulfill({ status: 404, contentType: "text/plain; charset=utf-8", body: "not found" }),
+  );
+  await openFrame(page);
+  await expect(page.locator("[data-pin-live] [data-frame-script-failure]")).toBeVisible({ timeout: 20_000 });
+});
+
+test("a widget that runs shows no failure", async ({ page }) => {
+  await openFrame(page);
+  const frame = page.locator("[data-pin-live] [data-widget-frame]");
+  await expect(frame).toHaveAttribute("data-frame-status", "ready", { timeout: 20_000 });
+  await expect(frame.locator("[data-frame-script-failure]")).toHaveCount(0);
+});
+
+test("the frame is told the language the app speaks", async ({ page }) => {
+  await openFrame(page);
+  await expect(page.locator("[data-pin-live] [data-widget-frame]")).toHaveAttribute("data-frame-status", "ready", { timeout: 20_000 });
+  const element = await page.locator("[data-pin-live] [data-widget-frame] iframe").elementHandle();
+  const content = await element?.contentFrame();
+  const told = await content?.evaluate(() =>
+    (window as unknown as { clarkcantWidget: { api(): { locale: { current(): string | undefined } } } }).clarkcantWidget.api().locale.current(),
+  );
+  expect(told).toBe("vi");
 });

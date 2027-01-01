@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
-import { realpathSync } from "node:fs";
-import { isAbsolute, relative, sep } from "node:path";
+import { lstatSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type {
   AppIntentLocale,
@@ -8,26 +8,31 @@ import type {
   CapabilityDescriptor,
   CapabilityRef,
   EffectCategory,
+  Grant,
   Instant,
   Principal,
   TaskId,
   TaskRecord,
+  TaskResource,
 } from "@clarkcant/contracts";
 import {
   DEFAULT_ALLOWED_DATA_CLASSES,
   type DataClass,
   MODEL_DATA_CLASS_UNAVAILABLE,
   dataClassOfText,
+  envelopeWidening,
   isTerminal,
   runRecordSchema,
   runIdSchema,
 } from "@clarkcant/contracts";
 import {
+  abandonRun,
   acquireLease,
+  emergencyStopActive,
   applyTaskEvent,
   approvalAuthorizes,
   cancelTask,
-  decideApproval,
+  decideApprovalWithinTransaction,
   decideExecution,
   decideScheduledEdit,
   executionIntentOf,
@@ -36,7 +41,10 @@ import {
   readExecutionPolicy,
   recordEffectExecution,
   releaseLease,
+  renewLease,
   requestApproval,
+  actionEnvelope,
+  resolvedFolder,
   runDispatchedTask,
   type CancelTaskResult,
   type ConductorDeps,
@@ -52,6 +60,7 @@ import {
   ensureManagedWorktree,
   foreignOwner,
   inspectionGit,
+  managedBranchFor,
   pinnedCheckoutLocation,
   removeEmptyTaskFolder,
   removeManagedWorktree,
@@ -62,10 +71,11 @@ import {
   type ManagedDiffStatus,
   type ManagedWorktree,
 } from "@clarkcant/project-work";
-import { appendAuditEvent, getTask, oneRow, parseJson, recordRun, type Database } from "@clarkcant/storage";
+import { appendAuditEvent, getPeerAllowance, getPersistentIntent, getTask, livePeerAllowance, oneRow, parseJson, recordRun, transaction, type Database } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { fitHead } from "./card-text.ts";
+import { coreImprovementCommandRefusal } from "./core-improvement.ts";
 import { madeReadmeDraft } from "./delegated-inputs.ts";
 import { hostText } from "./host-text.ts";
 import type { BackgroundFallback } from "./model-turn.ts";
@@ -80,6 +90,8 @@ import { runWebsiteCapture, validWebsiteTask } from "./website-capture-task.ts";
 import { websiteCaptureGoal } from "./website-capture-tool.ts";
 import { verifyProject, type ProjectFinderDeps } from "./project-finder.ts";
 import { runReadmeUndo } from "./readme-undo.ts";
+import { approvalStillMeant, recordApprovalGoal } from "./approval-intent.ts";
+import { guardrailRefusal, type OperationGuard } from "./operation-guard.ts";
 import { signalTree, stopTree } from "./process-tree.ts";
 import { stopCommandsForTask } from "./run-command.ts";
 import { enforceSendBoundary, isDataClassUnavailable, modelName } from "./send-boundary.ts";
@@ -106,6 +118,7 @@ import { type ContextBundles, type ContextReader, reportContextBundle } from "./
 import { type AgentRequestDecision, type AgentRequests, createAgentRequests } from "./coding-agents/agent-requests.ts";
 import { dispatchCodingAgent, grantCategory } from "./coding-agents/dispatch.ts";
 import type { CodingAgentHost, RunningAgent } from "./coding-agents/run.ts";
+import { touchesClarkData } from "./clark-data-folder.ts";
 import { codingAgentOf, isCodingAgentTask } from "./coding-agents/task-scope.ts";
 import { capabilityHeldUntil, exclusiveCapability } from "./task-turns.ts";
 import { runWorkerProcess, type WorkerProcessResult } from "./worker-process.ts";
@@ -173,6 +186,54 @@ function outputName(path: string, roots: readonly string[]): string | undefined 
     }
   }
   return undefined;
+}
+
+/**
+ * Whether the place a link led to is still one the peer was allowed. Told apart by what the file system says a folder
+ * is; the allowed folder itself is not followed if it is a link, so replacing it with one gives nothing away. A folder
+ * inside one the peer may write is left to that outer one, since the peer could have put a link on the way to it.
+ */
+function stillAllowed(real: TaskResource, allowance: Grant["resources"]): boolean {
+  const wanted = real.kind === "repository" ? "write" : real.access;
+  const identity = (path: string, stat: typeof statSync): string | undefined => {
+    try {
+      const { dev, ino } = stat(path, { bigint: true })!;
+      return ino === 0n ? undefined : `${String(dev)}:${String(ino)}`;
+    } catch {
+      return undefined;
+    }
+  };
+  const within: (string | undefined)[] = [];
+  for (let at = real.path; ; at = dirname(at)) {
+    within.push(identity(at, statSync));
+    if (real.kind === "repository" || dirname(at) === at) break;
+  }
+  return allowance.some((allowed) => {
+    if (allowed.kind !== real.kind || (wanted === "write" && allowed.access === "read")) return false;
+    const replaceable = allowance.some((outer) => outer.access !== "read" && writtenBelow(outer.resourceId, allowed.resourceId));
+    const id = replaceable ? undefined : identity(allowed.resourceId, lstatSync as typeof statSync);
+    return id !== undefined && within.includes(id);
+  });
+}
+
+/** Whether `path` is below `folder`, by how both are written. */
+function writtenBelow(folder: string, path: string): boolean {
+  const inside = relative(folder, path);
+  return inside !== "" && !inside.startsWith("..") && !isAbsolute(inside);
+}
+
+/**
+ * Whether a link the peer could have made was followed on the way to its folder: the folder itself, or anything from the
+ * outermost folder it was allowed that holds it. Links above that are how this machine lays out its disk (macOS's `/var`),
+ * and are resolved on both sides before comparing.
+ */
+function followedWithin(named: string, real: string, allowance: Grant["resources"]): boolean {
+  const path = resolve(named);
+  const outermost = allowance
+    .filter((entry) => writtenBelow(entry.resourceId, path))
+    .reduce((top, entry) => (entry.resourceId.length < top.length ? entry.resourceId : top), path);
+  const above = dirname(outermost);
+  return real !== join(resolvedFolder(above), relative(above, path));
 }
 
 /** How long past its wall-clock budget a worker on a model may take before its process is ended as unfinished. */
@@ -255,6 +316,8 @@ export interface TaskDispatcherDeps {
    * a test, which is the only way "refused" is distinguishable from "trivially true".
    */
   ownedRoots: () => readonly string[];
+  /** This node's data folder, which work a peer handed over is never let into. */
+  dataDir?: string;
   /**
    * The principal whose execution policy gates a dispatched task's effect.
    *
@@ -345,6 +408,8 @@ export interface TaskDispatcherDeps {
   timeoutMs?: number;
   /** How long a lease on a capability is held before it is reclaimable. */
   leaseTtlMs?: number;
+  /** The person's guardrails, asked before a worker starts for an effect they cover. */
+  guard?: OperationGuard;
   /**
    * Where the node keeps the worktrees it makes for tasks that change a repository, under its own data directory.
    * Absent means this node makes none, and a task that names a repository is refused rather than run in place.
@@ -384,7 +449,9 @@ export type PlacedInputs =
 
 /** What a run may touch, decided from the task before a worker exists. */
 type RootPlan =
-  | { ok: true; read: string[]; write: string[]; repositories: string[]; scoped: boolean }
+  | { ok: true; read: string[]; write: string[]; repositories: string[]; scoped: boolean;
+      /** For a standing run: where each named repository was found to lead. */
+      checkedRepositories?: ReadonlyMap<string, string> }
   | { ok: false; refusal: DispatchRefusal };
 
 export interface TaskDispatcher {
@@ -545,7 +612,10 @@ function authorizingGrant(
   job: Pick<QueuedRun, "taskId" | "authorizedByApprovalId">,
   operationDigest: string,
 ): boolean {
+  const task = getTask(db, job.taskId);
+  if (task === undefined) return false;
   if (job.authorizedByApprovalId !== undefined) {
+    if (!approvalStillMeant(db, job.authorizedByApprovalId, task)) return false;
     const carried = oneRow<{ decision: string; operation_digest: string }>(
       db,
       `SELECT decision, operation_digest FROM approvals WHERE approval_id = ? AND task_id = ?`,
@@ -572,7 +642,7 @@ function authorizingGrant(
     job.taskId,
     operationDigest,
   );
-  if (priorGrant === undefined) return false;
+  if (priorGrant === undefined || !approvalStillMeant(db, priorGrant.approval_id, task)) return false;
   return approvalAuthorizes(coordination, priorGrant.approval_id as ApprovalId, operationDigest).authorized;
 }
 
@@ -663,6 +733,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   const maxConcurrent = deps.maxConcurrent ?? DEFAULT_MAX_CONCURRENT;
   const maxQueued = deps.maxQueued ?? DEFAULT_MAX_QUEUED;
   const leaseTtlMs = deps.leaseTtlMs ?? DEFAULT_LEASE_TTL_MS;
+  const heartbeats = new Map<string, ReturnType<typeof setInterval>>();
   const runWorker = deps.runWorker ?? runWorkerProcess;
 
   const capabilityWaitMs = deps.capabilityWaitMs ?? DEFAULT_CAPABILITY_WAIT_MS;
@@ -842,11 +913,29 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
    */
   const refuse = async (job: QueuedRun, reason: DispatchRefusal, ran = false): Promise<void> => {
     const refusal = dispatchRefusalMessage(reason);
-    const outcome = await runDispatchedTask(deps.conductor, {
-      taskId: job.taskId,
-      collectEvidence: async () => ({ kind: "exit-status", summary: refusal, verified: false }),
-    });
-    settle(job, outcome.outcome, refusal, ran, undefined, reason);
+    let outcome: Parameters<typeof settle>[1];
+    try {
+      ({ outcome } = await runDispatchedTask(deps.conductor, {
+        taskId: job.taskId,
+        collectEvidence: async () => ({ kind: "exit-status", summary: refusal, verified: false }),
+      }));
+    } catch (cause) {
+      // The settlement could not be written: the task is still ended, or it would read as running with no worker.
+      process.stderr.write(`tasks: could not record how ${job.taskId} ended (${cause instanceof Error ? cause.message : String(cause)})\n`);
+      let state: ReturnType<typeof abandonRun>;
+      try {
+        state = abandonRun(deps.conductor, job.taskId);
+      } catch {
+        // Storage cannot be written at all: the next boot ends the task, and this run is reported as uncertain.
+      }
+      outcome = state === "succeeded" || state === "failed" || state === "cancelled" ? state : "uncertain";
+    }
+    try {
+      settle(job, outcome, refusal, ran, undefined, reason);
+    } catch (cause) {
+      // Callers do not wait on a refusal, so a report that cannot be made must not go unhandled.
+      process.stderr.write(`tasks: could not report how ${job.taskId} ended (${cause instanceof Error ? cause.message : String(cause)})\n`);
+    }
   };
 
   const heldHere = (job: Waiting): boolean => [...active.values()].some((run) => run.exclusive === job.exclusive);
@@ -914,7 +1003,11 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       running += 1;
       // The next queued run is tracked before this one stops being: `drain` never sees a gap between them.
       void track(
-        runOne(next).finally(() => {
+        // A throw nothing inside the run caught still ends the task.
+        runOne(next).catch(async (cause: unknown) => {
+          if (!deps.conductor.db.isOpen) return;
+          await refuse(next, { code: "worker-failed", detail: cause instanceof Error ? cause.message : String(cause) });
+        }).finally(() => {
           running -= 1;
           pump();
           if (!closing) deps.onRunEnded?.();
@@ -932,6 +1025,11 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       await refuse(job, { code: "stopped-before-start" });
       return;
     }
+    // Every run passes here, whoever asked for it: a timer, a signal, a peer, an approval or a sentence.
+    if (emergencyStopActive(coordination()).active) {
+      await refuse(job, { code: "emergency-stopped" });
+      return;
+    }
     reported.delete(job.taskId);
     const capture = new AbortController();
     const hostRun = task.origin?.kind === "interactive" && Boolean(task.origin.readmeImages || task.origin.readmeUndo || task.origin.websiteCapture);
@@ -940,6 +1038,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       // Never the ordinary worker, even when what makes it an agent's task is damaged: that is refused there.
       await (isCodingAgentTask(task) ? runCodingAgent : runAdmitted)(job, task, capture.signal);
     } finally {
+      // Whatever path the run ended by, nothing goes on renewing its lease.
+      clearInterval(heartbeats.get(job.taskId));
+      heartbeats.delete(job.taskId);
       active.delete(job.taskId);
       reported.delete(job.taskId);
       stopping.delete(job.taskId);
@@ -1001,7 +1102,25 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
      * its time-to-live runs out, when the lease sweeper or the next run that asks for the capability reclaims it; what
      * follows the release — taking the run's worktrees away — still runs.
      */
+    const lockedResource = {
+      deps: { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId },
+      resourceNodeId: job.executionNodeId,
+      resourceId: isolated ? `worktree:${job.taskId}` : job.capabilityRef,
+      heldEpoch: lease.lease.epoch,
+    };
+    // A run longer than the lease's time-to-live keeps it by saying it is alive. A renewal refused means another run
+    // holds the resource now, so this worker is ended rather than left writing beside it.
+    const heartbeat = setInterval(() => {
+      if (!deps.conductor.db.isOpen || renewLease(lockedResource.deps, leaseId, leaseTtlMs)) return;
+      clearInterval(heartbeat);
+      const live = liveChildren.get(runId);
+      if (live !== undefined) void stopTree(live.child);
+      stopEffectsOf(job.taskId);
+    }, Math.max(1, Math.floor(leaseTtlMs / 3)));
+    heartbeat.unref?.();
+    heartbeats.set(job.taskId, heartbeat);
     const freeLease = (): void => {
+      clearInterval(heartbeat);
       if (!deps.conductor.db.isOpen) return;
       releaseLease({ db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId }, leaseId);
     };
@@ -1233,6 +1352,31 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
             ? { kind: "execute", reason: "an approval already granted this exact operation", audit: true }
             : policyDecision;
 
+        // Judged before a card is raised or a worker exists; what the person approved for this task is theirs.
+        if (!authorizingGrant(deps.conductor.db, coordination, job, operationDigest)) {
+          const refusedByGuard = await guardrailRefusal(deps.guard, policy, {
+            effectCategory: descriptor.effectCategory,
+            intent: task.goal,
+            operation: `Start a worker task with the capability ${job.capabilityRef}`,
+            state: { capability: job.capabilityRef },
+          });
+          if (stopped.aborted || getTask(deps.conductor.db, job.taskId)?.state === "cancel_requested") {
+            freeLease();
+            await refuse(job, { code: "stopped-before-start" });
+            return;
+          }
+          if (emergencyStopActive(coordination).active) {
+            freeLease();
+            await refuse(job, { code: "emergency-stopped" });
+            return;
+          }
+          if (refusedByGuard !== undefined) {
+            freeLease();
+            await refuse(job, { code: "guardrail-refused", reason: refusedByGuard });
+            return;
+          }
+        }
+
         if (decision.kind === "ask") {
           freeLease();
           // A browser task is approved for its sites and its request, so the person is shown both. The approval, the
@@ -1277,6 +1421,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
             effectCategory: descriptor.effectCategory,
             ttlMs: DEFAULT_APPROVAL_TTL_MS,
           });
+          recordApprovalGoal(deps.conductor.db, approval.approvalId, task);
           deps.onWaitingApproval?.({
             taskId: job.taskId,
             conversationId: task.conversationId,
@@ -1361,14 +1506,22 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       await refuse(job, notOurs(plan.repositories[0]) ?? changedSchedule);
       return;
     }
-    const read = [...plan.read];
-    const write = [...plan.write];
+    // Followed and checked again here, after every wait for a person: what is used next is what was just looked at.
+    const checked = planRoots(task);
+    if (!checked.ok) {
+      freeLease();
+      await refuse(job, checked.refusal);
+      return;
+    }
+    const read = [...checked.read];
+    const write = [...checked.write];
     const worktrees: ManagedWorktree[] = [];
     for (const repository of undo ? [] : plan.repositories) {
       const made =
         deps.worktreesDir === undefined
           ? ({ ok: false, refusal: { code: "no-worktree-place" } } as const)
-          : await ensureManagedWorktree({ repoPath: repository, worktreesDir: deps.worktreesDir(), taskId: job.taskId,
+          : await ensureManagedWorktree({ repoPath: repository, checkedPath: checked.checkedRepositories?.get(repository),
+              worktreesDir: deps.worktreesDir(), taskId: job.taskId,
               ...(edit ? { git: draftGit, freshAt: edit.head, pinnedBranch: edit.pinnedBranch, signal: stopped }
                 : gallery ? { git: draftGit, freshAt: gallery.head, signal: stopped } : checkout) });
       if (!made.ok) {
@@ -1433,6 +1586,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         principalId,
         allowedOrigins: browserSites,
         admission,
+        lease: lockedResource,
+        ...(deps.guard === undefined ? {} : { guard: deps.guard }),
         profileDir: taskProfileDir(host.profilesDir, job.taskId),
         ...(host.answerTimeoutMs === undefined ? {} : { answerTimeoutMs: host.answerTimeoutMs }),
         ...(host.lookup === undefined ? {} : { lookup: host.lookup }),
@@ -1445,17 +1600,25 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     /** The command this run stopped at because the person has to allow it on a machine that cannot isolate it. */
     const isolation: { stoppedAt?: UnisolatedCommand } = {};
     const waitsForPermission = (): boolean => isolation.stoppedAt !== undefined && !stopping.has(job.taskId) && !wallClockExceeded;
+    const improvement = task.origin?.kind === "interactive" ? task.origin.coreImprovement : undefined;
     const commandDeps = scheduled || edit || browsing || hostDraft || website || write.length === 0 ? undefined : deps.commandDeps?.();
     const broker =
       commandDeps === undefined
         ? undefined
         : createWorkerCommandBroker({
             command: commandDeps,
+            stopRequested: () => stopped.aborted || wallClockExceeded || isolation.stoppedAt !== undefined,
+            lease: lockedResource,
             taskId: job.taskId,
             conversationId: task.conversationId,
             roots: write,
             readable: read,
             intent,
+            ...(improvement === undefined ? {} : {
+              restrict: (command: string, secretRef: string | undefined) => coreImprovementCommandRefusal(command, secretRef, {
+                branch: managedBranchFor(job.taskId), hypothesisId: improvement.hypothesisId,
+              }),
+            }),
             // The task's effect ledger: a command that reaches outside the node is written against this run.
             ledger: {
               deps: { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId },
@@ -1852,6 +2015,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       effectCategory: asked.category,
       ttlMs: ISOLATION_WAIT_MS,
     });
+    recordApprovalGoal(deps.conductor.db, approval.approvalId, task);
     deps.onWaitingApproval?.({
       taskId: job.taskId,
       conversationId: task.conversationId,
@@ -1963,8 +2127,42 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         }
       }
     }
-    const owned = ownedResources(deps.ownedRoots());
-    const outsideOwnership = [...plan.read, ...plan.repositories].find((root) => containingRoot(owned, root) === undefined);
+    // A standing run is followed to where its paths lead now and held to what the request was given. Its worker gets
+    // those real folders, so a link pointed elsewhere afterwards changes nothing it may touch. A repository keeps the
+    // name the task records, which its worktree and diff go by, while git is run in the folder checked here.
+    const origin = task.origin;
+    const envelope = origin?.kind === "persistent" ? getPersistentIntent(deps.conductor.db, origin.intentId)?.envelope : undefined;
+    // Work a peer handed over is followed the same way: a link must not lead its worker out of the folders this node
+    // owns or the peer was allowed, or into this node's data folder.
+    const delegated = origin?.kind === "delegated";
+    let widened: string | undefined;
+    if (origin?.kind === "delegated" || (origin?.kind === "persistent" && envelope !== undefined)) {
+      const reach = actionEnvelope(deps.conductor.nodeId, undefined, resources, origin.allowedCategories);
+      const real = reach.resources ?? [];
+      const dataDir = deps.dataDir;
+      // What was allowed still says where the peer could have planted a link after it runs out; only a live one lets
+      // a followed link through.
+      const recorded = origin.kind === "delegated" ? getPeerAllowance(deps.conductor.db, origin.peerNodeId)?.grant.resources ?? [] : [];
+      const allowance = origin.kind === "delegated"
+        ? livePeerAllowance(deps.conductor.db, origin.peerNodeId, deps.conductor.now())?.grant.resources ?? []
+        : [];
+      widened = resources.find((resource, index) =>
+        delegated
+          ? (dataDir !== undefined && touchesClarkData(real[index]!.path, dataDir)) ||
+            (followedWithin(resource.path, real[index]!.path, recorded) && !stillAllowed(real[index]!, allowance))
+          : envelope !== undefined && envelopeWidening({ ...reach, resources: real.slice(index, index + 1) }, envelope).length > 0,
+      )?.path;
+      const folders = real.filter((resource) => resource.kind === "folder");
+      plan.read = folders.map((resource) => resource.path);
+      plan.write = folders.filter((resource) => resource.access === "write").map((resource) => resource.path);
+      plan.checkedRepositories = new Map(resources.flatMap((resource, index) =>
+        resource.kind === "repository" ? [[resource.path, real[index]!.path] as const] : []));
+    }
+    // An owned folder reached through a link owns where it leads too.
+    const roots = deps.ownedRoots();
+    const owned = ownedResources([...roots, ...roots.map((root) => (root === undefined ? root : resolvedFolder(root)))]);
+    const outsideOwnership = widened ?? [...plan.read, ...plan.repositories]
+      .find((root) => containingRoot(owned, plan.checkedRepositories?.get(root) ?? root) === undefined);
     if (outsideOwnership !== undefined) {
       return {
         ok: false,
@@ -2228,48 +2426,96 @@ export function decideTaskApprovalForNode(
     };
   }
 
-  const decided = decideApproval(deps.coordination, {
-    approvalId: input.approvalId as ApprovalId,
-    decision: input.decision,
-    decidingPrincipal: input.decidingPrincipal,
-    seenOperationDigest: input.seenOperationDigest,
+  /*
+   * The decision and the task's move out of `waiting_approval` commit together: a node that goes down between them must
+   * not leave a spent approval on a task that nothing will ever resume. The dispatch itself follows the commit; a node
+   * that goes down before the run starts finds the allowed task at its next boot (`work-recovery.ts`).
+   */
+  // The work behind the question changed while it waited: the yes would be for something else, so the task stops.
+  if (input.decision === "granted" && !approvalStillMeant(deps.coordination.db, input.approvalId, task)) {
+    applyTaskEvent(deps.coordination, input.taskId, "run.approval_expired");
+    return {
+      ok: false,
+      code: "INTENT_CHANGED",
+      message: "what this work was for changed since it asked, so nothing was approved and the task stopped",
+      conversationId: task.conversationId,
+    };
+  }
+
+  let resumable: string | undefined;
+  let waitsItsTurn = false;
+  const decided = transaction(deps.coordination.db, () => {
+    const result = decideApprovalWithinTransaction(deps.coordination, {
+      approvalId: input.approvalId as ApprovalId,
+      decision: input.decision,
+      decidingPrincipal: input.decidingPrincipal,
+      seenOperationDigest: input.seenOperationDigest,
+    });
+    if (!result.ok) {
+      // The approval expired between the person opening it and deciding it. Nobody decided anything, but the task must
+      // not be left waiting on a deadline that has already passed - it is settled the same way a denial is.
+      if (result.code === "APPROVAL_EXPIRED") applyTaskEvent(deps.coordination, input.taskId, "run.approval_expired");
+      return result;
+    }
+    if (input.decision === "denied") {
+      // Terminal, not parked: there is no path left to resume this task on, and leaving it `waiting_approval`
+      // after the one thing it was waiting for was refused would strand it there for good.
+      applyTaskEvent(deps.coordination, input.taskId, "run.approval_denied");
+      return result;
+    }
+    const capabilityRef = capabilityAllowedBy(input.taskId, result.approval.operationDigest);
+    if (capabilityRef === undefined || deps.dispatch === undefined || task.executionNodeId === undefined) return result;
+    if (readIsolationQuestion(result.approval.operationDigest) !== undefined && deps.ready?.(capabilityRef) === false) {
+      waitsItsTurn = true;
+      return result;
+    }
+    if (markAllowed(deps.coordination, input.taskId)) resumable = capabilityRef;
+    return result;
   });
   if (!decided.ok) {
-    // The approval expired between the person opening it and deciding it. Nobody decided anything, but the
-    // task must not be left waiting on a deadline that has already passed - it is settled the same way a
-    // denial is, just without a decision to record.
-    if (decided.code === "APPROVAL_EXPIRED") {
-      applyTaskEvent(deps.coordination, input.taskId, "run.approval_expired");
-      return { ok: false, code: decided.code, message: decided.message, conversationId: task.conversationId };
-    }
-    return { ok: false, code: decided.code, message: decided.message };
+    return {
+      ok: false,
+      code: decided.code,
+      message: decided.message,
+      ...(decided.code === "APPROVAL_EXPIRED" ? { conversationId: task.conversationId } : {}),
+    };
   }
 
-  if (input.decision === "denied") {
-    // Terminal, not parked: there is no path left to resume this task on, and leaving it `waiting_approval`
-    // after the one thing it was waiting for was refused would strand it there for good.
-    applyTaskEvent(deps.coordination, input.taskId, "run.approval_denied");
+  if (waitsItsTurn) return { ok: true, conversationId: task.conversationId, redispatched: false, waitsItsTurn: true };
+  if (resumable === undefined || deps.dispatch === undefined || task.executionNodeId === undefined) {
     return { ok: true, conversationId: task.conversationId, redispatched: false };
   }
-
-  // The gate wrote this digest as `sha256:task-effect:<taskId>:<capabilityRef>`; read the capability back out of
-  // it rather than storing it a second time anywhere. What follows a `#` says how far a coding agent was to reach.
-  const prefix = `sha256:task-effect:${input.taskId}:`;
-  const capabilityRef = decided.approval.operationDigest.startsWith(prefix)
-    ? decided.approval.operationDigest.slice(prefix.length).split("#")[0]
-    : readIsolationQuestion(decided.approval.operationDigest)?.covers;
-
-  if (capabilityRef === undefined || deps.dispatch === undefined || task.executionNodeId === undefined) {
-    return { ok: true, conversationId: task.conversationId, redispatched: false };
-  }
-  if (readIsolationQuestion(decided.approval.operationDigest) !== undefined && deps.ready?.(capabilityRef) === false) {
-    return { ok: true, conversationId: task.conversationId, redispatched: false, waitsItsTurn: true };
-  }
-  const accepted = resumeParkedTask(
-    { coordination: deps.coordination, dispatch: deps.dispatch },
-    { taskId: input.taskId, capabilityRef, executionNodeId: task.executionNodeId, authorizedByApprovalId: input.approvalId },
-  );
+  const accepted = deps.dispatch({
+    taskId: input.taskId,
+    capabilityRef: resumable,
+    executionNodeId: task.executionNodeId,
+    authorizedByApprovalId: input.approvalId,
+  });
   return { ok: true, conversationId: task.conversationId, redispatched: accepted };
+}
+
+/**
+ * The capability a granted task approval lets run. The gate wrote the digest as
+ * `sha256:task-effect:<taskId>:<capabilityRef>`, so it is read back out of it rather than stored a second time; what
+ * follows a `#` says how far a coding agent was to reach. An isolation question names what it covers instead.
+ */
+export function capabilityAllowedBy(taskId: string, operationDigest: string): string | undefined {
+  const prefix = `sha256:task-effect:${taskId}:`;
+  return operationDigest.startsWith(prefix)
+    ? operationDigest.slice(prefix.length).split("#")[0]
+    : readIsolationQuestion(operationDigest)?.covers;
+}
+
+/**
+ * Move a task the person allowed from `waiting_approval` back to `running`, ready to be queued. The gate parked it
+ * without touching its run, so it goes back through `dispatched`. Either step can legally fail - the task moved on
+ * while the approval sat pending - which is "granted but not re-run", never a failed decision.
+ */
+function markAllowed(coordination: CoordinationDeps, taskId: string): boolean {
+  return (
+    applyTaskEvent(coordination, taskId, "run.approval_granted").ok &&
+    applyTaskEvent(coordination, taskId, "dispatch.acknowledged").ok
+  );
 }
 
 /** Send a task the person allowed back to its executor. False when it has moved on, or the dispatcher refused it. */
@@ -2277,12 +2523,6 @@ export function resumeParkedTask(
   deps: { coordination: CoordinationDeps; dispatch: TaskDispatcher["dispatch"] },
   job: { taskId: string; capabilityRef: string; executionNodeId: string; authorizedByApprovalId: string },
 ): boolean {
-  // The gate parked this task in `waiting_approval` without touching its run; resume it back through
-  // `dispatched` so the worker it already had a lease for can be re-queued, rather than resolving it a
-  // second time. Either replay can legally fail — the task moved on while the approval sat pending (it
-  // was cancelled, or somehow already resumed) — and that is reported as "granted but not re-run", the
-  // same as any other reason a grant cannot be turned into a run, never as a failed decision.
-  if (!applyTaskEvent(deps.coordination, job.taskId, "run.approval_granted").ok) return false;
-  if (!applyTaskEvent(deps.coordination, job.taskId, "dispatch.acknowledged").ok) return false;
+  if (!transaction(deps.coordination.db, () => markAllowed(deps.coordination, job.taskId))) return false;
   return deps.dispatch(job);
 }

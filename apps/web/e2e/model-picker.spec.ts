@@ -184,12 +184,20 @@ test("the picker fits a narrow screen", async ({ page }) => {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
   // Search and provider stack rather than squeeze side by side, and the apply button stays inside the card.
-  const search = await picker.getByRole("searchbox", { name: "Tìm model" }).boundingBox();
-  const provider = await picker.getByRole("combobox", { name: "Nhà cung cấp" }).boundingBox();
-  expect(provider?.y ?? 0).toBeGreaterThan((search?.y ?? 0) + (search?.height ?? 0) - 1);
-  const card = await lastCard(page, "model").boundingBox();
-  const apply = await picker.getByRole("button", { name: "Dùng model này" }).boundingBox();
-  expect((apply?.x ?? 0) + (apply?.width ?? 0)).toBeLessThanOrEqual((card?.x ?? 0) + (card?.width ?? 0) + 1);
+  // Read in one frame: the transcript follows its own bottom as the card grows, so boxes read one call at a time can
+  // come from either side of a scroll and say nothing about the layout.
+  const parts = [
+    picker.getByRole("searchbox", { name: "Tìm model" }),
+    picker.getByRole("combobox", { name: "Nhà cung cấp" }),
+    picker.getByRole("button", { name: "Dùng model này" }),
+    lastCard(page, "model"),
+  ];
+  const [search, provider, apply, card] = await page.evaluate(
+    (elements) => elements.map((element) => element!.getBoundingClientRect().toJSON() as DOMRect),
+    await Promise.all(parts.map((part) => part.elementHandle())),
+  );
+  expect(provider!.y).toBeGreaterThan(search!.y + search!.height - 1);
+  expect(apply!.x + apply!.width).toBeLessThanOrEqual(card!.x + card!.width + 1);
 });
 
 /** Signs `fake-other` in from a fresh `/login` card, by key or by the code a provider page shows. */

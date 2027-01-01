@@ -87,6 +87,10 @@ export interface ProjectedPart {
   assumed?: AssumedValues;
   /** Empty values the drawn numbers were added up without; absent when there are none. */
   leftOut?: LeftOutValues;
+  /** The controls hide every row the part has: nothing matches, which is not the same as there being nothing. */
+  noMatch?: true;
+  /** Every value behind the part was assumed, also while the controls hide all of its rows. */
+  example?: true;
 }
 
 type RoleNeed = (table: CompositionTable, rows: PartRows) => string | undefined;
@@ -317,10 +321,13 @@ export function projectPart(part: PartRequestView, derived: readonly DerivedTabl
     return table === undefined ? [] : [{ table, rows: totals ? table.rows : rowsInView(table, graph, values, part.sectionId), fields: drawnFields(part, table.spec) }];
   });
   const assumed = assumedAmong(drawn, derived, locale);
+  const noMatch = drawn.every((entry) => entry.rows.length === 0) && drawn.some((entry) => entry.table.rows.length > 0);
+  // With no row in view, what the part holds is still what says whether it is a sample.
+  const example = (noMatch ? assumedAmong(drawn.map((entry) => ({ ...entry, rows: entry.table.rows })), derived, locale) : assumed)?.all === true;
   const parts = drawPart(part, derived, graph, values, locale);
   const without = [parts.leftOut, leftOutAmong(drawn, derived, locale)].filter((entry) => entry !== undefined);
   const leftOut = { count: without.reduce((count, entry) => count + entry.count, 0), names: without.flatMap((entry) => entry.names).slice(0, MAX_ASSUMED_NAMES) };
-  return { ...parts, ...(assumed === undefined ? {} : { assumed }), ...(leftOut.count === 0 ? {} : { leftOut }) };
+  return { ...parts, ...(assumed === undefined ? {} : { assumed }), ...(leftOut.count === 0 ? {} : { leftOut }), ...(noMatch ? { noMatch: true as const } : {}), ...(example ? { example: true as const } : {}) };
 }
 
 function drawPart(part: PartRequestView, derived: readonly DerivedTable[], graph: CompositionGraph | undefined, values: GraphValues, locale: PartLocale): ProjectedPart {
@@ -520,8 +527,8 @@ export function describeTotal(total: DerivedTotal, table: CompositionTable, loca
 }
 
 const PART_TEXT = {
-  en: { rows: "Rows", more: (count: number) => `and ${String(count)} more`, none: "no rows", stale: "out of step", missing: "missing", chosen: "chosen", left: "left out", unplaced: "Not placed", example: "Every value here was assumed, not given", assumed: (names: string, more: number) => `Assumed, not given: ${names}${more > 0 ? ` and ${String(more)} more` : ""}`, without: (count: number, names: string) => `Worked out without ${String(count)} empty value${count === 1 ? "" : "s"}: ${names}` },
-  vi: { rows: "Số dòng", more: (count: number) => `và ${String(count)} dòng nữa`, none: "chưa có dòng nào", stale: "không còn khớp", missing: "còn thiếu", chosen: "đã chọn", left: "đã loại", unplaced: "Chưa xếp chỗ", example: "Mọi giá trị ở đây đều do Clark giả định", assumed: (names: string, more: number) => `Clark giả định: ${names}${more > 0 ? ` và ${String(more)} giá trị nữa` : ""}`, without: (count: number, names: string) => `Chưa tính ${String(count)} giá trị còn trống: ${names}` },
+  en: { rows: "Rows", more: (count: number) => `and ${String(count)} more`, none: "no rows", noMatch: "no rows match", stale: "out of step", missing: "missing", chosen: "chosen", left: "left out", unplaced: "Not placed", example: "Every value here was assumed, not given", assumed: (names: string, more: number) => `Assumed, not given: ${names}${more > 0 ? ` and ${String(more)} more` : ""}`, without: (count: number, names: string) => `Worked out without ${String(count)} empty value${count === 1 ? "" : "s"}: ${names}` },
+  vi: { rows: "Số dòng", more: (count: number) => `và ${String(count)} dòng nữa`, none: "chưa có dòng nào", noMatch: "không có dòng nào khớp", stale: "không còn khớp", missing: "còn thiếu", chosen: "đã chọn", left: "đã loại", unplaced: "Chưa xếp chỗ", example: "Mọi giá trị ở đây đều do Clark giả định", assumed: (names: string, more: number) => `Clark giả định: ${names}${more > 0 ? ` và ${String(more)} giá trị nữa` : ""}`, without: (count: number, names: string) => `Chưa tính ${String(count)} giá trị còn trống: ${names}` },
 } as const;
 
 /**
@@ -544,14 +551,14 @@ export function partText(part: PartRequestView, derived: readonly DerivedTable[]
     for (const { label, ...sums } of projected.rows ?? []) {
       lines.push(`${String(label)} — ${Object.entries(sums).flatMap(([name, sum]) => (typeof sum === "number" ? [`${name} ${formatAmount(sum, unit, locale)}`] : [])).join(", ")}`);
     }
-    if (projected.shown === 0) lines.push(say.none);
+    if (projected.shown === 0) lines.push(projected.noMatch === true ? say.noMatch : say.none);
   } else {
     for (const key of part.rows.tables) {
       const table = derived.find((entry) => entry.key === key);
       if (table === undefined) continue;
       const rows = rowsInView(table, graph, values, part.sectionId);
       if (part.rows.tables.length > 1) lines.push(`${table.spec.label}:`);
-      if (rows.length === 0) lines.push(say.none);
+      if (rows.length === 0) lines.push(table.rows.length > 0 ? say.noMatch : say.none);
       const label = part.rows.label ?? table.spec.roles?.label;
       const interval = table.spec.roles?.interval;
       const fields = part.rows.fields ?? (part.definitionId === TRACK_ID && interval !== undefined ? [interval.start, interval.duration] : readableColumns(table.spec).map((column) => column.key));

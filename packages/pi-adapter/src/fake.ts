@@ -10,7 +10,7 @@ import type {
   PiExtension,
   PiSetting,
   PiSkill,
-  PiSkillBody,
+  PiSkillBody, PiSkillLoad,
   PiAdapter,
   ProviderAuthEntry,
   ProviderSignInInteraction,
@@ -235,6 +235,18 @@ export class FakePiAdapter implements PiAdapter {
         revision: fakeSkillRevision(skill),
       }))
       .sort((left, right) => left.name.localeCompare(right.name));
+  }
+
+  skillsOutdated(_sessionId: string): boolean {
+    return false;
+  }
+
+  takeSkillLoads(_sessionId: string): PiSkillLoad[] {
+    return [];
+  }
+
+  async skillSource(_name: string): Promise<string | undefined> {
+    return undefined;
   }
 
   async skillBody(name: string, revision: string): Promise<PiSkillBody> {
@@ -510,13 +522,17 @@ export class FakePiAdapter implements PiAdapter {
     if (!tool) throw new Error(`tool ${toolName} is not registered on ${sessionId}`);
     const toolCallId = sdkCallId ?? `call-${toolName}`;
     this.#emit(sessionId, { type: "tool-start", sessionId, toolName, toolCallId });
-    const result = await tool.execute(params, sdkCallId);
+    // The real loop reports a tool that threw as a failed call, and hands the model the error.
+    const result = await tool.execute(params, sdkCallId).catch((cause: unknown) => {
+      this.#emit(sessionId, { type: "tool-end", sessionId, toolName, toolCallId, isError: true });
+      throw cause;
+    });
     this.#emit(sessionId, {
       type: "tool-end",
       sessionId,
       toolName,
       toolCallId,
-      isError: false,
+      isError: result.isError === true,
     });
     return result;
   }

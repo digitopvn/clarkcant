@@ -44,6 +44,7 @@ const data: ArtifactLibraryResponse = {
   ],
   total: 2,
   truncated: false,
+  contentPartial: false,
   problems: [],
 };
 
@@ -57,6 +58,8 @@ function page(override: Partial<LibraryBrowseProps> = {}): string {
     status: "ready",
     kindId: undefined,
     asked: "",
+    sort: "recent",
+    onSort: noop,
     opening: undefined,
     now: NOW,
     canShowConversation: () => true,
@@ -72,6 +75,16 @@ function page(override: Partial<LibraryBrowseProps> = {}): string {
 const buttonOf = (html: string, attribute: string): string => new RegExp(`<button[^>]*${attribute}[^>]*>`).exec(html)?.[0] ?? "";
 
 describe("the library page", () => {
+  it("offers the two orders, and says why a match whose name lacks the words is there", () => {
+    const html = page({ sort: "name", data: { ...data, contentPartial: true, items: [{ ...data.items[0]!, matched: "content" }] } });
+
+    expect(html).toContain('<option value="name" selected="">Name</option>');
+    expect(html).toContain('<option value="recent">Recently edited</option>');
+    expect(html).toContain("Found in the content");
+    expect(html).toContain("only partly searched");
+    expect(page()).not.toContain("Found in the content");
+  });
+
   it("offers a create tile only for a kind that can be made here", () => {
     const html = page();
     expect(html.match(/data-library-create="/g)).toHaveLength(1);

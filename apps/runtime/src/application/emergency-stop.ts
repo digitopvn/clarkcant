@@ -1,4 +1,5 @@
 import { nowInstant } from "@clarkcant/contracts";
+import { type CoordinationDeps, clearEmergencyStop, emergencyStopActive, requestEmergencyStop } from "@clarkcant/core";
 import { appendAuditEvent, dropWaitingFollowUps } from "@clarkcant/storage";
 import type { Database } from "@clarkcant/storage";
 
@@ -6,6 +7,7 @@ import { stopDashboardReview } from "../dashboard-review.ts";
 import { stopRunningCommands } from "../run-command.ts";
 import { nodeWork } from "../work-supervisor.ts";
 import { cancelAllActionRuns } from "./action-runs.ts";
+import { stopSkillEvaluations } from "../skill-revisions.ts";
 
 /**
  * The emergency stop.
@@ -60,13 +62,47 @@ export interface EmergencyStopReport {
   services: number;
 }
 
+/** Why new automations and tasks are refused, and since when, or nothing while no stop holds them. */
+export function stopHolding(db: Database, nodeId: string): { requestedAt: string } | undefined {
+  const state = emergencyStopActive(latchDeps(db, nodeId));
+  return state.active ? { requestedAt: state.requestedAt } : undefined;
+}
+
+/**
+ * Lets new work start again, as the person said. It starts nothing: what the stop ended stays ended. Reports whether
+ * a stop was holding.
+ */
+export function resumeAfterEmergencyStop(deps: { db: Database; ownerPrincipalId: string; nodeId: string; newId: (prefix: string) => string }): boolean {
+  if (stopHolding(deps.db, deps.nodeId) === undefined) return false;
+  clearEmergencyStop(latchDeps(deps.db, deps.nodeId));
+  appendAuditEvent(deps.db, {
+    auditId: deps.newId("audit"),
+    principalId: deps.ownerPrincipalId,
+    nodeId: deps.nodeId,
+    kind: "stop",
+    summary: "new work allowed again after an emergency stop",
+    outcome: "done",
+    at: nowInstant(),
+  });
+  return true;
+}
+
+/** The latch reads and writes one row of its own; nothing it does draws an id. */
+function latchDeps(db: Database, nodeId: string): CoordinationDeps {
+  return { db, nodeId, now: nowInstant, newId: (prefix) => prefix };
+}
+
 export async function performEmergencyStop(deps: EmergencyStopDeps): Promise<EmergencyStopReport> {
   const shutdown = deps.reason === "shutdown";
+  // Latched before anything is killed, so a timer or signal that lands meanwhile starts nothing. A node going down is
+  // not a person saying stop, and must come back able to work.
+  if (!shutdown) requestEmergencyStop(latchDeps(deps.db, deps.nodeId), { scope: "all", reason: "emergency stop" });
   const reviews = stopDashboardReview(deps.db, shutdown);
   const commands = stopRunningCommands();
   // The supervisor first: it owns the queue, and a queued request left behind would start the moment a place freed.
   let background = (deps.work ?? nodeWork()).cancelBackground(shutdown ? "shutdown" : "stopped");
   if (deps.memoryLearning?.stop()) background += 1;
+  background += stopSkillEvaluations(deps.db);
   const jobs = (deps.work ?? nodeWork()).cancelKind?.("job") ?? 0;
   const control = deps.turnControl;
   let turns = 0;

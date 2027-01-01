@@ -91,5 +91,7 @@ export function retryNext(error: unknown): { next?: "retry" } {
  */
 export function liveActionRefusal(cause: unknown, t: (key: MessageKey) => string): string {
   if (cause instanceof GatewayError && cause.code === "REVISION_MISMATCH") return t("shell.live.revisionMismatch");
+  // The browser's own words for a request that did not arrive ("Failed to fetch") say nothing to a person.
+  if (cause instanceof TypeError) return t("shell.connection.unreachable");
   return refusalReason(cause);
 }

@@ -38,7 +38,7 @@ if (NODE_PORT === undefined || NODE_PORT === "") {
 const GATEWAY = `http://127.0.0.1:${NODE_PORT}`;
 
 /** The sentence the node refuses when a command-shaped request matches nothing. Kept in step with the contract. */
-const NOT_UNDERSTOOD = "Tôi chưa hiểu câu lệnh đó";
+const NOT_UNDERSTOOD = "Tui chưa hiểu câu lệnh đó";
 
 function token(): string {
   const path = join(DATA_DIR, "identity.json");
@@ -56,7 +56,7 @@ async function openApp(page: Page): Promise<void> {
   // chip is whatever the database happens to hold - so this suite's conversation began with a node suggestion instead
   // of the scripted one it was written against. That is why the journey below appeared to be about the fixture: the
   // words were fine, the first screen was not.
-  await page.route("**/suggestions", (route) =>
+  await page.route("**/suggestions?language=*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }),
   );
   await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
@@ -205,7 +205,7 @@ test("a spoken home returns to the start screen", async ({ page, request }) => {
    * read-back re-enters the conversation view within the same second. Asserting the read-back is asserting the
    * execution without asserting a view the voice session is about to replace.
    */
-  await expect(page.getByText("Tôi về màn hình bắt đầu").first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Tui về màn hình bắt đầu").first()).toBeVisible({ timeout: 20_000 });
 });
 
 test("a spoken attach opens the file picker", async ({ page, request }) => {

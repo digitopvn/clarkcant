@@ -1,4 +1,5 @@
 import { STUDIO_LIBRARY_SENTENCES } from "./artifact-kinds-studio.ts";
+import { selfWordForms } from "./self-words.ts";
 
 /**
  * The sentences that open the library.
@@ -44,10 +45,10 @@ const LIBRARY_SENTENCES: ReadonlySet<string> = new Set([
   "mo artifact",
   "mo nhung gi toi da tao",
   "xem nhung gi toi da tao",
-]);
+].flatMap(selfWordForms));
 
 /** Courtesy that does not change what was asked. */
-const POLITE_ENDINGS: readonly string[] = [" giup toi", " cho toi", " di", " nhe", " nha", " please", " for me"];
+const POLITE_ENDINGS: readonly string[] = [" giup toi", " cho toi", " di", " nhe", " nha", " please", " for me"].flatMap(selfWordForms);
 
 /** A normalised sentence without its punctuation and courtesy, for a command that only counts as a whole sentence. */
 export function bareSentence(normalised: string): string {

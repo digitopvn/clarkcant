@@ -16,7 +16,7 @@ import { EXECUTION_POLICY_PREFERENCE_KEY, registerCapability, writeRegisteredPre
 import { type Database, migrate, openDatabase } from "@clarkcant/storage";
 
 import { invokeCapability } from "../src/application/capability-invoke.ts";
-import { createAskUserQuestionTool } from "../src/ask-user-question.ts";
+import { createAskUserTool } from "../src/ask-user-question.ts";
 import { fitTail } from "../src/card-text.ts";
 import {
   type InteractionDeps,
@@ -26,7 +26,7 @@ import {
   cancelQuestion,
   createQuestion,
 } from "../src/interactions.ts";
-import { createAskUserTool, createRunCommandTool } from "../src/node-tools.ts";
+import { createRunCommandTool } from "../src/node-tools.ts";
 import { ownedResources, preflightCommand } from "../src/preflight.ts";
 import { createRequestSecretTool } from "../src/request-secret.ts";
 import { runGuardedCommand } from "../src/run-command.ts";
@@ -81,7 +81,7 @@ type ToolAnswer = { text: string; hostCard?: Record<string, unknown>; hostBlocks
 
 describe("the question and form cards ask_user builds", () => {
   const ask = async (params: Record<string, unknown>): Promise<ToolAnswer> =>
-    (await createAskUserTool(newId, () => AT).execute(params)) as ToolAnswer;
+    (await createAskUserTool({ newId, now: () => AT }).execute(params)) as ToolAnswer;
 
   it("builds a question card the contract accepts, waiting for an answer", async () => {
     const answer = await ask({ question: "Dùng môi trường nào?", options: [{ label: "staging" }, { label: "production", detail: "thật" }] });
@@ -191,19 +191,19 @@ describe("the question and form cards ask_user builds", () => {
   it("refuses a question or a form that asks for a secret, because either answer reaches the model", async () => {
     const question = await ask({ question: "Mật khẩu của bạn là gì?", options: [{ label: "a" }, { label: "b" }] });
     expect(question.hostCard).toBeUndefined();
-    expect(question.text).toBe(SECRET_REQUEST_MESSAGE);
+    expect(question.text).toContain(SECRET_REQUEST_MESSAGE);
 
     const byLabel = await ask({ question: "Đăng nhập", fields: [{ label: "Tên" }, { label: "Password" }] });
     expect(byLabel.hostCard).toBeUndefined();
-    expect(byLabel.text).toBe(SECRET_REQUEST_MESSAGE);
+    expect(byLabel.text).toContain(SECRET_REQUEST_MESSAGE);
 
     const byTitle = await ask({ question: "q", title: "Your OpenAI API key", fields: [{ label: "Giá trị" }] });
     expect(byTitle.hostCard).toBeUndefined();
-    expect(byTitle.text).toBe(SECRET_REQUEST_MESSAGE);
+    expect(byTitle.text).toContain(SECRET_REQUEST_MESSAGE);
 
     const byPlaceholder = await ask({ question: "q", fields: [{ label: "Giá trị", placeholder: "paste the access token" }] });
     expect(byPlaceholder.hostCard).toBeUndefined();
-    expect(byPlaceholder.text).toBe(SECRET_REQUEST_MESSAGE);
+    expect(byPlaceholder.text).toContain(SECRET_REQUEST_MESSAGE);
 
     const ordinary = await ask({ question: "Thông tin giao hàng", fields: [{ label: "Địa chỉ", placeholder: "Số nhà, đường" }] });
     expect(expectValidCard(ordinary.hostCard).type).toBe("form-card");
@@ -246,8 +246,8 @@ describe("the question card ask_user_question raises", () => {
   it("parses with the longest question and the most options, shortening only what it says out loud", async () => {
     const { deps, appended } = interactions();
     const options = Array.from({ length: 8 }, (_, index) => ({ id: `o${String(index)}`, label: `${String(index)}${"l".repeat(199)}` }));
-    const answer = (await createAskUserQuestionTool(deps).execute({ question: "q".repeat(500), kind: "multi-choice", options })) as ToolAnswer;
-    const [card] = answer.hostBlocks ?? [];
+    const answer = (await createAskUserTool(deps).execute({ question: "q".repeat(500), kind: "multi-choice", options })) as ToolAnswer;
+    const card = answer.hostCard;
     const parsed = expectValidCard(card);
     if (parsed.type !== "question-card") throw new Error("expected a question card");
     expect(parsed.voicePrompt).toHaveLength(500);
@@ -331,7 +331,7 @@ describe("the credential card request_secret builds", () => {
       consumer: Array.from({ length: 11 }, (_, index) => `command:c${String(index)}`).join(","),
     });
     expect(many.hostCard).toBeUndefined();
-    expect(many.text).toContain("tối đa 10");
+    expect(many.text).toContain("at most 10");
 
     const long = await request({ name: "token", label: "x", description: "x", consumer: `command:${"c".repeat(200)}` });
     expect(long.hostCard).toBeUndefined();
@@ -431,7 +431,7 @@ describe("the cards run_command builds", () => {
     const answer = (await runCommandTool("ask").execute({ command })) as ToolAnswer;
     expect(answer.hostCard).toBeUndefined();
     expect(answer.text).toContain("4000");
-    expect(answer.text).toContain("Không có gì được chạy");
+    expect(answer.text).toContain("Nothing was run");
     expect(approvalCount()).toBe(0);
   });
 });

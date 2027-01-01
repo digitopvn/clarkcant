@@ -19,6 +19,34 @@ export const BRIDGE_PROTOCOL = "agent.widgetbridge";
 export const BRIDGE_VERSION = 2;
 export const APPEARANCE_EXTENSION = "appearance@1";
 
+/** A language tag such as `vi` or `en-US`. */
+export const localeTagSchema = z.string().max(35).regex(/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/);
+/**
+ * The frame's own script failed: `failures@1`.
+ *
+ * Offered by a host that can say so in its own chrome. The node's frame document sends `script.failed` at most once per
+ * load, so a widget that shows nothing, or stopped answering, is explained rather than left looking broken.
+ */
+export const FAILURE_REPORT_EXTENSION = "failures@1";
+
+/**
+ * A host that asks the person when the widget asks to be pinned: `pin.request@1`. A detached window has nowhere to pin
+ * to and does not offer it.
+ */
+export const PIN_REQUEST_EXTENSION = "pin.request@1";
+/** A host that hands a frame's events to something that acts on them: `events@1`. ClarkCant's app does not offer it yet. */
+export const EVENTS_EXTENSION = "events@1";
+/**
+ * A host that suspends a frame it keeps loaded and resumes it: `suspend@1`. ClarkCant's app does not offer it: it
+ * removes an off-screen frame and mounts it again later from saved state.
+ */
+export const SUSPEND_EXTENSION = "suspend@1";
+
+/** Whether the host does anything with what the frame just asked. `unsupported` says why, under a stable code. */
+export type HostSupport =
+  | { status: "sent" }
+  | { status: "unsupported"; code: "EVENTS_UNSUPPORTED" | "PIN_REQUEST_UNSUPPORTED"; message: string };
+
 export type DeepReadonly<T> = T extends object ? {readonly [K in keyof T]: DeepReadonly<T[K]>} : T;
 export type ReadonlyAppearanceSnapshot = DeepReadonly<AppearanceSnapshot>;
 
@@ -237,6 +265,12 @@ export const hostToWidgetSchema = z.discriminatedUnion("kind", [
     revision: appearanceSnapshotSchema.shape.revision,
     appearance: appearanceSnapshotSchema,
   }).refine((message) => message.revision === message.appearance.revision, {message: "appearance revision must match its snapshot"}),
+  /**
+   * The language the app is shown in. Sent before `init`, so `locale.current()` already answers when the widget mounts,
+   * and again when it changes. A message of its own rather than a field of `init`, which a runtime older than this would
+   * refuse whole; such a runtime refuses only this one and carries on.
+   */
+  z.strictObject({ kind: z.literal("locale.changed"), nonce: z.string().min(16).max(200), locale: localeTagSchema }),
   z.strictObject({
     kind: z.literal("props"),
     nonce: z.string().min(16).max(200),
@@ -377,6 +411,8 @@ export type SemanticValues = z.infer<typeof semanticValuesSchema>;
 
 export const widgetToHostSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("ready"), nonce: z.string().min(16).max(200), approvalTarget: z.literal(1).optional() }),
+  /** `failures@1`. `reason` is the frame's own words, for a developer; a host does not show them to the person. */
+  z.strictObject({ kind: z.literal("script.failed"), nonce: z.string().min(16).max(200), reason: z.string().min(1).max(300) }),
   z.strictObject({
     kind: z.literal("state.update"),
     nonce: z.string().min(16).max(200),
@@ -517,6 +553,11 @@ export interface ActionAvailability {
 }
 
 export interface WidgetAuthorApi {
+  locale: {
+    /** The language the app is shown in, as a tag such as `vi` or `en`; undefined when the host did not say. */
+    current(): string | undefined;
+    subscribe(handler: (locale: string) => void): () => void;
+  };
   appearance: {
     /** Undefined before init, or when an older host does not offer appearance. */
     current(): ReadonlyAppearanceSnapshot | undefined;
@@ -534,19 +575,29 @@ export interface WidgetAuthorApi {
     revision(): number;
     /**
      * Resolves once the host has committed the write, and rejects with the host's reason when it refused — a stale
-     * revision, a value outside the declared schema, a state too large, or a widget that is read-only right now.
+     * revision, a value outside the declared schema, a state too large, a widget that is read-only right now, or a
+     * frame sending faster than the host takes (`MESSAGE_RATE_LIMITED`; write again later).
      */
     update(expectedRevision: number, patch: Record<string, unknown>): Promise<void>;
     /** Called whenever the host sends committed state, including the answer to a refused write. */
     subscribe(handler: (state: Record<string, unknown>, revision: number) => void): void;
   };
-  events: { emit(name: string, payload: Record<string, unknown>): void };
+  events: {
+    /**
+     * Sends a typed event, which the host keeps on record. Answers `unsupported` (`EVENTS_UNSUPPORTED`) when the host
+     * delivers it nowhere, so nothing else will happen because of it.
+     */
+    emit(name: string, payload: Record<string, unknown>): HostSupport;
+  };
   actions: {
     /**
      * Resolves when the host accepted the action — with what the service answered, when the binding called a service
      * capability — and rejects with the host's reason otherwise, including "waiting for your approval".
+     *
+     * `invocationId` names one press. Leave it out and the runtime makes one, which is the way to do it: a frame opened
+     * over plain HTTP has no `crypto.randomUUID`.
      */
-    invoke(actionBindingId: string, input: Record<string, unknown>, invocationId: string): Promise<string | undefined>;
+    invoke(actionBindingId: string, input: Record<string, unknown>, invocationId?: string): Promise<string | undefined>;
     /** The service-backed bindings the host has said cannot run right now, with the reason. Empty until it says. */
     availability(): readonly ActionAvailability[];
     /** Called whenever the host reports a change in which service-backed bindings can run. */
@@ -569,11 +620,21 @@ export interface WidgetAuthorApi {
      */
     refuse(code: string, message: string): Error;
   };
-  capabilities: { request(capabilityRef: string, justification: string): Promise<void> };
+  capabilities: {
+    /**
+     * Resolves for a capability already granted to this frame. Anything else rejects with `CAPABILITY_NOT_BROKERED`
+     * first: asking from a widget opens no consent prompt and grants nothing.
+     */
+    request(capabilityRef: string, justification: string): Promise<void>;
+  };
   host: {
     focus(): void;
     resize(request: { height: number }): void;
-    requestPin(): void;
+    /**
+     * Asks to be pinned. The person decides in the host's own UI, and the widget is not told the answer. Answers
+     * `unsupported` (`PIN_REQUEST_UNSUPPORTED`) where the host has nowhere to pin, such as a detached window.
+     */
+    requestPin(): HostSupport;
     openExternal(approvedUrl: string): void;
   };
   semantic: { publish(summary: string, selectedIds: string[], values?: SemanticValues): void };
@@ -641,6 +702,11 @@ export interface WidgetAuthorApi {
   };
   lifecycle: {
     onMount(handler: () => void): void;
+    /**
+     * Whether this host suspends and resumes frames (`suspend@1`). False before init, and in ClarkCant's app, where
+     * `onSuspend` and `onResume` handlers never run: keep what must survive in `state.update`.
+     */
+    canSuspend(): boolean;
     onSuspend(handler: (reason: string) => void): void;
     onResume(handler: () => void): void;
     onDispose(handler: () => void): void;

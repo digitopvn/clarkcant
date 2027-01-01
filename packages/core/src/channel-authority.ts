@@ -46,12 +46,24 @@ export const CHANNEL_CONVERSATION_TOOLS: readonly string[] = [
   "stop_reply",
   "show_changelog",
   "ask_user",
-  "ask_user_question",
 ];
 
-/** Whether the binding's standing grants cover one tool. */
+/**
+ * The tools a standing grant may name. A grant covers a tool and not its arguments, so only a tool whose reach is the
+ * same whatever it is called with can be granted: these read one fixed listing each. A tool that takes a command, a
+ * path, a target, an instruction or a switch that changes something would hand every participant the owner's authority
+ * over whatever the arguments reach, so it is not here, and a new tool is not until someone adds it.
+ */
+export const CHANNEL_GRANTABLE_TOOLS: readonly string[] = [
+  "list_automations",
+  "list_peers",
+  "list_work",
+  "search_directory",
+];
+
+/** Whether the binding's standing grants cover one tool. A grant on a tool that cannot be granted covers nothing. */
 export function channelGrantCoversTool(grants: readonly string[], tool: string): boolean {
-  return grants.includes(`tool:${tool}`);
+  return CHANNEL_GRANTABLE_TOOLS.includes(tool) && grants.includes(`tool:${tool}`);
 }
 
 /**

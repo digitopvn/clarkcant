@@ -16,6 +16,7 @@ import {
   approvalCardBlockSchema,
   checkFormValues,
   describeFieldValue,
+  isMachineSurfaceOrigin,
 } from "@clarkcant/contracts";
 import {
   type BoundActionCheck,
@@ -35,10 +36,14 @@ import {
   reservedInvocationIdRefusal,
   settleInvokeAction,
   writeViewState,
+  type ChannelTurnAuthority,
 } from "@clarkcant/core";
 import { appendAuditEvent, asJsonValue, getWidgetSemantic, hasUnsettledEffect, listConversationInstanceIds, payloadDigest, transaction } from "@clarkcant/storage";
 
+import { guardrailRefusal, nodeOperationGuard } from "../operation-guard.ts";
 import { preferredAppIntentLocale } from "../app-intents.ts";
+import { participantAuthorityOfInstance } from "../channels/channel-participant.ts";
+import { hostText } from "../host-text.ts";
 
 import { readArtifactForContext } from "../artifact-broker.ts";
 import { appendHostReply, blocksOfConversation, indexHostReply, startBackgroundWork, writeHostReply } from "../routes/conversations.ts";
@@ -49,6 +54,7 @@ import { estimateTokens, inertQuotedLine, renderActionContext, resolveActionCont
 import { type OpenedActionEffect, effectOperationDigest, openActionEffect, settleActionEffect } from "./action-effects.ts";
 import { ACTION_LIMITS, admitCall, bindingLimits, rateLimitedMessage } from "./action-limits.ts";
 import { actionRunning, beginActionRun, endActionRun } from "./action-runs.ts";
+import { FRAME_VIEW_CALLS_PER_MINUTE, type FrameCall, frameCall, widgetFrameOf } from "./widget-frame-calls.ts";
 import {
   type CapabilityInvokeOutcome,
   type CapabilityInvokeRequest,
@@ -181,9 +187,11 @@ function statusOf(code: string): number {
     case "NOT_AUTHORIZED":
     case "CONTEXT_REF_FORBIDDEN":
     case "POLICY_REFUSED":
+    case "APPROVAL_DENIED":
     case "ARTIFACT_INPUT_REFUSED":
       return 403;
     case "REVISION_MISMATCH":
+    case "NOTE_CHANGED":
     case "BINDING_STALE":
     case "INVOCATION_KEY_REUSED":
     case "INVOCATION_IN_PROGRESS":
@@ -202,6 +210,7 @@ function statusOf(code: string): number {
     case "WIDGET_PERFORM_STOPPED":
       return 409;
     case "RATE_LIMITED":
+    case "APPROVALS_WAITING":
     case "JOB_LIMIT_REACHED":
     case "PERFORM_CARDS_WAITING":
       return 429;
@@ -240,7 +249,8 @@ function gateRefusal(checked: Extract<BoundActionCheck, { ok: false }>): WidgetA
   };
 }
 
-export type WidgetActionServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "serviceHost" | "turnControl" | "packageJobs">;
+export type WidgetActionServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "serviceHost" | "turnControl" | "packageJobs"> &
+  Partial<Pick<NodeServices, "projects">>;
 
 type Admitted = Extract<BoundActionCheck, { ok: true }>;
 
@@ -512,8 +522,23 @@ function admit(
   checked: Admitted,
   request: WidgetActionRequest,
   perMinute: number,
-  options: { stoppable?: boolean } = {},
+  options: { stoppable?: boolean; frame?: FrameCall } = {},
 ): { ok: true; controller: AbortController } | { ok: false; result: WidgetActionResult } {
+  // A frame's script chooses which binding it calls, so its view is counted as well as each binding.
+  if (options.frame !== undefined) {
+    const view = admitCall(`view:${options.frame.instanceId}`, FRAME_VIEW_CALLS_PER_MINUTE);
+    if (!view.allowed) {
+      const wait = Math.max(1, Math.ceil(view.retryAfterMs / 1000));
+      return {
+        ok: false,
+        result: refusal(
+          "RATE_LIMITED",
+          `this widget already made ${String(view.limit)} calls in the last minute, which is its limit; nothing was run this time — try again in ${String(wait)} s`,
+          { retryAfterMs: view.retryAfterMs, limit: view.limit },
+        ),
+      };
+    }
+  }
   const rate = admitCall(checked.binding.actionBindingId, perMinute);
   if (!rate.allowed) {
     return {
@@ -566,6 +591,7 @@ async function invokeCapabilityAction(
   request: WidgetActionRequest,
   source: CapabilityInvokeSource,
   origin?: TurnOrigin,
+  frame?: FrameCall,
 ): Promise<WidgetActionResult> {
   const checked = checkInvokeAction(services.conductor, request);
   if (!checked.ok) return gateRefusal(checked);
@@ -574,7 +600,9 @@ async function invokeCapabilityAction(
   if (problem !== undefined) return refusal("INVALID_INPUT", problem);
 
   const limits = bindingLimits(checked.binding);
-  const admitted = admit(services, checked, request, limits.maxCallsPerMinute ?? ACTION_LIMITS.invoke.maxCallsPerMinute?.default ?? 1);
+  const admitted = admit(services, checked, request, limits.maxCallsPerMinute ?? ACTION_LIMITS.invoke.maxCallsPerMinute?.default ?? 1, {
+    ...(frame === undefined ? {} : { frame }),
+  });
   if (!admitted.ok) return admitted.result;
 
   const ref = checked.proposal.capabilityRef;
@@ -594,6 +622,7 @@ async function invokeCapabilityAction(
         ...(limits.deadlineMs === undefined ? {} : { timeoutMs: limits.deadlineMs }),
         signal: admitted.controller.signal,
         ...(origin === undefined ? {} : { origin }),
+        ...(frame === undefined ? {} : { frame }),
       },
     });
   } catch (cause) {
@@ -637,17 +666,20 @@ async function invokeCapabilityAction(
 
   if (outcome.kind === "approval-required") {
     settle(services, checked, request, { kind: "approval-required", approvalId: outcome.approval.approvalId });
-    appendHostReply(services, {
-      conversationId: request.conversationId,
-      blocks: [outcome.card],
-      at: new Date().toISOString() as Instant,
-    });
+    if (outcome.alreadyWaiting !== true) {
+      appendHostReply(services, {
+        conversationId: request.conversationId,
+        blocks: [outcome.card],
+        at: new Date().toISOString() as Instant,
+      });
+    }
     return {
       ok: true,
       status: 202,
       body: actionBody(services, checked, request.conversationId, false, {
         outcome: "approval-required",
         approvalRequired: { approvalId: outcome.approval.approvalId },
+        ...(outcome.alreadyWaiting === true ? { alreadyWaiting: true } : {}),
       }),
     };
   }
@@ -704,15 +736,26 @@ async function invokeAgentAction(
   request: WidgetActionRequest,
   source: "click" | "voice",
   origin: TurnOrigin = "person",
+  frame?: FrameCall,
+  participant?: ChannelTurnAuthority,
 ): Promise<WidgetActionResult> {
   const checked = checkBoundAction(services.conductor, request, "agent");
   if (!checked.ok) return gateRefusal(checked);
   if (checked.duplicate !== undefined) return replay(services, checked, request, checked.duplicate);
+  // There is no card for starting a turn, so a frame's request to Clark needs a press that nothing else has run on.
+  const press = frame?.press();
+  if (press === "none") {
+    return refusal("NOT_AUTHORIZED", "this widget asked Clark on its own. Only a press inside the widget sends that request; nothing was sent.");
+  }
+  if (press === "used") {
+    return refusal("NOT_AUTHORIZED", "this widget already ran something on that press. Press it again to send this request; nothing was sent.");
+  }
   const problem = actionInputProblem(checked.instance, checked.binding, request.input);
   if (problem !== undefined) return refusal("INVALID_INPUT", problem);
 
   const proposal = checked.binding.proposal as Extract<ActionProposal, { kind: "agent" }>;
-  const background = proposal.background === true;
+  // Background work carries no sender's standing, so a participant's button is answered in the conversation.
+  const background = proposal.background === true && participant === undefined;
   // A button does not decide whether to interrupt, steer or queue beside a running answer the way a typed message is
   // decided: it says so and leaves the choice to the person, who can press it again once the answer is done. Work for
   // the background lane does not wait on the conversation's turn.
@@ -759,8 +802,10 @@ async function invokeAgentAction(
   // background work by the supervisor's; the run has no call of its own to withdraw, so a Stop does not count it again.
   const admitted = admit(services, checked, request, limits.maxCallsPerMinute ?? ACTION_LIMITS.agent.maxCallsPerMinute?.default ?? 1, {
     stoppable: false,
+    ...(frame === undefined ? {} : { frame }),
   });
   if (!admitted.ok) return admitted.result;
+  frame?.spendPress();
   const resolved = context.items.map((item) => ({ ref: item.ref, kind: item.kind, instanceId: item.instanceId }));
   const at = new Date().toISOString() as Instant;
   const principal = { principalId: request.principalId as never, kind: "user" as const, nodeId: services.runtime.identity.nodeId as never };
@@ -798,8 +843,8 @@ async function invokeAgentAction(
       ...(data === "" ? {} : { data }),
       channel: source === "voice" ? "voice" : "chat",
       // The button's request is sent as the words of whoever pressed it: the person on their page or voice, or a
-      // program that relayed the press.
-      origin,
+      // program that relayed the press. On a participant's widget the words are theirs, whoever pressed.
+      ...(participant === undefined ? { origin } : { origin: "channel" as const, channelAuthority: participant }),
     });
     indexMessages(services.search, { conversationId: request.conversationId, messages: outcome.messages, at });
     const reply = outcome.messages
@@ -842,6 +887,7 @@ async function invokeWorkflowAction(
   request: WidgetActionRequest,
   source: CapabilityInvokeSource,
   origin?: TurnOrigin,
+  frame?: FrameCall,
 ): Promise<WidgetActionResult> {
   const checked = checkBoundAction(services.conductor, request, "workflow");
   if (!checked.ok) return gateRefusal(checked);
@@ -852,7 +898,9 @@ async function invokeWorkflowAction(
   const proposal = checked.binding.proposal as Extract<ActionProposal, { kind: "workflow" }>;
   const limits = bindingLimits(checked.binding);
   const deadlineMs = limits.deadlineMs ?? ACTION_LIMITS.workflow.deadlineMs?.default ?? 120_000;
-  const admitted = admit(services, checked, request, limits.maxCallsPerMinute ?? ACTION_LIMITS.workflow.maxCallsPerMinute?.default ?? 1);
+  const admitted = admit(services, checked, request, limits.maxCallsPerMinute ?? ACTION_LIMITS.workflow.maxCallsPerMinute?.default ?? 1, {
+    ...(frame === undefined ? {} : { frame }),
+  });
   if (!admitted.ok) return admitted.result;
 
   const label = checked.binding.label;
@@ -875,6 +923,7 @@ async function invokeWorkflowAction(
               timeoutMs: options.timeoutMs,
               signal: options.signal,
               ...(origin === undefined ? {} : { origin }),
+              ...(frame === undefined ? {} : { frame }),
             },
           }),
         audit: (step, report) => {
@@ -944,6 +993,11 @@ export interface WidgetActionOptions {
   cardInTurn?: boolean;
   /** Who asked for a perform. Absent is Clark. */
   askedBy?: PerformAsker;
+  /**
+   * The press the node's own page saw inside the widget's frame before this call, by the name it gave it. Only the route
+   * sets it, only for the page's own surface mark, and never from anything the frame sent.
+   */
+  framePress?: string;
 }
 
 /** How long a person has to answer the card a perform's policy asked for: as long as any other host card. */
@@ -1318,6 +1372,16 @@ async function invokePerformAction(
 
   const now = (): Instant => new Date().toISOString() as Instant;
   const policy = readExecutionPolicy({ db: services.runtime.db, now }, services.runtime.identity.ownerPrincipalId);
+  // Judged before anything is decided or shown; a refusal the policy sets afterwards still wins.
+  const refusedByGuard = await guardrailRefusal(nodeOperationGuard(() => services.projects), policy, {
+    effectCategory: "local-write",
+    intent: "an action a widget's package declared, asked for in the conversation",
+    operation: `Perform ${proposal.action} in the widget ${checked.instance.definitionRef.id}`,
+  });
+  if (refusedByGuard !== undefined) {
+    auditPerform(services, request, label, "refused", refusedByGuard, origin, askedBy);
+    return refusal("POLICY_REFUSED", `${refusedByGuard}. Nothing was sent to the widget.`, { outcome: "refused" });
+  }
   const observed = performTarget(services, request.instanceId, checked.instance.revision);
   const operationDigest = performDigest({
     conversationId: request.conversationId,
@@ -1607,7 +1671,7 @@ export function performReceipt(locale: "vi" | "en", rawLabel: string, result: Wi
     return {
       text: locale === "en"
         ? `Approved “${label}”. I couldn't verify the original widget and selection. Nothing was sent. Check the selection and ask again.`
-        : `Đã duyệt “${label}”. Mình không xác minh được tiện ích và vùng chọn ban đầu. Không có gì được gửi. Hãy kiểm tra vùng chọn rồi yêu cầu lại.`,
+        : `Đã duyệt “${label}”. Tui không xác minh được tiện ích và vùng chọn ban đầu. Không có gì được gửi. Hãy kiểm tra vùng chọn rồi yêu cầu lại.`,
       succeeded: false,
     };
   }
@@ -1684,16 +1748,37 @@ export async function invokeWidgetAction(
   // whose gate refuses it with the reason.
   const kind = getActionBinding(services.conductor, request.actionBindingId)?.proposal.kind;
   const capabilitySource: CapabilityInvokeSource = source === "voice" ? "voice" : source === "agent" ? "agent" : "widget";
-  if (kind === "invoke") return invokeCapabilityAction(services, request, capabilitySource, origin);
+  // A press of a binding a frame draws is the frame's script asking, however it was sent: only the node's page can say
+  // a press stood behind it. A person's own words by voice, and Clark's presses, are decided as they always were.
+  const widget = source === "click" ? widgetFrameOf(services, request.instanceId) : undefined;
+  const frame =
+    widget === undefined
+      ? undefined
+      : frameCall(services, {
+          conversationId: request.conversationId,
+          instanceId: request.instanceId,
+          widget,
+          ...(options.framePress === undefined ? {} : { pressId: options.framePress }),
+        });
+  // Recorded as the widget's when the page sent it; a program that called the route keeps its own name.
+  const asker: TurnOrigin | undefined = frame !== undefined && (origin ?? "person") === "person" ? "widget" : origin;
+  // A widget a participant's turn drew carries that sender's choice of button. Pressing it asks Clark with their
+  // standing; a button that would call something directly has no turn to hold it in, so it does not run.
+  const participant = participantAuthorityOfInstance(services.runtime.db, request.instanceId);
+  if (participant !== undefined && (kind === "invoke" || kind === "workflow")) {
+    const owner = services.runtime.identity.ownerPrincipalId;
+    return refusal("NOT_AUTHORIZED", hostText(services.conductor.locale?.(owner) ?? "vi").channels.buttonRefused);
+  }
+  if (kind === "invoke") return invokeCapabilityAction(services, request, capabilitySource, asker, frame);
   if (kind === "agent") {
     // An agent button sends its request to Clark as the person's own message. Clark pressing one would put words in the
     // person's mouth and record Clark's choice as their click, so it is refused rather than relabelled.
     if (source === "agent") {
       return refusal("NOT_AUTHORIZED", "Clark cannot press a button that asks Clark: it would be sent as the person's own message. Nothing was sent.");
     }
-    return invokeAgentAction(services, request, source, origin);
+    return invokeAgentAction(services, request, source, asker, frame, participant);
   }
-  if (kind === "workflow") return invokeWorkflowAction(services, request, capabilitySource, origin);
+  if (kind === "workflow") return invokeWorkflowAction(services, request, capabilitySource, asker, frame);
   if (kind === "perform") {
     // An offered action is Clark's to perform on the widget. A press or a frame naming its binding would be the widget
     // asking itself through the host, which is not a path anything needs and not one the gate should open.
@@ -1709,8 +1794,9 @@ export async function invokeWidgetAction(
     { db: services.runtime.db, now: () => new Date().toISOString() as Instant },
     services.runtime.identity.ownerPrincipalId,
   );
-  // An AI client or a program behind the relay presses the same buttons, and what it writes is not what the person said.
-  const actor = source === "agent" || origin === "mcp" || origin === "relay" ? "agent" : "person";
+  // An AI client or a program (MCP, the relay, the HTTP API without the page's mark) presses the same buttons, and what
+  // it writes is not what the person said.
+  const actor = source === "agent" || isMachineSurfaceOrigin(origin) ? "agent" : "person";
   const { runtime, conductor } = services;
   const { ownerPrincipalId, nodeId } = runtime.identity;
   // "The person gave this" is the host's to say: a value an AI client or Clark sends keeps the mark only when it is theirs.

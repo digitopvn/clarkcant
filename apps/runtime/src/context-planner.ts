@@ -101,7 +101,7 @@ const STOPWORDS = new Set([
   "the", "and", "or", "of", "to", "in", "on", "for", "is", "are", "was", "be", "it", "this", "that", "with", "what",
   "how", "do", "does", "can", "you", "me", "my", "we", "our", "please", "at", "as", "by", "from", "about", "so",
   "la", "va", "cua", "cho", "voi", "nay", "co", "khong", "mot", "nhung", "cac", "thi", "ma", "de", "duoc", "toi",
-  "ban", "minh", "gi", "nao", "sao", "nhe", "oi", "roi", "da", "dang", "se", "lai", "nua", "di", "ra", "vao",
+  "ban", "minh", "tui", "gi", "nao", "sao", "nhe", "oi", "roi", "da", "dang", "se", "lai", "nua", "di", "ra", "vao",
   "len", "xuong", "hay", "giup", "trong", "ve", "khi", "neu", "vay", "ah", "ok",
 ]);
 
@@ -113,8 +113,10 @@ function fold(text: string): string {
 /** The subject-bearing terms of a text, at most `cap` of them. */
 export function contextTerms(text: string, cap: number = CONTEXT_LIMITS.queryTerms): Set<string> {
   const terms = new Set<string>();
-  for (const term of fold(text).split(/[^\p{L}\p{N}]+/u)) {
-    if (term.length < 2 || STOPWORDS.has(term)) continue;
+  for (const written of text.normalize("NFC").split(/[^\p{L}\p{M}\p{N}]+/u)) {
+    const term = fold(written);
+    // "tui" says who is speaking; "túi" is a bag, and only its marks tell them apart.
+    if (term.length < 2 || (STOPWORDS.has(term) && written.toLowerCase() !== "túi")) continue;
     terms.add(term);
     if (terms.size >= cap) break;
   }

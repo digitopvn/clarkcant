@@ -2512,6 +2512,300 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 60,
+    name: "package_data_sources",
+    // Only additions an older build never reads.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- Which npm package, git repository or folder each thing kept under a package id belongs to, so that another
+        -- source listed under the same id is not given it. The source is the JSON of an installed source identity.
+        CREATE TABLE package_instance_sources (
+          instance_id  TEXT PRIMARY KEY,
+          package_id   TEXT NOT NULL,
+          source       TEXT NOT NULL,
+          recorded_at  TEXT NOT NULL
+        );
+
+        -- value_updated_at names the stored value the record is about: a value written without one (by an older build)
+        -- is placed again from the install history.
+        CREATE TABLE package_secret_sources (
+          principal_id      TEXT NOT NULL,
+          name              TEXT NOT NULL,
+          package_id        TEXT NOT NULL,
+          source            TEXT NOT NULL,
+          value_updated_at  TEXT NOT NULL,
+          PRIMARY KEY (principal_id, name, package_id)
+        );
+
+        -- A value that another source's value replaced under the same name, kept for the source it was given to.
+        -- Read only by the secret broker, like credentials; removing the name removes these with it.
+        CREATE TABLE package_kept_secrets (
+          principal_id      TEXT NOT NULL,
+          name              TEXT NOT NULL,
+          package_id        TEXT NOT NULL,
+          source            TEXT NOT NULL,
+          value             TEXT NOT NULL,
+          injection_policy  TEXT NOT NULL,
+          kept_at           TEXT NOT NULL,
+          PRIMARY KEY (principal_id, name, package_id, source)
+        );
+
+        -- An older build removes a key without knowing the values kept beside it; they go with the name all the same.
+        CREATE TRIGGER package_kept_secrets_go_with_the_name AFTER DELETE ON credentials
+        BEGIN
+          DELETE FROM package_kept_secrets WHERE principal_id = OLD.principal_id AND name = OLD.name;
+        END;
+
+        ALTER TABLE package_connections ADD COLUMN source TEXT;
+
+        -- An account connection that another source's connection replaced, kept with its tokens for the source it was
+        -- made for. package_connections stays one per package, which is all an older build knows how to read. Read only
+        -- by the connection broker, like package_connection_tokens.
+        CREATE TABLE package_kept_connections (
+          principal_id        TEXT NOT NULL,
+          package_id          TEXT NOT NULL,
+          source              TEXT NOT NULL,
+          connection_ref      TEXT NOT NULL,
+          provider            TEXT NOT NULL,
+          declaration_digest  TEXT NOT NULL,
+          state               TEXT NOT NULL,
+          granted_scopes      TEXT NOT NULL,
+          access_expires_at   TEXT,
+          reason              TEXT,
+          connected_at        TEXT NOT NULL,
+          updated_at          TEXT NOT NULL,
+          access_token        TEXT,
+          refresh_token       TEXT,
+          PRIMARY KEY (principal_id, package_id, source)
+        );
+
+        -- A git address with credentials, as a listing named it: the fingerprint its fetched copy's folder starts with,
+        -- and the address without the credentials. It is how an install known only by that folder is read as the same
+        -- repository as one that recorded its source. Neither column holds a credential.
+        CREATE TABLE package_git_addresses (
+          copy_prefix  TEXT PRIMARY KEY,
+          url          TEXT NOT NULL
+        );
+      `);
+    },
+  },
+  {
+    version: 61,
+    name: "widget_draft_versions",
+    // Only an added column with a default, which an older build never reads.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- Counts the changes to a widget's unsaved draft, so a window that has not seen the newer words is told instead
+        -- of writing over them.
+        ALTER TABLE widget_state ADD COLUMN draft_version INTEGER NOT NULL DEFAULT 0;
+      `);
+    },
+  },
+  {
+    version: 62,
+    name: "pin_last_refresh",
+    // Only an added nullable column, which an older build never reads.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- When a pinned view the person asked to keep up to date was last let read again, so the bound holds across
+        -- reloads and several windows.
+        ALTER TABLE pins ADD COLUMN last_polled_at TEXT;
+      `);
+    },
+  },
+  {
+    version: 63,
+    name: "mcp_app_views",
+    // Only a new table, which an older build never reads; its rows go with their instance through the foreign key.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- A tool result drawn by the UI its MCP server names (MCP Apps). Only the node writes these rows.
+        CREATE TABLE mcp_app_views (
+          instance_id    TEXT PRIMARY KEY REFERENCES widget_instances(instance_id) ON DELETE CASCADE,
+          package_id     TEXT NOT NULL,
+          generation_id  TEXT NOT NULL,
+          capability_ref TEXT NOT NULL,
+          document       TEXT NOT NULL
+        );
+      `);
+    },
+  },
+  {
+    version: 64,
+    name: "coding_agent_amendments",
+    // Only a new table, which an older build never reads; its rows go with their run through the trigger.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- What a person added to a coding agent's work while it ran, so that whoever reviews the work is told of it.
+        -- Words are kept only of guidance that did or may have reached the agent: none of what was refused or held back
+        -- as a secret.
+        CREATE TABLE coding_agent_amendments (
+          seq     INTEGER PRIMARY KEY AUTOINCREMENT,
+          run_id  TEXT NOT NULL,
+          words   TEXT,
+          status  TEXT NOT NULL CHECK (status IN ('accepted', 'unconfirmed', 'refused', 'secret')),
+          at      TEXT NOT NULL,
+          CHECK (words IS NULL OR status IN ('accepted', 'unconfirmed'))
+        );
+        CREATE INDEX idx_coding_agent_amendments_run ON coding_agent_amendments(run_id);
+
+        -- Whatever removes a run, a deleted conversation included, removes what was added to it. A later step that makes
+        -- coding_agent_runs again has to make this trigger again with it.
+        CREATE TRIGGER coding_agent_amendments_go_with_their_run AFTER DELETE ON coding_agent_runs BEGIN
+          DELETE FROM coding_agent_amendments WHERE run_id = old.run_id;
+        END;
+      `);
+    },
+  },
+  {
+    version: 65,
+    name: "permission_memory",
+    // Only new tables, which an older build never reads; it asks every time, as it always did.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- What the person chose to have remembered. Only their own answer on a host card writes a row.
+        CREATE TABLE permission_grants (
+          grant_id      TEXT PRIMARY KEY,
+          principal_id  TEXT NOT NULL,
+          document      TEXT NOT NULL,
+          created_at    TEXT NOT NULL,
+          expires_at    TEXT,
+          revoked_at    TEXT
+        );
+        CREATE INDEX idx_permission_grants_live ON permission_grants(principal_id) WHERE revoked_at IS NULL;
+
+        -- What a card offered to remember, kept by the node so an answer can never widen it.
+        CREATE TABLE permission_grant_offers (
+          approval_id   TEXT PRIMARY KEY,
+          principal_id  TEXT NOT NULL,
+          document      TEXT NOT NULL
+        );
+
+        -- What a task was for when its approval was asked, so a yes is not carried to work that has since changed.
+        CREATE TABLE approval_intents (
+          approval_id   TEXT PRIMARY KEY,
+          goal          TEXT NOT NULL
+        );
+      `);
+    },
+  },
+  {
+    version: 66,
+    name: "standing_intent_envelopes",
+    // No table changes: standing intents keep their record as a document, which may now carry a calendar schedule and
+    // the envelope its runs are held to. An older build would read such a calendar as a one-time timer and start runs
+    // without looking at the envelope, so it must not open the database again. Records already there are unchanged.
+    reversible: false,
+    up() {},
+  },
+  {
+    version: 67,
+    name: "skill_revisions",
+    // Only new tables, which an older build never reads; its skills are the files on disk, as they were.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- A revision and an evaluation are written once: what was evaluated is what may be activated.
+        CREATE TABLE skill_revisions (
+          node_id       TEXT NOT NULL,
+          skill_name    TEXT NOT NULL,
+          revision_id   TEXT NOT NULL,
+          document      TEXT NOT NULL,
+          created_at    TEXT NOT NULL,
+          PRIMARY KEY (node_id, skill_name, revision_id)
+        );
+        CREATE TABLE skill_evaluations (
+          evaluation_id         TEXT PRIMARY KEY,
+          node_id               TEXT NOT NULL,
+          skill_name            TEXT NOT NULL,
+          candidate_revision_id TEXT NOT NULL,
+          control_revision_id   TEXT NOT NULL,
+          document              TEXT NOT NULL,
+          evaluated_at          TEXT NOT NULL
+        );
+        CREATE INDEX idx_skill_evaluations_candidate ON skill_evaluations(node_id, skill_name, candidate_revision_id);
+        CREATE TRIGGER skill_revisions_are_not_edited BEFORE UPDATE ON skill_revisions BEGIN
+          SELECT RAISE(ABORT, 'a skill revision is never edited');
+        END;
+        CREATE TRIGGER skill_evaluations_are_not_edited BEFORE UPDATE ON skill_evaluations BEGIN
+          SELECT RAISE(ABORT, 'a skill evaluation is never edited');
+        END;
+        CREATE TRIGGER skill_revisions_are_not_deleted BEFORE DELETE ON skill_revisions BEGIN
+          SELECT RAISE(ABORT, 'a skill revision is never deleted');
+        END;
+        CREATE TRIGGER skill_evaluations_are_not_deleted BEFORE DELETE ON skill_evaluations BEGIN
+          SELECT RAISE(ABORT, 'a skill evaluation is never deleted');
+        END;
+        -- REPLACE removes the old row without firing a delete trigger, so a second insert of a key is refused itself.
+        CREATE TRIGGER skill_revisions_are_not_replaced BEFORE INSERT ON skill_revisions
+        WHEN EXISTS (SELECT 1 FROM skill_revisions WHERE node_id = NEW.node_id AND skill_name = NEW.skill_name AND revision_id = NEW.revision_id)
+        BEGIN
+          SELECT RAISE(ABORT, 'a skill revision is never replaced');
+        END;
+        CREATE TRIGGER skill_evaluations_are_not_replaced BEFORE INSERT ON skill_evaluations
+        WHEN EXISTS (SELECT 1 FROM skill_evaluations WHERE evaluation_id = NEW.evaluation_id)
+        BEGIN
+          SELECT RAISE(ABORT, 'a skill evaluation is never replaced');
+        END;
+
+        -- What evaluating cost, one row per model call.
+        CREATE TABLE skill_evaluation_costs (
+          cost_id       TEXT PRIMARY KEY,
+          node_id       TEXT NOT NULL,
+          skill_name    TEXT NOT NULL,
+          revision_id   TEXT NOT NULL,
+          model         TEXT NOT NULL,
+          tokens        INTEGER NOT NULL,
+          cost_usd      REAL,
+          at            TEXT NOT NULL
+        );
+
+        -- Which revision is in use, and was: one active per skill, as for package generations.
+        CREATE TABLE skill_generations (
+          generation_id          TEXT PRIMARY KEY,
+          node_id                TEXT NOT NULL,
+          skill_name             TEXT NOT NULL,
+          revision_id            TEXT NOT NULL,
+          replaced_generation_id TEXT,
+          reason                 TEXT NOT NULL,
+          activated_by           TEXT NOT NULL,
+          activated_at           TEXT NOT NULL,
+          superseded_at          TEXT,
+          regressed_at           TEXT,
+          rejected_at            TEXT
+        );
+        CREATE UNIQUE INDEX idx_skill_generations_active ON skill_generations(node_id, skill_name) WHERE superseded_at IS NULL;
+
+        CREATE TABLE skill_canaries (
+          canary_id     TEXT PRIMARY KEY,
+          node_id       TEXT NOT NULL,
+          skill_name    TEXT NOT NULL,
+          revision_id   TEXT NOT NULL,
+          started_by    TEXT NOT NULL,
+          started_at    TEXT NOT NULL,
+          ended_at      TEXT,
+          ending        TEXT
+        );
+        CREATE UNIQUE INDEX idx_skill_canaries_open ON skill_canaries(node_id, skill_name) WHERE ended_at IS NULL;
+
+        -- How work that used a canary or an active generation went: a reference and whether it failed, no content.
+        CREATE TABLE skill_outcomes (
+          subject_id    TEXT NOT NULL,
+          ref           TEXT NOT NULL,
+          failed        INTEGER NOT NULL,
+          recorded_at   TEXT NOT NULL,
+          PRIMARY KEY (subject_id, ref)
+        );
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

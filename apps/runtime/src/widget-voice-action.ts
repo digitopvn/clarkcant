@@ -62,18 +62,18 @@ export type VoiceWidgetActionResolution =
  * the parity journey failed and the single shared sentence could not say which branch had refused it.
  */
 const NO_ACTION_SAY: Record<SpeechLocale, (offered: readonly string[]) => string> = {
-  vi: (offered) => `Tôi chưa rõ bạn muốn làm gì với widget đang mở. Nó đang có: ${offered.join(", ")}.`,
+  vi: (offered) => `Tui chưa rõ bạn muốn làm gì với widget đang mở. Nó đang có: ${offered.join(", ")}.`,
   en: (offered) => `I'm not sure what you want to do with the open widget. It offers: ${offered.join(", ")}.`,
 };
 
 /** The widget is open and has nothing to offer, so no sentence could have matched. */
 const NO_OFFERED_ACTION_SAY: Record<SpeechLocale, string> = {
-  vi: "Widget đang mở không có hành động nào để tôi làm.",
+  vi: "Widget đang mở không có hành động nào để tui làm.",
   en: "The open widget has no action for me to do.",
 };
 
 const NO_FOCUSED_SURFACE: Record<SpeechLocale, string> = {
-  vi: "Hiện không có widget nào đang mở, nên tôi chưa có hành động nào để làm.",
+  vi: "Hiện không có widget nào đang mở, nên tui chưa có hành động nào để làm.",
   en: "No widget is open right now, so I have no action to do.",
 };
 
@@ -87,7 +87,7 @@ export function noFocusedSurfaceSay(locale: SpeechLocale): string {
 /** The refusal when the focused widget no longer offers the action a sentence named, in the person's language. */
 export function actionGoneSay(locale: SpeechLocale): string {
   return locale === "vi"
-    ? "Widget đang mở không còn hành động đó nữa. Bạn mở lại rồi thử lại giúp tôi nhé."
+    ? "Widget đang mở không còn hành động đó nữa. Bạn mở lại rồi thử lại giúp tui nhé."
     : "The open widget no longer offers that action. Open it again and try once more.";
 }
 
@@ -139,7 +139,7 @@ export function resolveVoiceWidgetAction(input: {
   if (matches.length > 1) {
     const say = locale === "en"
       ? "I didn't make any changes. Which one did you mean?"
-      : "Mình chưa làm gì. Bạn muốn chọn mục nào?";
+      : "Tui chưa làm gì. Bạn muốn chọn mục nào?";
     return { ok: false, reason: "ambiguous", focused: true, say };
   }
 
@@ -151,7 +151,7 @@ export function resolveVoiceWidgetAction(input: {
   if (!action || retracted || indirect || withdrawn(said, action.label, input.utterance)) {
     const say = locale === "en"
       ? "I didn't make any changes. Ask again when you're ready."
-      : "Mình chưa làm gì. Bạn có thể nói lại khi sẵn sàng.";
+      : "Tui chưa làm gì. Bạn có thể nói lại khi sẵn sàng.";
     return { ok: false, reason: "withdrawn", focused: true, say };
   }
   return { ok: true, action };
@@ -227,10 +227,15 @@ function choices(said: string, focused: SemanticView, correctingPeriod = false):
 }
 
 /** The sentence read back before a spoken widget action runs. */
-export function describeVoiceWidgetAction(action: VoiceWidgetAction): string {
+export function describeVoiceWidgetAction(action: VoiceWidgetAction, locale: SpeechLocale = "vi"): string {
+  if (locale === "en") {
+    return action.requiresApproval
+      ? `You want “${action.label}”. This action needs your confirmation. Do you confirm?`
+      : `Doing “${action.label}” now.`;
+  }
   return action.requiresApproval
-    ? `Tôi hiểu là bạn muốn ${action.label}. Hành động này cần bạn xác nhận. Bạn xác nhận chứ?`
-    : `Tôi ${action.label} nhé.`;
+    ? `Tui hiểu là bạn muốn ${action.label}. Hành động này cần bạn xác nhận. Bạn xác nhận chứ?`
+    : `Tui ${action.label} nhé.`;
 }
 
 /** An approval card a spoken widget action waits on, as the voice session asks it out loud. */

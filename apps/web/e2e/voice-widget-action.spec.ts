@@ -146,7 +146,7 @@ test("a spoken correction changes the period only to the final choice", async ({
 
   await scriptVoice(request, "Xem theo tuần hoặc xem theo tháng.");
   await openVoice(page);
-  await expect(page.locator("[data-voice-transcript-agent]")).toContainText("Mình chưa làm gì", { timeout: 20_000 });
+  await expect(page.locator("[data-voice-transcript-agent]")).toContainText("Tui chưa làm gì", { timeout: 20_000 });
   await page.locator("[data-voice-end]").click();
   await expect(period).toHaveValue("month");
 });

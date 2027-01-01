@@ -13,30 +13,69 @@
  */
 
 const TEXT = {
-  promptLabel: "Mô tả ảnh",
-  promptHint: "Ctrl+Enter để tạo",
-  generate: "Tạo ảnh",
-  sending: "Đang gửi…",
-  cancel: "Dừng",
-  attach: "Đính kèm vào cuộc trò chuyện",
-  exportFile: "Xuất tệp",
-  attached: "Đã đưa ảnh vào ô soạn tin.",
-  exported: "Đã xuất tệp.",
-  exportCancelled: "Đã huỷ xuất tệp.",
-  gallery: "Ảnh đã tạo",
-  empty: "Chưa có ảnh nào. Mô tả một bức ảnh rồi bấm “Tạo ảnh”.",
-  loadingImage: "Đang đọc ảnh…",
-  noBinding: "Widget này chưa được gắn với dịch vụ tạo ảnh, nên chưa tạo ảnh được.",
-  unavailable: "Dịch vụ tạo ảnh chưa dùng được",
-  needPrompt: "Hãy mô tả bức ảnh trước.",
-  queued: "Đang chờ",
-  running: "Đang tạo ảnh",
-  cancelled: "Đã dừng. Nhà cung cấp có thể đã làm xong một phần trước khi dừng.",
-  failed: "Không tạo được ảnh",
-  // The service's own words, quoted as theirs; the sentence around them is this widget's.
-  serviceSaid: (words) =>
-    `Không tạo được ảnh. Dịch vụ tạo ảnh báo: “${words}”. Có thể nó đã làm một phần trước khi dừng; hãy xem lại trước khi tạo lại.`,
-  listUnavailable: "Máy chủ này chưa cho widget xem lại các lần tạo ảnh trước, nên ở đây chỉ có ảnh tạo trong lần mở này.",
+  vi: {
+    title: "Trình tạo ảnh",
+    promptLabel: "Mô tả ảnh",
+    promptHint: "Ctrl+Enter để tạo",
+    generate: "Tạo ảnh",
+    sending: "Đang gửi…",
+    cancel: "Dừng",
+    attach: "Đính kèm vào cuộc trò chuyện",
+    exportFile: "Xuất tệp",
+    attached: "Đã đưa ảnh vào ô soạn tin.",
+    exported: "Đã xuất tệp.",
+    exportCancelled: "Đã huỷ xuất tệp.",
+    gallery: "Ảnh đã tạo",
+    empty: "Chưa có ảnh nào. Mô tả một bức ảnh rồi bấm “Tạo ảnh”.",
+    loadingImage: "Đang đọc ảnh…",
+    imageTooLarge: "ảnh lớn hơn mức widget này đọc",
+    noBinding: "Widget này chưa được gắn với dịch vụ tạo ảnh, nên chưa tạo ảnh được.",
+    unavailable: "Dịch vụ tạo ảnh chưa dùng được",
+    needPrompt: "Hãy mô tả bức ảnh trước.",
+    noJob: "host trả lời mà không kèm job",
+    queued: "Đang chờ",
+    running: "Đang tạo ảnh",
+    step: (current, total) => `bước ${String(current)}/${String(total)}`,
+    cancelled: "Đã dừng. Nhà cung cấp có thể đã làm xong một phần trước khi dừng.",
+    failed: "Không tạo được ảnh",
+    // The service's own words, quoted as theirs; the sentence around them is this widget's.
+    serviceSaid: (words) =>
+      `Không tạo được ảnh. Dịch vụ tạo ảnh báo: “${words}”. Có thể nó đã làm một phần trước khi dừng; hãy xem lại trước khi tạo lại.`,
+    listUnavailable: "Máy chủ này chưa cho widget xem lại các lần tạo ảnh trước, nên ở đây chỉ có ảnh tạo trong lần mở này.",
+    fileStem: "anh",
+    summary: (count, open) => `Trình tạo ảnh: ${String(count)} ảnh đã tạo${open === undefined ? "" : `; ${open}`}.`,
+  },
+  en: {
+    title: "Image generator",
+    promptLabel: "Describe the image",
+    promptHint: "Ctrl+Enter to create",
+    generate: "Create image",
+    sending: "Sending…",
+    cancel: "Stop",
+    attach: "Attach to conversation",
+    exportFile: "Export file",
+    attached: "Put the image in the message box.",
+    exported: "File exported.",
+    exportCancelled: "Export cancelled.",
+    gallery: "Images made",
+    empty: "No images yet. Describe one and press “Create image”.",
+    loadingImage: "Reading the image…",
+    imageTooLarge: "the image is larger than this widget reads",
+    noBinding: "This widget is not attached to the image service, so it cannot create images.",
+    unavailable: "The image service is not available",
+    needPrompt: "Describe the image first.",
+    noJob: "the host answered without a job",
+    queued: "Waiting",
+    running: "Creating the image",
+    step: (current, total) => `step ${String(current)}/${String(total)}`,
+    cancelled: "Stopped. The provider may have finished part of it before stopping.",
+    failed: "The image could not be created",
+    serviceSaid: (words) =>
+      `The image could not be created. The image service said: “${words}”. It may have done part of the work before stopping; check before creating it again.`,
+    listUnavailable: "This node does not yet let the widget see earlier runs, so only images made since it opened are here.",
+    fileStem: "image",
+    summary: (count, open) => `Image generator: ${String(count)} ${count === 1 ? "image" : "images"} made${open === undefined ? "" : `; ${open}`}.`,
+  },
 };
 
 /** How the host quotes a service's own words in a failed job's error (`job-host.ts`). */
@@ -113,7 +152,8 @@ function slugOf(text) {
 /**
  * The prompt in a finished job's output, for a job this frame did not start (Clark, voice, another view, a reload): a
  * job snapshot carries the output, not the input. It depends on the wording of `result()` in `service/server.mjs`,
- * `Image for “<prompt>” (<size> PNG).` — change both together. When it does not match, the name falls back to `anh`.
+ * `Image for “<prompt>” (<size> PNG).` — change both together. When it does not match, the name falls back to the
+ * language's word for a picture.
  */
 const OUTPUT_PROMPT = /“([^”]*)”/u;
 
@@ -123,9 +163,9 @@ const OUTPUT_PROMPT = /“([^”]*)”/u;
  * when it started the job, and otherwise the one in the job's output. Only a proposal: the host makes it safe and
  * decides the extension from the bytes.
  */
-function proposedName(job, ref, indexInJob, sentPrompt) {
+function proposedName(job, ref, indexInJob, sentPrompt, fallback) {
   const prompt = sentPrompt ?? OUTPUT_PROMPT.exec(job.output ?? "")?.[1] ?? "";
-  const slug = slugOf(prompt) || "anh";
+  const slug = slugOf(prompt) || fallback;
   const suffix = job.jobId.replace(/^job_/, "").replace(/[^A-Za-z0-9]/g, "").slice(-NAME_SUFFIX_CHARS).toLowerCase();
   const parts = [slug, suffix, indexInJob > 0 ? String(indexInJob + 1) : ""].filter((part) => part !== "");
   return `${parts.join("-")}.${IMAGE_EXTENSIONS[ref.mimeType] ?? "png"}`;
@@ -155,15 +195,19 @@ function start() {
   applyAppearance(api.appearance.current());
   api.appearance.subscribe(applyAppearance);
 
+  // The app's language as it is now, or the browser's on a host that does not say it.
+  const language = () => (String(api.locale?.current() || navigator.language).toLowerCase().startsWith("vi") ? "vi" : "en");
+  const t = () => TEXT[language()];
+
   const props = api.props.read();
   const binding = typeof props.generateBinding === "string" ? props.generateBinding : undefined;
 
   /* ---------------------------------------------------------------- the DOM */
 
-  const title = element("h2", {}, String(props.title ?? "Trình tạo ảnh"));
+  const title = element("h2");
 
   const form = element("form", { class: "prompt", "data-image-form": "true" });
-  const label = element("label", { for: "image-prompt" }, TEXT.promptLabel);
+  const label = element("label", { for: "image-prompt" });
   const field = element("textarea", {
     id: "image-prompt",
     rows: "3",
@@ -171,8 +215,8 @@ function start() {
     "aria-describedby": "image-prompt-hint",
     "data-image-prompt": "true",
   });
-  const hint = element("p", { id: "image-prompt-hint", class: "muted" }, TEXT.promptHint);
-  const generate = element("button", { type: "button", class: "primary", "data-image-generate": "true" }, TEXT.generate);
+  const hint = element("p", { id: "image-prompt-hint", class: "muted" });
+  const generate = element("button", { type: "button", class: "primary", "data-image-generate": "true" });
   const actions = element("div", { class: "actions" });
   actions.append(generate);
   form.append(label, field, hint, actions);
@@ -184,10 +228,10 @@ function start() {
   // without an image.
   const jobPanels = element("div", { class: "jobs", "data-image-jobs": "true" });
 
-  const galleryHeading = element("h3", { id: "image-gallery-heading" }, TEXT.gallery);
+  const galleryHeading = element("h3", { id: "image-gallery-heading" });
   const listNote = element("p", { class: "muted", "data-image-list-note": "true" });
   listNote.hidden = true;
-  const empty = element("p", { class: "muted", "data-image-empty": "true" }, TEXT.empty);
+  const empty = element("p", { class: "muted", "data-image-empty": "true" });
   const gallery = element("ul", { class: "gallery", "aria-labelledby": "image-gallery-heading", "data-image-gallery": "true" });
 
   root.append(title, form, unavailable, status, jobPanels, galleryHeading, listNote, empty, gallery);
@@ -266,7 +310,6 @@ function start() {
    */
   const canList =
     api.jobs.available() && typeof api.jobs.list === "function" && typeof api.jobs.canList === "function" && api.jobs.canList();
-  listNote.textContent = TEXT.listUnavailable;
   listNote.hidden = canList || !api.jobs.available();
 
   let listTimer;
@@ -295,7 +338,7 @@ function start() {
   };
 
   const readImage = async (ref) => {
-    if (ref.sizeBytes > MAX_IMAGE_BYTES) throw new Error("ảnh lớn hơn mức widget này đọc");
+    if (ref.sizeBytes > MAX_IMAGE_BYTES) throw new Error(t().imageTooLarge);
     const chunks = [];
     let offset = 0;
     for (;;) {
@@ -319,17 +362,17 @@ function start() {
   /* -------------------------------------------------------- the render */
 
   const describeJob = (job) => {
-    if (job.status === "queued" || job.status === "waiting") return TEXT.queued;
+    if (job.status === "queued" || job.status === "waiting") return t().queued;
     if (job.status === "running") {
       const step = job.progress;
       return step === undefined || step.total === undefined
-        ? `${TEXT.running}…`
-        : `${TEXT.running}: bước ${String(step.current)}/${String(step.total)}`;
+        ? `${t().running}…`
+        : `${t().running}: ${t().step(step.current, step.total)}`;
     }
-    if (job.status === "cancelled") return TEXT.cancelled;
+    if (job.status === "cancelled") return t().cancelled;
     const words = SERVICE_WORDS.exec(job.error ?? "");
-    if (words !== null) return TEXT.serviceSaid(words[1] ?? "");
-    return `${TEXT.failed}${job.error === undefined ? "." : `: ${job.error}`}`;
+    if (words !== null) return t().serviceSaid(words[1] ?? "");
+    return `${t().failed}${job.error === undefined ? "." : `: ${job.error}`}`;
   };
 
   /** The panels drawn so far, by JobRef, reused so a focused Stop keeps its focus between reads. */
@@ -338,10 +381,10 @@ function start() {
   const panelFor = (jobId) => {
     const existing = panels.get(jobId);
     if (existing !== undefined) return existing;
-    const section = element("section", { class: "panel", "aria-label": TEXT.running, "data-image-job": "true", "data-image-job-id": jobId });
+    const section = element("section", { class: "panel", "data-image-job": "true", "data-image-job-id": jobId });
     const text = element("p", { "aria-live": "polite", "data-image-job-text": "true" });
     const bar = element("progress", { "data-image-progress": "true" });
-    const cancel = element("button", { type: "button", "data-image-cancel": "true" }, TEXT.cancel);
+    const cancel = element("button", { type: "button", "data-image-cancel": "true" });
     cancel.addEventListener("click", () => {
       // Held off until the job's ending arrives, so a second press does not ask again.
       cancel.disabled = true;
@@ -365,6 +408,8 @@ function start() {
   const drawPanel = (job) => {
     const { section, text, bar, cancel } = panelFor(job.jobId);
     const open = OPEN.includes(job.status);
+    section.setAttribute("aria-label", t().running);
+    cancel.textContent = t().cancel;
     section.setAttribute("data-image-job-status", job.status);
     section.setAttribute("data-image-job-progress", String(job.progress?.current ?? 0));
     text.textContent = describeJob(job);
@@ -391,13 +436,13 @@ function start() {
       img.addEventListener("load", report);
       figure.append(img);
     } else {
-      figure.append(element("div", { class: "placeholder", role: "img", "aria-label": caption }, shown?.error ?? TEXT.loadingImage));
+      figure.append(element("div", { class: "placeholder", role: "img", "aria-label": caption }, shown?.error ?? t().loadingImage));
     }
     figure.append(element("figcaption", {}, caption));
 
     const buttons = element("div", { class: "actions" });
-    const attach = element("button", { type: "button", "data-image-attach": "true" }, TEXT.attach);
-    const exportButton = element("button", { type: "button", "data-image-export": "true" }, TEXT.exportFile);
+    const attach = element("button", { type: "button", "data-image-attach": "true" }, t().attach);
+    const exportButton = element("button", { type: "button", "data-image-export": "true" }, t().exportFile);
     const outcome = element("p", { role: "status", class: "muted", "data-image-item-status": "true" }, outcomes.get(ref.artifactId) ?? "");
     const said = (text, state) => {
       outcomes.set(ref.artifactId, text);
@@ -408,16 +453,16 @@ function start() {
       attach.disabled = true;
       const indexInJob = job.resultRefs.filter((candidate) => IMAGE_TYPES.includes(candidate.mimeType)).indexOf(ref);
       void api.artifacts
-        .attachToConversation(ref, { name: proposedName(job, ref, indexInJob, sentPrompts.get(job.jobId)) })
-        .then(() => said(TEXT.attached, "attached"))
+        .attachToConversation(ref, { name: proposedName(job, ref, indexInJob, sentPrompts.get(job.jobId), t().fileStem) })
+        .then(() => said(t().attached, "attached"))
         .catch((error) => said(errorText(error), "refused"))
         .finally(() => { attach.disabled = false; });
     });
     exportButton.addEventListener("click", () => {
       exportButton.disabled = true;
       void api.artifacts
-        .export(ref, { suggestedName: `anh-${String(index + 1)}.png` })
-        .then((taken) => said(taken ? TEXT.exported : TEXT.exportCancelled, taken ? "exported" : "cancelled"))
+        .export(ref, { suggestedName: `${t().fileStem}-${String(index + 1)}.png` })
+        .then((taken) => said(taken ? t().exported : t().exportCancelled, taken ? "exported" : "cancelled"))
         .catch((error) => said(errorText(error), "refused"))
         .finally(() => { exportButton.disabled = false; });
     });
@@ -452,7 +497,7 @@ function start() {
     for (const { ref } of shown) loadImage(ref);
     empty.hidden = shown.length > 0;
     // Redrawn only when something it shows changed, so a focused button keeps its focus between list reads.
-    const key = JSON.stringify(shown.map(({ ref }) => [ref.artifactId, images.get(ref.artifactId)?.url !== undefined, images.get(ref.artifactId)?.error]));
+    const key = JSON.stringify([language(), ...shown.map(({ ref }) => [ref.artifactId, images.get(ref.artifactId)?.url !== undefined, images.get(ref.artifactId)?.error])]);
     if (key !== drawnGallery) {
       drawnGallery = key;
       const focused = document.activeElement;
@@ -467,7 +512,7 @@ function start() {
     root.setAttribute("data-image-count", String(shown.length));
 
     const open = jobs.find((job) => OPEN.includes(job.status));
-    const summary = `Trình tạo ảnh: ${String(finished.length)} ảnh đã tạo${open === undefined ? "" : `; ${describeJob(open)}`}.`;
+    const summary = t().summary(finished.length, open === undefined ? undefined : describeJob(open));
     if (summary !== lastSummary) {
       lastSummary = summary;
       try {
@@ -484,18 +529,18 @@ function start() {
     const prompt = field.value.trim();
     if (binding === undefined) return;
     if (prompt === "") {
-      status.textContent = TEXT.needPrompt;
+      status.textContent = t().needPrompt;
       status.setAttribute("data-image-state", "refused");
       field.focus();
       return;
     }
     generate.disabled = true;
-    status.textContent = TEXT.sending;
+    status.textContent = t().sending;
     status.setAttribute("data-image-state", "sending");
     void api.actions
-      .invoke(binding, { prompt }, crypto.randomUUID())
+      .invoke(binding, { prompt })
       .then((jobId) => {
-        if (typeof jobId !== "string") throw new Error("host trả lời mà không kèm job");
+        if (typeof jobId !== "string") throw new Error(t().noJob);
         sentPrompts.set(jobId, prompt);
         status.textContent = "";
         status.setAttribute("data-image-state", "started");
@@ -525,18 +570,42 @@ function start() {
     if (entries.length > 0) root.setAttribute("data-image-announced", "true");
     if (binding === undefined) {
       generate.disabled = true;
-      unavailable.textContent = TEXT.noBinding;
+      unavailable.textContent = t().noBinding;
       root.setAttribute("data-image-service", "unbound");
       return;
     }
     const entry = entries.find((candidate) => candidate.actionBindingId === binding);
     const off = entry !== undefined && !entry.available;
     generate.disabled = off;
-    unavailable.textContent = off ? `${TEXT.unavailable}: ${entry.reason ?? ""}` : "";
+    unavailable.textContent = off ? `${t().unavailable}: ${entry.reason ?? ""}` : "";
     root.setAttribute("data-image-service", off ? "unavailable" : "available");
   }
   showAvailability(api.actions.availability());
   api.actions.subscribe(showAvailability);
+
+  /** The fixed words, said again whenever the app's language changes. */
+  const relabel = () => {
+    const text = t();
+    document.documentElement.lang = language();
+    document.title = text.title;
+    title.textContent = String(props.title ?? text.title);
+    label.textContent = text.promptLabel;
+    hint.textContent = text.promptHint;
+    generate.textContent = text.generate;
+    galleryHeading.textContent = text.gallery;
+    listNote.textContent = text.listUnavailable;
+    empty.textContent = text.empty;
+  };
+  relabel();
+  api.locale?.subscribe(() => {
+    // What was said about one image, or why one could not be read, was said in the old language.
+    outcomes.clear();
+    for (const [artifactId, entry] of images) if (entry.error !== undefined) images.delete(artifactId);
+    if (status.getAttribute("data-image-state") === "started") status.textContent = "";
+    relabel();
+    showAvailability(api.actions.availability());
+    render();
+  });
 
   render();
   refresh();

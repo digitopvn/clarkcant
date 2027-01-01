@@ -1,3 +1,4 @@
+import type { InboxRead } from "../api.ts";
 import {
   type ComposerReference,
   type EffectCategory,
@@ -7,7 +8,6 @@ import {
   type NoticeAction,
   type NoticeActionUnavailable,
   type NoticeCategory,
-  type NoticeOperationResponse,
   type NoticeSeverity,
   type NoticeSourceKind,
   type NoticeSubject,
@@ -67,6 +67,23 @@ export function noticeIdsToMarkRead(notices: readonly Notice[]): string[] {
   return notices.filter((notice) => notice.readAt === undefined).map((notice) => notice.noticeId);
 }
 
+/**
+ * `next` with the notices `previous` still drew as unread kept that way, when `marked` says reading them was this
+ * opening's own doing: a list read again under the person's eyes does not quietly turn them read.
+ */
+export function stillUnread(next: InboxRead, previous: InboxRead, marked: ReadonlySet<string>): InboxRead {
+  const unread = new Set(noticeIdsToMarkRead(previous.notices).filter((noticeId) => marked.has(noticeId)));
+  return {
+    ...next,
+    notices: next.notices.map((notice) => {
+      if (!unread.has(notice.noticeId)) return notice;
+      // The node offers "mark unread" for what it holds as read; what is drawn as unread offers the other one.
+      const { readAt: _readAt, ...rest } = notice;
+      return { ...rest, actions: notice.actions?.map((action) => (action.id === "mark-unread" ? { ...action, id: "mark-read" as const } : action)) };
+    }),
+  };
+}
+
 /** A notice's badge tone, in the badge vocabulary the rest of the surface already uses. */
 export function noticeTone(severity: NoticeSeverity): "ok" | "warn" | "danger" | undefined {
   switch (severity) {
@@ -122,7 +139,34 @@ export function effectCategoryLabels(t: (key: MessageKey) => string): Record<Eff
 
 /** A stable key for a waiting item, for React and for the busy state of its buttons. */
 export function waitingKey(item: WaitingItem): string {
-  return item.kind === "question" ? `question:${item.questionId}` : `${item.kind}:${item.approvalId}`;
+  if (item.kind === "question") return `question:${item.questionId}`;
+  return `${item.kind}:${item.kind === "credential-request" ? item.requestId : item.approvalId}`;
+}
+
+/**
+ * The keys of what waits for the person in this conversation and has no card in the messages held of it, such as a
+ * question asked once Voice had ended. A task approval has no card, and an approval for a package belongs to no
+ * conversation.
+ */
+export function waitingWithoutCard(
+  waiting: readonly WaitingItem[],
+  conversationId: string,
+  messages: readonly { blocks: readonly Record<string, unknown>[] }[],
+): string[] {
+  const held = new Set<string>();
+  for (const message of messages) {
+    for (const block of message.blocks) {
+      if (block.type === "question-card") held.add(`question:${String(block.questionId)}`);
+      else if (block.type === "approval-card") held.add(`command-approval:${String(block.approvalId)}`);
+      else if (block.type === "credential-card") held.add(`credential-request:${String(block.requestId)}`);
+    }
+  }
+  return waiting
+    .filter((item) =>
+      (item.kind === "question" || item.kind === "command-approval" || item.kind === "credential-request") &&
+      item.conversationId === conversationId)
+    .map(waitingKey)
+    .filter((key) => !held.has(key));
 }
 
 /**
@@ -203,6 +247,8 @@ export const UNAVAILABLE_KEYS = {
   "work-gone": "inbox.action.workGone",
   "package-gone": "inbox.action.packageGone",
   "already-current": "inbox.action.alreadyCurrent",
+  "already-on": "inbox.action.alreadyOn",
+  "listing-changed": "inbox.action.listingChanged",
 } as const satisfies Record<NoticeActionUnavailable, MessageKey>;
 
 /**
@@ -252,7 +298,10 @@ export function noticeRefusalReason(cause: unknown, t: (key: MessageKey) => stri
  * What an installed update runs without, after the sentence that says it was installed: "installed" alone would read
  * as "installed with everything it asked for". Empty when it got everything.
  */
-export function capabilitiesSay(answer: NoticeOperationResponse, t: (key: MessageKey) => string): string {
+export function capabilitiesSay(
+  answer: { pendingCapabilities?: number | undefined; deniedCapabilities?: number | undefined },
+  t: (key: MessageKey) => string,
+): string {
   const pending = answer.pendingCapabilities ?? 0;
   const denied = answer.deniedCapabilities ?? 0;
   return (
@@ -575,6 +624,7 @@ function noticeSubjectKindAndId(subject: NoticeSubject): { key: MessageKey; id: 
     case "task":
       return { key: "inbox.subject.task", id: subject.taskId };
     case "package":
+    case "package-parts":
       return { key: "inbox.subject.package", id: subject.packageId };
     case "pi-update":
       return { key: "inbox.subject.piUpdate", id: subject.packageName };

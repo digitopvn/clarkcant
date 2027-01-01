@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -12,7 +13,6 @@ import { openBench } from "./journeys/release-bench.ts";
  * model's choice to call its tool.
  */
 test.describe.configure({ timeout: 150_000 });
-test.skip(process.platform === "win32", "the stand-in coding agents are shell scripts, which Windows does not start");
 
 const EVIDENCE = join(process.cwd(), "plans", "reports", "evidence");
 const shoot = async (page: Page, name: string): Promise<void> => {
@@ -52,6 +52,14 @@ test("the changed files go into the project as chosen, beside the person's own w
     await changes.getByRole("checkbox", { name: /ghi-chu/u }).focus();
     await page.keyboard.press("Space");
     await expect(bring).toHaveText("Đưa 1 tệp vào dự án");
+    // Another checkout at exactly the same commit still needs its own comparison.
+    execFileSync("git", ["switch", "-q", "-c", "another-branch"], { cwd: project, windowsHide: true });
+    await bring.focus();
+    await page.keyboard.press("Enter");
+    await expect(changes.locator("[data-agent-changes-outcome='changed']")).toContainText("Chưa ghi gì");
+    await expect(changes).toContainText("nhánh another-branch");
+    expect(existsSync(mine("cai-dat"))).toBe(false);
+    expect(readFileSync(mine("account.ts"), "utf8")).toContain("return 7;");
     await bring.focus();
     await page.keyboard.press("Enter");
     await expect(changes.locator("[data-agent-changes-outcome='done']")).toContainText("cai-dat/huong-dan.md");

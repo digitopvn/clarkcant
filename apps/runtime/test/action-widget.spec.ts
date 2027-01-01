@@ -823,6 +823,52 @@ describe("an invoke button", () => {
     expect(conversationHasUnsettledWork(services.runtime.db, conversationId)).toBe(false);
   });
 
+  it("drops a form's draft once what it was sent for is approved and has run, and keeps it after a no", async () => {
+    serveNotes();
+    setPolicy({ mode: "ask" });
+    const draftCall = (method: string, instanceId: string, body?: Record<string, unknown>) =>
+      handleRequest(
+        { services, now: () => AT },
+        {
+          method,
+          path: `/conversations/${conversationId}/widgets/${instanceId}/draft`,
+          query: {},
+          headers: { authorization: `Bearer ${services.runtime.identity.localToken}` },
+          body: body === undefined ? "" : JSON.stringify(body),
+        },
+      );
+    const sendAndDecide = async (invocationId: string, decision: "granted" | "denied") => {
+      const form = await place(
+        { title: "Note", fields: [{ name: "text", label: "Text", kind: "text" }], submitLabel: "Add", action: { kind: "invoke", capabilityRef: ADD, args: {} } },
+        "canvas.form@1",
+      );
+      await draftCall("PUT", form, { expectedVersion: 0, draft: { values: { text: "buy milk" } } });
+      const asked = await press(form, invocationId, { text: "buy milk" });
+      if (!asked.ok) throw new Error(asked.message);
+      const approvalId = (asked.body.approvalRequired as { approvalId: string }).approvalId;
+      const marked = await draftCall("PUT", form, { expectedVersion: 1, draft: { values: { text: "buy milk" }, awaitingApproval: approvalId } });
+      expect(marked.status).toBe(200);
+      // Still waiting: the words are kept.
+      expect((await draftCall("GET", form)).body).toMatchObject({ draft: { values: { text: "buy milk" } } });
+      const card = buildTimeline(services, { conversationId }).messages
+        .flatMap((message) => (message as { blocks: MessageBlock[] }).blocks)
+        .find((block) => block.type === "approval-card" && block.approvalId === approvalId) as Extract<MessageBlock, { type: "approval-card" }>;
+      await decideApprovalForNode(services, {
+        conversationId,
+        approvalId,
+        decision,
+        digest: card.operationDigest,
+        principal: { principalId: services.runtime.identity.ownerPrincipalId, kind: "user", nodeId: services.runtime.identity.nodeId },
+        at: AT,
+      });
+      return draftCall("GET", form);
+    };
+
+    expect((await sendAndDecide("inv_form_yes", "granted")).body).toEqual({ version: 3 });
+    expect(calls).toHaveLength(1);
+    expect((await sendAndDecide("inv_form_no", "denied")).body).toMatchObject({ version: 2, draft: { values: { text: "buy milk" } } });
+  });
+
   it("holds a service error as uncertain, because the service may have done part of it, and never sends that id again", async () => {
     const button = await addButton();
     answer = () => Promise.reject(new ServiceCallError("SERVICE_TOOL_FAILED", "the notes file is locked"));

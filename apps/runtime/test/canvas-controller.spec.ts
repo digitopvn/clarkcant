@@ -6,13 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CanvasChangeStep, SceneItem, SceneItemId, WorkspaceClientId } from "@clarkcant/contracts";
 import { createConversation, createPin, recordWorkRun, upsertArtifact, upsertTask, upsertWidgetInstance } from "@clarkcant/storage";
 
-import { createCanvasController, type CanvasController } from "../../../packages/conversation-client/src/canvas/canvas-controller.ts";
+import { createCanvasController, type CanvasController, type CanvasControllerDeps } from "../../../packages/conversation-client/src/canvas/canvas-controller.ts";
 import type { CanvasResult } from "../../../packages/conversation-client/src/canvas/canvas-results.ts";
 import { storageOr } from "../../../packages/conversation-client/src/canvas/canvas-state.ts";
 import { LIVE_LIMIT, LIVE_ZOOM } from "../../../packages/conversation-client/src/canvas/live-budget.ts";
 import { MESSAGES_CANVAS_CHANGE_VI } from "../../../packages/conversation-client/src/i18n/messages-canvas-change.ts";
 import { MESSAGES_CANVAS_VI } from "../../../packages/conversation-client/src/i18n/messages-canvas.ts";
+import { MESSAGES_COMPOSITION_VI } from "../../../packages/conversation-client/src/i18n/messages-composition.ts";
+import { createViewChanges } from "../../../packages/conversation-client/src/canvas/view-changes.ts";
+import { fakeView } from "../../../packages/conversation-client/test/canvas/fake-view-node.ts";
 import { createWorkspaceApi, type TextStorage, type WorkspaceApi } from "../../../packages/conversation-client/src/workspace/index.ts";
+import { GatewayError } from "../../../packages/conversation-client/src/api.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
@@ -39,7 +43,7 @@ afterEach(async () => {
 });
 
 const moment = () => new Date(clock).toISOString() as never;
-const vi_: Readonly<Record<string, string>> = { ...MESSAGES_CANVAS_VI, ...MESSAGES_CANVAS_CHANGE_VI };
+const vi_: Readonly<Record<string, string>> = { ...MESSAGES_CANVAS_VI, ...MESSAGES_CANVAS_CHANGE_VI, ...MESSAGES_COMPOSITION_VI };
 
 interface Screen {
   canvas: CanvasController;
@@ -53,10 +57,10 @@ interface Screen {
   synced(): Promise<void>;
 }
 
-function screen(name: string, storage: { tab?: TextStorage; device?: TextStorage } = {}): Screen {
+function screen(name: string, storage: { tab?: TextStorage; device?: TextStorage; views?: CanvasControllerDeps["views"] } = {}): Screen {
   const wire = { online: true };
   const latest: Screen["latest"] = { result: undefined };
-  const { tab = storageOr(() => undefined), device = storageOr(() => undefined) } = storage;
+  const { tab = storageOr(() => undefined), device = storageOr(() => undefined), views } = storage;
   const api = createWorkspaceApi(async (method, path, body) => {
     if (!wire.online) throw new TypeError("fetch failed");
     const [pathname = "", search = ""] = path.split("?");
@@ -72,7 +76,7 @@ function screen(name: string, storage: { tab?: TextStorage; device?: TextStorage
     return answer;
   });
   const canvas = createCanvasController({
-    api, clientId: `client_${name}` as WorkspaceClientId, tab, device, text: () => (key) => vi_[key] ?? key, latestResult: () => latest.result, now: () => new Date((clock += 1000)),
+    api, clientId: `client_${name}` as WorkspaceClientId, tab, device, text: () => (key) => vi_[key] ?? key, latestResult: () => latest.result, now: () => new Date((clock += 1000)), ...(views === undefined ? {} : { views }),
   });
   open.push(canvas);
   const items = () => canvas.getState().store?.scene?.items ?? [];
@@ -384,6 +388,31 @@ describe("arranging and taking it back", () => {
     expect(titled("Một").position, "only the view moves").toEqual(position);
   });
 
+  it("takes back a change made inside a view when the words came after it, and its own once that is the newer", async () => {
+    const tab = storageOr(() => undefined);
+    const changes = createViewChanges(() => tab);
+    const view = fakeView(() => changes);
+    const on = await opened("desktop", { tab, views: { changes, node: view.node } });
+    await withNotes(on, "Một");
+    view.byHand(7);
+    expect(await on.canvas.run({ kind: "canvas.undo" })).toMatch(/^Đã hoàn tác: sửa .+\.$/u);
+    expect(view.lengthOfSecondScene()).toBe(10);
+    expect(on.items(), "the canvas is as it was").toHaveLength(1);
+    expect(await on.canvas.run({ kind: "canvas.redo" })).toMatch(/^Đã làm lại: sửa .+\.$/u);
+    expect(view.lengthOfSecondScene()).toBe(7);
+
+    // Refused by the node: nothing is said to be done, and the canvas does not take something of its own back instead.
+    view.fail(new GatewayError(409, "CONFLICT", "no"));
+    await expect(on.canvas.run({ kind: "canvas.undo" })).rejects.toThrow(vi_["composition.undo.refused"]);
+    expect(on.items()).toHaveLength(1);
+    expect(view.lengthOfSecondScene()).toBe(7);
+
+    // What the canvas did after the change in the view comes first.
+    await withNotes(on, "Hai");
+    expect(await on.canvas.run({ kind: "canvas.undo" })).toBe(vi_["canvas.said.undone"]);
+    expect(view.lengthOfSecondScene()).toBe(7);
+  });
+
   it("takes nothing back on another canvas, or from words that are not its own", async () => {
     const tab = storageOr(() => undefined);
     const on = await opened("desktop", { tab });
@@ -533,7 +562,7 @@ describe("what Clark is asked to do on the canvas", () => {
     const on = await opened();
     await withNotes(on, "Một", "Hai", "Ba");
     const before = picture(on);
-    expect(await asked(on, { do: "remove", items: on.items().map((item) => item.itemId) })).toBe("Tôi đã dọn 3 thứ khỏi canvas. Nói “hoàn tác” để lấy lại.");
+    expect(await asked(on, { do: "remove", items: on.items().map((item) => item.itemId) })).toBe("Tui đã dọn 3 thứ khỏi canvas. Nói “hoàn tác” để lấy lại.");
     expect(on.items()).toEqual([]);
     // Clark's reply says what was done. The canvas only offers the way back.
     expect(on.canvas.getState().said).toMatchObject({ text: vi_["canvas.change.ok"], undoable: true });
@@ -599,7 +628,7 @@ describe("what Clark is asked to do on the canvas", () => {
       { do: "pin", items: [note] },
       { do: "remove", items: [draft] },
       { do: "view", view: "all" },
-    )).toBe("Tôi đã đổi tên “Bảng giá” thành “Ngân sách”, gom 2 thứ thành nhóm “Đi chơi”, viết một ghi chú lên canvas, ghim “mua sữa”, bỏ “Nháp” khỏi canvas và cho bạn thấy cả canvas. Nói “hoàn tác” để trở lại như cũ.");
+    )).toBe("Tui đã đổi tên “Bảng giá” thành “Ngân sách”, gom 2 thứ thành nhóm “Đi chơi”, viết một ghi chú lên canvas, ghim “mua sữa”, bỏ “Nháp” khỏi canvas và cho bạn thấy cả canvas. Nói “hoàn tác” để trở lại như cũ.");
     await on.synced();
     const after = picture(on);
     expect(titled("Ngân sách").itemId).toBe(price);
@@ -651,7 +680,7 @@ describe("what Clark is asked to do on the canvas", () => {
     expect(titled("Một").size).toEqual(size);
     canvas.pin([titled("Hai").itemId], true);
     const undoable = canvas.getState().undoable;
-    expect(await asked(on, { do: "pin", items: [titled("Hai").itemId] })).toBe("Mọi thứ trên canvas đã như vậy rồi nên tôi không đổi gì.");
+    expect(await asked(on, { do: "pin", items: [titled("Hai").itemId] })).toBe("Mọi thứ trên canvas đã như vậy rồi nên tui không đổi gì.");
     expect(canvas.getState()).toMatchObject({ undoable, said: { undoable: false } });
   });
 
@@ -672,7 +701,7 @@ describe("what Clark is asked to do on the canvas", () => {
     await withNotes(on, "Bảng giá", "Ghi chú");
     const { canvas, titled } = on;
     const price = titled("Bảng giá").itemId;
-    expect(await asked(on, { do: "open", item: price }, { do: "remove", items: [titled("Ghi chú").itemId] })).toBe("Tôi đã mở “Bảng giá” và bỏ “Ghi chú” khỏi canvas. Nói “hoàn tác” để lấy lại.");
+    expect(await asked(on, { do: "open", item: price }, { do: "remove", items: [titled("Ghi chú").itemId] })).toBe("Tui đã mở “Bảng giá” và bỏ “Ghi chú” khỏi canvas. Nói “hoàn tác” để lấy lại.");
     expect(canvas.getState().store?.view.focusItemId).toBe(price);
     expect(canvas.undo()).toBe(true);
     expect(canvas.getState().store?.view.focusItemId, "it goes on showing what was opened").toBe(price);
@@ -681,7 +710,7 @@ describe("what Clark is asked to do on the canvas", () => {
     canvas.undo();
     expect(canvas.getState().store?.view.focusItemId ?? null).toBeNull();
     for (let nearer = 0; nearer < 20; nearer += 1) canvas.zoomBy(2);
-    expect(await asked(on, { do: "pin", items: [price] }, { do: "view", view: "in" })).toBe(`Tôi đã ghim “Bảng giá”. ${vi_["canvas.problem.nearest"] ?? ""} Nói “hoàn tác” để trở lại như cũ.`);
+    expect(await asked(on, { do: "pin", items: [price] }, { do: "view", view: "in" })).toBe(`Tui đã ghim “Bảng giá”. ${vi_["canvas.problem.nearest"] ?? ""} Nói “hoàn tác” để trở lại như cũ.`);
     await expect(asked(on, { do: "view", view: "in" })).rejects.toThrow(vi_["canvas.problem.nearest"]);
   });
 });

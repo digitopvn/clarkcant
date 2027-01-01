@@ -164,8 +164,9 @@ export function readDate(cell: SavedToolCell | undefined, order: DateOrder): str
   return read.kind === "day" ? read.day : undefined;
 }
 
-const YES = new Set(["true", "yes", "có", "đúng"]);
-const NO = new Set(["false", "no", "không", "sai"]);
+// "rồi" and "chưa" are how Vietnamese answers whether something has happened yet: paid, sent, read.
+const YES = new Set(["true", "yes", "có", "đúng", "rồi"]);
+const NO = new Set(["false", "no", "không", "sai", "chưa"]);
 
 export function readBoolean(cell: SavedToolCell | undefined): boolean | undefined {
   if (typeof cell === "boolean") return cell;

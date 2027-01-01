@@ -14,6 +14,7 @@ import {
 import { InlineStatus, SegmentedControl, SettingsRow, ToggleSwitch } from "./controls/primitives.tsx";
 import type { PreferencesHandle } from "./controls/use-preferences.ts";
 import { CommandIsolationSettings } from "./CommandIsolationSettings.tsx";
+import { SavedPermissionsSettings } from "./SavedPermissionsSettings.tsx";
 import { CodingAgentCopies } from "./CodingAgentCopies.tsx";
 import { CodingAgentSettings } from "./CodingAgentSettings.tsx";
 import type { GatewayClient, RecentEffectAction } from "../api.ts";
@@ -751,6 +752,8 @@ export function ControlSettings({
       </section>
 
       <CommandIsolationSettings client={client} prefs={prefs} />
+
+      <SavedPermissionsSettings client={client} />
 
       {/*
         How much background work runs at once. Read by the node at every admission, so a choice here applies to the

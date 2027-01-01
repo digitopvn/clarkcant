@@ -5,6 +5,8 @@
 Một gói ClarkCant có một facet giao diện cách ly và không có service. Gói cho thấy cách một widget làm việc với tệp, giữ
 một tài liệu lớn trong giới hạn, tự mô tả cho Clark và áp dụng một thay đổi do Clark chọn.
 
+- **Ngôn ngữ.** Nhãn và thông báo theo ngôn ngữ của ứng dụng, tiếng Việt hoặc tiếng Anh, và đổi theo ngay. Tên trang
+  mặc định giữ ngôn ngữ lúc đặt bảng, vì công thức dùng các tên đó.
 - **Tệp.** Nhập tệp CSV hoặc TSV qua `api.artifacts.pick`; widget đọc theo từng đoạn 256 KiB và không bao giờ thấy đường
   dẫn. Xuất ghi một tệp mới qua `create`, `write`, `finalize` và `export`. XLSX không được hỗ trợ: trong mã nguồn không
   có bộ phân tích đã được thẩm định, và kiểu này không nằm trong danh sách broker tệp của host chấp nhận.

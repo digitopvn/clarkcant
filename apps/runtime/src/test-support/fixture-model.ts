@@ -55,7 +55,7 @@ import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 
 import { artifactRefFromRecord } from "../artifact-broker.ts";
-import { createAskUserQuestionTool } from "../ask-user-question.ts";
+import { createAskUserTool } from "../ask-user-question.ts";
 import { compileWidgetAction } from "../application/action-bindings.ts";
 import { capabilityInvokeDeps } from "../application/capability-invoke.ts";
 import { attachmentRefsForLastUserMessage } from "../attachments.ts";
@@ -75,6 +75,9 @@ import { checkForUpdates } from "../update-checks.ts";
 import { type ModelTurn, createModelTurn } from "../model-turn.ts";
 import { writeCurrentAlias, writeModelPool } from "../model-registry.ts";
 import { createAutomationTools } from "../automation-tools.ts";
+import { packageInstallDepsOf } from "../application/package-install.ts";
+import { queryCapabilityGraph } from "../capability-graph.ts";
+import { createRequestCapabilityTool } from "../request-capability-tool.ts";
 import { controlApp, createNodeTools, createRememberTool, createSearchDirectoryTool, type CommandToolDeps, type ControlAppDeps } from "../node-tools.ts";
 import { mediaPolicyFromEnv } from "../media-views.ts";
 import { extractPdfText } from "../pdf-text.ts";
@@ -369,6 +372,9 @@ export function controlAppFixtureCalls(text: string): Record<string, unknown>[] 
   return calls;
 }
 
+/** What the scripted frame widget's approval button (`widget cách ly xin duyệt`) asks for. */
+const ASK_APPROVAL_INTENT = "Chạy lệnh thử.";
+
 /** The reference spreadsheet package, served from the browser suite's directory like the other fixture packages. */
 const SPREADSHEET_PACKAGE_ID = "com.example.spreadsheet";
 
@@ -415,6 +421,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     dataAtStart?: () => string | undefined;
     pointedAt?: ModelTurnInput["pointedAt"];
     widgetTarget?: ModelTurnInput["widgetTarget"];
+    viewInFront?: string;
     origin?: TurnOrigin;
     personAsked?: true;
     /** The turn's interface language; the host-written parts of a scripted reply follow it. Vietnamese when absent. */
@@ -475,7 +482,8 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
           : `Fixture: viết lại đoạn host đọc được "${excerpt}".\n\`\`\`text\n${excerpt.toLocaleUpperCase("vi")}\n\`\`\``;
       return { text: reply, block: { type: "text", format: "plain", content: reply, streaming: false } };
     }
-    if (pressed !== null) {
+    // The one button whose turn is scripted further down: it asks for a command, so the host puts an approval card.
+    if (pressed !== null && (pressed[1] ?? "").trim() !== ASK_APPROVAL_INTENT) {
       const context = (input.data ?? "").split("\n").slice(1).join(" ").replace(/\s+/g, " ").trim();
       const reply =
         `Fixture: đã nhận yêu cầu từ nút "${input.text}". Việc cần làm: ${(pressed[1] ?? "").trim()}` +
@@ -725,6 +733,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
           packageId: view.packageId,
           version: nextPatch(view.version),
           sourceKind: "npm" as const,
+          source: { kind: "npm" as const, name: view.packageId, version: nextPatch(view.version) },
           lane: view.lane,
           digest: `sha256:fixture-next-${view.packageId}`,
           hostApi: { min: HOST_API_VERSION, max: HOST_API_VERSION },
@@ -746,7 +755,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     if (/hỏi tui chọn|thử hỏi tui/i.test(input.text)) {
       const interactions = deps.wiring.interactions(input.conversationId);
       if (interactions === undefined) return undefined;
-      const answer = await createAskUserQuestionTool(interactions).execute({
+      const answer = await createAskUserTool(interactions).execute({
         question: "Chọn môi trường triển khai.",
         kind: "single-choice",
         options: [
@@ -754,17 +763,18 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
           { id: "production", label: "Production" },
         ],
       });
-      const asked = answer.hostBlocks?.[0];
+      const asked = answer.hostCard;
       if (asked === undefined) {
         return { text: answer.text, block: { type: "text", format: "plain", content: answer.text, streaming: false } };
       }
       // SAFETY: the block was built by the interaction manager against the message-block union; the adapter's
       // shape is loose because it must not depend on contracts, and the node validates blocks before storing.
-      return { text: answer.text, block: asked as unknown as MessageBlock };
+      // What a model says after asking; the tool's own text is addressed to the model.
+      return { text: "Fixture: đã hỏi, lượt này kết thúc ở đây.", block: asked as unknown as MessageBlock };
     }
 
     // The turn the answer opens. Without this the request would wait for a model that is not there.
-    if (/Trả lời cho câu hỏi/i.test(input.text)) {
+    if (/Trả lời cho câu hỏi|Answer to the question/i.test(input.text)) {
       const reply = "Fixture: tui đã nhận câu trả lời và tiếp tục công việc.";
       return { text: reply, block: { type: "text", format: "plain", content: reply, streaming: false } };
     }
@@ -834,6 +844,40 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
       // adapter's shape is loose because it must not depend on contracts, and the node validates blocks
       // before they reach a transcript.
       return { text: answer.text, block: first as unknown as MessageBlock };
+    }
+
+    /*
+     * A command that reaches past this computer, through the real tool, so the card is the one the host writes: under
+     * "Guarded" it asks and offers to remember the answer. It only ever calls a closed loopback port.
+     */
+    if (/gọi ra ngoài thử/i.test(input.text)) {
+      const wired = deps.wiring.command();
+      const search = deps.wiring.search();
+      const projects = deps.wiring.projects();
+      if (wired === undefined || search === undefined || projects === undefined) return undefined;
+      const services = deps.services();
+      // What a production turn adds: the conversation a permission remembered "for this conversation" is bound to.
+      const command: CommandToolDeps = {
+        ...wired,
+        effectAudit: () => ({
+          deps: {
+            db: services.runtime.db,
+            nodeId: services.runtime.identity.nodeId,
+            newId: services.conductor.newId,
+            now: () => instantSchema.parse(new Date().toISOString()),
+          },
+          principalId: input.principal.principalId,
+          conversationId: input.conversationId,
+          messageId: input.messageId,
+        }),
+      };
+      const tool = createNodeTools({ search, projects, command, origin: () => input.origin }).find((entry) => entry.name === "run_command");
+      if (tool === undefined) return undefined;
+      const answer = await tool.execute({ command: "curl -s -X POST --max-time 2 http://127.0.0.1:9/cc-fixture", cwd: fixtureProject(deps.dataDir) });
+      const block = answer.hostCard ?? answer.hostBlocks?.[0];
+      if (block === undefined) return { text: answer.text, block: { type: "text", format: "plain", content: answer.text, streaming: false } };
+      // SAFETY: the card or receipt the tool built from the message-block union; the node validates it before storing.
+      return { text: answer.text, block: block as unknown as MessageBlock };
     }
 
     /*
@@ -1120,6 +1164,33 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
         return { text: `Fixture: đặt ${which} (không phải model thật).`, block };
       } catch (cause) {
         const reply = `Fixture không đặt được: ${cause instanceof Error ? cause.message : String(cause)}`;
+        return { text: reply, block: { type: "text", format: "plain", content: reply, streaming: false } };
+      }
+    }
+
+    /* A note, placed through the same view `show_view` uses. */
+    if (/^(?:đặt|place)\s+ghi chú$/iu.test(input.text.trim())) {
+      const services = deps.services();
+      const view = buildViewCatalog(services.conductor, undefined, () => ({
+        db: services.runtime.db,
+        nodeId: services.runtime.identity.nodeId,
+        serviceHost: services.serviceHost,
+        now: () => new Date().toISOString(),
+        newId: services.conductor.newId,
+      })).find((entry) => entry.id === "canvas.note@1");
+      if (view === undefined) return undefined;
+      try {
+        const block = await view.build({
+          props: { title: "Ghi chú họp" },
+          caption: "",
+          at: instantSchema.parse(new Date().toISOString()),
+          principal: input.principal as never,
+          messageId: input.messageId,
+          conversationId: input.conversationId,
+        });
+        return { text: "Fixture: đặt một ghi chú (không phải model thật).", block };
+      } catch (error) {
+        const reply = error instanceof Error ? error.message : String(error);
         return { text: reply, block: { type: "text", format: "plain", content: reply, streaming: false } };
       }
     }
@@ -2038,6 +2109,21 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     }
 
     /*
+     * A capability gap closed by adding a package, through the same tool a model calls: the host asks in the inbox and
+     * installs nothing until the person answers there.
+     */
+    if (/thêm khả năng vẽ biểu đồ|add a charting capability/i.test(input.text)) {
+      const tool = createRequestCapabilityTool({
+        packages: packageInstallDepsOf(deps.services()),
+        conversationId: input.conversationId,
+        findCapabilities: (ask) =>
+          queryCapabilityGraph(deps.services(), ask, () => instantSchema.parse(new Date().toISOString())),
+      });
+      const answer = await tool.execute({ need: "charts", goal: "Vẽ biểu đồ cho dự án", packageId: "com.acme.dashboard" });
+      return { text: answer.text, block: { type: "text", format: "plain", content: answer.text, streaming: false } };
+    }
+
+    /*
      * The lookup package as the real directory search lists it: from the node's directory index, through the same tool
      * a model calls, so the card shows what the listing says the package reaches before anybody presses Install.
      */
@@ -2063,6 +2149,17 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
         newId: (prefix) => `${prefix}_local_${Date.now().toString(36)}`,
       });
       const answer = await tool.execute({ query: "harbor" });
+      if (answer.hostCard === undefined) return undefined;
+      return { text: answer.text, block: answer.hostCard as unknown as MessageBlock };
+    }
+
+    /* A package listed in more than one version, as the real directory search lists it: one row, the others under it. */
+    if (/tìm gói dự báo|find the forecast package/i.test(input.text)) {
+      const tool = createSearchDirectoryTool({
+        directory: { env: process.env, dataDir: deps.services().runtime.dataDir },
+        newId: (prefix) => `${prefix}_forecast`,
+      });
+      const answer = await tool.execute({ query: "forecast" });
       if (answer.hostCard === undefined) return undefined;
       return { text: answer.text, block: answer.hostCard as unknown as MessageBlock };
     }
@@ -2160,6 +2257,16 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     if (/Lệnh đã được duyệt/i.test(input.text)) {
       const reply = "Fixture: lệnh đã chạy xong, tui đã đọc kết quả và tiếp tục công việc.";
       return { text: reply, block: { type: "text", format: "plain", content: reply, streaming: false } };
+    }
+
+    /* The turns that follow the other decisions on a card, for the same reason. */
+    const carriedOn = /Người dùng đã từ chối thao tác được đề xuất/u.test(input.text)
+        ? "Fixture: đã rõ là bạn từ chối, tui không thử lại và làm phần còn lại."
+        : /Thao tác đã được duyệt và đã thực hiện/u.test(input.text)
+          ? "Fixture: thao tác đã xong, tui tiếp tục công việc."
+          : undefined;
+    if (carriedOn !== undefined) {
+      return { text: carriedOn, block: { type: "text", format: "plain", content: carriedOn, streaming: false } };
     }
 
     /*
@@ -2666,6 +2773,8 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     }
 
     if (/widget cách ly|isolated widget/i.test(input.text)) {
+      // "xin duyệt": the widget's button asks Clark for a command the host has to ask the person about.
+      const asksApproval = /xin duyệt|asks approval/i.test(input.text);
       const definition = {
         id: "com.example.frame-widget.main@1",
         version: "0.1.0",
@@ -2700,8 +2809,11 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
         packageGeneration: `${definition.id}#fixture`,
         // A `view` operation on purpose: it is the one the M1 surface performs, so the round trip is about the
         // frame's plumbing rather than about a policy question that has its own tests.
-        proposal: { kind: "view", operation: "view.save", args: {} },
-        label: "Gửi ý định",
+        proposal: asksApproval
+          ? { kind: "agent", intent: ASK_APPROVAL_INTENT, contextRefs: [] }
+          : { kind: "view", operation: "view.save", args: {} },
+        // An `agent` button's label is the turn it starts, so this one reaches the scripted command proposal.
+        label: asksApproval ? "Chạy lệnh thử" : "Gửi ý định",
         inputSchema: {},
         allowedDataRefs: [],
         fixedConstraints: {},
@@ -2736,7 +2848,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
      * `chậm` its slow add, which a journey stops while it waits; `workflow` adds a note and then reads the list back.
      * `agent ngữ cảnh <instanceId>` asks for a summary of another widget, which the host reads from its own records.
      */
-    const placed = /^(?:đặt nút|place button)\s+(agent ngữ cảnh|view|agent|invoke|workflow|chậm)(?:\s+(\S+))?$/iu.exec(input.text.trim());
+    const placed = /^(?:đặt nút|place button)\s+(agent ngữ cảnh|view|agent|invoke|workflow|chậm|duyệt)(?:\s+(\S+))?$/iu.exec(input.text.trim());
     if (placed !== null) {
       const services = deps.services();
       const view = buildViewCatalog(services.conductor, undefined, () => ({
@@ -2756,6 +2868,13 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
               icon: "save",
               action: { kind: "view", operation: "view.save", args: {} },
             }
+          : kind === "duyệt"
+            ? {
+                label: "Chạy lệnh thử",
+                description: "Clark đề xuất một lệnh và hỏi bạn trước khi chạy.",
+                icon: "play",
+                action: { kind: "agent", intent: ASK_APPROVAL_INTENT },
+              }
           : kind === "agent"
             ? {
                 label: "Tóm tắt cuộc trò chuyện",
@@ -3035,6 +3154,28 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     }
 
     /*
+     * A tool whose result is drawn by its own MCP app. The decision to call `invoke_capability` is scripted; the tool is
+     * the real one, so the call, the app view it places and the block it hands back are the node's own.
+     */
+    if (/^(?:xem bảng đếm|show the tally)$/iu.test(input.text.trim())) {
+      const tool = createInvokeCapabilityTool({
+        deps: () => capabilityInvokeDeps(deps.services()),
+        conversationId: input.conversationId,
+        channel: () => input.channel ?? "chat",
+        origin: () => input.origin,
+        widgets: () => deps.services(),
+        messageId: () => input.messageId,
+      });
+      const answer = await tool.execute({ action: "invoke", ref: "com.example.tally.show@1", args: {} });
+      const shown = answer.hostBlocks?.[0];
+      // SAFETY: the surface block `placeMcpAppView` built in the message-block union; the node validates it before storing.
+      return {
+        text: "Fixture: tui gọi invoke_capability (không phải model thật).",
+        block: (shown ?? { type: "text", format: "plain", content: answer.text, streaming: false }) as unknown as MessageBlock,
+      };
+    }
+
+    /*
      * The agent calling the same capability the notes widget's button calls.
      *
      * The decision to call `invoke_capability` is scripted; the tool is the real one, so the gate, the policy card and
@@ -3284,7 +3425,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     // An edit said in the conversation: the call is scripted, the tool that runs it is the one a model is given.
     const viewEdit = /^sửa bản xem JSON (\{.*\})$/iu.exec(input.text.trim())?.[1];
     if (viewEdit !== undefined) {
-      const tool = createEditViewTool({ services: deps.services, conversationId: input.conversationId, widgetTarget: () => input.widgetTarget, origin: () => input.origin });
+      const tool = createEditViewTool({ services: deps.services, conversationId: input.conversationId, widgetTarget: () => input.widgetTarget, viewInFront: () => input.viewInFront, origin: () => input.origin });
       const answer = await tool.execute(JSON.parse(viewEdit) as Record<string, unknown>);
       const text = `Fixture: tui gọi edit_view (không phải model thật). ${answer.text}`;
       return { text, block: { type: "text", format: "plain", content: text, streaming: false } };

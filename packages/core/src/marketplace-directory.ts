@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -89,36 +89,75 @@ export function feedUrlProblem(raw: string): string | undefined {
   return "a directory address must use https (plain http is allowed only to this machine)";
 }
 
+/** Shown for an address whose secret parts cannot be told apart from its host and path. */
+export const UNSHOWABLE_ADDRESS = "an address that is not shown, as it may contain a password or token";
+
 /**
- * An address as it may be shown, also when it does not parse as a URL: everything from the first `?` or `#` is cut, and
- * anything up to the last `@` before that (a username, a password) is dropped, so a token in the query or the userinfo
- * is never echoed into a message, a label or a card. An address with nothing left to show is named as such.
+ * An address as it may be shown, also when it does not parse as a URL: userinfo (a username, a password) is dropped,
+ * then everything from the first `?` or `#`, so a token in either is never echoed into a message, a label or a card.
+ * An `@` after a `?` or `#` could be inside a query, or the end of a password that holds that character unencoded;
+ * cutting either way shows part of a secret under the other reading, so nothing of the address is shown.
  */
 export function redactedAddress(raw: string): string {
   const end = raw.search(/[?#]/u);
-  const withoutQuery = end === -1 ? raw : raw.slice(0, end);
-  const at = withoutQuery.lastIndexOf("@");
-  const shown = at === -1 ? withoutQuery : withoutQuery.slice(at + 1);
+  const at = raw.lastIndexOf("@");
+  if (end !== -1 && at > end) return UNSHOWABLE_ADDRESS;
+  const shown = raw.slice(at + 1, end === -1 ? raw.length : end);
   return shown === "" ? "an address with no host" : shown;
 }
 
 /**
+ * An `@` in a path may be the end of a password that holds an unencoded `/`: `https://me:12/34@host/feed` parses with
+ * `me:12` as the host. Only one that opens a scope segment (`/@scope/`) is read as part of the path; a dot in the name
+ * reads as a host.
+ */
+function mayEndUserinfo(path: string): boolean {
+  return path.replace(/\/@[^/@.:]+(?=\/)/gu, "/").includes("@");
+}
+
+/**
  * The name a person recognises for a custom feed: its host and path, without a query or userinfo that may carry anything.
- * An address with no host (it does not parse, or `user:token@host/feed` parsed as a `user:` scheme) is redacted as text.
+ * An address with no host (it does not parse, or `user:token@host/feed` parsed as a `user:` scheme) is redacted as
+ * text, and so is one with an `@` in its query or fragment: `https://me:12#rest@host/feed` parses with `me:12` as the
+ * host, which would show part of the password. Nothing is shown of one whose path has an `@` that may end userinfo.
  */
 export function feedLabel(raw: string): string {
   try {
     const url = new URL(raw);
-    if (url.host !== "") return `${url.host}${url.pathname === "/" ? "" : url.pathname}`;
+    if (url.host !== "" && !`${url.search}${url.hash}`.includes("@")) {
+      if (mayEndUserinfo(url.pathname)) return UNSHOWABLE_ADDRESS;
+      return `${url.host}${url.pathname === "/" ? "" : url.pathname}`;
+    }
   } catch {
     // Named as text below.
   }
   return redactedAddress(raw);
 }
 
-/** A stable id for a custom feed, so its cached copy is found again and never confused with another feed's. */
+function feedIdOf(text: string): string {
+  return `custom-${createHash("sha256").update(text).digest("hex").slice(0, 16)}`;
+}
+
+/**
+ * A stable id for a custom feed, from its scheme, host and path only: changing a token in the query keeps the id, so
+ * the packages installed from the feed keep taking its updates. An address that does not parse keeps the id of its text.
+ */
 export function customFeedId(url: string): string {
-  return `custom-${createHash("sha256").update(url).digest("hex").slice(0, 16)}`;
+  try {
+    const parsed = new URL(url);
+    if (parsed.host !== "") return feedIdOf(`${parsed.protocol}//${parsed.host}${parsed.pathname}`);
+  } catch {
+    // Named by its text below.
+  }
+  return feedIdOf(url);
+}
+
+/**
+ * The id that covers the whole address. Generations, approvals and copies recorded before ids left the query out carry
+ * it, and two configured feeds that differ only in their query are still told apart by it.
+ */
+export function wholeAddressFeedId(url: string): string {
+  return feedIdOf(url);
 }
 
 function errorText(cause: unknown): string {
@@ -181,9 +220,11 @@ export async function fetchDirectoryFeed(
         signal,
       });
     } catch (cause) {
+      // A network error may name the host, which is part of the secret when the address itself is not shown.
+      const detail = label === UNSHOWABLE_ADDRESS ? "" : `: ${errorText(cause)}`;
       const reason = signal.aborted
         ? `${label} did not answer within ${String(Math.round(limits.timeoutMs / 1000))} s`
-        : `could not reach ${label}: ${errorText(cause)}`;
+        : `could not reach ${label}${detail}`;
       return { ok: false, failure: "unreachable", reason };
     }
     if (response.status === 404 || response.status === 405 || response.status === 501) {
@@ -204,7 +245,7 @@ export async function fetchDirectoryFeed(
     } catch (cause) {
       const reason = signal.aborted
         ? `${label} did not finish answering within ${String(Math.round(limits.timeoutMs / 1000))} s`
-        : `the answer from ${label} broke off: ${errorText(cause)}`;
+        : `the answer from ${label} broke off${label === UNSHOWABLE_ADDRESS ? "" : `: ${errorText(cause)}`}`;
       return { ok: false, failure: "unreachable", reason };
     }
     if (!body.ok) {
@@ -406,7 +447,9 @@ export function refreshRemoteSource(
 async function runRefresh(origin: DirectoryOrigin, feedUrl: string, path: string, options: FeedRefreshOptions): Promise<void> {
   const now = options.now ?? (() => new Date());
   const cache = loadCache(path, feedUrl);
-  if (cache === undefined && options.onlyIfCached === true) return;
+  // A copy of this source fetched from an earlier address (a token since changed) is not listed, but the source is one
+  // this node has been to, so a background check fetches it again rather than going quiet.
+  if (cache === undefined && options.onlyIfCached === true && !existsSync(path)) return;
   if (cache !== undefined) {
     const age = now().getTime() - Date.parse(cache.lastAttempt.at);
     const due =

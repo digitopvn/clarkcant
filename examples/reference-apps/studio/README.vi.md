@@ -3,7 +3,8 @@
 [English](README.md) | Tiếng Việt
 
 Một package ClarkCant gồm hai trình soạn. Cả hai giữ phiên bản dưới dạng tệp trên chính node của bạn, chạy không cần
-mạng và không xin quyền nào.
+mạng và không xin quyền nào. Cả hai hiện theo
+ngôn ngữ của ứng dụng, tiếng Việt hoặc tiếng Anh, và đổi theo ngay.
 
 - **Canvas thiết kế.** Các trang gồm những khung (màn hình điện thoại, logo, poster) làm từ hình chữ nhật, hình elip,
   chữ và nút, biến thể của một khung, bình luận ghim, bảng thuộc tính, trình chiếu và xuất PNG.

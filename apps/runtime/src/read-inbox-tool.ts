@@ -7,6 +7,7 @@ import {
   redactSecrets,
 } from "@clarkcant/contracts";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
+import { refused } from "./tool-outcome.ts";
 
 /** How many notices the tool reports. The inbox keeps more; a turn needs the recent ones, not the archive. */
 const NOTICES_REPORTED = 20;
@@ -50,7 +51,7 @@ export function createReadInboxTool(read: () => InboxResponse): ToolDefinition {
         inbox = read();
       } catch {
         // The storage error stays on the node: it names tables and constraints, which is nothing a model can act on.
-        return { text: "Could not read the inbox right now. Nothing was changed; try again, or open it with control_app kind inbox.open." };
+        return refused("INBOX_UNREADABLE", "Could not read the inbox right now. Nothing was changed; try again, or open it with control_app kind inbox.open.", "Try again, or open it with control_app kind inbox.open.", true);
       }
       return { text: describeInbox(inbox) };
     },
@@ -142,12 +143,19 @@ function describeWaiting(item: WaitingItem): string {
       // Only the person approves it, in their inbox: said here so the model points there instead of trying.
       return (
         `install approval for ${oneLine(item.displayName, BODY_REPORTED)} (${item.packageId}@${item.version}, ${item.riskTier})` +
-        ` - only the user can approve or deny it, in the inbox (expires ${item.expiresAt})`
+        ` - only the user can approve or deny it, in the inbox (expires ${item.expiresAt})` +
+        (item.notLoaded === undefined ? "" : `; installing it will not load its ${item.notLoaded.join(", ")}`)
       );
     case "question":
       return (
         `question in conversation ${item.conversationId}: ${oneLine(redactSecrets(item.prompt), BODY_REPORTED)}` +
         (item.expiresAt === undefined ? "" : ` (expires ${item.expiresAt})`)
+      );
+    case "credential-request":
+      // Only the person types it, on the card: said so the model points there and never asks for the value.
+      return (
+        `secret requested in conversation ${item.conversationId}: ${oneLine(redactSecrets(item.prompt), BODY_REPORTED)}` +
+        ` - only the user can enter it, on the card (expires ${item.expiresAt})`
       );
     case "task-approval":
       return (

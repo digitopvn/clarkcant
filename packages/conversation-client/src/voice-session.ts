@@ -37,6 +37,7 @@ import {
 import type { WidgetPerformEvent } from "./frame-performs.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS } from "./i18n/messages.ts";
+import { type MediaFocus, pageMediaFocus } from "./media-focus.ts";
 import { createVoiceTurnScene } from "./voice-turn-scene.ts";
 import type { WebsiteEditSelection, WebsiteReviewSelection } from "./website-reviews.ts";
 import type { TurnScreen } from "./workspace/turn-screen.ts";
@@ -210,6 +211,7 @@ export interface StartVoiceSessionOptions {
   signal?: AbortSignal;
   events: VoiceSessionEvents;
   /** Injection points, so this module is testable without a browser. */
+  mediaFocus?: MediaFocus;
   mediaDevices?: Pick<MediaDevices, "getUserMedia">;
   createAudioContext?: (sampleRate: number) => AudioContext;
   createSocket?: (url: string) => WebSocket;
@@ -313,6 +315,9 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
   let saidAt: number | undefined;
   const events = options.events;
   const mediaDevices = options.mediaDevices ?? navigator.mediaDevices;
+  const mediaFocus = options.mediaFocus ?? pageMediaFocus;
+  /** Gives the microphone back to the page. Set for as long as this session captures or is about to. */
+  let releaseMicrophone: (() => void) | undefined;
   const createAudioContext =
     options.createAudioContext ?? ((sampleRate: number): AudioContext => new AudioContext({ sampleRate }));
   const createSocket = options.createSocket ?? ((url: string): WebSocket => new WebSocket(url));
@@ -428,6 +433,8 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     capture = undefined;
     for (const track of stream?.getTracks() ?? []) track.stop();
     stream = undefined;
+    releaseMicrophone?.();
+    releaseMicrophone = undefined;
   };
 
   let abortSession: (() => void) | undefined;
@@ -791,6 +798,9 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
   let willRecord = false;
 
   async function beginCapture(onDeviceLost: () => void): Promise<void> {
+    // Taken before the device is asked for, so what else was capturing has stopped by then.
+    const taken = mediaFocus.takeMicrophone({ owner: "assistant-voice", stop: () => void closeSession(0) });
+    if (taken.ok) releaseMicrophone = taken.release;
     try {
       stream = await mediaDevices.getUserMedia({
         audio: {

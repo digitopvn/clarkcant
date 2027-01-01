@@ -101,6 +101,15 @@ export function listOwnedJobs(db: Database, owner: JobOwner, limit: number): Job
   ).map(fromRow);
 }
 
+/** The newest jobs one owner has in one conversation, newest first. */
+export function listConversationJobs(db: Database, ownerPrincipalId: string, conversationId: string, limit: number): JobRecord[] {
+  return allRows<JobRow>(
+    db,
+    "SELECT * FROM jobs WHERE owner_principal_id = ? AND conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+    ownerPrincipalId, conversationId, Math.max(0, Math.floor(limit)),
+  ).map(fromRow);
+}
+
 export function listOpenJobs(db: Database, nodeId: string, excludeBootId?: string): JobRecord[] {
   return allRows<JobRow>(
     db,

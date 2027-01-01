@@ -32,6 +32,7 @@ import {
   timeLeft,
   updateFailureReason,
   waitingKey,
+  waitingWithoutCard,
 } from "../src/inbox/inbox-model.ts";
 
 /** A refusal from the node as the client throws it: the code apart from the sentence. */
@@ -155,7 +156,7 @@ describe("a quieted kind, in words", () => {
       "Việc tự động “Dọn repo A” — mức cảnh báo",
     );
     expect(words({ ...base, sourceKind: "automation", severity: "warning", scope: "source:github:acme/x", scopeLabel: "acme/x" })).toBe(
-      "Nguồn tín hiệu “acme/x” — mức cảnh báo",
+      "Nguồn sự kiện “acme/x” — mức cảnh báo",
     );
     expect(words({ ...base, sourceKind: "package", category: "update", severity: "info", scope: "package:demo", scopeLabel: "demo" })).toBe(
       "Gói “demo” — mức thông tin",
@@ -464,5 +465,29 @@ describe("a notice's details, as Copy details writes them", () => {
     expect(text).toBe(
       ["Thông báo: Nhắc việc đã chạy", "Nguồn: Việc nền · Kết quả", "Mức độ: Thành công", `Thời điểm: ${READ_AT}`, "Về: Việc tự động · intent_1"].join("\n"),
     );
+  });
+});
+describe("what waits here without a card", () => {
+  const instant = "2026-10-01T00:00:00.000Z" as Instant;
+  const question = (questionId: string, conversationId: string): WaitingItem =>
+    ({ kind: "question", questionId, conversationId, prompt: "?", requestedAt: instant });
+  const command = { kind: "command-approval", approvalId: "appr_1", conversationId: "conv_a" } as unknown as WaitingItem;
+
+  it("names a question or a command approval of this conversation that no held message carries", () => {
+    expect(waitingWithoutCard([question("q_1", "conv_a"), command], "conv_a", [])).toEqual(["question:q_1", "command-approval:appr_1"]);
+  });
+
+  it("names nothing once the card is held, or for another conversation", () => {
+    const messages = [{ blocks: [{ type: "question-card", questionId: "q_1" }, { type: "approval-card", approvalId: "appr_1" }] }];
+    expect(waitingWithoutCard([question("q_1", "conv_a"), command], "conv_a", messages)).toEqual([]);
+    expect(waitingWithoutCard([question("q_2", "conv_b")], "conv_a", [])).toEqual([]);
+  });
+
+  it("names nothing for what has no card in a conversation", () => {
+    const others = [
+      { kind: "task-approval", approvalId: "appr_2", conversationId: "conv_a" },
+      { kind: "install-approval", approvalId: "appr_3" },
+    ] as unknown as WaitingItem[];
+    expect(waitingWithoutCard(others, "conv_a", [])).toEqual([]);
   });
 });

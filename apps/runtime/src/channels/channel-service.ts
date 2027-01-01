@@ -1,4 +1,5 @@
 import type { ChannelDelivery, ChannelEvent, Instant } from "@clarkcant/contracts";
+import { coalescedTurnCount } from "@clarkcant/core";
 import { type ChannelInputRecord, channelInputsInState, getChannelBinding, updateChannelInput } from "@clarkcant/storage";
 
 import { ownerHostText } from "../host-text.ts";
@@ -109,10 +110,12 @@ export function startChannelService(
         nextDueMs = nextDueMs === undefined ? dueMs : Math.min(nextDueMs, dueMs);
         continue;
       }
+      // What does not fit whole in one turn stays queued, and is the next turn's.
+      const carried = coalescedTurnCount(group.events);
       due.push({
         binding,
-        inputs: group.inputs,
-        events: group.events,
+        inputs: group.inputs.slice(0, carried),
+        events: group.events.slice(0, carried),
         actorPrincipalId: actorPrincipalFor(routing, binding.connectionRef, firstEvent),
       });
     }

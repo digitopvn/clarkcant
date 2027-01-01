@@ -1,11 +1,12 @@
 import { type AppIntentConfirmationFailure, type AppIntentLocale, type CompositionOperation, type EffectCategory, nowInstant, type WebsiteEditOutcome, type WebsiteShotEdit } from "@clarkcant/contracts";
 import type { ConfinementGap } from "@clarkcant/execution-supervisor";
-import type { Database, DataFolderProblem } from "@clarkcant/storage";
+import type { Database, DataFolderProblem, EndedRunStatus } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { UPDATE_WITHOUT_BACKUP } from "./data-commands.ts";
 import { KEPT_BECAUSE, type KeptBecause, type PeerAnswer } from "./peer-answers.ts";
 import type { ReadmeDraftFailure } from "./readme-draft-failure.ts";
+import type { FramePress } from "./application/widget-frame-calls.ts";
 
 /** What kept a channel reply from being sent, so the sentence names the cause and the fix that matches it. */
 export type ChannelNotSentCause =
@@ -15,6 +16,9 @@ export type ChannelNotSentCause =
   | { kind: "policy" }
   | { kind: "provider" }
   | { kind: "ledger" };
+
+/** Why a channel copy of a run's result did not certainly reach the channel. */
+export type DeliveryProblem = "not-sent" | "policy" | "unknown" | "unknown-unrecorded" | "stale" | "rate";
 
 /** Where a signal came from, in the parts a sentence names. */
 export type SignalOrigin =
@@ -61,7 +65,7 @@ export interface HostText {
     templateSummary: (title: string, completed: number, pending: number) => string;
     agendaSummary: (events: number) => string;
     layoutTitle: string;
-    bindings: { periodChange: string; dateSelect: string; viewSave: string; stateEvent: string; data: Record<CompositionOperation, string> };
+    bindings: { periodChange: string; dateSelect: string; viewSave: string; stateEvent: string; chartView: string; documentPage: string; data: Record<CompositionOperation, string> };
   };
   /** Background work: what the conversation and the inbox are told as one runs, ends or is refused. */
   background: {
@@ -120,6 +124,8 @@ export interface HostText {
     workAmbiguous: string;
     workStopFailed: string;
     approvalExpired: string;
+    /** The work a task was waiting to be allowed to do changed while it waited. */
+    approvalOutdated: string;
     approvalDenied: string;
     approvalRerunning: string;
     /** Approved, and started once the task that uses the same executor has ended. */
@@ -151,6 +157,9 @@ export interface HostText {
     refused: (summary: string, because: string, refusal: string) => string;
     refusedTitle: string;
     notStartedTitle: string;
+    /** A run that came due while an emergency stop was holding new work back. */
+    heldByStop: (summary: string, because: string) => string;
+    heldByStopTitle: string;
     /** The error itself goes to the node's log and the run's record, never into this sentence. */
     notStarted: (summary: string | undefined, because: string) => string;
     remind: (summary: string, message: string) => string;
@@ -158,6 +167,7 @@ export interface HostText {
     parkedTitle: string;
     /** Why a run waits: nothing here can run the capability it needs yet. */
     waitingForCapability: string;
+    widened: (what: string) => string;
     scheduledWait: Record<import("./scheduled-project.ts").ScheduledWait, string>;
     /** Why a run is refused: the folder it would work in cannot be checked, or is a clone of another repository. */
     noOriginRemote: (path: string, repository: string) => string;
@@ -273,6 +283,10 @@ export interface HostText {
    * a parked task gives, and the label of the receipt an approved command or capability call writes.
    */
   approvals: {
+    credential: {
+      saved: (names: string) => string;
+      expired: (names: string) => string;
+    };
     /** An effect category as a person reads it, for a capability that has no summary of its own. */
     effectCategory: Record<EffectCategory, string>;
     /** What a task needs approval for when its capability says nothing more than its effect category. */
@@ -283,10 +297,18 @@ export interface HostText {
     browserTask: (hosts: string, request: string) => string;
     /** A package capability call the card asks about. */
     capabilityCall: (summary: string, ref: string) => string;
+    /** The same, asked by a widget's own frame: which widget, and what press inside it stood behind the call. */
+    widgetCapabilityCall: (summary: string, ref: string, widget: { name: string; packageId?: string }, press: FramePress) => string;
     /** A command the card asks about; the folder's provenance and the model's reason follow it. */
     commandCard: (cwd: string) => string;
     /** The same, for a command whose folder is made first. */
     commandCardNewFolder: (cwd: string) => string;
+    /** The secret a command is given, by name, on the card that asks to run it. */
+    commandSecret: (name: string, variable: string) => string;
+    /** The receipt for an approval that was used and ran nothing; `code` says which check stopped it. */
+    approvedNotRun: (code: string) => string;
+    /** The receipt for an approval whose operation broke off part-way, so its result is not known. */
+    approvedUnfinished: string;
     /**
      * How far a command reaches beyond its project, said on the card that asks for it: what it covers, that it is this one
      * command, and that it ends with it. Follows the card's first sentence.
@@ -319,6 +341,8 @@ export interface HostText {
     isolationAlreadyAsked: string;
     /** The line left where the person answered it for good. */
     isolationRemembered: string;
+    /** The line left where the person asked for an answer to be remembered. */
+    permissionRemembered: (scope: "session" | "standing") => string;
     /** A command's stderr when isolation worked for this node and then did not for this command. */
     isolationFailed: string;
     /** Names a file a command left in its private home folder, which goes with the command; the name follows. */
@@ -339,6 +363,8 @@ export interface HostText {
     commandVerdict: (command: string, ended: "stopped" | "timed-out" | "exited", exitCode: number | null, durationMs: number) => string;
     /** A package install the card asks about; the risk tier is the lane's own identifier. */
     installCard: (name: string, version: string, riskTier: string) => string;
+    /** Turning on the parts of an installed version that its install left out; `parts` are their kinds. */
+    turnOnPartsCard: (name: string, version: string, parts: string, riskTier: string) => string;
     /** A widget dev session asking to run the package being developed, updating as its files change within this reach. */
     devSessionCard: (name: string, version: string, riskTier: string) => string;
     /**
@@ -373,6 +399,8 @@ export interface HostText {
    * The start screen's suggestions. `label` is the chip, `text` what pressing it sends, `source` the line under it.
    * `recency` is how long ago, in words computed from the instant.
    */
+  /** The reply to typed words that ask to pin what was last shown. */
+  pinWords: { pinned: string; already: string; full: string };
   suggestions: {
     recency: { unknown: string; today: string; yesterday: string; thisWeek: string; earlier: string };
     /** What a "continue this" offer puts in front of the task's goal. */
@@ -415,6 +443,12 @@ export interface HostText {
     /** The copy failed after its work, and the process is the container's own, which is started again the moment it ends. */
     waitingBeforeRetry: (minutes: number) => string;
   };
+  /** A standing request's run, told to a channel its envelope names, and what is said here when that fails. */
+  delivery: {
+    message: (status: EndedRunStatus, summary: string) => string;
+    problemTitle: string;
+    problem: (provider: string, summary: string, problem: DeliveryProblem, count: number) => string;
+  };
   /** What the host says in a conversation about a channel bound to it: a reply it did not send, a message it lost. */
   channels: {
     /** A reply that stayed here and did not reach the channel, worded by what actually stopped it. */
@@ -436,14 +470,11 @@ export interface HostText {
     /** The receipt when the owner refuses such a call. */
     toolRefused: string;
     /** The receipt when an approved call could not be carried on (the binding or the payload changed). */
-    toolApprovedNotRun: (why: "call-changed" | "chat-gone") => string;
+    toolApprovedNotRun: (why: "call-changed" | "chat-gone" | "stopped") => string;
     /** The host-written line the turn after an approval answers. */
     toolApprovedLine: string;
-  };
-  /** The Tools tab: the agent's own tools, which this node did not define, and the note under them. */
-  toolsTab: {
-    agentTools: Readonly<Record<"read" | "write" | "edit" | "bash", { label: string; description: string }>>;
-    agentNote: string;
+    /** A press refused because a turn for someone who is not the owner drew the widget. */
+    buttonRefused: string;
   };
 }
 
@@ -497,12 +528,17 @@ export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   allow_peer_tasks: "Let another machine run work here",
   ask_user: "Ask the user a question",
   ask_user_question: "Ask the user a question",
+  read_memory: "Look up what is remembered",
+  forget_memory: "Forget a note",
+  read_job: "Check a package job",
   control_app: "Control the app",
   create_automation: "Create an automation",
   develop_widget: "Develop a widget from a folder",
   edit_view: "Change a view",
   find_project: "Find the project folder",
   find_runtime: "Find what is running",
+  find_capabilities: "Find what could help",
+  request_capability: "Ask to add a package",
   inspect_ui: "Look at the interface",
   invoke_capability: "Use something a package offers",
   list_automations: "View automations",
@@ -567,11 +603,11 @@ const sizeWords = (bytes: number, locale: AppIntentLocale): string =>
 const VI: HostText = {
   captures: {
     protectedShot: (handback) =>
-      `Dashboard cần chính bạn đăng nhập nên tôi không tự mở. Hãy bấm “Thêm ảnh dashboard” trong bản xem trước${handback ? " hoặc xác nhận ở cửa sổ dòng lệnh của máy này" : ""}. Bỏ qua bước này thì các ảnh kia vẫn dùng được.`,
+      `Dashboard cần chính bạn đăng nhập nên tui không tự mở. Hãy bấm “Thêm ảnh dashboard” trong bản xem trước${handback ? " hoặc xác nhận ở cửa sổ dòng lệnh của máy này" : ""}. Bỏ qua bước này thì các ảnh kia vẫn dùng được.`,
     shotEdits: {
       clarify: "Bạn muốn đổi gì? Hãy nói số của ảnh, ví dụ “đổi chỗ ảnh 1 và ảnh 2” hoặc “bỏ ảnh 2”.",
-      unmatched: "Tôi chưa xác định được bộ ảnh nào đang mở. Bạn hãy dùng các nút ở bản xem trước, hoặc mở bản xem trước rồi bật lại mic.",
-      unconfirmed: "Tôi chưa xác nhận được thay đổi. Hãy xem lại bản xem trước rồi hãy thử tiếp.",
+      unmatched: "Tui chưa xác định được bộ ảnh nào đang mở. Bạn hãy dùng các nút ở bản xem trước, hoặc mở bản xem trước rồi bật lại mic.",
+      unconfirmed: "Tui chưa xác nhận được thay đổi. Hãy xem lại bản xem trước rồi hãy thử tiếp.",
       outcome: (edit, outcome, count) => {
         const asked = edit === "undo" ? [] : "omit" in edit ? [edit.omit] : "restore" in edit ? [edit.restore] : edit.swap;
         const names = { home: "trang chủ", guide: "trang hướng dẫn", pricing: "trang giá", dashboard: "dashboard" };
@@ -582,15 +618,15 @@ const VI: HostText = {
             if ("restore" in edit) return "Đã lấy lại ảnh.";
             return "omit" in edit ? `Đã bỏ ảnh ${named(edit.omit)}.` : `Đã đổi chỗ ảnh ${named(edit.swap[0])} và ảnh ${named(edit.swap[1])}.`;
           case "missing": {
-            if (edit !== "undo" && "restore" in edit) return "Tôi không rõ bạn muốn lấy lại ảnh nào. Hãy nói tên trang, ví dụ “lấy lại ảnh trang chủ”.";
+            if (edit !== "undo" && "restore" in edit) return "Tui không rõ bạn muốn lấy lại ảnh nào. Hãy nói tên trang, ví dụ “lấy lại ảnh trang chủ”.";
             const page = asked.find((ref) => typeof ref === "string");
-            if (page) return `Bộ này không có ảnh ${named(page)}. Tôi chưa đổi gì.`;
-            return `Không có ảnh số ${asked.find((ref) => typeof ref === "number" && ref > count) ?? asked[0]}. Bộ này có ${count} ảnh, tôi chưa đổi gì.`;
+            if (page) return `Bộ này không có ảnh ${named(page)}. Tui chưa đổi gì.`;
+            return `Không có ảnh số ${asked.find((ref) => typeof ref === "number" && ref > count) ?? asked[0]}. Bộ này có ${count} ảnh, tui chưa đổi gì.`;
           }
-          case "last": return "Đây là ảnh cuối cùng của bộ này nên tôi không bỏ. Tôi chưa đổi gì.";
-          case "present": return "Ảnh đó vẫn đang ở trong bộ. Tôi chưa đổi gì.";
+          case "last": return "Đây là ảnh cuối cùng của bộ này nên tui không bỏ. Tui chưa đổi gì.";
+          case "present": return "Ảnh đó vẫn đang ở trong bộ. Tui chưa đổi gì.";
           case "nothing": return edit !== "undo" && "restore" in edit ? "Chưa bỏ ảnh nào khỏi bộ này." : "Không có thay đổi nào để hoàn tác.";
-          case "unavailable": return "Bộ ảnh này không còn dùng được. Tôi chưa đổi gì.";
+          case "unavailable": return "Bộ ảnh này không còn dùng được. Tui chưa đổi gì.";
         }
       },
     },
@@ -628,6 +664,8 @@ const VI: HostText = {
       dateSelect: "Chọn ngày",
       viewSave: "Lưu bản xem",
       stateEvent: "Cập nhật trạng thái bề mặt",
+      chartView: "Giữ cách xem biểu đồ",
+      documentPage: "Giữ trang đang đọc",
       data: {
         "data.edit": "Ghi một chỉnh sửa vào các dòng của bề mặt",
         "data.propose": "Ghi một đề xuất chờ duyệt vào bề mặt",
@@ -718,6 +756,7 @@ const VI: HostText = {
     workNotFound: "Không tìm thấy việc có mã này trên máy này.",
     workAmbiguous: "Nhiều việc có cùng mã. Chưa gửi yêu cầu dừng. Hãy kiểm tra lại danh sách việc đang chạy.",
     workStopFailed: "Chưa thể xác nhận yêu cầu dừng. Hãy kiểm tra trạng thái hiện tại trước khi thử lại.",
+    approvalOutdated: "Việc này đã được đổi, tạm dừng hoặc xoá trong lúc chờ duyệt, nên lần duyệt này không còn đúng và việc đã dừng, không chạy gì. Lần chạy sau sẽ hỏi lại.",
     approvalExpired: "Yêu cầu duyệt đã hết hạn trước khi được quyết định, nên việc này đã dừng và không chạy gì. Bạn có thể yêu cầu lại.",
     approvalDenied: "Đã từ chối. Việc này đã dừng và không chạy gì.",
     approvalRerunning: "Đã duyệt. Việc này đang được chạy lại với quyền vừa cấp.",
@@ -757,11 +796,11 @@ const VI: HostText = {
       `Việc “${goal}” đang chạy thì Clark khởi động lại, nên kết quả của nó chưa rõ. Tui đã ghi việc này là “chưa rõ kết quả” và sẽ không tự chạy lại; hãy kiểm tra hoặc yêu cầu đối chiếu trước khi chạy tiếp.`,
   },
   automation: {
-    anySignal: "một tín hiệu",
+    anySignal: "một sự kiện",
     timer: "đến giờ đã hẹn",
     signal: (origin) => {
       if (origin.from === "webhook") return `tin mới từ nguồn “${origin.source}”`;
-      if (origin.from === "other") return "một tín hiệu mới";
+      if (origin.from === "other") return "một sự kiện mới";
       const thing = {
         issue: "issue", pull_request: "pull request", issue_comment: "bình luận ở issue", pull_request_review_comment: "bình luận rà soát",
         workflow_run: "lượt chạy workflow", check_suite: "lượt kiểm tra",
@@ -772,6 +811,9 @@ const VI: HostText = {
     refused: (summary, because, refusal) => `Việc tự động "${summary}" không chạy cho ${because}: ${refusal}.`,
     refusedTitle: "Việc tự động bị từ chối",
     notStartedTitle: "Việc tự động không bắt đầu được",
+    heldByStop: (summary, because) =>
+      `Việc tự động "${summary}" không chạy cho ${because} vì bạn đã dừng mọi việc và chưa cho chạy lại. Lần này sẽ không chạy bù; việc tự động vẫn được giữ nguyên.`,
+    heldByStopTitle: "Việc tự động bị giữ vì đang dừng",
     notStarted: (summary, because) =>
       summary === undefined
         ? `Lần chạy cho ${because} không bắt đầu được vì có lỗi. Lần này sẽ không chạy lại.`
@@ -780,6 +822,7 @@ const VI: HostText = {
     parked: (summary, because, reason) =>
       `Việc tự động "${summary}" đã khớp ${because}, nhưng đang chờ: ${reason}. Nó sẽ tiếp tục khi có thứ chạy được nó.`,
     parkedTitle: "Việc tự động đang chờ",
+    widened: (what) => `lượt này sẽ dùng quá những gì việc tự động được cho: ${what}`,
     waitingForCapability: "máy này chưa có thứ làm được loại việc này, hãy cài hoặc bật gói phù hợp",
     scheduledWait: {
       scope: "hãy kiểm tra lịch và quyền đọc, ghi cục bộ cho một kho mã",
@@ -795,8 +838,8 @@ const VI: HostText = {
     noLiveGrant: (machine) => `không còn quyền nào đang hiệu lực cho phép ${machine} chạy việc này; hãy nhờ Clark thiết lập lại`,
     started: (summary, because, peer) =>
       `Việc tự động "${summary}" bắt đầu vì ${because} và đang chạy trên ${peer ?? "máy này"}.`,
-    deadSignalTitle: "Một tín hiệu không xử lý được",
-    deadSignal: (what) => `Clark nhận được ${what} nhưng thử nhiều lần vẫn không xử lý được. Tín hiệu được giữ lại và chưa có gì được chạy.`,
+    deadSignalTitle: "Có một sự kiện không xử lý được",
+    deadSignal: (what) => `Clark nhận được ${what} nhưng thử nhiều lần vẫn không xử lý được. Sự kiện được giữ lại và chưa có gì được chạy.`,
   },
   toolLabel: (_name, label) => label,
   questions: {
@@ -899,6 +942,10 @@ const VI: HostText = {
     queryTooLong: (most) => `Chuỗi tìm trên cả máy dài tối đa ${String(most)} ký tự. Chưa tìm gì cả; hãy rút ngắn rồi thử lại.`,
   },
   approvals: {
+    credential: {
+      saved: (names) => `Đã lưu khoá “${names}”. Giá trị không nằm trong cuộc trò chuyện.`,
+      expired: (names) => `Yêu cầu nhập khoá “${names}” đã hết hạn, chưa có gì được lưu từ thẻ này.`,
+    },
     effectCategory: VI_EFFECT_CATEGORY,
     categoryEffect: (category) => `một thao tác ${VI_EFFECT_CATEGORY[category]}`,
     needsApproval: (effect) =>
@@ -906,8 +953,15 @@ const VI: HostText = {
       `nếu được duyệt việc sẽ tiếp tục, nếu bị từ chối hoặc hết hạn thì việc sẽ dừng hẳn.`,
     browserTask: (hosts, request) => `dùng trình duyệt trên ${hosts} cho việc “${request}”`,
     capabilityCall: (summary, ref) => `Gọi ${summary} (${ref})`,
+    widgetCapabilityCall: (summary, ref, widget, press) =>
+      `Gọi ${summary} (${ref}): mã của widget “${widget.name}”${widget.packageId === undefined ? "" : ` (gói ${widget.packageId})`} yêu cầu ${
+        press === "fresh" ? "sau một lần bấm bên trong widget" : press === "used" ? "sau một lần bấm bên trong widget mà một thao tác khác đã dùng" : "khi không có lần bấm nào bên trong widget"
+      }`,
     commandCard: (cwd) => `Chạy một lệnh trong ${cwd}`,
     commandCardNewFolder: (cwd) => `Tạo thư mục ${cwd} rồi chạy một lệnh trong đó`,
+    commandSecret: (name, variable) => `Lệnh được đưa khoá “${name}” qua biến môi trường ${variable}; giá trị của khoá không hiện ra ở đâu.`,
+    approvedNotRun: (code) => `Đã duyệt, nhưng không có gì được thực hiện (${code}). Hãy yêu cầu lại nếu bạn vẫn muốn làm việc này.`,
+    approvedUnfinished: "Đã duyệt, nhưng việc này bị ngắt giữa chừng nên chưa rõ kết quả. Hãy kiểm tra trước khi yêu cầu lại.",
     commandReach: {
       alsoRead: (folders) => `Riêng lệnh này còn được đọc: ${folders.join(", ")}. Quyền này hết khi lệnh kết thúc.`,
       wholeMachine:
@@ -941,6 +995,10 @@ const VI: HostText = {
       "và họ chưa trả lời. Đừng gọi thêm lệnh trong lượt này. Khi họ duyệt thẻ đó, cuộc trò chuyện tự tiếp tục và bạn đề xuất lại lệnh này.",
     isolationRemembered:
       "Từ giờ Clark chạy lệnh trên máy này mà không hỏi lại về việc cô lập. Bạn đổi lại được trong Cài đặt → Kiểm soát.",
+    permissionRemembered: (scope) =>
+      (scope === "session"
+        ? "Đã ghi nhớ quyền này cho cuộc trò chuyện này, tối đa 12 giờ."
+        : "Đã ghi nhớ quyền này.") + " Bạn thu hồi được bằng /policy hoặc trong Cài đặt → Kiểm soát.",
     isolationFailed: "máy này không cô lập được lệnh trong thư mục dự án như đã định, nên không có gì được chạy",
     strayHomeFile: "Lưu ý: lệnh đã ghi vào thư mục home riêng của nó, và tệp này không được giữ lại:",
     terminalScope: (project) =>
@@ -962,6 +1020,7 @@ const VI: HostText = {
             : `thoát với mã ${exitCode ?? "không rõ"} sau ${durationMs} ms`
       }.`,
     installCard: (name, version, riskTier) => `cài ${name} ${version} (${riskTier})`,
+    turnOnPartsCard: (name, version, parts, riskTier) => `bật phần mới của ${name} ${version}: ${parts} (${riskTier})`,
     devSessionCard: (name, version, riskTier) =>
       `chạy ${name} ${version} từ thư mục đang phát triển, tự cập nhật khi mã thay đổi trong cùng phạm vi truy cập (${riskTier})`,
     devSessionWidened: (name, generation, added) =>
@@ -1005,6 +1064,11 @@ const VI: HostText = {
       disabled: (name, project) => `Đã tắt hướng dẫn của gói ${name} cho dự án ${project}; từ lượt sau không còn nêu nữa`,
     },
   },
+  pinWords: {
+    pinned: "Ghim rồi nhé. Muốn bỏ thì bấm \"Bỏ ghim\" ở khung đã ghim.",
+    already: "Cái này đã được ghim rồi nên không có gì thay đổi.",
+    full: "Cuộc trò chuyện này đã ghim đủ số lượng cho phép nên chưa ghim thêm. Hãy bỏ ghim một mục rồi thử lại.",
+  },
   suggestions: {
     recency: { unknown: "gần đây", today: "hôm nay", yesterday: "hôm qua", thisWeek: "trong tuần này", earlier: "trước đó" },
     continuePrefix: "Tiếp tục việc: ",
@@ -1028,7 +1092,7 @@ const VI: HostText = {
       CONFIRMATION_EXPIRED: "Lời xác nhận đã quá hạn. Bạn nói lại câu lệnh nhé.",
       CONFIRMATION_ALREADY_USED: "Lời xác nhận này đã được dùng rồi.",
     },
-    declined: "Tôi đã bỏ qua câu lệnh đó.",
+    declined: "Tui đã bỏ qua câu lệnh đó.",
   },
   startup: {
     dataIsNewer: ({ dataDir, found, supported }) =>
@@ -1064,6 +1128,36 @@ const VI: HostText = {
       }
     },
   },
+  delivery: {
+    message: (status, summary) => {
+      const said = {
+        succeeded: "đã xong",
+        failed: "thất bại",
+        uncertain: "đã dừng mà không rõ kết quả",
+        "needs-input": "đang chờ bạn",
+        reminded: "đến giờ nhắc",
+      }[status];
+      return `Clark — ${summary === "" ? "một việc tự động" : `“${summary}”`} ${said}. Mở ClarkCant để xem.`;
+    },
+    problemTitle: "Chưa báo được sang kênh",
+    problem: (provider, summary, problem, count) => {
+      const about = `Báo cáo của “${summary}” sang ${provider}`;
+      switch (problem) {
+        case "not-sent":
+          return `${about} chưa gửi được dù Clark đã thử lại vài lần. Kết quả vẫn ở đây; hãy kiểm tra kết nối ${provider}.`;
+        case "policy":
+          return `${about} chưa được gửi vì cài đặt của bạn. Kết quả vẫn ở đây; đổi trong Cài đặt → Kiểm soát nếu muốn gửi.`;
+        case "unknown":
+          return `${about} đã được giao đi nhưng không có xác nhận, nên không rõ đã tới chưa. Clark không gửi lại; hộp thư sẽ hỏi bạn.`;
+        case "rate":
+          return `“${summary}” chạy quá nhiều lần nên Clark tạm không gửi sang ${provider}: tối đa 10 tin mỗi giờ. Các tin vượt mức bị bỏ; kết quả vẫn ở đây.`;
+        case "stale":
+          return `${String(count)} kết quả của “${summary}” không được gửi sang ${provider} vì đã kết thúc quá 24 giờ. Kết quả vẫn ở đây.`;
+        case "unknown-unrecorded":
+          return `${about} đã được giao đi nhưng không có xác nhận, và Clark không ghi lại được điều đó. Clark không gửi lại; bạn kiểm tra trên ${provider} giúp nhé.`;
+      }
+    },
+  },
   channels: {
     replyNotSent: (provider, cause) => {
       const kept = "Câu trả lời vẫn ở đây.";
@@ -1093,20 +1187,13 @@ const VI: HostText = {
         : `Một tin nhắn từ ${provider} đến ngay trước khi Clark dừng và chưa được trả lời. Tin nhắn vẫn ở đây; Clark không trả lời lại hai lần.`,
     dropped: (provider, count) =>
       `${String(count)} tin nhắn cũ từ ${provider} bị bỏ qua vì đến quá dồn dập; Clark trả lời những tin mới nhất.`,
-    toolCard: (provider, label, tool) => `Một người không phải bạn trên ${provider} nhờ Clark dùng “${label}” (${tool})`,
+    toolCard: (provider, label, tool) => `Một người không phải bạn trên ${provider} nhờ Clark dùng “${label}” (${tool}). Nếu duyệt, câu trả lời sẽ được gửi lại vào cuộc trò chuyện đó.`,
     toolRefused: "Đã từ chối: việc người gửi trên kênh nhờ không được làm. Không có gì được chạy.",
     toolApprovedNotRun: (why) =>
-      `Đã duyệt, nhưng không làm được vì ${why === "call-changed" ? "yêu cầu đã đổi sau khi được hiện ra" : "cuộc trò chuyện đã gửi yêu cầu không còn được kết nối"}. Không có gì được chạy.`,
+      `Đã duyệt, nhưng không làm được vì ${why === "call-changed" ? "yêu cầu đã đổi sau khi được hiện ra" : why === "stopped" ? "mọi thứ đang được dừng khẩn cấp" : "cuộc trò chuyện đã gửi yêu cầu không còn được kết nối"}. Không có gì được chạy.`,
     toolApprovedLine: "Chủ của Clark đã duyệt việc người gửi nhờ.",
-  },
-  toolsTab: {
-    agentTools: {
-      read: { label: "Đọc tệp", description: "Đọc nội dung một tệp trong thư mục làm việc." },
-      write: { label: "Ghi tệp", description: "Tạo hoặc thay thế một tệp." },
-      edit: { label: "Sửa tệp", description: "Thay một đoạn chính xác trong tệp." },
-      bash: { label: "Chạy lệnh", description: "Chạy một lệnh shell trong thư mục làm việc." },
-    },
-    agentNote: "Công cụ có sẵn của bộ máy trả lời (Pi). Tiện ích mà nó tự nạp thêm thì không liệt kê ở đây.",
+    buttonRefused:
+      "Nút này do một người không phải bạn nhờ tạo trên kênh, nên nó không chạy trực tiếp được. Không có gì được chạy. Hãy nhờ Clark làm nếu bạn muốn.",
   },
 };
 
@@ -1177,6 +1264,8 @@ const EN: HostText = {
       dateSelect: "Pick a day",
       viewSave: "Save this view",
       stateEvent: "Update the surface's state",
+      chartView: "Keep how the chart is viewed",
+      documentPage: "Keep the page being read",
       data: {
         "data.edit": "Write an edit into the surface's rows",
         "data.propose": "Write a proposal that waits on the surface",
@@ -1275,6 +1364,7 @@ const EN: HostText = {
     workNotFound: "No work with this ID was found on this computer.",
     workAmbiguous: "More than one item has this ID. No stop was sent. Check the current work list.",
     workStopFailed: "Could not confirm the stop request. Check the current status before trying again.",
+    approvalOutdated: "What this work was for was changed, paused or removed while it waited, so that approval no longer fits and the task stopped without running anything. The next run asks again.",
     approvalExpired: "The approval request expired before anyone decided, so this stopped and nothing ran. You can ask again.",
     approvalDenied: "Denied. This stopped and nothing ran.",
     approvalRerunning: "Approved. This is running again with the permission just granted.",
@@ -1314,11 +1404,11 @@ const EN: HostText = {
       `Clark restarted while task “${goal}” was running, so its outcome is unknown. I marked it “outcome unknown” and won't run it again on my own; check, or ask for a reconciliation, before carrying on.`,
   },
   automation: {
-    anySignal: "a signal",
+    anySignal: "an event",
     timer: "the scheduled time",
     signal: (origin) => {
       if (origin.from === "webhook") return `news from “${origin.source}”`;
-      if (origin.from === "other") return "a new signal";
+      if (origin.from === "other") return "a new event";
       const thing = {
         issue: "issue", pull_request: "pull request", issue_comment: "an issue comment", pull_request_review_comment: "a review comment",
         workflow_run: "a workflow run", check_suite: "a set of checks",
@@ -1329,6 +1419,9 @@ const EN: HostText = {
     refused: (summary, because, refusal) => `The automation "${summary}" did not run for ${because}: ${refusal}.`,
     refusedTitle: "An automation was refused",
     notStartedTitle: "An automation could not start",
+    heldByStop: (summary, because) =>
+      `The automation "${summary}" did not run for ${because}: you stopped everything and have not resumed yet. This run will not be made up later; the automation itself is kept.`,
+    heldByStopTitle: "An automation was held by a stop",
     notStarted: (summary, because) =>
       summary === undefined
         ? `The run for ${because} could not start because something went wrong. It will not be retried.`
@@ -1337,6 +1430,7 @@ const EN: HostText = {
     parked: (summary, because, reason) =>
       `The automation "${summary}" matched ${because}, but is waiting: ${reason}. It carries on once something can run it.`,
     parkedTitle: "An automation is waiting",
+    widened: (what) => `this run would reach past what the automation was given: ${what}`,
     waitingForCapability: "nothing on this machine can do this kind of work yet; install or turn on a package that can",
     scheduledWait: {
       scope: "check the schedule and the read and local write permissions for one repository",
@@ -1352,8 +1446,8 @@ const EN: HostText = {
     noLiveGrant: (machine) => `no live grant lets ${machine} run it any more; ask Clark to set it up again`,
     started: (summary, because, peer) =>
       `The automation "${summary}" started because of ${because} and is running on ${peer ?? "this machine"}.`,
-    deadSignalTitle: "A signal could not be handled",
-    deadSignal: (what) => `Clark got ${what} but could not handle it after several tries. The signal is kept, and nothing ran.`,
+    deadSignalTitle: "An event could not be handled",
+    deadSignal: (what) => `Clark got ${what} but could not handle it after several tries. The event is kept, and nothing ran.`,
   },
   toolLabel: (name, label) => TOOL_LABELS_EN[name] ?? label,
   questions: {
@@ -1449,6 +1543,10 @@ const EN: HostText = {
     queryTooLong: (most) => `A search of the whole computer takes at most ${String(most)} characters. Nothing was searched; shorten the text and try again.`,
   },
   approvals: {
+    credential: {
+      saved: (names) => `Saved “${names}”. The value is not in the conversation.`,
+      expired: (names) => `The request for “${names}” expired; nothing was saved from this card.`,
+    },
     effectCategory: EN_EFFECT_CATEGORY,
     categoryEffect: (category) => `an action to ${EN_EFFECT_CATEGORY[category]}`,
     needsApproval: (effect) =>
@@ -1456,8 +1554,15 @@ const EN: HostText = {
       "if it is approved the work carries on, and if it is denied or expires the work stops for good.",
     browserTask: (hosts, request) => `use the browser on ${hosts} for “${request}”`,
     capabilityCall: (summary, ref) => `Call ${summary} (${ref})`,
+    widgetCapabilityCall: (summary, ref, widget, press) =>
+      `Call ${summary} (${ref}): asked by the script of the widget “${widget.name}”${widget.packageId === undefined ? "" : ` (package ${widget.packageId})`} ${
+        press === "fresh" ? "after a press inside it" : press === "used" ? "after a press inside it that another action had already used" : "with no press inside it"
+      }`,
     commandCard: (cwd) => `Run a command in ${cwd}`,
     commandCardNewFolder: (cwd) => `Create the folder ${cwd} and run a command in it`,
+    commandSecret: (name, variable) => `The command is given the secret “${name}” as ${variable}; the value itself is shown nowhere.`,
+    approvedNotRun: (code) => `Approved, but nothing was done (${code}). Ask again if you still want it.`,
+    approvedUnfinished: "Approved, but it broke off part-way, so the result is not known. Check it before asking again.",
     commandReach: {
       alsoRead: (folders) => `This one command may also read: ${folders.join(", ")}. That ends when it finishes.`,
       wholeMachine:
@@ -1491,6 +1596,9 @@ const EN: HostText = {
       "and they have not answered. Do not call more commands in this turn. Once they approve that card the conversation goes on by itself, and you propose this command again.",
     isolationRemembered:
       "From now on Clark runs commands on this machine without asking about isolation again. You can change this in Settings → Control.",
+    permissionRemembered: (scope) =>
+      (scope === "session" ? "Remembered for this conversation, for up to 12 hours." : "Remembered.") +
+      " You can revoke it with /policy or in Settings → Control.",
     isolationFailed: "this machine could not keep the command inside its project folder as intended, so nothing was run",
     strayHomeFile: "Note: the command wrote to its private home folder, and this file was not kept:",
     terminalScope: (project) => `Clark opened this terminal, and it sees only the project ${project}. To use the whole machine, open a terminal of your own.`,
@@ -1511,6 +1619,7 @@ const EN: HostText = {
             : `exited with code ${exitCode ?? "unknown"} after ${durationMs} ms`
       }.`,
     installCard: (name, version, riskTier) => `install ${name} ${version} (${riskTier})`,
+    turnOnPartsCard: (name, version, parts, riskTier) => `turn on new parts of ${name} ${version}: ${parts} (${riskTier})`,
     devSessionCard: (name, version, riskTier) =>
       `run ${name} ${version} from the folder being developed, updating as its code changes within the same reach (${riskTier})`,
     devSessionWidened: (name, generation, added) =>
@@ -1553,6 +1662,11 @@ const EN: HostText = {
       enabled: (name, project) => `Turned on ${name}'s instructions for the project ${project}; they apply from the next turn`,
       disabled: (name, project) => `Turned off ${name}'s instructions for the project ${project}; they are not stated from the next turn`,
     },
+  },
+  pinWords: {
+    pinned: "Pinned. To undo it, press \"Unpin\" on the pinned view.",
+    already: "That one is already pinned, so nothing changed.",
+    full: "This conversation already holds as many pins as it can, so nothing was pinned. Unpin one and try again.",
   },
   suggestions: {
     recency: { unknown: "recently", today: "today", yesterday: "yesterday", thisWeek: "this week", earlier: "earlier" },
@@ -1613,6 +1727,36 @@ const EN: HostText = {
       }
     },
   },
+  delivery: {
+    message: (status, summary) => {
+      const said = {
+        succeeded: "finished",
+        failed: "failed",
+        uncertain: "ended without a known result",
+        "needs-input": "is waiting for you",
+        reminded: "is due",
+      }[status];
+      return `Clark: ${summary === "" ? "an automation" : `“${summary}”`} ${said}. Open ClarkCant to see it.`;
+    },
+    problemTitle: "A channel was not told",
+    problem: (provider, summary, problem, count) => {
+      const about = `The ${provider} message about “${summary}”`;
+      switch (problem) {
+        case "not-sent":
+          return `${about} was not sent, even after trying again. The result stays here; check the ${provider} connection.`;
+        case "policy":
+          return `${about} was not sent because of your settings. The result stays here; change it in Settings → Control to send it.`;
+        case "unknown":
+          return `${about} was handed over with no confirmation, so whether it arrived is unknown. Clark does not send it again; the inbox asks you.`;
+        case "rate":
+          return `“${summary}” ran so often that Clark is holding its ${provider} messages: at most 10 an hour. Those over the limit are dropped; the results stay here.`;
+        case "stale":
+          return `${String(count)} result(s) of “${summary}” were not sent to ${provider} because they ended more than 24 hours ago. They stay here.`;
+        case "unknown-unrecorded":
+          return `${about} was handed over with no confirmation, and Clark could not record that. Clark does not send it again; please check ${provider}.`;
+      }
+    },
+  },
   channels: {
     replyNotSent: (provider, cause) => {
       const kept = "The reply stays here.";
@@ -1641,20 +1785,13 @@ const EN: HostText = {
         : `A message from ${provider} arrived just before Clark stopped and was not answered. It is kept here; Clark does not answer it twice.`,
     dropped: (provider, count) =>
       `${String(count)} older messages from ${provider} were skipped because they arrived too quickly; Clark answered the newest.`,
-    toolCard: (provider, label, tool) => `Someone who is not you on ${provider} asked Clark to use “${label}” (${tool})`,
+    toolCard: (provider, label, tool) => `Someone who is not you on ${provider} asked Clark to use “${label}” (${tool}). If you approve, the answer is sent back to that chat.`,
     toolRefused: "Refused: what the sender on the channel asked for was not done. Nothing ran.",
     toolApprovedNotRun: (why) =>
-      `Approved, but it could not go ahead because ${why === "call-changed" ? "the request changed after it was shown" : "the chat it was asked from is no longer connected"}. Nothing ran.`,
+      `Approved, but it could not go ahead because ${why === "call-changed" ? "the request changed after it was shown" : why === "stopped" ? "everything is stopped" : "the chat it was asked from is no longer connected"}. Nothing ran.`,
     toolApprovedLine: "The owner approved what the sender asked for.",
-  },
-  toolsTab: {
-    agentTools: {
-      read: { label: "Read a file", description: "Read the contents of a file in the working folder." },
-      write: { label: "Write a file", description: "Create or replace a file." },
-      edit: { label: "Edit a file", description: "Replace an exact passage in a file." },
-      bash: { label: "Run a command", description: "Run a shell command in the working folder." },
-    },
-    agentNote: "The answering engine's own tools (Pi). Extensions it loads by itself are not listed here.",
+    buttonRefused:
+      "Someone who is not you had this button made from a channel, so it cannot run directly. Nothing ran. Ask Clark yourself if you want it done.",
   },
 };
 

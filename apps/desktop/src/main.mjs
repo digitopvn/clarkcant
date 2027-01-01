@@ -49,11 +49,13 @@ import {
   DETACHED_WINDOW_CHANNELS,
   IPC_CHANNELS,
   normalizeExternalUrl,
+  reviewBrowserLink,
   reviewCredentialRequest,
   reviewDevServerUrl,
   reviewIpcCall,
   reviewNotificationTarget,
   withContentSecurityPolicy,
+  normalizeRendererUrl,
 } from "./security.mjs";
 import {
   BROKER_RELAY_VERBS,
@@ -121,7 +123,7 @@ const smokeTest = argv.includes("--smoke-test");
 const rendererUrlFlag = argv.indexOf("--renderer-url");
 const rendererUrl =
   rendererUrlFlag >= 0 && argv[rendererUrlFlag + 1] !== undefined
-    ? argv[rendererUrlFlag + 1]
+    ? normalizeRendererUrl(argv[rendererUrlFlag + 1])
     : // `pathToFileURL` rather than string interpolation: `file://` plus a Windows path gives
       // `file://D:\...`, which is not the URL the sender frame reports and made every IPC call look
       // like it came from somewhere else. The review then refused all of them, which is a working
@@ -194,6 +196,9 @@ let detachedLeaseRefreshMs = DETACHED_LEASE.refreshMs;
 
 /** Closing the window stops the window, not the work. Default is to keep running. */
 let keepRunningOnWindowClose = true;
+
+/** Opens an address in the person's own browser. The smoke test records the address instead. */
+let openInBrowser = (url) => shell.openExternal(url);
 
 /**
  * The bridge methods the preload is expected to expose.
@@ -459,7 +464,7 @@ function readNodeSession() {
     return { ok: false, refused: "the window's address is not a URL, so there is no node to point at" };
   }
   if (origin === "null") return { ok: false, refused: "the window is not loaded from a node" };
-  return { ok: true, baseUrl: origin, token };
+  return { ok: true, baseUrl: origin, token, homeId: typeof identity.nodeId === "string" ? identity.nodeId : undefined };
 }
 
 /**
@@ -617,7 +622,7 @@ function registerHandlers() {
   handle("desktop:getSession", async () => {
     const session = readNodeSession();
     if (!session.ok) return session;
-    return { ok: true, session: { baseUrl: session.baseUrl, token: session.token } };
+    return { ok: true, session: { baseUrl: session.baseUrl, token: session.token, homeId: session.homeId } };
   });
 
   handle("desktop:notify", async (input) => {
@@ -1057,7 +1062,8 @@ function registerHandlers() {
       if (binding === undefined) return { ok: false, refused: "that action is not bound on this instance", code: "ACTION_UNBOUND", details: {} };
       const result = await call(widgetPath(open, "/actions"), {
         method: "POST",
-        // A press in this window is the person's, as it is in the conversation.
+        // A press in this window is the person's, as it is in the conversation. Whether it was made inside a frame is
+        // what the window's page saw (`framePress`).
         headers: { [COMPOSER_SURFACE_HEADER]: "composer" },
         body: {
           instanceId: open.instanceId,
@@ -1067,6 +1073,7 @@ function registerHandlers() {
           input: intent.input ?? {},
           // The frame's own key when it sent one, so its retry of a press is one effect; a fresh one per attempt otherwise.
           invocationId: intent.invocationId ?? randomUUID(),
+          ...(typeof intent.framePress === "string" ? { framePress: intent.framePress } : {}),
         },
       });
       if (open.bootstrap.live?.kind === "composition") {
@@ -1420,7 +1427,17 @@ async function createShellWindow({ show = true, url } = {}) {
     if (level >= 2) process.stderr.write(`renderer console: ${message}\n`);
   });
 
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  // No new window is ever given. A web link the page opens goes to the person's own browser and a mail link to their
+  // mail program; a sandboxed widget frame has no `allow-popups`, so nothing it does reaches this.
+  window.webContents.setWindowOpenHandler(({ url: target }) => {
+    const link = reviewBrowserLink(target);
+    if (link.ok) {
+      void Promise.resolve(openInBrowser(link.url)).catch((error) => {
+        process.stderr.write(`could not open a link in the browser: ${error.message}\n`);
+      });
+    }
+    return { action: "deny" };
+  });
   window.webContents.on("will-navigate", (event, target) => {
     if (!target.startsWith(document)) event.preventDefault();
   });
@@ -1483,6 +1500,9 @@ async function createShellWindow({ show = true, url } = {}) {
  * and could not reach Node".
  */
 async function runSmokeTest(desktopContext) {
+  // Nothing is opened on the machine running the check: what would have gone to the browser is written down.
+  const browserLinks = [];
+  openInBrowser = async (link) => void browserLinks.push(link);
   const window = await createShellWindow({ show: false });
   // Fixtures the shell must reject. Named so they read as test data rather than configuration;
   // the script-scheme one stays inline because a literal beginning with that scheme trips this
@@ -1727,6 +1747,28 @@ async function runSmokeTest(desktopContext) {
       document.body.append(frame);
     })`);
     checks.push(["an isolated widget document served by the node loads and runs in the window", framed?.loaded === true]);
+
+    step = "follow a link from a window";
+    const windowsBefore = BrowserWindow.getAllWindows().length;
+    // The way the client draws a link in a message, then what window.open asks for, two of which must go nowhere.
+    const followed = await detachShell.webContents.executeJavaScript(`new Promise((resolve) => {
+      const link = document.createElement("a");
+      link.href = "https://example.com/from-a-message";
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      const handles = ["http://example.com/plain", "mailto:someone@example.com?subject=Hello", "file:///etc/passwd", "data:text/html,x"]
+        .map((address) => window.open(address, "_blank"));
+      setTimeout(() => resolve({ noWindowHandle: handles.every((handle) => handle === null) }), 500);
+    })`);
+    checks.push([
+      // The widget document above asked for a window too, from inside its sandbox, and is not among them.
+      "a web or mail link opens outside the app and no window is made",
+      browserLinks.join(" ") === "https://example.com/from-a-message http://example.com/plain mailto:someone@example.com?subject=Hello" &&
+        followed?.noWindowHandle === true && BrowserWindow.getAllWindows().length === windowsBefore,
+    ]);
 
     // Seconds rather than the production half minute, so a refresh and a refused refresh both happen in this run.
     detachedLeaseRefreshMs = 150;

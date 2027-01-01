@@ -1,3 +1,4 @@
+import { AGENT_SHELL_VARIABLE } from "@clarkcant/contracts";
 import { buildEnvironment, BUILTIN_PROFILES, type ExecutionProfile } from "@clarkcant/execution-supervisor";
 import { PROVIDER_KEY_VARIABLES } from "@clarkcant/pi-adapter";
 
@@ -126,5 +127,6 @@ export function commandEnvironment(
   granted: Record<string, string> = {},
   source: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
-  return { ...buildEnvironment(COMMAND_PROFILE, source), ...granted };
+  // Applied after the grant: a secret cannot be named over the mark.
+  return { ...buildEnvironment(COMMAND_PROFILE, source), ...granted, [AGENT_SHELL_VARIABLE]: "1" };
 }

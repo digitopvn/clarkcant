@@ -9,6 +9,50 @@ bắt buộc hiển thị hội thoại. Giọng nói, vùng thao tác trực ti
 với đầy đủ chức năng cùng dùng một không gian làm việc. Các yêu cầu về vòng đời và
 sự đồng ý ở B09 bên dưới vẫn áp dụng cho mọi chế độ xem.
 
+## Unreleased
+
+- Voice Mode acknowledges requests such as cancelling one booking in the focused widget when no background job could be the target. Job cancellation and stopping playback keep their existing behavior.
+- Khi không có tác vụ nền nào có thể là đích của yêu cầu, chế độ thoại ghi nhận ngay những câu như “Hủy một chỗ” trong tiện ích đang chọn. Cách hủy tác vụ và ngắt lời vẫn giữ nguyên.
+
+- Marketplace search gives Clark the exact package identifiers behind the results so it can show the Install card without guessing a name.
+- Khi tìm trên Marketplace, Clark nhận đúng mã gói trong kết quả để hiện thẻ Cài mà không phải đoán tên.
+
+- Linked tables and charts use the same editable inputs. Opening a self-contained table no longer updates unrelated task and calendar data. The [Seat Ledger example](../examples/seat-ledger/README.md) shares five local actions across buttons, voice and chat.
+- Bảng và biểu đồ liên kết dùng chung dữ liệu có thể sửa. Khi mở một bảng độc lập, Clark không còn cập nhật dữ liệu công việc và lịch không liên quan. [Ví dụ Sổ chỗ](../examples/seat-ledger/README.md) dùng chung năm thao tác cục bộ cho nút bấm, giọng nói và chat.
+
+- Widget previews use the selected width inside the frame and pass theme and motion settings to the widget. Self-contained widgets no longer need to demonstrate a blocked service they do not use.
+- Khung xem trước widget dùng đúng chiều rộng đã chọn và chuyển tùy chọn giao diện, chuyển động cho widget. Widget độc lập không còn phải mô phỏng tình huống một dịch vụ mà nó không dùng bị chặn.
+
+- The note example saves and restores its own state without asking for extra permissions. The widget guide explains how to handle Enter and button clicks in an isolated frame.
+- Tiện ích ghi chú mẫu lưu và khôi phục trạng thái riêng mà không yêu cầu thêm quyền. Hướng dẫn tạo widget giải thích cách xử lý phím Enter và thao tác bấm nút trong khung cách ly.
+
+- A saved tool asks again when replacement data needs a currency conversion. Titles selected for export stay tied to the original part even when you omit another part.
+- Khi dữ liệu mới cần đổi tiền, công cụ đã lưu sẽ hỏi lại tỷ giá. Tiêu đề được chọn để xuất vẫn thuộc đúng thành phần ban đầu khi bạn bỏ thành phần khác.
+
+- Switching a monthly view to a week updates both the live data and Clark’s description. Tables can read a date from a shared column without changing the original text in other views.
+- Khi chuyển từ tháng sang tuần, cả dữ liệu trực tiếp và phần mô tả của Clark đều cập nhật theo tuần. Bảng có thể đọc ngày từ cột dùng chung mà vẫn giữ nguyên văn bản gốc ở các khung xem khác.
+
+- The Widget Library reads installed widgets once when it opens. Search recognizes host cards. Extensions offers a retry if the installed list cannot be read.
+- Thư viện widget đọc danh sách widget đã cài một lần khi mở. Tìm kiếm nhận diện cả thẻ của ứng dụng. Khi không đọc được danh sách gói đã cài, mục Tiện ích cho phép thử lại.
+
+- When you unpair a computer, Clark marks an unanswered handover as unknown even if its retry timer was just reset.
+- Khi bạn ngừng ghép cặp, Clark đánh dấu việc chưa có hồi đáp là chưa rõ kết quả, kể cả khi vừa đặt lại thời gian chờ gửi lại.
+
+- On a tablet, the first tap after dragging a crop now attaches the selected region. The original picture stays on the device until you choose to upload it.
+- Trên máy tính bảng, bạn chỉ cần chạm một lần sau khi kéo chọn để đính kèm vùng ảnh. Ảnh gốc vẫn ở trên máy cho đến khi bạn chọn tải lên.
+
+- Clark checks which coding agent you named and binds applying or undoing a change to its reviewed Git checkout. Recovery keeps a copy reserved until its old processes are confirmed stopped.
+- Clark kiểm tra đúng coding agent bạn gọi và chỉ áp dụng hoặc hoàn tác thay đổi tại đúng thư mục, nhánh và commit đã xem. Khi khôi phục, Clark giữ riêng bản làm việc đến khi xác nhận các tiến trình cũ đã dừng.
+
+- Clark checks outstanding image requests across the entire history. After Stop, a missing reply from a paired computer keeps work blocked until Clark can verify what happened.
+- Clark kiểm tra yêu cầu chỉnh ảnh chưa rõ kết quả trong toàn bộ lịch sử. Sau khi bạn yêu cầu dừng, nếu máy đã ghép cặp mất liên lạc, Clark chờ xác minh kết quả trước khi cho chạy lại.
+
+- Clark checks ambiguous spoken references and the current workspace before editing. Slow phone replies can update the screen, and late file reads keep newer edits intact.
+- Clark kiểm tra lại đích khi lời nói mơ hồ và kiểm tra không gian hiện tại trước khi sửa. Điện thoại nhận được phản hồi chậm, còn tệp đọc xong muộn không ghi đè nội dung vừa nhập.
+
+- Interrupted upgrades verify the backup before proceeding. Pilot reports check completion by group and show the build used for speech measurements.
+- Khi cập nhật bị gián đoạn, Clark kiểm tra bản sao trước khi tiếp tục. Báo cáo thử nghiệm kiểm tra tỷ lệ hoàn thành của từng nhóm và ghi bản dựng dùng để đo giọng nói.
+
 ## Historical record of v1 constraints superseded in v2
 
 > **Note on provenance.** This file is listed in `docs/manifest.json` and linked from

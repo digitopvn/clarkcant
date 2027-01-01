@@ -17,9 +17,13 @@ import { StandingAnswerButton, StandingAnswerNote } from "../approval-standing.t
 import { riskLaneLabel } from "../blocks.tsx";
 import { Modal } from "../Modal.tsx";
 import { PackageReach } from "../package-reach.tsx";
+import { NewPartsNote } from "./new-parts-note.tsx";
 import { PackageReachChange } from "../package-reach-change.tsx";
+import { UnloadedPartsNote } from "../unloaded-parts.tsx";
 import { UnreadListingFieldsNote } from "../unread-listing-fields.tsx";
 import { useLocaleState, useT } from "../i18n/locale-context.tsx";
+import { QUESTION_READING_MS } from "../host-question.tsx";
+import { useNodeEvents } from "../use-node-events.ts";
 import { nodeViewRefusalText } from "../node-view-refusal.ts";
 import { useScreenShape } from "../workspace/projection/screen-shape.ts";
 import { NotShownHere, heldBack, notShown } from "../workspace/projection/shown-in-full.tsx";
@@ -48,6 +52,7 @@ import {
   snoozePresetKey,
   snoozePresets,
   snoozeUntil,
+  stillUnread,
   suppressionDescription,
   timeLeft,
   updateFailureReason,
@@ -146,6 +151,10 @@ type Busy = { key: string; decision?: "granted" | "denied" };
  * through the route their card already uses, so the inbox is a second place to reach a decision, never a second way to
  * make one. What it shows is a snapshot, and says so with the time the node read it.
  */
+/** Which rows are listed, in order: a change here moves buttons, a change within a row does not. */
+const rowsOf = (inbox: InboxResponse): string =>
+  [...inbox.waiting.map(waitingKey), ...inbox.notices.map((notice) => notice.noticeId)].join("\n");
+
 export function InboxPanel({
   open,
   onClose,
@@ -201,10 +210,13 @@ export function InboxPanel({
   const currentConversationId = useRef(conversationId);
   currentConversationId.current = conversationId;
 
+  // Numbers each read, so one that was overtaken is not drawn over a newer answer.
+  const reads = useRef(0);
   const read = useCallback(async (): Promise<InboxResponse | undefined> => {
+    const mine = ++reads.current;
     try {
       const inbox = await client.inbox();
-      setLoad({ state: "ready", inbox });
+      if (mine === reads.current) setLoad({ state: "ready", inbox });
       return inbox;
     } catch (cause) {
       if (cause instanceof Error && cause.name === "ZodError") {
@@ -218,6 +230,42 @@ export function InboxPanel({
       return undefined;
     }
   }, [client, t]);
+
+  // What opening the panel marked read. A read the node asked for keeps drawing those as unread, as they were.
+  const markedOnOpen = useRef<ReadonlySet<string>>(new Set());
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [liveRead, setLiveRead] = useState(0);
+  // A read the person did not ask for can put another row under the pointer. Until the new list has stood for the
+  // reading time, a press in the panel does nothing, so nobody decides about a row they have not read.
+  const [movedAt, setMovedAt] = useState<number | undefined>(undefined);
+  const shownRows = useRef("");
+  shownRows.current = load.state === "ready" ? rowsOf(load.inbox) : "";
+  useEffect(() => {
+    if (movedAt === undefined) return;
+    const timer = setTimeout(() => setMovedAt(undefined), QUESTION_READING_MS);
+    return () => clearTimeout(timer);
+  }, [movedAt]);
+
+  // Something changed while the panel is open, such as an approval decided elsewhere. The list is read again; the
+  // status line and whatever is on screen stay, also when that read fails (it is asked again).
+  useNodeEvents(client, {
+    topics: ["inbox.changed"],
+    enabled: open,
+    readOnStart: false,
+    load: async () => {
+      const mine = ++reads.current;
+      const inbox = await client.inbox();
+      if (mine !== reads.current) return;
+      if (shownRows.current !== "" && shownRows.current !== rowsOf(inbox)) setMovedAt(Date.now());
+      setLoad((previous) => ({ state: "ready", inbox: previous.state === "ready" ? stillUnread(inbox, previous.inbox, markedOnOpen.current) : inbox }));
+      setLiveRead((count) => count + 1);
+    },
+  });
+
+  // The row that held focus may be gone with that read: focus stays in the panel rather than falling to the page.
+  useEffect(() => {
+    if (liveRead > 0 && document.activeElement === document.body) heading.current?.focus();
+  }, [liveRead]);
 
   // Every row a notification can point at, keyed the way a target names it: `notice:<id>`, or the waiting item's key.
   const targetRows = useRef(new Map<string, HTMLLIElement>());
@@ -255,6 +303,7 @@ export function InboxPanel({
       openRead.current = true;
       if (targetNow.current !== undefined) showTarget(inbox, targetNow.current);
       const shown = noticeIdsToMarkRead(inbox.notices);
+      markedOnOpen.current = new Set(shown);
       if (shown.length === 0) return;
       void client
         .markInboxRead(shown)
@@ -409,10 +458,15 @@ export function InboxPanel({
     const named = (text: string) => text.replace("{name}", item.displayName).replace("{version}", item.version);
     void client
       .decideInstallApproval(item, decision)
-      .then(() =>
+      .then((answer) =>
         settle({
           tone: "done",
-          text: named(t(decision === "granted" ? "inbox.install.decided.granted" : "inbox.install.decided.denied")),
+          text:
+            named(t(decision === "granted" ? "inbox.install.decided.granted" : "inbox.install.decided.denied")) +
+            capabilitiesSay(
+              { pendingCapabilities: answer.pendingCapabilities?.length, deniedCapabilities: answer.deniedCapabilities?.length },
+              t,
+            ),
         }),
       )
       .catch((cause: unknown) => {
@@ -683,23 +737,25 @@ export function InboxPanel({
    */
   const update = (notice: Notice) => {
     const subject = notice.subject;
-    if (subject?.kind !== "package" || subject.version === undefined) return;
+    if ((subject?.kind !== "package" && subject?.kind !== "package-parts") || subject.version === undefined) return;
     const { packageId, version } = subject;
+    // Turning on parts is the same install of the version already installed, worded as what the person pressed.
+    const parts = subject.kind === "package-parts";
     if (!lock(`notice:${notice.noticeId}`)) return;
     const before = noticeIdsNow();
     void client
-      .actOnNotice(notice.noticeId, "update", { source: "click" })
+      .actOnNotice(notice.noticeId, parts ? "turn-on-parts" : "update", { source: "click" })
       .then((answer) => {
         if (answer.outcome === "approval-required") {
           // The install now waits above, under "Waiting for you": the line says so, and that row is marked.
           if (answer.approvalId !== undefined) setHighlighted(`install-approval:${answer.approvalId}`);
-          finish({ tone: "done", text: t("inbox.updateNeedsApproval") }, { kind: "status" });
+          finish({ tone: "done", text: t(parts ? "inbox.partsNeedApproval" : "inbox.updateNeedsApproval") }, { kind: "status" });
           return;
         }
         finish(
           {
             tone: "done",
-            text: `${t("inbox.updated").replace("{package}", packageId).replace("{version}", answer.version ?? version)}${capabilitiesSay(answer, t)}`,
+            text: `${t(parts ? "inbox.partsOn" : "inbox.updated").replace("{package}", packageId).replace("{version}", answer.version ?? version)}${capabilitiesSay(answer, t)}`,
           },
           afterLeaving(before, notice.noticeId),
         );
@@ -709,7 +765,7 @@ export function InboxPanel({
         // or may be something newer. Neither success nor failure is claimed; the inbox shows which.
         const unread = nodeViewRefusalText(cause, t, "shell.nodeView.answered");
         finish(
-          unread !== undefined ? { tone: "unknown", text: `${unread} ${t("shell.nodeView.checkInbox")}` } : { tone: "failed", text: t("inbox.updateFailed").replace("{reason}", updateFailureReason(cause, version, t)) },
+          unread !== undefined ? { tone: "unknown", text: `${unread} ${t("shell.nodeView.checkInbox")}` } : { tone: "failed", text: t(parts ? "inbox.partsFailed" : "inbox.updateFailed").replace("{reason}", updateFailureReason(cause, version, t)) },
           { kind: "status" },
         );
       });
@@ -1042,6 +1098,21 @@ export function InboxPanel({
             {t("inbox.action.update")}
           </button>
         );
+      case "turn-on-parts":
+        return (
+          <button
+            key="turn-on-parts"
+            type="button"
+            className="cc-action"
+            {...emphasis}
+            data-inbox-turn-on-parts={notice.noticeId}
+            aria-label={t("inbox.action.turnOnPartsAria").replace("{title}", notice.title)}
+            disabled={locked}
+            onClick={() => update(notice)}
+          >
+            {t("inbox.action.turnOnParts")}
+          </button>
+        );
       case "skip-version":
         return (
           <button
@@ -1137,7 +1208,17 @@ export function InboxPanel({
   return (
     <Modal open={open} onClose={onClose} title={t("inbox.title")} description={t("inbox.description")} width="560px">
       {/* Host-owned, so its approve, deny and reconcile buttons are drawn as Clark's, whatever a theme's recipe says. */}
-      <div className="cc-inbox" data-owner="host" data-inbox-panel={load.state}>
+      <div
+        className="cc-inbox"
+        data-owner="host"
+        data-inbox-panel={load.state}
+        {...(movedAt === undefined ? {} : { "aria-disabled": true, "data-inbox-settling": "true" })}
+        onClickCapture={(event) => {
+          if (movedAt === undefined || !(event.target instanceof Element) || event.target.closest("button") === null) return;
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+      >
         {/* Always in the page, so a screen reader is already listening when a result is written into it: an action
             that leaves focus where it was ("Copy details") is heard only through this line. Empty, it takes no room. */}
         <div className="cc-inbox-status" data-empty={status === undefined ? "true" : "false"}>
@@ -1198,7 +1279,7 @@ export function InboxPanel({
             )}
 
             <section className="cc-inbox-section" aria-labelledby="cc-inbox-waiting">
-              <h3 id="cc-inbox-waiting" className="cc-inbox-heading">
+              <h3 id="cc-inbox-waiting" ref={heading} tabIndex={-1} className="cc-inbox-heading">
                 {t("inbox.waiting.heading")}
               </h3>
               {load.inbox.waiting.length === 0 ? (
@@ -1220,7 +1301,7 @@ export function InboxPanel({
                         tabIndex={-1}
                         aria-label={t("inbox.row.waitingAria").replace(
                           "{title}",
-                          item.kind === "question"
+                          item.kind === "question" || item.kind === "credential-request"
                             ? item.prompt
                             : item.kind === "install-approval"
                               ? t("inbox.install.title").replace("{name}", item.displayName).replace("{version}", item.version)
@@ -1328,16 +1409,33 @@ export function InboxPanel({
                               <span className="cc-card-title">
                                 {t("inbox.install.title").replace("{name}", item.displayName).replace("{version}", item.version)}
                               </span>
+                              {/* Why Clark asked: its own sentence, quoted and attributed, never the node's word about the package. */}
+                              {item.gapRequest === undefined ? null : (
+                                <figure style={{ margin: 0, overflowWrap: "anywhere" }} data-inbox-install-gap="true">
+                                  <figcaption className="cc-freshness">{t("inbox.install.gap")}</figcaption>
+                                  <blockquote style={{ margin: 0 }} dir="auto">
+                                    “{item.gapRequest.goal}”
+                                  </blockquote>
+                                </figure>
+                              )}
                               {/* What the person decides on, in the listing's own words: what it asks for and where it runs. */}
                               <p style={{ margin: 0 }} data-inbox-install-permissions="true">
                                 {item.permissions.length === 0
                                   ? t("inbox.install.asksNothing")
                                   : t("inbox.install.asks").replace("{permissions}", item.permissions.join(", "))}
                               </p>
+                              {/* Which directory lists it: approving records it, and updates come from there. */}
+                              {item.directorySource === undefined ? null : (
+                                <p style={{ margin: 0, overflowWrap: "anywhere" }} data-inbox-install-source={item.directorySource.kind}>
+                                  {t("inbox.install.listedBy").replace("{source}", item.directorySource.label)}
+                                </p>
+                              )}
                               {/* Each origin, key and browser-token provider approving agrees to; the install refuses anything else. */}
                               <PackageReach reach={item.reach} />
                               {/* For an update: what this version adds to or drops from what the installed one reaches. */}
                               <PackageReachChange change={item.reachChange} />
+                              <UnloadedPartsNote kinds={item.notLoaded} />
+                              <NewPartsNote parts={item.newParts} />
                               {/* What the listing says that this node does not read, so the question does not pass for all of it. */}
                               <UnreadListingFieldsNote fields={item.unreadFields} />
                               <p style={{ margin: 0 }}>{t("inbox.install.lane").replace("{lane}", riskLaneLabel(t, item.riskTier))}</p>
@@ -1389,6 +1487,17 @@ export function InboxPanel({
                                   {left}
                                 </p>
                               )}
+                              <div className="cc-card-actions">{openButton(item.conversationId)}</div>
+                            </>
+                          )}
+                          {item.kind === "credential-request" && (
+                            <>
+                              <span className="cc-card-title">{t("inbox.credential.title")}</span>
+                              <p style={{ margin: 0 }}>{item.prompt}</p>
+                              <p className="cc-freshness" style={{ margin: 0 }}>
+                                {t("inbox.credential.note")}
+                                {left === undefined ? "" : ` · ${left}`}
+                              </p>
                               <div className="cc-card-actions">{openButton(item.conversationId)}</div>
                             </>
                           )}
@@ -1505,6 +1614,7 @@ export function InboxPanel({
                         {notice.body !== undefined && <p className="cc-inbox-notice-body">{notice.body}</p>}
                         {/* An update notice says what the new version reaches beyond the installed one before Update is pressed. */}
                         <PackageReachChange change={notice.reachChange} />
+                        <NewPartsNote parts={notice.newParts} />
                         <UnreadListingFieldsNote fields={notice.unreadFields} />
                         {noticeKindQuieted(notice) && (
                           // Says why a notice of this kind arrived already read, in words rather than by its look alone.

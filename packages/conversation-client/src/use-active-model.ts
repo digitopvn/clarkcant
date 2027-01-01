@@ -42,11 +42,14 @@ export function useActiveModel(client: GatewayClient) {
     };
     read();
     const stop = client.onModelChange(read);
+    // A model chosen on another surface, such as the command line.
+    const stopEvents = client.events.subscribe({ topics: ["model.changed"], onChange: read });
     window.addEventListener("focus", read);
     return () => {
       live = false;
       window.clearTimeout(timer);
       stop();
+      stopEvents();
       window.removeEventListener("focus", read);
     };
   }, [client]);

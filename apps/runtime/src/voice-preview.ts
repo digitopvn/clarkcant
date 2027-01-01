@@ -54,7 +54,7 @@ export function readVoicePreview(input: {
     if (signal.aborted) return cancel();
     signal.addEventListener("abort", cancel, { once: true });
     try {
-      reader.read(locale === "en" ? "Hi, I'm Clark. How can I help you today?" : "Chào bạn, mình là Clark. Hôm nay mình giúp gì được cho bạn?");
+      reader.read(locale === "en" ? "Hi, I'm Clark. How can I help you today?" : "Chào bạn, tui là Clark. Hôm nay tui giúp gì được cho bạn?");
     } catch {
       cancel();
     }

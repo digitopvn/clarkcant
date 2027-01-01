@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Locator, type Page, type Route } from "@playwright/test";
 
 /**
  * Widgets on one surface that affect one another through state the node holds.
@@ -361,15 +361,41 @@ test("a picture picked in a composed gallery reaches the carousel beside it, the
   }
 });
 
-/** `recorded` is how many the conversation holds already: they are painted after the app says it is ready. */
-async function surveyHistory(page: Page, request = "bố cục bản đồ", recorded = 0): Promise<Locator> {
+/**
+ * Sends a survey request and returns its snapshot, ready to be pressed. `recorded` is how many the conversation holds
+ * already: they are painted after the app says it is ready. `pictures` is how many this one draws.
+ */
+async function surveyHistory(page: Page, request = "bố cục bản đồ", recorded = 0, pictures = 0): Promise<Locator> {
   await openApp(page);
   const snapshots = page.locator("[data-widget-instance][data-snapshot]").filter({ has: page.locator("[data-layout-root] [data-map-viewport]") });
   await expect.poll(() => snapshots.count(), { timeout: 30_000 }).toBeGreaterThanOrEqual(recorded);
   const before = await snapshots.count();
   await say(page, request);
   await expect(snapshots).toHaveCount(before + 1, { timeout: 30_000 });
-  return snapshots.last();
+  const history = snapshots.last();
+  const images = history.locator("img[data-image-ref]");
+  await expect(images).toHaveCount(pictures, { timeout: 15_000 });
+  await expect.poll(() => images.evaluateAll((all) => all.every((img) => (img as HTMLImageElement).naturalHeight > 0))).toBe(true);
+  await readNewest(page);
+  return history;
+}
+
+/**
+ * Go to the newest turn, as a reader does before pressing something above it.
+ *
+ * A reply that grows after it lands does not pull the view down, yet the reader still counts as following it until they
+ * scroll up. Scrolling to a control from there is a move down, so the next read of the transcript takes the view to the
+ * bottom, possibly between aiming a press and making it. From the bottom the way to the control is up, which stops the
+ * following. The two frames let the transcript see the reader at the bottom first.
+ */
+async function readNewest(page: Page): Promise<void> {
+  await expect
+    .poll(() => page.locator(".cc-scroll").evaluate(async (view) => {
+      view.scrollTo({ top: view.scrollHeight, behavior: "instant" });
+      await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+      return view.scrollHeight - view.scrollTop - view.clientHeight;
+    }))
+    .toBeLessThan(1);
 }
 
 async function openSurvey(page: Page, history: Locator) {
@@ -380,6 +406,18 @@ async function openSurvey(page: Page, history: Locator) {
   const viewport = live.getByRole("region", { name: "Bản đồ: Điểm khảo sát" });
   await expect(viewport).toBeVisible({ timeout: 30_000 });
   return { pin, live, viewport };
+}
+
+/**
+ * Delete the imports with these descriptions. A layout names a picture by its description, so it must name one import,
+ * and a try that failed (or an earlier repeat) leaves its own on the node every try shares.
+ */
+async function forgetImports(request: APIRequestContext, altTexts: readonly string[]): Promise<void> {
+  const headers = { authorization: `Bearer ${token()}` };
+  const { images } = (await (await request.get(`${GATEWAY}/images`, { headers })).json()) as { images: { alt: string; url: string }[] };
+  for (const left of images.filter((image) => altTexts.includes(image.alt))) {
+    expect((await request.delete(GATEWAY + left.url, { headers })).status()).toBe(200);
+  }
 }
 
 const costs = (surface: Locator): Locator => surface.locator("[data-section-id='list-1'] [data-list-item]");
@@ -483,6 +521,7 @@ test.describe("a map linked to survey costs", () => {
 
   test("the imported survey screenshots, map and costs follow one choice across reload", async ({ page, request }, testInfo) => {
     test.setTimeout(120_000);
+    await forgetImports(request, ["Khảo sát Hà Nội", "Khảo sát Đà Nẵng"]);
     // Capture the real map twice. The newest import comes second in the requested order.
     const source = await surveyHistory(page);
     for (const [key, city] of [["hanoi", "Hà Nội"], ["danang", "Đà Nẵng"]] as const) {
@@ -497,7 +536,7 @@ test.describe("a map linked to survey costs", () => {
       expect(imported.ok()).toBe(true);
     }
 
-    const history = await surveyHistory(page, "bố cục bản đồ ảnh", 1);
+    const history = await surveyHistory(page, "bố cục bản đồ ảnh", 1, 2);
     const savedRows = (view: Locator) => view.locator("[data-slot=table][data-availability=cached] tbody tr");
     await expect(savedRows(history)).toHaveText([/Vé tàu.*350\.000 ₫/u, /Thuê xe.*250\.000 ₫/u]);
 
@@ -558,11 +597,7 @@ test.describe("a map linked to survey costs", () => {
     const headers = { authorization: `Bearer ${token()}` };
     let toRemove = "";
     const photos = [["hanoi", "Hà Nội gần"], ["danang", "Đà Nẵng gần"], ["hanoi", "Hà Nội xa"]] as const;
-    // A description must name one import, and a try that failed leaves its own on the node every try shares.
-    const { images } = (await (await request.get(`${GATEWAY}/images`, { headers })).json()) as { images: { alt: string; url: string }[] };
-    for (const left of images.filter((image) => photos.some(([, altText]) => altText === image.alt))) {
-      expect((await request.delete(GATEWAY + left.url, { headers })).status()).toBe(200);
-    }
+    await forgetImports(request, photos.map(([, altText]) => altText));
     for (const [key, altText] of photos) {
       await source.locator(`[data-map-select='${key}']`).tap();
       if (altText === "Hà Nội xa") await map.press("-");
@@ -572,7 +607,7 @@ test.describe("a map linked to survey costs", () => {
       expect(imported.status()).toBe(201);
       if (key === "danang") toRemove = ((await imported.json()) as { image: { url: string } }).image.url;
     }
-    const history = await surveyHistory(page, "bố cục bản đồ nhiều ảnh");
+    const history = await surveyHistory(page, "bố cục bản đồ nhiều ảnh", 0, 3);
     const pressed = history.locator(".cc-gallery-select[aria-pressed='true']");
     await history.getByRole("button", { name: "Hà Nội xa" }).tap();
     await expect(pressed).toHaveAccessibleName("Hà Nội xa");

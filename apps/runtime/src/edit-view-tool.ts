@@ -19,6 +19,7 @@ import { readEditDates } from "./edit-dates.ts";
 import { givenIn, withGivenEdit } from "./given-values.ts";
 import { isRounded } from "./stated-data.ts";
 import { pressWidgetBinding } from "./widget-perform-tool.ts";
+import { refused } from "./tool-outcome.ts";
 
 /**
  * Changing a composed view in words.
@@ -32,6 +33,8 @@ export interface EditViewToolDeps {
   services: () => WidgetActionServices;
   conversationId: string;
   widgetTarget?: () => ModelTurnInput["widgetTarget"];
+  /** The view the person was working in when they typed their message (`ModelTurnInput.viewInFront`). */
+  viewInFront?: (() => string | undefined) | undefined;
   origin?: () => TurnOrigin | undefined;
 }
 
@@ -91,41 +94,41 @@ export function createEditViewTool(deps: EditViewToolDeps): ToolDefinition {
     promptSnippet: "edit_view — change the rows, order, transformations or one part of a composed view already shown",
     execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
       const action = params.action as EditViewAction;
-      if (!(EDIT_VIEW_ACTIONS as readonly unknown[]).includes(action)) return { text: `"${inertLine(String(params.action))}" is not an action here; use ${EDIT_VIEW_ACTIONS.join(", ")}.` };
+      if (!(EDIT_VIEW_ACTIONS as readonly unknown[]).includes(action)) return refused("UNKNOWN_ACTION", `"${inertLine(String(params.action))}" is not an action here; use ${EDIT_VIEW_ACTIONS.join(", ")}.`, "Call with one of the listed actions.");
       const services = deps.services();
       const owner = services.runtime.identity.ownerPrincipalId;
       const held = conversationComposedViews(services.conductor, owner, deps.conversationId);
-      const focused = deps.widgetTarget?.()?.instanceId;
+      const focused = deps.widgetTarget?.()?.instanceId ?? deps.viewInFront?.();
       const named = typeof params.instanceId === "string" && params.instanceId.trim() !== "" ? params.instanceId.trim() : undefined;
       const instanceId = named ?? (focused !== undefined && held.includes(focused) ? focused : held[0]);
       if (instanceId === undefined || !held.includes(instanceId)) {
-        return { text: `${named === undefined ? "No view with tables is" : `${inertLine(named)} is not a view with tables`} in this conversation. Make one with show_view and props.tables. Nothing was changed.` };
+        return refused("VIEW_NOT_FOUND", `${named === undefined ? "No view with tables is" : `${inertLine(named)} is not a view with tables`} in this conversation. Make one with show_view and props.tables. Nothing was changed.`, "Make one with show_view and props.tables.");
       }
       const read = readComposedView(services.conductor, owner, instanceId);
-      if (read === undefined || !read.ok) return { text: `The view cannot be read: ${inertLine(read?.problem ?? "it is gone")}. Nothing was changed.` };
+      if (read === undefined || !read.ok) return refused("VIEW_UNREADABLE", `The view cannot be read: ${inertLine(read?.problem ?? "it is gone")}. Nothing was changed.`, "Make the view again with show_view.");
       const { view } = read;
       const others = held.length > 1 && named === undefined ? `\nOther views with tables here: ${held.filter((id) => id !== instanceId).slice(0, 8).join(", ")}` : "";
       if (action === "read") {
         const table = typeof params.table === "string" && params.table !== "" ? params.table : undefined;
-        if (table !== undefined && !view.derived.some((entry) => entry.key === table)) return { text: `There is no table "${inertLine(table)}"; the tables are ${view.derived.map((entry) => entry.key).join(", ")}.` };
+        if (table !== undefined && !view.derived.some((entry) => entry.key === table)) return refused("UNKNOWN_TABLE", `There is no table "${inertLine(table)}"; the tables are ${view.derived.map((entry) => entry.key).join(", ")}.`, "Name one of the listed tables.");
         return { text: composedViewText(view, table) + others };
       }
 
       const needsEdit = action === "preview" || action === "propose" || action === "edit";
-      if (needsEdit && (typeof params.edit !== "object" || params.edit === null || Array.isArray(params.edit))) return { text: `${action} needs "edit". Nothing was changed.` };
+      if (needsEdit && (typeof params.edit !== "object" || params.edit === null || Array.isArray(params.edit))) return refused("EDIT_REQUIRED", `${action} needs "edit". Nothing was changed.`, "Call again with `edit`.");
       const cells = needsEdit ? (params.edit as { cells?: unknown }).cells : undefined;
       const [rounded] = Object.entries(typeof cells === "object" && cells !== null ? cells : {}).find(([, value]) => isRounded(value)) ?? [];
       if (rounded !== undefined) {
-        return { text: `Not done: ${inertLine(rounded)} has more digits than a number keeps exactly, so another number would be written. A field of text holds it, copied as it stands. Nothing was changed.` };
+        return refused("NUMBER_TOO_PRECISE", `Not done: ${inertLine(rounded)} has more digits than a number keeps exactly, so another number would be written. A field of text holds it, copied as it stands. Nothing was changed.`, "Use a text field for it, or round it with the user.");
       }
       const locale = services.conductor.locale?.(owner) ?? "vi";
       const dated = needsEdit ? readEditDates(view.spec, params.edit, locale) : undefined;
-      if (dated?.ok === false) return { text: `Not done: ${inertLine(dated.problem)}. Nothing was changed.` };
+      if (dated?.ok === false) return refused("INVALID_EDIT", `Not done: ${inertLine(dated.problem)}. Nothing was changed.`, "Correct the edit as the message says.");
       const { db, dataDir, identity } = services.runtime;
       const given = dated === undefined ? undefined : withGivenEdit(view.spec, dated.edit, givenIn({ db, nodeId: identity.nodeId, principalId: owner, dataDir }, deps.conversationId, locale));
       const change = needsEdit ? given?.edit : action === "apply" ? view.document.pending?.edit : undefined;
       const previewed = change === undefined ? undefined : previewCompositionEdit(view.document, change, editContextOf(services.conductor, owner, view));
-      if (previewed?.ok === false) return { text: `Not done: ${inertLine(previewed.problem)}. Nothing was changed.` };
+      if (previewed?.ok === false) return refused("INVALID_EDIT", `Not done: ${inertLine(previewed.problem)}. Nothing was changed.`, "Correct the edit as the message says.");
       const guessed = given === undefined || given.assumed.length === 0 ? ""
         : `\nMarked as assumed, because the person did not say it here or in a file they gave: ${given.assumed.map((label) => inertLine(label)).join(", ")}.`;
       const effect = previewed === undefined ? "" : `\n${editPreviewText(view, previewed.preview)}${guessed}`;
@@ -136,14 +139,14 @@ export function createEditViewTool(deps: EditViewToolDeps): ToolDefinition {
         const proposal = getActionBinding(services.conductor, entry.actionBindingId)?.proposal;
         return proposal?.kind === "view" && proposal.operation === operation;
       })?.actionBindingId;
-      if (actionBindingId === undefined) return { text: `This view does not take ${action}. Nothing was changed.` };
+      if (actionBindingId === undefined) return refused("ACTION_NOT_OFFERED", `This view does not take ${action}. Nothing was changed.`, "Read the view to see what it takes.");
       const origin = deps.origin?.();
       const pressed = await pressWidgetBinding(services, {
         conversationId: deps.conversationId, instanceId, actionBindingId, input: needsEdit ? { edit: change } : {}, source: "agent",
         ...(origin === undefined ? {} : { origin }),
       });
-      if (pressed.kind === "gone") return { text: "The view is gone. Nothing was changed." };
-      if (!pressed.result.ok) return { text: `Not done: ${inertLine(pressed.result.message)} (${pressed.result.code}). Nothing was changed.` };
+      if (pressed.kind === "gone") return refused("VIEW_GONE", "The view is gone. Nothing was changed.", "Tell the user it is gone, or make it again.");
+      if (!pressed.result.ok) return refused("EDIT_REFUSED", `Not done: ${inertLine(pressed.result.message)} (${pressed.result.code}). Nothing was changed.`, "Read the view again, then correct the edit.");
       return { text: `${doneText(action, view)}${effect}` };
     },
   };

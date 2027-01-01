@@ -221,7 +221,7 @@ test.describe("reopening the suggested conversation without a model", () => {
     await openApp(page);
     const chip = page.locator('[data-suggestion-source="conversation"]');
     await expect(chip).toBeVisible();
-    const check = await holdRequest(page, "/suggestions");
+    const check = await holdRequest(page, "/suggestions?language=*");
     const creation = await holdRequest(page, "/conversations");
     const created = page.waitForResponse(`${GATEWAY}/conversations`);
     try {
@@ -272,7 +272,7 @@ test.describe("reopening the suggested conversation without a model", () => {
     const chip = page.locator('[data-suggestion-source="conversation"]');
     await expect(chip).toBeVisible();
     const composer = page.locator("[data-composer]");
-    const check = await holdRequest(page, "/suggestions");
+    const check = await holdRequest(page, "/suggestions?language=*");
     try {
       await chip.press("Enter");
       await check.started;

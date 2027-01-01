@@ -3,10 +3,12 @@ import { join } from "node:path";
 
 import { STATUS_TONES, STEP_STATUSES } from "@clarkcant/contracts";
 import { DETAILS, PROGRESS, STATUS } from "@clarkcant/data-canvas";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { MESSAGES_EN, MESSAGES_VI, type MessageKey } from "../src/i18n/messages.ts";
-import { RENDERER_IDS } from "../src/renderers.tsx";
+import { CATALOG, RENDERER_IDS, type RendererProps } from "../src/renderers.tsx";
 
 /**
  * The status, progress and details renderers, checked where a Node suite can see them.
@@ -67,6 +69,23 @@ describe("status cards", () => {
       const body = functionBody("renderers.tsx", name);
       expect(body, name).toContain("sample }: RendererProps");
       for (const use of body.match(/<Provenance [^>]*\/>/gu) ?? []) expect(use, name).toContain("sample={sample}");
+    }
+  });
+
+  it("says of values a saved tool was given that they are from that data, in both languages", () => {
+    expect(MESSAGES_EN["widgets.status.fromYourData" as MessageKey]).toBe("From your data");
+    expect(MESSAGES_VI["widgets.status.fromYourData" as MessageKey]).toBe("Từ dữ liệu của bạn");
+    for (const [definitionId, props] of [
+      [STATUS.id, { label: "Failing", tone: "neutral" }],
+      [PROGRESS.id, { value: 44, max: 90 }],
+    ] as const) {
+      const renderer = CATALOG[definitionId];
+      if (renderer === undefined) throw new Error(`${definitionId} has no renderer`);
+      const input: RendererProps = { definitionId, props, dataset: undefined, imageUrl: (ref) => ref, statedAt: "2026-12-25T10:00:00.000Z" };
+      expect(renderToStaticMarkup(createElement(renderer, input))).toContain("data-status-stated-at");
+      const given = renderToStaticMarkup(createElement(renderer, { ...input, fromGivenData: true }));
+      expect(given).toContain("data-status-given");
+      expect(given).not.toContain("data-status-stated-at");
     }
   });
 

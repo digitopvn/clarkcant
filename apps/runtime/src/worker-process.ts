@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { RunRecord } from "@clarkcant/contracts";
+import { AGENT_SHELL_VARIABLE, type RunRecord } from "@clarkcant/contracts";
 import type { WorkerBriefEnvelope, WorkerRunUsage, WrittenFile } from "@clarkcant/app-worker";
 import { BUILTIN_PROFILES, buildEnvironment, type ExecutionProfile } from "@clarkcant/execution-supervisor";
 
@@ -71,7 +71,8 @@ export function workerEnvironment(
   agentDir: string | undefined,
   source: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
-  const env = buildEnvironment(WORKER_ENV_PROFILE, source);
+  // A worker and a coding agent run shells of their own, which inherit the mark.
+  const env: Record<string, string> = { ...buildEnvironment(WORKER_ENV_PROFILE, source), [AGENT_SHELL_VARIABLE]: "1" };
   if (adapter !== "real") return env;
   if (process.platform === "win32") {
     for (const name of WINDOWS_RUNTIME_VARIABLES) {

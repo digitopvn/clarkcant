@@ -10,7 +10,7 @@ function words(raw: string): string {
 // A correction fills one destination slot. Do not turn a second instruction,
 // a file path or an incomplete URL into a host-generated command.
 function destination(raw: string): string | undefined {
-  const value = raw.replace(/(?: lên)? (?:đi|nhé|nha|giúp mình|giùm mình|please|instead)$/iu, "")
+  const value = raw.replace(/(?: lên)? (?:đi|nhé|nha|giúp (?:mình|tôi|tui)|giùm (?:mình|tôi|tui)|please|instead)$/iu, "")
     .replace(/ (?:lên|website)$/iu, "").trim();
   if (value.length > 100 || !/^[\p{L}\p{N}][\p{L}\p{N}-]*(?:[. ][\p{L}\p{N}][\p{L}\p{N}-]*){0,5}$/u.test(value)) return;
   if (/(?:^| )(?:và|rồi|thêm|cũng|nữa|không|hủy|dừng|đừng|thôi|mở|and|then|also|too|cancel|stop|not|open|instead|website|please|đi|nhé)(?: |$)/iu.test(value)) return;
@@ -41,15 +41,15 @@ export function isKnownHomepageAddress(address: string): boolean {
 // Spoken Vietnamese can omit “mở”. Require a direction as well as the
 // website noun in that case. A topic or an unfamiliar name is not a launch.
 function shortHomepage(text: string): string | undefined {
-  const shorthand = /^(?:website|web|trang web),? (\S+) (?:lên(?: đi| nhé| nha)?|đi|(?:giúp|giùm|cho) (?:mình|tôi)(?: nhé| nha)?)$/iu.exec(text);
-  const directed = /^(?:vào|truy cập|mở (?:giúp|giùm|cho) (?:mình|tôi)) (?:(?:trang web|website|web) )?(.+)$/iu.exec(text);
+  const shorthand = /^(?:website|web|trang web),? (\S+) (?:lên(?: đi| nhé| nha)?|đi|(?:giúp|giùm|cho) (?:mình|tôi|tui)(?: nhé| nha)?)$/iu.exec(text);
+  const directed = /^(?:vào|truy cập|mở (?:giúp|giùm|cho) (?:mình|tôi|tui)) (?:(?:trang web|website|web) )?(.+)$/iu.exec(text);
   const name = shorthand?.[1] ?? (directed && destination(directed[1]!));
   return name && knownHomepage(name) ? name : undefined;
 }
 
 export function websiteDestination(raw: string): string | undefined {
   const text = words(raw);
-  const match = /^(?:(?:hãy |giúp mình )?mở (?:trang web|trang mạng|website|web|trang)|(?:please )?(?:open|visit) (?:the )?(?:website|site)(?: for)?) (.+)$/iu.exec(text);
+  const match = /^(?:(?:hãy |giúp (?:mình|tôi|tui) )?mở (?:trang web|trang mạng|website|web|trang)|(?:please )?(?:open|visit) (?:the )?(?:website|site)(?: for)?) (.+)$/iu.exec(text);
   if (match) return destination(match[1]!);
   const short = shortHomepage(text);
   if (short) return short;
@@ -61,9 +61,9 @@ export function websiteDestination(raw: string): string | undefined {
 
 /** undefined is unrelated speech. An empty destination is a correction that cannot safely be applied. */
 export function websiteCorrection(raw: string): string | undefined {
-  const match = /^(?:(?:à|ờ|ừ|ơ)[ ,]+không|không phải|ý (?:mình|tôi|anh) là|đổi (?:sang|thành)|(?:oh[ ,]+)?no|actually|i meant|switch to)(?:[,.! ]+|$)(.*)$/iu.exec(words(raw));
+  const match = /^(?:(?:à|ờ|ừ|ơ)[ ,]+không|không phải|ý (?:mình|tôi|tui|anh) là|đổi (?:sang|thành)|(?:oh[ ,]+)?no|actually|i meant|switch to)(?:[,.! ]+|$)(.*)$/iu.exec(words(raw));
   if (!match) return;
-  const next = match[1]!.replace(/^(?:mở |open |(?:hãy )?đổi (?:sang|thành) |(?:mình|tôi|anh) (?:muốn|chọn) )/iu, "")
+  const next = match[1]!.replace(/^(?:mở |open |(?:hãy )?đổi (?:sang|thành) |(?:mình|tôi|tui|anh) (?:muốn|chọn) )/iu, "")
     .replace(/^(?:trang web|website|web|trang|the website) /iu, "");
   // A withdrawal after a correction cue is not another website name.
   if (/^(?:please |just |thôi |cứ )?(?:never ?mind|forget (?:it|that)|scratch that|wait|hold on|skip|leave it|nothing|don['’]?t|bỏ qua|bỏ đi|bỏ luôn|khoan|đợi|chờ|từ từ|khỏi|ngừng|bỏ|hủy|huỷ)(?:[ ,.!?]|$)/iu.test(next)) return "";
@@ -86,7 +86,7 @@ function launchAddress(command: string): string | undefined {
 
 export function matchesDestination(target: string, name: string, params: Record<string, unknown>): boolean {
   const key = target.toLowerCase().replace(/^www\./u, "");
-  if (name === "ask_user_question" || name === "ask_user") return true;
+  if (name === "ask_user") return true;
   if (name === "run_command" && (params.secretRef || params.secretEnvVar)) return false;
   const address = name === "run_command" && typeof params.command === "string" ? launchAddress(params.command)
     : name === "open_homepage" ? params.address

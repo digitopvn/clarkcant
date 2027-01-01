@@ -1,6 +1,7 @@
-import { MAP_TILE_KEY_OFFLINE_REASONS, PERSON_ONLY_REFUSAL, TIMELINE_PAGE_DEFAULT_LIMIT, TIMELINE_PAGE_MAX_LIMIT, websiteReviewSchema } from "@clarkcant/contracts";
+import { MAP_TILE_KEY_OFFLINE_REASONS, PERSON_ONLY_REFUSAL, TIMELINE_PAGE_DEFAULT_LIMIT, TIMELINE_PAGE_MAX_LIMIT } from "@clarkcant/contracts";
 
 import { BROWSER_SESSIONS, browserAccessPaths } from "./open-interfaces-browser.ts";
+import { withRouteSchemas } from "./open-interfaces-schemas.ts";
 
 /**
  * The node's open interfaces, described in the formats other tools already read.
@@ -88,36 +89,6 @@ const errorSchema = {
   properties: { code: { type: "string" }, message: { type: "string" } },
 };
 
-const messageBody = {
-  required: true,
-  content: {
-    "application/json": {
-      schema: {
-        type: "object",
-        required: ["text"],
-        properties: {
-          text: { type: "string", minLength: 1, maxLength: 20_000 },
-          attachmentIds: { type: "array", items: { type: "string" } },
-          websiteReview: {
-            ...websiteReviewSchema.toJSONSchema(),
-            description: "The website pictures open in the composer, in the order shown, for a numbered retake. A dashboard the person took only holds its place. This conveys no permission.",
-          },
-          references: {
-            type: "object",
-            description:
-              "What the person picked after / or @ in the composer: { version: 1, items } with at most 8 items, each " +
-              "{ kind, label, ... } for a skill, project, file, folder, mcp-server, conversation, background-work or " +
-              "notice. Checked again when the message is sent; one that no longer holds refuses the message with 400 " +
-              "REFERENCE_NOT_AVAILABLE naming it. A reference is a pointer, not a permission.",
-            required: ["version", "items"],
-            properties: { version: { const: 1 }, items: { type: "array", maxItems: 8, items: { type: "object" } } },
-          },
-        },
-      },
-    },
-  },
-};
-
 const conversationId = { name: "conversationId", in: "path", required: true, schema: { type: "string" } };
 const questionId = { name: "questionId", in: "path", required: true, schema: { type: "string" } };
 const instanceId = { name: "instanceId", in: "path", required: true, schema: { type: "string" } };
@@ -149,7 +120,7 @@ const refusals = {
 };
 
 export function openApiDocument(): Record<string, unknown> {
-  return {
+  const described = {
     openapi: "3.1.0",
     info: {
       title: "ClarkCant node API",
@@ -164,7 +135,10 @@ export function openApiDocument(): Record<string, unknown> {
     servers: [{ url: "http://127.0.0.1:8765", description: "Default local node" }],
     security: [{ bearer: [] }],
     components: {
-      securitySchemes: { bearer: { type: "http", scheme: "bearer" } },
+      securitySchemes: {
+        bearer: { type: "http", scheme: "bearer" },
+        peer: { type: "http", scheme: "bearer", description: "The token a paired computer derives from the pairing; never the owner's." },
+      },
       schemas: { Error: errorSchema },
     },
     paths: {
@@ -179,6 +153,27 @@ export function openApiDocument(): Record<string, unknown> {
       },
       ...browserAccessPaths({ ok, refusal, refusals }),
       "/node": { get: { summary: "The node, its configured model and the Clark version it runs (clarkVersion)", responses: { "200": ok("Node"), ...refusals } } },
+      "/events": {
+        get: {
+          summary: "What changed on this node, as it happens",
+          description:
+            "Server-Sent Events until the reader leaves. First: ready { v, resumed, cursor }; resumed false means read " +
+            "everything again. Then one event per change, named after its type: inbox.changed, work.changed, " +
+            "conversation.updated, model.changed, readiness.changed, emergency-stop.changed, with data " +
+            "{ v: 1, type, conversationId? } and a cursor in id. No words, titles or values: read the ordinary route " +
+            "again. Comment frames keep the connection alive every 15 s. Over /ws, send { type: 'subscribe', after? } " +
+            "instead; a relayed request is refused.",
+          parameters: [
+            { name: "Last-Event-ID", in: "header", required: false, schema: { type: "string", maxLength: 100 } },
+            { name: "after", in: "query", required: false, schema: { type: "string", maxLength: 100 }, description: "The same cursor, for a client that cannot set the header." },
+          ],
+          responses: {
+            "200": { description: "Event stream", content: { "text/event-stream": { schema: { type: "string" } } } },
+            ...refusals,
+            "403": refusal("EVENT_STREAM_NOT_RELAYED: a relayed request cannot hold the stream"),
+          },
+        },
+      },
       "/changelog": {
         get: {
           summary: "What this version of Clark changed, from the release notes embedded with the build",
@@ -211,9 +206,6 @@ export function openApiDocument(): Record<string, unknown> {
         get: { summary: "List conversations", responses: { "200": ok("Conversations"), ...refusals } },
         post: {
           summary: "Create a conversation",
-          requestBody: {
-            content: { "application/json": { schema: { type: "object", properties: { title: { type: "string", maxLength: 200 } } } } },
-          },
           responses: { "201": ok("Created: { conversationId, homeNodeId }"), ...refusals },
         },
       },
@@ -222,7 +214,6 @@ export function openApiDocument(): Record<string, unknown> {
           summary: "Delete a local conversation and release its attachments and widget files",
           description: "Person-only. Execution policy chooses execute, ask or deny. A 202 question uses /app-intents/confirm; its scoped deletionPermit is sent back here. No Undo. Unsettled work refuses deletion; saved memory, shared resources and audit history remain.",
           parameters: [conversationId],
-          requestBody: {required: true, content: {"application/json": {schema: {type: "object", additionalProperties: false, properties: {deletionPermit: {type: "string", format: "uuid"}}}}}},
           responses: {"200": ok("Deleted: { deleted: true, conversationId, attachments, artifacts, pendingFiles, readBack }"), "202": ok("Policy asks: { deleted: false, decision }"), "409": ok("Kept: { deleted: false, decision }"), ...refusals},
         },
       },
@@ -230,7 +221,6 @@ export function openApiDocument(): Record<string, unknown> {
         post: {
           summary: "Send a message and wait for Clark's answer",
           parameters: [conversationId],
-          requestBody: messageBody,
           responses: {
             "200": ok("Answered: { resolution, taskId, messageIds, timeline }"),
             "202": ok("Accepted: work continues (task, background or steered turn)"),
@@ -248,7 +238,6 @@ export function openApiDocument(): Record<string, unknown> {
             "/app-intents/widget-perform/{performId}), error, and a final " +
             "done { resolution, taskId, messageIds, timeline }.",
           parameters: [conversationId],
-          requestBody: messageBody,
           responses: { "200": { description: "Event stream", content: { "text/event-stream": { schema: { type: "string" } } } }, ...refusals },
         },
       },
@@ -260,13 +249,6 @@ export function openApiDocument(): Record<string, unknown> {
             "as stopped; nothing written after the stop reaches it. Answers { stopped: false } when no reply was " +
             "running. A stop is recorded in the audit log with where it came from.",
           parameters: [conversationId],
-          requestBody: {
-            content: {
-              "application/json": {
-                schema: { type: "object", properties: { source: { type: "string", enum: ["chat", "voice"] } } },
-              },
-            },
-          },
           responses: { "200": ok("Answered: { stopped }"), ...refusals },
         },
       },
@@ -304,20 +286,6 @@ export function openApiDocument(): Record<string, unknown> {
             "Answers { ok, note, timeline, hostControl? }. With Accept: text/event-stream it is Server-Sent Events instead: " +
             "host-control while the turn goes on, then done { ok, note, timeline } or error { status, code, message }.",
           parameters: [conversationId, questionId],
-          requestBody: {
-            content: {
-              "application/json": {
-                schema: {
-                  type: "object",
-                  properties: {
-                    text: { type: "string" },
-                    optionIds: { type: "array", items: { type: "string" } },
-                    confirmed: { type: "boolean" },
-                  },
-                },
-              },
-            },
-          },
           responses: { "200": ok("Answered; a new turn starts"), "409": ok("The question can no longer be answered"), ...refusals },
         },
       },
@@ -333,7 +301,6 @@ export function openApiDocument(): Record<string, unknown> {
             "anything is matched, then answered against the standing requests the person set up in conversation. The " +
             "same (source.sourceId, dedupeKey) again is 200 with the signal already recorded, never a second one. " +
             "Timer and system signals are the node's own and are refused with 403 SOURCE_RESERVED.",
-          requestBody: { content: { "application/json": { schema: { type: "object" } } } },
           responses: {
             "202": ok("Recorded: { signalId, duplicate: false }"),
             "200": ok("Already recorded: { signalId, duplicate: true }"),
@@ -354,7 +321,6 @@ export function openApiDocument(): Record<string, unknown> {
             "X-GitHub-Delivery. Signals caused by the node's own GitHub logins (signals.github.selfLogins) are marked " +
             "selfGenerated. Bodies over 2 MiB are refused with 413.",
           security: [],
-          requestBody: { content: { "application/json": { schema: { type: "object" } } } },
           responses: {
             "202": ok("Recorded: { signalId, duplicate: false }"),
             "200": ok("A redelivery { signalId, duplicate: true }, a ping { pong: true }, or an event not turned into signals { ignored }"),
@@ -375,7 +341,6 @@ export function openApiDocument(): Record<string, unknown> {
             "source's topic. A source with no secret set is not found. Bodies over 256 KiB are refused with 413.",
           security: [],
           parameters: [{ name: "source", in: "path", required: true, schema: { type: "string", pattern: "^[a-z0-9][a-z0-9_-]{0,62}$" } }],
-          requestBody: { content: { "application/json": { schema: { type: "object" } } } },
           responses: {
             "202": ok("Recorded: { signalId, duplicate: false }"),
             "200": ok("A redelivery: { signalId, duplicate: true }"),
@@ -386,11 +351,44 @@ export function openApiDocument(): Record<string, unknown> {
           },
         },
       },
+      "/signals/package/{packageId}/{source}": {
+        post: {
+          summary: "A delivery to a signal source an installed package declares",
+          description:
+            "The provider's own JSON, verified instead of the bearer token: HMAC-SHA256 of the raw body in the header and " +
+            "prefix the package declares, with the secret the person stored for this source. The package declares which " +
+            "fields are read; no package code runs. Recorded as package.<packageId>.<source>.<event>, deduplicated on the " +
+            "event's id. A source that is not installed or has no secret set is not found. Bodies over 256 KiB are refused " +
+            "with 413.",
+          security: [],
+          parameters: [
+            { name: "packageId", in: "path", required: true, schema: { type: "string" } },
+            { name: "source", in: "path", required: true, schema: { type: "string", pattern: "^[a-z0-9][a-z0-9_-]{0,31}$" } },
+          ],
+          responses: {
+            "202": ok("Recorded: { signalId, duplicate: false }"),
+            "200": ok("A redelivery: { signalId, duplicate: true }, or an event the source does not yield: { ignored: true }"),
+            "400": ok("DELIVERY_INVALID: the body is not what the source declares"),
+            "401": ok("SIGNATURE_INVALID: missing or wrong signature; nothing is recorded"),
+            "404": ok("SIGNAL_SOURCE_UNKNOWN: no such installed source, or no secret is set for it"),
+            "413": ok("PAYLOAD_TOO_LARGE"),
+            "429": ok("TOO_MANY_REFUSED: 30 refused deliveries from this address in a minute"),
+          },
+        },
+      },
       "/automations": {
         get: {
           summary: "The standing requests set up in conversation, each with what it did lately",
-          description: "Read-only. An automation is created, paused, resumed and removed by asking Clark in conversation.",
+          description: "An automation is created and edited by asking Clark in conversation; the person can also pause, resume or remove it from /automations.",
           responses: { "200": ok("{ automations: [{ intent, recentRuns }] }"), ...refusals },
+        },
+      },
+      "/automations/{intentId}/state": {
+        post: {
+          summary: "Pause, resume or remove one automation",
+          description: "Person-only: an AI client or agent changes an automation through conversation. Body { state: active | paused | removed }.",
+          parameters: [{ name: "intentId", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": ok("{ intentId, state }"), ...refusals, "404": ok("AUTOMATION_NOT_FOUND"), "409": ok("AUTOMATION_UNCHANGED") },
         },
       },
       "/composer/suggestions": {
@@ -590,9 +588,6 @@ export function openApiDocument(): Record<string, unknown> {
             "{ suggestedName? }, a file name and never a path. Person-only: refused with 403 PERSON_ONLY on the " +
             "WebSocket, MCP and `clarkcant api`, because it writes a file onto the person's machine.",
           parameters: [artifactId],
-          requestBody: {
-            content: { "application/json": { schema: { type: "object", properties: { suggestedName: { type: "string", maxLength: 200 } } } } },
-          },
           responses: {
             "200": { description: "The bytes, as an attachment download" },
             "403": ok("PERSON_ONLY on a machine surface"),
@@ -609,7 +604,6 @@ export function openApiDocument(): Record<string, unknown> {
             "grant that expires; the artifact expires unless it is written to or finalized. Every later call is " +
             "re-checked against the instance's grant." + MACHINE_WRITE_NOTE,
           parameters: [conversationId, instanceId],
-          requestBody: { content: { "application/json": { schema: { type: "object", required: ["mimeType"] } } } },
           responses: { "201": ok("{ artifactRef }"), ...MACHINE_WRITE_RESPONSES, "415": ok("ARTIFACT_TYPE_UNSUPPORTED"), ...refusals },
         },
       },
@@ -620,7 +614,6 @@ export function openApiDocument(): Record<string, unknown> {
             "{ name, mimeType, contentBase64, accept? }. The bytes decide the type; name, type, size (25 MiB) and the " +
             "principal's quota are the attachment rules. Person-only: 403 PERSON_ONLY on machine surfaces.",
           parameters: [conversationId, instanceId],
-          requestBody: { content: { "application/json": { schema: { type: "object", required: ["name", "contentBase64"] } } } },
           responses: {
             "201": ok("{ artifactRef }"),
             "403": ok("PERSON_ONLY on a machine surface"),
@@ -670,7 +663,6 @@ export function openApiDocument(): Record<string, unknown> {
             "repeated or reordered chunk is refused with 409 ARTIFACT_OFFSET_MISMATCH instead of stored twice." +
             MACHINE_WRITE_NOTE,
           parameters: [conversationId, instanceId, artifactId],
-          requestBody: { content: { "application/json": { schema: { type: "object", required: ["offset", "contentBase64"] } } } },
           responses: { "200": ok("{ artifactRef }"), ...MACHINE_WRITE_RESPONSES, "409": ok("ARTIFACT_OFFSET_MISMATCH, ARTIFACT_NOT_WRITABLE, ARTIFACT_INSTANCE_QUOTA_EXCEEDED (128 MiB per instance) or ARTIFACT_QUOTA_EXCEEDED"), "413": ok("ARTIFACT_CHUNK_TOO_LARGE or ARTIFACT_TOO_LARGE"), ...refusals },
         },
       },
@@ -741,7 +733,6 @@ export function openApiDocument(): Record<string, unknown> {
             "stored by the node, revoked when the session ends where the provider supports it, and audited by provider " +
             "and outcome only. A request is refused, never narrowed.",
           parameters: [conversationId, instanceId],
-          requestBody: { content: { "application/json": { schema: { type: "object", required: ["session", "request"] } } } },
           responses: {
             ...refusals,
             "200": ok("{ token: { provider, token, scopes, expiresAt } }"),
@@ -764,13 +755,41 @@ export function openApiDocument(): Record<string, unknown> {
           responses: { ...refusals, "200": ok("{ ended: true, revoked }: how many tokens were withdrawn"), "400": ok("INVALID_SCHEMA"), "404": ok("RESOURCE_NOT_FOUND") },
         },
       },
+      "/permission-grants": {
+        get: {
+          summary: "Saved permissions",
+          description: "What the person asked to have remembered from an approval card. No route creates one.",
+          responses: { "200": ok("{ grants }"), ...refusals },
+        },
+      },
+      "/permission-grants/{grantId}": {
+        delete: {
+          summary: "Revoke a saved permission",
+          description: "The next matching effect is asked about again.",
+          parameters: [{ name: "grantId", in: "path", required: true, schema: { type: "string" } }],
+          responses: { ...refusals, "200": ok("{ revoked: true }"), "404": ok("RESOURCE_NOT_FOUND") },
+        },
+      },
       "/stop": {
+        get: {
+          summary: "Whether an emergency stop is holding new work back",
+          responses: { "200": ok("{ stopped, requestedAt? }"), ...refusals },
+        },
         post: {
           summary: "Emergency stop",
-          description: "Kills running commands, interrupts turns and stops background work and package jobs on this node.",
+          description: "Kills running commands, interrupts turns and stops background work and package jobs on this node. New automations and tasks are refused until resumed.",
           responses: { "200": ok("{ ok, stopped }"), ...refusals },
+        },
+      },
+      "/stop/resume": {
+        post: {
+          summary: "Allow new work again after an emergency stop",
+          description: "The person's own surface only. It restarts nothing that was stopped.",
+          responses: { "200": ok("{ stopped, resumed }"), ...refusals },
         },
       },
     },
   };
+  const { paths, schemas } = withRouteSchemas(described.paths as Record<string, Record<string, Record<string, unknown>>>);
+  return { ...described, paths, components: { ...described.components, schemas: { ...described.components.schemas, ...schemas } } };
 }

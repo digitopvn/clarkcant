@@ -181,3 +181,18 @@ describe("opening the library by saying so", () => {
     expect(matchAppIntent(sentence)).not.toEqual({ kind: "intent", intent: { kind: "artifacts.open" } });
   });
 });
+
+describe("the three words a person calls themselves", () => {
+  it.each([
+    "mở thư viện của mình", "mở thư viện của tui", "mở thư viện giúp tui", "mở thư viện cho tui", "xem thiết kế của tui",
+    "mở bảng tính của tui giúp mình",
+  ])("opens the library for “%s”", (said) => {
+    expect(matchAppIntent(said)).toEqual(matchAppIntent("mở thư viện của tôi"));
+  });
+
+  it.each(["mình", "tui", "tôi"])("reads a polite “giúp %s” after a command", (word) => {
+    expect(matchAppIntent(`chuyển sang nền tối giúp ${word}`)).toEqual(matchAppIntent("chuyển sang nền tối"));
+    expect(matchAppIntent(`mở hộp thư cho ${word}`)).toEqual(matchAppIntent("mở hộp thư"));
+    expect(matchAppIntent(`mở hộp thư của ${word}`)).toEqual(matchAppIntent("mở hộp thư"));
+  });
+});

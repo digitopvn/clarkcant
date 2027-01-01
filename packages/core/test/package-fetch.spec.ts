@@ -16,6 +16,7 @@ import {
   fetchNpmArtifact,
   inspectNpmTarball,
   killProcessGroup,
+  leftOutOfLocalPackage,
   redactCredentials,
   redactCredentialsInText,
   resolveLocalSource,
@@ -406,6 +407,28 @@ describe("digestOfDirectory with limits, for a directory it did not fetch", () =
     mkdirSync(join(artifact, ".git"));
     writeFileSync(join(artifact, ".git", "HEAD"), "ref: refs/heads/main");
     expect(digestOfDirectory(artifact, { exclude: [".git"], limits: { maxFiles: 1, maxBytes: 1 } }).ok).toBe(true);
+  });
+});
+
+describe("what a folder on this machine is installed without", () => {
+  it("leaves out dependencies, version control and pack output", () => {
+    for (const rel of [
+      "node_modules",
+      "widgets/main/node_modules",
+      ".git",
+      "dist/board-1.0.0.tgz",
+      "dist/artifact.json",
+      "Dist/Directory-Entry.json",
+      "dist/published-definitions.json",
+    ]) {
+      expect(leftOutOfLocalPackage(rel), rel).toBe(true);
+    }
+  });
+
+  it("keeps everything a package may run from, including other files under dist/", () => {
+    for (const rel of ["dist", "dist/main/index.html", "dist/widget.json", "widgets/main/dist/data.tgz", "vendor/.git", "data.tgz", "artifact.json"]) {
+      expect(leftOutOfLocalPackage(rel), rel).toBe(false);
+    }
   });
 });
 

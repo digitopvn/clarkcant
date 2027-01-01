@@ -31,7 +31,7 @@ export function checkedSavedTool(
       say:
         locale === "en"
           ? "That saved tool is not here any more, so nothing was opened. Type /tools to see the ones you have."
-          : "Công cụ đã lưu đó không còn ở đây, nên tôi chưa mở gì cả. Gõ /tools để xem các công cụ đang có.",
+          : "Công cụ đã lưu đó không còn ở đây, nên tui chưa mở gì cả. Gõ /tools để xem các công cụ đang có.",
     };
   }
   const intent = { ...resolution.intent, savedToolName: tool.name };

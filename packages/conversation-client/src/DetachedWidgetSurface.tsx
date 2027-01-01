@@ -3,7 +3,7 @@ import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } 
 import { isCompositionOperation } from "@clarkcant/contracts";
 
 import { compositionPictures, liveCompositionData } from "./composition/composition-view.ts";
-import { MiniAppSurface, type MiniAppSurfaceProps, actionForIntent, actsOnWhatIsShown, composedImageRefs, isQueuedIntent } from "./mini-app-surface.tsx";
+import { MiniAppSurface, type MiniAppSurfaceProps, actionForIntent, actsOnWhatIsShown, composedImageRefs, isPartView, isQueuedIntent } from "./mini-app-surface.tsx";
 import { useObjectUrls } from "./use-object-urls.ts";
 import { detachedImageReader } from "./detached-image-reader.ts";
 import { frameStateNotice, keepMountedFrame, toSurfaceViewFromLive } from "./DesktopSurfaces.tsx";
@@ -27,7 +27,9 @@ import {
 import { answerForwardedPerforms } from "./frame-performs.ts";
 import { type FrameSource, WidgetFrame } from "./WidgetFrame.tsx";
 import { useWidgetArtifactHost } from "./widget-artifacts.tsx";
+import { noLinkOpener, useWidgetLinkHost } from "./widget-links.tsx";
 import { WidgetDevStatus } from "./widget-dev-status.tsx";
+import { WidgetBoundary, WidgetFailed } from "./widget-boundary.tsx";
 
 /**
  * The detached widget window's document.
@@ -55,6 +57,7 @@ export interface DetachedBridge {
     expectedRevision: number;
     input: Record<string, unknown>;
     invocationId?: string;
+    framePress?: string;
   }): Promise<{ ok: boolean; result?: unknown; refused?: string; code?: string; details?: Record<string, unknown> }>;
   release(): Promise<{ ok: boolean }>;
   onAppearance?(listener: (snapshot: unknown) => void): () => void;
@@ -124,7 +127,7 @@ function frameBridge(bridge: DetachedBridge): DetachedFrameBridge | undefined {
   };
 }
 
-/** How often a frame whose bindings call a service re-reads, as the conversation's surface does. */
+/** How often a frame whose bindings call a service re-reads on a desktop that cannot say when something changed. */
 const SERVICE_AVAILABILITY_MS = 5_000;
 
 /**
@@ -171,7 +174,8 @@ function DetachedFrame({ bridge, instanceRef, title }: { bridge: DetachedBridge;
     void load();
   }, [load]);
 
-  // A package installed, updated or removed elsewhere: re-read, so a new build loads and a removed one says so.
+  // Told by the desktop when a package was installed, updated or removed, or the node says a service came or went:
+  // re-read, so a new build loads, a removed one says so and a stopped service is not offered.
   useEffect(() => relays?.onPackagesChanged?.(() => void load()), [relays, load]);
 
   // Clark's performs for this widget, pushed by the host: asked of the frame this window mounts, and reported back.
@@ -184,10 +188,10 @@ function DetachedFrame({ bridge, instanceRef, title }: { bridge: DetachedBridge;
 
   const watchesServices = live?.bindings.some((entry) => entry.available !== undefined) ?? false;
   useEffect(() => {
-    if (!watchesServices) return;
+    if (!watchesServices || relays?.onPackagesChanged !== undefined) return;
     const timer = setInterval(() => void load(), SERVICE_AVAILABILITY_MS);
     return () => clearInterval(timer);
-  }, [watchesServices, load]);
+  }, [watchesServices, relays, load]);
 
   // A fresh URL when the frame has to load its document again after the old grant lapsed; it refreshes the view too.
   const renewUrl = useCallback(async (): Promise<FrameSource> => {
@@ -333,6 +337,8 @@ function DetachedWidgetFrame({
   const files = useMemo(() => detachedArtifactFiles(relays.artifacts), [relays]);
   // An attached file goes to the conversation's composer: the host hands it to the shell, never this window's.
   const artifactHost = useWidgetArtifactHost({ files, widgetTitle: title });
+  // This window cannot open a link itself, so the person is shown the address to copy.
+  const linkHost = useWidgetLinkHost({ instanceId: live.instanceId, widgetTitle: title, opener: noLinkOpener });
   const jobs = useMemo(() => frameJobBroker(detachedJobTransport(relays.jobs)), [relays]);
   const tokens = useMemo(() => frameTokenBroker(detachedTokenTransport(relays.tokens)), [relays]);
   return (
@@ -359,6 +365,7 @@ function DetachedWidgetFrame({
         contextBindings={live.bindings.flatMap((entry) =>
           entry.contextRefs !== undefined && entry.contextRefs.length > 0 ? [entry.actionBindingId] : [],
         )}
+        pressFreeBindings={live.bindings.flatMap((entry) => (entry.usesPress === false ? [entry.actionBindingId] : []))}
         brokeredCapabilities={frame.grantedCapabilities}
         allowedOrigins={frame.allowedOrigins}
         knownActionBindings={live.bindings.map((entry) => entry.actionBindingId)}
@@ -377,14 +384,14 @@ function DetachedWidgetFrame({
         chrome={{
           focus,
           resize: () => undefined,
-          requestPin: () => undefined,
-          openExternal: () => undefined,
+          openExternal: linkHost.open,
         }}
         artifacts={artifactHost.broker}
         jobs={jobs}
         tokens={offersBrowserTokens(frame) ? tokens : undefined}
       />
       {artifactHost.chrome}
+      {linkHost.chrome}
     </>
   );
 }
@@ -437,9 +444,27 @@ export function DetachedWidgetSurface({ bridge }: { bridge: DetachedBridge }): R
     );
   }
 
+  // A widget that throws here would leave an empty window with no way back to the conversation.
+  const guarded = (surface: ReactElement): ReactElement => (
+    <WidgetBoundary
+      resetKey={loaded}
+      fallback={(again) => (
+        <main className="cc-detached" data-detached-surface="true">
+          <WidgetFailed
+            instanceId={loaded.instanceRef}
+            onRetry={again}
+            onRemove={() => void bridge.release()}
+            removeLabel={t("widgets.detached.reattach")}
+          />
+        </main>
+      )}
+    >
+      {surface}
+    </WidgetBoundary>
+  );
   const live = loaded.live;
   if (live.kind === "isolated-frame") {
-    return <DetachedFrame bridge={bridge} instanceRef={loaded.instanceRef} title={loaded.title} />;
+    return guarded(<DetachedFrame bridge={bridge} instanceRef={loaded.instanceRef} title={loaded.title} />);
   }
   if (live.spec?.instanceId !== loaded.instanceRef) {
     return (
@@ -451,7 +476,7 @@ export function DetachedWidgetSurface({ bridge }: { bridge: DetachedBridge }): R
       </main>
     );
   }
-  return <DetachedComposition key={loaded.instanceRef} bridge={bridge} initial={live} title={loaded.title} />;
+  return guarded(<DetachedComposition key={loaded.instanceRef} bridge={bridge} initial={live} title={loaded.title} />);
 }
 
 const PICTURE_AVAILABILITY_MS = 15_000;
@@ -551,12 +576,15 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
       }).finally(() => { checking = false; });
     };
     window.addEventListener("focus", check);
-    const timer = setInterval(check, PICTURE_AVAILABILITY_MS);
+    // Told by the desktop when the node says something changed; a desktop that cannot say is asked on a timer.
+    const told = bridge.onPackagesChanged?.(check);
+    const timer = told === undefined ? setInterval(check, PICTURE_AVAILABILITY_MS) : undefined;
     return () => {
       window.removeEventListener("focus", check);
+      told?.();
       clearInterval(timer);
     };
-  }, [queue, refresh, watchesPictures]);
+  }, [bridge, queue, refresh, watchesPictures]);
 
   const send: NonNullable<MiniAppSurfaceProps["onIntent"]> = (intent, onSettled) => {
     const action = actionForIntent(live.spec.actions, intent);
@@ -611,7 +639,8 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
         if (adjustment) Object.assign(queue.acknowledged, adjustment.after);
         onSettled?.("accepted");
         if (isCompositionOperation(intent.action)) setNotice(undefined);
-        const reason = queue.pendingRead ?? (drawnByTheNode(intent) ? "availability" : undefined);
+        // A part's view is read back too: a part that mounts again, as a tab does, draws what the node holds.
+        const reason = queue.pendingRead ?? (drawnByTheNode(intent) || isPartView(intent.action) ? "availability" : undefined);
         if (reason && submitted === queue.submitted) await refresh(submitted, reason);
         return;
       }

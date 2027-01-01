@@ -274,13 +274,16 @@ export function readPreference(
 /**
  * Forgets a name: its value and the description row written beside it (`secrets`), together. The two are written as one
  * (`storeCredentialFields`), so a removed value must not leave a description promising a secret this node no longer
- * holds. Returns whether there was either to forget.
+ * holds. Values kept under the name for a package's other sources go too: the person is removing the name. Returns
+ * whether there was anything to forget.
  */
 export function deleteCredential(db: Database, principalId: string, name: string): boolean {
   const forget = (): boolean => {
     const value = db.prepare("DELETE FROM credentials WHERE principal_id = ? AND name = ?").run(principalId, name);
     const description = db.prepare("DELETE FROM secrets WHERE principal_id = ? AND name = ?").run(principalId, name);
-    return Number(value.changes) + Number(description.changes) > 0;
+    const kept = db.prepare("DELETE FROM package_kept_secrets WHERE principal_id = ? AND name = ?").run(principalId, name);
+    db.prepare("DELETE FROM package_secret_sources WHERE principal_id = ? AND name = ?").run(principalId, name);
+    return Number(value.changes) + Number(description.changes) + Number(kept.changes) > 0;
   };
   return inTransaction(db) ? forget() : transaction(db, forget);
 }

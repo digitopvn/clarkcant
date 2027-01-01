@@ -17,6 +17,8 @@
  *   "flood"   accepts initialize, then answers tools/list with output that never ends a line
  *   "asks"    a call to the tool "ask" sends the host the requests named in its arguments, and returns what the
  *             host answered, together with what the host advertised it would answer and the clientInfo it gave
+ *   "resources" answers `resources/read` of `ui://app/<characters>/<ascii|escaped>` with an app document that long,
+ *             written plainly or with every non-ASCII character as a `\uXXXX` escape, the id last as the SDKs write it
  *   "structured" also lists tools that declare an `outputSchema` and other fields of the 2025-06-18 tool shape, and
  *             "forecast" answers with `structuredContent` shaped by its `shape` argument, including hostile shapes
  */
@@ -224,6 +226,14 @@ function handle(request) {
         capabilities: { tools: { listChanged: false } },
       },
     });
+    return;
+  }
+
+  if (method === "resources/read" && MODE === "resources") {
+    const [, size, form] = /^ui:\/\/app\/(\d+)\/(ascii|escaped)$/u.exec(String(params?.uri)) ?? [];
+    const text = (form === "escaped" ? "ệ" : "x").repeat(Number(size));
+    const body = JSON.stringify({ result: { contents: [{ uri: params.uri, mimeType: "text/html;profile=mcp-app", text }] }, jsonrpc: "2.0", id });
+    process.stdout.write(`${form === "escaped" ? body.replace(/[\u0080-\uffff]/gu, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`) : body}\n`);
     return;
   }
 

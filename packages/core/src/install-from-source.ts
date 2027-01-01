@@ -28,7 +28,11 @@ import {
   rollbackGeneration,
   type InstallDeps,
 } from "./install-lifecycle.ts";
+import { redactCredentials } from "./package-fetch.ts";
+import type { InstalledSourceIdentity } from "./package-source-identity.ts";
+import type { InstanceOwnership } from "./package-lifecycle.ts";
 import { artifactMatchesPlan, resolvePackageSource, type SourceRefusal } from "./package-sources.ts";
+import type { WidgetClaimConflict } from "./widget-claims.ts";
 
 /**
  * Installing from a source.
@@ -82,6 +86,8 @@ export interface InstallFromSourceInput {
    * the plan or its consent: it names what the package ships, not anything it is allowed to do.
    */
   widgetIds?: readonly string[];
+  /** Which instances of those ids are this package's rather than the host's own; see `InstanceOwnership`. */
+  ownsInstance?: InstanceOwnership;
   /**
    * For a package listed by a path on this machine: the digest of the snapshot the caller copied its files into and
    * installs from. Recorded on the generation, so everything that reads the installed package reads that copy.
@@ -95,6 +101,13 @@ export interface InstallFromSourceInput {
    * (`PackageGeneration.skippedFacets`).
    */
   skippedFacets?: readonly RecordedSkippedFacet[];
+  /** Activate a new generation even though these same bytes are already running; see `joinOrCreatePlan`. */
+  replaceFinishedPlan?: boolean;
+  /**
+   * The source the directory listed, when `source` is this node's fetched copy of it. It names where the package came
+   * from (`sourceTier`, `rationale`) and nothing else: the bytes installed and checked are still `source`'s.
+   */
+  listedSource?: PackageSource;
 }
 
 export type InstallOutcome =
@@ -115,10 +128,16 @@ export type InstallOutcome =
         | "CONSENT_MISSING"
         | "HEALTHCHECK_FAILED"
         | "LOCK_DRIFT"
-        | "ROLLBACK_REFUSED";
+        | "ROLLBACK_REFUSED"
+        | "PACKAGE_SOURCE_CHANGED"
+        | "WIDGET_ID_TAKEN";
       message: string;
       /** Set when a healthcheck failure was followed by a rollback attempt. */
       rolledBack?: boolean;
+      /** For `WIDGET_ID_TAKEN`: the id and the installed package that holds it. */
+      heldBy?: WidgetClaimConflict;
+      /** For `PACKAGE_SOURCE_CHANGED`: where the installed package's files came from. */
+      installedFrom?: InstalledSourceIdentity;
     };
 
 /** The digest consent is bound to. Canonical JSON over the plan body, so any change invalidates the approval. */
@@ -135,6 +154,14 @@ export function installFromSource(deps: InstallDeps, input: InstallFromSourceInp
     ...(input.localDigest === undefined ? {} : { localDigest: input.localDigest }),
   });
   if (!resolved.ok) return { ok: false, code: resolved.code, message: resolved.message };
+
+  const listed = input.listedSource;
+  const provenance =
+    listed?.kind === "npm"
+      ? { sourceTier: "curated-registry" as const, rationale: `npm ${listed.name}@${listed.version}` }
+      : listed?.kind === "git"
+        ? { sourceTier: "curated-registry" as const, rationale: `git ${redactCredentials(listed.url)}@${listed.ref}`.slice(0, 1000) }
+        : { sourceTier: resolved.resolved.sourceTier, rationale: resolved.resolved.rationale };
 
   const at = deps.now();
   const requested = input.requestedCapabilityRefs.map((ref) => capabilityRefSchema.parse(ref) as CapabilityRef);
@@ -169,8 +196,8 @@ export function installFromSource(deps: InstallDeps, input: InstallFromSourceInp
       version: resolved.resolved.version,
       artifactUrl: resolved.resolved.artifactUrl,
       digest: resolved.resolved.digest,
-      rationale: resolved.resolved.rationale,
-      sourceTier: resolved.resolved.sourceTier,
+      rationale: provenance.rationale,
+      sourceTier: provenance.sourceTier,
     },
     requestedCapabilityRefs: requested,
     grantedCapabilities: granted,
@@ -199,7 +226,7 @@ export function installFromSource(deps: InstallDeps, input: InstallFromSourceInp
     expiresAt: input.expiresAt,
   };
 
-  const joined = joinOrCreatePlan(deps, plan);
+  const joined = joinOrCreatePlan(deps, plan, { replaceFinished: input.replaceFinishedPlan === true });
   if (joined.status === "joined-existing") {
     /*
      * Somebody is already installing this, and joining is what the unique index is for. But joining a plan whose
@@ -273,6 +300,7 @@ export function installFromSource(deps: InstallDeps, input: InstallFromSourceInp
     };
   }
 
+  const source = input.listedSource ?? input.source;
   const activated = activateGeneration(deps, {
     planId: plan.planId,
     currentPlan: plan,
@@ -283,13 +311,24 @@ export function installFromSource(deps: InstallDeps, input: InstallFromSourceInp
       .filter((facet) => facet.isolation === "isolated-ui" || facet.isolation === "declarative")
       .map((facet) => facet.facetKind),
     ...(input.widgetIds === undefined ? {} : { widgetIds: input.widgetIds }),
+    ...(input.ownsInstance === undefined ? {} : { ownsInstance: input.ownsInstance }),
     ...(input.snapshotDigest === undefined ? {} : { snapshotDigest: input.snapshotDigest }),
     ...(input.directorySource === undefined ? {} : { directorySource: input.directorySource }),
+    source,
+    ...(source.kind === "local" ? { aliases: [source.path] } : {}),
     ...(input.skippedFacets === undefined || input.skippedFacets.length === 0 ? {} : { skippedFacets: input.skippedFacets }),
     nativeExtensionChanged: input.isolationPlan.some((facet) => facet.isolation === "trusted-native"),
     skillOrPromptChanged: input.isolationPlan.some((facet) => facet.facetKind === "skills" || facet.facetKind === "prompts"),
   });
-  if (!activated.ok) return { ok: false, code: activated.code, message: activated.message };
+  if (!activated.ok) {
+    return {
+      ok: false,
+      code: activated.code,
+      message: activated.message,
+      ...(activated.code === "WIDGET_ID_TAKEN" ? { heldBy: activated.heldBy } : {}),
+      ...(activated.code === "PACKAGE_SOURCE_CHANGED" ? { installedFrom: activated.installedFrom } : {}),
+    };
+  }
 
   return {
     ok: true,

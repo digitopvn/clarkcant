@@ -11,6 +11,7 @@ import {
   externalConnectionSchema,
   externalIdentitySchema,
 } from "@clarkcant/contracts";
+import { CHANNEL_GRANTABLE_TOOLS, channelGrantCoversTool } from "@clarkcant/core";
 import {
   type Database,
   getConversation,
@@ -81,6 +82,11 @@ export function bindChannelSpace(
   if (connection === undefined) throw new Error(`there is no channel connection ${input.connectionRef}`);
   if (getConversation(deps.db, input.conversationId) === undefined) {
     throw new Error(`there is no conversation ${input.conversationId} to bind a channel to`);
+  }
+  // A grant that would cover nothing is refused where it is written, rather than silently held at every call.
+  const ungrantable = (input.grantRefs ?? []).find((ref) => !channelGrantCoversTool([ref], ref.slice("tool:".length)));
+  if (ungrantable !== undefined) {
+    throw new Error(`${ungrantable} cannot be granted: only ${CHANNEL_GRANTABLE_TOOLS.join(", ")} can`);
   }
   const at = deps.now();
   const binding = channelBindingSchema.parse({

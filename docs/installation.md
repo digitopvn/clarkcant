@@ -109,9 +109,13 @@ summary.
 
 ## Standalone laptop
 
+The node keeps its data in `~/.clarkcant` unless `--data-dir` names another folder, and onboarding offers the same one.
+If your node's data is in the checkout's `.data`, where onboarding used to put it, keep adding `--data-dir ./.data` to
+the commands here.
+
 ```sh
-node apps/runtime/src/main.ts --data-dir ./.data --label "my clark" --port 8765
-pnpm clarkcant web code --data-dir ./.data    # in another terminal
+node apps/runtime/src/main.ts --label "my clark" --port 8765
+pnpm clarkcant web code    # in another terminal
 ```
 
 The second command prints a link that signs one browser in. Open it, and that browser stays signed in;
@@ -225,7 +229,7 @@ After=network-online.target
 [Service]
 User=clark
 WorkingDirectory=/home/clark/clarkcant
-ExecStart=/usr/bin/node apps/runtime/src/main.ts --data-dir /home/clark/clarkcant/.data --public-origin https://clark.example.com
+ExecStart=/usr/bin/node apps/runtime/src/main.ts --data-dir /home/clark/.clarkcant --public-origin https://clark.example.com
 Restart=on-failure
 RestartSec=5
 # The node ends with 2 when it refuses how it was started. Starting it again would change nothing.
@@ -251,6 +255,13 @@ what the node prints, the command that signs in a browser included.
 From a checkout, `pnpm clarkcant` runs these, in Clark's folder. With Docker, put `docker compose exec clarkcant` in front.
 The command finds a node whose data is in `~/.clarkcant` or in the checkout's own `.data`. For any other, add the node's
 `--data-dir`, and `--url` if it does not listen on `http://127.0.0.1:8765`.
+
+Only you can ask for a code, so run `web code` in a terminal of your own, outside ClarkCant. Clark's commands, its
+agents and the terminals inside ClarkCant are marked with `CLARKCANT_AGENT_SHELL`: `web code` run there is refused and
+asks the node for nothing, also when one of those terminals is the one you are typing in. On Linux, removing the variable
+does not help a script started from such a shell. This guards the command, not the token: a program that can read
+`identity.json` can still ask the node for a code itself. Where the machine holds Clark's commands to one project, they
+cannot read the data directory.
 
 - A browser is signed out after 7 days without use, and after 30 days in any case.
 - Signing a browser out closes what it has open at once: the answer being written, voice and terminals. The work itself
@@ -293,7 +304,7 @@ owner allowed for the other.
 - A paired computer may still do nothing for the other until its own owner says so. On the computer that is to do the
   work, open Settings, Devices, press **Let it work here** under the other computer, choose a project or a folder, and
   whether it may only look or also change files. Asking Clark there does the same. Neither way lets another computer into
-  Clark's data folder, or into a folder that contains it (a home folder, or a checkout that holds `.data` as in the service
+  Clark's data folder, or into a folder that contains it (a home folder, as in the service
   example above): that folder has the node's token and your conversations. Settings also shows what the other may
   run there, and until when. Adding or changing a folder there keeps what only your words can give: how much may be sent
   back, and acting outside the files.
@@ -423,7 +434,7 @@ browser or the owner's token.
 ```sh
 git pull
 node tools/setup.mjs                        # keeps .env, reinstalls dependencies or rebuilds the image
-pnpm clarkcant backup --data-dir ./.data    # before the new version starts
+pnpm clarkcant backup    # before the new version starts
 ```
 
 Then restart the node, or run `docker compose up -d` with Docker. Setup prints the [backup](#backing-up-and-restoring)
@@ -452,13 +463,17 @@ have it. Where the command holds a path under your home folder, which the inbox 
 Settings → Experience → Backups for it instead. Only the newest of these copies is kept. The ones you made yourself stay, and so does one you give another name.
 An update that only adds something makes no copy.
 
+When an update is interrupted, Clark checks the entire backup before reusing it. If the copy is damaged and
+the original data is still compatible with the older version, Clark makes a new copy. Once an irreversible step
+has run, Clark stops on a damaged copy. Keep both folders and recover the original backup before retrying.
+
 When the copy cannot be made, because the disk is too full or another Clark still uses the data, the start stops, changes
 nothing and says why. In a container, where Clark is started again the moment it stops, a backup that failed part way
 keeps it waiting 15 minutes before it stops, so that it does not copy everything over and over; restart it once you have
 fixed the cause. If you want the update without a backup, add `--update-without-backup` to one start:
 
 ```sh
-node apps/runtime/src/main.ts --data-dir ./.data --update-without-backup
+node apps/runtime/src/main.ts --update-without-backup
 
 # With Docker: stop the running one, run it once like this, stop that with Ctrl+C once it says it is listening,
 # then start it as usual
@@ -493,8 +508,8 @@ To go back:
 
 1. Stop the beta.
 2. If it ran on your own data, restore the backup now, while the beta is still checked out: 0.2.1 has no such command.
-3. Check out the version you had and run `node tools/setup.mjs --data-dir` with your earlier folder (`./.data` unless you
-   chose another). If git refuses, see [Updating](#updating).
+3. Check out the version you had and run `node tools/setup.mjs --data-dir` with your earlier folder (`~/.clarkcant`, or
+   the checkout's `./.data` if your node has lived there). If git refuses, see [Updating](#updating).
 4. Start it. What you did in the beta stays in the beta, or in `backups/before-restore-<time>`.
 
 ## Backing up and restoring
@@ -507,8 +522,8 @@ of it.
 Clark can keep running while it is copied:
 
 ```sh
-# From the checkout; .data is the node's --data-dir
-pnpm clarkcant backup --data-dir ./.data
+# From the checkout; add --data-dir if your node's data is not in ~/.clarkcant
+pnpm clarkcant backup
 
 # With Docker
 docker compose exec clarkcant clarkcant backup
@@ -528,8 +543,21 @@ Or press **Back up now** in Settings → Experience → Backups. Both write a fo
   with `--to`, or from Docker with `docker compose cp clarkcant:/data/backups ../clarkcant-backups`.
 - **Not in a copy:** earlier copies, sign-ins, the profiles of the browser Clark drives, and `.env` in the checkout, which
   holds the provider keys from onboarding. Copy `.env` yourself.
+- **Links:** a link right in the data directory, such as a `blobs` you keep on a larger disk, is followed and its files are
+  copied. A link further down is copied as a link, never as what it leads to. That holds too when a package service puts
+  one there while the copy is being made: what changed under the copy is named as not copied. A copy with a link where a
+  file should be is damaged, and is not restored, and so is one that lists something no copy holds, such as the database
+  or `web-sessions.seal`. A restore does not make a link where a package service's folder goes
+  (`services/<package>/<facet>`), or one outside that folder that leads out of the data directory, unless the data
+  directory already has that very link, and says which it left out. On Windows a file can only be checked after it is opened, so this guard
+  is weaker there than on Linux and macOS.
 - **Where the command looks:** in `~/.clarkcant` and in the checkout's `.data`, unless `--data-dir` names another folder.
-  When both hold data it asks which one you mean. A folder it may not read is left out of the copy and named.
+  When both hold data it asks which one you mean.
+- **What cannot be copied** is left out and named, and the rest is copied: a file or folder the command may not read; a
+  pipe or a socket; a name, or where a link leads, that is not text (UTF-8); a folder nested more than 256 deep; a path
+  too long to be restored; and, in what package services keep (`services/`), a file larger than the free space left for
+  it. When the disk cannot hold everything services keep, each service gets an equal share of it, so that one cannot
+  crowd out the others. A file that is being added to is copied as far as it went when the copy reached it.
 - Do not copy the data directory by hand while Clark runs. A database copied while the node writes to it can open without
   an error and still be wrong.
 
@@ -537,7 +565,7 @@ To go back, stop Clark, restore, and start the same version of Clark or a newer 
 
 ```sh
 # From the checkout, with the node stopped
-pnpm clarkcant backup restore 2026-12-24T13-30-05Z --data-dir ./.data
+pnpm clarkcant backup restore 2026-12-24T13-30-05Z
 
 # With Docker
 docker compose stop clarkcant
@@ -573,7 +601,7 @@ may be open to the computer's other accounts, and the files you sent Clark with 
 may share it on purpose, and tells you once in the inbox. To close it, also while Clark runs:
 
 ```sh
-pnpm clarkcant status --private --data-dir ./.data
+pnpm clarkcant status --private
 ```
 
 On Windows, who may open a folder is set in its Properties, under Security. The command says so there and changes nothing.

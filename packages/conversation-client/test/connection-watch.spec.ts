@@ -468,3 +468,41 @@ describe("what a screen reader is told about the connection", () => {
     );
   });
 });
+
+describe("a request that does not arrive", () => {
+  const client = (fetchImpl: () => Promise<Response>) => new GatewayClient({ baseUrl: "http://node.invalid", token: "t", fetchImpl: fetchImpl as typeof fetch });
+
+  it("is told to whoever watches the connection, whatever sent it", async () => {
+    for (const cause of [new TypeError("Failed to fetch"), Object.assign(new Error("too slow"), { name: "TimeoutError" })]) {
+      const gateway = client(() => Promise.reject(cause));
+      const lost = vi.fn();
+      const stop = gateway.onRequestLost(lost);
+      await expect(gateway.health()).rejects.toBe(cause);
+      expect(lost).toHaveBeenCalledTimes(1);
+      stop();
+      await expect(gateway.health()).rejects.toBe(cause);
+      expect(lost).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("says nothing about one the caller gave up on, or one the node answered", async () => {
+    const lost = vi.fn();
+    const abandoned = client(() => Promise.reject(new DOMException("aborted", "AbortError")));
+    abandoned.onRequestLost(lost);
+    await expect(abandoned.health()).rejects.toThrow("aborted");
+    const refusing = client(async () => new Response(JSON.stringify({ code: "NOPE", message: "no" }), { status: 409 }));
+    refusing.onRequestLost(lost);
+    await expect(refusing.health()).rejects.toBeInstanceOf(GatewayError);
+    expect(lost).not.toHaveBeenCalled();
+  });
+
+  it("lets what could not be read ask again once the node is back", () => {
+    const gateway = client(async () => new Response("{}"));
+    const back = vi.fn();
+    const stop = gateway.onReconnect(back);
+    gateway.noteReconnected();
+    stop();
+    gateway.noteReconnected();
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+});

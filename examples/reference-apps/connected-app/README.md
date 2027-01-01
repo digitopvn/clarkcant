@@ -24,6 +24,8 @@ issues is a random test value kept only in its memory. A real provider replaces 
   grant a scope it needs, and the reason names it — for example
   "the Fake Tasks (test fixture) account did not grant tasks.write; reconnect it in Settings and allow it". The widget
   shows that reason; it sees only status.
+- **Language.** The widget's words are in the app's language, Vietnamese or English, and change with it. The host's
+  reasons are shown as the host sends them.
 - **One capability path.** The widget's buttons, Clark's `invoke_capability` and a spoken action call the same
   capabilities, through the same policy and the same audit trail. `update-task` is `external-write`: the person's
   execution policy decides it, and a rename whose answer never came back is recorded as unknown and not retried.

@@ -6,6 +6,7 @@ import { confineLaunch } from "@clarkcant/execution-supervisor";
 
 import { fitHead, fitTail } from "./card-text.ts";
 import { commandEnvironment } from "./child-env.ts";
+import type { SecretBroker } from "./secret-broker.ts";
 import type { CommandReach, CommandTerms, ExecutionScopes, ProcessScope } from "./execution-scope.ts";
 import { hostText } from "./host-text.ts";
 import { isIsolationCardFor } from "./isolation-question.ts";
@@ -570,6 +571,12 @@ function readTerms(value: unknown): CommandTerms | undefined | null {
   return canonicalTerms(value as CommandTerms);
 }
 
+/** The secret a command is given: its name and the variable it arrives in. Never the value. */
+export interface CommandSecret {
+  ref: string;
+  envVar: string;
+}
+
 /**
  * The digest the user approves.
  *
@@ -580,9 +587,14 @@ function readTerms(value: unknown): CommandTerms | undefined | null {
  * It covers the terms as well, when there are any: a card that said "may also read A" is not an approval for B, and
  * one that named nothing more is not an approval for the whole machine.
  */
-export function commandDigest(command: string, cwd: string, terms?: CommandTerms): string {
+export function commandDigest(command: string, cwd: string, terms?: CommandTerms, secret?: CommandSecret): string {
   // Canonical form, so the same request always hashes the same way regardless of key order or spacing.
-  const canonical = JSON.stringify({ command: command.trim(), cwd, ...(terms === undefined ? {} : { terms: canonicalTerms(terms) }) });
+  const canonical = JSON.stringify({
+    command: command.trim(),
+    cwd,
+    ...(terms === undefined ? {} : { terms: canonicalTerms(terms) }),
+    ...(secret === undefined ? {} : { secret: { ref: secret.ref, envVar: secret.envVar } }),
+  });
   return `sha256:${createHash("sha256").update(canonical).digest("hex").slice(0, 40)}`;
 }
 
@@ -657,6 +669,8 @@ export async function runApprovedCommand(input: {
   conversationId?: string;
   /** The language of the row the run leaves, the person's interface language; Vietnamese when none is named. */
   language?: AppIntentLocale;
+  /** Hands the command the secret its card named. Absent refuses such a card rather than running without it. */
+  broker?: SecretBroker | undefined;
   /** Injected so the whole decision path can be tested without spawning anything. */
   run?: (request: {
     command: string;
@@ -664,13 +678,22 @@ export async function runApprovedCommand(input: {
     scope: ProcessScope;
     timeoutMs: number;
     maxOutputBytes: number;
+    env?: Record<string, string>;
   }) => Promise<CommandOutcome>;
   now?: () => Instant;
 }): Promise<
   | { ok: true; blocks: MessageBlock[]; outcome: CommandOutcome; description: string }
   | { ok: false; code: string; message: string }
 > {
-  let parsed: { command?: unknown; cwd?: unknown; timeoutMs?: unknown; maxOutputBytes?: unknown; terms?: unknown };
+  let parsed: {
+    command?: unknown;
+    cwd?: unknown;
+    timeoutMs?: unknown;
+    maxOutputBytes?: unknown;
+    terms?: unknown;
+    secretRef?: unknown;
+    secretEnvVar?: unknown;
+  };
   try {
     parsed = JSON.parse(input.payload) as typeof parsed;
   } catch {
@@ -687,8 +710,16 @@ export async function runApprovedCommand(input: {
     return { ok: false, code: "APPROVAL_PAYLOAD_UNREADABLE", message: "the approved payload carries terms this node does not know" };
   }
 
+  let secret: CommandSecret | undefined;
+  if (parsed.secretRef !== undefined || parsed.secretEnvVar !== undefined) {
+    if (typeof parsed.secretRef !== "string" || parsed.secretRef === "" || typeof parsed.secretEnvVar !== "string" || parsed.secretEnvVar === "") {
+      return { ok: false, code: "APPROVAL_PAYLOAD_UNREADABLE", message: "the approved payload names a secret this node cannot read" };
+    }
+    secret = { ref: parsed.secretRef, envVar: parsed.secretEnvVar };
+  }
+
   // The binding: what is about to run must hash to what the user was shown.
-  const digest = commandDigest(command, cwd, terms);
+  const digest = commandDigest(command, cwd, terms, secret);
   if (digest !== input.expectedDigest && !isIsolationCardFor(input.expectedDigest, digest)) {
     return {
       ok: false,
@@ -721,21 +752,34 @@ export async function runApprovedCommand(input: {
     maxOutputBytes: narrowedTo(parsed.maxOutputBytes, COMMAND_LIMITS.maxOutputBytes),
   };
 
+  // Read only now, after every check that could stop the command, so a use is recorded only for one that runs.
+  let env: Record<string, string> | undefined;
+  if (secret !== undefined) {
+    if (input.broker === undefined) {
+      return { ok: false, code: "SECRET_BROKER_UNAVAILABLE", message: "this node has no secret broker, so nothing was run" };
+    }
+    const built = input.broker.environmentFor({ name: secret.ref, consumer: `command:${command.split(/\s+/)[0] ?? ""}` }, secret.envVar);
+    if (!built.ok) return { ok: false, code: built.code, message: built.message };
+    env = built.env;
+  }
+
   const at = input.now ?? (() => new Date().toISOString() as Instant);
   const startedAt = at();
-  const outcome = await (
+  const ran = await (
     input.run ??
     ((request) =>
       runCommand(
         { command: request.command, cwd: request.cwd, scope: request.scope },
         {
+          ...(request.env === undefined ? {} : { env: commandEnvironment(request.env) }),
           timeoutMs: request.timeoutMs,
           maxOutputBytes: request.maxOutputBytes,
           ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
           ...(input.language === undefined ? {} : { language: input.language }),
         },
       ))
-  )({ command, cwd: resolvedCwd, scope: reached.reach.scope(), ...budget });
+  )({ command, cwd: resolvedCwd, scope: reached.reach.scope(), ...budget, ...(env === undefined ? {} : { env }) });
+  const outcome = withoutInjectedValues(ran, env);
   const description = describeCommandOutcome(command, outcome, input.language);
   const succeeded = outcome.exitCode === 0 && !outcome.timedOut;
 
@@ -748,7 +792,14 @@ export async function runApprovedCommand(input: {
       status: succeeded ? "done" : "failed",
       // The approval id travels with the receipt so the interface can mark the card it answered as
       // decided, including after a reload.
-      args: { command, cwd: resolvedCwd, approvalId: input.approvalId, decision: "granted", ...reachRecord(reached.reach) },
+      args: {
+        command,
+        cwd: resolvedCwd,
+        approvalId: input.approvalId,
+        decision: "granted",
+        ...(secret === undefined ? {} : { secretRef: secret.ref }),
+        ...reachRecord(reached.reach),
+      },
       result: commandOutput(outcome, input.language),
       path: fitTail(resolvedCwd, ACTIVITY_PATH_MAX),
       startedAt,

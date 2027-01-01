@@ -13,6 +13,7 @@ import {
 } from "@clarkcant/project-work";
 import { codingAgentRun, getTask, oneRow } from "@clarkcant/storage";
 
+import { recordApprovalGoal } from "../approval-intent.ts";
 import { preferredAppIntentLocale } from "../app-intents.ts";
 import { processStartedAt } from "../process-table.ts";
 import { hasDraftGrant } from "../readme-images-task.ts";
@@ -161,6 +162,7 @@ export async function dispatchCodingAgent(seam: AgentDispatchSeam, job: QueuedRu
       const { approvalId } = requestApproval(coordination, {
         taskId, operationDigest, operationDescription: effect, effectCategory: category, ttlMs: APPROVAL_TTL_MS,
       });
+      recordApprovalGoal(db, approvalId, task);
       deps.onWaitingApproval?.({ taskId, conversationId, approvalId, message: parkedReason, effect: parkedReason });
       return;
     }

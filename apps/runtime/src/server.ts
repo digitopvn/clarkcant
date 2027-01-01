@@ -82,7 +82,7 @@ export function bodyLimitForPath(path: string): number | undefined {
   if (ARTIFACT_PICK_PATH.test(path)) return ATTACHMENT_UPLOAD_BODY_LIMIT;
   if (ARTIFACT_WIDGET_PATH.test(path)) return ARTIFACT_CHUNK_BODY_LIMIT;
   if (path === "/signals/github") return GITHUB_WEBHOOK_BODY_LIMIT;
-  if (path.startsWith("/signals/webhook/")) return SIGNED_WEBHOOK_BODY_LIMIT;
+  if (path.startsWith("/signals/webhook/") || path.startsWith("/signals/package/")) return SIGNED_WEBHOOK_BODY_LIMIT;
   if (WORKSPACE_PATH.test(path)) return WORKSPACE_LIMITS.requestBytes;
   if (SAVED_TOOLS_PATH.test(path)) return SAVED_TOOL_BODY_LIMIT;
   if (DESKTOP_SHOT_PATH.test(path)) return DESKTOP_SHOT_BODY_LIMIT;
@@ -284,8 +284,11 @@ function writeResult(response: ServerResponse, result: GatewayResponse, warn: (l
     // `writableFinished` is what distinguishes a finished response from a client that hung up: the
     // 'close' event fires for both, and only the second one means there is nobody to write to.
     let clientGone = false;
+    // For a stream that writes nothing until something happens, and so would never notice a reader that left.
+    const closed = new AbortController();
     response.on("close", () => {
       if (!response.writableFinished) clientGone = true;
+      closed.abort();
     });
     // A write to a socket the peer has dropped reports itself here rather than throwing, and an
     // unhandled 'error' on a response stream takes the process with it.
@@ -303,9 +306,13 @@ function writeResult(response: ServerResponse, result: GatewayResponse, warn: (l
 
     void (async () => {
       try {
-        await result.stream?.run((chunk) => {
-          if (!clientGone) response.write(chunk);
-        });
+        await result.stream?.run(
+          (chunk) => {
+            if (!clientGone) response.write(chunk);
+          },
+          () => clientGone,
+          closed.signal,
+        );
       } finally {
         clearInterval(keepAlive);
         response.end();
@@ -382,7 +389,7 @@ function baseHeaders(): Record<string, string> {
     // composer's own mark on a message it posts (`COMPOSER_SURFACE_HEADER`), and the page's word that it runs a widget
     // perform (`WIDGET_PERFORM_HEADER`).
     "access-control-allow-headers":
-      "authorization, content-type, mcp-protocol-version, mcp-session-id, x-clarkcant-surface, x-clarkcant-widget-perform",
+      "authorization, content-type, last-event-id, mcp-protocol-version, mcp-session-id, x-clarkcant-surface, x-clarkcant-widget-perform",
     /*
      * Every method the gateway routes.
      *

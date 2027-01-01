@@ -39,7 +39,7 @@ function draw() {
     // The promise settles from the host's `action-result`: resolved when it was accepted, rejected with its reason
     // otherwise. That round trip is what this button exists to make visible.
     void api.actions
-      .invoke(BINDING, {}, crypto.randomUUID())
+      .invoke(BINDING, {})
       .then(() => {
         outcome.textContent = "host đã nhận hành động";
         outcome.setAttribute("data-widget-outcome-state", "accepted");

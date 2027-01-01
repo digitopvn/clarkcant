@@ -114,7 +114,7 @@ test("public pages and the signed-in dashboard of one request end in one README 
   await expect(shots).toHaveText([/Dashboard/u, /Trang giá/u, /Trang chủ/u]);
   await expect(composer).toHaveValue("");
   await type("bỏ ảnh số 5");
-  await expect(page.getByText("Không có ảnh số 5. Bộ này có 3 ảnh, tôi chưa đổi gì.")).toBeVisible();
+  await expect(page.getByText("Không có ảnh số 5. Bộ này có 3 ảnh, tui chưa đổi gì.")).toBeVisible();
   await expect(composer).toHaveValue("bỏ ảnh số 5");
   await type("bỏ ảnh số hai");
   await expect(shots).toHaveText([/Dashboard/u, /Trang chủ/u]);

@@ -361,6 +361,74 @@ test("a table on the canvas takes what Clark changes and what the person writes,
   await expect.poll(kept).toContain("Chợ nổi Cái Răng");
 });
 
+/** A table on the canvas, one value of it changed by hand: what a typed undo is then asked about. */
+async function changedTableOnCanvas(bench: Bench) {
+  const { page, api } = bench;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openApp(bench);
+  await send(page, `bố cục JSON ${JSON.stringify({
+    title: "Kế hoạch quay",
+    data: { scenes: { rows: [{ id: "s1", name: "Mở đầu", duration: 8 }] } },
+    tables: [{
+      key: "scenes", label: "Cảnh", origin: "user", rowId: "id", roles: { label: "name" },
+      columns: [{ key: "name", label: "Tên cảnh", type: "text" }, { key: "duration", label: "Độ dài", type: "number", unit: "s" }],
+    }],
+    layout: { kind: "stack", children: [{ kind: "widget", widget: "canvas.table@1", rows: { table: "scenes", fields: ["name", "duration"] }, props: { title: "Bảng cảnh" } }] },
+  })}`);
+  await page.locator("[data-put-on-canvas^='widget:']").last().click({ timeout: 30_000 });
+  const table = page.locator("[data-canvas-item] [data-ownership='owner'] [data-surface-composition]");
+  const cell = table.locator('[data-cell="s1.name"]');
+  await expect(cell).toContainText("Mở đầu", { timeout: 20_000 });
+  const instanceId = (await page.locator("[data-put-on-canvas^='widget:']").last().getAttribute("data-put-on-canvas"))!.slice("widget:".length);
+  /** The value as the node holds it, whether or not the view is drawn. */
+  const held = async (): Promise<string> => {
+    const conversationId = await page.evaluate(() => sessionStorage.getItem("cc_conversation"));
+    const live = await api<{ data: { document: { tables: { scenes: { cells: { name: string } }[] } } } }>("GET", `/conversations/${conversationId ?? ""}/widgets/${instanceId}/live`);
+    return live.data.document.tables.scenes[0]?.cells.name ?? "";
+  };
+  await cell.locator(".cc-cell-value").click();
+  await cell.locator("input").fill("Bến sông");
+  const kept = page.waitForResponse((answer) => answer.request().method() === "POST" && answer.url().endsWith("/actions"));
+  await page.keyboard.press("Enter");
+  expect((await kept).status()).toBe(200);
+  await expect(cell).toContainText("Bến sông");
+  await page.waitForLoadState("networkidle");
+  const onCanvas = async (): Promise<number> => (await api<{ scene: { items: unknown[] } }>("GET", "/workspace")).scene.items.length;
+  await expect.poll(onCanvas).toBe(1);
+  return { table, cell, held, onCanvas };
+}
+
+test("a typed undo takes back the last change in a view the canvas no longer draws, and leaves the view where it is", async ({ bench }) => {
+  const { page } = bench;
+  const { table, held, onCanvas } = await changedTableOnCanvas(bench);
+  const stage = (await page.locator("[data-canvas-stage]").boundingBox())!;
+  await page.mouse.move(stage.x + 60, stage.y + stage.height - 60);
+  for (let turn = 0; turn < 12; turn += 1) await page.mouse.wheel(900, 900);
+  await expect(table).toHaveCount(0);
+
+  await send(page, "hoàn tác");
+  await expect.poll(held).toBe("Mở đầu");
+  await expect(page.locator("[data-canvas-chrome='status']")).toContainText("Đã hoàn tác: sửa");
+  expect(await onCanvas()).toBe(1);
+});
+
+test("a typed undo the node refuses is not said to be done", async ({ bench }) => {
+  const { page } = bench;
+  const { cell, held, onCanvas } = await changedTableOnCanvas(bench);
+  await page.route(/\/widgets\/[^/]+\/actions$/u, async (route) => {
+    const { input } = route.request().postDataJSON() as { input: Record<string, unknown> };
+    if (Object.keys(input).length > 0) return route.fallback();
+    return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ code: "REVISION_MISMATCH", message: "the instance moved on" }) });
+  });
+
+  await send(page, "hoàn tác");
+  await expect(page.getByText("Chưa hoàn tác được").first()).toBeVisible();
+  await expect(page.getByText("Đã hoàn tác")).toHaveCount(0);
+  await expect(cell).toContainText("Bến sông");
+  expect(await held()).toBe("Bến sông");
+  expect(await onCanvas()).toBe(1);
+});
+
 test("things dragged together stay over one another as they were", async ({ bench }) => {
   const { page } = bench;
   // The second lies on the first, and reads before it.

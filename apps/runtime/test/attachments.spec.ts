@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -109,6 +109,25 @@ function store(input: {
   return attachmentRefFromRecord(record);
 }
 
+/** The smallest MP4 the node reads: a brand, then one track whose handler says what it holds. */
+function mp4(brand: string, handler: string): Uint8Array {
+  const box = (type: string, ...parts: Uint8Array[]): Uint8Array => {
+    const size = 8 + parts.reduce((total, part) => total + part.byteLength, 0);
+    const out = new Uint8Array(size);
+    new DataView(out.buffer).setUint32(0, size);
+    out.set(new TextEncoder().encode(type), 4);
+    let at = 8;
+    for (const part of parts) {
+      out.set(part, at);
+      at += part.byteLength;
+    }
+    return out;
+  };
+  const ascii = (value: string): Uint8Array => new TextEncoder().encode(value);
+  const hdlr = box("hdlr", new Uint8Array(8), ascii(handler), new Uint8Array(13));
+  return new Uint8Array([...box("ftyp", ascii(brand), new Uint8Array(4)), ...box("moov", box("trak", box("mdia", hdlr)))]);
+}
+
 describe("the node's blob store", () => {
   it("stores bytes whose digest matches the digest it returns", () => {
     const bytes = text("xin chào");
@@ -184,6 +203,17 @@ describe("the bytes decide the type", () => {
     const avi = wav.slice();
     avi.set(new TextEncoder().encode("AVI "), 8);
     expect(sniffContentType(avi, "audio/wav")).toMatchObject({ ok: false });
+  });
+
+  it("sniffing accepts an mp4 and a webm that hold a picture track, and refuses sound alone", () => {
+    const webm = new Uint8Array(readFileSync(new URL("../../web/e2e/fixtures/media/local-clip.webm", import.meta.url)));
+    expect(sniffContentType(webm, "video/webm")).toMatchObject({ ok: true, mime: "video/webm", extension: "webm" });
+    expect(sniffContentType(mp4("isom", "vide"), "video/mp4")).toMatchObject({ ok: true, mime: "video/mp4", extension: "mp4" });
+    expect(sniffContentType(mp4("isom", "vide"), "")).toMatchObject({ ok: true, mime: "video/mp4" });
+    expect(sniffContentType(mp4("isom", "vide"), "video/webm")).toMatchObject({ ok: false, code: "ATTACHMENT_TYPE_MISMATCH" });
+    // A sound file in the same container is not a video, and a QuickTime file is not one a page is sure to play.
+    expect(sniffContentType(mp4("M4A ", "soun"), "video/mp4")).toMatchObject({ ok: false });
+    expect(sniffContentType(mp4("qt  ", "vide"), "video/mp4")).toMatchObject({ ok: false });
   });
 
   it("sniffing refuses an empty file", () => {

@@ -18,6 +18,7 @@ import {
   type WidgetDefinition,
   type WidgetPerformRequest,
   ContractViolation,
+  MODEL_DATA_CLASS_UNAVAILABLE,
   MODEL_NOTE_VERSION,
   assertBlockProvenance,
   attachmentRefSchema,
@@ -129,6 +130,11 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
    * Scoped project requests bypass both so that only the restricted tools can answer.
    */
   respondWithModel?: (input: ModelTurnInput) => Promise<ModelTurnReply>;
+  /**
+   * A model of the person's pool, enabled and with a key, that may receive this data class, for the recovery card of a
+   * message that was not sent. `blocked` is `provider/id` of the one that refused. Nothing is switched by asking.
+   */
+  dataClassRecovery?: (input: { dataClass: string; blocked: string }) => Promise<{ provider: string; id: string } | undefined>;
   /** Read a correction against the preceding host reply before a private path can enter the transcript. */
   resolveProjectCorrection?: (input: UserMessageInput, locale: AppIntentLocale) =>
     { text: string; messageId?: string; userText?: string } | undefined;
@@ -178,6 +184,7 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
     /** See `UserMessageInput.pointedAt`, carried through unchanged: a fixture's real tool is given the same things. */
     pointedAt?: () => readonly PointedThing[];
     widgetTarget?: ModelTurnInput["widgetTarget"];
+    viewInFront?: string;
     /** The turn's interface language (`ConductorDeps.locale`), for the words a composed surface shows the person. */
     locale: AppIntentLocale;
   }) => Promise<{ block: MessageBlock; text: string } | undefined>;
@@ -189,11 +196,14 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
    * capability is usable, and it may only name one of the candidates it was given: a decider that
    * returns an unknown id is ignored in favour of the deterministic order. Lease and dispatch
    * semantics are untouched — whatever is chosen here goes through the same authorization path.
+   *
+   * `"none"` is the decider saying the request is about none of them: the model answers it when there is one. `undefined`
+   * is no decision, which keeps the deterministic order.
    */
   chooseExecutionNode?: (input: {
     intent: string;
     candidates: readonly { capabilityRef: string; executionNodeId: string; effectCategory: string }[];
-  }) => Promise<{ capabilityRef: string; executionNodeId: string } | undefined>;
+  }) => Promise<{ capabilityRef: string; executionNodeId: string } | "none" | undefined>;
   /**
    * Told when a card a host tool built during a model turn fails its own contract and is left out of the reply.
    *
@@ -264,12 +274,19 @@ export type PointedThing = ResourceReference | { label: string };
 
 /** What a model turn is asked to answer. */
 export interface ModelTurnInput {
+  /** See `UserMessageInput.turnModel`. The send boundary holds for it as for any model. */
+  turnModel?: UserMessageInput["turnModel"];
   /** See UserMessageInput.projectLookupOnly. */
   projectLookupOnly?: true;
   /** Host-only binding for a file-only timer. Recheck on dispatch, even after a queued turn or retry. */
   projectTimer?: { name: string; current: () => boolean };
   /** Host-only constraint on a focused voice turn. An empty prompt does not release it. */
   widgetTarget?: { instanceId: string; current: () => boolean };
+  /**
+   * The composed view the person was working in when they sent the message. Only a default for an edit that names no
+   * view: unlike `widgetTarget` it limits nothing else the turn may do.
+   */
+  viewInFront?: string;
   /** See UserMessageInput.commandLimit. */
   commandLimit?: UserMessageInput["commandLimit"];
   /** See UserMessageInput.elsewhere. */
@@ -375,6 +392,11 @@ export interface ModelTurnReply {
   /** What the provider reported about the turn, when it reported anything. */
   metrics?: TurnMetrics;
   /**
+   * Present when the model's provider failed after the turn had already done something: the reply ends there, and the
+   * message is not run again. `model` and `reason` are what a fallback needs for the next one.
+   */
+  incomplete?: { model: string; reason: string };
+  /**
    * Present when a person stopped the turn. The segments are what it had said by then, possibly nothing, and the
    * record says it was stopped on request rather than that it finished or failed.
    */
@@ -454,6 +476,8 @@ interface AcceptedReply {
 }
 
 export interface UserMessageInput {
+  /** Answer this message alone on this model of the person's pool, without changing their choice. Set only by the host. */
+  turnModel?: { provider: string; id: string };
   /** Only the host sets this, after validating an answer to a scoped project question. */
   projectLookupOnly?: true;
   /** Binds a local correction to the owner's original host question, including after a provider failure. */
@@ -519,6 +543,8 @@ export interface UserMessageInput {
   /** What the sentence points at, for a tool of this turn that hands things over. Read when it is asked for. */
   pointedAt?: () => readonly PointedThing[];
   widgetTarget?: ModelTurnInput["widgetTarget"];
+  /** See `ModelTurnInput.viewInFront`, carried through unchanged. */
+  viewInFront?: string;
   /**
    * Which surface this message came in on: the composer, or a spoken sentence the deterministic
    * matcher and the widget resolver both passed on.
@@ -648,7 +674,7 @@ function appendAssistant(
   deps: ConductorDeps,
   conversationId: ConversationId,
   blocks: MessageBlock[],
-  options: { taskId?: string; at: Instant; messageId?: string },
+  options: { taskId?: string; at: Instant; messageId?: string; participant?: { bindingId: string; inReplyTo: string } },
 ): MessageRecord {
   const message: MessageRecord = {
     messageId: (options.messageId ?? deps.newId("msg")) as MessageRecord["messageId"],
@@ -659,6 +685,9 @@ function appendAssistant(
     ...(options.taskId === undefined ? {} : { taskId: options.taskId as MessageRecord["taskId"] }),
     createdAt: options.at,
     delivery: "accepted",
+    ...(options.participant === undefined
+      ? {}
+      : { participantBindingId: options.participant.bindingId, inReplyToMessageId: options.participant.inReplyTo }),
   };
   appendMessage(deps.db, message, nextMessageSequence(deps.db, conversationId));
   touchConversation(deps.db, conversationId, options.at);
@@ -689,6 +718,8 @@ async function chooseExecutionNode(
     effectCategory: summary.effectCategory,
   }));
   const chosen = await decide({ intent, candidates });
+  // Without a model there is nobody else to answer, so the request still goes to the first capability.
+  if (chosen === "none") return deps.respondWithModel === undefined ? first : undefined;
   if (chosen === undefined) return first;
   // Both halves have to match. The same capability can be registered on two nodes, and naming only
   // the capability would leave the choice ambiguous — which is the case this hook exists for.
@@ -721,8 +752,9 @@ function appendUser(
     // Attachments follow the text in the same message rather than becoming messages of their own: one
     // thing a person sent is one turn, and two rows would make the model answer the file instead of the
     // request.
+    // A message that is only files carries no empty text block.
     blocks: [
-      { type: "text", format: "markdown", content: text, streaming: false },
+      ...(text === "" && extraBlocks.length > 0 ? [] : [{ type: "text" as const, format: "markdown" as const, content: text, streaming: false }]),
       ...extraBlocks,
     ],
     authorNodeId: deps.nodeId as MessageRecord["authorNodeId"],
@@ -874,6 +906,7 @@ export async function handleUserMessage(
   // A host composer gets the first look, and only when one is configured. In production there is
   // none, so nothing about the ordering below changes.
   const participant = input.channelAuthority?.standing === "participant";
+  const wordless = input.text.trim() === "";
   if (deps.composeFromIntent !== undefined && !participant) {
     // The id is allocated once and used for the message that is appended. Allocating a second one
     // inside `appendAssistant` would leave the snapshot the composer captured — which records the
@@ -896,6 +929,7 @@ export async function handleUserMessage(
       ...(input.dataAtStart === undefined ? {} : { dataAtStart: input.dataAtStart }),
       ...(input.pointedAt && { pointedAt: input.pointedAt }),
       ...(input.widgetTarget && { widgetTarget: input.widgetTarget }),
+      ...(input.viewInFront === undefined ? {} : { viewInFront: input.viewInFront }),
       locale,
     });
     if (composed !== undefined) {
@@ -917,7 +951,12 @@ export async function handleUserMessage(
   // A package service's capabilities are left to the model's tools: without this, installing one package with a service
   // would turn every message into a "task" handed to whichever of its capabilities sorted first.
   const usable = listCapabilitySummaries(deps, { usableOnly: true, taskRunnersOnly: true });
-  const executionNode = participant ? undefined : await chooseExecutionNode(deps, input.text, usable);
+  // Files with no words ask for nothing a task could be made of: they are the model's to read.
+  // A sentence the host wrote to open a turn is not something anyone asked for: made into a task it would be run by a
+  // package's runner and offered back to the person as their own unfinished work.
+  const executionNode = participant || wordless || input.hostWritten !== undefined
+    ? undefined
+    : await chooseExecutionNode(deps, input.text, usable);
 
   // A scripted recipe is only considered when nothing installed can answer, so an
   // installed integration is never shadowed by a demo.
@@ -944,9 +983,19 @@ export async function handleUserMessage(
     return runModelTurn(deps, { ...input, at }, userMessage.messageId, answer, locale);
   }
 
+  // A task made now could be picked up later by a runner that acts as the owner, so a participant gets none. A host
+  // sentence gets none either.
+  if (participant || input.hostWritten !== undefined) {
+    const message = appendAssistant(deps, input.conversationId,
+      [{ type: "text", format: "plain", content: say.noModel.text, streaming: false }],
+      { at, ...(participant ? { participant: { bindingId: input.channelAuthority?.bindingId ?? "", inReplyTo: userMessage.messageId } } : {}) });
+    return { messages: [message], taskId: undefined, resolution: "clarification" };
+  }
+
   const task = createTask(deps, {
     conversationId: input.conversationId,
-    goal: input.text,
+    // Only the no-model path reaches here without words, and a task still needs a goal: the files name it.
+    goal: wordless ? (input.attachmentRefs ?? []).map((ref) => ref.filename).join(", ").slice(0, 4000) : input.text,
     principal: input.principal,
     ...(input.origin === undefined
       ? {}
@@ -1092,6 +1141,25 @@ function formatTokens(count: number): string {
   return `${(count / 1_000_000).toFixed(2)}M`;
 }
 
+/**
+ * What to offer for a message that was not sent for its data class. A model to retry on is offered only for the owner's
+ * own message: a host sentence or a participant's words are not theirs to send again.
+ */
+async function dataClassRecoveryFor(
+  deps: ConductorDeps,
+  input: UserMessageInput,
+  messageId: string,
+  error: { detail?: Record<string, unknown> | undefined },
+): Promise<Extract<MessageBlock, { type: "system-card" }>["recovery"]> {
+  const dataClass = error.detail?.["dataClass"];
+  const blocked = error.detail?.["model"];
+  if (typeof dataClass !== "string" || typeof blocked !== "string") return undefined;
+  const own = input.hostWritten === undefined && input.channelAuthority === undefined &&
+    (input.origin ?? "person") === "person";
+  const model = own ? await deps.dataClassRecovery?.({ dataClass, blocked }).catch(() => undefined) : undefined;
+  return { kind: "data-class", messageId, dataClass, blocked, ...(model === undefined ? {} : { model }) };
+}
+
 async function runModelTurn(
   deps: ConductorDeps,
   input: UserMessageInput & { at: Instant },
@@ -1109,6 +1177,10 @@ async function runModelTurn(
   // conversation, but don't let it reopen a question superseded while awaiting the model.
   const receiptId = () => retryId && latestMessages(deps.db, input.conversationId, 1)[0]?.messageId !== userMessageId
     ? deps.newId("msg") : messageId;
+  // Stored on the reply, so what it offers is later acted on with this sender's standing and not the answerer's.
+  const participant = input.channelAuthority?.standing === "participant"
+    ? { participant: { bindingId: input.channelAuthority.bindingId, inReplyTo: userMessageId } }
+    : {};
   try {
     reply = await answer({
       conversationId: input.conversationId,
@@ -1121,11 +1193,13 @@ async function runModelTurn(
       ...(input.elsewhere ? { elsewhere: true as const } : {}),
       ...(input.voiceRevision ? { voiceRevision: input.voiceRevision } : {}),
       ...(projectTimer ? { projectTimer } : {}),
+      ...(input.turnModel === undefined ? {} : { turnModel: input.turnModel }),
       ...(input.note === undefined ? {} : { note: input.note }),
       ...(input.data === undefined ? {} : { data: input.data }),
       ...(input.dataAtStart === undefined ? {} : { dataAtStart: input.dataAtStart }),
       ...(input.pointedAt && { pointedAt: input.pointedAt }),
       ...(input.widgetTarget && { widgetTarget: input.widgetTarget }),
+      ...(input.viewInFront === undefined ? {} : { viewInFront: input.viewInFront }),
       ...(input.channel === undefined ? {} : { channel: input.channel }),
       ...(input.origin === undefined ? {} : { origin: input.origin }),
       ...(personAsked(input) ? { personAsked: true as const } : {}),
@@ -1142,6 +1216,9 @@ async function runModelTurn(
     // A typed refusal keeps its code on the card and its own sentence as the detail (a message that was never sent to a
     // model because of its data class says so); anything else is a failed model turn.
     const typed = cause instanceof ContractViolation ? cause.contract : undefined;
+    const recovery = typed?.code === MODEL_DATA_CLASS_UNAVAILABLE
+      ? await dataClassRecoveryFor(deps, input, userMessageId, typed)
+      : undefined;
     const message = appendAssistant(
       deps,
       input.conversationId,
@@ -1155,11 +1232,12 @@ async function runModelTurn(
           status: "blocked",
           detail: typed?.message ?? (cause instanceof Error ? cause.message : String(cause)),
           fields: [{ label: say.modelFailed.kindLabel, value: typed?.code ?? "model-turn-failed" }],
+          ...(recovery === undefined ? {} : { recovery }),
           cancellable: false,
           updatedAt: input.at,
         },
       ],
-      { at: input.at, ...(retryId ? { messageId: receiptId() } : {}) },
+      { at: input.at, ...participant, ...(retryId ? { messageId: receiptId() } : input.channelAuthority ? { messageId } : {}) },
     );
     return { messages: [message], taskId: undefined, resolution: "model-failed" };
   }
@@ -1191,7 +1269,7 @@ async function runModelTurn(
       }),
       modelReplyCard(deps, reply, input.at, locale),
     ],
-    { at: input.at, messageId: savedId },
+    { at: input.at, messageId: savedId, ...participant },
   );
 
   return { messages: [message], taskId: undefined, resolution: "model", ...(reply.stopped ? { stopped: true as const } : {}) };
@@ -1221,7 +1299,8 @@ export function modelReplyCard(
     subject: "connection",
     // A stopped turn says so on the one line that is always visible, so the partial reply above it is not read
     // as the whole answer.
-    title: reply.stopped === true ? say.stoppedTitle : fallback !== undefined ? say.fallbackTitle : say.answeredTitle,
+    title: reply.stopped === true ? say.stoppedTitle : reply.incomplete !== undefined ? say.incompleteTitle
+      : fallback !== undefined ? say.fallbackTitle : say.answeredTitle,
     status: "done",
     detail:
       (reply.stopped === true
@@ -1233,6 +1312,7 @@ export function modelReplyCard(
       (reply.stopped !== true && reply.withheldNote !== undefined ? ` ${reply.withheldNote}` : ""),
     fields: [
       ...(reply.stopped === true ? [{ label: say.endedLabel, value: say.endedValue }] : []),
+      ...(reply.incomplete === undefined ? [] : [{ label: say.endedLabel, value: say.incompleteValue }]),
       ...(fallback === undefined ? [] : [{ label: say.chosenModelLabel, value: fallback.from }]),
       { label: "Provider", value: reply.provider },
       {

@@ -20,7 +20,9 @@ import { taskResourceSchema, type TaskResource } from "./tasks.ts";
  * asked about, and a run, a delegation or a retry started from it may narrow it but never widen it. It runs through the
  * existing signal, intent and task path; it is not a second scheduler.
  *
- * This is a sketch of the shape standing intents will carry. Nothing reads it yet.
+ * Standing intents carry the parts the host can enforce today: resources, effects, the node that runs them, channel
+ * delivery targets and a wall-clock limit per run. Capabilities and the token and cost budgets are declared here but
+ * nothing sets or enforces them for a standing intent yet.
  */
 
 /** The version of the execution envelope. */
@@ -45,6 +47,8 @@ export const deliveryTargetSchema = z.discriminatedUnion("kind", [
     connectionId: connectionIdSchema,
     /** The chat, channel or thread inside that connection, as the person named it. */
     target: z.string().min(1).max(200),
+    /** What the channel is told the work is called, fixed when the channel was named; later edits do not change it. */
+    label: z.string().min(1).max(200).optional(),
     on: z.array(deliveryOutcomeSchema).min(1).max(4),
   }),
 ]);

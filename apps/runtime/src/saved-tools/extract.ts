@@ -7,12 +7,14 @@ import {
   type Instant,
   MAX_DETAIL_ITEMS,
   MAX_MAP_FEATURES,
+  MAX_SAVED_TOOL_CELL_TEXT,
   MAX_SAVED_TOOL_FALLBACK,
   MAX_SAVED_TOOL_FIELDS,
   MAX_SAVED_TOOL_NAME,
   MAX_SAVED_TOOL_SAMPLE_ROWS,
   MAX_TABLE_ROWS,
   MAX_TIMELINE_ENTRIES,
+  SAVED_TOOL_CONTENT_PARTS,
   SAVED_TOOL_SCHEMA_VERSION,
   type SavedToolCell,
   type SavedToolDraft,
@@ -63,11 +65,13 @@ export interface ToolSource {
 }
 
 export type ExtractResult =
-  | { ok: true; draft: SavedToolDraft; values: RowValues; rows: ReadonlyMap<string, SavedToolRow[]> }
+  | { ok: true; draft: SavedToolDraft; values: RowValues; rows: ReadonlyMap<string, SavedToolRow[]>; shown: ReadonlyMap<string, ShownContent> }
   | { ok: false; code: "nothing-left" | "row-values"; where: string[] };
 
 /** The ids a kept layout carries: it is nobody's instance until it is opened. */
 const NOWHERE = "saved-tool";
+/** What one part showed by itself, and since when. */
+type ShownContent = Omit<NonNullable<SavedToolRecipe["kept"]>[number], "sectionId">;
 const LIST_ROWS = 200;
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -96,6 +100,18 @@ function fieldOf(key: string, label: string, cells: readonly SavedToolCell[], re
   return { key, label: label.slice(0, 120), type, cell, ...(unit === undefined || type !== "number" ? {} : { unit }), required };
 }
 
+/**
+ * Rows as an input asks for them, which is what an example is kept from. A line a card was drawn without, or a column the
+ * tool does not ask for, is not in them, and text longer than an example may hold is cut short and marked.
+ */
+function askedFor(rows: readonly SavedToolRow[], fields: readonly SavedToolField[]): SavedToolRow[] {
+  return rows.map((row) => Object.fromEntries(fields.flatMap(({ key }) => {
+    if (!Object.hasOwn(row, key)) return [];
+    const cell = row[key] ?? null;
+    return [[key, typeof cell === "string" ? clipWithMarker(cell, MAX_SAVED_TOOL_CELL_TEXT, "…") : cell]];
+  })));
+}
+
 /* ------------------------------------------------------------------ *
  * What is being collected
  * ------------------------------------------------------------------ */
@@ -107,6 +123,9 @@ class Extraction {
   readonly inputs: Collected[] = [];
   readonly fills: SavedToolFill[] = [];
   readonly options: SavedToolRecipe["options"] = [];
+  /** What each part that carries its own content shows, by section, and how the person is asked about it. */
+  readonly shown = new Map<string, ShownContent>();
+  readonly contents: SavedToolDraft["contents"] = [];
   readonly needs = new Map<SavedToolNeed["kind"], string[]>();
   readonly values = new RowValues();
   readonly fieldNames = new Set<string>();
@@ -149,7 +168,7 @@ class Extraction {
     const base = label.slice(0, 110);
     let name = base;
     for (let count = 2; taken.has(name); count += 1) name = `${base} ${String(count)}`;
-    const added: Collected = { input: { inputId, label: name, rows: many ? "many" : "one", maxRows, fields }, rows };
+    const added: Collected = { input: { inputId, label: name, rows: many ? "many" : "one", maxRows, fields }, rows: askedFor(rows, fields) };
     this.inputs.push(added);
     this.values.add(rows);
     for (const field of fields) this.fieldNames.add(field.key);
@@ -518,7 +537,8 @@ function dataSection(work: Extraction, section: CompositionSection): Record<stri
   if (collected === undefined) return work.leave(section, "value");
   // A part's own unit is the unit of what it draws, when the values and headings did not say one.
   if (typeof props.unit === "string") {
-    const named = Array.isArray(props.series) ? props.series.filter((name): name is string => typeof name === "string") : [];
+    const series = props.series ?? props.y;
+    const named = Array.isArray(series) ? series.filter((name): name is string => typeof name === "string") : [];
     const drawn = named.length > 0 ? named : collected.input.fields.filter((field) => field.cell === "number").slice(0, 1).map((field) => field.key);
     for (const key of drawn) giveUnit(collected, key, unitNamed(props.unit));
   }
@@ -553,6 +573,24 @@ function dropRowValuesFromGraph(work: Extraction): void {
     return [key, declared];
   }));
   work.graph = { ...graph, on, state };
+}
+
+/* ------------------------------------------------------------------ *
+ * Parts that carry their own content
+ * ------------------------------------------------------------------ */
+
+/** How much of what a part shows the person reads before choosing to keep it. */
+const PREVIEW_LIMIT = 600;
+
+/**
+ * Code, a diff, a tree, a diagram or a document: only how it is drawn goes into the layout. What it shows is set apart,
+ * and the tool keeps it only when the person asks.
+ */
+function ownContentSection(work: Extraction, section: CompositionSection, settings: readonly string[], madeAt: Instant): Record<string, unknown> {
+  const entries = Object.entries(section.props);
+  work.shown.set(section.sectionId, { statedAt: section.statedAt ?? madeAt, props: Object.fromEntries(entries.filter(([key]) => !settings.includes(key))) });
+  work.contents.push({ sectionId: section.sectionId, label: work.nameOf(section), preview: clipWithMarker(section.textAlternative, PREVIEW_LIMIT) });
+  return Object.fromEntries(entries.filter(([key]) => settings.includes(key)));
 }
 
 /* ------------------------------------------------------------------ *
@@ -597,7 +635,9 @@ export function extractTool(source: ToolSource, options: { locale: AppIntentLoca
   for (const section of composition.sections) {
     const id = section.definitionRef.id;
     if (CONTROLS.has(id)) continue;
-    const props = section.rowsFrom !== undefined ? tableSection(work, section) : CONTENT.has(id) ? contentSection(work, section) : dataSection(work, section);
+    const own = SAVED_TOOL_CONTENT_PARTS[section.slot];
+    const props = own !== undefined ? ownContentSection(work, section, own, composition.provenance.createdAt)
+      : section.rowsFrom !== undefined ? tableSection(work, section) : CONTENT.has(id) ? contentSection(work, section) : dataSection(work, section);
     if (props !== undefined) kept.set(section.sectionId, props);
   }
   for (const section of composition.sections) {
@@ -701,14 +741,17 @@ export function extractTool(source: ToolSource, options: { locale: AppIntentLoca
   const parsed = savedToolRecipeSchema.safeParse(recipe);
   if (!parsed.success) return { ok: false, code: "nothing-left", where: parsed.error.issues.slice(0, 5).map((issue) => issue.path.map(String).join(".")) };
   const rows = new Map(work.inputs.map((collected) => [collected.input.inputId, collected.rows]));
+  const present = new Set(parsed.data.composition.sections.map((section) => section.sectionId));
   return {
     ok: true,
     values: work.values,
     rows,
+    shown: work.shown,
     draft: {
       recipe: parsed.data,
       words: toolWords(parsed.data, work.values),
       leftOut: work.leftOut,
+      contents: work.contents.filter((part) => present.has(part.sectionId)),
       samples: parsed.data.inputs.map((input) => {
         const all = rows.get(input.inputId) ?? [];
         return {

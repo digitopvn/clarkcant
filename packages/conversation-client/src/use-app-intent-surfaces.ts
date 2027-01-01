@@ -30,6 +30,7 @@ import { CLOSED_LIBRARY, applyLibraryAction, type SavedToolsView, type WidgetLib
 import type { MessageKey } from "./i18n/messages.ts";
 import { nodeViewRefusalText } from "./node-view-refusal.ts";
 import { selectShellShown } from "./stage/shell-store.ts";
+import { forgetConversationDraft } from "./saved-draft.ts";
 
 /** The kinds whose outcome the model note beside the composer already shows, success or failure. */
 const MODEL_SWITCH_KINDS: ReadonlySet<AppIntentKind> = new Set<AppIntentKind>(["model.cycle", "model.select"]);
@@ -429,6 +430,7 @@ export function useAppIntentSurfaces({
           }
           throw new Error(result.decision.kind === "refused" ? result.decision.say : t("intents.deleteUnconfirmed"));
         }
+        forgetConversationDraft(id);
         if (currentConversation.current === id) {
           setVoiceOpen(false);
           restartSession();

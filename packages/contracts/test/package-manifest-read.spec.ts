@@ -4,6 +4,7 @@ import {
   MAX_PACKAGE_FACETS,
   UNREADABLE_SKIPPED_FACETS,
   describeSkippedFacet,
+  facetsNowUnderstood,
   readSkippedFacetsRecord,
   skippedFacetsRecordLanes,
   manifestProblems,
@@ -184,5 +185,22 @@ describe("facets skipped at install", () => {
     };
     expect(packageGenerationSchema.safeParse({ ...generation, skippedFacets: [{ kind: "agents", isolation: "service" }] }).success).toBe(true);
     expect(packageGenerationSchema.safeParse({ ...generation, skippedFacets: [{ kind: "agents", index: 1 }] }).success).toBe(false);
+  });
+});
+
+describe("parts an install skipped that this build understands now", () => {
+  it("offers only a skipped facet of a kind this build knows and loads", () => {
+    const facets = [
+      { kind: "ui", id: "kept" },
+      { kind: "themes", id: "later" },
+      { kind: "skills", id: "unloaded" },
+    ];
+    const recorded = [
+      { kind: "themes-later", id: "later" },
+      { kind: "skills", id: "unloaded" },
+      { kind: "agents", id: "gone" },
+    ];
+    expect(facetsNowUnderstood(facets, recorded)).toEqual([{ kind: "themes", id: "later" }]);
+    expect(facetsNowUnderstood(facets, [])).toEqual([]);
   });
 });

@@ -47,11 +47,13 @@ import {
   type SettingsTab,
   NOTICE_DISMISS_UNDO_WINDOW_MS,
   appIntentSchema,
+  askToConfirmNoticeParts,
   askToConfirmNoticeUpdate,
   describeAppIntent,
   describeNoticeAction,
   isPersonOnlyNoticeOperation,
   parseSlashCommand,
+  pointToNoticeParts,
   pointToNoticeUpdate,
 } from "@clarkcant/contracts";
 import {
@@ -74,7 +76,7 @@ import {
   listSnoozedNotifications,
 } from "@clarkcant/storage";
 
-import { noticeActionsFor } from "./notice-actions.ts";
+import { noticeActionContext, noticeActionsFor } from "./notice-actions.ts";
 
 import { checkThemeChoice, themeTargets } from "./application/appearance-intents.ts";
 import { canvasOffRefusal, canvasOffered, canvasRecall, isCanvasIntent, resolveCanvasFocus, resolveCanvasItems } from "./application/canvas-intents.ts";
@@ -383,7 +385,7 @@ export function decideAppIntent(
   }
   if (themed.kind === "intent" && themed.intent.canvasItemIds !== undefined) {
     if (input.request.source === "agent" || input.request.source === "voice-agent") {
-      return { kind: "refused", say: locale === "en" ? "Only you can point at things on your canvas, so I have not changed anything." : "Chỉ bạn mới chỉ vào các mục trên canvas của mình, nên tôi chưa thay đổi gì cả." };
+      return { kind: "refused", say: locale === "en" ? "Only you can point at things on your canvas, so I have not changed anything." : "Chỉ bạn mới chỉ vào các mục trên canvas của mình, nên tui chưa thay đổi gì cả." };
     }
     const found = resolveCanvasItems(canvas, themed.intent, locale);
     if (!found.ok) return { kind: "refused", say: found.say };
@@ -478,7 +480,7 @@ function answerAboutEffect(
       kind: "refused",
       say: en
         ? "Only you can say whether that took effect, so I have not recorded anything."
-        : "Chỉ bạn mới ghi nhận được việc đó đã có hiệu lực hay chưa, nên tôi chưa ghi gì cả.",
+        : "Chỉ bạn mới ghi nhận được việc đó đã có hiệu lực hay chưa, nên tui chưa ghi gì cả.",
     };
   }
   const waiting = answerableUnknownEffects({ db: deps.db, nodeId: deps.nodeId, principalId: input.principalId });
@@ -488,7 +490,7 @@ function answerAboutEffect(
       kind: "refused",
       say: en
         ? "Nothing is waiting for you to say whether it took effect, so I have not recorded anything."
-        : "Không có việc nào đang chờ bạn xác nhận kết quả, nên tôi chưa ghi gì cả.",
+        : "Không có việc nào đang chờ bạn xác nhận kết quả, nên tui chưa ghi gì cả.",
     };
   }
   if (waiting.length > 1) {
@@ -496,7 +498,7 @@ function answerAboutEffect(
       kind: "refused",
       say: en
         ? `${waiting.length} actions are waiting for your answer. Open the inbox and answer the one you checked, so nothing is recorded against the wrong one.`
-        : `Có ${waiting.length} việc đang chờ bạn xác nhận kết quả. Bạn mở hộp thư và trả lời đúng việc bạn đã kiểm tra, để tôi không ghi nhầm.`,
+        : `Có ${waiting.length} việc đang chờ bạn xác nhận kết quả. Bạn mở hộp thư và trả lời đúng việc bạn đã kiểm tra, để tui không ghi nhầm.`,
     };
   }
   const name = quotedEffectIntent(only, locale);
@@ -559,16 +561,24 @@ function resolveNoticeTarget(
   if (action === undefined) return { kind: "refused", say: APP_INTENT_NOT_UNDERSTOOD };
   const source = input.request.source;
   if (isPersonOnlyNoticeOperation(action) && (source === "agent" || source === "voice-agent")) {
+    if (action === "turn-on-parts") {
+      return {
+        kind: "refused",
+        say: en
+          ? "Turning on new parts is yours to decide, so I have not turned anything on. Press “Turn on new parts” on the notice in the inbox."
+          : "Bật phần mới là việc bạn quyết định, nên tui chưa bật gì cả. Bạn bấm “Bật phần mới” ở thông báo trong hộp thư nhé.",
+      };
+    }
     return {
       kind: "refused",
       say: en
         ? "Installing an update is yours to decide, so I have not installed anything. Press “Update” on the notice in the inbox."
-        : "Cài bản cập nhật là việc bạn quyết định, nên tôi chưa cài gì cả. Bạn bấm “Cập nhật” ở thông báo trong hộp thư nhé.",
+        : "Cài bản cập nhật là việc bạn quyết định, nên tui chưa cài gì cả. Bạn bấm “Cập nhật” ở thông báo trong hộp thư nhé.",
     };
   }
   const now = deps.now();
   if (action === "restore") return resolveRestoreTarget(deps, input, resolution.intent.noticeId, locale);
-  const context = { nodeId: deps.nodeId, now };
+  const context = noticeActionContext(deps, now);
   const offer = (notice: Notice): NoticeAction | undefined =>
     action === "mark-read" || action === "mark-unread"
       ? { id: action, placement: "menu" }
@@ -582,7 +592,7 @@ function resolveNoticeTarget(
     if (stored === undefined || stored.dismissed) {
       return {
         kind: "refused",
-        say: en ? "That notice is no longer in your inbox, so I have not done anything." : "Thông báo đó không còn trong hộp thư, nên tôi chưa làm gì cả.",
+        say: en ? "That notice is no longer in your inbox, so I have not done anything." : "Thông báo đó không còn trong hộp thư, nên tui chưa làm gì cả.",
       };
     }
     notice = stored.notice;
@@ -601,7 +611,7 @@ function resolveNoticeTarget(
       kind: "refused",
       say: en
         ? `No notice in your inbox lets me ${NOTICE_ACTION_LABEL_EN[action]} right now, so I have not done anything.`
-        : `Lúc này không có thông báo nào trong hộp thư để ${NOTICE_ACTION_LABEL_VI[action]}, nên tôi chưa làm gì cả.`,
+        : `Lúc này không có thông báo nào trong hộp thư để ${NOTICE_ACTION_LABEL_VI[action]}, nên tui chưa làm gì cả.`,
     };
   }
   const offered = offer(notice);
@@ -611,7 +621,7 @@ function resolveNoticeTarget(
       kind: "refused",
       say: en
         ? `The notice “${notice.title}” does not let me ${NOTICE_ACTION_LABEL_EN[action]} right now${why === undefined ? "" : ` because ${UNAVAILABLE_EN[why]}`}, so I have not done anything.`
-        : `Không thể ${NOTICE_ACTION_LABEL_VI[action]} với thông báo “${notice.title}”${why === undefined ? "" : ` vì ${UNAVAILABLE_VI[why]}`}, nên tôi chưa làm gì cả.`,
+        : `Không thể ${NOTICE_ACTION_LABEL_VI[action]} với thông báo “${notice.title}”${why === undefined ? "" : ` vì ${UNAVAILABLE_VI[why]}`}, nên tui chưa làm gì cả.`,
     };
   }
   if (isPersonOnlyNoticeOperation(action)) {
@@ -622,7 +632,7 @@ function resolveNoticeTarget(
       return {
         kind: "needs-confirmation",
         intent: { kind: "notice.act", noticeId: notice.noticeId, noticeAction: action },
-        readBack: askToConfirmNoticeUpdate(locale, notice.title),
+        readBack: (action === "turn-on-parts" ? askToConfirmNoticeParts : askToConfirmNoticeUpdate)(locale, notice.title),
         // Replaced by a stored token in `decideAppIntent`; this one is only the shape.
         confirmationToken: randomUUID() as ConfirmationToken,
       };
@@ -631,7 +641,7 @@ function resolveNoticeTarget(
       kind: "intent",
       intent: { kind: "inbox.open", inboxTarget: `notice:${notice.noticeId}` },
       requiresConfirmation: false,
-      readBack: pointToNoticeUpdate(locale, notice.title),
+      readBack: (action === "turn-on-parts" ? pointToNoticeParts : pointToNoticeUpdate)(locale, notice.title),
     };
   }
   return {
@@ -697,6 +707,7 @@ const NOTICE_ACTION_LABEL_VI: Record<NoticeOperationId, string> = {
   update: "cài bản cập nhật",
   "skip-version": "bỏ qua phiên bản",
   "ask-again": "hỏi lại câu hỏi đã hết hạn",
+  "turn-on-parts": "bật các phần mới",
 };
 
 const NOTICE_ACTION_LABEL_EN: Record<NoticeOperationId, string> = {
@@ -712,12 +723,15 @@ const NOTICE_ACTION_LABEL_EN: Record<NoticeOperationId, string> = {
   update: "install its update",
   "skip-version": "skip its version",
   "ask-again": "ask its expired question again",
+  "turn-on-parts": "turn on its new parts",
 };
 
 const UNAVAILABLE_VI: Record<NoticeActionUnavailable, string> = {
   "conversation-gone": "cuộc trò chuyện của nó không còn",
   "work-gone": "Clark không còn bản ghi của việc đó",
   "package-gone": "gói đó không còn được cài",
+  "already-on": "các phần đó đã được bật rồi",
+  "listing-changed": "thư mục gói không còn liệt kê đúng bản đang cài",
   "already-current": "gói đã ở phiên bản đó rồi",
 };
 
@@ -726,6 +740,8 @@ const UNAVAILABLE_EN: Record<NoticeActionUnavailable, string> = {
   "work-gone": "Clark no longer has a record of that work",
   "package-gone": "that package is no longer installed",
   "already-current": "the package is already at that version",
+  "already-on": "those parts are already on",
+  "listing-changed": "the directory no longer lists exactly what is installed",
 };
 
 /** The sentence for the one refusal that comes from a request naming no tab. */

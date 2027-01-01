@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { VOICE_PROJECT_SELECTION_VERSION, type ComposerReference } from "@clarkcant/contracts";
+import { randomUuid, VOICE_PROJECT_SELECTION_VERSION, type ComposerReference } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "./api.ts";
 import type { VoiceAttachments } from "./attachments.ts";
@@ -147,12 +147,13 @@ export function useVoiceSession({
   const voiceRefreshTimer = useRef<number | undefined>(undefined);
 
   const scheduleVoiceRefresh = useCallback((): void => {
-    if (voiceRefreshTimer.current !== undefined) return;
+    // The node says when the conversation is written to; this is for while it cannot.
+    if (client.events.status() === "open" || voiceRefreshTimer.current !== undefined) return;
     voiceRefreshTimer.current = window.setTimeout(() => {
       voiceRefreshTimer.current = undefined;
       refreshTimeline();
     }, VOICE_REFRESH_INTERVAL_MS);
-  }, [refreshTimeline]);
+  }, [client, refreshTimeline]);
 
   useEffect(
     () => () => {
@@ -172,7 +173,7 @@ export function useVoiceSession({
 
   const openVoice = useCallback(async (reference?: ProjectReference): Promise<string | undefined> => {
     if (creating !== undefined) return creating;
-    const revision = reference && crypto.randomUUID();
+    const revision = reference && randomUuid();
     const openAt = (target: string): void => {
       if (reference && revision) {
         const { projectId, label } = reference;

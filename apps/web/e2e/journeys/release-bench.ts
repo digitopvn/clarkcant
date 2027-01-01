@@ -69,7 +69,7 @@ export async function openBench(browser: Browser, way: Way, workspace: boolean):
   // Only the stand-ins and the system's own tools: an agent somebody has installed on this machine cannot be started.
   // `CC_SESSION_FIXTURE` would leave every task waiting for a worker that never starts; here the workers are the stand-ins.
   const node = await startOwnNode("release", {
-    ...home, CC_SESSION_FIXTURE: "0", PATH: [stands, "/usr/bin", "/bin"].join(delimiter), CC_IMAGE_EDIT_FIXTURE: "1", CC_IMAGE_EDIT_FIXTURE_ORIGIN: service.origin,
+    ...home, CC_SESSION_FIXTURE: "0", PATH: [stands, agents.systemPath].join(delimiter), CC_IMAGE_EDIT_FIXTURE: "1", CC_IMAGE_EDIT_FIXTURE_ORIGIN: service.origin,
   });
   let context: BrowserContext | undefined;
   const close = async (): Promise<void> => {

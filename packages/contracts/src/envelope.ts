@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { jsonObject } from "./any-json.ts";
 
 import { instantSchema, sequenceSchema } from "./primitives.ts";
 
@@ -83,7 +84,7 @@ export const commandEnvelopeSchema = z.strictObject({
    */
   expectedTaskRevision: z.int().nonnegative().optional(),
   /** Command body. Validated per kind by the gateway before any effect. */
-  payload: z.record(z.string(), z.unknown()),
+  payload: jsonObject,
   issuedAt: instantSchema,
   /** Client-supplied correlation for progress reporting. */
   clientTraceId: z.string().min(1).max(128).optional(),
@@ -162,7 +163,7 @@ export const eventEnvelopeSchema = z.strictObject({
   /** Command that caused this event, so a client can join ack to outcome. */
   causedByCommandId: z.string().min(1).max(128).optional(),
   occurredAt: instantSchema,
-  payload: z.record(z.string(), z.unknown()),
+  payload: jsonObject,
 });
 export type EventEnvelope = z.infer<typeof eventEnvelopeSchema>;
 

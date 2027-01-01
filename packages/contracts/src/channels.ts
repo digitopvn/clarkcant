@@ -213,7 +213,8 @@ export const DEFAULT_CHANNEL_ATTENTION_POLICY: ChannelAttentionPolicy = channelA
 /**
  * A standing grant on a binding: what a sender who is not the owner may have Clark do without asking the owner first.
  *
- * `tool:<name>` lets one host tool run for anyone the binding admits (the tool still applies its own policy). Anything
+ * `tool:<name>` lets one host tool run for anyone the binding admits (the tool still applies its own policy). A grant
+ * covers no arguments, so only the tools in `CHANNEL_GRANTABLE_TOOLS` (`@clarkcant/core`) can be granted. Anything
  * a grant does not cover is held and escalated to the owner, never run on the sender's word. The grammar is closed so a
  * typo is refused when the binding is written instead of silently granting nothing.
  */

@@ -1,9 +1,10 @@
-import { type ReactElement, useEffect, useState } from "react";
+import { type ReactElement, useState } from "react";
 
 import type { InboxSummary } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "../api.ts";
 import { useT } from "../i18n/locale-context.tsx";
+import { useNodeEvents } from "../use-node-events.ts";
 import { inboxMarkHasNews, inboxMarkState, inboxMarkText } from "./inbox-model.ts";
 
 /**
@@ -15,9 +16,8 @@ import { inboxMarkHasNews, inboxMarkState, inboxMarkText } from "./inbox-model.t
  * it while something is waiting or new. "mở hộp thư" reaches the same surface by voice and by a typed command, through
  * the same intent.
  *
- * Polled like the background mark, at the same resolution: this is a number glanced at, not a value anything waits
- * on. `refreshKey` makes it read again at once after something that changes it — a decision in the panel, a turn that
- * may have raised an approval — rather than up to five seconds later.
+ * Read again when the node says the inbox changed. `refreshKey` makes it read again at once after something this page
+ * did — a decision in the panel, a turn that may have raised an approval — without waiting to be told.
  */
 export function InboxMark({
   client,
@@ -31,27 +31,20 @@ export function InboxMark({
   const t = useT();
   const [summary, setSummary] = useState<InboxSummary | undefined>(undefined);
 
-  useEffect(() => {
-    let cancelled = false;
-    const load = (): void => {
-      void client
-        .inboxSummary()
-        .then((loaded) => {
-          if (!cancelled) setSummary(loaded);
-        })
-        .catch(() => {
-          // A node that cannot answer is not a reason to draw a mark, and the last count read is not live either, so it
-          // is dropped rather than left on screen as though it were current.
-          if (!cancelled) setSummary(undefined);
-        });
-    };
-    load();
-    const timer = setInterval(load, 5000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [client, refreshKey]);
+  useNodeEvents(client, {
+    topics: ["inbox.changed"],
+    refreshKey,
+    load: (live) =>
+      client.inboxSummary().then(
+        (loaded) => { if (live()) setSummary(loaded); },
+        // A node that cannot answer is not a reason to draw a mark, and the last count read is not live either, so it
+        // is dropped rather than left on screen as though it were current.
+        (cause: unknown) => {
+          if (live()) setSummary(undefined);
+          throw cause;
+        },
+      ),
+  });
 
   if (summary === undefined) return null;
   const news = inboxMarkHasNews(summary);

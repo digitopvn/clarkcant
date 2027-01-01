@@ -310,6 +310,10 @@ describe("what the route refuses, with the code the resolver already uses", () =
 
     expect(response.status).toBe(404);
     expect((response.body as Record<string, unknown>)["code"]).toBe("NOT_IN_DIRECTORY");
+    // Vietnamese is the default, and the sentence is shown as it is beside the button that was pressed.
+    expect((response.body as Record<string, unknown>)["message"]).toBe(
+      "Chưa cài com.example.other@1.2.0: gói này không có trong danh mục của máy này, nên chưa có gì thay đổi. Hãy tìm lại gói rồi cài từ kết quả mới.",
+    );
   });
 
   it("says the directory is unconfigured rather than that the package is missing", async () => {

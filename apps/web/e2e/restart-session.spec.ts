@@ -38,7 +38,7 @@ async function openApp(page: Page): Promise<void> {
   // This suite is about those chips - it clicks one by its text and expects what that chip opens. Once the node
   // can offer suggestions drawn from what a person was actually doing, which chips appear depends on what
   // happens to be in .data/e2e, so a test clicking a chip by text would be testing the database.
-  await page.route("**/suggestions", (route) =>
+  await page.route("**/suggestions?language=*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }),
   );
   await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
@@ -130,10 +130,11 @@ test("a send from the conversation left behind does not end the reply running in
   await expect(page.locator("[data-stop]")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText(/Đoạn 2\./u).first()).toBeVisible({ timeout: 15_000 });
 
-  // The old send now ends. The reply being written is still running, so Stop stays where it is.
-  const finished = page.waitForEvent("requestfinished", (request) => request === firstRequest);
+  // The old send now ends: the page stopped listening to it, so the browser closes its stream as soon as the answer
+  // starts. The reply being written is still running, so Stop stays where it is.
+  const ended = page.waitForEvent("requestfailed", (request) => request === firstRequest);
   await held?.continue();
-  await finished;
+  await ended;
   // The old send clears busy after its stream ends, in a later task than `requestfinished`, and nothing on screen
   // marks the moment it would have. A short fixed wait gives it time to do so before Stop is checked; the new reply
   // keeps writing for about a minute, so Stop vanishing in this window can only be the old send.

@@ -10,9 +10,9 @@ import type { GatewayClient } from "./api.ts";
  * way - no suggestions - and the caller draws the chips it has always drawn. A first screen that could not be
  * opened because a suggestion list was unavailable would be a worse app than one with no suggestions.
  */
-export async function fetchSuggestions(client: GatewayClient): Promise<Suggestion[]> {
+export async function fetchSuggestions(client: GatewayClient, language?: "vi" | "en"): Promise<Suggestion[]> {
   try {
-    return await client.suggestions();
+    return await client.suggestions(language);
   } catch {
     return [];
   }

@@ -7,19 +7,21 @@ import { join } from "node:path";
 
 import {
   type AppIntentDecision, type AttachmentRef, COMPOSER_SURFACE_HEADER, type Instant, instantSchema, nodeIdSchema, nowInstant, principalIdSchema,
-  voiceProgressSchema,
+  voiceProgressSchema, WIDGET_PERFORM_VERSION,
   type VoiceCapabilities, type VoiceState, type VoiceTranscriptFragment, type WebsiteReview, VOICE_PREVIEW_MAX_BYTES,
 } from "@clarkcant/contracts";
-import { advanceResolving, applyTaskEvent, createTask, recordVoiceTranscript, requestApproval, writeRegisteredPreference } from "@clarkcant/core";
+import { advanceResolving, applyTaskEvent, createInstance, createTask, recordVoiceTranscript, requestApproval, writeRegisteredPreference } from "@clarkcant/core";
+import { TABLE } from "@clarkcant/data-canvas";
 import {
   allRows, createConversation, deleteAttachmentsForConversation, effectsForTask, eventsSince, migrate, messagesSince, openDatabase,
 } from "@clarkcant/storage";
 import { GeminiLiveAdapter, GeminiTranscribeLiveAdapter, type VoiceProviderAdapter } from "@clarkcant/voice-adapters";
+import { definitionDigest } from "@clarkcant/widget-host";
 import { WebSocket } from "ws";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { UNKNOWN_CALLER_BODY_LIMIT } from "../src/request-bounds.ts";
-import { answerSpokenQuestion, answerSpokenSentence, voiceQuestion } from "../src/bootstrap/voice-bootstrap.ts";
+import { answerSpokenQuestion, answerSpokenSentence, spokenWidgetAction, voiceQuestion } from "../src/bootstrap/voice-bootstrap.ts";
 import { blobsDir } from "../src/blobs.ts";
 import { handleRequest, interactionDepsFor } from "../src/gateway.ts";
 import { AGENT_SYMBOL_QUESTION, buildQuestionCard, createQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION, README_QUESTION, WORK_QUESTION } from "../src/interactions.ts";
@@ -528,8 +530,8 @@ describe("one spoken turn with selected files", () => {
   }
 
   it.each([
-    ["vi", "Mở website Google lên đi.", "À không, Facebook đi.", "Được, chờ mình chút!", "Rõ, để mình đổi sang Facebook."],
-    ["vi", "website Google đi", "À không, Facebook đi.", "Được, chờ mình chút!", "Rõ, để mình đổi sang Facebook."],
+    ["vi", "Mở website Google lên đi.", "À không, Facebook đi.", "Được, chờ tui chút!", "Rõ, để tui đổi sang Facebook."],
+    ["vi", "website Google đi", "À không, Facebook đi.", "Được, chờ tui chút!", "Rõ, để tui đổi sang Facebook."],
     ["en", "Open the website Atlas.", "Actually, Northwind instead.", "Sure, one moment.", "Got it, switching to Northwind."],
   ] as const)("speaks both acknowledgements before the same pending answer finishes (%s, %s)", async (language, initial, correction, first, second) => {
     gatewayOptions.speechLocale = () => language;
@@ -584,7 +586,7 @@ describe("one spoken turn with selected files", () => {
     try {
       sayFor(adapter, "Tóm tắt giúp mình nội dung cuộc họp.");
       await expect.poll(() => requests.length).toBe(1);
-      await expect.poll(() => adapter.spoken).toEqual(["Được, chờ mình chút!"]);
+      await expect.poll(() => adapter.spoken).toEqual(["Được, chờ tui chút!"]);
       // The shared adapter, like Gemini, delivers PCM before its speaking callback.
       adapter.startSpeaking(new Uint8Array([1, 2]));
       adapter.finishSpeaking();
@@ -593,7 +595,7 @@ describe("one spoken turn with selected files", () => {
     } finally {
       release();
     }
-    await expect.poll(() => adapter.spoken).toEqual(["Được, chờ mình chút!", "Done."]);
+    await expect.poll(() => adapter.spoken).toEqual(["Được, chờ tui chút!", "Done."]);
     adapter.startSpeaking(new Uint8Array([3, 4]));
     adapter.finishSpeaking();
     await client.waitFor((m) => m.binary && m.bytes[0] === 3, "shared reader answer");
@@ -601,6 +603,85 @@ describe("one spoken turn with selected files", () => {
       m.control["type"] === "state" && m.control["state"] === "speaking"
         ? [m.control["acknowledgement"] === true ? "receipt" : "answer"] : []))
       .toEqual(["receipt", "audio", "answer", "audio"]);
+    client.ws.close();
+    await client.closed;
+  });
+
+  async function openFocusedTable() {
+    const { instanceId } = createInstance(services.conductor, {
+      definition: TABLE, packageDigest: definitionDigest(TABLE),
+      ownerPrincipalId: principalIdSchema.parse(services.runtime.identity.ownerPrincipalId),
+      props: { datasetRef: "ds_bookings", title: "Bookings", columns: [{ key: "class", label: "Class" }] },
+    });
+    gatewayOptions.acknowledgeRequests = true;
+    gatewayOptions.widgetAction = (input) => spokenWidgetAction(services, input);
+    const client = connect(url);
+    await client.opened;
+    client.send({ type: "auth", token, conversationId: CONVERSATION, widgetPerform: WIDGET_PERFORM_VERSION });
+    await client.control("ready");
+    const focus = async (id?: string) => {
+      client.send({ type: "focus", instanceId: id });
+      await new Promise<void>((resolve) => {
+        client.ws.once("pong", () => resolve());
+        client.ws.ping();
+      });
+    };
+    await focus(instanceId);
+    return { client, focus, instanceId };
+  }
+
+  it.each([
+    ["vi", "Hủy một chỗ đã đặt của lớp Gốm trong Sổ chỗ.", "Được, chờ tui chút!"],
+    ["en", "Cancel a booking for the pottery class.", "Sure, one moment."],
+  ] as const)("acknowledges a focused widget cancellation once before the answer arrives (%s)", async (language, words, receipt) => {
+    gatewayOptions.speechLocale = () => language;
+    const { client } = await openFocusedTable();
+    const { requests, release } = delayReply();
+    try {
+      adapter.activity({ kind: "start", sample: 0 });
+      adapter.emitTranscript(words, "user");
+      adapter.activity({ kind: "end", sample: 16000 });
+      expect(adapter.spoken).toEqual([]);
+      adapter.emitTranscript("", "user", true);
+      await expect.poll(() => requests).toEqual([words]);
+      expect(adapter.spoken).toEqual([receipt]);
+      adapter.startSpeaking(new Uint8Array([1, 2]));
+      adapter.finishSpeaking();
+      await client.waitFor((frame) => frame.binary, "widget request receipt");
+      release();
+      await expect.poll(() => adapter.spoken).toEqual([receipt, "Done."]);
+      expect(requests).toEqual([words]);
+      expect(client.received.filter((frame) => !frame.binary && frame.control["type"] === "transcript" &&
+        frame.control["acknowledgement"] === true)).toHaveLength(1);
+    } finally {
+      release();
+      client.ws.close();
+      await client.closed;
+    }
+  });
+
+  it("withholds a focused widget cancellation receipt after focus moved away and back during speech", async () => {
+    const { client, focus, instanceId } = await openFocusedTable();
+    const { requests, release } = delayReply();
+    try {
+      adapter.activity({ kind: "start", sample: 0 });
+      await focus();
+      await focus(instanceId);
+      sayFor(adapter, "Cancel a booking.");
+      await expect.poll(() => requests).toEqual(["Cancel a booking."]);
+      expect(adapter.spoken).toEqual([]);
+    } finally {
+      release();
+      client.ws.close();
+      await client.closed;
+    }
+  });
+
+  it("answers an explicit job cancellation with the host's no-work result alone while a widget is focused", async () => {
+    const { client } = await openFocusedTable();
+    sayFor(adapter, "Cancel that job, please.");
+    await expect.poll(() => adapter.spoken[0]).toMatch(/không có việc nào|no active jobs/iu);
+    expect(adapter.spoken).toHaveLength(1);
     client.ws.close();
     await client.closed;
   });
@@ -642,7 +723,7 @@ describe("one spoken turn with selected files", () => {
         adapter.activity({ kind: "start", sample: 0 });
         adapter.emitTranscript(initial, "user", false);
         adapter.activity({ kind: "end", sample: 16000 });
-        await expect.poll(() => readers[0]?.spoken).toEqual(["Được, chờ mình chút!"]);
+        await expect.poll(() => readers[0]?.spoken).toEqual(["Được, chờ tui chút!"]);
         readers[0]!.startSpeaking(new Uint8Array([1, 2]));
         await client.waitFor((m) => m.binary, "audible receipt");
         adapter.activity({ kind: "start", sample: 20000 });
@@ -651,7 +732,7 @@ describe("one spoken turn with selected files", () => {
           await client.waitFor((m) => !m.binary && m.control["final"] === true && m.control["role"] === "user", "first final");
         }
         expect(proposed).toEqual([]);
-        adapter.emitTranscript(kind === "echo" ? "Được, chờ mình chút!" :
+        adapter.emitTranscript(kind === "echo" ? "Được, chờ tui chút!" :
           kind === "withdrawn" ? "À không, thôi." : "À không, Facebook đi.", "user", false);
         adapter.activity({ kind: "end", sample: 42000 });
         expect(proposed).toEqual([]);
@@ -689,10 +770,10 @@ describe("one spoken turn with selected files", () => {
       await expect.poll(() => requests.length).toBe(1);
       adapter.activity({ kind: "start", sample: 16000 });
       sayFor(adapter, "Mở Google lên đi.");
-      await expect.poll(() => adapter.spoken.at(-1)).toBe("Rõ, để mình xem nhé.");
+      await expect.poll(() => adapter.spoken.at(-1)).toBe("Rõ, để tui xem nhé.");
       adapter.activity({ kind: "start", sample: 32000 });
       sayFor(adapter, "À không, Facebook đi.");
-      await expect.poll(() => adapter.spoken.at(-1)).toBe("Rõ, để mình đổi sang Facebook.");
+      await expect.poll(() => adapter.spoken.at(-1)).toBe("Rõ, để tui đổi sang Facebook.");
       expect(requests).toHaveLength(1);
       release();
       await expect.poll(() => targets).toEqual(["Facebook"]);
@@ -766,6 +847,21 @@ describe("one spoken turn with selected files", () => {
     });
     const askFromAnotherClient = () => answerSpokenSentence(services, {
       conversationId: CONVERSATION, text: "Cancel that job, please.", at: services.conductor.now(),
+    });
+
+    it("keeps a named job cancellation silent while a widget is focused and the answer is pending", async () => {
+      const { client } = await openFocusedTable();
+      const { requests, release } = delayReply();
+      try {
+        sayFor(adapter, "Cancel Private report.");
+        await expect.poll(() => requests).toEqual(["Cancel Private report."]);
+        expect(adapter.spoken).toEqual([]);
+        expect(nodeWork().list()).toHaveLength(2);
+      } finally {
+        release();
+        client.ws.close();
+        await client.closed;
+      }
     });
 
     it("pins a spoken addition to the named edit at onset and drains only its Pi queue", async () => {
@@ -973,7 +1069,7 @@ describe("one spoken turn with selected files", () => {
       client.auth(token, other);
       await client.control("ready");
       sayFor(adapter, "Any progress?");
-      await expect.poll(() => adapter.spoken).toEqual(["Mình chưa xác minh được tiến độ trong cuộc trò chuyện này."]);
+      await expect.poll(() => adapter.spoken).toEqual(["Tui chưa xác minh được tiến độ trong cuộc trò chuyện này."]);
       expect(nodeWork().list()).toHaveLength(3);
       expect(messagesSince(services.runtime.db, other, 0)).toEqual([]);
       client.ws.close();
@@ -1417,8 +1513,8 @@ describe("one spoken turn with selected files", () => {
   }
 
   it.each([
-    ["Live", "vi", "Clark ơi!", "Mình đây.", "Ờ, để mình nghĩ.", "Clark ơi, giải thích đệ quy."],
-    ["Live", "vi", "Cờ lạc ơi!", "Mình đây.", "Để mình nghĩ.", "Cờ lạc ơi, giải thích đệ quy."],
+    ["Live", "vi", "Clark ơi!", "Tui đây.", "Ờ, để mình nghĩ.", "Clark ơi, giải thích đệ quy."],
+    ["Live", "vi", "Cờ lạc ơi!", "Tui đây.", "Để mình nghĩ.", "Cờ lạc ơi, giải thích đệ quy."],
     ["dedicated", "en", "Clark, are you there?", "I'm here.", "Let me think.", "Let me think about the design with you."],
   ] as const)("handles standalone attention and a thinking pause locally on %s in %s for %s", async (source, language, call, reply, pause, mixed) => {
     gatewayOptions.speechLocale = () => language;
@@ -1467,7 +1563,7 @@ describe("one spoken turn with selected files", () => {
       await expect.poll(() => requests).toEqual(["Explain recursion."]);
       start();
       transcript("Clark ơi.", true);
-      await expect.poll(() => adapter.spoken).toEqual(["Mình đây."]);
+      await expect.poll(() => adapter.spoken).toEqual(["Tui đây."]);
       adapter.startSpeaking(new Uint8Array([1, 2]));
       adapter.finishSpeaking();
       await client.waitFor((m) => m.binary, "attention");
@@ -1525,7 +1621,7 @@ describe("one spoken turn with selected files", () => {
         await expect.poll(() => requests).toEqual(["Explain recursion."]);
         start();
         transcript("Đang làm tới đâu rồi?", true);
-        await expect.poll(() => adapter.spoken).toEqual(["Mình vẫn đang xử lý yêu cầu của bạn."]);
+        await expect.poll(() => adapter.spoken).toEqual(["Tui vẫn đang xử lý yêu cầu của bạn."]);
         adapter.startSpeaking(new Uint8Array([1, 2]));
         adapter.finishSpeaking();
         await client.waitFor((m) => m.binary, "spoken progress");
@@ -1580,7 +1676,7 @@ describe("one spoken turn with selected files", () => {
       await expect.poll(() => requests).toEqual(["Explain recursion."]);
       start();
       transcript("Any progress?", true);
-      await expect.poll(() => adapter.spoken).toEqual(["Mình vẫn đang xử lý yêu cầu của bạn."]);
+      await expect.poll(() => adapter.spoken).toEqual(["Tui vẫn đang xử lý yêu cầu của bạn."]);
       adapter.startSpeaking(new Uint8Array([1, 2]));
       release();
       await client.waitFor((m) => !m.binary && String(m.control["text"]).includes("Which branch?"), "current question");
@@ -2264,7 +2360,7 @@ describe("one spoken turn with selected files", () => {
     const client = await openSelection([ref.attachmentId]);
     await client.control("ready");
     await sayAndWait(client, "Clark ơi!");
-    expect(adapter.spoken).toEqual(["Mình đây."]);
+    expect(adapter.spoken).toEqual(["Tui đây."]);
     sayFor(adapter, "Ờ, để mình nghĩ.");
     await sayAndWait(client, "Read this report.");
     expect(receipts(client)).toHaveLength(1);
@@ -2955,9 +3051,9 @@ describe("a spoken website review request", () => {
   });
 
   it.each([
-    ["Đổi chỗ ảnh 1 và ảnh 3", { swap: [1, 3] }, "missing", "Không có ảnh số 3. Bộ này có 2 ảnh, tôi chưa đổi gì."],
-    ["bỏ ảnh số 9", { omit: 9 }, "missing", "Không có ảnh số 9. Bộ này có 2 ảnh, tôi chưa đổi gì."],
-    ["bỏ ảnh 1", { omit: 1 }, "last", "tôi không bỏ"],
+    ["Đổi chỗ ảnh 1 và ảnh 3", { swap: [1, 3] }, "missing", "Không có ảnh số 3. Bộ này có 2 ảnh, tui chưa đổi gì."],
+    ["bỏ ảnh số 9", { omit: 9 }, "missing", "Không có ảnh số 9. Bộ này có 2 ảnh, tui chưa đổi gì."],
+    ["bỏ ảnh 1", { omit: 1 }, "last", "tui không bỏ"],
     ["Hoàn tác chỉnh sửa ảnh", "undo", "nothing", "Không có thay đổi nào để hoàn tác."],
   ] as const)("says why “%s” changed nothing", async (text, edit, outcome, reason) => {
     const { adapter, client, requests, editCheck, reply } = await openEdit(both, false, "vi");
@@ -3096,7 +3192,7 @@ describe("the saved voice and its preview", () => {
   it.each(["en", "vi"] as const)("plays one complete %s preview without capture or a transcript", async (locale) => {
     const { open, mic, names, readers, gateway, deps } = await setup(locale);
     const client = await open();
-    await expect.poll(() => readers[0]?.spoken[0]).toMatch(locale === "en" ? /I'm Clark/ : /mình là Clark/);
+    await expect.poll(() => readers[0]?.spoken[0]).toMatch(locale === "en" ? /I'm Clark/ : /tui là Clark/);
     expect(names).toEqual(["Kore"]);
     expect(mic.connected).toBe(0);
     const reader = readers[0]!;
@@ -3758,7 +3854,7 @@ describe("a spoken sentence the agent answers", () => {
         mic.emitTranscript("Tóm tắt buổi họp", "user", false);
         expect(receipt.spoken).toEqual([]);
         mic.activity({ kind: "end", sample: 24000 });
-        await expect.poll(() => receipt.spoken).toEqual(["Được, chờ mình chút!"]);
+        await expect.poll(() => receipt.spoken).toEqual(["Được, chờ tui chút!"]);
         receipt.startSpeaking(new Uint8Array([1, 2]));
         await client.waitFor((m) => m.binary, "audio receipt while the provider still holds the final");
         expect(client.received.flatMap((m) => !m.binary && m.control["acknowledgement"] === true
@@ -3862,7 +3958,7 @@ describe("a spoken sentence the agent answers", () => {
         await expect.poll(() => requests).toEqual(["Câu đầu"]);
         mic.activity({ kind: "start", sample: 16000 });
         say(mic, "Câu tiếp");
-        const receipts = ["Được, chờ mình chút!", "Rõ, để mình xem nhé."];
+        const receipts = ["Được, chờ tui chút!", "Rõ, để tui xem nhé."];
         await expect.poll(() => mic.spoken).toEqual(receipts);
         expect(requests).toEqual(["Câu đầu"]);
         release();
@@ -3929,7 +4025,7 @@ describe("a spoken sentence the agent answers", () => {
         say(mic, "Explain recursion.");
         await expect.poll(() => requests).toEqual(["Explain recursion."]);
         say(mic, attention ? "Hey Clark" : "Any progress?");
-        await expect.poll(() => progress.spoken).toEqual([attention ? "I'm here." : "Mình vẫn đang xử lý yêu cầu của bạn."]);
+        await expect.poll(() => progress.spoken).toEqual([attention ? "I'm here." : "Tui vẫn đang xử lý yêu cầu của bạn."]);
         progress.startSpeaking(new Uint8Array([1, 2]));
         await client.waitFor((m) => m.binary, "first progress frame");
         if (delayMs) vi.advanceTimersByTime(delayMs);
@@ -4682,10 +4778,10 @@ describe("approving a command by voice", () => {
     sayFor(adapter, "clone giúp tui một repo");
     await client.waitFor(asked, "the approval question");
     sayFor(adapter, "Clark ơi");
-    await client.waitFor(said("Mình đây."), "attention reply");
+    await client.waitFor(said("Tui đây."), "attention reply");
     sayFor(adapter, "Ờ, để mình nghĩ.");
     sayFor(adapter, "Đang làm tới đâu rồi?");
-    await client.waitFor(said("Mình đang chờ bạn xác nhận."), "pending approval");
+    await client.waitFor(said("Tui đang chờ bạn xác nhận."), "pending approval");
     expect(calls).toEqual([]);
     sayFor(adapter, "không cho phép");
     await client.waitFor(said("decision recorded"), "the refusal");
@@ -4989,7 +5085,7 @@ describe("answering a question by voice", () => {
         !message.binary && message.control["final"] === true, "the queued choice");
       current = { ...QUESTION, questionId: "q_new" };
       release();
-      await client.waitFor((message) => spoken("Câu hỏi đã thay đổi khi bạn đang nói. Mình đã bỏ qua câu trả lời đó. Hãy kiểm tra câu hỏi hiện tại và trả lời lại.")(message) ||
+      await client.waitFor((message) => spoken("Câu hỏi đã thay đổi khi bạn đang nói. Tui đã bỏ qua câu trả lời đó. Hãy kiểm tra câu hỏi hiện tại và trả lời lại.")(message) ||
         spoken("Đã ghi câu trả lời của bạn.")(message), "the first outcome");
       expect(recorded).toEqual([]);
 
@@ -5035,7 +5131,7 @@ describe("answering a question by voice", () => {
     adapter.activity({ kind: "start", sample: 16_000 });
     await client.waitFor(spoken(QUESTION.voicePrompt), "the question read out loud");
     sayFor(adapter, "production");
-    await client.waitFor(spoken("Câu hỏi đã thay đổi khi bạn đang nói. Mình đã bỏ qua câu trả lời đó. Hãy kiểm tra câu hỏi hiện tại và trả lời lại."), "skipped stale choice");
+    await client.waitFor(spoken("Câu hỏi đã thay đổi khi bạn đang nói. Tui đã bỏ qua câu trả lời đó. Hãy kiểm tra câu hỏi hiện tại và trả lời lại."), "skipped stale choice");
     expect(calls).toEqual([]);
 
     sayFor(adapter, "staging");
@@ -5168,13 +5264,13 @@ describe("a spoken command to the application", () => {
     kind: "intent",
     intent: { kind: "settings.open" },
     requiresConfirmation: false,
-    readBack: "Tôi mở Cài đặt nhé.",
+    readBack: "Tui mở Cài đặt nhé.",
   };
 
   const QUIT_QUESTION: AppIntentDecision = {
     kind: "needs-confirmation",
     intent: { kind: "app.quit" },
-    readBack: "Tôi hiểu là bạn muốn thoát ứng dụng. Bạn xác nhận chứ?",
+    readBack: "Tui hiểu là bạn muốn thoát ứng dụng. Bạn xác nhận chứ?",
     confirmationToken: "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
   };
 
@@ -5296,10 +5392,10 @@ describe("a spoken command to the application", () => {
       say(adapter, request);
       await expect.poll(() => signal?.aborted).toBe(false);
       say(adapter, "Clark ơi!");
-      await expect.poll(() => adapter.spoken).toEqual(["Mình đây."]);
+      await expect.poll(() => adapter.spoken).toEqual(["Tui đây."]);
       say(adapter, "Để mình nghĩ.");
       say(adapter, "Đang làm tới đâu rồi?");
-      await expect.poll(() => adapter.spoken).toEqual(["Mình đây.", "Mình vẫn đang xử lý yêu cầu của bạn."]);
+      await expect.poll(() => adapter.spoken).toEqual(["Tui đây.", "Tui vẫn đang xử lý yêu cầu của bạn."]);
       expect(signal?.aborted).toBe(false);
     } finally {
       resume();
@@ -5380,7 +5476,7 @@ describe("a spoken command to the application", () => {
     await client.waitFor((message) => !message.binary && message.control["type"] === "app-intent", "the new question");
     adapter.emitTranscript("", "user", true);
     await client.waitFor((message) => !message.binary &&
-      message.control["text"] === "Câu hỏi đã thay đổi khi bạn đang nói. Mình đã bỏ qua câu trả lời đó. Hãy kiểm tra câu hỏi hiện tại và trả lời lại.", "skipped stale confirmation");
+      message.control["text"] === "Câu hỏi đã thay đổi khi bạn đang nói. Tui đã bỏ qua câu trả lời đó. Hãy kiểm tra câu hỏi hiện tại và trả lời lại.", "skipped stale confirmation");
     expect(answers).toEqual([]);
     say(adapter, "không");
     await client.waitFor((message) => !message.binary && message.control["text"] === "Skipped.", "the fresh answer");
@@ -5399,9 +5495,9 @@ describe("a spoken command to the application", () => {
                 kind: "intent",
                 intent: { kind: "app.quit" },
                 requiresConfirmation: false,
-                readBack: "Tôi thoát ứng dụng nhé.",
+                readBack: "Tui thoát ứng dụng nhé.",
               }
-            : { kind: "refused", say: "Tôi đã bỏ qua câu lệnh đó." },
+            : { kind: "refused", say: "Tui đã bỏ qua câu lệnh đó." },
       },
       adapter,
     );
@@ -5462,7 +5558,7 @@ describe("a spoken command to the application", () => {
   it("says it does not understand a command it cannot match, and runs nothing", async () => {
     const adapter = new FakeAdapter();
     let asked = 0;
-    const refused: AppIntentDecision = { kind: "refused", say: "Tôi chưa hiểu câu lệnh đó." };
+    const refused: AppIntentDecision = { kind: "refused", say: "Tui chưa hiểu câu lệnh đó." };
     const client = await opened(
       {
         resolveAppIntent: () => refused,

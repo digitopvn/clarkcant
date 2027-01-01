@@ -8,6 +8,7 @@ import {
   DEFAULT_EXECUTION_POLICY_CONFIG,
   type AppIntentSource,
   type Instant,
+  type PackageFetchedFrom,
   inboxResponseSchema,
   isPersonOnlyRoute,
   noticeOperationResponseSchema,
@@ -167,7 +168,8 @@ function failedBackgroundNotice(workId: string, conversationId: string) {
 
 const PACKAGE_ID = "com.example.surfaces";
 
-function installGeneration(version: string): void {
+/** A generation as the node records an install; `fetchedFrom` is where its files came from, when a test installs over it. */
+function installGeneration(version: string, fetchedFrom?: PackageFetchedFrom): void {
   const generationId = `gen_${version}`;
   services.runtime.db
     .prepare(
@@ -193,6 +195,7 @@ function installGeneration(version: string): void {
         activatedAt: now,
         uiOnlyFacets: [],
         grantedCapabilities: [],
+        ...(fetchedFrom === undefined ? {} : { fetchedFrom }),
       }),
     );
 }
@@ -605,7 +608,7 @@ describe("a typed or spoken notice action names its notice on the node", () => {
       kind: "intent",
       intent: { kind: "notice.act", noticeId: newest.notificationId, noticeAction: "dismiss" },
       requiresConfirmation: false,
-      readBack: "Tôi bỏ thông báo “Việc mới” khỏi hộp thư nhé. Bạn có thể hoàn tác trong 5 phút.",
+      readBack: "Tui bỏ thông báo “Việc mới” khỏi hộp thư nhé. Bạn có thể hoàn tác trong 5 phút.",
     });
     inEnglish();
     expect(decide("dismiss the latest notification", "voice")).toMatchObject({
@@ -631,7 +634,7 @@ describe("a typed or spoken notice action names its notice on the node", () => {
   it("refuses rather than guesses when no notice offers the action, and says why a named one cannot", () => {
     expect(decide("dismiss the latest notification")).toEqual({
       kind: "refused",
-      say: "Lúc này không có thông báo nào trong hộp thư để bỏ thông báo, nên tôi chưa làm gì cả.",
+      say: "Lúc này không có thông báo nào trong hộp thư để bỏ thông báo, nên tui chưa làm gì cả.",
     });
     const gone = updateNotice("4.0.0");
     inEnglish();
@@ -750,6 +753,8 @@ const noticeActionEvents = () =>
 
 describe("installing a notice's update is the person's own decision", () => {
   let previousAllowLocalGit: string | undefined;
+  /** The update is offered only from the repository the installed version came from. */
+  const installedFromTheRepository = (): PackageFetchedFrom => ({ kind: "git", url: join(dir, "git-source") });
   beforeEach(() => {
     previousAllowLocalGit = process.env["CC_ALLOW_LOCAL_GIT_SOURCES"];
   });
@@ -759,7 +764,7 @@ describe("installing a notice's update is the person's own decision", () => {
   });
 
   it("installs from the person's press, dismisses the notice, and says what the update runs without", async () => {
-    installGeneration("1.0.0");
+    installGeneration("1.0.0", installedFromTheRepository());
     const notice = updateNotice("1.1.0");
     listInstallableUpdate("1.1.0", "ask");
 
@@ -784,7 +789,7 @@ describe("installing a notice's update is the person's own decision", () => {
   });
 
   it("installs one update once: a second press while the first is installing is told so", async () => {
-    installGeneration("1.0.0");
+    installGeneration("1.0.0", installedFromTheRepository());
     const notice = updateNotice("1.1.0");
     listInstallableUpdate("1.1.0", "deny");
 
@@ -800,9 +805,9 @@ describe("installing a notice's update is the person's own decision", () => {
   });
 
   it("refuses the agent, MCP and the relay before reading the notice, and records that they asked", async () => {
-    installGeneration("1.0.0");
+    installGeneration("1.0.0", installedFromTheRepository());
     const notice = updateNotice("1.1.0");
-    for (const surface of ["agent", "voice-agent", "mcp", "relay"] as const) {
+    for (const surface of ["agent", "voice-agent", "mcp", "relay", "cli-api"] as const) {
       const outcome = await performNoticeOperation(services, { noticeId: notice.notificationId, action: "update", surface }, () => now as Instant);
       expect(outcome).toMatchObject({ ok: false, status: 403, code: "PERSON_ONLY" });
     }
@@ -815,15 +820,16 @@ describe("installing a notice's update is the person's own decision", () => {
       ["voice-agent", "refused", "PERSON_ONLY"],
       ["mcp", "refused", "PERSON_ONLY"],
       ["relay", "refused", "PERSON_ONLY"],
+      ["cli-api", "refused", "PERSON_ONLY"],
       ["agent", "refused", "PERSON_ONLY"],
     ]);
     expect((await inbox()).notices.map((item) => item.noticeId)).toContain(notice.notificationId);
   });
 
-  it("refuses a request marked as MCP or the relay even when its body claims a press", async () => {
-    installGeneration("1.0.0");
+  it("refuses a request marked by any machine surface even when its body claims a press", async () => {
+    installGeneration("1.0.0", installedFromTheRepository());
     const notice = updateNotice("1.1.0");
-    for (const surface of ["mcp", "relay"]) {
+    for (const surface of ["mcp", "relay", "cli-api"]) {
       const refused = await handleRequest(deps, {
         method: "POST",
         path: `/inbox/notices/${notice.notificationId}/actions/update`,
@@ -834,7 +840,20 @@ describe("installing a notice's update is the person's own decision", () => {
       expect(refused.status).toBe(403);
       expect(codeOf(refused)).toBe("PERSON_ONLY");
     }
-    expect(noticeActionEvents().map((event) => event.surface)).toEqual(["mcp", "relay"]);
+    expect(noticeActionEvents().map((event) => event.surface)).toEqual(["mcp", "relay", "cli-api"]);
+  });
+
+  it("records `clarkcant api` as itself, whatever label its body gives, for an action it may take", async () => {
+    const { notificationId } = resultNotice("background:bg_cli");
+    const dismissed = await handleRequest(deps, {
+      method: "POST",
+      path: `/inbox/notices/${notificationId}/actions/dismiss`,
+      query: {},
+      headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, [SURFACE_HEADER]: "cli-api" },
+      body: JSON.stringify({ source: "click" }),
+    });
+    expect(dismissed.status).toBe(200);
+    expect(noticeActionEvents().map((event) => [event.action, event.surface, event.result])).toEqual([["dismiss", "cli-api", "done"]]);
   });
 
   it("is person-only on the route, which every machine surface refuses, and reads the action segment raw", async () => {
@@ -842,7 +861,7 @@ describe("installing a notice's update is the person's own decision", () => {
     expect(isPersonOnlyRoute("POST", "/inbox/notices/ntf_1/actions/dismiss")).toBe(false);
     // An encoded name is not matched by the person-only rule, so the route must not decode it into one that is.
     expect(isPersonOnlyRoute("POST", "/inbox/notices/ntf_1/actions/%75pdate")).toBe(false);
-    installGeneration("1.0.0");
+    installGeneration("1.0.0", installedFromTheRepository());
     const notice = updateNotice("1.1.0");
     for (const encoded of ["%75pdate", "UPDATE", "update%00", "%2e%2e"]) {
       const refused = await request("POST", `/inbox/notices/${notice.notificationId}/actions/${encoded}`, { source: "click" });
@@ -854,7 +873,7 @@ describe("installing a notice's update is the person's own decision", () => {
   });
 
   it("is refused to act_on_notice in every turn, which all share the one tool: the person's, an automation's and a peer's", async () => {
-    installGeneration("1.0.0");
+    installGeneration("1.0.0", installedFromTheRepository());
     const notice = updateNotice("1.1.0");
     for (const channel of ["chat", "voice"] as const) {
       const tool = createActOnNoticeTool({ services: () => services, now: () => now as Instant, channel: () => channel });
@@ -910,7 +929,7 @@ describe("undoing a dismissal", () => {
     expect(decide("hoàn tác bỏ thông báo", "voice")).toMatchObject({
       kind: "intent",
       intent: { kind: "notice.act", noticeId: notificationId, noticeAction: "restore" },
-      readBack: "Tôi hoàn tác việc bỏ thông báo “Việc vừa xong” nhé.",
+      readBack: "Tui hoàn tác việc bỏ thông báo “Việc vừa xong” nhé.",
     });
     expect(decide("undo dismissing the notification", "chat")).toMatchObject({
       kind: "intent",
@@ -944,7 +963,7 @@ describe("a typed or spoken update", () => {
     for (const source of ["agent", "voice-agent"] as const) {
       expect(decide("cài bản cập nhật mới nhất", source)).toEqual({
         kind: "refused",
-        say: "Cài bản cập nhật là việc bạn quyết định, nên tôi chưa cài gì cả. Bạn bấm “Cập nhật” ở thông báo trong hộp thư nhé.",
+        say: "Cài bản cập nhật là việc bạn quyết định, nên tui chưa cài gì cả. Bạn bấm “Cập nhật” ở thông báo trong hộp thư nhé.",
       });
     }
     // Deciding installs nothing: that happens only when the person presses Update or confirms.

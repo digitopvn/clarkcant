@@ -10,7 +10,7 @@ import { foldRecallText, readRecallQuery, readTurnWords, splitTurnVerb, withoutN
  */
 
 /** Said before the answer itself. */
-const LEAD = /^(?:(?:ừ|ờ|à|vâng|dạ|ý tôi là|ý mình là|là|yes|yeah|ok|okay|i mean|it's|it’s|that's|that’s)(?=[\s,.:])[\s,.:]+)+/iu;
+const LEAD = /^(?:(?:ừ|ờ|à|vâng|dạ|ý tôi là|ý mình là|ý tui là|là|yes|yeah|ok|okay|i mean|it's|it’s|that's|that’s)(?=[\s,.:])[\s,.:]+)+/iu;
 /** Words around a name that add nothing to it. */
 const AROUND = new Set("cai chiec tam buc muc mon the o nay do kia ay no day ne chu la a an one ones thing item card this that it".split(" "));
 /** Two of those that say something else as they are written: "no" is not "nọ", and "à" at the end asks back. */

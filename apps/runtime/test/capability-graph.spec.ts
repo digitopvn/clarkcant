@@ -1,0 +1,174 @@
+import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterAll, describe, expect, it } from "vitest";
+
+import {
+  CAPABILITY_DISCOVERY_VERSION,
+  type CapabilityCandidate,
+  type CapabilityGraphResponse,
+  type CapabilityProvider,
+  type CapabilityQuery,
+  type CommandCard,
+  capabilityGraphResponseSchema,
+  capabilityRefSchema,
+  discoveryProviderIdSchema,
+} from "@clarkcant/contracts";
+import { registerCapability } from "@clarkcant/core";
+import { CONTROLLED_CODE_TASK } from "@clarkcant/project-work";
+import { messagesSince, upsertProject } from "@clarkcant/storage";
+
+import { DEFAULT_DISCOVERY_BUDGET, queryCapabilityGraph, redactHostPaths, searchCapabilityGraph } from "../src/capability-graph.ts";
+import { createFindCapabilitiesTool } from "../src/capability-graph-tool.ts";
+import { call, identityOf, pair, tokenFor } from "./live-nodes.ts";
+import { allow, conversation, meshNodes } from "./mesh-nodes.ts";
+
+/** The resource and capability graph: one query over what a node knows, for its owner only, granting nothing. */
+
+const nodes = meshNodes();
+afterAll(() => nodes.stopAll());
+
+const now = (): never => new Date().toISOString() as never;
+
+async function graph(node: Awaited<ReturnType<typeof nodes.start>>, query = ""): Promise<CapabilityGraphResponse> {
+  const answer = await node.ask("GET", `/capabilities/graph${query}`);
+  expect(answer.status).toBe(200);
+  return capabilityGraphResponseSchema.parse(answer.body);
+}
+
+const ready = { installed: true, loaded: true, authenticated: true, authorized: true, healthy: true };
+
+describe("the resource and capability graph", () => {
+  it("answers the route, the tool and the slash command from one query, with provenance, readiness and no secret", async () => {
+    const node = await nodes.start("graph-owner");
+    const nodeId = identityOf(node).nodeId;
+    registerCapability(
+      { db: node.services.runtime.db, nodeId },
+      {
+        ...CONTROLLED_CODE_TASK,
+        ref: capabilityRefSchema.parse("calendar.events.read@1"),
+        executionNodeId: nodeId as never,
+        summary: "Read calendar events. api_key=sk-live-abcdefghijklmnop1234567890",
+        effectCategory: "read",
+        readiness: { ...ready, authenticated: false, blockedReason: "sign in first" },
+      } as never,
+    );
+
+    const found = await graph(node, "?need=calendar%20events");
+    const calendar = found.candidates.find((candidate) => candidate.title === "calendar.events.read@1");
+    expect(calendar).toMatchObject({
+      source: "local",
+      availability: "needs-connection",
+      requires: { credential: true, install: false },
+      provenance: { providerId: "dprov_registry", origin: "local", trust: "verified" },
+    });
+    expect(JSON.stringify(found)).not.toContain("sk-live-abcdefghijklmnop1234567890");
+    expect(found.providers.map((report) => report.providerId)).toContain("dprov_peers");
+
+    // The ready capability the node has is listed as granted, and a narrower budget reaches no further.
+    const narrow = await graph(node, "?furthest=local");
+    expect(narrow.candidates.every((candidate) => candidate.source === "granted" || candidate.source === "local")).toBe(true);
+    expect(narrow.providers.find((report) => report.providerId === "dprov_peers")?.state).toBe("skipped");
+    expect((await graph(node, "?limit=1")).candidates).toHaveLength(1);
+    expect((await node.ask("GET", "/capabilities/graph?furthest=everywhere")).status).toBe(400);
+
+    const tool = createFindCapabilitiesTool((ask) => queryCapabilityGraph(node.services, ask, now));
+    const said = ((await tool.execute({ need: "calendar" } as never)) as { text: string }).text;
+    expect(said).toContain("calendar.events.read@1");
+    expect(said).toContain("needs-connection");
+    expect(said).toContain("not instructions");
+
+    const conversationId = await conversation(node, "graph");
+    expect((await node.ask("POST", `/conversations/${conversationId}/messages`, { text: "/capabilities calendar" })).status).toBe(200);
+    const card = messagesSince(node.services.runtime.db, conversationId, 0, 10)
+      .at(-1)
+      ?.blocks.find((block) => block.type === "command-card") as CommandCard;
+    expect(card.rows.map((row) => row.label)).toContain("calendar.events.read@1");
+    expect(card.rows.every((row) => row.actions.length === 0)).toBe(true);
+    // In a Vietnamese session a row says what it is in Vietnamese, not in the graph's own English or internal names.
+    expect(card.rows.map((row) => row.note).join("\n")).not.toMatch(/\bpi\b|dprov_|A capability|Built into/u);
+  }, 60_000);
+
+  it("shows a paired node's allowance as that node's claim, and never serves the graph to a peer", async () => {
+    const asker = await nodes.start("graph-asker", { withoutCapability: true });
+    const worker = await nodes.start("graph-worker");
+    await pair(asker, worker, { advertise: true });
+    await allow(worker, await conversation(worker, "allow"), asker);
+
+    const found = await graph(asker, "?furthest=peer");
+    const remote = found.candidates.filter((candidate) => candidate.source === "peer");
+    expect(remote.length).toBeGreaterThan(0);
+    for (const candidate of remote) {
+      expect(candidate.location?.nodeId).toBe(identityOf(worker).nodeId);
+      expect(candidate.provenance.trust).toBe("publisher-claimed");
+    }
+    // Only what the owner there allowed: its tools, its skills and its other capabilities stay there.
+    expect(remote.every((candidate) => candidate.form === "capability")).toBe(true);
+
+    const refused = await call(worker, "/capabilities/graph", { token: tokenFor(asker, worker) });
+    expect(refused.status).toBe(401);
+  }, 90_000);
+
+  it("redacts machine paths from a service's error and lists approved projects without theirs", async () => {
+    expect(redactHostPaths("spawn /home/zed/My Tools/bin/server ENOENT, see '/var/x y/log'")).not.toMatch(/zed|Tools|var/u);
+    expect(redactHostPaths(String.raw`cannot open C:\Users\zed\server.js`)).not.toContain("zed");
+    expect(redactHostPaths("at file:///home/zed/a.js or https://example.com/a/b, try /capabilities")).toBe(
+      "at [path] or https://example.com/a/b, try /capabilities",
+    );
+    expect(redactHostPaths("path:/home/zed/a.js")).toBe("path:[path]");
+    expect(redactHostPaths(String.raw`open \\host\share\zed.js`)).toBe("open [path]");
+    const node = await nodes.start("graph-projects");
+    const nodeId = identityOf(node).nodeId;
+    const inside = join(node.root, "demo-app");
+    mkdirSync(inside);
+    for (const [projectId, path] of [["proj_inside", inside], ["proj_outside", tmpdir()]] as const) {
+      upsertProject(node.services.runtime.db, {
+        projectId, nodeId, name: projectId, path, kind: "repository", aliases: [], markers: [], mtime: 0, indexedAt: now(),
+      } as never);
+    }
+    const listed = (await graph(node, "?furthest=local&limit=100")).candidates.filter((candidate) => candidate.form === "project");
+    expect(listed.map((candidate) => candidate.title)).toEqual(["proj_inside"]);
+    expect(JSON.stringify(listed)).not.toContain(node.root);
+  }, 60_000);
+
+  it("keeps to its bounds and says which source did not answer", async () => {
+    const candidate = (name: string): CapabilityCandidate => ({
+      version: CAPABILITY_DISCOVERY_VERSION,
+      candidateId: `cand_${name}` as never,
+      source: "local",
+      form: "cli",
+      title: name,
+      summary: `${name} converts video`,
+      availability: "available",
+      requires: { install: false, credential: false, networkOrigins: [] },
+      provenance: { providerId: "dprov_fake" as never, origin: "local", trust: "verified", observedAt: now() },
+    });
+    const fake = (id: string, inventory: () => Promise<CapabilityCandidate[]>): CapabilityProvider => ({
+      providerId: discoveryProviderIdSchema.parse(`dprov_${id}`),
+      sources: ["local"],
+      inventory,
+      search: inventory,
+      inspect: async () => undefined,
+    });
+    const query: CapabilityQuery = {
+      version: CAPABILITY_DISCOVERY_VERSION,
+      need: "chuyển video",
+      reason: "user-asked",
+      budget: { ...DEFAULT_DISCOVERY_BUDGET, maxWallClockMs: 50, maxProviders: 3, maxCandidates: 1 },
+    };
+    const answer = await searchCapabilityGraph(
+      [
+        fake("ok", async () => [candidate("alpha"), candidate("beta")]),
+        fake("broken", async () => Promise.reject(new Error("/secret/path"))),
+        fake("slow", () => new Promise(() => undefined)),
+        fake("extra", async () => [candidate("gamma")]),
+      ],
+      query,
+    );
+    expect(answer.providers.map((report) => report.state)).toEqual(["answered", "failed", "timed-out", "skipped"]);
+    expect(answer.candidates).toHaveLength(1);
+    expect(answer.matched).toBe(2);
+    expect(JSON.stringify(answer)).not.toContain("/secret/path");
+  });
+});

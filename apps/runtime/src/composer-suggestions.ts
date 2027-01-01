@@ -11,9 +11,17 @@ import {
   nowInstant,
   projectRelativePathSchema,
 } from "@clarkcant/contracts";
-import { type ProjectRecord, getConversation, listConversations, listProjects, messagesSince } from "@clarkcant/storage";
+import { type ProjectRecord, getConversation, listConversations, listNotifications, listProjects, messagesSince } from "@clarkcant/storage";
 
-import { type ReferenceServices, insideProject, referenceIdentity } from "./composer-references.ts";
+import {
+  PROJECT_KIND,
+  SERVICE_STATE,
+  WORK_STATE,
+  type ReferenceServices,
+  insideProject,
+  referenceIdentity,
+  referenceLocale,
+} from "./composer-references.ts";
 import { SYSTEM_IGNORES, verifyProject } from "./project-finder.ts";
 import { textOfMessage } from "./session-search.ts";
 import { nodeWork } from "./work-supervisor.ts";
@@ -131,15 +139,10 @@ function row(ref: ComposerReference, extra: { note?: string | undefined; disable
   };
 }
 
-const SKILL_SOURCE: Record<string, string> = { personal: "Cá nhân", project: "Dự án", package: "Gói" };
-const PROJECT_KIND: Record<string, string> = { code: "mã nguồn", docs: "tài liệu", media: "media", generic: "thư mục" };
-const WORK_STATE: Record<string, string> = {
-  queued: "đang chờ",
-  running: "đang chạy",
-  done: "đã xong",
-  failed: "thất bại",
-  stopped: "đã dừng",
-  interrupted: "bị gián đoạn",
+const SKILL_SOURCE: Record<string, { vi: string; en: string }> = {
+  personal: { vi: "Cá nhân", en: "Personal" },
+  project: { vi: "Dự án", en: "Project" },
+  package: { vi: "Gói", en: "Package" },
 };
 
 export async function composerSuggestions(
@@ -186,7 +189,7 @@ async function skillSuggestions(services: ReferenceServices, query: string): Pro
       group: 1,
       suggestion: row(
         { kind: "skill", skillId: skill.name, source: skill.source, revision: skill.revision, label: skill.name },
-        { note: `${SKILL_SOURCE[skill.source] ?? skill.source} · ${skill.description}` },
+        { note: `${SKILL_SOURCE[skill.source]?.[locale] ?? skill.source} · ${skill.description}` },
       ),
     }));
   // `/skill:<name>` names a skill and never a command, so after `skill:` only skills are offered, matched by the rest.
@@ -231,7 +234,7 @@ const projectSource: MentionSource = {
             {
               match: project.name,
               ...(project.lastUsedAt === undefined ? {} : { recency: index }),
-              suggestion: row({ kind: "project", projectId: project.projectId, label: project.name }, { note: PROJECT_KIND[project.kind] }),
+              suggestion: row({ kind: "project", projectId: project.projectId, label: project.name }, { note: PROJECT_KIND[project.kind]?.[referenceLocale(services)] }),
             },
           ],
     );
@@ -240,11 +243,12 @@ const projectSource: MentionSource = {
     if (suggestion.ref.kind !== "project") return undefined;
     const verified = verifyProject(services.projects, suggestion.ref.projectId);
     if (verified.ok || verified.code === "LEASED") return undefined;
+    const en = referenceLocale(services) === "en";
     return verified.code === "OUTSIDE_APPROVED_ROOTS"
-      ? "Không còn nằm trong thư mục được phép."
+      ? en ? "No longer inside an approved folder." : "Không còn nằm trong thư mục được phép."
       : verified.code === "PATH_MISSING"
-        ? "Thư mục không còn trên đĩa."
-        : "Không còn trong danh sách dự án.";
+        ? en ? "The folder is no longer on disk." : "Thư mục không còn trên đĩa."
+        : en ? "No longer in the project list." : "Không còn trong danh sách dự án.";
   },
 };
 
@@ -265,7 +269,9 @@ const serviceSource: MentionSource = {
               match: label,
               suggestion: row(
                 { kind: "mcp-server", serviceKey: service.key, label },
-                { note: service.state === "running" ? "dịch vụ đang chạy" : service.state === "failed" ? "dịch vụ đang lỗi" : "dịch vụ chưa chạy" },
+                {
+                  note: `${referenceLocale(services) === "en" ? "service" : "dịch vụ"} ${SERVICE_STATE[service.state === "running" || service.state === "failed" ? service.state : "idle"][referenceLocale(services)]}`,
+                },
               ),
             },
           ];
@@ -282,7 +288,7 @@ const conversationSource: MentionSource = {
       // A conversation with neither a title nor a word from the person has nothing to be found by, and "untitled"
       // eight times is noise.
       if (label === "") return [];
-      return [{ match: label, recency: index, suggestion: row({ kind: "conversation", conversationId, label }, { note: "hội thoại" }) }];
+      return [{ match: label, recency: index, suggestion: row({ kind: "conversation", conversationId, label }, { note: referenceLocale(services) === "en" ? "conversation" : "hội thoại" }) }];
     });
   },
 };
@@ -299,15 +305,30 @@ const workSource: MentionSource = {
         {
           match: label,
           recency: index,
-          suggestion: row({ kind: "background-work", workId: entry.workId, label }, { note: `việc nền, ${WORK_STATE[entry.state] ?? entry.state}` }),
+          suggestion: row({ kind: "background-work", workId: entry.workId, label }, {
+            note: `${referenceLocale(services) === "en" ? "background work" : "việc nền"}, ${WORK_STATE[entry.state][referenceLocale(services)]}`,
+          }),
         },
       ];
     });
   },
 };
 
+/** What the inbox holds now: not dismissed, not snoozed. A row points at the notice; it acts on nothing. */
+const noticeSource: MentionSource = {
+  candidates(services) {
+    const { db, identity } = services.runtime;
+    const note = referenceLocale(services) === "en" ? "notice" : "thông báo";
+    return listNotifications(db, identity.ownerPrincipalId, 50).flatMap((notice, index) => {
+      const label = clip(notice.title, LABEL_MAX);
+      if (label === "") return [];
+      return [{ match: label, recency: index, suggestion: row({ kind: "notice", noticeId: notice.noticeId, label }, { note }) }];
+    });
+  },
+};
+
 /** The at-sign picker's sources, in the order their rows are grouped. */
-export const MENTION_SOURCES: readonly MentionSource[] = [projectSource, serviceSource, conversationSource, workSource];
+export const MENTION_SOURCES: readonly MentionSource[] = [projectSource, serviceSource, conversationSource, workSource, noticeSource];
 
 /** Every source's rows, ranked together, with the ones that cannot be chosen saying why. */
 function mentionSuggestions(
@@ -349,7 +370,7 @@ function pathSuggestions(services: ReferenceServices, query: string): ComposerSu
 
   let listingPath = project.path;
   if (directory !== "") {
-    const inside = insideProject(project.path, directory);
+    const inside = insideProject(project.path, directory, referenceLocale(services));
     if (!inside.ok || !inside.isDirectory) return [];
     listingPath = inside.realPath;
   }
@@ -383,7 +404,9 @@ function pathSuggestions(services: ReferenceServices, query: string): ComposerSu
         isDirectory
           ? { kind: "folder", projectId: project.projectId, path, label }
           : { kind: "file", projectId: project.projectId, path, label },
-        { note: isDirectory ? "thư mục" : "tệp" },
+        {
+          note: referenceLocale(services) === "en" ? (isDirectory ? "folder" : "file") : isDirectory ? "thư mục" : "tệp",
+        },
       ),
     });
   }

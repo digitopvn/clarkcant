@@ -3,7 +3,8 @@ import { compileAppearance, auditThemeDocument, themeDrawProblem } from "@clarkc
 import { MOTION_DURATION_NAMES, MOTION_EASING_NAMES } from "@clarkcant/contracts";
 
 import { packageFiles } from "./package-files.ts";
-import { runConformance, skippedFacetChecks, type ConformanceCheck, type ConformanceReport } from "./conformance.ts";
+import { packageIdChecks, runConformance, skippedFacetChecks, type ConformanceCheck, type ConformanceReport } from "./conformance.ts";
+import { savedToolChecks } from "./saved-tool-package.ts";
 
 /** Theme facets use the same compiler/audits as installed themes, never a private author palette. */
 export function runThemeConformance(root: string): ConformanceReport {
@@ -13,8 +14,10 @@ export function runThemeConformance(root: string): ConformanceReport {
   };
   const pkg = readPackage(root);
   add("theme-manifest", "schema", "Package manifest and declarations", pkg.problems.length === 0, pkg.problems.join("; ") || "Current generalized package manifest accepted");
-  checks.push(...skippedFacetChecks(pkg));
+  checks.push(...skippedFacetChecks(pkg), ...packageIdChecks(pkg));
   if (pkg.problems.length === 0) {
+    // A theme package may carry saved tools too, and `theme pack` must not pack one unchecked.
+    checks.push(...savedToolChecks(root, pkg.manifest));
     const result = installedThemes({ source: { kind: "local", path: root } });
     add("theme-documents", "schema", "Contained Theme documents", result.ok && result.themes.length > 0 && result.problems.length === 0,
       result.ok ? result.problems.map((problem) => problem.message).join("; ") || `${String(result.themes.length)} checked theme facets` : result.message);

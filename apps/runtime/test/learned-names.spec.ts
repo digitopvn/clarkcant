@@ -271,7 +271,7 @@ describe("answering the offer", () => {
 
   it("says which names it keeps, and what each one is worth now", async () => {
     repository("clarkcant");
-    expect(await say("Bạn nhớ những tên nào?")).toContain("Mình chưa nhớ tên nào");
+    expect(await say("Bạn nhớ những tên nào?")).toContain("Tui chưa nhớ tên nào");
     await teach();
     await say("nhớ tên này");
     const said = await say("Bạn nhớ những tên nào?", { conversationId: elsewhere });

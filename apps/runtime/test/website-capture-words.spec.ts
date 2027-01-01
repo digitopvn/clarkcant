@@ -8,6 +8,11 @@ const read = (text: string, name = "multix") => readCaptureWords(said(text), nam
 const home = { multiple: false, dashboard: false, readme: false, pricing: false };
 
 describe("a request for pictures of a project's website", () => {
+  it('passes over "tui" (me) but not "túi" (bag)', () => {
+    expect(read("chụp trang chủ Multix giùm tui")).toBeDefined();
+    expect(read("chụp trang chủ Multix giùm túi")).toBeUndefined();
+  });
+
   it.each([
     ["chụp giùm trang chủ với trang giá của Multix rồi nhét vô README", { multiple: true, readme: true, pricing: true }],
     ["add a hero shot and the dashboard to the Multix readme", { dashboard: true, readme: true }],

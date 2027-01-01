@@ -12,8 +12,8 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
  * version and what it asks for, and that Approve installs while Deny leaves what is installed as it was.
  *
  * The node is shared by every spec in the run and keeps its preferences, so the mode this spec sets is put back after
- * each test. Whether the package is already installed depends on which specs ran before, so each test compares what is
- * installed before and after rather than assuming a fresh node.
+ * each test. An installed package offers no Install on its listing, and whether it is installed depends on which specs
+ * ran before, so each test removes it first and compares what is installed before and after.
  */
 
 const DATA_DIR = join(process.cwd(), ".data", "e2e");
@@ -60,6 +60,10 @@ async function installed(request: APIRequestContext): Promise<string[]> {
 let previousPolicy: Record<string, unknown> | undefined;
 
 test.beforeEach(async ({ request }) => {
+  if ((await installed(request)).length > 0) {
+    const removed = await request.post(`${GATEWAY}/packages/${encodeURIComponent(PACKAGE)}/uninstall`, { headers: headers() });
+    expect(removed.ok(), `uninstall answered ${String(removed.status())}: ${await removed.text()}`).toBe(true);
+  }
   previousPolicy = await storedPolicy(request);
   // Asks before anything is written locally, which is the category an install is decided in.
   await writePolicy(request, { ...previousPolicy, rules: [{ effectCategory: "local-write", decision: "ask" }] });
@@ -100,6 +104,7 @@ async function askFromMarketplace(page: Page): Promise<{ approvalId: string }> {
   await expect(item).toHaveAttribute("data-inbox-target", "true");
   await expect(item).toContainText("Cài Dashboard 1.0.0?");
   await expect(item.locator("[data-inbox-install-permissions]")).toContainText("Không xin quyền nào");
+  await expect(item.locator("[data-inbox-install-source]")).toContainText("Nguồn liệt kê: ");
   return { approvalId };
 }
 
@@ -129,4 +134,36 @@ test("Approve installs exactly the version that was asked about", async ({ page,
   expect(after).toHaveLength(1);
   expect(after[0]).toMatch(/^1\.0\.0@/);
   expect(after).not.toEqual(before);
+});
+
+test("A capability gap asks once in the inbox, and the conversation goes on after the answer", async ({ page, request }) => {
+  await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
+  await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });
+  const composer = page.locator("[data-composer='true']");
+  await composer.fill("thêm khả năng vẽ biểu đồ");
+  await composer.press("Enter");
+  await expect(page.getByText("Đã hỏi người dùng trong hộp thư")).toBeVisible({ timeout: 20_000 });
+  expect(await installed(request)).toEqual([]);
+
+  const inbox = (await (await request.get(`${GATEWAY}/inbox`, { headers: headers() })).json()) as {
+    waiting: { kind: string; approvalId?: string; gapRequest?: { goal: string } }[];
+  };
+  const asked = inbox.waiting.find((item) => item.kind === "install-approval" && item.gapRequest !== undefined);
+  if (asked?.approvalId === undefined) throw new Error("the gap raised no install question");
+
+  // The inbox is opened from the keyboard and the question answered there.
+  await composer.fill("mở hộp thư");
+  await composer.press("Enter");
+  const dialog = page.getByRole("dialog");
+  const item = dialog.locator(`[data-inbox-waiting-key="install-approval:${asked.approvalId}"]`);
+  await expect(item.locator("[data-inbox-install-gap]")).toContainText("Vẽ biểu đồ cho dự án", { timeout: 20_000 });
+  await dialog.locator(`[data-inbox-install-approve="${asked.approvalId}"]`).press("Enter");
+  await expect(dialog.locator('[data-inbox-status="done"]')).toContainText("Đã cài Dashboard 1.0.0", { timeout: 30_000 });
+  expect((await installed(request))[0]).toMatch(/^1\.0\.0@/);
+  // The conversation goes on by itself, without the request being said again.
+  await dialog.press("Escape");
+  const resumed = page.locator('[data-host-written="host-continuation"]');
+  await expect(resumed).toHaveCount(1, { timeout: 30_000 });
+  // The turn it opened answered under that line.
+  await expect(resumed.locator("xpath=following::article[1]")).toBeVisible();
 });

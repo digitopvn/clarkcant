@@ -1,31 +1,40 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
-import { PERSON_ONLY_REFUSAL, nowInstant } from "@clarkcant/contracts";
+import { PERSON_ONLY_REFUSAL, machineSurfaceOf, nowInstant, unloadedFacetKinds } from "@clarkcant/contracts";
 import {
   INSTALL_VERIFICATION,
   activeGeneration,
   installedWidgets,
+  installedSource,
+  notInstalledAsListedMessage,
   listInstalledPackages,
   listRestorablePackages,
   readPackage,
   readPackageFile,
   resolveFrameAncestors,
-  resolveLocalSource,
   widgetDocument,
   widgetDocumentPolicy,
 } from "@clarkcant/core";
+import { hasSecret } from "../automation-tools.ts";
+import { refusesConsumer } from "../secret-broker.ts";
+import { packageSignalSources } from "../package-signal-sources.ts";
+import { PACKAGE_SIGNAL_PATH_PREFIX } from "./package-signals.ts";
 import { type Database } from "@clarkcant/storage";
 
 import {
   decideInstallCapabilityApproval,
+  findInstallApprovalRequest,
   installPackage,
   listPendingCapabilityApprovals,
   packageInstallDepsOf,
+  type GapAsk,
 } from "../application/package-install.ts";
-import { decideInstallApproval, isInstallApproval } from "../application/install-approval.ts";
+import { decideInstallApproval, isInstallApproval, type InstallApprovalDecisionOutcome } from "../application/install-approval.ts";
 import { changePackageAndConnection } from "../application/package-change.ts";
 import { turnOffPackageInstructions } from "../application/package-instructions.ts";
+import { installedListing, listedName } from "../application/installed-listing.ts";
+import { widgetPlacements } from "../application/widget-placement.ts";
 import { installedConnection, installedManifest, installedReach, packageResourceGrant, packageResourcesView } from "../package-resources.ts";
 import type { PackageConnectionBroker } from "../package-connections.ts";
 import { resourceProfilePolicy, type ServiceHost } from "../service-host.ts";
@@ -52,17 +61,18 @@ export interface PackageRouteDeps {
   };
   request: GatewayRequest;
   segments: string[];
+  /** Told when the person answered a question a capability gap raised, so that conversation goes on. */
+  gapAnswered?: (answered: { approvalId: string; packageId: string; gap: GapAsk; answer: InstallApprovalDecisionOutcome }) => void;
 }
 
 /**
- * Whether the node's own relay or MCP server forwarded this call. Both already refuse a person-only route by path
- * (`isPersonOnlyRoute`); this is the same refusal a second time, at the route, so installing a package or deciding an
- * install stays the person's even if a relay's path check were ever bypassed. The marker is only ever a reason to
- * refuse more: its absence proves nothing, since any caller can leave it out.
+ * Whether a machine surface (MCP, the relay, `clarkcant api`) marked this call. Each already refuses a person-only
+ * route by path (`isPersonOnlyRoute`), and so does the gateway; this is the same refusal at the route, so installing a
+ * package or deciding an install stays the person's. The marker is only ever a reason to refuse more: its absence
+ * proves nothing, since any caller can leave it out.
  */
 function cameThroughMachineSurface(request: GatewayRequest): boolean {
-  const marker = request.headers[SURFACE_HEADER];
-  return marker === "mcp" || marker === "relay";
+  return machineSurfaceOf(request.headers[SURFACE_HEADER]) !== undefined;
 }
 
 export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<GatewayResponse | undefined> {
@@ -87,7 +97,9 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
        */
       packages: listInstalledPackages(deps).map((installed) => {
         const manifest = installedManifest(installed, runtime.dataDir, index);
-        if (manifest === "unreadable") return installed;
+        // Its name, the id a directory lists it under and a newer version, so a search result can be matched to it.
+        const listing = installedListing({ installed, manifestName: manifest === "unreadable" ? undefined : manifest.displayName, index });
+        if (manifest === "unreadable") return { ...installed, listing };
         const grant = packageResourceGrant({
           packageId: installed.packageId,
           request: manifest.resources,
@@ -99,15 +111,39 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
         // And its account connection's status, when it declares one: state and scopes, never a credential.
         const connection = installedConnection(manifest);
         const connectionStatus = connection === undefined ? undefined : services.connections?.status(installed.packageId, connection);
+        // Parts it installed that nothing loads, so the details do not read as if Clark had them.
+        const notLoaded = unloadedFacetKinds(manifest.facets.map((facet) => facet.kind));
+        // The event sources it declares and this node hosts: where a sender delivers, and whether its secret is saved.
+        const signalSources = packageSignalSources({ db: runtime.db, nodeId: runtime.identity.nodeId, dataDir: runtime.dataDir })
+          .filter((source) => source.installedPackageId === installed.packageId)
+          .map((source) => ({
+            id: source.facetId,
+            path: `${PACKAGE_SIGNAL_PATH_PREFIX}${source.packageId}/${source.facetId}`,
+            topics: source.document.event.events.map((event) => `${source.topicPrefix}.${event}`),
+            // Saved, and the source may use it: a secret kept for other consumers would turn every delivery away.
+            ready:
+              hasSecret(runtime.db, runtime.identity.ownerPrincipalId, source.secretName) &&
+              !refusesConsumer(
+                { db: runtime.db, principalId: runtime.identity.ownerPrincipalId, nodeId: runtime.identity.nodeId },
+                source.secretName,
+                source.consumer,
+              ),
+          }));
         return {
           ...installed,
+          listing,
+          ...(notLoaded.length === 0 ? {} : { notLoaded }),
+          ...(signalSources.length === 0 ? {} : { signalSources }),
           resources: packageResourcesView(grant),
           ...(reach === undefined ? {} : { reach }),
           ...(connectionStatus === undefined ? {} : { connection: connectionStatus }),
         };
       }),
       // Uninstalled here and restorable without fetching anything: the generation rows outlive an uninstall.
-      restorable: listRestorablePackages(deps),
+      restorable: listRestorablePackages(deps).map((entry) => {
+        const displayName = listedName(entry.packageId, index);
+        return displayName === undefined ? entry : { ...entry, displayName };
+      }),
     });
   }
 
@@ -221,31 +257,52 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
          * the package is called. The directory entry is the package's own answer, and it is the name the person saw
          * when they installed it.
          */
+        // Read from the copy that runs, and only when that copy is what was installed.
+        const source = installedSource(listed, join(runtime.dataDir, "package-cache"), entry);
+        if (source === undefined) {
+          return {
+            packageId: entry.packageId,
+            version: entry.version,
+            ok: false,
+            code: "NOT_INSTALLED",
+            message: notInstalledAsListedMessage(entry.packageId, entry.version),
+          };
+        }
         const read = installedWidgets({
           packageId: listed.packageId,
           version: listed.version,
-          // A local install is read from the snapshot it runs from, not from the path it was copied from.
-          source:
-            listed.source.kind === "local"
-              ? resolveLocalSource(listed, join(runtime.dataDir, "package-cache"), entry)
-              : listed.source,
+          source,
           skippedAtInstall: entry.skippedFacets,
         });
-        return read.ok
-          ? {
-              packageId: listed.packageId,
-              version: listed.version,
-              ok: true,
-              widgets: read.widgets,
-              problems: read.problems,
-            }
-          : {
-              packageId: listed.packageId,
-              version: listed.version,
-              ok: false,
-              code: read.code,
-              message: read.message,
-            };
+        if (!read.ok) {
+          return {
+            packageId: listed.packageId,
+            version: listed.version,
+            ok: false,
+            code: read.code,
+            message: read.message,
+          };
+        }
+        const manifest = installedManifest(entry, runtime.dataDir, index);
+        const displayName = manifest === "unreadable" ? listed.displayName : manifest.displayName;
+        const placements = widgetPlacements(services, {
+          packageId: entry.packageId,
+          name: displayName,
+          definitions: read.widgets.map((widget) => widget.definition),
+        });
+        return {
+          packageId: listed.packageId,
+          version: listed.version,
+          ok: true,
+          installedAs: entry.packageId,
+          displayName,
+          sourceKind: listed.source.kind,
+          widgets: read.widgets.map((widget) => {
+            const placement = placements.get(widget.definition.id);
+            return placement === undefined ? widget : { ...widget, placement };
+          }),
+          problems: read.problems,
+        };
       }),
     });
   }
@@ -331,7 +388,7 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
             note: [
               outcome.pendingCapabilities.length === 0
                 ? undefined
-                : `${String(outcome.pendingCapabilities.length)} capability request(s) need approval before they work: ${outcome.pendingCapabilities.map((pending) => `${pending.ref} (approvalId ${pending.approvalId})`).join(", ")}. Resolve each with POST /packages/approvals/:id/decision.`,
+                : `${String(outcome.pendingCapabilities.length)} capability request(s) need approval before they work: ${outcome.pendingCapabilities.map((pending) => `${pending.ref} (approvalId ${pending.approvalId})`).join(", ")}. They stay off until you approve them.`,
               outcome.deniedCapabilities.length === 0
                 ? undefined
                 : `${String(outcome.deniedCapabilities.length)} capability request(s) were denied by policy: ${outcome.deniedCapabilities.join(", ")}.`,
@@ -392,6 +449,11 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
         decidingPrincipal,
         seenOperationDigest: digest,
       });
+      // Only the call that settled the question carries the conversation on: a replay or a second press does not.
+      const asked = findInstallApprovalRequest(runtime.db, runtime.identity.nodeId, approvalId);
+      if (asked?.gap !== undefined && answered.settled === true) {
+        deps.gapAnswered?.({ approvalId, packageId: asked.packageId, gap: asked.gap, answer: answered });
+      }
       if (!answered.ok) return fail(answered.status, answered.code, answered.message);
       if (answered.decision === "denied") {
         return json(200, { decision: "denied", packageId: answered.packageId, version: answered.version });
@@ -479,8 +541,9 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
 
     // A local install is served from the snapshot its generation recorded, never from the path, whose files may have
     // changed since they were digested.
-    const resolvedSource = resolveLocalSource(entry, join(runtime.dataDir, "package-cache"), generation);
-    const entry_ = resolvedSource === entry.source ? entry : { ...entry, source: resolvedSource };
+    const resolvedSource = installedSource(entry, join(runtime.dataDir, "package-cache"), generation);
+    if (resolvedSource === undefined) return fail(409, "NOT_INSTALLED", notInstalledAsListedMessage(packageId, version));
+    const entry_ = { ...entry, source: resolvedSource };
 
     const file = readPackageFile({ entry: entry_, relativePath: segments.slice(4).join("/") });
     if (!file.ok) {

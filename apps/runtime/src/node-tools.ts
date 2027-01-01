@@ -44,6 +44,10 @@ import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import {
   decideExecution,
   guardrailCovers,
+  commandGrantSubject,
+  decideWithGrants,
+  grantOfferFor,
+  saveGrantOffer,
   recordAppIntentEvent,
   recordEffectExecution,
   requestApproval,
@@ -56,15 +60,17 @@ import type { Database, GivenNote } from "@clarkcant/storage";
 
 import { attachmentRefFromRecord, readAttachmentBytes } from "./attachments.ts";
 import { fitHead } from "./card-text.ts";
-import { createAskUserQuestionTool } from "./ask-user-question.ts";
+import { createAskUserTool } from "./ask-user-question.ts";
+import { buildQuestionCard } from "./interactions.ts";
+import { createForgetMemoryTool, createReadMemoryTool } from "./memory-tools.ts";
+import { createReadJobTool } from "./read-job-tool.ts";
 import { createRequestSecretTool, type RequestSecretDeps } from "./request-secret.ts";
 import type { InteractionDeps } from "./interactions.ts";
-import { applyGuardrailConstraints, ownedResources, preflightCommand, type CommandEnvelope, type OwnedResources } from "./preflight.ts";
-import { SECRET_REQUEST_MESSAGE, asksForSecret, buildQuestionCard } from "./interactions.ts";
+import { applyGuardrailConstraints, ownedResources, preflightCommand, type CommandEnvelope, type OwnedResources, preflightFailure } from "./preflight.ts";
 import type { SecretBroker } from "./secret-broker.ts";
 import type { OperationGuardInput, OperationGuardOutcome } from "./jev-decider.ts";
 import { extractPdfText } from "./pdf-text.ts";
-import { commandDigest, runGuardedCommand, type CommandOutcome } from "./run-command.ts";
+import { commandDigest, runGuardedCommand, type CommandOutcome, type CommandSecret } from "./run-command.ts";
 import {
   createExecutionScopes,
   privateStartFolder,
@@ -80,6 +86,8 @@ import {
 import type { ProjectFinderDeps } from "./project-finder.ts";
 import { createFindProjectTool } from "./project-finder.ts";
 import { createFindRuntimeTool } from "./runtime-candidates.ts";
+import { createFindCapabilitiesTool } from "./capability-graph-tool.ts";
+import { createRequestCapabilityTool, type RequestCapabilityDeps } from "./request-capability-tool.ts";
 import { createInvokeCapabilityTool, type InvokeCapabilityToolDeps } from "./invoke-capability-tool.ts";
 import {
   type PerformWidgetActionToolDeps,
@@ -123,8 +131,10 @@ import { createSearchDirectoryTool, type SearchDirectoryToolInput } from "./sear
 export { createSearchDirectoryTool } from "./search-directory-tool.ts";
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { keepDone } from "./scene-grounding/questions.ts";
+import { defaultSecretEnvVar, secretEnvVarRefusal } from "./secret-env-var.ts";
 import { hostText } from "./host-text.ts";
 import type { ThemeRegistry } from "./application/themes.ts";
+import { folderUnclear, refused } from "./tool-outcome.ts";
 
 /** The colour schemes `appearance.set-color-scheme` accepts, as the contract lists them. */
 const COLOR_SCHEMES = colorSchemeSchema.options;
@@ -151,7 +161,7 @@ export function createNodeTools(input: {
   /**
    * The interaction manager for the conversation this turn belongs to.
    *
-   * Absent means `ask_user_question` is not registered: a turn with no conversation has no transcript to
+   * Absent (with `questions`) means `ask_user` is not registered: a turn with no conversation has no transcript to
    * record a question in, and a card nobody can answer is worse than no tool.
    */
   interactions?: InteractionDeps;
@@ -159,7 +169,7 @@ export function createNodeTools(input: {
    * The secret broker's read side, when this node may ask for secrets at all.
    *
    * Absent means `request_secret` is not registered, and the instruction not to ask for a secret anywhere else is
-   * the only thing left — which is why the refusal inside `ask_user_question` is deterministic rather than
+   * the only thing left — which is why the refusal inside `ask_user` is deterministic rather than
    * dependent on this tool existing.
    */
   secrets?: RequestSecretDeps;
@@ -215,11 +225,14 @@ export function createNodeTools(input: {
     nodeId: string;
     userMessageId: () => string | undefined;
     given?: ((notes: readonly GivenNote[]) => void) | undefined;
+    forgotten?: (() => void) | undefined;
   };
+  /** The package jobs `read_job` may inspect: the owner's, in this conversation. */
+  jobs?: { ownerPrincipalId: string; conversationId: string };
   /**
    * Where a question's id comes from.
    *
-   * Absent means `ask_user` is not registered. A question id has to be unique for as long as the transcript
+   * Only for a turn without `interactions`. A question id has to be unique for as long as the transcript
    * that carries it, because the answerability rule is "the conversation has not moved past this id" — an id
    * that could repeat across a restart would make an old card answerable again.
    */
@@ -253,6 +266,10 @@ export function createNodeTools(input: {
    * Absent means `invoke_capability` is not registered. Present, it calls the same path a widget button calls.
    */
   capabilities?: InvokeCapabilityToolDeps;
+  /** Asking the resource and capability graph what could help (`capability-graph.ts`). Absent means `find_capabilities` is not registered. */
+  findCapabilities?: Parameters<typeof createFindCapabilitiesTool>[0];
+  /** Asking to add the package a task is missing (`request-capability-tool.ts`). Absent means it is not registered. */
+  requestCapability?: RequestCapabilityDeps;
   /**
    * Package widgets in the conversation, when the turn belongs to one: placing an installed widget (`place_widget`)
    * and performing the actions it offers (`perform_widget_action`), both through the node's one widget-action path.
@@ -367,8 +384,7 @@ export function createNodeTools(input: {
       places,
       ...(input.command === undefined ? {} : { command: { ...input.command, ...(input.origin === undefined ? {} : { origin: input.origin }) } }),
     }),
-    ...(input.interactions === undefined ? [] : [createAskUserQuestionTool(input.interactions)]),
-    ...(input.secrets === undefined ? [] : [createRequestSecretTool(input.secrets)]),
+    ...(input.secrets === undefined ? [] : [createRequestSecretTool({ ...input.secrets, ...(input.origin === undefined ? {} : { origin: input.origin }) })]),
     ...(input.command === undefined
       ? []
       : [
@@ -411,7 +427,11 @@ export function createNodeTools(input: {
             dataDir: input.attachments.dataDir,
           }),
         ]),
-    ...(input.questions === undefined ? [] : [createAskUserTool(input.questions.newId)]),
+    // One asking tool: a conversation's interaction manager when there is one, else the id source a form needs.
+    ...(input.interactions === undefined && input.questions === undefined ? [] : [createAskUserTool(input.interactions ?? {
+      newId: input.questions!.newId,
+      now: () => new Date().toISOString() as Instant,
+    })]),
     ...(input.directory === undefined ? [] : [createSearchDirectoryTool(input.directory)]),
     ...(input.memory === undefined
       ? []
@@ -422,10 +442,15 @@ export function createNodeTools(input: {
             now: input.search.now,
             ...input.memory,
           }),
+          createReadMemoryTool({ db: input.search.db, principalId: input.search.principalId, now: input.search.now, ...input.memory }),
+          createForgetMemoryTool({ db: input.search.db, principalId: input.search.principalId, now: input.search.now, ...input.memory }),
         ]),
+    ...(input.jobs === undefined ? [] : [createReadJobTool({ db: input.search.db, ...input.jobs })]),
     ...(input.appControl === undefined ? [] : [createControlAppTool(input.appControl)]),
     ...(input.packages === undefined ? [] : [createManagePackageTool(input.packages)]),
     ...(input.capabilities === undefined ? [] : [createInvokeCapabilityTool(input.capabilities)]),
+    ...(input.findCapabilities === undefined ? [] : [createFindCapabilitiesTool(input.findCapabilities)]),
+    ...(input.requestCapability === undefined ? [] : [createRequestCapabilityTool(input.requestCapability)]),
     ...(input.widgets === undefined ? [] : [createPlaceWidgetTool(input.widgets.place), createPerformWidgetActionTool(input.widgets.perform)]),
     ...(input.widgets?.develop === undefined ? [] : [createDevelopWidgetTool(input.widgets.develop)]),
     ...(input.work === undefined ? [] : createWorkTools(input.work)),
@@ -587,10 +612,10 @@ export function controlAppRefusalSay(kind: string, issues: readonly string[]): s
 }
 
 const NO_ACTIVE_HOST_SURFACE_SAY =
-  "Không có màn hình nào đang mở cuộc trò chuyện này để tôi thực hiện lệnh, nên tôi chưa làm gì cả.";
+  "Không có màn hình nào đang mở cuộc trò chuyện này để tui thực hiện lệnh, nên tui chưa làm gì cả.";
 
 const CANVAS_NOT_THEIRS_SAY: Record<AppIntentLocale, string> = {
-  vi: "Tôi chỉ đổi những gì trên canvas khi chính bạn nói với tôi ở đây, nên tôi chưa thay đổi gì cả.",
+  vi: "Tui chỉ đổi những gì trên canvas khi chính bạn nói với tui ở đây, nên tui chưa thay đổi gì cả.",
   en: "I only change what is on the canvas when you ask me here yourself, so nothing was changed.",
 };
 
@@ -600,9 +625,9 @@ const CANVAS_CHOICE_SAY =
   "If two or more could be meant, name them and ask which one. If none fits, say so.";
 
 const DEFERRED_SAY =
-  "Lệnh đã được gửi kèm câu trả lời này; màn hình sẽ thực hiện khi nhận được, nên tôi chưa xác nhận được là nó đã chạy.";
+  "Lệnh đã được gửi kèm câu trả lời này; màn hình sẽ thực hiện khi nhận được, nên tui chưa xác nhận được là nó đã chạy.";
 
-const TIMEOUT_SAY = "Lệnh đã được gửi tới màn hình nhưng tôi chưa nhận được xác nhận là nó đã chạy.";
+const TIMEOUT_SAY = "Lệnh đã được gửi tới màn hình nhưng tui chưa nhận được xác nhận là nó đã chạy.";
 
 /**
  * Let the agent do what a click or a spoken command already can, through the one shared app-intent
@@ -955,6 +980,29 @@ export function decideControlApp(deps: ControlAppDeps, params: Record<string, un
   return { status: "delivered", controlId, say: readBack, ...(steps?.some(changesCanvas) === true ? { changes: true as const } : {}) };
 }
 
+function attachmentPageEnd(text: string, start: number, limit: number): number {
+  let end = Math.min(text.length, start + limit);
+  // The same byte ceiling the prompt's attachment section uses, so a page is never larger than what it would inline.
+  while (Buffer.byteLength(text.slice(start, end), "utf8") > ATTACHMENT_LIMITS.inlineBudgetBytesPerTurn) {
+    end = start + Math.floor((end - start) * 0.9);
+  }
+  // Not between the two halves of one character, and never an empty page: a limit shorter than it takes all of it.
+  if (end >= text.length || !/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) return end;
+  return end - 1 > start ? end - 1 : end + 1;
+}
+
+/** One page of a file's text, saying where it is in the file and how to read on. */
+function attachmentPage(filename: string, text: string, params: Record<string, unknown>): string {
+  const whole = (value: unknown): number | undefined =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : undefined;
+  const start = Math.min(whole(params.offset) ?? 0, text.length);
+  const end = attachmentPageEnd(text, start, Math.max(1, whole(params.limit) ?? ATTACHMENT_LIMITS.inlineBudgetBytesPerTurn));
+  const rest = end < text.length
+    ? `\n[truncated: the file has ${text.length} characters, read from ${start} to ${end}; continue with offset ${end}]`
+    : "";
+  return `Content of “${filename}”:\n${text.slice(start, end)}${rest}`;
+}
+
 /**
  * Reading a file a person attached, as the model may ask for it.
  *
@@ -983,13 +1031,15 @@ export function createReadAttachmentTool(input: {
       "when the user needs the visual content of a picture. For filenames and selected positions, use the " +
       "numbered list in the prompt without reading file contents. An image comes back as the image itself, so answer " +
       "from what you see in it rather than from its file name. It only accepts an id from this conversation: " +
-      "it cannot open any other file, and it takes no path.",
+      "it cannot open any other file, and it takes no path. A long text or PDF comes in pages; pass `offset` for the next.",
     parameters: {
       type: "object",
       additionalProperties: false,
       required: ["attachmentId"],
       properties: {
         attachmentId: { type: "string", description: "The attachment id from the prompt, e.g. att_abc123." },
+        offset: { type: "integer", minimum: 0, description: "Character to start at, for text and PDF." },
+        limit: { type: "integer", minimum: 1, description: "Most characters to return." },
       },
     },
     promptSnippet: "read_attachment — read the content of a file the user attached to this conversation",
@@ -1000,31 +1050,36 @@ export function createReadAttachmentTool(input: {
       if (!parsed.success) {
         // Refused in the same turn so the model can correct itself. Saying what an id looks like is not
         // saying which ids exist.
-        return { text: "Cần một attachment id, dạng att_… như trong prompt. Công cụ này không nhận đường dẫn tệp." };
+        return refused("ATTACHMENT_ID_REQUIRED", "This needs an attachment id, shaped att_… as in the prompt. The tool takes no file path. Nothing was read.", "Call again with an id from the prompt.");
       }
 
       const record = getAttachment(input.db, parsed.data, input.principalId);
       // One answer for absent, someone else's, and another conversation's. Distinguishing them would turn
       // this tool into a way to ask which attachment ids exist on the node.
       if (record === undefined || record.conversationId !== input.conversationId) {
-        return { text: "Không có tệp đính kèm nào với id đó trong cuộc hội thoại này." };
+        return refused("ATTACHMENT_NOT_FOUND", "This conversation has no attachment with that id.", "Use an id from the prompt, or ask the user to attach the file again.");
       }
 
       // Sound has no reader on this node. Its bytes decoded as text would be noise the model then describes, so the
       // answer says what the file is and that its content cannot be heard here.
       if (record.kind === "audio") {
         return {
-          text: `“${record.filename}” là tệp âm thanh (${record.mime}, ${record.sizeBytes} byte). Clark không đọc được nội dung âm thanh.`,
+          text: `“${record.filename}” is an audio file (${record.mime}, ${record.sizeBytes} bytes). Clark cannot read what is in audio.`,
+        };
+      }
+      if (record.kind === "video") {
+        return {
+          text: `“${record.filename}” is a video file (${record.mime}, ${record.sizeBytes} bytes). Clark cannot watch video. To play it for the user, place canvas.video@1 with props.attachmentId “${record.attachmentId}”.`,
         };
       }
 
       const blob = readAttachmentBytes(input.dataDir, attachmentRefFromRecord(record));
-      if (!blob.ok) return { text: `${record.filename}: ${blob.message}` };
+      if (!blob.ok) return refused("ATTACHMENT_UNREADABLE", `${record.filename}: ${blob.message}`, "Tell the user the file could not be read and ask them to attach it again.");
 
       // The transcript names the file beside the picture, so the model knows which file it received.
       if (record.kind === "image") {
         return {
-          text: `Ảnh “${record.filename}” (${record.mime}, ${record.sizeBytes} byte) ở dưới.`,
+          text: `The image “${record.filename}” (${record.mime}, ${record.sizeBytes} bytes) is below.`,
           image: { mimeType: record.mime, dataBase64: Buffer.from(blob.bytes).toString("base64") },
         };
       }
@@ -1033,24 +1088,11 @@ export function createReadAttachmentTool(input: {
       // text can be recovered without a provider. What cannot be read comes back with the reason.
       if (record.kind === "pdf") {
         const extracted = extractPdfText(blob.bytes);
-        if (!extracted.ok) return { text: `“${record.filename}”: ${extracted.reason}.` };
-        const allowed = Math.min(extracted.text.length, ATTACHMENT_LIMITS.inlineBudgetBytesPerTurn);
-        const truncated =
-          allowed < extracted.text.length
-            ? `\n[đã lược bớt: tệp dài ${extracted.text.length} ký tự, chỉ đọc ${allowed} ký tự đầu]`
-            : "";
-        return { text: `Nội dung của “${record.filename}”:\n${extracted.text.slice(0, allowed)}${truncated}` };
+        if (!extracted.ok) return refused("PDF_TEXT_UNAVAILABLE", `“${record.filename}”: ${extracted.reason}.`, "Say why it cannot be read; ask for the text in another form if they need it.");
+        return { text: attachmentPage(record.filename, extracted.text, params) };
       }
 
-      // The same ceiling the prompt's attachment section uses, so a file read here cannot be larger than
-      // one that would have been inlined there.
-      const allowed = Math.min(blob.bytes.byteLength, ATTACHMENT_LIMITS.inlineBudgetBytesPerTurn);
-      const text = new TextDecoder("utf-8", { fatal: false }).decode(blob.bytes.subarray(0, allowed));
-      const truncated =
-        allowed < blob.bytes.byteLength
-          ? `\n[đã lược bớt: tệp dài ${blob.bytes.byteLength} byte, chỉ đọc ${allowed} byte đầu]`
-          : "";
-      return { text: `Nội dung của “${record.filename}”:\n${text}${truncated}` };
+      return { text: attachmentPage(record.filename, new TextDecoder("utf-8", { fatal: false }).decode(blob.bytes), params) };
     },
   };
 }
@@ -1062,6 +1104,8 @@ export function createReadAttachmentTool(input: {
  * restart, and so this module stays testable without a database, a node or a provider.
  */
 export interface CommandToolDeps {
+  /** The permissions the person saved. Absent asks every time, as a node with nothing saved does. */
+  grants?: () => { db: Database; principalId: string; now: () => Instant };
   commandsForbidden?: () => boolean;
   /** Reserve the current message before the first await. Only a resolved folder releases this lookup. */
   beginProjectLookup?: () => () => void;
@@ -1180,7 +1224,12 @@ export function describeReach(reach: CommandReach, scopes: ExecutionScopes, lang
 
 export type GuardDecisionForCommand =
   | { kind: "proceed"; envelope: CommandEnvelope }
-  | { kind: "refuse"; text: string }
+  | {
+      kind: "refuse";
+      /** The person's line in the trail; `answer` is what the model reads. */
+      text: string;
+      answer: { text: string; isError: true };
+    }
   /** The policy layer could not tell what the command is aimed at and said so. A question, not a verdict. */
   | { kind: "ask"; question: string };
 
@@ -1237,6 +1286,7 @@ export async function decideGuardrailForCommand(
     return {
       kind: "refuse",
       text: `Rào chắn từ chối lệnh này (${outcome.reason}). Không có gì được chạy. Xem Cài đặt → Kiểm soát nếu bạn muốn những lệnh như vậy chạy.`,
+      answer: refused("GUARDRAIL_DENIED", `The guardrail refused this command (${outcome.reason}). Nothing was run.`, "Do not send it again; tell the user. Settings → Control decides whether such commands run."),
     };
   }
   if (outcome.status === "clarify") {
@@ -1253,10 +1303,10 @@ export async function decideGuardrailForCommand(
   if (outcome.status === "constrain") {
     const offered = (input.narrowing ?? []).find((entry) => entry.id === outcome.constraintId);
     if (offered === undefined) {
-      return { kind: "refuse", text: "Rào chắn yêu cầu thu hẹp nhưng không nêu cách nào Clark đã cho phép." };
+      return { kind: "refuse", text: "Rào chắn yêu cầu thu hẹp nhưng không nêu cách nào Clark đã cho phép.", answer: refused("GUARDRAIL_UNKNOWN_CONSTRAINT", "The guardrail asked to narrow the command in a way that was not offered. Nothing was run.", "Tell the user the guardrail could not decide.", true) };
     }
     const narrowed = applyGuardrailConstraints(request.envelope, [offered.constraint]);
-    if (!narrowed.ok) return { kind: "refuse", text: `Rào chắn yêu cầu nới phạm vi: ${narrowed.message}` };
+    if (!narrowed.ok) return { kind: "refuse", text: `Rào chắn yêu cầu nới phạm vi: ${narrowed.message}`, answer: refused("GUARDRAIL_WIDENS", "The guardrail asked to widen the command, which it may not. Nothing was run.", "Tell the user the guardrail answered wrongly.") };
     return { kind: "proceed", envelope: narrowed.envelope };
   }
 
@@ -1264,6 +1314,7 @@ export async function decideGuardrailForCommand(
   return {
     kind: "refuse",
     text: `Rào chắn không dùng được (${outcome.reason}) và cài đặt là dừng lại khi không có rào chắn. Không có gì được chạy.`,
+    answer: refused("GUARDRAIL_UNAVAILABLE", `The guardrail is unavailable (${outcome.reason}) and the settings stop commands without it. Nothing was run.`, "Try once later, or tell the user.", true),
   };
 }
 
@@ -1287,7 +1338,7 @@ function askWhichFolder(
   });
   if (!created.ok) return undefined;
   return {
-    text: "Đã hỏi người dùng muốn dùng thư mục nào. Lượt này kết thúc ở đây; câu trả lời sẽ tới ở lượt sau.",
+    text: "The user was asked which folder to use. This turn ends here; their answer arrives in a later turn.",
     // SAFETY: built against the message-block union by `buildQuestionCard`; the adapter's shape is loose because it
     // must not depend on contracts, and the node validates every block before it reaches a transcript.
     hostBlocks: [created.card as unknown as Record<string, unknown>],
@@ -1310,8 +1361,8 @@ function askClarify(
   if (!created.ok) return undefined;
   return {
     text:
-      "Đã hỏi người dùng cho rõ trước khi chạy. Lượt này kết thúc ở đây; câu trả lời sẽ tới ở lượt sau, và không có gì " +
-      "chạy trước khi có câu trả lời. Đừng nói là đã chạy.",
+      "The user was asked to clarify before anything runs. This turn ends here; their answer arrives in a later turn, and " +
+      "nothing runs before it. Do not say it ran.",
     // SAFETY: built against the message-block union by `buildQuestionCard`; the adapter's shape is loose because it must
     // not depend on contracts, and the node validates every block before it reaches a transcript.
     hostBlocks: [created.card as unknown as Record<string, unknown>],
@@ -1323,6 +1374,9 @@ const APPROVAL_DESCRIPTION_MAX = 2000;
 const APPROVAL_PAYLOAD_MAX = 4000;
 /** More folders than this is not "these folders as well"; it is a search of the machine, and is asked for as one. */
 const MAX_EXTRA_FOLDERS = 8;
+
+const commandsNotAllowed = (): { text: string; isError: true } =>
+  refused("COMMANDS_NOT_ALLOWED", COMMAND_LIMIT_REFUSAL, "Answer without running a command.");
 
 /** What the model asked for beyond the project, or a reason it cannot be read. It is only ever a question to the person. */
 function readWidening(params: Record<string, unknown>): { ok: true; widening?: Widening } | { ok: false; text: string } {
@@ -1372,7 +1426,8 @@ export function createRunCommandTool(
       "already know the exact directory. Use it for work that needs a shell: git clone, a build, a test run. " +
       "A command sees one project: its folder, system programs, package caches, and a home folder and /tmp of its own " +
       "that are not the user's. Other folders are not there, and background processes end with it. When the work really " +
-      "needs more, ask for it with `alsoRead` or `wholeMachine`; the user decides each time, for that one command.",
+      "needs more, ask for it with `alsoRead` or `wholeMachine`; the user decides each time, for that one command." +
+      (process.platform === "win32" ? " The shell is Windows cmd.exe: write a variable as %NAME%, not $NAME." : ""),
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -1409,7 +1464,9 @@ export function createRunCommandTool(
         },
         secretEnvVar: {
           type: "string",
-          description: "The environment variable to put it in. Defaults to the secret's name in upper case.",
+          description:
+            "The environment variable to put it in, as a plain name. Defaults to the secret's name in upper case. " +
+            "Variables that change how a command runs, such as PATH or NODE_OPTIONS, are refused.",
         },
       },
     },
@@ -1418,9 +1475,9 @@ export function createRunCommandTool(
     execute: async (
       params: Record<string, unknown>,
     ): Promise<{ text: string; hostCard?: Record<string, unknown>; hostBlocks?: Record<string, unknown>[] }> => {
-      if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
+      if (input.commandsForbidden?.()) return commandsNotAllowed();
       const command = typeof params.command === "string" ? params.command.trim() : "";
-      if (command === "") return { text: "Cần một lệnh để chạy." };
+      if (command === "") return refused("COMMAND_REQUIRED", "This needs a command to run. Nothing was run.", "Call again with `command`.");
 
       let cwd = typeof params.cwd === "string" && params.cwd.trim() !== "" ? params.cwd.trim() : undefined;
       let because: string | undefined;
@@ -1440,17 +1497,16 @@ export function createRunCommandTool(
            */
           const asked = askWhichFolder(input, found);
           if (asked !== undefined) return asked;
-          const options = found.options.length === 0 ? "" : ` Có thể là: ${found.options.join(", ")}.`;
-          return { text: `${found.message}${options} Hãy chọn một thư mục rồi đề xuất lại.` };
+          return folderUnclear(where, found.options, "Nothing was run.");
         }
         resolved?.();
-        if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
+        if (input.commandsForbidden?.()) return commandsNotAllowed();
         cwd = found.cwd;
         because = hostText(input.language?.()).approvals.foundFrom(where, found.relPath);
       }
 
       const asked = readWidening(params);
-      if (!asked.ok) return { text: asked.text };
+      if (!asked.ok) return refused("INVALID_ALSO_READ", asked.text, "Send absolute paths, or leave alsoRead out.");
       const policy = input.autonomy();
       const preflight = preflightCommand({
         command,
@@ -1463,9 +1519,9 @@ export function createRunCommandTool(
         // Refused here, in the same turn, so the model can correct itself rather than the user finding out
         // that a command cannot run where it asked. This is the host's own gate, not policy: a folder the
         // node does not own, or one that is not there, is not a question to put to a model.
-        return { text: preflight.message };
+        return preflightFailure(preflight, { cwd, roots: input.resources().roots });
       }
-      if (preflight.envelope.kind !== "command") return { text: "Chỉ chạy được lệnh shell qua công cụ này." };
+      if (preflight.envelope.kind !== "command") return refused("NOT_A_SHELL_COMMAND", "Only a shell command can be run with this tool.", "Use invoke_capability for a capability.");
 
       const envelope = preflight.envelope;
       const why = typeof params.why === "string" && params.why.trim() !== "" ? params.why.trim() : "";
@@ -1483,7 +1539,7 @@ export function createRunCommandTool(
           ...(envelope.newFolder === true ? { newFolder: true } : {}),
         });
       const reached = reachFrom(envelope.cwd);
-      if (!reached.ok) return { text: reached.message };
+      if (!reached.ok) return refused("REACH_REFUSED", `Nothing was run. ${reached.message}`, "Change the folder or what else it has to read, as the message says.");
       const digest = commandDigest(command, envelope.cwd, reached.reach.terms);
       // Who asked for this turn, read now: the tool list outlives the message it was built for.
       const origin = input.origin?.();
@@ -1514,14 +1570,20 @@ export function createRunCommandTool(
         intent: origin === undefined ? { kind: "interactive" } : { kind: "interactive", origin },
         reach: reached.reach.kind,
       };
-      const decision = decideExecution(question);
+      // A secret or a new folder is part of what would be allowed, and a saved permission names neither.
+      const memory = input.grants?.();
+      const rememberable = typeof params.secretRef === "string" && params.secretRef.trim() !== "" ? false : reached.reach.terms === undefined;
+      const conversationId = input.effectAudit?.()?.conversationId;
+      const decision = memory === undefined
+        ? decideExecution(question)
+        : decideWithGrants(
+            { ...memory, ...(conversationId === undefined ? {} : { conversationId }) },
+            question,
+            rememberable ? { kind: "command", command, cwd: envelope.cwd } : undefined,
+          );
 
       if (decision.kind === "deny") {
-        return {
-          text:
-            `Clark không chạy lệnh này: ${decision.reason}. Không có gì được chạy. ` +
-            `Người dùng đổi lại trong Cài đặt → Kiểm soát nếu muốn.`,
-        };
+        return refused("POLICY_DENIED", `Clark does not run this command: ${decision.reason}. Nothing was run.`, "Do not send it again; the user can change this in Settings → Control.");
       }
 
       /*
@@ -1545,7 +1607,7 @@ export function createRunCommandTool(
           // A refusal is an effect too: it is the thing a person asks about later, when work they expected did not
           // happen and nobody can remember why.
           input.audit?.({ summary: judgment.text, outcome: "refused", ...(origin === undefined ? {} : { origin }) });
-          return { text: judgment.text };
+          return judgment.answer;
         }
         if (judgment.kind === "ask") {
           const asked = askClarify(input, judgment.question);
@@ -1553,24 +1615,38 @@ export function createRunCommandTool(
           // this conversation. An audit kind here would be a second, shallower copy of the same fact.
           if (asked !== undefined) return asked;
           // A node that cannot ask leaves the question with the model. Worse, and said so.
-          return { text: `${judgment.question} Hỏi người dùng rồi đề xuất lại.` };
+          return refused("CLARIFICATION_NEEDED", `Nothing was run. ${judgment.question}`, "Ask the user that question, then call again with their answer in `why`.");
         }
         guarded = judgment.envelope;
       }
 
       // A steer may have arrived during project resolution or the guardrail check. No
       // approval or effect may be created on the strength of the earlier request.
-      if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
+      if (input.commandsForbidden?.()) return commandsNotAllowed();
       const settled = guarded.cwd === envelope.cwd ? reached : reachFrom(guarded.cwd);
-      if (!settled.ok) return { text: settled.message };
+      if (!settled.ok) return refused("REACH_REFUSED", `Nothing was run. ${settled.message}`, "Change the folder or what else it has to read, as the message says.");
       const { reach } = settled;
+      // Named before the card or the run, so both carry the same secret: its name and variable, never its value.
+      const secretRef = typeof params.secretRef === "string" ? params.secretRef.trim() : "";
+      const secret: CommandSecret | undefined =
+        secretRef === ""
+          ? undefined
+          : {
+              ref: secretRef,
+              envVar:
+                typeof params.secretEnvVar === "string" && params.secretEnvVar.trim() !== ""
+                  ? params.secretEnvVar.trim()
+                  : defaultSecretEnvVar(secretRef),
+            };
+      // Before any card is raised: the name would be part of the host's own sentence on it.
+      const refusedName = secret === undefined ? undefined : secretEnvVarRefusal(secret.envVar);
+      if (refusedName !== undefined) return refused("SECRET_VARIABLE_REFUSED", `Not run: ${refusedName}.`, "Pass another name in secretEnvVar.");
+      if (secret !== undefined && input.broker === undefined) {
+        return refused("SECRET_BROKER_UNAVAILABLE", "This node has no secret broker, so no secret can be given to the command. Nothing was run.", "Run it without secretRef, or tell the user.");
+      }
       if (decision.kind === "ask") {
         if (input.approvals === undefined) {
-          return {
-            text:
-              "Lệnh này cần người dùng duyệt nhưng không có nơi ghi quyết định, nên lệnh không chạy được. " +
-              "Đổi mức tự chủ trong Cài đặt → Kiểm soát.",
-          };
+          return refused("APPROVAL_UNAVAILABLE", "This command needs the user's approval, but this node has nowhere to record one, so it cannot run.", "Tell the user; the autonomy level is set in Settings → Control.");
         }
         // A question about the computer rather than the command, so one card in this conversation carries it.
         const asker = asksOnlyForIsolation(question) ? input.effectAudit?.() : undefined;
@@ -1587,7 +1663,7 @@ export function createRunCommandTool(
          * The digest is taken from the envelope the command will run under, not from the one the preflight produced:
          * a guardrail may have narrowed the directory, and the approval has to be bound to what actually runs.
          */
-        const runDigest = commandDigest(guarded.command, guarded.cwd, reach.terms);
+        const runDigest = commandDigest(guarded.command, guarded.cwd, reach.terms, secret);
         const approvedDigest = (asking === undefined ? undefined : isolationCardDigest(asking, runDigest)) ?? runDigest;
         /*
          * The payload is what runs on approval, and the digest above is what proves it is unchanged. It carries the
@@ -1603,6 +1679,7 @@ export function createRunCommandTool(
           timeoutMs: guarded.budget.timeoutMs,
           maxOutputBytes: guarded.budget.maxOutputBytes,
           ...(reach.terms === undefined ? {} : { terms: reach.terms }),
+          ...(secret === undefined ? {} : { secretRef: secret.ref, secretEnvVar: secret.envVar }),
         });
         const language = input.language?.();
         const words = hostText(language).approvals;
@@ -1610,14 +1687,10 @@ export function createRunCommandTool(
         // The host's own sentences first, and never shortened: what a person is granting may not be what falls off the end.
         const said =
           (reach.terms?.newFolder === true ? words.commandCardNewFolder(guarded.cwd) : words.commandCard(guarded.cwd)) +
-          (reaches === "" ? "" : `. ${reaches}`);
+          (reaches === "" ? "" : `. ${reaches}`) +
+          (secret === undefined ? "" : `. ${words.commandSecret(secret.ref, secret.envVar)}`);
         if (payload.length > APPROVAL_PAYLOAD_MAX || said.length > APPROVAL_DESCRIPTION_MAX) {
-          return {
-            text:
-              `Lệnh này cùng thư mục của nó dài ${payload.length} ký tự khi ghi vào thẻ duyệt, quá ${APPROVAL_PAYLOAD_MAX} ký tự ` +
-              `thẻ chứa được, nên không thể hỏi người dùng. Không có gì được chạy. Hãy rút ngắn lệnh, hoặc ghi nó vào một ` +
-              `tệp script rồi chạy tệp đó.`,
-          };
+          return refused("COMMAND_TOO_LONG_TO_APPROVE", `This command and its folder take ${payload.length} characters on an approval card, over the ${APPROVAL_PAYLOAD_MAX} it holds, so the user cannot be asked. Nothing was run.`, "Shorten the command, or write it into a script file and run that file.");
         }
         const approval = requestApproval(input.approvals(), {
           operationDigest: approvedDigest,
@@ -1632,10 +1705,20 @@ export function createRunCommandTool(
           ttlMs: 15 * 60_000,
         });
         if (asking !== undefined) isolationAskedIn.set(approval.approvalId, asker?.messageId);
+        // What the card may offer to remember, kept by the node: the answer can name a scope and nothing else.
+        const offer = memory !== undefined && rememberable
+          ? grantOfferFor(
+              { ...question, action: { kind: "effect", category: guarded.effectCategory, operationDigest: approvedDigest } },
+              commandGrantSubject(guarded.command, guarded.cwd),
+            )
+          : undefined;
+        if (memory !== undefined && offer !== undefined) {
+          saveGrantOffer(memory.db, { approvalId: approval.approvalId, principalId: memory.principalId, offer });
+        }
         return {
           text:
-            `Đã gửi yêu cầu duyệt để chạy \`${guarded.command}\` trong ${guarded.cwd}. Chưa có gì chạy cả — người dùng ` +
-            `phải bấm duyệt, và tui không thể tự duyệt. Đừng nói là đã chạy xong.`,
+            `Approval was requested to run \`${guarded.command}\` in ${guarded.cwd}. Nothing has run yet: the user ` +
+            `has to approve it, and you cannot approve it yourself. Do not say it ran.`,
           hostCard: {
             type: "approval-card",
             owner: "host",
@@ -1648,6 +1731,7 @@ export function createRunCommandTool(
             decision: approval.decision,
             ...(origin === undefined ? {} : { origin }),
             payload,
+            ...(offer === undefined ? {} : { remember: offer }),
           },
         };
       }
@@ -1662,18 +1746,10 @@ export function createRunCommandTool(
        * environment and exists nowhere else — not in the receipt, not in the tool result, not in the turn.
        */
       let env: Record<string, string> | undefined;
-      const secretRef = typeof params.secretRef === "string" ? params.secretRef.trim() : "";
-      if (secretRef !== "") {
-        if (input.broker === undefined) {
-          return { text: "Máy này chưa nối secret broker, nên không inject được secret cho lệnh này." };
-        }
+      if (secret !== undefined && input.broker !== undefined) {
         const executable = guarded.command.split(/\s+/)[0] ?? "";
-        const variable =
-          typeof params.secretEnvVar === "string" && params.secretEnvVar.trim() !== ""
-            ? params.secretEnvVar.trim()
-            : secretRef.toUpperCase();
-        const built = input.broker.environmentFor({ name: secretRef, consumer: `command:${executable}` }, variable);
-        if (!built.ok) return { text: `${built.message} Lệnh không chạy.` };
+        const built = input.broker.environmentFor({ name: secret.ref, consumer: `command:${executable}` }, secret.envVar);
+        if (!built.ok) return refused("SECRET_UNAVAILABLE", `${built.message} The command did not run.`, "Ask for the secret with request_secret, naming this command as consumer.");
         env = built.env;
       }
 
@@ -1816,15 +1892,15 @@ export function createRememberTool(input: {
       const scope = memoryScopeSchema.safeParse(params.scope);
       if (!kind.success || !scope.success) {
         return {
-          text: "kind must be preference, project-fact or decision; scope must be node or conversation.",
+          ...refused("INVALID_ARGUMENT", "kind must be preference, project-fact or decision; scope must be node or conversation.", "Call again with those values."),
         };
       }
-      if (typeof params.text !== "string") return { text: "text must be a string." };
+      if (typeof params.text !== "string") return refused("INVALID_ARGUMENT", "text must be a string.", "Call again with `text` as a sentence.");
       const said = ownersWordsFor(input, {
         conversationId: input.conversationId, messageId: input.userMessageId(),
         unasked: memoryLearningPreference(input.db, input.principalId).mode === "on",
       }, params.text);
-      if (!said.ok) return { text: `Could not remember it: ${NOT_THEIRS[said.reason]}` };
+      if (!said.ok) return refused("NOT_REMEMBERABLE", `Could not remember it: ${NOT_THEIRS[said.reason]}`, "Do not send it again unless the user says it themselves.");
 
       const outcome = rememberMemory(deps, {
         principalId: input.principalId,
@@ -1835,186 +1911,10 @@ export function createRememberTool(input: {
         sourceMessageId: said.messageId,
         saidAt: said.saidAt,
       });
-      if ("refused" in outcome) return { text: `Could not remember it: ${outcome.refused}` };
+      if ("refused" in outcome) return refused("MEMORY_REFUSED", `Could not remember it: ${outcome.refused}`, "Tell the user it was not kept, and why.");
       input.given?.([outcome]);
       return { text: `Remembered (${outcome.kind}): ${outcome.text}` };
     },
   };
 }
 
-/**
- * Asking the user a question, with the answers that will be accepted.
- *
- * The producer for the question card, and the reason that card exists: without it an agent that needs a
- * decision writes a paragraph and then guesses which sentence answered it. Here it names the answers, so a
- * click, a keystroke and a spoken reply all produce the same user message.
- *
- * The tool does not wait for the answer. The turn ends, the card stays in the transcript, and the answer arrives
- * as the user's next message — which is the only shape that works for a conversation that outlives this process.
- */
-export function createAskUserTool(
-  newId: (prefix: string) => string,
-  now: () => Instant = () => new Date().toISOString() as Instant,
-): ToolDefinition {
-  return {
-    name: "ask_user",
-    label: "Hỏi người dùng một câu",
-    description:
-      "Ask the user one question and offer the answers you will accept. Use it when a decision is genuinely " +
-      "needed and you cannot pick sensibly yourself — not for confirmation of something you were already asked " +
-      "to do. The answer comes back as the user's next message, so end your turn after asking and do not answer " +
-      "on their behalf.",
-    parameters: {
-      type: "object",
-      additionalProperties: false,
-      required: ["question"],
-      properties: {
-        question: { type: "string", description: "The question, in the user's own language, as one sentence." },
-        title: { type: "string", description: "For a form: what the form is for, as one sentence." },
-        fields: {
-          type: "array",
-          maxItems: 12,
-          description:
-            "For a form instead of a question: the values you need. Each needs a label; `kind` is text, textarea or select, and a select needs `options`.",
-          items: {
-            type: "object",
-            additionalProperties: false,
-            required: ["label"],
-            properties: {
-              label: { type: "string" },
-              kind: { type: "string", enum: ["text", "textarea", "select"] },
-              options: { type: "array", items: { type: "string" } },
-              required: { type: "boolean" },
-              placeholder: { type: "string" },
-            },
-          },
-        },
-        options: {
-          type: "array",
-          minItems: 2,
-          maxItems: 6,
-          description: "The answers the user may choose from. Two to six: fewer is not a choice, more is a list.",
-          items: {
-            type: "object",
-            additionalProperties: false,
-            required: ["label"],
-            properties: {
-              label: { type: "string", description: "What the user sees on the button, and what is sent as their reply." },
-              detail: { type: "string", description: "One line clarifying what this choice means." },
-            },
-          },
-        },
-      },
-    },
-    promptSnippet: "ask_user — ask one question with the answers you will accept, then end your turn",
-    execute: async (params: Record<string, unknown>): Promise<{ text: string; hostCard?: Record<string, unknown> }> => {
-      const question = typeof params.question === "string" ? params.question.trim() : "";
-
-      /*
-       * Fields make it a form; options make it a question. One tool rather than two, because the agent's
-       * decision is "I need something from the user" and which shape fits is a detail of that.
-       */
-      const rawFields = Array.isArray(params.fields) ? params.fields : [];
-      const fields: Record<string, unknown>[] = [];
-      for (const [index, entry] of rawFields.entries()) {
-        const record = (entry ?? {}) as Record<string, unknown>;
-        const label = typeof record.label === "string" ? record.label.trim() : "";
-        if (label === "") continue;
-        const kind = record.kind === "textarea" || record.kind === "select" ? record.kind : ("text" as const);
-        // A choice is what the form sends back, so one too long for the card is refused rather than shortened, and a
-        // repeated one is offered once.
-        const choices = Array.isArray(record.options)
-          ? [
-              ...new Set(
-                record.options
-                  .filter((option): option is string => typeof option === "string")
-                  .map((option) => option.trim())
-                  .filter((option) => option !== ""),
-              ),
-            ]
-          : [];
-        const overlong = choices.find((choice) => choice.length > FORM_TEXT_MAX);
-        if (overlong !== undefined) {
-          return { text: `Lựa chọn “${fitHead(overlong, 60)}” của trường “${fitHead(label, 60)}” dài quá ${FORM_TEXT_MAX} ký tự. Rút ngắn rồi hỏi lại.` };
-        }
-        if (choices.length > FORM_CHOICES_MAX) {
-          return { text: `Trường “${fitHead(label, 60)}” có ${choices.length} lựa chọn; một trường select nhận tối đa ${FORM_CHOICES_MAX}.` };
-        }
-        // A select with nothing to choose from is a control the user cannot use, so it becomes text.
-        const usable = kind === "select" && choices.length === 0 ? ("text" as const) : kind;
-        const placeholder = typeof record.placeholder === "string" ? record.placeholder.trim() : "";
-        fields.push({
-          id: `field-${index + 1}`,
-          // The label and the placeholder are only read, so a long one is shortened to what the card holds.
-          label: fitHead(label, FORM_TEXT_MAX),
-          kind: usable,
-          ...(usable === "select" ? { options: choices } : {}),
-          ...(record.required === true ? { required: true } : {}),
-          ...(placeholder === "" ? {} : { placeholder: fitHead(placeholder, FORM_TEXT_MAX) }),
-        });
-      }
-
-      if (fields.length > FORM_FIELDS_MAX) {
-        return { text: `Một biểu mẫu có tối đa ${FORM_FIELDS_MAX} trường; lần này có ${fields.length}. Gộp hoặc bớt trường rồi hỏi lại.` };
-      }
-      if (fields.length > 0) {
-        const title = typeof params.title === "string" && params.title.trim() !== "" ? params.title.trim() : question;
-        if (title === "") return { text: "Một biểu mẫu cần `title` hoặc `question` nói nó dùng để làm gì." };
-        // A submitted form reaches the model as an ordinary message, so a form that asks for a secret is refused like a
-        // question that does, on the words the person reads before typing into it.
-        if (asksForSecret(title, ...fields.flatMap((field) => [String(field.label), String(field.placeholder ?? "")]))) {
-          return { text: SECRET_REQUEST_MESSAGE };
-        }
-        const shown = fitHead(title, FORM_TITLE_MAX);
-        return {
-          text: `Đã chuẩn bị biểu mẫu “${shown}”. Hãy kết thúc lượt này để hệ thống kiểm tra và hiển thị nếu được phép.`,
-          hostCard: { type: "form-card", owner: "host", formId: newId("form"), title: shown, fields },
-        };
-      }
-
-      // A label is the answer, so a repeated one is offered once; its detail is only read, so a long one is shortened.
-      const raw = Array.isArray(params.options) ? params.options : [];
-      const options: { id: string; label: string; description?: string }[] = [];
-      for (const entry of raw) {
-        const record = (entry ?? {}) as Record<string, unknown>;
-        const label = typeof record.label === "string" ? record.label.trim() : "";
-        if (label === "" || options.some((option) => option.label === label)) continue;
-        const detail = typeof record.detail === "string" ? record.detail.trim() : "";
-        options.push({
-          id: `option-${options.length + 1}`,
-          label,
-          ...(detail === "" ? {} : { description: fitHead(detail, OPTION_DETAIL_MAX) }),
-        });
-      }
-
-      if (question === "" || options.length < 2) {
-        // Refused in the same turn, so the model corrects itself rather than the user seeing an empty card.
-        return { text: "Cần một câu hỏi kèm ít nhất hai lựa chọn khác nhau, hoặc một biểu mẫu có ít nhất một trường." };
-      }
-      if (options.length > QUESTION_OPTIONS_MAX) {
-        return { text: `Một câu hỏi có tối đa ${QUESTION_OPTIONS_MAX} lựa chọn; lần này có ${options.length}. Bớt lựa chọn rồi hỏi lại.` };
-      }
-
-      // The one card shape `ask_user_question` builds, with its bounds and its refusals: the question and the labels are
-      // refused rather than shortened when they are too long, because a shortened label could match a different answer.
-      const built = buildQuestionCard({ newId, now }, { question, kind: "single-choice", options });
-      if (!built.ok) return { text: built.message };
-
-      return {
-        text:
-          `Đã hỏi người dùng: “${question}”. Câu trả lời sẽ đến ở lượt kế tiếp — kết thúc lượt này và đừng ` +
-          `tự trả lời thay họ.`,
-        hostCard: built.card,
-      };
-    },
-  };
-}
-
-/** `formCardSchema`'s bounds: the title, a label, a placeholder or a choice, and how many fields and choices it holds. */
-const FORM_TITLE_MAX = 300;
-const FORM_TEXT_MAX = 200;
-const FORM_FIELDS_MAX = 12;
-const FORM_CHOICES_MAX = 20;
-/** `questionCardBlockSchema`'s bound on an option's description, and the two to six answers the tool offers. */
-const OPTION_DETAIL_MAX = 500;
-const QUESTION_OPTIONS_MAX = 6;
