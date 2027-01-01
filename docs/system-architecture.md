@@ -292,11 +292,14 @@ The diagram separates "Pi Runtime — MAIN SESSION" from "Other pi Workers". Thi
 
 `CC_DURABLE_PILOT=faux` runs background requests on it, **with a scripted model only**: the answer says it is scripted and echoes the request. Nothing reaches a provider. Without the variable, background work runs on the Pi coding-agent backend as before. With it:
 
-- `work_runs.backend` records each background run's owner before it executes, and `backend_ref` maps the run to its Durable conversation. A run is reported done only when there is an answer.
+- `work_runs.backend` records each background run's owner before it executes, and `backend_ref` maps the run to its Durable conversation. A run is reported done only when there is a whole answer within its budget: an empty one, one cut off at the model's length limit and one that cost more than the request allowed are reported as failed.
 - The run goes through the work supervisor, so its limit, queue, deadline, Stop, Stop-all, shutdown and conversation report are the ordinary ones. The node's execution policy and emergency-stop latch decide whether it may run; runs and refusals are written to the audit log.
+- A request with a token budget is held to it: no further read once it is spent, and an answer that cost more is not accepted.
+- The person's own instructions, when on, follow the pilot's; a run keeps what it was admitted with, its budget too. The scripted model sends them nowhere.
+- `durable-runs/<run>/` is removed when the conversation is deleted, and at start-up for any run the node no longer has a record of, whether or not the pilot is on.
 - After a restart, recovery asks the Durable backend to continue a run it owns (in Autonomous mode) and never re-runs it from the start. If the pilot is off by then, the run is reported as unfinished.
 
-**Not wired:** real models (which need the send boundary, tool-result and context guards, model routing and credentials), retrieved conversation context, token budgets (a request with either stays on the Pi backend), personal instructions, any read tool, and removal of `durable-runs/` when a conversation is deleted. Its crash tests kill a real process and use a scripted model. Usage of an attempt killed within about a second of streaming may not be recorded.
+**Not wired:** real models (which need the send boundary, tool-result and context guards, model routing and credentials), retrieved conversation context (a request with it stays on the Pi backend), the send-boundary check on personal instructions that a real model would need, and any read tool. Its crash tests kill a real process and use a scripted model. Usage of an attempt killed within about a second of streaming may not be recorded.
 
 **Main Pi and control extensions.** Main Pi is the main session of the conversation; the control extensions below are node code, living in `apps/runtime` rather than in a worker — that is exactly what lets them survive a Pi swap.
 

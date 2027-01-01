@@ -2,10 +2,15 @@ import { join } from "node:path";
 
 import { type AgentExecutionBackend, type ExecutionResult, nowInstant } from "@clarkcant/contracts";
 import { decideExecution, emergencyStopActive, readExecutionPolicy, type CoordinationDeps } from "@clarkcant/core";
+import { composePersonalInstructions } from "@clarkcant/pi-adapter";
 import { createFauxDurableBackend, type FauxDurableOptions } from "@clarkcant/pi-adapter/durable-faux";
+import { admittedDurableInstructions } from "@clarkcant/pi-adapter/durable-files";
 import { type AuditKind, type AuditOutcome, appendAuditEvent, setWorkRunBackendRef } from "@clarkcant/storage";
 
 import { WorkAbort } from "./work-supervisor.ts";
+
+/** What a pilot run is told ahead of the person's own instructions. */
+const PILOT_INSTRUCTIONS = "You do one piece of background work and answer it. You may only read.";
 
 /**
  * The Pi Durable pilot (#402): read-only background work run by the Durable backend instead of a Pi worker session.
@@ -20,7 +25,7 @@ export interface DurablePilot {
   /** Whether unfinished work could go on now: no stop is holding, the policy allows it and its time is not up. */
   resumable(workId: string): boolean;
   /** Run, or continue, one piece of work and answer with what it said. */
-  run(input: { workId: string; text: string; signal: AbortSignal }): Promise<string>;
+  run(input: { workId: string; text: string; signal: AbortSignal; maxTokens?: number }): Promise<string>;
   /** Record a stop for work that will not be run again: one taken out of the queue after it had started earlier. */
   stop(workId: string): Promise<void>;
   close(): Promise<void>;
@@ -33,7 +38,9 @@ export function createDurablePilot(
     coordination: CoordinationDeps;
     principalId: string;
     dataDir: string;
-  } & Pick<FauxDurableOptions, "tools" | "callTool" | "tokensPerSecond">,
+    /** The person's own instructions when they are on, read as each run is admitted. */
+    personalInstructions?: () => string | undefined;
+  } & Pick<FauxDurableOptions, "tools" | "callTool" | "tokensPerSecond" | "cutOff" | "onInstructions">,
 ): DurablePilot {
   const { db, nodeId, newId } = deps.coordination;
   const audit = (kind: AuditKind, outcome: AuditOutcome, ref: string, summary: string): void => {
@@ -49,11 +56,14 @@ export function createDurablePilot(
       intent: { kind: "proposed" },
     }).kind === "execute";
 
+  const directory = join(deps.dataDir, "durable-runs");
   const backend: AgentExecutionBackend = createFauxDurableBackend({
-    directory: join(deps.dataDir, "durable-runs"),
+    directory,
     ...(deps.tools === undefined ? {} : { tools: deps.tools }),
     ...(deps.callTool === undefined ? {} : { callTool: deps.callTool }),
     ...(deps.tokensPerSecond === undefined ? {} : { tokensPerSecond: deps.tokensPerSecond }),
+    ...(deps.cutOff === undefined ? {} : { cutOff: deps.cutOff }),
+    ...(deps.onInstructions === undefined ? {} : { onInstructions: deps.onInstructions }),
     authorize: ({ runId, tool }) => {
       const answer = allowed(runId);
       if (tool !== undefined) audit("policy", answer ? "done" : "refused", runId, `durable pilot read tool ${tool}`);
@@ -67,6 +77,12 @@ export function createDurablePilot(
     if (backend.owns(workId)) await backend.stop(workId);
   };
   const release = (workId: string): Promise<void> => backend.release(workId).catch(() => undefined);
+  // A run already admitted goes on with what it was admitted with; the scripted model sends nothing off this machine.
+  const instructionsFor = (workId: string): string | undefined => {
+    if (backend.owns(workId)) return admittedDurableInstructions(directory, workId);
+    const text = deps.personalInstructions?.();
+    return text === undefined ? undefined : composePersonalInstructions({ base: PILOT_INSTRUCTIONS, text });
+  };
 
   return {
     owns: (workId) => backend.owns(workId),
@@ -76,7 +92,7 @@ export function createDurablePilot(
       await release(workId);
     },
 
-    async run({ workId, text, signal }) {
+    async run({ workId, text, signal, maxTokens }) {
       signal.throwIfAborted();
       // A shutdown leaves the work unfinished for the next boot; every other abort is recorded so nothing continues it.
       const ends = (): boolean => !(signal.reason instanceof WorkAbort && signal.reason.cause_ === "shutdown");
@@ -90,7 +106,13 @@ export function createDurablePilot(
         signal.addEventListener("abort", onAbort, { once: true });
       });
       const work = async (): Promise<ExecutionResult> => {
-        await backend.admit({ runId: workId, goal: text });
+        const instructions = instructionsFor(workId);
+        await backend.admit({
+          runId: workId,
+          goal: text,
+          ...(instructions === undefined ? {} : { instructions }),
+          ...(maxTokens === undefined ? {} : { maxTokens }),
+        });
         // The abort may have arrived before the backend had a record to stop.
         if (signal.aborted) {
           if (ends()) await stop(workId);
@@ -105,7 +127,7 @@ export function createDurablePilot(
         signal.throwIfAborted();
         const usage = await backend.usage(workId);
         const tokens = `${String(usage.inputTokens)} in, ${String(usage.outputTokens)} out`;
-        // The backend saying it finished is not the outcome: an answer has to be there too.
+        // The backend saying it finished is not the outcome: a whole answer, within budget, has to be there too.
         const answer = result.status === "done" ? result.text.trim() : "";
         audit(
           "model",

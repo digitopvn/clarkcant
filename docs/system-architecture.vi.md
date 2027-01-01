@@ -292,11 +292,14 @@ Sơ đồ tách "Pi Runtime — MAIN SESSION" khỏi "Other pi Workers". Mục n
 
 `CC_DURABLE_PILOT=faux` cho yêu cầu chạy nền đi qua backend này, **chỉ với model theo kịch bản**: câu trả lời tự nói là theo kịch bản và lặp lại yêu cầu. Không có gì được gửi tới nhà cung cấp. Không đặt biến này thì việc nền chạy trên backend Pi coding-agent như cũ. Khi bật:
 
-- `work_runs.backend` ghi chủ sở hữu của mỗi việc nền trước khi chạy, và `backend_ref` nối run với hội thoại Durable của nó. Run chỉ được báo là xong khi có câu trả lời.
+- `work_runs.backend` ghi chủ sở hữu của mỗi việc nền trước khi chạy, và `backend_ref` nối run với hội thoại Durable của nó. Run chỉ được báo là xong khi có câu trả lời trọn vẹn trong ngân sách: câu trả lời rỗng, bị cắt ở giới hạn độ dài của model hoặc tốn hơn mức yêu cầu cho phép đều được báo là thất bại.
 - Run đi qua work supervisor, nên giới hạn, hàng đợi, hạn chót, Stop, Stop-all, tắt máy và báo cáo vào hội thoại đều như bình thường. Chính sách thực thi và khoá dừng khẩn cấp của node quyết định run có được chạy không; lần chạy và lần từ chối được ghi vào audit log.
+- Yêu cầu có ngân sách token bị giữ đúng mức đó: hết ngân sách thì không đọc thêm, và câu trả lời tốn hơn không được chấp nhận.
+- Chỉ dẫn riêng của người dùng, khi đang bật, đi sau chỉ dẫn của pilot; run giữ những gì nó được nhận lúc đầu, kể cả ngân sách. Model theo kịch bản không gửi chúng đi đâu.
+- `durable-runs/<run>/` được xoá khi xoá hội thoại, và lúc khởi động đối với mọi run mà node không còn bản ghi, dù pilot đang bật hay tắt.
 - Sau khi khởi động lại, phục hồi yêu cầu backend Durable làm tiếp run nó sở hữu (ở chế độ Autonomous) và không bao giờ chạy lại từ đầu. Nếu lúc đó pilot đã tắt, run được báo là chưa xong.
 
-**Chưa nối:** model thật (cần ranh giới gửi dữ liệu, guard cho kết quả tool và context, định tuyến model và credential), ngữ cảnh lấy lại từ hội thoại, ngân sách token (yêu cầu có một trong hai vẫn chạy trên backend Pi), chỉ dẫn cá nhân, mọi tool đọc, và việc xoá `durable-runs/` khi xoá hội thoại. Các test crash kill một tiến trình thật và dùng model theo kịch bản. Usage của một lần thử bị kill trong khoảng một giây đầu khi đang stream có thể không được ghi lại.
+**Chưa nối:** model thật (cần ranh giới gửi dữ liệu, guard cho kết quả tool và context, định tuyến model và credential), ngữ cảnh lấy lại từ hội thoại (yêu cầu có phần này vẫn chạy trên backend Pi), bước kiểm tra ranh giới gửi dữ liệu cho chỉ dẫn riêng mà model thật sẽ cần, và mọi tool đọc. Các test crash kill một tiến trình thật và dùng model theo kịch bản. Usage của một lần thử bị kill trong khoảng một giây đầu khi đang stream có thể không được ghi lại.
 
 **Main Pi và control extension.** Main Pi là session chính của hội thoại; các control extension dưới đây là code của node, sống trong `apps/runtime` chứ không trong worker — đó chính là điều kiện để chúng sống qua một lần Pi swap.
 

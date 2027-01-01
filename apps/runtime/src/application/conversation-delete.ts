@@ -13,6 +13,7 @@ import { type Database, appendAuditEvent, conversationHasUnsettledWork, deleteCo
 import { releaseConversationAttachments } from "../attachments.ts";
 import { releaseConversationArtifacts } from "../artifact-broker.ts";
 import { sweepConversationFileCleanup } from "../conversation-file-cleanup.ts";
+import { sweepDurableRuns } from "../durable-runs-cleanup.ts";
 import { nameEarlierSessionFiles } from "../earlier-session-files.ts";
 import { copiesOfConversation } from "../coding-agents/kept-copies.ts";
 import { agentTexts } from "../coding-agents/texts.ts";
@@ -106,6 +107,7 @@ export function deleteConversation(deps: ConversationDeletionDeps & {dataDir: st
   }
   // A file lock must never turn a committed deletion into a claim that all rows were restored.
   try { sweepConversationFileCleanup(deps); } catch { /* Durable rows are retried by the artifact sweep. */ }
+  try { sweepDurableRuns(deps); } catch { /* Tried again when the node next starts. */ }
   const pendingFiles = Number((deps.db.prepare("SELECT count(*) AS n FROM conversation_file_cleanup WHERE conversation_id = ?").get(id) as {n: number}).n)
     + listSessionFiles(deps.db, {conversationId: id}).length;
   const kept = [

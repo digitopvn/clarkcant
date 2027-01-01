@@ -1,5 +1,5 @@
 import { nowInstant, type Instant, type Principal } from "@clarkcant/contracts";
-import { applyTaskEvent, getPreference, readExecutionPolicy, settleDispatchedTask } from "@clarkcant/core";
+import { applyTaskEvent, getPreference, readExecutionPolicy, settleDispatchedTask, readPersonalInstructions } from "@clarkcant/core";
 import { getTask, imageEditOfTask, listSecretMetadata } from "@clarkcant/storage";
 
 import { withholdFromChildren } from "../child-env.ts";
@@ -182,6 +182,7 @@ export async function attachDurablePilot(services: NodeServices, env: NodeJS.Pro
     coordination: { db: runtime.db, nodeId: runtime.identity.nodeId, now: () => nowInstant(), newId: services.conductor.newId },
     principalId: runtime.identity.ownerPrincipalId,
     dataDir: runtime.dataDir,
+    personalInstructions: () => readPersonalInstructions({ db: runtime.db, now: () => nowInstant() }, runtime.identity.ownerPrincipalId),
   });
   process.stderr.write("background work runs on the Pi Durable pilot with a SCRIPTED model: its answers are not real (CC_DURABLE_PILOT=faux)\n");
 }

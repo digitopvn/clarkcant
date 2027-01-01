@@ -26,6 +26,7 @@ import { fixtureGatesFromEnv, loadFixtureComposition } from "./bootstrap/fixture
 import { createNodeModelTurn } from "./bootstrap/model-bootstrap.ts";
 import { createRuntimeWiring, wireRuntime } from "./bootstrap/runtime-bootstrap.ts";
 import { attachDurablePilot, attachNodeWork } from "./bootstrap/work-bootstrap.ts";
+import { sweepDurableRuns } from "./durable-runs-cleanup.ts";
 import { startLeaseSweeper } from "./lease-sweeper.ts";
 import { startUnknownEffectNoticeSweep } from "./effect-notices.ts";
 import { dataCommand, pauseBeforeExit, restoreCommand, UPDATE_WITHOUT_BACKUP } from "./data-commands.ts";
@@ -316,6 +317,12 @@ async function main(): Promise<void> {
    * command is journaled and the first shell already has the node's keys withheld.
    */
   const work = attachNodeWork({ services, env: process.env, envLoaded: envFile.loaded });
+  // What the pilot kept for work that is gone since, whether or not it is on this time.
+  try {
+    sweepDurableRuns({ db: services.runtime.db, nodeId: services.runtime.identity.nodeId, dataDir: services.runtime.dataDir });
+  } catch (cause) {
+    process.stderr.write(`old durable runs were not removed: ${cause instanceof Error ? cause.name : "unknown error"}\n`);
+  }
   await attachDurablePilot(services, process.env);
 
   /*

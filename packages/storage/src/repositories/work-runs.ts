@@ -147,6 +147,13 @@ export function claimWorkRunRetry(db: Database, workId: string, retryWorkId: str
   return Number(result.changes) === 1;
 }
 
+/** The ids of every run on this node that one backend owns, ended ones included. */
+export function listWorkRunIdsOfBackend(db: Database, nodeId: string, backend: string): string[] {
+  return (db.prepare("SELECT work_id FROM work_runs WHERE node_id = ? AND backend = ?").all(nodeId, backend) as { work_id: string }[]).map(
+    (row) => row.work_id,
+  );
+}
+
 /** Give back a claim whose new run never started. Only the claim that was made is released, never a later one. */
 export function releaseWorkRunRetry(db: Database, workId: string, retryWorkId: string): void {
   db.prepare("UPDATE work_runs SET retried_as = NULL WHERE work_id = ? AND retried_as = ?").run(workId, retryWorkId);

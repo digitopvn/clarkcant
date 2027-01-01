@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,6 +9,7 @@ import { requestEmergencyStop, type CoordinationDeps } from "@clarkcant/core";
 import { getWorkRun, listAuditEvents, recordWorkRun } from "@clarkcant/storage";
 
 import { createDurablePilot, durablePilotEnabled, type DurablePilot } from "../src/durable-pilot.ts";
+import { sweepDurableRuns } from "../src/durable-runs-cleanup.ts";
 import { bootRuntime, type Runtime } from "../src/node.ts";
 import { createWorkJournal } from "../src/work-journal.ts";
 import { recoverUnfinishedWork, type WorkRecoveryDeps } from "../src/work-recovery.ts";
@@ -47,12 +48,13 @@ const coordinationOf = (node: Runtime): CoordinationDeps => ({
   newId: (prefix) => `${prefix}_durable_${String((counter += 1))}`,
 });
 
-function pilotOn(node: Runtime, slow = false): DurablePilot {
+function pilotOn(node: Runtime, slow = false, extra: Partial<Parameters<typeof createDurablePilot>[0]> = {}): DurablePilot {
   const pilot = createDurablePilot({
     coordination: coordinationOf(node),
     principalId: node.identity.ownerPrincipalId,
     dataDir: node.dataDir,
     ...(slow ? { tokensPerSecond: 5 } : {}),
+    ...extra,
   });
   pilots.push(pilot);
   return pilot;
@@ -214,5 +216,88 @@ describe("recovery of a run the Durable backend owns", () => {
 
     expect(reruns).toEqual([]);
     expect(said).toHaveLength(1);
+  });
+});
+
+describe("what the pilot is given and what it counts as an answer", () => {
+  /** Run one piece of work with its row recorded, as the supervisor records it before anything runs. */
+  const run = (node: Runtime, pilot: DurablePilot, workId: string, maxTokens?: number): Promise<string> => {
+    recordWorkRun(node.db, {
+      workId,
+      nodeId: node.identity.nodeId,
+      kind: "background",
+      conversationId: CONVERSATION_ID,
+      title: "summary",
+      requestText: GOAL,
+      state: "running",
+      effectful: false,
+      attempt: 1,
+      startedAt: AT,
+      nodeBootId: "boot",
+      backend: "pi-durable",
+    });
+    return pilot.run({ workId, text: GOAL, signal: new AbortController().signal, ...(maxTokens === undefined ? {} : { maxTokens }) });
+  };
+
+  it("gives the run the person's instructions after its own, and nothing when they are off", async () => {
+    const node = boot();
+    const seen: string[] = [];
+    let written: string | undefined = "ANSWER-AS-A-LIST";
+    const pilot = pilotOn(node, false, { personalInstructions: () => written, onInstructions: (text) => void seen.push(text) });
+
+    await run(node, pilot, "bg-with");
+    written = undefined;
+    await run(node, pilot, "bg-without");
+
+    expect(seen[0]).toContain("You may only read.");
+    expect(seen[0]).toContain("ANSWER-AS-A-LIST");
+    expect(seen.at(-1)).not.toContain("ANSWER-AS-A-LIST");
+  });
+
+  it("refuses an answer that cost more than the work was allowed", async () => {
+    const node = boot();
+
+    await expect(run(node, pilotOn(node), "bg-budget", 1)).rejects.toThrow("token-budget");
+
+    expect(listAuditEvents(node.db, node.identity.ownerPrincipalId).some((event) => event.ref === "bg-budget" && event.outcome === "failed")).toBe(true);
+  });
+
+  it("stops before a read once the budget is spent", async () => {
+    const node = boot();
+    let read = 0;
+    const tool = { name: "note_read", description: "read a note", parameters: { type: "object" }, version: "1", run: async () => String((read += 1)) };
+
+    await expect(run(node, pilotOn(node, false, { tools: [tool], callTool: "note_read" }), "bg-spent", 1)).rejects.toThrow("token-budget");
+
+    expect(read).toBe(0);
+  });
+
+  it("answers within its budget as before", async () => {
+    const node = boot();
+
+    await expect(run(node, pilotOn(node), "bg-within", 16_000)).resolves.toContain(GOAL);
+  });
+
+  it("does not take a cut-off answer for the outcome", async () => {
+    const node = boot();
+
+    await expect(run(node, pilotOn(node, false, { cutOff: true }), "bg-cut")).rejects.toThrow(/without an answer/);
+  });
+
+  it("removes the files of work whose conversation was deleted, and keeps the rest", async () => {
+    const node = boot();
+    const pilot = pilotOn(node);
+    await run(node, pilot, "bg-keep");
+    await run(node, pilot, "bg-gone");
+    const directory = join(node.dataDir, "durable-runs");
+    mkdirSync(join(directory, "not-a-run"));
+    node.db.prepare("DELETE FROM work_runs WHERE work_id = ?").run("bg-gone");
+
+    const swept = sweepDurableRuns({ db: node.db, nodeId: node.identity.nodeId, dataDir: node.dataDir });
+
+    expect(swept).toBe(1);
+    expect(pilot.owns("bg-keep")).toBe(true);
+    expect(pilot.owns("bg-gone")).toBe(false);
+    expect(existsSync(join(directory, "not-a-run"))).toBe(true);
   });
 });
