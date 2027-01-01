@@ -4622,7 +4622,7 @@ isolated UI facet and no service. It shows a widget that works on a file, keeps 
 describes itself to Clark and applies a change Clark chose.
 
 **npm package.** It is packaged as **CSV Explorer**, `@clarkcant/csv-explorer` 1.0.0, with its own `package.json`
-and READMEs; its package id stays `com.example.spreadsheet`. `clark widget pack` builds
+and READMEs; its package id stays `com.clarkcant.reference.spreadsheet`. `clark widget pack` builds
 `dist/clarkcant-csv-explorer-1.0.0.tgz`, and `publish` prepares the npm directory entry. It is **not published to npm
 yet**: the publishing account has to own the `@clarkcant` scope first, and its licence is pending the maintainer's
 decision (the manifests declare Apache-2.0 while the `LICENSE` file holds MIT text). It ships with ClarkCant, with that

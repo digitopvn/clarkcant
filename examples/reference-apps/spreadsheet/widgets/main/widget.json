@@ -1,5 +1,5 @@
 {
-  "id": "com.example.spreadsheet.main@1",
+  "id": "com.clarkcant.reference.spreadsheet.main@1",
   "version": "0.1.0",
   "renderer": "isolated-app",
   "propsSchema": {

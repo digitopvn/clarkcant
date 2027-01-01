@@ -80,7 +80,7 @@ describe("installedArtifactKinds", () => {
   });
 
   it.each([
-    ["another package's widget", { recognise: [{ type: "widget", definitionIds: ["com.example.spreadsheet.main@1"] }] }, "does not ship"],
+    ["another package's widget", { recognise: [{ type: "widget", definitionIds: ["com.clarkcant.reference.spreadsheet.main@1"] }] }, "does not ship"],
     ["the person's saved tools", { recognise: [{ type: "saved-tool" }] }, "saved tools"],
     ["a create that opens another package's widget", { create: { prompt: { en: "a ", vi: "a " }, widget: "com.example.other@1" } }, "does not ship"],
     ["a create that names no widget", { create: { prompt: { en: "a ", vi: "a " } } }, "must name one of this package's widgets"],

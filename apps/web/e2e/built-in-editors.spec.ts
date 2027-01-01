@@ -89,7 +89,7 @@ test("a fresh node can make a document, a spreadsheet, a canvas and slides with 
   await expect(doc.locator("[data-doc-save='saved']")).toBeVisible({ timeout: 20_000 });
   await closeLive(page);
 
-  const sheet = await make(page, "place widget com.example.spreadsheet.main@1");
+  const sheet = await make(page, "place widget com.clarkcant.reference.spreadsheet.main@1");
   await expect(sheet.locator("#root[data-widget-ready='true']")).toBeVisible({ timeout: 20_000 });
   await closeLive(page);
 
@@ -117,7 +117,7 @@ test("a removed editor stays removed when the node starts again, and can be rest
   await open(page);
   await openInstalled(page);
   // The others were listed, so the list was read; the removed one is offered back rather than installed again.
-  await expect(page.locator("[data-installed-package='com.example.spreadsheet']")).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator("[data-installed-package='com.clarkcant.reference.spreadsheet']")).toBeVisible({ timeout: 20_000 });
   await expect(row).toHaveCount(0);
   const restorable = page.locator(`[data-restorable-package='${editor}']`);
   await restorable.locator("[data-package-restore]").click();

@@ -52,8 +52,8 @@ const PACKAGES: readonly ReferencePackage[] = [
   {
     dir: "spreadsheet",
     npmName: "@clarkcant/csv-explorer",
-    packageId: "com.example.spreadsheet",
-    publisherId: "example",
+    packageId: "com.clarkcant.reference.spreadsheet",
+    publisherId: "clarkcant",
     extraFiles: ["README.vi.md"],
     licencePending:
       "its LICENSE file is MIT while package.json and clarkcant.json declare Apache-2.0; the maintainer decides which licence applies",

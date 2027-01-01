@@ -4615,7 +4615,7 @@ giao diện cách ly và không có service. Package cho thấy một widget là
 hạn, tự mô tả cho Clark và áp dụng một thay đổi do Clark chọn.
 
 **Gói npm.** Ứng dụng được đóng gói thành **CSV Explorer**, `@clarkcant/csv-explorer` 1.0.0, có `package.json`
-và các README riêng; package id vẫn là `com.example.spreadsheet`. `clark widget pack` tạo
+và các README riêng; package id vẫn là `com.clarkcant.reference.spreadsheet`. `clark widget pack` tạo
 `dist/clarkcant-csv-explorer-1.0.0.tgz`, và `publish` chuẩn bị directory entry npm. Gói **chưa được phát hành lên
 npm**: tài khoản phát hành phải sở hữu scope `@clarkcant` trước, và giấy phép đang chờ người bảo trì quyết định (các
 manifest khai báo Apache-2.0 trong khi tệp `LICENSE` chứa văn bản MIT). Gói đi kèm ClarkCant, và bản node cài có cả tệp

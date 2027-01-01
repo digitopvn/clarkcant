@@ -87,7 +87,7 @@ decision: `package.json` and `clarkcant.json` declare Apache-2.0 while the `LICE
 package will not be published until the two agree. **It is not on npm yet.** Publishing needs an account that owns the `@clarkcant` npm scope, and no version has been
 published, so no Marketplace lists it either. The source is
 [examples/reference-apps/spreadsheet](https://github.com/digitopvn/clarkcant/tree/main/examples/reference-apps/spreadsheet).
-Its package id is still `com.example.spreadsheet`, with publisher id `example`.
+Its package id is still `com.clarkcant.reference.spreadsheet`, with publisher id `example`.
 
 - **What it asks for:** nothing. No network origin, no filesystem path, no microphone or camera, no requested
   capability and no lifecycle script. Files reach it only through the host's picker and export prompt.

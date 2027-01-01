@@ -317,9 +317,9 @@ test("on the stage, the library opens the chat where an earlier document is, fro
 });
 
 test("a spreadsheet: Clark fills a column from another sheet, the person undoes or keeps it, and it comes back", async ({ page }) => {
-  await install("com.example.spreadsheet");
+  await install("com.clarkcant.reference.spreadsheet");
   await open(page);
-  await say(page, "place widget com.example.spreadsheet.main@1");
+  await say(page, "place widget com.clarkcant.reference.spreadsheet.main@1");
   await expect(page.locator("[data-open-live]").last()).toBeVisible({ timeout: 30_000 });
   await openLive(page);
 
@@ -375,9 +375,9 @@ test("a spreadsheet: Clark fills a column from another sheet, the person undoes 
 });
 
 test("a filtered sheet hides rows without touching them, and Clark's note beside it stays until dismissed", async ({ page }) => {
-  await install("com.example.spreadsheet");
+  await install("com.clarkcant.reference.spreadsheet");
   await open(page);
-  await say(page, "place widget com.example.spreadsheet.main@1");
+  await say(page, "place widget com.clarkcant.reference.spreadsheet.main@1");
   await expect(page.locator("[data-open-live]").last()).toBeVisible({ timeout: 30_000 });
   await openLive(page);
 

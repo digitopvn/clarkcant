@@ -376,7 +376,7 @@ export function controlAppFixtureCalls(text: string): Record<string, unknown>[] 
 const ASK_APPROVAL_INTENT = "Chạy lệnh thử.";
 
 /** The reference spreadsheet package, served from the browser suite's directory like the other fixture packages. */
-const SPREADSHEET_PACKAGE_ID = "com.example.spreadsheet";
+const SPREADSHEET_PACKAGE_ID = "com.clarkcant.reference.spreadsheet";
 
 /**
  * What the spreadsheet's format button asks Clark for. The spreadsheet applies only a reply that is exactly one line in
@@ -2334,7 +2334,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     if (placing !== null) {
       const widgetId = placing[1] ?? "";
       const scripted: Record<string, { props: Record<string, unknown>; buttons: Record<string, unknown>[] }> = {
-        "com.example.spreadsheet.main@1": {
+        "com.clarkcant.reference.spreadsheet.main@1": {
           props: { title: "Bảng tính (place_widget)", locale: "vi" },
           buttons: [{ prop: "formatBinding", label: "Định dạng vùng chọn thành phần trăm", intent: SPREADSHEET_FORMAT_INTENT, contextRefs: ["selection", "widget"] }],
         },

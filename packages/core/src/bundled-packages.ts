@@ -29,7 +29,7 @@ export interface BundledPackage {
  */
 export const BUNDLED_PACKAGES: readonly BundledPackage[] = [
   { packageId: "com.clarkcant.reference.text-editor", path: "examples/reference-apps/text-editor" },
-  { packageId: "com.example.spreadsheet", path: "examples/reference-apps/spreadsheet" },
+  { packageId: "com.clarkcant.reference.spreadsheet", path: "examples/reference-apps/spreadsheet" },
   { packageId: "com.clarkcant.reference.studio", path: "examples/reference-apps/studio" },
 ];
 

@@ -5,7 +5,7 @@ import { ARTIFACT_KIND_SCHEMA_VERSION, type ArtifactKindDeclaration } from "@cla
  * kind of its own beside them; these only say how the library recognises what those widgets and files are.
  */
 
-export const SPREADSHEET_WIDGET = "com.example.spreadsheet.main@1";
+export const SPREADSHEET_WIDGET = "com.clarkcant.reference.spreadsheet.main@1";
 export const DOCUMENT_WIDGET = "com.clarkcant.reference.text-editor.document@1";
 export const TEXT_EDITOR_WIDGET = "com.clarkcant.reference.text-editor.main@1";
 

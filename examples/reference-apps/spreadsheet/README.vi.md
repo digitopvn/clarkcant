@@ -86,7 +86,7 @@ quyết định: `package.json` và `clarkcant.json` khai báo Apache-2.0 trong 
 không được phát hành cho đến khi hai bên thống nhất. **Gói chưa có trên npm.** Muốn phát hành cần một tài khoản sở hữu scope `@clarkcant` trên npm, và chưa có
 phiên bản nào được phát hành, nên cũng chưa Marketplace nào liệt kê gói. Mã nguồn ở
 [examples/reference-apps/spreadsheet](https://github.com/digitopvn/clarkcant/tree/main/examples/reference-apps/spreadsheet).
-Package id vẫn là `com.example.spreadsheet`, với publisher id `example`.
+Package id vẫn là `com.clarkcant.reference.spreadsheet`, với publisher id `example`.
 
 - **Gói xin gì:** không gì cả. Không origin mạng, không đường dẫn hệ thống tệp, không micro hay camera, không capability
   nào và không lifecycle script. Tệp chỉ đến với gói qua hộp chọn tệp và hộp xuất của host.

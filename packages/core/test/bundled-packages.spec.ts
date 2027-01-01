@@ -61,7 +61,7 @@ describe("the packages the app ships", () => {
       // The snapshot copies the whole folder, so each package's own licence goes with it.
       expect(existsSync(join(path, "LICENSE"))).toBe(true);
     }
-    const spreadsheet = entries.find((entry) => entry.packageId === "com.example.spreadsheet");
+    const spreadsheet = entries.find((entry) => entry.packageId === "com.clarkcant.reference.spreadsheet");
     const licence = readFileSync(join(spreadsheet?.source.kind === "local" ? spreadsheet.source.path : "", "LICENSE"), "utf8");
     expect(licence).toContain("MIT License");
   });

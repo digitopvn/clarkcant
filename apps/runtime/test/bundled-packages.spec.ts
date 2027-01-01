@@ -29,7 +29,7 @@ import { bootNodeServices, type NodeServices } from "../src/services.ts";
 const APP_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 const AT = "2026-12-24T06:00:00.000Z";
 const EDITOR = "com.clarkcant.reference.text-editor";
-const SHEET = "com.example.spreadsheet";
+const SHEET = "com.clarkcant.reference.spreadsheet";
 const STUDIO = "com.clarkcant.reference.studio";
 const ENV_KEYS = ["CC_BUILTIN_PACKAGES", "CC_DIRECTORY_INDEX", "CC_DIRECTORY_MARKETPLACES", "CC_OFFICIAL_MARKETPLACE"] as const;
 
