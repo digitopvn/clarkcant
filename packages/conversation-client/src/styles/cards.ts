@@ -21,6 +21,20 @@ const PHASE_MARK_CSS = SURFACE_PHASES.map(
 
 export const CARDS_CSS = `
 @layer cards {
+/*
+ * The detached widget window: one widget and the way back. No height is forced, because the window is sized to what
+ * this element measures.
+ */
+.cc-detached {
+  display: flex; flex-direction: column; gap: var(--cc-space-sm);
+  padding: calc(var(--cc-space-md) + var(--cc-safe-top)) calc(var(--cc-space-md) + var(--cc-safe-right))
+    calc(var(--cc-space-md) + var(--cc-safe-bottom)) calc(var(--cc-space-md) + var(--cc-safe-left));
+}
+.cc-detached:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: -2px; }
+.cc-detached-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--cc-space-sm); }
+.cc-detached-title { margin: 0; min-width: 0; overflow-wrap: anywhere; font-family: var(--cc-font-display, "Plus Jakarta Sans Variable", ui-sans-serif, -apple-system, "Segoe UI", Inter, system-ui, sans-serif); font-size: var(--cc-text-body-md); font-weight: var(--cc-weight-heading, 600); }
+/* The window's other states are cards; they keep the same room inside them. */
+.cc-card[data-detached-surface] { margin: var(--cc-space-md); padding: var(--cc-space-md); }
 /* Cards */
 .cc-card {
   border: var(--cc-line, 1px solid) var(--cc-border);
