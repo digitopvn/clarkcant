@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { openVoiceScreen, test } from "./layout-journeys.ts";
 
 import { closePageAfterEach } from "./close-page.ts";
 import { holdVoiceAudio } from "./hold-voice-audio.ts";
@@ -398,6 +398,12 @@ test("a notification opened during a slow Orb expansion keeps the inbox in front
   await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "normal");
 });
 
+/** Presses the voice button. On the stage that starts as the command bar, so the voice screen these use is opened. */
+async function startVoice(page: Page): Promise<void> {
+  await page.locator("button[data-voice-open]").click();
+  await openVoiceScreen(page);
+}
+
 async function pressSettingsAsWindowCollapses(page: Page): Promise<void> {
   // A header press can still be waiting for its intent when the shell collapses.
   await page.locator("[data-voice-minimize]").click();
@@ -415,7 +421,7 @@ test("a newer spoken return to the conversation cancels a pending Settings openi
   await installBridge(page, "delayed-expand");
   await openApp(page);
   await scriptVoice(request, "quay lại cuộc trò chuyện");
-  await page.locator("button[data-voice-open]").click();
+  await startVoice(page);
   await whilePaused(() => pressSettingsAsWindowCollapses(page));
   await expect(page.locator("[data-voice-transcript-agent]")).toContainText("Tui quay lại cuộc trò chuyện", { timeout: 20_000 });
   await page.locator("[data-voice-mute]").click();
@@ -446,7 +452,7 @@ async function speakDuringReturn(page: Page, request: APIRequestContext, words =
   await openApp(page);
   const heard = listenForVoiceIntent(page, kind);
   await scriptVoice(request, words);
-  await page.locator("button[data-voice-open]").click();
+  await startVoice(page);
   await whilePaused(async () => {
     await pressSettingsAsWindowCollapses(page);
     await page.locator("[data-modal] [data-voice-reply-sound]").click();
@@ -494,7 +500,7 @@ async function speakWhileSettingsOpen(page: Page, request: APIRequestContext, sh
   await installBridge(page, shape);
   await openApp(page);
   await scriptVoice(request, words);
-  await page.locator("button[data-voice-open]").click();
+  await startVoice(page);
   await whilePaused(async () => {
     await pressSettingsAsWindowCollapses(page);
     if (shape === "delayed-expand") await releaseExpand(page);
@@ -577,7 +583,7 @@ test("a spoken compact request takes priority over a pending notification restor
   await openApp(page);
   const heard = listenForVoiceIntent(page, "window.minimal");
   await scriptVoice(request, "thu về thanh voice");
-  await page.locator("button[data-voice-open]").click();
+  await startVoice(page);
   await whilePaused(async () => {
     await pressSettingsAsWindowCollapses(page);
     await expect(page.locator("#cc-tab-experience")).toBeVisible();
@@ -854,7 +860,7 @@ async function askOrbForSettings(page: Page, request: APIRequestContext, shape: 
   await page.locator("[data-composer]").fill("Keep this draft");
   // Asked once. Heard again after the host shrinks the window, it would rightly open Settings a second time.
   await scriptVoice(request, "mở settings", 1);
-  await page.locator("button[data-voice-open]").click();
+  await startVoice(page);
   await whilePaused(async () => {
     await pushMode(page, "orb");
     await page.setViewportSize({ width: 148, height: 148 });
@@ -998,7 +1004,7 @@ test("saying “phóng to toàn màn hình” reaches the same verb as the butto
   await expect(page.locator('[data-role="user"]')).toHaveCount(1, { timeout: 15_000 });
 
   await scriptVoice(request, "phóng to toàn màn hình");
-  await page.locator('[data-voice-open="true"]').click();
+  await startVoice(page);
   await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
 
   await expect(page.getByText("Tui phóng to cửa sổ ra toàn màn hình").first()).toBeVisible({ timeout: 20_000 });
@@ -1010,7 +1016,7 @@ test("the voice screen leaves the window's own buttons uncovered and working", a
   await installBridge(page, "current");
   await holdVoiceAudio(page);
   await openApp(page);
-  await page.locator("button[data-voice-open]").click();
+  await startVoice(page);
   await expect(page.locator('.cc-voice-scrim[data-voice-collapsed="false"]')).toBeVisible();
   const covered = await page.locator(".cc-desktop-chrome button:visible").evaluateAll((buttons) =>
     buttons.filter((button) => {
