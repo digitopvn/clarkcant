@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type Page } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { STAGE_RUN, test } from "./layout-journeys.ts";
 
 /**
  * Timeline and widget chrome in English.
@@ -100,8 +100,12 @@ test("in English, the first suggestion's sample reply is written in English by t
   await page.locator("[data-suggestion]").first().click();
 
   const reply = page.locator('[data-role="assistant"]').last();
+  // The stage holds the sample's cards beside the Orb; the classic layout keeps them in the reply.
+  const sample = STAGE_RUN ? page.locator(".cc-onstage-results") : reply;
   // The card that labels the reply as sample data, and the chart's title, are the node's words, not the client's.
-  await expect(reply).toContainText("Sample data / interactive demo", { timeout: 20_000 });
-  await expect(reply).toContainText("Runs per week — sample data");
-  await expect.poll(async () => (await reply.innerText()).match(VIETNAMESE_LETTER)?.[0] ?? "").toBe("");
+  await expect(sample).toContainText("Sample data / interactive demo", { timeout: 20_000 });
+  await expect(sample).toContainText("Runs per week — sample data");
+  await expect
+    .poll(async () => `${await reply.innerText()}\n${await sample.innerText()}`.match(VIETNAMESE_LETTER)?.[0] ?? "")
+    .toBe("");
 });

@@ -61,7 +61,8 @@ export const test = base.extend<{ stageChat: "open" | "closed"; drawerInEveryCon
 
 /**
  * The cards matching `selector` in a reply: where the stage holds one (it holds the current turn's results) that is it,
- * and otherwise they are the transcript's, as they always are in the classic layout. `.last()` is the newest.
+ * and otherwise they are the transcript's, as they always are in the classic layout. `.last()` is the newest while the
+ * stage holds at most two; past that, follow the card with `placedCard`.
  */
 export const replyCards = (page: Page, selector: string): Locator =>
   page.locator(
@@ -77,7 +78,11 @@ export const replyCards = (page: Page, selector: string): Locator =>
 export async function placedCard(page: Page, selector: string, before: number): Promise<Locator> {
   const lifted = page.locator(`.cc-onstage-result:has(${selector})`);
   if (!STAGE_RUN || (await lifted.count()) === 0) return page.locator(selector).nth(before);
-  const message = await lifted.last().getAttribute("data-stage-message");
+  // Each column holds its own cards, so the newest is the one ordered last, not the last one in the document.
+  const message = await lifted.evaluateAll((cards) => {
+    const order = (card: Element): number => Number((card as HTMLElement).style.order);
+    return cards.reduce((newest, card) => (order(card) > order(newest) ? card : newest)).getAttribute("data-stage-message");
+  });
   return page.locator(`[data-stage-message="${message}"] ${selector}, [data-row-id="${message}"] ${selector}`);
 }
 
@@ -94,9 +99,11 @@ export const inTranscript = (page: Page): Locator => page.locator(".cc-timeline"
 export const modelName = (page: Page): Locator => page.locator(STAGE_RUN ? "[data-stage-model]" : "[data-model-label]");
 
 /** On the stage a spoken session starts as the command bar. These journeys use the voice screen, so it is opened. */
-export async function openVoiceScreen(page: Page): Promise<void> {
+export async function openVoiceScreen(page: Page, by: "pointer" | "keyboard" = "pointer"): Promise<void> {
   if (!STAGE_RUN) return;
-  await page.locator('.cc-voice-scrim[data-voice-collapsed="true"] [data-voice-minimize="true"]').click();
+  const expand = page.locator('.cc-voice-scrim[data-voice-collapsed="true"] [data-voice-minimize="true"]');
+  if (by === "keyboard") await expand.press("Enter");
+  else await expand.click();
 }
 
 export { expect };

@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { STAGE_RUN, test } from "../layout-journeys.ts";
 
 import { hasSeat, openReadmeBench, page as webPage, PAGES, type ReadmeBench } from "./readme-bench.ts";
 
@@ -192,6 +193,8 @@ test("two READMEs that fit are asked about once, and the one chosen gets the pic
   await expect(draft.locator(".cc-readme-preview img")).toHaveCount(2);
   await draft.scrollIntoViewIfNeeded();
   await look(page, "which-readme-draft");
+  // The pictures above narrow the window, and the stage draws the card anew where it moves it: the draft is read again.
+  if (STAGE_RUN) await draft.locator("[data-readme-review]").click();
 
   const checkout = /^worktree (.+)$/mu.exec(git("worktree", "list", "--porcelain").split("\n\n")[1] ?? "")?.[1] ?? "";
   const written = () => readFileSync(join(checkout, "packages/web/README.md"), "utf8");

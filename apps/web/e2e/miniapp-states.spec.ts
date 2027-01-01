@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type Locator, type Page } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { placedCard, replyCards, test } from "./layout-journeys.ts";
 
 /**
  * Miniapp states, read through the shared status contract, in a real browser.
@@ -115,7 +115,7 @@ test("a stopped task is said once, politely, on a phone with reduced motion, and
 
 /** The newest card a slash command answered with. */
 function commandCard(page: Page, command: string): Locator {
-  return page.locator(`.cc-row[data-role="assistant"] [data-command="${command}"]`).last();
+  return replyCards(page, `[data-command="${command}"]`).last();
 }
 
 async function sendCommand(page: Page, text: string): Promise<void> {
@@ -125,9 +125,17 @@ async function sendCommand(page: Page, text: string): Promise<void> {
   await composer.press("Enter");
 }
 
-async function restoreDefaultThinking(page: Page, confirmation: string): Promise<void> {
+/** Asks for the thinking levels again and follows the card that answers. */
+async function askForThinking(page: Page): Promise<Locator> {
+  const cards = page.locator('[data-command="thinking"]');
+  const before = await cards.count();
   await sendCommand(page, "/thinking");
-  const again = commandCard(page, "thinking");
+  await expect(cards).toHaveCount(before + 1, { timeout: 20_000 });
+  return placedCard(page, '[data-command="thinking"]', before);
+}
+
+async function restoreDefaultThinking(page: Page, confirmation: string): Promise<void> {
+  const again = await askForThinking(page);
   await expect(again.locator('[data-row-id="high"]')).toHaveAttribute("data-current", "true", { timeout: 20_000 });
   // Activate the real button without aiming at a card that can still be moving into view.
   const row = again.locator('[data-row-id="default"]');
@@ -228,11 +236,7 @@ test("a press that did not reach the node offers Try again, which presses it aga
 
   // The next press never reaches the node: the failure interrupts, and Try again sits beside it.
   await page.route("**/preferences/ai.thinkingLevel", (route) => (route.request().method() === "PUT" ? route.abort("internetdisconnected") : route.fallback()));
-  const cards = page.locator('.cc-row[data-role="assistant"] [data-command="thinking"]');
-  const before = await cards.count();
-  await sendCommand(page, "/thinking");
-  await expect(cards).toHaveCount(before + 1, { timeout: 20_000 });
-  const thinking = commandCard(page, "thinking");
+  const thinking = await askForThinking(page);
   const high = thinking.locator('[data-row-id="high"]');
   await high.getByRole("button").click();
   await expect(high.locator("[role='alert'] .cc-command-status[data-result='failed']")).toBeVisible({ timeout: 10_000 });

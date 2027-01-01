@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, type Locator } from "@playwright/test";
+import { test } from "../layout-journeys.ts";
 
 import { hasSeat, openReadmeBench, SIGN_IN_COLOUR, type ReadmeBench } from "./readme-bench.ts";
 

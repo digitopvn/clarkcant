@@ -185,7 +185,7 @@ test("in the chat, a table's rows come before the table, and what is inside a fr
     layout: { kind: "stack", children: [{ kind: "widget", widget: "canvas.table@1", rows: { table: "scenes", fields: ["name"] }, props: { title: "Bảng cảnh" } }] },
   })}`);
   // Nobody asks about a table before it has come into sight.
-  await expect(page.locator(".cc-row", { has: page.locator("[data-row-id='s3']") })).toHaveCSS("opacity", "1", { timeout: 30_000 });
+  await expect(page.locator(".cc-row, .cc-onstage-result", { has: page.locator("[data-row-id='s3']") })).toHaveCSS("opacity", "1", { timeout: 30_000 });
   await send(page, "đánh số lên");
   await expect(numbers(page).first()).toBeVisible();
   const kinds = async (): Promise<string[]> => Object.values(await refs(page)).map((ref) => (ref ?? "").replace(/^widget:[^/]+/, "widget"));
