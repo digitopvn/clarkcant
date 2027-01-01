@@ -20,6 +20,8 @@ export interface PackageSignalDeps {
 }
 
 export interface PackageSignalSource extends DeclaredSource {
+  /** The id the package is installed under, which is what `GET /packages` lists it by. */
+  installedPackageId: string;
   secretName: string;
   consumer: string;
   topicPrefix: string;
@@ -81,6 +83,7 @@ function readSources(deps: PackageSignalDeps): PackageSignalSource[] {
     for (const { facetId, document } of read.sources) {
       found.push({
         packageId: listed.packageId,
+        installedPackageId: pkg.packageId,
         facetId,
         document,
         secretName: secretName(pkg, listed.source.kind === "local" ? listed.source.path : undefined, listed.packageId, facetId),

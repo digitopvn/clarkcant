@@ -17,6 +17,7 @@ import type {
   InstalledPackageView,
   PackageChangeResponse,
   PackageResourcesView,
+  PackageSignalSourceView,
   ResourceProfileName,
   PendingCapabilityApprovalView,
 } from "../api.ts";
@@ -327,6 +328,31 @@ function formatDuration(ms: number): string {
   if (ms >= 3_600_000 && ms % 3_600_000 === 0) return `${String(ms / 3_600_000)} h`;
   if (ms >= 60_000 && ms % 60_000 === 0) return `${String(ms / 60_000)} min`;
   return `${String(Math.round(ms / 1000))} s`;
+}
+
+/** Where each of a package's event sources takes deliveries, and whether it can yet. */
+export function PackageSignalSources({ sources }: { sources: readonly PackageSignalSourceView[] }): ReactElement {
+  const t = useT();
+  return (
+    <dd data-package-signal-sources="true">
+      <ul className="cc-installed-list">
+        {sources.map((source) => (
+          <li key={source.id} data-signal-source={source.id} data-signal-source-ready={source.ready ? "true" : "false"}>
+            <strong>{source.id}</strong>
+            <div>
+              <code>POST {source.path}</code>
+            </div>
+            <div>
+              {source.topics.map((topic) => (
+                <code key={topic}>{topic} </code>
+              ))}
+            </div>
+            <div>{t(source.ready ? "settings.extensions.signalSources.ready" : "settings.extensions.signalSources.needsSecret")}</div>
+          </li>
+        ))}
+      </ul>
+    </dd>
+  );
 }
 
 /**
@@ -778,6 +804,12 @@ function InstalledPackagesSection({
                     <dd data-installed-reach="true">
                       <PackageReach reach={readReach(entry.reach)} />
                     </dd>
+                  </>
+                )}
+                {entry.signalSources !== undefined && (
+                  <>
+                    <dt>{t("settings.extensions.installed.signalSources")}</dt>
+                    <PackageSignalSources sources={entry.signalSources} />
                   </>
                 )}
                 {entry.resources !== undefined && (

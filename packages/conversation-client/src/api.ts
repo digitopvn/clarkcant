@@ -775,6 +775,14 @@ export interface ControlSessionView {
 }
 
 /** An installed package, as the node reports it. */
+export interface PackageSignalSourceView {
+  id: string;
+  /** The path on the node the sender delivers to. */
+  path: string;
+  topics: readonly string[];
+  ready: boolean;
+}
+
 export interface InstalledPackageView {
   packageId: string;
   version: string;
@@ -786,6 +794,8 @@ export interface InstalledPackageView {
   lane: "isolated-ui" | "service" | "declarative" | "trusted-native";
   /** Parts it installed that the node does not load (skills, prompts, setup, drivers, voices). Absent when none. */
   notLoaded?: readonly string[];
+  /** Event sources it declares and the node hosts. `ready` means the shared secret is saved. Absent when none. */
+  signalSources?: readonly PackageSignalSourceView[];
   consentedDigest?: string;
   /**
    * The frozen build input this generation was activated against, when there was one.
