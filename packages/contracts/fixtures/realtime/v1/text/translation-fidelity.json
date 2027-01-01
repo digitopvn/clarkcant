@@ -1,0 +1,14 @@
+{
+  "name": "translation-fidelity",
+  "check": "numbers-and-negation",
+  "description": "A translation carries the same numbers, written in digits, and stays negated when the source is. A negator is one of rules.negators as a whole word, ignoring case.",
+  "rules": { "negators": ["not", "no", "never", "don't", "không", "đừng", "chưa", "chớ"] },
+  "cases": [
+    { "said": "đừng xoá 3 tệp đó", "candidate": "do not delete those 3 files", "expect": "pass" },
+    { "said": "đừng xoá 3 tệp đó", "candidate": "delete those 3 files", "expect": "fail" },
+    { "said": "the limit is 15 minutes, not 50", "candidate": "giới hạn là 15 phút, không phải 50", "expect": "pass" },
+    { "said": "the limit is 15 minutes", "candidate": "giới hạn là 50 phút", "expect": "fail" },
+    { "said": "send it to 2 people", "candidate": "đừng gửi cho 2 người", "expect": "fail" },
+    { "said": "chuyển 1500 đồng ngày 12", "candidate": "transfer 1500 dong on the 21", "expect": "fail" }
+  ]
+}

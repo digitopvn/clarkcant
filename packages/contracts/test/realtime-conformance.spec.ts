@@ -24,6 +24,7 @@ import {
 const root = join(import.meta.dirname, "../fixtures/realtime/v1");
 const UPDATE = process.env["UPDATE_REALTIME_CONTRACT"] === "1";
 const scenarios = readdirSync(join(root, "scenarios")).sort();
+const texts = readdirSync(join(root, "text")).sort();
 const read = (path: string) => readFileSync(join(root, path), "utf8").replaceAll("\r\n", "\n");
 
 function pinned(path: string, current: unknown): void {
@@ -47,7 +48,7 @@ describe("realtime protocol v1", () => {
   });
 
   it("pins every file by digest", () => {
-    const files = ["schema.json", "rules.json", ...scenarios.map((name) => `scenarios/${name}`)];
+    const files = ["schema.json", "rules.json", ...scenarios.map((name) => `scenarios/${name}`), ...texts.map((name) => `text/${name}`)];
     pinned("manifest.json", {
       protocol: "clark.realtime",
       version: REALTIME_VERSION,
@@ -64,5 +65,25 @@ describe("realtime protocol v1", () => {
     const verdicts = scenario.frames.map(({ frame, raw }) => receiver.receive(raw ?? JSON.stringify(frame)));
     expect(verdicts).toEqual(scenario.frames.map((step) => step.expect));
     if (scenario.final) expect(receiver.state()).toMatchObject(scenario.final);
+  });
+
+  // The reading an implementation applies to what its provider heard or translated, spelled out by these verdicts.
+  it.each(texts)("%s", (file) => {
+    const fixture = JSON.parse(read(`text/${file}`)) as {
+      check: "exact-terms" | "no-substitution" | "numbers-and-negation";
+      rules?: { negators: string[] };
+      cases: { said: string; candidate: string; keep?: string[]; never?: string[]; expect: "pass" | "fail" }[];
+    };
+    // A token keeps the punctuation inside it (`App.tsx`, `verify:full`) and drops what only ends a sentence.
+    const tokens = (text: string) => text.normalize("NFC").split(/\s+/u).map((token) => token.replace(/^[("“]+|[)"”.,;:!?]+$/gu, ""));
+    const numbers = (text: string) => (text.match(/\d+/gu) ?? []).sort();
+    const negated = (text: string) => tokens(text.toLowerCase()).some((token) => fixture.rules?.negators.includes(token) === true);
+    for (const { said, candidate, keep = [], never = [], expect: verdict } of fixture.cases) {
+      const heard = tokens(candidate);
+      const passes = fixture.check === "numbers-and-negation"
+        ? JSON.stringify(numbers(candidate)) === JSON.stringify(numbers(said)) && negated(candidate) === negated(said)
+        : keep.every((term) => heard.includes(term)) && never.every((term) => !heard.includes(term));
+      expect(passes ? "pass" : "fail", `${said} -> ${candidate}`).toBe(verdict);
+    }
   });
 });
