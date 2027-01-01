@@ -19,6 +19,9 @@ export interface XmlElement {
  */
 const REFUSED_CHARACTER = /[^\t\n\r\u0020-\u007E\u00A0-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u;
 
+// The patterns that read the markup have no `u` flag. With it, on a file that holds a letter outside Latin-1, each keeps a
+// step for every character it passes and a long run exhausts the stack. None of them needs it: all they name is ASCII.
+
 // XML's white space, which is less than JavaScript's `\s`.
 const S = "[ \\t\\r\\n]";
 const NAME = "[A-Za-z_][\\w.-]*(?::[A-Za-z_][\\w.-]*)?";
@@ -28,18 +31,18 @@ const DECLARATION = new RegExp(
   `\\uFEFF?(?:<\\?xml${S}+version${S}*=${S}*${quoted("1\\.0")}` +
     `(?:${S}+encoding${S}*=${S}*${quoted("[Uu][Tt][Ff]-8")})?` +
     `(?:${S}+standalone${S}*=${S}*${quoted("(?:yes|no)")})?${S}*\\?>)?`,
-  "uy",
+  "y",
 );
-const COMMENT = /<!--[\s\S]*?-->/uy;
-const CLOSE = new RegExp(`</(${NAME})${S}*>`, "uy");
+const COMMENT = /<!--[\s\S]*?-->/y;
+const CLOSE = new RegExp(`</(${NAME})${S}*>`, "y");
 // A start tag is read in pieces: one pattern repeated over all its attributes runs out of stack on a long enough tag.
-const OPEN = new RegExp(`<(${NAME})`, "uy");
-const ATTRIBUTE = new RegExp(`${S}+(${NAME})${S}*=${S}*(?:"([^"<]*)"|'([^'<]*)')`, "uy");
-const OPEN_END = new RegExp(`${S}*(/?)>`, "uy");
+const OPEN = new RegExp(`<(${NAME})`, "y");
+const ATTRIBUTE = new RegExp(`${S}+(${NAME})${S}*=${S}*(?:"([^"<]*)"|'([^'<]*)')`, "y");
+const OPEN_END = new RegExp(`${S}*(/?)>`, "y");
 /** More than any element the studio editors write, and few enough to hold. */
 const ATTRIBUTES_MAX = 1_000;
-const WORDS = /[^<]+/uy;
-const BLANK = new RegExp(`^${S}*$`, "u");
+const WORDS = /[^<]+/y;
+const BLANK = new RegExp(`^${S}*$`);
 
 /**
  * The five references as the characters they stand for, `&amp;` last so what it yields is not read again. Plain string

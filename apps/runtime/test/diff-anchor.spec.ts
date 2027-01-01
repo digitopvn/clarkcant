@@ -327,6 +327,13 @@ describe("pointing at a line of an agent's diff", () => {
     expect(reachedWithLine()).toBe(0);
   });
 
+  it("hands Clark one yes when it is said twice at once", async () => {
+    await asking();
+    await Promise.all([type("đúng"), type("đúng")]);
+    expect(turns).toHaveLength(1);
+    expect(reachedWithLine()).toBe(1);
+  });
+
   it("ends the wait on an approval answer, also one that writes nothing", async () => {
     await asking();
     await node.request("POST", `/conversations/${conversationId}/approvals/apr_none/decide`, { decision: "denied", digest: "sha256:0" }, COMPOSER);

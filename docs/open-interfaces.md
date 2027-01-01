@@ -596,7 +596,8 @@ in [`diff-anchor.ts`](../packages/contracts/src/diff-anchor.ts). The routes are 
   something ("stop", "cancel", "thôi") is never an answer and stops what it would otherwise stop. After two minutes a
   late "yes" or "no" is answered by the host, which says the question has expired. When the wait ended without anything
   being written (the sheet's "No" or closing it, another line, a Stop), a "yes" right after the read-back is answered by
-  the host too, which says the question is closed. A change that has moved on is refused
+  the host too, which says the question is closed. The node keeps the read-back in memory only, so this does not hold
+  across a restart. A change that has moved on is refused
   with that reason.
 - A request to change the line that comes with files, attached to a typed message or picked while speaking, is not taken:
   the host says nothing was done, and the files stay in the composer. A whole question about the line sent with files is

@@ -46,6 +46,16 @@ describe("an SVG a widget saves", () => {
     expect(performance.now() - started).toBeLessThan(2_000);
   });
 
+  // A pattern that reads by code point keeps a step for every character of such a file, and runs out of stack.
+  it("reads long runs in a file with letters outside Latin-1", () => {
+    const long = (unit: string): string => unit.repeat(3_000_000);
+    for (const inside of [`<path d="${long("M 1")}"/>`, `<text>${long("abc")}</text>`, `<!--${long("abc")}-->`, `<rect${long("   ")}/>`]) {
+      expect(takes(SVG, bytes(drawing(`<title>ệ</title>${inside}`)))).toBe(true);
+    }
+    // A name no drawing has is read to its end and refused.
+    expect(takes(SVG, bytes(drawing(`<title>ệ</title><g${long("abc")}/>`)))).toBe(false);
+  });
+
   it("reads each reference once", () => {
     expect(takes(SVG, bytes(rect(`fill="url(&amp;quot;x)"`)))).toBe(false);
     expect(takes(SVG, bytes(rect(`id="&amp;lt;a&gt;"`)))).toBe(true);

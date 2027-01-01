@@ -59,7 +59,6 @@ export function checkPointedLine(services: PointerHost, conversationId: string, 
     delete held.pending;
     if (withFiles || !isStillAsked(services, conversationId, pending)) delete held.heard;
     else if (answer !== undefined) {
-      forgetReadBack(services, conversationId);
       if (pending.until > Date.now()) return check(services, held).then((read) => ({ ...read, request: pending.sentence }));
       delete held.heard;
       return Promise.resolve({ held, at: held.line?.lineId, state: "expired" });
