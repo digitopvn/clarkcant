@@ -449,6 +449,45 @@ describe("work nobody asked for in the conversation names what it may touch", ()
     expect(given).toHaveLength(1);
   });
 
+  it("still refuses a link on the way to a folder once what the peer was allowed has run out", async () => {
+    const { runtime, conductor } = testNode();
+    const owned = realpathSync.native(tempDir("cc-scoped-owned-"));
+    mkdirSync(join(owned, "private", "leaf"), { recursive: true });
+    mkdirSync(join(owned, "shared"));
+    // Allowed to write `shared`, the peer left a link where `shared/mid` was.
+    symlinkSync(join(owned, "private"), join(owned, "shared", "mid"), "junction");
+    const allowance = taskGrant({
+      grantId: "alw_1", ownerPrincipalId: "user_test", senderNodeId: "node_peer", receiverNodeId: runtime.identity.nodeId,
+      resources: [
+        { kind: "folder", path: join(owned, "shared"), access: "write" },
+        { kind: "folder", path: join(owned, "shared", "mid", "leaf"), access: "read" },
+      ],
+      allowedCategories: [], expiresAt: "2000-01-01T00:00:00.000Z" as Instant,
+    });
+    if (!allowance.ok) throw new Error(allowance.message);
+    putPeerAllowance(conductor.db, {
+      peerNodeId: "node_peer", ownerPrincipalId: "user_test", conversationId: "conv_1", grant: allowance.grant, at: AT,
+    });
+    const settled: string[] = [];
+    const given: (readonly string[])[] = [];
+    const dispatcher = dispatcherFor({
+      conductor, projectRoots: () => [owned], ownedRoots: () => [owned],
+      onSettled: (input) => settled.push(input.message),
+      runWorker: async (options) => {
+        given.push(options.brief.projectRoots);
+        return verifiedResult();
+      },
+    });
+    const task = dispatchedTask(conductor, runtime.identity.nodeId, {
+      origin: { kind: "delegated", principalId: "user_test", peerNodeId: "node_peer", delegationId: "del_1", allowedCategories: [] } as IntentOrigin,
+      resources: [{ kind: "folder", path: join(owned, "shared", "mid", "leaf"), access: "read" }],
+    });
+    dispatcher.dispatch({ taskId: task.taskId, capabilityRef: "project.file.read@1", executionNodeId: runtime.identity.nodeId });
+    await waitUntil(() => settled.length > 0, 5_000);
+    expect(settled[0]).toContain("not a root this node owns");
+    expect(given).toEqual([]);
+  });
+
   it("makes a standing run's worktree where a repository link was checked to lead, only inside what the node owns", async () => {
     const { runtime, conductor } = testNode();
     const owned = tempDir("cc-scoped-owned-");
