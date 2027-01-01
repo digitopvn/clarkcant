@@ -293,11 +293,12 @@ test("on the stage, the library opens the chat where an earlier document is, fro
   await open(page);
   const shell = page.locator(".cc-shell");
   await expect(shell).toHaveAttribute("data-experience", "stage", { timeout: 15_000 });
-  const widget = page.locator("[data-widget-instance]");
+  const widget = page.locator('[data-widget-instance][data-widget-definition^="com.clarkcant.reference.text-editor.document"]');
   await say(page, "đặt tài liệu mẫu");
   await expect(widget).toHaveCount(1, { timeout: 30_000 });
-  // A later turn leaves the document behind the closed chat.
-  await say(page, "thử audio giả lập");
+  // A later turn that makes something else leaves the document behind the closed chat. Words alone would keep it on
+  // the stage.
+  await say(page, "đặt thẻ trạng thái");
   await expect(widget).toHaveCount(0, { timeout: 30_000 });
 
   await say(page, "/library");
