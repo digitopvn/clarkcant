@@ -1,5 +1,5 @@
 import type {
-  CodingAgentPlanStepStatus, CodingAgentPosture, CodingAgentToolKind, CodingAgentToolStatus, RuntimeFeatureName, RuntimeIntegration,
+  CodingAgentPlanStepStatus, CodingAgentPosture, CodingAgentToolKind, CodingAgentToolStatus, RuntimeFeatureName, RuntimeInventoryList, RuntimeIntegration,
   RuntimeId,
 } from "@clarkcant/contracts";
 
@@ -207,6 +207,12 @@ export interface CodingAgentAdapter {
   /** The first version that says why it did not start, when an older one Clark also runs only exits. */
   explainsStartFrom?: string;
   probe(tools: AgentProbeTools): Promise<AgentProbe>;
+  /**
+   * What the agent has of its own: skills, extensions and MCP servers, by name. Read through the same tools as a probe,
+   * so never a session and nothing sent to a model. Only a list whose trait is `supported` is used, and what comes back
+   * is untrusted: the host keeps a name and a description from each entry and drops anything else.
+   */
+  inventory?(tools: AgentProbeTools): Promise<Partial<Record<RuntimeInventoryList, readonly unknown[]>>>;
   /**
    * For an agent that puts its commands in a sandbox of its own: whether that sandbox starts, and holds, where `tools`
    * runs things. Absent when it has none.

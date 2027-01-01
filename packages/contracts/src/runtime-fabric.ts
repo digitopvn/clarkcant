@@ -117,6 +117,30 @@ export const runtimeStatusSchema = z.strictObject({
 });
 export type RuntimeStatus = z.infer<typeof runtimeStatusSchema>;
 
+/** The most entries of one kind a runtime inventory keeps. */
+export const RUNTIME_INVENTORY_LIST_MAX = 64;
+
+/**
+ * One thing a runtime says it has of its own: a skill, an extension or a configured MCP server.
+ *
+ * A name and what it says about itself, and nothing else. There is deliberately no field for a command, an address, an
+ * environment or a setting, which is where a runtime's configuration keeps its secrets.
+ */
+export const runtimeInventoryEntrySchema = z.strictObject({
+  name: z.string().min(1).max(120),
+  description: z.string().min(1).max(500).optional(),
+});
+export type RuntimeInventoryEntry = z.infer<typeof runtimeInventoryEntrySchema>;
+
+/** The three inventories, each filled only for a runtime whose trait for it is `supported`. */
+export const RUNTIME_INVENTORY_KINDS = [
+  { list: "skills", trait: "skill-inventory" },
+  { list: "extensions", trait: "extension-inventory" },
+  { list: "mcpServers", trait: "mcp-inventory" },
+] as const;
+export type RuntimeInventoryList = (typeof RUNTIME_INVENTORY_KINDS)[number]["list"];
+export type RuntimeInventory = Record<RuntimeInventoryList, RuntimeInventoryEntry[]>;
+
 /**
  * The shape every runtime adapter has. An adapter describes and probes; it does not own a run's lifecycle, schedule
  * work or decide what a run may touch — one execution backend owns each run, and the host owns its authority.
