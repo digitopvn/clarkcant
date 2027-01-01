@@ -240,6 +240,27 @@ describe("asking to close a capability gap", () => {
     expect(await waiting()).toEqual([]);
   });
 
+  it("names what is installed but not signed in instead of asking for more, unless a package is named", async () => {
+    const blocked = createRequestCapabilityTool({
+      packages: packageInstallDepsOf(services),
+      conversationId: await conversation(),
+      findCapabilities: async () =>
+        ({
+          candidates: [
+            { availability: "needs-connection", form: "package", title: "agenda-sync", readiness: { blockedReason: "not signed in" } },
+          ],
+        }) as unknown as CapabilityGraphResponse,
+    });
+
+    const answer = (await blocked.execute({ need: "agenda", goal: "Show next week" })).text;
+    expect(answer).toContain("agenda-sync");
+    expect(answer).toContain("not signed in");
+    expect(await waiting()).toEqual([]);
+
+    await blocked.execute({ need: "agenda", goal: "Show next week", packageId: PACKAGE_ID });
+    expect(await waiting()).toHaveLength(1);
+  });
+
   it("raises no question for a channel participant's turn or a package no directory lists", async () => {
     const conversationId = await conversation();
 
