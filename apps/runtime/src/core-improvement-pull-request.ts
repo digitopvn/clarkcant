@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
 
+import { findExecutable } from "./coding-agents/discovery.ts";
+
 /**
  * Whether the pull request a core-improvement run was asked to open is really there, asked of GitHub by the host. What
  * the worker says it did is not what this reports.
@@ -29,10 +31,23 @@ export function pullRequestBodyProblem(body: string, hypothesisId: string): stri
   return undefined;
 }
 
+/**
+ * The program and arguments `gh` is started with. Never through a shell: arguments hold spaces and paths that a shell
+ * would split or read as syntax.
+ */
+export function ghCommand(args: readonly string[], env: Record<string, string>, platform: NodeJS.Platform = process.platform): { file: string; args: string[] } | undefined {
+  const program = findExecutable("gh", env["PATH"] ?? env["Path"], platform);
+  return program === undefined || program === "shim" ? undefined : { file: program.path, args: [...(program.args ?? []), ...args] };
+}
+
 export const runGh: RunGh = (args, env) =>
   new Promise((resolve, reject) => {
-    // Windows finds `gh.cmd` only through a shell. Every argument here is the host's own: no person's or model's words.
-    execFile("gh", [...args], { env, timeout: 30_000, maxBuffer: 1024 * 1024, windowsHide: true, shell: process.platform === "win32" },
+    const command = ghCommand(args, env);
+    if (command === undefined) {
+      reject(new Error("gh is not installed."));
+      return;
+    }
+    execFile(command.file, command.args, { env, timeout: 30_000, maxBuffer: 1024 * 1024, windowsHide: true },
       (error, stdout) => (error === null ? resolve(stdout) : reject(error)));
   });
 
