@@ -11,8 +11,8 @@ import type { VoiceContextChannel } from "@clarkcant/voice-adapters";
  * What a live voice provider is told about the person's workspace (#768).
  *
  * The host builds a whole snapshot from what it holds for this one socket, and sends it only to a provider that says it
- * can take one. It carries ids, revisions and counts. Titles, message text, tool output and widget contents are never
- * read here, and the item schema cannot express them.
+ * can take one. It carries ids, revisions and counts. Records that hold titles are read to get them, and none
+ * of a title, message text, tool output or widget contents is put in an item: the item schema cannot express them.
  */
 
 /** What the host knows for one voice session. One socket is one client, so two clients' selections never merge. */
@@ -77,7 +77,7 @@ export function createVoiceContextBroker(options: {
   const disclosed = new Set<string>();
   /** The last acknowledged snapshot. Only an acknowledgement makes an update applied. */
   let applied: { revision: number; digest: string; at: number } | undefined;
-  let failed: { digest: string; times: number } | undefined;
+  let failed: { digest: string; times: number; at: number } | undefined;
   let debounce: NodeJS.Timeout | undefined;
   let tick: NodeJS.Timeout | undefined;
   let sending = false;
@@ -101,9 +101,11 @@ export function createVoiceContextBroker(options: {
     if (withdrawn && (!state.authorized || options.channel.mode === "append")) return lost();
     if (sending) return;
     const digest = JSON.stringify(items);
-    const current = applied?.digest === digest &&
-      (options.channel.mode === "append" || performance.now() - applied.at < budget.ttlMs / 2);
-    if (current || (failed?.digest === digest && failed.times >= budget.attempts) || (items.length === 0 && disclosed.size === 0)) return;
+    // Renewed at half its time to live in both modes, so what the provider holds does not lapse while it is still true.
+    const current = applied?.digest === digest && performance.now() - applied.at < budget.ttlMs / 2;
+    // After the last attempt, wait as long before one more. Never give up on a snapshot that is still true.
+    const resting = failed?.digest === digest && failed.times >= budget.attempts && performance.now() - failed.at < budget.ttlMs / 2;
+    if (current || resting || (items.length === 0 && disclosed.size === 0)) return;
 
     const update: RealtimeContextUpdate = { revision: ++revision, ttlMs: budget.ttlMs, items };
     for (const entry of scope) disclosed.add(entry);
@@ -125,7 +127,7 @@ export function createVoiceContextBroker(options: {
       if (stopped) return;
       // The provider may still hold a scope this update was meant to replace.
       if ([...disclosed].some((entry) => !scope.includes(entry))) return lost();
-      failed = { digest, times: failed?.digest === digest ? failed.times + 1 : 1 };
+      failed = { digest, times: failed?.digest === digest ? failed.times + 1 : 1, at: performance.now() };
     } finally {
       clearTimeout(timer);
       sending = false;

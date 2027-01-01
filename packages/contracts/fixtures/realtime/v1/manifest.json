@@ -3,11 +3,12 @@
   "version": 1,
   "files": {
     "schema.json": "0e55012b8a2c41ac83fa313a31ce1946c6f45d651f42c4be45184098a80ea6ee",
-    "rules.json": "74601f74d75d9c0b66c34406db091a63910698777131fb487b394fc0bd447bc1",
+    "rules.json": "6ca5b3f45f864dc0a1fba662d1fde8d0e9e9fd24134e5d40d4fe97b566541e7a",
     "scenarios/authority.json": "b6e6534eeebf9c4e337e8d54bae8753bb58aeb5b0d56a1735b8735e0630213b4",
     "scenarios/bounds-backpressure.json": "cc7d65bd0c32ac5c3e949bcc229b455a4aab6487439bd3af1c0644d0e47ecc78",
     "scenarios/budget-exceeded.json": "6591a469011ed11cb0f903d1c1ccfb73e59a8689c24e8240ac0a4d1b240fda0d",
     "scenarios/cancel-vs-barge-in.json": "8e3d6336a26b6611c6ef7c55f31319f2987bc157dd1949f53dfb803a62adc9cb",
+    "scenarios/capability-gating.json": "045e62fd4e929baa0eeb3ef256ea970ac73c2c65a9cb1f9f9c660bfec76f66b0",
     "scenarios/expired.json": "a9d11100e0ef72b0711234f09977d815f3791a8524a5b2325855c7c5d90f13f5",
     "scenarios/lost-ack-unknown-effect.json": "88a79209e6c41ec8abc550635a5c37af09d3e0aec527c3a80cb39922a72f6bdd",
     "scenarios/malformed.json": "8cdfa581f07c1cef8d62ca6bde195d365b74295c22e9c22542a4b17c739b5693",

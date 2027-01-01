@@ -11,7 +11,7 @@
 | Tệp | Nội dung |
 | --- | --- |
 | `schema.json` | JSON Schema của một khung |
-| `rules.json` | phiên bản, giới hạn kích thước, ai được gửi loại nào |
+| `rules.json` | phiên bản, giới hạn kích thước, ai được gửi loại nào, khả năng mà mỗi loại cần |
 | `scenarios/*.json` | các khung theo thứ tự, kết luận cho từng khung, đôi khi cả trạng thái cuối |
 | `manifest.json` | SHA-256 của từng tệp trên, tính với xuống dòng LF |
 
@@ -42,17 +42,17 @@ Node chỉ gửi ngữ cảnh không gian làm việc cho adapter nào khai báo
 
 [Broker](../apps/runtime/src/voice-context.ts) dựng một ảnh chụp đầy đủ từ dữ liệu node đang giữ cho một socket:
 
-- id cuộc trò chuyện, và id dự án khi đang ghim một lượt tra cứu dự án;
+- id cuộc trò chuyện, và id dự án của phiên được mở để tra tên mã, khi node vẫn cho phép đọc dự án đó;
 - widget đang chọn và mini-app đang mở, nếu cuộc trò chuyện này hiển thị hoặc ghim chúng, kèm revision;
 - số việc đang chạy và đang chờ, và có phê duyệt nào đang đợi hay không.
 
-Không đọc tiêu đề, nội dung tin nhắn, đầu ra công cụ hay nội dung widget. Schema của mục chỉ nhận một token đơn, số và boolean. Hai thiết bị là hai phiên, nên lựa chọn của chúng không bao giờ bị gộp. Không gửi khai báo công cụ: kết nối trực tiếp không có công cụ, agent trả lời mới là bên giữ chúng.
+Node đọc các bản ghi của chính nó để dựng ảnh chụp, trong đó có bản ghi chứa tiêu đề, và chỉ gửi id, revision, số đếm và giá trị boolean. Không gửi tiêu đề, nội dung tin nhắn, đầu ra công cụ hay nội dung widget. Schema của mục chỉ nhận một token đơn, số và boolean. Hai thiết bị là hai phiên, nên lựa chọn của chúng không bao giờ bị gộp. Không gửi khai báo công cụ: kết nối trực tiếp không có công cụ, agent trả lời mới là bên giữ chúng.
 
 ### Cập nhật, thu hồi và khôi phục
 
-Thay đổi được gom lại (debounce) và ảnh chụp không đổi thì không gửi lại. Từ vựng nhận dạng là phần riêng và không đổi.
+Thay đổi được gom lại (debounce). Ảnh chụp không đổi chỉ được gửi lại để gia hạn khi đã qua nửa thời gian sống. Từ vựng nhận dạng là phần riêng và không đổi.
 
-Nếu node không còn phụ trách cuộc trò chuyện, hoặc một nhà cung cấp chỉ biết nối thêm sẽ còn giữ cuộc trò chuyện hay dự án mà nó không được giữ nữa, phiên thoại đóng với `VOICE_CONTEXT_CHANGED` kèm thông báo tiếng Việt hoặc tiếng Anh. Cuộc trò chuyện và việc đang chạy vẫn còn; mở lại mic để tiếp tục với ngữ cảnh hiện tại. Chỉ đổi lựa chọn thì phiên không đóng. Bản cập nhật chưa được xác nhận thì chưa được áp dụng. Sau ba lần thử, broker chờ đến khi nội dung đổi. Nếu bản chưa được xác nhận đó nhằm gỡ một cuộc trò chuyện hay dự án, phiên đóng.
+Nếu node không còn phụ trách cuộc trò chuyện, hoặc một nhà cung cấp chỉ biết nối thêm sẽ còn giữ cuộc trò chuyện hay dự án mà nó không được giữ nữa, phiên thoại đóng với `VOICE_CONTEXT_CHANGED` kèm thông báo tiếng Việt hoặc tiếng Anh. Cuộc trò chuyện và việc đang chạy vẫn còn; mở lại mic để tiếp tục với ngữ cảnh hiện tại. Chỉ đổi lựa chọn thì phiên không đóng. Bản cập nhật chưa được xác nhận thì chưa được áp dụng. Sau ba lần thử, broker chỉ thử thêm một lần sau mỗi nửa thời gian sống, hoặc ngay khi nội dung đổi. Nếu bản chưa được xác nhận đó nhằm gỡ một cuộc trò chuyện hay dự án, phiên đóng.
 
 Việc thu hồi được nhận ra ở lần đổi lựa chọn kế tiếp hoặc trong khoảng làm mới.
 

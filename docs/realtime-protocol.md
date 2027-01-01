@@ -11,7 +11,7 @@ This is the shared contract for live sessions in ClarkCant ([#766](https://githu
 | File | Content |
 | --- | --- |
 | `schema.json` | JSON Schema of one frame |
-| `rules.json` | version, size limits, who may send each type |
+| `rules.json` | version, size limits, who may send each type, the capability each type needs |
 | `scenarios/*.json` | frames in order, the verdict for each, and sometimes the final state |
 | `manifest.json` | SHA-256 of each file above, over LF line endings |
 
@@ -42,17 +42,17 @@ The node sends workspace context only to a provider adapter that declares a [con
 
 The [broker](../apps/runtime/src/voice-context.ts) builds a whole snapshot from what the node holds for one socket:
 
-- the conversation id, and a project id while a project lookup is pinned;
+- the conversation id, and the project id of a session opened to check a code name, while the node still allows reading it;
 - the focused widget and open mini-app, when this conversation shows or pins them, with their revisions;
 - counts of running and queued jobs, and whether an approval is waiting.
 
-No titles, message text, tool output or widget contents are read. The item schema accepts only single tokens, numbers and booleans. Two devices hold two sessions, so their selections are never merged. Tool declarations are not included: the live connection has no tools, and the agent that answers holds them.
+The node reads its own records to build this, including some that hold titles, and sends only ids, revisions, counts and booleans. No title, message text, tool output or widget content is sent. The item schema accepts only single tokens, numbers and booleans. Two devices hold two sessions, so their selections are never merged. Tool declarations are not included: the live connection has no tools, and the agent that answers holds them.
 
 ### Updates, revocation and recovery
 
-Changes are debounced and an unchanged snapshot is not resent. Recognition vocabulary is separate and unchanged.
+Changes are debounced. An unchanged snapshot is resent only to renew it at half its time to live. Recognition vocabulary is separate and unchanged.
 
-If the node stops answering for the conversation, or a provider that can only append would keep a conversation or project it should no longer have, the voice session closes with `VOICE_CONTEXT_CHANGED` and a message in Vietnamese or English. The conversation and running jobs are kept; open voice again to continue with current context. A change of focus alone does not close the session. An unacknowledged update is not applied. After three attempts the broker waits for the content to change. If the unacknowledged update was meant to remove a conversation or project, the session closes.
+If the node stops answering for the conversation, or a provider that can only append would keep a conversation or project it should no longer have, the voice session closes with `VOICE_CONTEXT_CHANGED` and a message in Vietnamese or English. The conversation and running jobs are kept; open voice again to continue with current context. A change of focus alone does not close the session. An unacknowledged update is not applied. After three attempts the broker tries once more each half time to live, or at once when the content changes. If the unacknowledged update was meant to remove a conversation or project, the session closes.
 
 Revocation is noticed at the next focus change or within the refresh interval.
 

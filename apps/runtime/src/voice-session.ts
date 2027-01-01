@@ -96,7 +96,7 @@ import type { MeantTurn } from "./scene-grounding/index.ts";
 import type { TurnEvidence } from "./scene-grounding/resolve.ts";
 import { settleSpokenTurn, VoiceTurnScene, type SpokenTurn } from "./scene-grounding/voice-turns.ts";
 import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
-import { prepareVoiceProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
+import { mayReadSymbols, prepareVoiceProject, selectedProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
 import { currentProjectPrompt, projectCorrection } from "./local-project-turn.ts";
 import { asksWhichWork } from "./work-cancellation.ts";
 import { cancellableWork, isWorkStopRequest, spokenWorkName, workRevision } from "./work-stop-target.ts";
@@ -637,6 +637,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let photo: { revision: string; takes?: "removal" | "edits"; ready: boolean; started: boolean; expiresAt: number; timeout: ReturnType<typeof setTimeout> } | undefined;
     let projectMode = false;
     let projectOpening: { revision: string; pinned: VoiceProject; current: () => boolean } | undefined;
+    // The pin is spent by the first request. The session stays about this project while the node still allows reading it.
+    let contextProject: { pinned: VoiceProject; revision: string } | undefined;
     let conversationId: ConversationId | undefined;
     // This socket alone owns the selection. No persistent grant or implicit microphone attachment.
     let selection: SpokenFiles | undefined;
@@ -2490,7 +2492,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       return {
         authorized,
         conversationId: id,
-        ...(projectOpening?.current() && { projectId: projectOpening.pinned.reference.projectId }),
+        ...(contextProject && mayReadSymbols(options.services, contextProject.revision) &&
+          selectedProject(options.services, contextProject.pinned.reference)?.repositoryId === contextProject.pinned.repositoryId &&
+          { projectId: contextProject.pinned.reference.projectId }),
         ...(instance && {
           focus: {
             instanceId: instance.instanceId,
@@ -2852,6 +2856,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (!currentSession()) return;
         if (!pinned || !current()) return rejectProject();
         projectOpening = { revision: selected.revision, pinned, current };
+        contextProject = { pinned, revision: selected.revision };
       }
 
       const canReview = !projectMode && options.answer !== undefined && !selection && !machineSurfaceOf(request.headers[MACHINE_SURFACE_HEADER]);

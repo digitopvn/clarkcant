@@ -130,15 +130,42 @@ describe("voice context broker", () => {
     expect(reset).toHaveBeenCalledOnce();
   });
 
-  it("never counts an unacknowledged or stale acknowledgement as applied, and stops retrying", async () => {
+  it("never counts an unacknowledged or stale acknowledgement as applied, and retries only occasionally", async () => {
     for (const apply of [() => new Promise<never>(() => {}), async () => ({ revision: 0 })]) {
       const { sent, broker, reset } = setup("replace", apply);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(broker.appliedRevision()).toBe(0);
-      expect(sent).toHaveLength(3);
+      // Three at once, then one for each half of the time to live (15 s).
+      expect(sent.length).toBeGreaterThan(3);
+      expect(sent.length).toBeLessThanOrEqual(7);
       expect(reset).not.toHaveBeenCalled();
       broker.stop();
     }
+  });
+
+  it.each(["append", "replace"] as const)("renews an unchanged snapshot before it lapses (%s)", async (mode) => {
+    const { sent, broker } = setup(mode);
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(sent.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(sent.map((update) => JSON.stringify(update.items))).size).toBe(1);
+    broker.stop();
+  });
+
+  it("applies an unchanged snapshot once the provider answers again after refusing several refreshes", async () => {
+    let answering = true;
+    const { broker, reset } = setup("append", async (update) => {
+      if (answering) return { revision: update.revision };
+      throw new Error("refused");
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    answering = false;
+    await vi.advanceTimersByTimeAsync(40_000);
+    const before = broker.appliedRevision();
+    answering = true;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(broker.appliedRevision()).toBeGreaterThan(before);
+    expect(reset).not.toHaveBeenCalled();
+    broker.stop();
   });
 
   it("closes the session when a change of project is not acknowledged", async () => {

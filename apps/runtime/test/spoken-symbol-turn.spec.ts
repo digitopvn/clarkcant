@@ -270,7 +270,8 @@ function projectSelection() {
 
 for (const scenario of ["select", "trên nhánh", "chi nhánh", "superseded", "expired", "stale", "wrong revision", "moved branch", "changed conversation", "machine",
   "Live Kelvin sign", "dedicated Kelvin sign", "recased branch", "rewritten symbol",
-  "wrong label", "mixed", "unknown version", "pending", "revoked", "conflict", "plain command", "moved before answer", "homophone"]) {
+  "wrong label", "mixed", "unknown version", "pending", "revoked", "conflict", "plain command", "moved before answer", "homophone",
+  "append context", "withdrawn context"]) {
   it("keeps a spoken project selection bound to its opening and one question: " + scenario, async () => {
     const selection = projectSelection();
     const kelvin = scenario.endsWith("Kelvin sign");
@@ -293,6 +294,15 @@ for (const scenario of ["select", "trên nhánh", "chi nhánh", "superseded", "e
       : scenario === "plain command" ? "Open settings." : selectedEdit;
     const words = [text, "chọn số hai", "Open settings."];
     const adapter = new FixtureLiveAdapter({ words: () => words.shift() });
+    const contexts: string[] = [];
+    const appends = scenario.endsWith(" context");
+    if (appends) Object.assign(adapter, { context: {
+      mode: "append" as const,
+      apply: async (update: { revision: number; items: unknown[] }) => {
+        contexts.push(JSON.stringify(update.items));
+        return { revision: update.revision };
+      },
+    } });
     const server = createServer();
     let time = Date.now();
     let connects = 0;
@@ -305,6 +315,7 @@ for (const scenario of ["select", "trên nhánh", "chi nhánh", "superseded", "e
     const gateway = attachVoiceGateway({
       services, server, credential: () => "fixture", now: () => instantSchema.parse(new Date(time).toISOString()),
       createAdapter: () => { connects++; return adapter; },
+      ...(appends && { contextBudget: { debounceMs: 5, refreshMs: 20 } }),
       onRecognition: (entry) => recognitions.push(entry),
       ...(scenario === "dedicated Kelvin sign" && {
         createRecognizer: () => new GeminiTranscribeLiveAdapter({
@@ -394,7 +405,7 @@ for (const scenario of ["select", "trên nhánh", "chi nhánh", "superseded", "e
         expect(JSON.stringify(frames)).not.toMatch(/account\.ts|legacy\.ts|private narration/u);
         return;
       }
-      if (["select", "trên nhánh", "chi nhánh", "homophone", "moved before answer"].includes(scenario)) {
+      if (["select", "trên nhánh", "chi nhánh", "homophone", "moved before answer"].includes(scenario) || appends) {
         expect(questions()[0]?.prompt).toContain("Atlas");
         expect(questions()[0]?.prompt).toContain("dev");
         await expect.poll(local, response).toContain("1. getUserId, account.ts. 2. getUserID, legacy.ts");
@@ -416,6 +427,18 @@ for (const scenario of ["select", "trên nhánh", "chi nhánh", "superseded", "e
         speak();
         await expect.poll(() => questions().length, response).toBe(0);
         expect(JSON.stringify(messagesSince(services.runtime.db, conversationId, 0).at(-1))).toContain("legacy.ts");
+        if (appends) {
+          // The spent pin is not lost access: the session stays open and still names the project.
+          await new Promise((resolve) => setTimeout(resolve, 80));
+          expect(frame("denied")).toBeUndefined();
+          expect(contexts.at(-1)).toContain(selection.projectId);
+          if (scenario === "withdrawn context") {
+            services.projects.roots = () => [];
+            await expect.poll(() => frame("denied")?.["code"], response).toBe("VOICE_CONTEXT_CHANGED");
+            expect(turns).toEqual([text]);
+            return;
+          }
+        }
         speak();
         await expect.poll(() => frame("denied")?.["code"], response).toBe("VOICE_PROJECT_UNAVAILABLE");
       } else {
