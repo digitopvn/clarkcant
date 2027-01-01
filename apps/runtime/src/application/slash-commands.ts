@@ -1,4 +1,5 @@
 import {
+  type PersistentIntent,
   type AppIntentDecision,
   type ChangelogCard,
   type CommandCard,
@@ -615,6 +616,24 @@ const RUN_WORDS: Record<IntentRun["state"], { vi: string; en: string }> = {
   failed: { vi: "không xong", en: "failed" },
 };
 
+const DELIVERY_WORDS = {
+  succeeded: { vi: "kết quả xong", en: "successes" },
+  report: { vi: "báo cáo", en: "reports" },
+} as const;
+
+/** The run time limit and the Inbox narrowing kept on an automation, in words. */
+function limitWords(intent: PersistentIntent, locale: Locale, say: Say): string[] {
+  const limit = intent.do.kind === "task" ? intent.envelope?.budget?.maxWallClockMs : undefined;
+  const inbox = intent.envelope?.deliveryTargets?.find((target) => target.kind === "inbox");
+  // Failures and questions always reach the Inbox, so they are said whatever was chosen.
+  const chosen = (["succeeded", "report"] as const).filter((on) => inbox?.on.includes(on)).map((on) => DELIVERY_WORDS[on][locale]);
+  const kept = new Intl.ListFormat(locale, { type: "conjunction" }).format([...chosen, say("lỗi", "failures"), say("câu hỏi", "questions")]);
+  return [
+    ...(limit === undefined ? [] : [say(`Mỗi lượt dừng sau ${String(limit / 60_000)} phút`, `Each run stops after ${String(limit / 60_000)} min`)]),
+    ...(inbox === undefined ? [] : [say(`Hộp thư chỉ nhận ${kept}`, `Inbox gets only ${kept}`)]),
+  ];
+}
+
 /** `/automations`: what happens on its own, what each last did, and pause, resume or remove. */
 function automationsAnswer(services: SlashServices, currentId: string, locale: Locale, say: Say, card: CardOf): SlashCommandAnswer {
   const { db } = services.runtime;
@@ -625,6 +644,8 @@ function automationsAnswer(services: SlashServices, currentId: string, locale: L
   const rows: Row[] = listed.slice(0, 60).map(({ intent, recentRuns }) => {
     const paused = intent.state === "paused";
     const last = recentRuns[0];
+    // A schedule with no time left, whose last run is no longer waiting, has nothing to pause.
+    const over = !paused && intent.schedule !== undefined && intent.nextFireAt === undefined && last !== undefined && last.state !== "pending";
     const state = paused ? ("active" as const) : ("paused" as const);
     // A scheduled project edit resumes only while the message that asked for it can still be read as the owner's.
     const resumable = intent.localProjectRequest === undefined ||
@@ -649,10 +670,10 @@ function automationsAnswer(services: SlashServices, currentId: string, locale: L
     return {
       rowId: intent.intentId,
       label: clip(intent.summary, 300),
-      note: clip([...when, lastRun, ...(resumable ? [] : [why])].join(" · "), 500),
-      badge: paused ? { text: say("tạm dừng", "paused"), tone: "warning" } : { text: say("đang bật", "on"), tone: "success" },
+      note: clip([...when, ...limitWords(intent, locale, say), lastRun, ...(resumable ? [] : [why])].join(" · "), 500),
+      badge: paused ? { text: say("tạm dừng", "paused"), tone: "warning" } : over ? { text: say("đã xong", "finished"), tone: "neutral" } : { text: say("đang bật", "on"), tone: "success" },
       actions: [
-        ...(paused && !resumable
+        ...(over || (paused && !resumable)
           ? []
           : [{ actionId: "toggle", label: paused ? say("Chạy lại", "Resume") : say("Tạm dừng", "Pause"), tone: "primary" as const, action: { kind: "set-automation" as const, intentId: intent.intentId, state, ...(resumable ? {} : { resumable: false as const }) } }]),
         { actionId: "remove", label: say("Xoá", "Remove"), tone: "danger", action: { kind: "set-automation", intentId: intent.intentId, state: "removed" } },

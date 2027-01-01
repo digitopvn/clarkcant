@@ -11,6 +11,8 @@ import { messagesSince } from "@clarkcant/storage";
 
 import { type ProviderAuthPort, ProviderSignIns, providerAuthPort } from "../src/application/provider-sign-in.ts";
 import { createWidgetDevSessions } from "../src/application/widget-dev-sessions.ts";
+import { startAutomationService } from "../src/automation-service.ts";
+import { instantWords, scheduleWords } from "../src/schedule-words.ts";
 import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 
@@ -582,5 +584,45 @@ describe("/automations says when each one runs", () => {
     expect(notes).toContain("Every week on Monday and Friday at 09:00 (Indochina Time, GMT+7)");
     expect(notes).toContain("Every 2 hours");
     expect(notes).toContain("Next run: Fri, Oct 9, 2026, 09:00 (Indochina Time, GMT+7)");
+  });
+});
+
+describe("/automations says what limits each one", () => {
+  it("shows the run time limit and the Inbox choice, and stops calling a finished reminder on", async () => {
+    const conversationId = await createConversation("giới hạn");
+    const principalId = services.runtime.identity.ownerPrincipalId;
+    let count = 0;
+    const deps = { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: () => AT as never, newId: (prefix: string) => `${prefix}_limit_${String(++count)}` };
+    const made = (input: object) => {
+      const result = createAutomation(deps, { principalId, conversationId, ...input } as never);
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+    };
+    made({
+      summary: "Dọn thư mục", schedule: { everyMinutes: 60 }, maxWallClockMs: 5 * 60_000, inboxDelivery: ["succeeded"],
+      do: { kind: "task", goal: "tidy", resources: [{ kind: "folder", path: tmpdir(), access: "read" }], allowedCategories: ["read"] },
+    });
+    const at = new Date(Date.parse(AT) + 60_000).toISOString();
+    made({ summary: "Nhắc một lần", schedule: { at }, do: { kind: "remind", message: "x" } });
+
+    const later = new Date(Date.parse(AT) + 120_000).toISOString();
+    const service = startAutomationService(services, { intervalMs: 3_600_000, now: () => later as never });
+    service.tick();
+    service.stop();
+
+    writeRegisteredPreference({ db: services.runtime.db, now: () => AT as never }, { principalId, key: "experience.language", value: "en", source: "user" });
+    const rows = (await command(conversationId, "/automations")).card?.rows ?? [];
+    const task = rows.find((row) => row.label === "Dọn thư mục");
+    expect(task?.note).toContain("Each run stops after 5 min");
+    expect(task?.note).toContain("Inbox gets only successes, failures, and questions");
+    const reminder = rows.find((row) => row.label === "Nhắc một lần");
+    expect(reminder?.badge?.text).toBe("finished");
+    expect(reminder?.actions?.map((action) => action.actionId)).toEqual(["remove"]);
+  });
+
+  it("names UTC once", () => {
+    expect(instantWords(AT, "UTC", "en")).toMatch(/\(UTC\)$/u);
+    expect(scheduleWords({ calendar: { rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0", timezone: "Etc/UTC" } } as never, "vi", "UTC", AT))
+      .toContain("(UTC)");
+    expect(instantWords(AT, "Etc/GMT-7", "en")).toMatch(/\(GMT\+7\)$/u);
   });
 });
