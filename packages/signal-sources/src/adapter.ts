@@ -110,6 +110,8 @@ export function verifySha256Signature(
   secret: string,
   headerName: string,
   prefix = "sha256=",
+  /** What the sender signed ahead of the body, such as its timestamp. */
+  signedBefore = "",
 ): VerifyResult {
   if (secret === "") return { ok: false, reason: "no webhook secret is set" };
   if (signatureHeader === undefined || !signatureHeader.startsWith(prefix)) {
@@ -117,7 +119,7 @@ export function verifySha256Signature(
   }
   const presentedHex = signatureHeader.slice(prefix.length).trim();
   if (!/^[0-9a-fA-F]{64}$/.test(presentedHex)) return { ok: false, reason: "the signature is not a SHA-256 digest" };
-  const expected = createHmac("sha256", secret).update(rawBody).digest();
+  const expected = createHmac("sha256", secret).update(signedBefore).update(rawBody).digest();
   const presented = Buffer.from(presentedHex, "hex");
   if (presented.length !== expected.length || !timingSafeEqual(presented, expected)) {
     return { ok: false, reason: "the signature does not match" };

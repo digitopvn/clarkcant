@@ -1,4 +1,9 @@
-import { SIGNAL_SOURCE_VALUE_MAX, signalInputSchema, type SignalInput, type SignalSourceDocument } from "@clarkcant/contracts";
+import {
+  SIGNAL_SOURCE_TIMESTAMP_TOLERANCE_SECONDS,
+  SIGNAL_SOURCE_VALUE_MAX,
+  signalInputSchema, type SignalInput,
+  type SignalSourceDocument,
+} from "@clarkcant/contracts";
 
 import { type SignalSourceAdapter, headerValue, verifySha256Signature } from "./adapter.ts";
 
@@ -72,12 +77,29 @@ function identifier(body: unknown, path: string): string | undefined {
   return value !== undefined && IDENTIFIER.test(String(value)) ? String(value) : undefined;
 }
 
-export function createDeclaredAdapter(source: DeclaredSource): SignalSourceAdapter {
+export function createDeclaredAdapter(source: DeclaredSource, clock: () => string = () => new Date().toISOString()): SignalSourceAdapter {
   const { verify, event } = source.document;
   return {
     provider: PACKAGE_PROVIDER,
     verify(delivery, secret) {
-      return verifySha256Signature(delivery.rawBody, headerValue(delivery.headers, verify.header), secret, verify.header, verify.prefix);
+      const signature = headerValue(delivery.headers, verify.header);
+      const { timestamp } = verify;
+      if (timestamp === undefined) return verifySha256Signature(delivery.rawBody, signature, secret, verify.header, verify.prefix);
+      const sentAt = headerValue(delivery.headers, timestamp.header)?.trim() ?? "";
+      if (!/^\d{1,12}$/.test(sentAt)) return { ok: false, reason: `the delivery carries no ${timestamp.header} in Unix seconds` };
+      const signed = verifySha256Signature(
+        delivery.rawBody,
+        signature,
+        secret,
+        verify.header,
+        verify.prefix,
+        `${timestamp.signedPrefix}${sentAt}${timestamp.separator}`,
+      );
+      // The time is judged only once it is known to be the sender's own.
+      if (!signed.ok) return signed;
+      return Math.abs(Date.parse(clock()) / 1000 - Number(sentAt)) <= SIGNAL_SOURCE_TIMESTAMP_TOLERANCE_SECONDS
+        ? signed
+        : { ok: false, reason: "the delivery's time is too far from this node's clock" };
     },
     normalize(delivery, context) {
       let body: unknown;

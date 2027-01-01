@@ -58,7 +58,7 @@ export function handlePackageSignalRoute(deps: PackageSignalRouteDeps): GatewayR
   ).find((candidate) => candidate.facetId === facetId);
   if (source === undefined) return unknown();
 
-  const adapter = createDeclaredAdapter(source);
+  const adapter = createDeclaredAdapter(source, deps.at);
   const delivery: SourceDelivery = { headers: request.headers, rawBody: request.rawBody ?? Buffer.from(request.body, "utf8") };
   // The secret goes from the store into the comparison and nowhere else; the package never holds it.
   const checked = createSecretBroker({ db: runtime.db, principalId: runtime.identity.ownerPrincipalId, now }).withSecret(
