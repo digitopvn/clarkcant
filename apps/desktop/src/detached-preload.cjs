@@ -140,6 +140,10 @@ contextBridge.exposeInMainWorld("clarkcantDetached", {
   reportPerform(answer) {
     return ipcRenderer.invoke("detached:perform.report", answer);
   },
+  /** Asks for a window this tall for what the widget shows. The host bounds it, and a size the person chose stays. */
+  resize(height) {
+    return ipcRenderer.invoke("detached:resize", height);
+  },
   /**
    * Hands the instance back to the window that owns the conversation.
    *

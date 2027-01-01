@@ -61,6 +61,8 @@ export interface DetachedBridge {
     framePress?: string;
   }): Promise<{ ok: boolean; result?: unknown; refused?: string; code?: string; details?: Record<string, unknown> }>;
   release(): Promise<{ ok: boolean }>;
+  /** Asks the host for a window this tall. Absent on a shell that cannot fit its window. */
+  resize?(height: number): Promise<unknown>;
   onAppearance?(listener: (snapshot: unknown) => void): () => void;
   /*
    * The relays a widget in its own frame needs. Optional in the type because a composition needs none of them; a window
@@ -212,6 +214,7 @@ function DetachedFrame({ bridge, instanceRef, title }: { bridge: DetachedBridge;
       release={() => void bridge.release()}
       reload={() => void load()}
       renewUrl={renewUrl}
+      {...(bridge.resize === undefined ? {} : { fit: (height: number) => void bridge.resize?.(height) })}
     />
   );
 }
@@ -230,6 +233,7 @@ export function DetachedFrameView({
   release,
   reload,
   renewUrl,
+  fit,
 }: {
   relays: DetachedFrameBridge | undefined;
   instanceRef: string;
@@ -239,6 +243,8 @@ export function DetachedFrameView({
   release: () => void;
   reload: () => void;
   renewUrl: () => Promise<FrameSource>;
+  /** Asks the host for a window as tall as what is drawn here. */
+  fit?: (height: number) => void;
 }): ReactElement {
   const t = useT();
   const devClient = useMemo(() => (relays === undefined ? undefined : detachedDevStatusClient(relays)), [relays]);
@@ -303,6 +309,13 @@ export function DetachedFrameView({
           reload={reload}
           renewUrl={renewUrl}
           focus={() => main.current?.focus()}
+          {...(fit === undefined ? {} : {
+            // After the frame has its new height on screen, so what is measured is what the window has to hold.
+            resize: () => requestAnimationFrame(() => {
+              const drawn = main.current?.getBoundingClientRect();
+              if (drawn !== undefined) fit(Math.ceil(drawn.bottom + window.scrollY + Number.parseFloat(getComputedStyle(document.body).marginBottom || "0")));
+            }),
+          })}
         />
       )}
     </main>
@@ -324,6 +337,7 @@ function DetachedWidgetFrame({
   reload,
   renewUrl,
   focus,
+  resize,
 }: {
   relays: DetachedFrameBridge;
   instanceRef: string;
@@ -333,6 +347,7 @@ function DetachedWidgetFrame({
   reload: () => void;
   renewUrl: () => Promise<FrameSource>;
   focus: () => void;
+  resize?: () => void;
 }): ReactElement {
   const t = useT();
   const files = useMemo(() => detachedArtifactFiles(relays.artifacts), [relays]);
@@ -384,7 +399,7 @@ function DetachedWidgetFrame({
         revision={live.revision}
         chrome={{
           focus,
-          resize: () => undefined,
+          resize: () => resize?.(),
           openExternal: linkHost.open,
         }}
         artifacts={artifactHost.broker}

@@ -103,6 +103,8 @@ export const IPC_CHANNELS = Object.freeze([
   "detached:image.read",
   "detached:intent",
   "detached:release",
+  /* One number, the height the widget asks for; the host bounds it to the display (`detachedHeightFitter`). */
+  "detached:resize",
   "detached:frame.read",
   "detached:state.save",
   "detached:semantic.publish",
