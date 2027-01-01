@@ -56,7 +56,7 @@ export function correctionBesideCommandLimit(text: string): string {
 const WITHOUT_COMMANDS = new Set([
   "ask_user", "request_secret", "remember", "read_memory", "forget_memory", "read_job", "search_history", "read_attachment", "show_view", "edit_view",
   "control_app", "inspect_ui", "set_map_tiles", "show_changelog", "report_feedback", "read_inbox",
-  "find_project", "find_runtime", "find_capabilities", "search_files", "search_directory", "terminal_read", "list_work", "stop_work", "where_is_work",
+  "find_project", "find_runtime", "find_capabilities", "read_agent_runs", "search_files", "search_directory", "terminal_read", "list_work", "stop_work", "where_is_work",
   "draft_readme_images", "capture_project_homepage", "create_automation", "list_automations", "list_peers",
 ]);
 

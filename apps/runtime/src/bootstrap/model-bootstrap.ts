@@ -598,6 +598,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           conversationId: turn.conversationId,
           messageId: turn.messageId?.(),
         }),
+        agentRuns: deps.services,
         /* The card's id has to outlive the turn, so it comes from the node's own id generator. */
         questions: { newId: deps.services().conductor.newId },
         // Terminals opened from this turn belong to its conversation; the card id comes from the node like a question's.

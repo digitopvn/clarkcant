@@ -548,6 +548,7 @@ export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   open_homepage: "Open a site in the browser",
   perform_widget_action: "Do something a widget allows",
   place_widget: "Place a package widget in the conversation",
+  read_agent_runs: "Read what coding agents did",
   read_attachment: "Read an attachment",
   read_context: "Read the context found",
   read_inbox: "Read the inbox",

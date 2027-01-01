@@ -10,6 +10,7 @@ import { remoteMatchesRepository } from "@clarkcant/signal-sources";
 import { allRows, getTask, listProjects } from "@clarkcant/storage";
 
 import { readOriginRemote } from "./automation-service.ts";
+import { pullRequestBodyProblem } from "./core-improvement-pull-request.ts";
 import { readImprovements } from "./improvements.ts";
 import { changesSomethingOutside } from "./preflight.ts";
 import { verifiedLocalCheckout } from "./scheduled-project-scope.ts";
@@ -32,7 +33,7 @@ export interface CoreImprovementTarget {
   repository: string;
 }
 
-const HOW_TO = "Write the pull request with `gh pr create --draft --title '...' --body '...'` (single quotes, no backticks).";
+const HOW_TO = "Write the pull request with `gh pr create --draft --title '...' --body '...'` (single quotes, no backticks). The body needs an `Evidence` section with the hypothesis line and a `Verification` section saying what you ran and what it reported.";
 
 /** Shells and programs that mostly exist to start another, also refused as an argument of a runner. */
 const SHELLS = [
@@ -58,7 +59,7 @@ const GH_READS: Readonly<Record<string, ReadonlySet<string>>> = {
 
 const programOf = (word: string): string => (word.split(/[\\/]/u).pop() ?? "").toLowerCase().replace(/\.(exe|cmd|bat)$/u, "");
 
-/** Whether these are the flags of a draft pull request from this branch to its own repository, carrying the evidence. */
+/** Whether these are the flags of a draft pull request from this branch to its own repository, carrying both sections. */
 function draftWithEvidence(flags: readonly string[], hypothesisId: string): boolean {
   const names: Readonly<Record<string, string>> = { "--title": "title", "-t": "title", "--body": "body", "-b": "body", "--base": "base", "-B": "base" };
   const given = new Map<string, string>();
@@ -75,7 +76,7 @@ function draftWithEvidence(flags: readonly string[], hypothesisId: string): bool
     if (name === undefined || value === undefined || given.has(name)) return false;
     given.set(name, value);
   }
-  return draft && given.get("body")?.includes(hypothesisId) === true;
+  return draft && pullRequestBodyProblem(given.get("body") ?? "", hypothesisId) === undefined;
 }
 
 /**
@@ -133,7 +134,7 @@ function brief(hypothesis: Hypothesis, branch: string): string {
   return [
     `Improve ClarkCant itself (${FEEDBACK_REPOSITORY}) for one recurring weakness. The person chose this one.`,
     "",
-    "Evidence (copy this block into the pull request body):",
+    "Evidence (copy this block, with its `Evidence` heading, into the pull request body):",
     `- hypothesis: ${hypothesis.hypothesisId} (confidence ${hypothesis.confidence})`,
     `- finding: ${hypothesis.finding}`,
     `- suggested change: ${hypothesis.proposedChange}`,
@@ -143,7 +144,7 @@ function brief(hypothesis: Hypothesis, branch: string): string {
     "The suggestion is a lead, not a design: read the repository's instructions and find what ClarkCant can do better.",
     "If no code change in this repository would help, change nothing, say why and stop.",
     "1. Make the change with tests. 2. Run the relevant tests and checks. 3. Commit with a conventional commit message.",
-    `4. Push with \`git push origin HEAD:refs/heads/${branch}\`. 5. ${HOW_TO} The body has the evidence block above, and what you ran and what it reported.`,
+    `4. Push with \`git push origin HEAD:refs/heads/${branch}\`. 5. ${HOW_TO}`,
     "Do not merge, release, tag or push any other branch. A person reviews and merges. If a command is refused, say what is left to do and do not claim a pull request exists.",
   ].join("\n").slice(0, 4000);
 }

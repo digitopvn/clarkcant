@@ -1328,6 +1328,7 @@ export function useBlockActions({
         }),
       ...modelPicker,
       readImprovements,
+      onStartImprovement: (hypothesisId) => void send(`/improvements work ${hypothesisId}`),
     }),
     [
       addFiles,

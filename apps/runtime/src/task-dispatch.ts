@@ -10,6 +10,7 @@ import type {
   EffectCategory,
   Grant,
   Instant,
+  MessageBlock,
   Principal,
   TaskId,
   TaskRecord,
@@ -75,7 +76,11 @@ import { appendAuditEvent, getPeerAllowance, getPersistentIntent, getTask, liveP
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { fitHead } from "./card-text.ts";
+import { GITHUB_TOKEN_SECRET_NAME } from "@clarkcant/signal-sources";
+
+import { commandEnvironment } from "./child-env.ts";
 import { coreImprovementCommandRefusal } from "./core-improvement.ts";
+import { type RunGh, checkPullRequest, pullRequestText } from "./core-improvement-pull-request.ts";
 import { madeReadmeDraft } from "./delegated-inputs.ts";
 import { hostText } from "./host-text.ts";
 import type { BackgroundFallback } from "./model-turn.ts";
@@ -295,6 +300,8 @@ export interface WorkerModelSource {
 
 export interface TaskDispatcherDeps {
   conductor: ConductorDeps;
+  /** How the host asks GitHub whether a core-improvement pull request exists. Absent means the `gh` on this machine. */
+  runGh?: RunGh;
   readmeImages?: ImageDraftHost;
   websiteProjects?: ProjectFinderDeps;
   /** Local project index for timers, explicit edits of a selected symbol, and work given to a coding agent. */
@@ -1943,7 +1950,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
 
       journal((j) => j.taskEnded(job.taskId, outcome.outcome === "succeeded" ? "done" : "failed"));
       const outputs = edit && !verifiedCheckout ? [] : grantedOutputs(result.outputs ?? [], write);
-      settle(job, outcome.outcome, outcome.message, true, outputs, outcome.reason);
+      const checked = improvement === undefined ? undefined : await checkedPullRequest(job.taskId, improvement);
+      settle(job, outcome.outcome, outcome.message, true, outputs, outcome.reason, undefined, checked);
     } catch (cause) {
       // A worker ended by a signal — a person's stop, the wall-clock budget, a crash — rejects rather than returning,
       // so this is the path most stops actually take. It settles the task through the state machine like every
@@ -2180,6 +2188,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     outputs?: readonly TaskOutputFile[],
     reason?: TaskSettledReason,
     draftLocation?: Pick<ManagedWorktree, "path" | "branch">,
+    blocks?: MessageBlock[],
   ): void {
     // Every path reports here straight after `runDispatchedTask` wrote the run's settlement, so from now on nothing this
     // run does can settle the task: an answer to one of its effects has to settle it itself.
@@ -2195,7 +2204,25 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       ran,
       ...(outputs === undefined || outputs.length === 0 ? {} : { outputs }),
       ...(draftLocation === undefined ? {} : { draftLocation }),
+      ...(blocks === undefined ? {} : { blocks }),
     });
+  }
+
+  /** What GitHub says about the pull request a core-improvement run was to open, as a line under its report. */
+  async function checkedPullRequest(taskId: string, improvement: { hypothesisId: string; repository: string }): Promise<MessageBlock[]> {
+    const branch = managedBranchFor(taskId);
+    // The person's GitHub token when they gave `gh` one, through the broker that records the use; else `gh`'s own sign-in.
+    const token = deps.commandDeps?.()?.broker?.environmentFor({ name: GITHUB_TOKEN_SECRET_NAME, consumer: "command:gh" }, "GH_TOKEN");
+    const check = await checkPullRequest({
+      repository: improvement.repository,
+      branch,
+      hypothesisId: improvement.hypothesisId,
+      env: commandEnvironment(token?.ok === true ? token.env : {}),
+      ...(deps.runGh === undefined ? {} : { run: deps.runGh }),
+    });
+    const principalId = deps.ownerPrincipalId?.();
+    const locale = principalId === undefined ? "vi" : preferredAppIntentLocale({ db: deps.conductor.db, now: at }, principalId) ?? "vi";
+    return [{ type: "text", format: "plain", content: pullRequestText(check, branch, locale), streaming: false }];
   }
 
   return {

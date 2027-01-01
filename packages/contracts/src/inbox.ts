@@ -501,6 +501,16 @@ export const waitingItemSchema = z.discriminatedUnion("kind", [
     /** The parts the listing declares that installing will not load (`UNLOADED_FACET_KINDS`). Absent when none. */
     notLoaded: z.array(z.enum(UNLOADED_FACET_KINDS)).min(1).optional(),
     /**
+     * The event sources the package declares, by name, read from its own files: what it can tell Clark about once the
+     * person sets a source up. Absent when it declares none, or when this node has no bytes to read them from yet.
+     */
+    eventSources: z
+      .array(z.strictObject({ name: z.string().min(1).max(80), events: z.array(z.string().min(1).max(40)).min(1).max(32) }))
+      .min(1)
+      .optional(),
+    /** The listing declares event sources whose names could not be read before installing. */
+    eventSourcesUnnamed: z.literal(true).optional(),
+    /**
      * Set when the question is about turning on parts of the installed version that its install left out: what they are
      * and reach. `riskTier` then counts their lane too.
      */

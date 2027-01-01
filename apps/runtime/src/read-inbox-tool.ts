@@ -144,6 +144,8 @@ function describeWaiting(item: WaitingItem): string {
       return (
         `install approval for ${oneLine(item.displayName, BODY_REPORTED)} (${item.packageId}@${item.version}, ${item.riskTier})` +
         ` - only the user can approve or deny it, in the inbox (expires ${item.expiresAt})` +
+        (item.eventSources === undefined ? "" : `; its event sources: ${item.eventSources.map((source) => `${source.name} (${source.events.join(", ")})`).join("; ")}`) +
+        (item.eventSourcesUnnamed === undefined ? "" : "; it declares event sources that can be named once installed") +
         (item.notLoaded === undefined ? "" : `; installing it will not load its ${item.notLoaded.join(", ")}`)
       );
     case "question":

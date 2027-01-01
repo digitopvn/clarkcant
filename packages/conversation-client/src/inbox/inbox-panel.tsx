@@ -1434,6 +1434,18 @@ export function InboxPanel({
                               <PackageReach reach={item.reach} />
                               {/* For an update: what this version adds to or drops from what the installed one reaches. */}
                               <PackageReachChange change={item.reachChange} />
+                              {/* What the package can tell Clark about, by the sources' own names. */}
+                              {item.eventSources === undefined ? null : (
+                                <p style={{ margin: 0, overflowWrap: "anywhere" }} data-inbox-install-events="named">
+                                  {t("inbox.install.events").replace(
+                                    "{sources}",
+                                    item.eventSources.map((source) => `${source.name} (${source.events.join(", ")})`).join("; "),
+                                  )}
+                                </p>
+                              )}
+                              {item.eventSourcesUnnamed === undefined ? null : (
+                                <p style={{ margin: 0 }} data-inbox-install-events="unnamed">{t("inbox.install.eventsUnnamed")}</p>
+                              )}
                               <UnloadedPartsNote kinds={item.notLoaded} />
                               <NewPartsNote parts={item.newParts} />
                               {/* What the listing says that this node does not read, so the question does not pass for all of it. */}

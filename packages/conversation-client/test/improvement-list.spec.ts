@@ -20,6 +20,19 @@ describe("ImprovementListView", () => {
     expect(html).not.toContain("<button");
   });
 
+  it("offers Start on each finding where the card can act", () => {
+    const html = renderToStaticMarkup(createElement(ImprovementListView, {
+      t: (key) => key,
+      answer: {
+        version: 1, checkedAt: "2026-12-31T00:00:00.000Z" as never, windowDays: 30,
+        hypotheses: [{ hypothesisId: "a", finding: "Found this", proposedChange: "Try that" } as never],
+      },
+      onStart: () => undefined,
+    }));
+    expect(html).toContain("commandCard.improvements.start");
+    expect(html).not.toContain("/improvements work");
+  });
+
   it("says when it could not read, and when there is nothing", () => {
     expect(draw("failed")).toContain("commandCard.improvements.failed");
     expect(draw({ version: 1, checkedAt: "2026-12-31T00:00:00.000Z" as never, windowDays: 30, hypotheses: [] })).toContain(

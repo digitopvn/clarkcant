@@ -1622,7 +1622,9 @@ quyền quyết định. Tạm dừng hoặc gỡ automation sẽ rút grant ri�
 bên gửi grant mới gửi được message này. Giới hạn thời gian cho mỗi lần chạy, đặt khi tạo automation
 (`maxMinutesPerRun`), đi theo grant dưới dạng `budget.maxWallClockMs`, và bên nhận dừng lần chạy khi hết thời gian;
 `maxRuns` và `maxTokens` của grant cũng được giữ theo cách đó. Automation dạng task chạy trên chính node này cũng nhận
-giới hạn đó: nó được giữ trong envelope của intent, đặt lên task của mỗi lần chạy, và worker bị dừng khi hết thời gian.
+giới hạn đó: nó được giữ trong envelope của intent, đặt lên task của mỗi lần chạy, và worker bị dừng khi hết thời gian. Giới
+hạn token mỗi lần chạy (`maxTokensPerRun`, từ 1.000 đến 10.000.000) được giữ theo cùng cách và đi theo dưới dạng
+`budget.maxTokens`; lần chạy vượt quá bị dừng và không được chấp nhận.
 
 Một tin nhắn có thể mang theo những gì người dùng chọn sau `/` hoặc `@` trong ô soạn tin dưới dạng `references`:
 `{ "version": 1, "items": [...] }`, tối đa 8 mục, mỗi mục là một trong `skill { skillId, source, revision }`,
