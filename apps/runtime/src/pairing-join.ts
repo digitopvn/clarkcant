@@ -73,7 +73,8 @@ export async function joinWithCode(
   } catch {
     return refuse("CODE_UNREADABLE", "the address in that code is not one a machine can be reached at");
   }
-  if (heldByAnotherKey(deps.db, invite.issuerNodeId, (held) => held.fingerprint === invite.fingerprint)) {
+  // A code proves no key, so under the id of a machine still trusted none is taken, whatever fingerprint it names.
+  if (heldByAnotherKey(deps.db, invite.issuerNodeId, () => false)) {
     return refuse("NODE_ID_TAKEN", NODE_ID_TAKEN_MESSAGE);
   }
   const own = readOwnEndpoint(input.endpoint, theirs);

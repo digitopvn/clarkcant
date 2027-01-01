@@ -275,7 +275,7 @@ mục dữ liệu.
 - Trình duyệt đã đăng nhập làm được những gì bạn làm được trong Clark, kể cả terminal và lệnh, nên đọc được mọi tệp mà tài
   khoản chạy node đọc được. Đăng xuất nó không lấy lại được những gì nó đã đọc. Nếu từng có người lạ đăng nhập, hãy ngừng
   ghép đôi với các máy khác, dừng node, thay giá trị `localToken` trong `<data-dir>/identity.json` bằng một chuỗi ngẫu
-  nhiên dài khác và xoá dòng `privateKey` (khoá thiết bị, node sẽ tạo khoá mới thay thế), khởi động lại rồi ghép đôi lại
+  nhiên dài khác và xoá mục `privateKey` cùng dấu phẩy để tệp vẫn là JSON hợp lệ (khoá thiết bị, node sẽ tạo khoá mới thay thế), khởi động lại rồi ghép đôi lại
   các máy khác của bạn. Sau đó thay cả những khoá khác được giữ trên máy đó.
 - Ở địa chỉ `http://`, trình duyệt gửi phiên đăng nhập tới mọi web server dưới cùng tên máy, bất kể cổng nào. Trong trình
   duyệt đó, đừng mở phần mềm bạn không tin ở cùng `localhost`, `127.0.0.1` hay địa chỉ của máy chủ.

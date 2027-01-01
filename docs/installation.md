@@ -276,7 +276,8 @@ cannot read the data directory.
 - A signed-in browser can do what you can do in Clark, terminals and commands included, so it can read any file the
   node's own account can. Signing it out does not take back what it has read. If a stranger was signed in, also end the
   pairing with your other computers, stop the node, replace the value of `localToken` in `<data-dir>/identity.json` with a
-  new long random one and delete its `privateKey` line (the device key, which a new one then replaces), start it again and
+  new long random one and remove its `privateKey` entry, comma included, so the file stays valid JSON (the device key, which
+  a new one then replaces), start it again and
   pair your other computers again. Then replace any other keys kept on that computer.
 - At an `http://` address, your browser sends its sign-in to every web server under the same name, whatever the port. Don't
   open software you don't trust at the same `localhost`, `127.0.0.1` or server address in that browser.
