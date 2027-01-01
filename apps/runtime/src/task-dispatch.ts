@@ -2097,7 +2097,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
 
   /** What the task committed stays on its branch; a worktree with uncommitted changes is kept and said so. */
   async function takeAwayWorktrees(taskId: string, conversationId: string, worktrees: readonly ManagedWorktree[]): Promise<void> {
-    const origin = getTask(deps.conductor.db, taskId)?.origin;
+    // The worktrees still have to go when the database closed under the run.
+    const origin = deps.conductor.db.isOpen ? getTask(deps.conductor.db, taskId)?.origin : undefined;
     for (const worktree of worktrees) {
       // The pull request's description is the host's own arrangement, not work left uncommitted.
       if (origin?.kind === "interactive" && origin.coreImprovement !== undefined) {
