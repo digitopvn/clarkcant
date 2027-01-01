@@ -347,6 +347,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       guard: nodeOperationGuard(() => deps.services.projects),
       workerModel,
       codingAgents,
+      dataDir: deps.services.runtime.dataDir,
       projectRoots: () => deps.services.projects.roots(),
       ownedRoots: () =>
         ownedResources([...deps.services.projects.roots(), deps.services.runtime.dataDir, process.cwd()]).roots,

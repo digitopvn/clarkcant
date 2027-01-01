@@ -942,12 +942,11 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
       await tools(a, onA)("create_automation", {
         summary: "Ghi chú",
         topic: "local.note.requested",
-        action: "task",
-        goal: "Write notes.md.",
-        folders: [{ path: a.root, access: "write" }],
+        action: "remind",
+        message: "Write notes.",
         maxMinutesPerRun: 5,
       }),
-    ).toContain("maxMinutesPerRun is for a task another node runs");
+    ).toContain("maxMinutesPerRun is for a task");
     expect(
       await tools(a, onA)("create_automation", {
         summary: "Ghi chú trên laptop",
