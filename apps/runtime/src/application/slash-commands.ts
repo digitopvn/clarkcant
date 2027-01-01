@@ -323,7 +323,7 @@ async function terminalAnswer(
 /** The rows of `/policy` that say which mode is in force, and offer the other two to the person's press. */
 function modeRows(services: SlashServices, say: Say): CommandCard["rows"] {
   const now = readExecutionPolicy(
-    { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: services.conductor.now },
+    { db: services.runtime.db, now: services.conductor.now },
     services.runtime.identity.ownerPrincipalId,
   ).mode;
   const modes = [

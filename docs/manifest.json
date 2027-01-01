@@ -130,13 +130,13 @@
     },
     {
       "path": "system-architecture.md",
-      "bytes": 222051,
-      "sha256": "b41a4b6ebcb7700c01425892f77dd31cee8a7cdac9fc02ed752d018fb4c61ba4"
+      "bytes": 222262,
+      "sha256": "5500c87ef11c35c2180f49f2118306a6f2e02e7a29c2797dd5473da71f3e1c59"
     },
     {
       "path": "system-architecture.vi.md",
-      "bytes": 272847,
-      "sha256": "7083a29e525d4c3a9f155db5cf1860bedb9c878b0469817b67c04fb75f25a4b4"
+      "bytes": 273132,
+      "sha256": "5be0401a273fec350ce1d82ae2a824afa447a75a6b707ed82b8007e92761cf2b"
     },
     {
       "path": "widget-development.md",
@@ -180,13 +180,13 @@
     },
     {
       "path": "realtime-protocol.md",
-      "bytes": 5374,
-      "sha256": "366943a28e41748c8adff19baf1de38aba91e67d163c73e92d0a74732e6d6ff4"
+      "bytes": 7044,
+      "sha256": "219366837e6ba2fb2ba25c88859f2060165227a7beda4348a00698b41db7afbd"
     },
     {
       "path": "realtime-protocol.vi.md",
-      "bytes": 6670,
-      "sha256": "44d6f62306c1cd3ebe720fc35acc41dbcf968e85849fe6cc1db114d700b22415"
+      "bytes": 8715,
+      "sha256": "c9b55cb1f972521a6ab14c0e96e7d2475c62867d70bd32bdf66a52284c14e2bf"
     }
   ]
 }

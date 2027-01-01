@@ -16,7 +16,7 @@ import { interactionDepsFor } from "../gateway.ts";
 import { nodeOperationGuard } from "../operation-guard.ts";
 import { type InteractionDeps } from "../interactions.ts";
 import { createModelCatalogue, type ModelTurn, type ViewDescriptor } from "../model-turn.ts";
-import { nodeAllowedDataClasses, nodeConditionalInstructions, nodeHasLocalModel, nodeModelForDataClass, workerModelCandidates } from "./model-bootstrap.ts";
+import { nodeAllowedDataClasses, nodeConditionalInstructions, nodeModelForDataClass, workerModelCandidates } from "./model-bootstrap.ts";
 import { type CommandToolDeps } from "../node-tools.ts";
 import { executionScopesOf, workFoldersOf } from "../execution-scope.ts";
 import { ownedResources } from "../preflight.ts";
@@ -361,7 +361,6 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
         contextPlannerFromEnv(process.env) === "off" ? undefined : contextBundlesFor(deps.services.runtime.db),
       // Narrowed to the model the worker launched on, so retrieved context above what it may receive is never offered.
       allowedDataClasses: (model) => nodeAllowedDataClasses(deps.services, model),
-      hasLocalModel: (dataClass) => nodeHasLocalModel(deps.services, dataClass),
       // Project guidance for the folders a task is given, read by the same reader the conversation's turns use.
       conditionalInstructions: () => nodeConditionalInstructions(process.env, deps.services),
       // A task that changes a repository works in a worktree kept here, never in the person's own tree.

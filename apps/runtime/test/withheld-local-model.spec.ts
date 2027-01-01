@@ -30,7 +30,7 @@ describe("a withheld result and a model on this machine", () => {
         throw new Error("unreadable");
       },
     });
-    const answer = guard({ text: "key sk-ant-api03-" + "A".repeat(90) });
+    const answer = guard({ tool: "read", text: "key sk-ant-api03-" + "A".repeat(90) });
     expect(answer).toMatchObject({ withheld: true });
     expect(JSON.stringify(answer)).not.toMatch(/on this machine/u);
   });

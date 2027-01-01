@@ -468,3 +468,30 @@ describe("a click on the page's own controls", () => {
   });
 });
 
+describe("what the page carries out before the node has answered", () => {
+  it("never includes an intent the node may ask the person to confirm", () => {
+    for (const kind of INTENTS_RUN_AT_ONCE) expect(CONFIRMATION_REQUIRED_KINDS.includes(kind), kind).toBe(false);
+    for (const kind of APP_INTENT_KINDS) {
+      if (CONFIRMATION_REQUIRED_KINDS.includes(kind)) expect(runsAtOnce(kind), kind).toBe(false);
+    }
+  });
+
+  it("is /new among the typed commands, the same intent as the logo, and nothing else", () => {
+    expect(typedCommandRunAtOnce({ command: "new", argument: "" })).toBe("nav.home");
+    const others = SLASH_COMMANDS.filter((command) => command !== "new");
+    for (const command of others) expect(typedCommandRunAtOnce({ command, argument: "" }), command).toBeUndefined();
+    expect(typedCommandRunAtOnce(undefined)).toBeUndefined();
+  });
+
+  it("reads a typed command through the node's own copy of what it stands for, whatever follows it", () => {
+    for (const command of SLASH_COMMANDS) {
+      const shared = SLASH_COMMAND_INTENTS[command];
+      for (const argument of ["", "background", "a title"]) {
+        const atOnce = typedCommandRunAtOnce({ command, argument });
+        // Never a command the shared reading does not map, and never to another intent than the one it maps to.
+        if (atOnce !== undefined) expect(atOnce, `/${command} ${argument}`).toBe(shared);
+        if (shared !== undefined && runsAtOnce(shared)) expect(atOnce, `/${command} ${argument}`).toBe(shared);
+      }
+    }
+  });
+});
