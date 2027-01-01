@@ -22,7 +22,7 @@ import {
 } from "@clarkcant/contracts";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import { listAutomations, listPermissionGrants, readThinkingLevel, writeRegisteredPreference } from "@clarkcant/core";
+import { listAutomations, listPermissionGrants, readExecutionPolicy, readThinkingLevel, writeRegisteredPreference } from "@clarkcant/core";
 import { appendAuditEvent, getConversation, getTask, listConversations, listProjects } from "@clarkcant/storage";
 
 import { type PageNow, preferredAppIntentLocale } from "../app-intents.ts";
@@ -320,9 +320,40 @@ async function terminalAnswer(
   return { text: say("Đã mở terminal trong cuộc trò chuyện.", "Opened a terminal in the conversation."), extraBlocks: [card as MessageBlock] };
 }
 
+/** The rows of `/policy` that say which mode is in force, and offer the other two to the person's press. */
+function modeRows(services: SlashServices, say: Say): CommandCard["rows"] {
+  const policy = readExecutionPolicy(
+    { db: services.runtime.db, now: services.conductor.now },
+    services.runtime.identity.ownerPrincipalId,
+  );
+  // While everything is refused no mode decides anything, so none is shown as in force and none is offered.
+  if (policy.prohibition === "all") {
+    return [{
+      rowId: "mode-deny",
+      label: say("Từ chối mọi việc đang bật", "Deny everything is on"),
+      note: say("Mọi việc có tác động đều bị từ chối. Tắt trong Cài đặt → Kiểm soát.", "Every effect is refused. Turn it off in Settings → Control."),
+      current: true,
+      actions: [],
+    }];
+  }
+  const modes = [
+    ["autonomous", say("Tự chủ", "Autonomous"), say("Làm luôn; chỉ hỏi khi có rủi ro đáng kể.", "Acts; asks only when a risk is material.")],
+    ["guarded", say("Có rào chắn", "Guarded"), say("Rào chắn xem xét trước những loại việc bạn đã chọn.", "Guardrails judge the classes you chose first.")],
+    ["ask", say("Hỏi trước", "Ask first"), say("Hỏi bạn trước mỗi việc có tác động.", "Asks you before every effect.")],
+  ] as const;
+  return modes.map(([mode, label, note]) => ({
+    rowId: `mode-${mode}`,
+    label,
+    note,
+    ...(mode === policy.mode
+      ? { current: true, actions: [] }
+      : { actions: [{ actionId: "switch", label: say("Chuyển", "Switch"), tone: "neutral" as const, action: { kind: "set-execution-mode" as const, mode } }] }),
+  }));
+}
+
 /**
- * `/policy`: the permissions remembered for the person, each revoked with a press. Nothing is granted from here: a
- * permission is only ever remembered from the approval card of the effect it covers.
+ * `/policy`: the mode in force, switched with a press, and the permissions remembered for the person, each revoked with
+ * a press. Nothing is granted from here: a permission is only ever remembered from the approval card of its effect.
  */
 function policyAnswer(services: SlashServices, at: () => Instant, say: Say, card: CardOf): SlashCommandAnswer {
   const grants = listPermissionGrants(services.runtime.db, services.runtime.identity.ownerPrincipalId, at());
@@ -330,21 +361,25 @@ function policyAnswer(services: SlashServices, at: () => Instant, say: Say, card
     if (subject.kind === "capability") return say(`Công cụ ${subject.capabilityRef}, với bất kỳ người nhận hay nội dung nào`, `The ${subject.capabilityRef} tool, with any recipient or content`);
     return subject.words.join(" ");
   };
-  const shown = grants.slice(0, 60);
+  const modes = modeRows(services, say);
+  const shown = grants.slice(0, 60 - modes.length);
   return {
     text:
-      grants.length === 0
+      (modes[0]?.rowId === "mode-deny"
+        ? say("“Từ chối mọi việc” đang bật: mọi việc có tác động đều bị từ chối. ", "Deny everything is on: every effect is refused. ")
+        : "") +
+      (grants.length === 0
         ? say("Chưa nhớ quyền nào, nên mọi việc cần hỏi vẫn được hỏi.", "No permissions are remembered, so everything that needs asking is still asked.")
         : say(
             `Đang nhớ ${grants.length} quyền. Bấm “Thu hồi” để lần sau được hỏi lại.`,
             `${grants.length} remembered permission${grants.length === 1 ? "" : "s"}. Press "Revoke" to be asked again next time.`,
-          ),
+          )),
     card: card("policy", {
-      title: say("Quyền đã nhớ", "Saved permissions"),
+      title: say("Chế độ và quyền đã nhớ", "Mode and saved permissions"),
       ...(grants.length > shown.length
         ? { detail: say(`Hiện ${shown.length} quyền đầu; xem tất cả trong Cài đặt → Kiểm soát.`, `Showing the first ${shown.length}; see all in Settings → Control.`) }
         : {}),
-      rows: shown.map((grant) => ({
+      rows: [...modes, ...shown.map((grant) => ({
         rowId: grant.grantId,
         label: clip(covered(grant.subject), 300),
         note: clip(
@@ -357,8 +392,7 @@ function policyAnswer(services: SlashServices, at: () => Instant, say: Say, card
           500,
         ),
         actions: [{ actionId: "revoke", label: say("Thu hồi", "Revoke"), tone: "danger" as const, action: { kind: "revoke-permission" as const, grantId: grant.grantId } }],
-      })),
-      ...(grants.length === 0 ? { empty: say("Chưa nhớ quyền nào.", "No saved permissions.") } : {}),
+      }))],
     }),
   };
 }
@@ -625,12 +659,14 @@ const DELIVERY_WORDS = {
 /** The run time limit and the Inbox narrowing kept on an automation, in words. */
 function limitWords(intent: PersistentIntent, locale: Locale, say: Say): string[] {
   const limit = intent.do.kind === "task" ? intent.envelope?.budget?.maxWallClockMs : undefined;
+  const tokens = intent.do.kind === "task" ? intent.envelope?.budget?.maxTokens : undefined;
   const inbox = intent.envelope?.deliveryTargets?.find((target) => target.kind === "inbox");
   // Failures and questions always reach the Inbox, so they are said whatever was chosen.
   const chosen = (["succeeded", "report"] as const).filter((on) => inbox?.on.includes(on)).map((on) => DELIVERY_WORDS[on][locale]);
   const kept = new Intl.ListFormat(locale, { type: "conjunction" }).format([...chosen, say("lỗi", "failures"), say("câu hỏi", "questions")]);
   return [
     ...(limit === undefined ? [] : [say(`Mỗi lượt dừng sau ${String(limit / 60_000)} phút`, `Each run stops after ${String(limit / 60_000)} min`)]),
+    ...(tokens === undefined ? [] : [say(`Mỗi lượt dùng tối đa ${tokens.toLocaleString("vi")} token`, `Each run uses at most ${tokens.toLocaleString("en")} tokens`)]),
     ...(inbox === undefined ? [] : [say(`Hộp thư chỉ nhận ${kept}`, `Inbox gets only ${kept}`)]),
   ];
 }

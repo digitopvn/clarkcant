@@ -204,6 +204,7 @@ export const MESSAGES_SHELL_VI = {
   "commandCard.improvements.loading": "Đang đọc…",
   "commandCard.improvements.failed": "Chưa đọc được đề xuất. Chưa có gì được thay đổi; gõ /improvements để thử lại.",
   "commandCard.improvements.none": "Chưa thấy việc gì lặp lại đủ nhiều để đề xuất.",
+  "commandCard.improvements.start": "Bắt đầu",
   "commandCard.improvements.work": "Muốn Clark tự sửa trong mã của ClarkCant, hãy gõ",
   "commandCard.current": "đang dùng",
   "commandCard.working": "Đang thực hiện…",
@@ -416,6 +417,7 @@ export const MESSAGES_SHELL_VI = {
   "shell.control.sessionChangeFailed": "Không đổi được trình duyệt Clark đang dùng.",
   "shell.control.sessionChangeRefused": "Không đổi được trình duyệt Clark đang dùng: {reason}",
   "shell.model.nextGeneration": "Generation tiếp theo dùng {alias}.",
+  "shell.model.label": "Model: {alias}",
   "shell.model.switchHint": "{shortcut} để đổi",
 
   "shell.intent.notDesktop":
@@ -429,6 +431,7 @@ export const MESSAGES_SHELL_VI = {
   "shell.intent.noticeMissing": "Lệnh này không nói rõ thông báo nào hay làm gì với nó, nên tui chưa làm gì cả.",
   "shell.intent.personOnly": "Chỉ bạn mới ghi nhận được việc đó đã có hiệu lực hay chưa, nên tui chưa ghi gì cả.",
   "shell.intent.notTurn": "Bản dựng này không dừng được câu trả lời, nên tui chưa làm gì cả.",
+  "shell.intent.notStopAll": "Bản dựng này không dừng khẩn cấp được, nên tui chưa làm gì cả.",
   "shell.intent.notOrb": "Bản dựng này không lưu được kiểu Orb, nên tui chưa làm gì cả.",
   "shell.intent.orbProfileMissing": "Chưa rõ bạn muốn đổi Orb sang kiểu nào, nên tui chưa làm gì cả.",
   "shell.intent.notAppearance": "Bản dựng này không lưu được giao diện, nên tui chưa làm gì cả.",
@@ -731,6 +734,7 @@ export const MESSAGES_SHELL_EN = {
   "commandCard.improvements.loading": "Reading…",
   "commandCard.improvements.failed": "The suggestions could not be read. Nothing has been changed; type /improvements to try again.",
   "commandCard.improvements.none": "Nothing has recurred often enough to suggest a change.",
+  "commandCard.improvements.start": "Start",
   "commandCard.improvements.work": "To have Clark work on this in its own code, type",
   "commandCard.current": "in use",
   "commandCard.working": "Working…",
@@ -943,6 +947,7 @@ export const MESSAGES_SHELL_EN = {
   "shell.control.sessionChangeFailed": "Could not change the browser Clark is using.",
   "shell.control.sessionChangeRefused": "Could not change the browser Clark is using: {reason}",
   "shell.model.nextGeneration": "The next generation uses {alias}.",
+  "shell.model.label": "Model: {alias}",
   "shell.model.switchHint": "{shortcut} to switch",
 
   "shell.intent.notDesktop": "This command needs the desktop window. A browser cannot control the operating system's windows.",
@@ -955,6 +960,7 @@ export const MESSAGES_SHELL_EN = {
   "shell.intent.noticeMissing": "That command did not say which notice or what to do with it, so nothing happened.",
   "shell.intent.personOnly": "Only you can say whether that took effect, so nothing was recorded.",
   "shell.intent.notTurn": "This build cannot stop a reply, so nothing happened.",
+  "shell.intent.notStopAll": "This build cannot run an emergency stop, so nothing happened.",
   "shell.intent.notOrb": "This build cannot save an orb style, so nothing happened.",
   "shell.intent.orbProfileMissing": "It is not clear which orb style you want, so nothing happened.",
   "shell.intent.notAppearance": "This build cannot save an appearance, so nothing happened.",

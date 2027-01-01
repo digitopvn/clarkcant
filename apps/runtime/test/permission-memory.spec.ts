@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  type ConversationId, type ExecutionPolicyConfig, type Instant, MACHINE_SURFACES, MACHINE_SURFACE_HEADER,
+  type ConversationId, type ExecutionPolicyConfig, type Instant, MACHINE_SURFACES, MACHINE_SURFACE_HEADER, isPersonOnlyRoute,
 } from "@clarkcant/contracts";
 import { type ModelTurnReply, readExecutionPolicy } from "@clarkcant/core";
 import { allRows, appendMessage, createConversation, nextMessageSequence } from "@clarkcant/storage";
@@ -182,6 +182,14 @@ describe("remembering a permission", () => {
     expect(ran).toEqual([]);
   });
 
+  it("says in /policy that everything is denied, and offers no mode to switch to", async () => {
+    const id = conversation("conv_denied");
+    expect((await request("POST", "/autonomy", { settings: { executionPolicy: "deny" } })).status).toBe(200);
+    expect((await request("POST", `/conversations/${id}/messages`, { text: "/policy" })).status).toBe(200);
+    expect(linesOf(id)).toContain("mode-deny");
+    expect(linesOf(id)).not.toContain('"kind":"set-execution-mode"');
+  });
+
   it("lists what is remembered for /policy, each with a way to revoke it", async () => {
     const id = conversation("conv_policy");
     await decideCard(id, (await ask(id, "git push origin main"))!, { decision: "granted", remember: "standing" });
@@ -189,5 +197,9 @@ describe("remembering a permission", () => {
     expect(sent.status).toBe(200);
     const [grant] = await grants();
     expect(linesOf(id)).toContain(`"kind":"revoke-permission","grantId":"${grant!.grantId}"`);
+    // The two modes not in force are offered to a press, and the one in force is marked and not.
+    expect(linesOf(id).match(/"kind":"set-execution-mode"/gu)).toHaveLength(2);
+    expect(linesOf(id)).toContain('"current":true');
+    expect(isPersonOnlyRoute("PUT", "/preferences/execution.mode")).toBe(true);
   });
 });

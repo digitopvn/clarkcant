@@ -16,9 +16,12 @@ import {
   discoveryProviderIdSchema,
 } from "@clarkcant/contracts";
 import { registerCapability } from "@clarkcant/core";
+import { FakePiAdapter } from "@clarkcant/pi-adapter";
 import { CONTROLLED_CODE_TASK } from "@clarkcant/project-work";
 import { messagesSince, upsertProject } from "@clarkcant/storage";
 
+import { answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
+import { createModelTurn } from "../src/model-turn.ts";
 import { DEFAULT_DISCOVERY_BUDGET, queryCapabilityGraph, redactHostPaths, searchCapabilityGraph } from "../src/capability-graph.ts";
 import { createFindCapabilitiesTool } from "../src/capability-graph-tool.ts";
 import { call, identityOf, pair, tokenFor } from "./live-nodes.ts";
@@ -88,6 +91,42 @@ describe("the resource and capability graph", () => {
     expect(card.rows.every((row) => row.actions.length === 0)).toBe(true);
     // In a Vietnamese session a row says what it is in Vietnamese, not in the graph's own English or internal names.
     expect(card.rows.map((row) => row.note).join("\n")).not.toMatch(/\bpi\b|dprov_|A capability|Built into/u);
+  }, 60_000);
+
+  it("reaches the same query from a spoken sentence, through the model's find_capabilities call", async () => {
+    const node = await nodes.start("graph-voice", { withoutCapability: true });
+    const nodeId = identityOf(node).nodeId;
+    registerCapability(
+      { db: node.services.runtime.db, nodeId },
+      {
+        ...CONTROLLED_CODE_TASK,
+        ref: capabilityRefSchema.parse("calendar.events.read@1"),
+        executionNodeId: nodeId as never,
+        summary: "Read calendar events.",
+        effectCategory: "read",
+        readiness: { ...ready, authenticated: false, blockedReason: "sign in first" },
+      } as never,
+    );
+    const asked: { need: string | undefined; titles: string[] }[] = [];
+    const turn = await createModelTurn({
+      env: { CC_MODEL_PROVIDER: "test-provider", CC_MODEL_ID: "test-model" },
+      cwd: node.services.runtime.dataDir,
+      adapter: new FakePiAdapter({ script: [{ callTool: { name: "find_capabilities", params: { need: "calendar events" } }, reply: "Đã xem." }] }),
+      extraTools: () => [createFindCapabilitiesTool(async (ask) => {
+        const answer = await queryCapabilityGraph(node.services, { ...ask, reason: "capability-missing" }, now);
+        asked.push({ need: ask.need, titles: answer.candidates.map((candidate) => candidate.title) });
+        return answer;
+      })],
+    });
+    node.services.conductor.respondWithModel = (input) => turn!.answer(input);
+
+    const conversationId = await conversation(node, "voice");
+    const heard = await answerSpokenSentence(node.services, { conversationId: conversationId as never, text: "Có gì giúp mình kiểm tra lại đoạn chương trình này không?", at: now() });
+
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.need).toBe("calendar events");
+    expect(asked[0]?.titles).toContain("calendar.events.read@1");
+    expect(heard.reply).toContain("Đã xem.");
   }, 60_000);
 
   it("shows a paired node's allowance as that node's claim, and never serves the graph to a peer", async () => {

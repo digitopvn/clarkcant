@@ -59,6 +59,11 @@ describe("sentences that are a list command", () => {
     expect(sentenceSlashCommand("Xem việc đang chạy")?.command).toBe("processes");
     expect(sentenceSlashCommand("mở dự án của tôi")?.command).toBe("projects");
     expect(sentenceSlashCommand("show my projects from last week")).toBeUndefined();
+    expect(sentenceSlashCommand("What do you remember about me?")?.command).toBe("memory");
+    expect(sentenceSlashCommand("xem ghi nhớ của bạn")?.command).toBe("memory");
+    expect(sentenceSlashCommand("what do you remember about my sister")).toBeUndefined();
+    expect(sentenceSlashCommand("Show my saved permissions")?.command).toBe("policy");
+    expect(sentenceSlashCommand("xem quyền đã nhớ")?.command).toBe("policy");
     expect(sentenceSlashCommand("mở dự án agentkit")).toBeUndefined();
   });
 });

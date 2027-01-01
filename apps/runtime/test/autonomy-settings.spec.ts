@@ -289,3 +289,20 @@ describe("the two preference keys that still name the mode and the rules", () =>
     expect(writePolicyPreference(deps, { principalId: PRINCIPAL, key: "experience.colorScheme", value: "dark" })).toBeUndefined();
   });
 });
+
+describe("leaving Deny everything", () => {
+  it("lifts the refusal only when the body says so", () => {
+    writePolicy({ ...DEFAULT_EXECUTION_POLICY_CONFIG, prohibition: "all" });
+    saveAutonomySettings(deps, PRINCIPAL, { executionPolicy: "auto" });
+    expect(storedPolicy().prohibition).toBe("all");
+    saveAutonomySettings(deps, PRINCIPAL, { executionPolicy: "auto", liftProhibition: true });
+    expect(storedPolicy()).toMatchObject({ prohibition: "none", mode: "autonomous" });
+  });
+
+  it("keeps the refusal for a flag beside the refusal itself or beside no policy", () => {
+    writePolicy({ ...DEFAULT_EXECUTION_POLICY_CONFIG, prohibition: "all" });
+    saveAutonomySettings(deps, PRINCIPAL, { executionPolicy: "deny", liftProhibition: true });
+    saveAutonomySettings(deps, PRINCIPAL, { jevGuardrails: false, liftProhibition: true });
+    expect(storedPolicy().prohibition).toBe("all");
+  });
+});

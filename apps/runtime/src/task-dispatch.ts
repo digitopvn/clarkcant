@@ -1,5 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { lstatSync, realpathSync, statSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type {
@@ -10,6 +11,7 @@ import type {
   EffectCategory,
   Grant,
   Instant,
+  MessageBlock,
   Principal,
   TaskId,
   TaskRecord,
@@ -75,7 +77,11 @@ import { appendAuditEvent, getPeerAllowance, getPersistentIntent, getTask, liveP
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { fitHead } from "./card-text.ts";
-import { coreImprovementCommandRefusal } from "./core-improvement.ts";
+import { GITHUB_TOKEN_SECRET_NAME } from "@clarkcant/signal-sources";
+
+import { commandEnvironment } from "./child-env.ts";
+import { coreImprovementCommandRefusal, PR_BODY_FILE } from "./core-improvement.ts";
+import { type RunGh, checkPullRequest, pullRequestText } from "./core-improvement-pull-request.ts";
 import { madeReadmeDraft } from "./delegated-inputs.ts";
 import { hostText } from "./host-text.ts";
 import type { BackgroundFallback } from "./model-turn.ts";
@@ -295,6 +301,8 @@ export interface WorkerModelSource {
 
 export interface TaskDispatcherDeps {
   conductor: ConductorDeps;
+  /** How the host asks GitHub whether a core-improvement pull request exists. Absent means the `gh` on this machine. */
+  runGh?: RunGh;
   readmeImages?: ImageDraftHost;
   websiteProjects?: ProjectFinderDeps;
   /** Local project index for timers, explicit edits of a selected symbol, and work given to a coding agent. */
@@ -1615,8 +1623,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
             readable: read,
             intent,
             ...(improvement === undefined ? {} : {
-              restrict: (command: string, secretRef: string | undefined) => coreImprovementCommandRefusal(command, secretRef, {
-                branch: managedBranchFor(job.taskId), hypothesisId: improvement.hypothesisId,
+              restrict: (command: string, secretRef: string | undefined, cwd: string) => coreImprovementCommandRefusal(command, secretRef, {
+                branch: managedBranchFor(job.taskId), hypothesisId: improvement.hypothesisId, cwd,
               }),
             }),
             // The task's effect ledger: a command that reaches outside the node is written against this run.
@@ -1943,7 +1951,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
 
       journal((j) => j.taskEnded(job.taskId, outcome.outcome === "succeeded" ? "done" : "failed"));
       const outputs = edit && !verifiedCheckout ? [] : grantedOutputs(result.outputs ?? [], write);
-      settle(job, outcome.outcome, outcome.message, true, outputs, outcome.reason);
+      const checked = improvement === undefined ? undefined : await checkedPullRequest(job.taskId, improvement);
+      settle(job, outcome.outcome, outcome.message, true, outputs, outcome.reason, undefined, checked);
     } catch (cause) {
       // A worker ended by a signal — a person's stop, the wall-clock budget, a crash — rejects rather than returning,
       // so this is the path most stops actually take. It settles the task through the state machine like every
@@ -2088,7 +2097,13 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
 
   /** What the task committed stays on its branch; a worktree with uncommitted changes is kept and said so. */
   async function takeAwayWorktrees(taskId: string, conversationId: string, worktrees: readonly ManagedWorktree[]): Promise<void> {
+    // The worktrees still have to go when the database closed under the run.
+    const origin = deps.conductor.db.isOpen ? getTask(deps.conductor.db, taskId)?.origin : undefined;
     for (const worktree of worktrees) {
+      // The pull request's description is the host's own arrangement, not work left uncommitted.
+      if (origin?.kind === "interactive" && origin.coreImprovement !== undefined) {
+        await rm(join(worktree.path, PR_BODY_FILE), { force: true }).catch(() => undefined);
+      }
       const removed = await removeManagedWorktree({ repoPath: worktree.repoPath, path: worktree.path });
       if (!removed.removed) deps.onWorktreeKept?.({ taskId, conversationId, path: worktree.path, branch: worktree.branch });
     }
@@ -2180,6 +2195,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     outputs?: readonly TaskOutputFile[],
     reason?: TaskSettledReason,
     draftLocation?: Pick<ManagedWorktree, "path" | "branch">,
+    blocks?: MessageBlock[],
   ): void {
     // Every path reports here straight after `runDispatchedTask` wrote the run's settlement, so from now on nothing this
     // run does can settle the task: an answer to one of its effects has to settle it itself.
@@ -2195,7 +2211,25 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       ran,
       ...(outputs === undefined || outputs.length === 0 ? {} : { outputs }),
       ...(draftLocation === undefined ? {} : { draftLocation }),
+      ...(blocks === undefined ? {} : { blocks }),
     });
+  }
+
+  /** What GitHub says about the pull request a core-improvement run was to open, as a line under its report. */
+  async function checkedPullRequest(taskId: string, improvement: { hypothesisId: string; repository: string }): Promise<MessageBlock[]> {
+    const branch = managedBranchFor(taskId);
+    // The person's GitHub token when they gave `gh` one, through the broker that records the use; else `gh`'s own sign-in.
+    const token = deps.commandDeps?.()?.broker?.environmentFor({ name: GITHUB_TOKEN_SECRET_NAME, consumer: "command:gh" }, "GH_TOKEN");
+    const check = await checkPullRequest({
+      repository: improvement.repository,
+      branch,
+      hypothesisId: improvement.hypothesisId,
+      env: commandEnvironment(token?.ok === true ? token.env : {}),
+      ...(deps.runGh === undefined ? {} : { run: deps.runGh }),
+    });
+    const principalId = deps.ownerPrincipalId?.();
+    const locale = principalId === undefined ? "vi" : preferredAppIntentLocale({ db: deps.conductor.db, now: at }, principalId) ?? "vi";
+    return [{ type: "text", format: "plain", content: pullRequestText(check, branch, locale), streaming: false }];
   }
 
   return {

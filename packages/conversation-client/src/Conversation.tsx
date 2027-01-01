@@ -32,7 +32,7 @@ import { applyLibraryAction } from "./widget-library/widget-library-state.ts";
 import { COMPOSED, newestComposed } from "./saved-tools/newest-composed.ts";
 import { useOpenSavedTool } from "./saved-tools/use-open-saved-tool.ts";
 import { usePlaceWidget } from "./widget-library/use-place-widget.ts";
-import { attachedPrompt, explainPrompt } from "./selection.ts";
+import { attachedPrompt, continuePrompt, explainPrompt } from "./selection.ts";
 import { SelectionToolbar } from "./selection-toolbar.tsx";
 import { DesktopControls, useDesktopWindow } from "./desktop-chrome.tsx";
 import { DotGrid } from "./dot-grid.tsx";
@@ -218,7 +218,7 @@ export function Conversation({
   const { themeChoice, resolvedTheme, applyThemeChoice } = useTheme();
   const appearance = useAppearance(client);
   const localeState = useLocale();
-  const { modelAlias, modelNote, cycleModel, selectModel } = useModelAlias(client, localeState.t);
+  const { modelAlias, aliasModel, modelNote, cycleModel, selectModel } = useModelAlias(client, localeState.t);
   const active = useActiveModel(client);
   const activeModel = active?.model;
   const nodeId = active?.nodeId;
@@ -1097,6 +1097,8 @@ export function Conversation({
         connection={connection.state}
         backgroundTick={backgroundTick}
         onWorkMoved={readAgainIn}
+        conversationId={conversationId}
+        onOpenConversation={canOpenOtherConversation(switchGuard) ? onOpenConversation : undefined}
         // A new message may be an approval card or a question, which is what the mark counts first.
         inboxRefreshKey={`${inboxTick}:${blocks.length}`}
         shell={shell}
@@ -1277,6 +1279,7 @@ export function Conversation({
           photoVoiceClient={voiceOpening || voiceOpen ? undefined : photoVoice}
           photoService={conversationId === undefined ? undefined : { client, conversationId, onOpenSettings: openModelSettings }}
           modelAlias={needsModel === true ? undefined : modelAlias}
+          aliasModel={aliasModel}
           modelNote={modelNote}
           activeModel={activeModel}
           error={error}
@@ -1430,6 +1433,7 @@ export function Conversation({
         container={scroller}
         onAttach={(text) => setDraft((current) => attachedPrompt(text, current))}
         onExplain={(text) => void send(explainPrompt(text, localeState.t))}
+        onContinue={(text) => void send(continuePrompt(text, localeState.t))}
         canBackground={conversationId !== undefined}
         onBackground={async (text) => {
           if (conversationId === undefined) return;

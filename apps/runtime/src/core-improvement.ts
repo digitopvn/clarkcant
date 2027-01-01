@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { lstatSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import {
   FEEDBACK_REPOSITORY, conversationIdSchema, isTerminal, nodeIdSchema, principalIdSchema, taskIdSchema,
@@ -10,6 +12,7 @@ import { remoteMatchesRepository } from "@clarkcant/signal-sources";
 import { allRows, getTask, listProjects } from "@clarkcant/storage";
 
 import { readOriginRemote } from "./automation-service.ts";
+import { pullRequestBodyProblem } from "./core-improvement-pull-request.ts";
 import { readImprovements } from "./improvements.ts";
 import { changesSomethingOutside } from "./preflight.ts";
 import { verifiedLocalCheckout } from "./scheduled-project-scope.ts";
@@ -32,7 +35,14 @@ export interface CoreImprovementTarget {
   repository: string;
 }
 
-const HOW_TO = "Write the pull request with `gh pr create --draft --title '...' --body '...'` (single quotes, no backticks).";
+/**
+ * Where the pull request's description is written, at the top of the task's checkout. A file, because cmd.exe ends a
+ * command line at the first newline and does not read single quotes, so a description with two sections cannot be an
+ * argument on Windows. The host removes it before it takes the checkout away.
+ */
+export const PR_BODY_FILE = "pr-body.md";
+
+const HOW_TO = `Write the pull request description to \`${PR_BODY_FILE}\` at the top of this checkout (do not commit it), then run \`gh pr create --draft --title "..." --body-file ${PR_BODY_FILE}\` (double quotes, no backticks). The description needs an \`Evidence\` section with the hypothesis line and a \`Verification\` section saying what you ran and what it reported.`;
 
 /** Shells and programs that mostly exist to start another, also refused as an argument of a runner. */
 const SHELLS = [
@@ -58,9 +68,26 @@ const GH_READS: Readonly<Record<string, ReadonlySet<string>>> = {
 
 const programOf = (word: string): string => (word.split(/[\\/]/u).pop() ?? "").toLowerCase().replace(/\.(exe|cmd|bat)$/u, "");
 
-/** Whether these are the flags of a draft pull request from this branch to its own repository, carrying the evidence. */
-function draftWithEvidence(flags: readonly string[], hypothesisId: string): boolean {
-  const names: Readonly<Record<string, string>> = { "--title": "title", "-t": "title", "--body": "body", "-b": "body", "--base": "base", "-B": "base" };
+/**
+ * Words `cmd.exe` and the program it starts read the same way: bare, or wholly inside double quotes with nothing either
+ * of them treats specially. A `\"` or a doubled quote would end an argument in one place here and another in `gh`.
+ */
+const WINDOWS_PLAIN = /^(?:(?:[A-Za-z0-9_./:=#,@-]+|(?:--[a-z-]+=)?"[^"\\%^!&|<>\r\n]*")(?: +|$))+$/u;
+
+/** The description file `gh` would read from `cwd`: an ordinary file only, so a link cannot publish another one. */
+function readBodyFile(cwd: string): string | undefined {
+  try {
+    const path = join(cwd, PR_BODY_FILE);
+    const found = lstatSync(path);
+    return found.isFile() && found.size <= 65_536 ? readFileSync(path, "utf8") : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether these are the flags of a draft pull request from this branch to its own repository, carrying both sections. */
+function draftWithEvidence(flags: readonly string[], hypothesisId: string, cwd: string | undefined): boolean {
+  const names: Readonly<Record<string, string>> = { "--title": "title", "-t": "title", "--body": "body", "-b": "body", "--body-file": "body-file", "-F": "body-file", "--base": "base", "-B": "base" };
   const given = new Map<string, string>();
   let draft = false;
   for (let index = 0; index < flags.length; index += 1) {
@@ -75,7 +102,10 @@ function draftWithEvidence(flags: readonly string[], hypothesisId: string): bool
     if (name === undefined || value === undefined || given.has(name)) return false;
     given.set(name, value);
   }
-  return draft && given.get("body")?.includes(hypothesisId) === true;
+  const file = given.get("body-file");
+  if (file !== undefined && (file !== PR_BODY_FILE || given.has("body") || cwd === undefined)) return false;
+  const body = file === undefined ? given.get("body") : readBodyFile(cwd ?? "");
+  return draft && pullRequestBodyProblem(body ?? "", hypothesisId) === undefined;
 }
 
 /**
@@ -86,7 +116,7 @@ function draftWithEvidence(flags: readonly string[], hypothesisId: string): bool
 export function coreImprovementCommandRefusal(
   command: string,
   secretRef: string | undefined,
-  input: { branch: string; hypothesisId: string; platform?: NodeJS.Platform },
+  input: { branch: string; hypothesisId: string; cwd?: string; platform?: NodeJS.Platform },
 ): string | undefined {
   const push = `git push origin HEAD:refs/heads/${input.branch}`;
   const only = `This task may only push with \`${push}\` and open a draft pull request; other git and gh commands that change things, and commands run through a shell or wrapper, are refused. The person merges and releases after review. ${HOW_TO}`;
@@ -110,7 +140,9 @@ export function coreImprovementCommandRefusal(
       const rest = words.slice(2).filter((word) => word !== "-u" && word !== "--set-upstream");
       const exact = pushes
         ? rest.length === 2 && rest[0] === "origin" && rest[1] === `HEAD:refs/heads/${input.branch}`
-        : draftWithEvidence(words.slice(3), input.hypothesisId);
+        // On Windows only a plain line is certain to give `gh` the words read here.
+        : ((input.platform ?? process.platform) !== "win32" || WINDOWS_PLAIN.test(command.trim())) &&
+          draftWithEvidence(words.slice(3), input.hypothesisId, input.cwd);
       if (!alone || !exact) return refused;
       continue;
     }
@@ -133,7 +165,7 @@ function brief(hypothesis: Hypothesis, branch: string): string {
   return [
     `Improve ClarkCant itself (${FEEDBACK_REPOSITORY}) for one recurring weakness. The person chose this one.`,
     "",
-    "Evidence (copy this block into the pull request body):",
+    "Evidence (copy this block, with its `Evidence` heading, into the pull request body):",
     `- hypothesis: ${hypothesis.hypothesisId} (confidence ${hypothesis.confidence})`,
     `- finding: ${hypothesis.finding}`,
     `- suggested change: ${hypothesis.proposedChange}`,
@@ -143,7 +175,7 @@ function brief(hypothesis: Hypothesis, branch: string): string {
     "The suggestion is a lead, not a design: read the repository's instructions and find what ClarkCant can do better.",
     "If no code change in this repository would help, change nothing, say why and stop.",
     "1. Make the change with tests. 2. Run the relevant tests and checks. 3. Commit with a conventional commit message.",
-    `4. Push with \`git push origin HEAD:refs/heads/${branch}\`. 5. ${HOW_TO} The body has the evidence block above, and what you ran and what it reported.`,
+    `4. Push with \`git push origin HEAD:refs/heads/${branch}\`. 5. ${HOW_TO}`,
     "Do not merge, release, tag or push any other branch. A person reviews and merges. If a command is refused, say what is left to do and do not claim a pull request exists.",
   ].join("\n").slice(0, 4000);
 }

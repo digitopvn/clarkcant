@@ -13,6 +13,7 @@ This is the shared contract for live sessions in ClarkCant ([#766](https://githu
 | `schema.json` | JSON Schema of one frame |
 | `rules.json` | version, size limits, who may send each type, the capability each type needs |
 | `scenarios/*.json` | frames in order, the verdict for each, and sometimes the final state |
+| `text/*.json` | what was said, what an implementation heard or translated, and whether that passes |
 | `manifest.json` | SHA-256 of each file above, over LF line endings |
 
 These are ClarkCant's frames. A provider's own wire stays inside its adapter. The voice socket between a page and the node still uses its existing messages; only the context update follows this contract so far.
@@ -34,7 +35,24 @@ Copy `fixtures/realtime/v1` at a pinned commit, check the digests in `manifest.j
 
 The owner of the contract is this repository. Adding a scenario is compatible. Removing or renaming a field or type, tightening a limit or changing a verdict needs a new version directory. After an intended change, run `UPDATE_REALTIME_CONTRACT=1 corepack pnpm exec vitest run packages/contracts/test/realtime-conformance.spec.ts` and review the diff.
 
-There is no live conformance run. Provider-specific fixtures, shared audio for Vietnamese and code-switched speech, translation fidelity, and latency and cost measurements on a real account are not part of version 1 yet.
+The text fixtures cover technical terms kept letter for letter, near words never swapped in, and numbers and negation carried through a translation. Each file names its check and the [conformance test](../packages/contracts/test/realtime-conformance.spec.ts) is its reference reading. They judge text only and say nothing about how well any provider does.
+
+There is no live conformance run. Provider-specific fixtures, shared audio for Vietnamese and code-switched speech, and measured fidelity, latency and cost on a real account are not part of version 1 yet.
+
+### Measuring latency and cost
+
+Report a measurement with the provider, model, date, commit, number of turns, and the median and 95th percentile. No number is recorded for ClarkCant yet.
+
+| Field | Meaning |
+| --- | --- |
+| `firstTranscriptMs` | from the end of the person's speech to the first transcript fragment |
+| `firstAudioMs` | from the end of the person's speech to the first audio byte of the reply |
+| `bargeInStopMs` | from the start of speech over a reply to the last audio byte played |
+| `contextAckMs` | from handing a context update to the provider until it acknowledged it (`ms` in the context log) |
+| `promptTokenCount`, `responseTokenCount`, `totalTokenCount` | as the provider reports them, never estimated |
+| `contextBytes` | size of the context update (`bytes` in the context log) |
+
+A live run is opt-in, can be billed to your account and is not part of `pnpm verify` or CI. Export `GEMINI_API_KEY`, then run `pnpm test:live`, which sets `CC_LIVE_PROVIDER_TEST=1`; without that variable or the key the suite skips. The microphone journey also needs your own recording named by `CC_LIVE_VOICE_WAV`. A node started with `CC_VOICE_LOG_USAGE=1` writes the token counts and context deliveries to stderr.
 
 ## Live voice context
 

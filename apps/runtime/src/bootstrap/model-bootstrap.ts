@@ -41,6 +41,7 @@ import { knownMachines } from "../mesh-tasks.ts";
 import { readCurrentAlias, readModelPool } from "../model-registry.ts";
 import {
   allowedDataClassesForModel,
+  hasLocalModelFor,
   filterBackgroundCandidates,
   profileMayReceive,
   routeBackgroundModel,
@@ -161,6 +162,11 @@ export function workerModelCandidates(
  */
 export function nodeAllowedDataClasses(services: NodeServices, model: { provider: string; id: string }): readonly DataClass[] {
   return allowedDataClassesForModel(readModelPool(services.runtime.db, services.runtime.identity.ownerPrincipalId), model);
+}
+
+/** Whether one of this node's own models may receive a class. */
+export function nodeHasLocalModel(services: NodeServices, dataClass: DataClass): boolean {
+  return hasLocalModelFor(readModelPool(services.runtime.db, services.runtime.identity.ownerPrincipalId), dataClass);
 }
 
 /**
@@ -393,6 +399,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
     backgroundModel: async (work) => await routeOrFallBack(deps.services, work),
     // What a model may be sent (#433): context above it is withheld before it reaches the prompt.
     allowedDataClasses: (model) => nodeAllowedDataClasses(deps.services(), model),
+    hasLocalModel: (dataClass) => nodeHasLocalModel(deps.services(), dataClass),
     /*
      * The user's own instructions, read on every turn rather than captured here.
      *
@@ -598,6 +605,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           conversationId: turn.conversationId,
           messageId: turn.messageId?.(),
         }),
+        agentRuns: deps.services,
         /* The card's id has to outlive the turn, so it comes from the node's own id generator. */
         questions: { newId: deps.services().conductor.newId },
         // Terminals opened from this turn belong to its conversation; the card id comes from the node like a question's.

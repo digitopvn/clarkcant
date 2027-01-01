@@ -164,7 +164,10 @@ function describe(intent: PersistentIntent, runs: readonly { state: string; crea
     target.kind === "channel" ? [`${target.target} on ${target.on.join("/")} as “${target.label ?? ""}”`] : [],
   );
   const limit = intent.do.kind === "task" ? intent.envelope?.budget?.maxWallClockMs : undefined;
-  const limited = limit === undefined ? "" : ` · each run stopped after ${String(limit / 60_000)} min`;
+  const tokens = intent.do.kind === "task" ? intent.envelope?.budget?.maxTokens : undefined;
+  const limited =
+    (limit === undefined ? "" : ` · each run stopped after ${String(limit / 60_000)} min`) +
+    (tokens === undefined ? "" : ` · each run may use ${String(tokens)} tokens`);
   const sends = channels.length === 0 ? "" : ` · sends a status line to ${channels.join(", ")}`;
   const narrowed = (intent.envelope?.deliveryTargets ?? []).find((target) => target.kind === "inbox");
   const inbox = narrowed === undefined ? "" : ` · inbox only for ${narrowed.on.join("/")}, failures and questions`;
@@ -337,6 +340,20 @@ function readMaxMinutes(value: unknown, isTask: boolean): { ok: true; ms?: numbe
     return { ok: false, text: `maxMinutesPerRun is a whole number of minutes from 1 to ${String(MAX_MINUTES_PER_RUN)}` };
   }
   return { ok: true, ms: value * 60_000 };
+}
+
+/** Under this a model cannot finish reading its own brief; over it is more than any one run should spend. */
+const MIN_TOKENS_PER_RUN = 1_000;
+const MAX_TOKENS_PER_RUN = 10_000_000;
+
+/** A per-run token limit for a task, held like the time limit: by this node, or by the grant on a paired one. */
+function readMaxTokens(value: unknown, isTask: boolean): { ok: true; tokens?: number } | { ok: false; text: string } {
+  if (value === undefined) return { ok: true };
+  if (!isTask) return { ok: false, text: "maxTokensPerRun is for a task, not a reminder" };
+  if (typeof value !== "number" || !Number.isInteger(value) || value < MIN_TOKENS_PER_RUN || value > MAX_TOKENS_PER_RUN) {
+    return { ok: false, text: `maxTokensPerRun is a whole number of tokens from ${String(MIN_TOKENS_PER_RUN)} to ${String(MAX_TOKENS_PER_RUN)}` };
+  }
+  return { ok: true, tokens: value };
 }
 
 /**
@@ -658,7 +675,7 @@ function handing(deps: AutomationToolDeps) {
    */
   const handOver = (
     action: Extract<IntentAction, { kind: "task" }> & { executor: string },
-    limits: { maxWallClockMs?: number | undefined; maxArtifactBytes?: number | undefined },
+    limits: { maxWallClockMs?: number | undefined; maxTokens?: number | undefined; maxArtifactBytes?: number | undefined },
   ): { ok: true; grantId: string; send: () => boolean } | { ok: false; text: string } => {
     if (deps.principalId !== owner) return { ok: false, text: "only this node's owner can hand work to another node" };
     if (fingerprint === undefined) return { ok: false, text: "this node cannot hand work to another node from here" };
@@ -674,6 +691,7 @@ function handing(deps: AutomationToolDeps) {
       allowedCategories: action.allowedCategories,
       expiresAt: grantExpiry(),
       ...(limits.maxWallClockMs === undefined ? {} : { maxWallClockMs: limits.maxWallClockMs }),
+      ...(limits.maxTokens === undefined ? {} : { maxTokens: limits.maxTokens }),
       ...(limits.maxArtifactBytes === undefined ? {} : { maxArtifactBytes: limits.maxArtifactBytes }),
     });
     if (!built.ok) return { ok: false, text: `that cannot be handed over: ${built.message}` };
@@ -732,7 +750,7 @@ export function changeAutomation(
   const resuming = handedTask !== undefined && change.state === "active" && current?.state === "paused";
   const limits = handedTask?.grantId === undefined ? undefined : getGrant(deps.db, handedTask.grantId)?.budget;
   const regranted = resuming
-    ? handOver(handedTask, { maxWallClockMs: limits?.maxWallClockMs, maxArtifactBytes: limits?.maxArtifactBytes })
+    ? handOver(handedTask, { maxWallClockMs: limits?.maxWallClockMs, maxTokens: limits?.maxTokens, maxArtifactBytes: limits?.maxArtifactBytes })
     : undefined;
   if (regranted !== undefined && !regranted.ok) return { ok: false, text: `Not resumed: ${regranted.text}` };
   if (regranted !== undefined) change.do = { ...(change.do ?? handedTask), grantId: regranted.grantId } as IntentAction;
@@ -829,6 +847,12 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
             minimum: 1,
             maximum: MAX_MINUTES_PER_RUN,
             description: "For task: the longest one run may take, when the user gives a limit. The run is stopped when it is up.",
+          },
+          maxTokensPerRun: {
+            type: "integer",
+            minimum: MIN_TOKENS_PER_RUN,
+            maximum: MAX_TOKENS_PER_RUN,
+            description: "For task: the most model tokens one run may use, when the user gives such a limit. A run over it is stopped.",
           },
           maxArtifactBytes: {
             type: "integer",
@@ -929,12 +953,14 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         if (!delivery.ok) return refused("INVALID_DELIVERY", delivery.text, "Correct what the message names and call again.");
         const minutes = readMaxMinutes(params.maxMinutesPerRun, task !== undefined);
         if (!minutes.ok) return refused("INVALID_LIMIT", minutes.text, "Correct what the message names and call again.");
+        const tokens = readMaxTokens(params.maxTokensPerRun, task !== undefined);
+        if (!tokens.ok) return refused("INVALID_LIMIT", tokens.text, "Correct what the message names and call again.");
         const fileBytes = readMaxArtifactBytes(params.maxArtifactBytes, task?.executor !== undefined);
         if (!fileBytes.ok) return refused("INVALID_LIMIT", fileBytes.text, "Correct what the message names and call again.");
         const handed =
           task?.executor === undefined
             ? undefined
-            : handOver({ ...task, executor: task.executor }, { maxWallClockMs: minutes.ms, maxArtifactBytes: fileBytes.bytes });
+            : handOver({ ...task, executor: task.executor }, { maxWallClockMs: minutes.ms, maxTokens: tokens.tokens, maxArtifactBytes: fileBytes.bytes });
         if (handed !== undefined && !handed.ok) return refused("INVALID_EXECUTOR", handed.text, "Call list_peers, or leave the machine out.");
         const remembered = rememberSelfLogins(deps, params.githubSelfLogins);
         if (!remembered.ok) return refused("INVALID_MEMORY", remembered.text, "Correct what the message names and call again.");
@@ -943,6 +969,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           ...(namedProject && { namedProject }),
           ...(delivery.targets && { channelDelivery: delivery.targets }),
           ...(minutes.ms !== undefined && task?.executor === undefined && { maxWallClockMs: minutes.ms }),
+          ...(tokens.tokens !== undefined && task?.executor === undefined && { maxTokens: tokens.tokens }),
           ...(delivery.inbox && { inboxDelivery: delivery.inbox }),
           principalId: deps.principalId,
           conversationId: deps.conversationId,

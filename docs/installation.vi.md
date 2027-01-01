@@ -236,6 +236,12 @@ WantedBy=multi-user.target
 máy chủ của bạn. Sau đó chạy `sudo systemctl daemon-reload` và `sudo systemctl enable --now clarkcant`.
 `journalctl -u clarkcant` cho xem những gì node in ra, kể cả lệnh để trình duyệt đăng nhập.
 
+## File phiên từ phiên bản cũ
+
+Các file trong `sessions` ghi lại những gì worker đã làm. Clark không bao giờ mở lại một file để chạy tiếp: mỗi worker
+bắt đầu một phiên mới, và file cũ chỉ được đọc, từng dòng một, kể cả những mục mà Pi SDK hiện tại không còn ghi. Vì vậy
+khi cập nhật lên Pi mới hơn thì không cần bước chuyển đổi nào, và các file này không bị ghi lại.
+
 ## Cho trình duyệt đăng nhập và đăng xuất
 
 | Lệnh, trên máy chạy Clark | |

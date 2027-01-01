@@ -4,6 +4,8 @@ import { appendAuditEvent, dropWaitingFollowUps } from "@clarkcant/storage";
 import type { Database } from "@clarkcant/storage";
 
 import { stopDashboardReview } from "../dashboard-review.ts";
+import { publishNodeEvent } from "../node-events.ts";
+import type { NodeServices } from "../services.ts";
 import { stopRunningCommands } from "../run-command.ts";
 import { nodeWork } from "../work-supervisor.ts";
 import { cancelAllActionRuns } from "./action-runs.ts";
@@ -60,6 +62,27 @@ export interface EmergencyStopReport {
   tasks: number;
   terminals: number;
   services: number;
+  actions: number;
+}
+
+/** The stop over everything this node runs, said to every open page. The route and a typed sentence both end here. */
+export async function emergencyStopNode(
+  services: Pick<NodeServices, "runtime" | "conductor" | "turnControl" | "taskDispatch" | "terminals" | "serviceHost" | "memoryLearning">,
+): Promise<EmergencyStopReport> {
+  const { runtime } = services;
+  const report = await performEmergencyStop({
+    db: runtime.db,
+    ownerPrincipalId: runtime.identity.ownerPrincipalId,
+    nodeId: runtime.identity.nodeId,
+    newId: services.conductor.newId,
+    turnControl: services.turnControl,
+    taskDispatch: services.taskDispatch,
+    terminals: services.terminals,
+    services: services.serviceHost,
+    memoryLearning: services.memoryLearning,
+  });
+  publishNodeEvent(services, "emergency-stop.changed");
+  return report;
 }
 
 /** Why new automations and tasks are refused, and since when, or nothing while no stop holds them. */
@@ -143,5 +166,5 @@ export async function performEmergencyStop(deps: EmergencyStopDeps): Promise<Eme
       at: nowInstant(),
     });
   }
-  return { commands, turns, background, jobs, tasks, terminals, services };
+  return { commands, turns, background, jobs, tasks, terminals, services, actions };
 }

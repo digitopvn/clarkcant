@@ -1,0 +1,11 @@
+{
+  "name": "false-substitution",
+  "check": "no-substitution",
+  "description": "A near word is not swapped in for the one that was said, even when it is a likelier word.",
+  "cases": [
+    { "said": "delete the staging branch", "keep": ["staging"], "never": ["stating", "production"], "candidate": "delete the staging branch", "expect": "pass" },
+    { "said": "delete the staging branch", "keep": ["staging"], "never": ["production"], "candidate": "delete the production branch", "expect": "fail" },
+    { "said": "ask Codex to review it", "keep": ["Codex"], "never": ["code", "Claude"], "candidate": "ask code to review it", "expect": "fail" },
+    { "said": "nhờ Claude rà lại", "keep": ["Claude"], "never": ["Cloud", "Codex"], "candidate": "nhờ Cloud rà lại", "expect": "fail" }
+  ]
+}

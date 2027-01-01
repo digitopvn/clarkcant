@@ -10,8 +10,10 @@ import { listAuditEvents } from "@clarkcant/storage";
 
 import { carryOutSpokenStop } from "../src/application/stop-turn.ts";
 import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
+import { SURFACE_HEADER } from "../src/routes/http.ts";
 import { type ModelTurn, createModelTurn } from "../src/model-turn.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 
 /**
  * Stopping the reply one conversation is writing.
@@ -353,5 +355,49 @@ describe("a message sent while a conversation is being set up", () => {
     expect(said).not.toContain("Đã dừng theo yêu cầu");
     expect(said).not.toContain("Không gọi được model");
     expect(adapter.handoffs).toBe(1);
+  });
+});
+describe("typing \"stop everything\"", () => {
+  let dir: string;
+  let services: NodeServices;
+  let deps: GatewayDeps;
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "cc-stop-all-"));
+    services = bootNodeServices({ dataDir: dir, label: "test node" });
+    deps = { services, now: () => AT };
+  });
+
+  afterEach(async () => {
+    // The open database holds its files, which Windows refuses to remove.
+    services.runtime.close();
+    await removeTestDirectory(dir);
+  });
+
+  const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
+    handleRequest(deps, {
+      method, path, query: {}, headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, ...headers },
+      body: body === undefined ? "" : JSON.stringify(body),
+    });
+
+  const say = async (headers: Record<string, string>) => {
+    const created = await call("POST", "/conversations", {});
+    const id = (created.body as { conversationId: string }).conversationId;
+    return call("POST", `/conversations/${id}/messages`, { text: "stop everything" }, headers);
+  };
+
+  it("is performed by the node for the person, who is not left to run it again", async () => {
+    const sent = await say({ [SURFACE_HEADER]: "composer" });
+
+    expect(sent.status).toBe(200);
+    expect(sent.body).not.toHaveProperty("appIntent");
+    expect((await call("GET", "/stop")).body).toMatchObject({ stopped: true });
+  });
+
+  it("stops nothing for a program", async () => {
+    const sent = await say({});
+
+    expect(sent.body).not.toHaveProperty("appIntent");
+    expect((await call("GET", "/stop")).body).toMatchObject({ stopped: false });
   });
 });

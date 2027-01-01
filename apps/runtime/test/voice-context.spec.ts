@@ -264,4 +264,54 @@ describe("voice context over the voice socket", () => {
     db.prepare("DELETE FROM conversation_authority WHERE conversation_id = ?").run("conv_ctx");
     await vi.waitFor(() => expect(frames).toContainEqual(expect.objectContaining({ type: "denied", code: "VOICE_CONTEXT_CHANGED" })));
   });
+
+  /** A table this conversation pins, so a socket may focus it. */
+  function pinTable(pinId: string): string {
+    const { instanceId } = createInstance(services.conductor, {
+      definition: TABLE, packageDigest: definitionDigest(TABLE), ownerPrincipalId: principalIdSchema.parse("prin_ctx"),
+      props: { datasetRef: "ds_private", title: "Table", columns: [{ key: "class", label: "Class" }] },
+    });
+    db.prepare(
+      "INSERT INTO pins (pin_id, conversation_id, instance_id, display_mode, position, refresh_policy, created_at) VALUES (?, 'conv_ctx', ?, 'inline', 0, 'manual', ?)",
+    ).run(pinId, instanceId, AT);
+    return instanceId;
+  }
+  const focused = (): unknown => adapter.contextUpdates.at(-1)?.items.find((item) => item.key === "focus")?.data["instanceId"];
+
+  it("is not moved by what a second client is looking at", async () => {
+    await open();
+    await vi.waitFor(() => expect(adapter.contextUpdates).toHaveLength(1));
+    const mine = pinTable("pin_1");
+    const theirs = pinTable("pin_2");
+    client.send(JSON.stringify({ type: "focus", instanceId: mine }));
+    await vi.waitFor(() => expect(focused()).toBe(mine));
+    const second = new WebSocket(`ws://127.0.0.1:${(server.address() as AddressInfo).port}/voice`);
+    try {
+      const closed = new Promise((resolve) => second.once("close", resolve));
+      await new Promise((resolve) => second.once("open", resolve));
+      second.send(JSON.stringify({ type: "auth", token: TOKEN, conversationId: "conv_ctx" }));
+      second.send(JSON.stringify({ type: "focus", instanceId: theirs }));
+      await closed;
+    } finally {
+      second.close();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(focused()).toBe(mine);
+    expect(JSON.stringify(adapter.contextUpdates)).not.toContain(theirs);
+  });
+
+  it("replaces the focused widget with a newer one while the person is still speaking", async () => {
+    await open();
+    await vi.waitFor(() => expect(adapter.contextUpdates).toHaveLength(1));
+    const before = pinTable("pin_1");
+    const after = pinTable("pin_2");
+    client.send(JSON.stringify({ type: "focus", instanceId: before }));
+    await vi.waitFor(() => expect(focused()).toBe(before));
+    // Speech has begun and not ended: too little audio for the fixture to close the turn.
+    adapter.sendAudio(new Uint8Array(320));
+    client.send(JSON.stringify({ type: "focus", instanceId: after }));
+    await vi.waitFor(() => expect(focused()).toBe(after));
+    const revisions = adapter.contextUpdates.map((update) => update.revision);
+    expect(revisions).toEqual([...new Set(revisions)].sort((a, b) => a - b));
+  });
 });

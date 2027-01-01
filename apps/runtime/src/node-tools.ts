@@ -67,7 +67,7 @@ import { createReadJobTool } from "./read-job-tool.ts";
 import { createRequestSecretTool, type RequestSecretDeps } from "./request-secret.ts";
 import type { InteractionDeps } from "./interactions.ts";
 import { applyGuardrailConstraints, ownedResources, preflightCommand, type CommandEnvelope, type OwnedResources, preflightFailure } from "./preflight.ts";
-import type { SecretBroker } from "./secret-broker.ts";
+import { commandConsumerNote, type SecretBroker } from "./secret-broker.ts";
 import type { OperationGuardInput, OperationGuardOutcome } from "./jev-decider.ts";
 import { extractPdfText } from "./pdf-text.ts";
 import { commandDigest, runGuardedCommand, type CommandOutcome, type CommandSecret } from "./run-command.ts";
@@ -86,6 +86,7 @@ import {
 import type { ProjectFinderDeps } from "./project-finder.ts";
 import { createFindProjectTool } from "./project-finder.ts";
 import { createFindRuntimeTool } from "./runtime-candidates.ts";
+import { type AgentRunsToolDeps, createReadAgentRunsTool } from "./coding-agents/history-tool.ts";
 import { createFindCapabilitiesTool } from "./capability-graph-tool.ts";
 import { createRequestCapabilityTool, type RequestCapabilityDeps } from "./request-capability-tool.ts";
 import { createInvokeCapabilityTool, type InvokeCapabilityToolDeps } from "./invoke-capability-tool.ts";
@@ -333,6 +334,8 @@ export function createNodeTools(input: {
   readmeImages?: ReadmeImagesToolDeps;
   /** Handing work to a coding agent installed here. Absent means `use_coding_agent` is not registered. */
   codingAgents?: CodingAgentToolDeps;
+  /** Reading back what this node's coding agents reported. Absent means `read_agent_runs` is not registered. */
+  agentRuns?: AgentRunsToolDeps["services"];
   /** Running work on the person's paired machines. Absent means `run_on_machine` and `where_is_work` are not registered. */
   mesh?: MeshToolDeps;
   /**
@@ -464,6 +467,7 @@ export function createNodeTools(input: {
       createReadmeImagesTool(input.readmeImages), createWebsiteCaptureTool(input.readmeImages),
     ]),
     ...(input.codingAgents === undefined ? [] : [createCodingAgentTool(input.codingAgents)]),
+    ...(input.agentRuns === undefined ? [] : [createReadAgentRunsTool({ services: input.agentRuns, allowed: input.search.allowed })]),
     ...(input.mesh === undefined ? [] : createMeshTools(input.mesh)),
     ...(input.mapTiles === undefined ? [] : [createMapTilesTool(input.mapTiles)]),
     ...(input.homepage === undefined || input.command === undefined ? [] : [createOpenHomepageTool({
@@ -486,6 +490,8 @@ export function createNodeTools(input: {
  * sibling tools and the view surface instead, not through this generic channel.
  */
 const CONTROL_APP_KINDS = [
+  "window.orb",
+  "widget.detach",
   "settings.open",
   "settings.tab",
   "nav.home",
@@ -1747,7 +1753,10 @@ export function createRunCommandTool(
       if (secret !== undefined && input.broker !== undefined) {
         const executable = guarded.command.split(/\s+/)[0] ?? "";
         const built = input.broker.environmentFor({ name: secret.ref, consumer: `command:${executable}` }, secret.envVar);
-        if (!built.ok) return refused("SECRET_UNAVAILABLE", `${built.message} The command did not run.`, "Ask for the secret with request_secret, naming this command as consumer.");
+        if (!built.ok) return refused(
+          "SECRET_UNAVAILABLE", `${built.message}${commandConsumerNote(built, executable)} The command did not run.`,
+          "Ask for the secret with request_secret, naming this command as consumer.",
+        );
         env = built.env;
       }
 

@@ -25,7 +25,7 @@ import type { ViewDescriptor } from "./model-turn.ts";
 import { fixtureGatesFromEnv, loadFixtureComposition } from "./bootstrap/fixtures.ts";
 import { createNodeModelTurn } from "./bootstrap/model-bootstrap.ts";
 import { createRuntimeWiring, wireRuntime } from "./bootstrap/runtime-bootstrap.ts";
-import { attachNodeWork } from "./bootstrap/work-bootstrap.ts";
+import { attachDurablePilot, attachNodeWork } from "./bootstrap/work-bootstrap.ts";
 import { startLeaseSweeper } from "./lease-sweeper.ts";
 import { startUnknownEffectNoticeSweep } from "./effect-notices.ts";
 import { dataCommand, pauseBeforeExit, restoreCommand, UPDATE_WITHOUT_BACKUP } from "./data-commands.ts";
@@ -316,6 +316,7 @@ async function main(): Promise<void> {
    * command is journaled and the first shell already has the node's keys withheld.
    */
   const work = attachNodeWork({ services, env: process.env, envLoaded: envFile.loaded });
+  await attachDurablePilot(services, process.env);
 
   /*
    * An in-process GitHub for product reports, only when its gate is on, so the report journey files somewhere that is
@@ -698,6 +699,8 @@ async function main(): Promise<void> {
         });
         if (dashboard && !await dashboard.drainDashboardReview(1_800)) dashboard.stopDashboardReviewNow();
         await work.supervisor.drain(1_500);
+        // After the drain, which left unfinished Durable work unfinished: this only lets go of its storage.
+        await services.durablePilot?.close().catch(() => undefined);
         // A child given SIGTERM gets its grace before the group is killed; exiting first would skip the second step.
         if (stopped.commands + stopped.tasks + stopped.jobs > 0) {
           await new Promise((resolve) => setTimeout(resolve, STOP_GRACE_MS + 100));

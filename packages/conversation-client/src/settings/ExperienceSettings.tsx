@@ -97,6 +97,7 @@ export interface ExperienceSettingsProps {
   onCanvasChange?: (() => void) | undefined;
   /** Counts requests to open the list of themes; see `ThemeSettings`. */
   themeGalleryRequest?: number | undefined;
+  answeredThemeGallery: { current: number };
 }
 
 export function ExperienceSettings({
@@ -109,6 +110,7 @@ export function ExperienceSettings({
   onOrbChange,
   onCanvasChange,
   themeGalleryRequest,
+  answeredThemeGallery,
 }: ExperienceSettingsProps): ReactElement {
   const t = useT();
   const shell = useShownShell();
@@ -239,7 +241,7 @@ export function ExperienceSettings({
           </div>
         </SettingsRow>
         <InlineStatus status={prefs.status} forKey="experience.colorScheme" />
-        <ThemeSettings client={client} prefs={prefs} appearance={appearance} galleryRequest={themeGalleryRequest} />
+        <ThemeSettings client={client} prefs={prefs} appearance={appearance} galleryRequest={themeGalleryRequest} answeredRequest={answeredThemeGallery} />
         <ThemeCustomization prefs={prefs} appearance={appearance} onOrbChange={onOrbChange} />
       </section>
 

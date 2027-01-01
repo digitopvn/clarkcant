@@ -512,6 +512,12 @@ To go back:
    the checkout's `./.data` if your node has lived there). If git refuses, see [Updating](#updating).
 4. Start it. What you did in the beta stays in the beta, or in `backups/before-restore-<time>`.
 
+## Session files from an earlier version
+
+The files under `sessions` record what past workers did. Clark never reopens one to continue it: every worker starts a
+new session, and an older file is only read, line by line, including entries the current Pi SDK no longer writes. So an
+update that moves to a newer Pi needs no conversion step and does not rewrite these files.
+
 ## Backing up and restoring
 
 A node is its data directory: `identity.json` (which node this is, and the owner's token), `node.sqlite` (conversations,

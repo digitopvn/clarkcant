@@ -440,19 +440,31 @@ describe("a click on the page's own controls", () => {
   });
 
   it("waits for the node's decision on any other click, and says when it could not ask", async () => {
-    const settings = slowNode(() => ({ kind: "intent", intent: { kind: "settings.open" }, requiresConfirmation: false, readBack: "" }));
-    const opening = clickAppIntent("settings.open", settings.deps);
+    const settings = slowNode(() => ({ kind: "intent", intent: { kind: "canvas.open" }, requiresConfirmation: false, readBack: "" }));
+    const opening = clickAppIntent("canvas.open", settings.deps);
     expect(settings.ran).toEqual([]);
     settings.release();
     await opening;
     expect(settings.ran).toHaveLength(1);
 
     const unreachable = slowNode(() => new Error("Failed to fetch"));
-    const failing = clickAppIntent("settings.open", unreachable.deps);
+    const failing = clickAppIntent("canvas.open", unreachable.deps);
     unreachable.release();
     await failing;
     expect(unreachable.ran).toEqual([]);
     expect(unreachable.lookupFailures).toEqual([1]);
+  });
+
+  it("opens Settings and the Inbox on the click, without waiting for the node, and only once", async () => {
+    for (const kind of ["settings.open", "inbox.open"] as const) {
+      const node = slowNode(() => ({ kind: "intent", intent: { kind }, requiresConfirmation: false, readBack: "" }));
+      const opening = clickAppIntent(kind, { ...node.deps, ...(kind === "inbox.open" ? { target: { inboxTarget: "waiting" } } : {}) });
+      expect(node.ran).toHaveLength(1);
+      if (kind === "inbox.open") expect(node.ran[0]).toMatchObject({ intent: { kind, inboxTarget: "waiting" } });
+      node.release();
+      await opening;
+      expect(node.ran).toHaveLength(1);
+    }
   });
 });
 

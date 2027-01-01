@@ -186,6 +186,12 @@ export interface AppIntentHost {
   minimiseWindow?(): HostEffect;
   setFullScreen?(value: boolean): HostEffect;
   setMinimal?(compact: boolean): HostEffect;
+  /** Shrinks the window to the Orb. Absent in a browser and in a shell that has no Orb window. */
+  showOrbWindow?(): HostEffect;
+  /** Moves the one detachable widget on screen into its own window; throws why when there is none or several. */
+  detachWidget?(): HostEffect;
+  /** The emergency stop, as the inbox and `/stop` route have it. */
+  stopAllWork?(): HostEffect;
   quit?(): HostEffect;
 }
 
@@ -235,6 +241,8 @@ function missingCapabilitySay(intent: AppIntent): string {
       return catalog["shell.intent.notInbox"];
     case "turn.stop":
       return catalog["shell.intent.notTurn"];
+    case "work.stop-all":
+      return catalog["shell.intent.notStopAll"];
     case "orb.select":
       return catalog["shell.intent.notOrb"];
     case "shell.select":
@@ -441,6 +449,12 @@ function carryOut(intent: AppIntent, host: AppIntentHost): HostEffect {
       return host.setFullScreen?.(true);
     case "window.windowed":
       return host.setFullScreen?.(false);
+    case "window.orb":
+      return host.showOrbWindow?.();
+    case "widget.detach":
+      return host.detachWidget?.();
+    case "work.stop-all":
+      return host.stopAllWork?.();
     case "app.quit":
       return host.quit?.();
     case "widgets.open":
@@ -484,6 +498,12 @@ function hostHasCapability(host: AppIntentHost, intent: AppIntent): boolean {
     case "window.fullscreen":
     case "window.windowed":
       return host.setFullScreen !== undefined;
+    case "window.orb":
+      return host.showOrbWindow !== undefined;
+    case "widget.detach":
+      return host.detachWidget !== undefined;
+    case "work.stop-all":
+      return host.stopAllWork !== undefined;
     case "app.quit":
       return host.quit !== undefined;
     case "widgets.open":
@@ -666,7 +686,19 @@ export function runAppIntentAtOnce(kind: AppIntentKind, deps: RunAtOnceDeps): Pr
   );
 }
 
+/**
+ * Clicks that only open a view the person asked for by pressing its button. The page opens it at once and tells the node
+ * beside that: waiting for the node made a button feel dead. Typed commands and sentences still wait, because only the
+ * node reads what they mean. In a desktop shell these wait too: opening one can resize the window, and the order of the
+ * node's answer against the window collapsing or a notification decides which surface ends up in front.
+ */
+const CLICKS_OPENED_AT_ONCE: ReadonlySet<AppIntentKind> = new Set<AppIntentKind>(["settings.open", "inbox.open"]);
+
 export interface ClickAppIntentDeps {
+  /** Set in a desktop shell, whose window the opened view may have to resize. */
+  managesWindow?: boolean;
+  /** What the click carries besides its kind, for a view opened before the node has answered. */
+  target?: { inboxTarget?: string };
   /** Asks the node what the click means; for a click run at once, the node's record of it. */
   ask: () => Promise<AppIntentResolution>;
   /** The one executor, through the page's own `runIntent`. */
@@ -686,6 +718,13 @@ export interface ClickAppIntentDeps {
  */
 export function clickAppIntent(kind: AppIntentKind, deps: ClickAppIntentDeps): Promise<void> {
   if (runsAtOnce(kind)) return runAppIntentAtOnce(kind, deps);
+  if (CLICKS_OPENED_AT_ONCE.has(kind) && deps.managesWindow !== true) {
+    deps.run({ kind: "intent", intent: { kind, ...deps.target }, requiresConfirmation: false, readBack: "" });
+    return deps.ask().then(
+      () => undefined,
+      (cause: unknown) => console.warn(`the ${kind} the page opened could not be recorded by the node`, cause),
+    );
+  }
   return deps.ask().then(
     (decision) => {
       if (decision.kind !== "none") deps.run(decision);

@@ -20,6 +20,9 @@
     "scenarios/roundtrip.json": "95aa11491200170e0da45478e74ce9ab8481533b49d5d0466431408ba2ee740f",
     "scenarios/stale-context.json": "1ad548d504bfceb0beb51adde8341b3a724ade0f1adce7c4db345f1134ef6c31",
     "scenarios/tool-timeout.json": "879adf16a738844b319a77e48728a733b77da4a10ed0ba84c6ef3178a907e06f",
-    "scenarios/unsupported-capability.json": "a24c6586c42809d084c8fdaeb0df802e51798c31b82c499051074a265bd37de2"
+    "scenarios/unsupported-capability.json": "a24c6586c42809d084c8fdaeb0df802e51798c31b82c499051074a265bd37de2",
+    "text/exact-terms.json": "534d04c6def570db249fd4b07b80a0e4978b95bb5e5093cfe089264931b154e5",
+    "text/false-substitution.json": "93f5ab5c89a655a88d16d6152bf2986b753fd937f7afb9b09da4086b3ced2f4d",
+    "text/translation-fidelity.json": "81957b4591087aa42d26beebc78123bbb06de42a15c69789adf810319f98775a"
   }
 }

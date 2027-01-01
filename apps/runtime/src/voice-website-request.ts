@@ -72,7 +72,7 @@ export function websiteCorrection(raw: string): string | undefined {
 
 // These host lookups can inform a destination without acting on it. Unknown tools
 // remain effectful, including extensions that describe themselves as read-only.
-const LOOKUPS = new Set(["find_project", "find_runtime", "read_context", "search_history", "inspect_ui", "list_work"]);
+const LOOKUPS = new Set(["find_project", "find_runtime", "read_context", "search_history", "inspect_ui", "list_work", "read_agent_runs"]);
 
 // A replacement narrows an existing request. It never grants permission to run
 // a command. Match a single ordinary browser launch, never shell chains or scripts.

@@ -13,6 +13,7 @@ import {
 import {
   decideApproval,
   devConsentScopeOf,
+  installedSignalSources,
   originOf,
   unreadFieldsOf,
   type DirectoryIndexState,
@@ -57,6 +58,19 @@ type InstallApprovalItem = Extract<WaitingItem, { kind: "install-approval" }>;
 function listedEntry(index: DirectoryIndexState, packageId: string, version: string): DirectoryEntry | undefined {
   if (index.kind !== "configured") return undefined;
   return index.entries.find((candidate) => candidate.packageId === packageId && candidate.version === version);
+}
+
+/**
+ * The event sources the listed package declares. Only a package whose files are on this machine can be read before it
+ * is installed; for any other, the listing's facet kinds say there are some without naming them.
+ */
+function eventSourcesOf(entry: DirectoryEntry): Pick<InstallApprovalItem, "eventSources" | "eventSourcesUnnamed"> {
+  if (!entry.facets.includes("signal-source")) return {};
+  const read = installedSignalSources({ source: entry.source });
+  const sources = read.ok
+    ? read.sources.map(({ facetId, document }) => ({ name: facetId.slice(0, 80), events: [...document.event.events] }))
+    : [];
+  return sources.length === 0 ? { eventSourcesUnnamed: true } : { eventSources: sources };
 }
 
 /**
@@ -132,6 +146,7 @@ export function listPendingInstallApprovals(
         ...(reachChange === undefined ? {} : { reachChange }),
         ...(unreadFields === undefined ? {} : { unreadFields }),
         ...(notLoaded.length === 0 ? {} : { notLoaded }),
+        ...eventSourcesOf(entry),
         ...(asked.gap === undefined ? {} : { gapRequest: { goal: asked.gap.goal } }),
         description: row.operation_description,
         operationDigest: row.operation_digest,

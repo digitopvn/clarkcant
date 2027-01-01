@@ -57,6 +57,17 @@ export type SecretDenialCode =
 
 export type SecretDenial = { ok: false; code: SecretDenialCode; message: string };
 
+/**
+ * For a command refused a secret: which word decided who was asking. It is taken as written and never reduced to a file
+ * name, which would hand `git`'s secret to any program whose path ends in `git`.
+ */
+export function commandConsumerNote(denial: SecretDenial, executable: string): string {
+  return denial.code === "CONSUMER_NOT_ALLOWED"
+    ? ` The consumer of a command is its first word exactly as written: here "command:${executable}". A path to a program ` +
+        "and its bare name are different consumers."
+    : "";
+}
+
 export interface SecretBrokerDeps {
   db: Database;
   principalId: string;

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-import type { Instant } from "@clarkcant/contracts";
+import type { ExecutionBackendId, Instant } from "@clarkcant/contracts";
 
 import {
   type BackgroundSession,
@@ -100,6 +100,7 @@ export interface WorkJournal {
     state: "queued" | "running";
     attempt: number;
     effectful: boolean;
+    backend?: ExecutionBackendId;
     startedAt: Instant;
   }): void;
   moved(workId: string, state: WorkState, at: Instant): void;
@@ -114,6 +115,8 @@ export interface BackgroundSubmission {
   requestText?: string;
   /** Re-runs after a restart so far. Zero for new work. */
   attempt?: number;
+  /** Which execution backend owns the run. The Pi coding-agent one when not given. */
+  backend?: ExecutionBackendId;
   /**
    * The work itself. Resolves when it is done, rejects when it failed; the signal aborts on a stop, the deadline, or
    * shutdown, with a `WorkAbort` as its reason. Reporting the outcome into the conversation is the run's job — it is
@@ -367,6 +370,7 @@ export function createWorkSupervisor(
           attempt: input.attempt ?? 0,
           // Background work is read-only. Recovery also requires a saved request.
           effectful: false,
+          backend: input.backend ?? "pi-coding-agent",
           startedAt: now(),
         }),
       );

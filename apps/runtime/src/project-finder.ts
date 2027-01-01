@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import {
-  type BigIntStats, closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync,
+  type BigIntStats, closeSync, existsSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { dirname, basename, join, relative, resolve, sep } from "node:path";
 
 import { managedRepositoryId } from "@clarkcant/project-work";
 import { disambiguate } from "@clarkcant/core";
@@ -173,6 +173,14 @@ function isIgnored(name: string, ignores: ReadonlySet<string>): boolean {
   return false;
 }
 
+/** A backup copy (its manifest beside its database), or a folder a restore made inside a data folder. */
+function isDataCopy(path: string, entries: readonly { name: string }[]): boolean {
+  const names = new Set(entries.map((entry) => entry.name));
+  if (names.has("node.sqlite") && names.has("manifest.json")) return true;
+  const name = basename(path);
+  return (name.startsWith("before-restore-") || name.startsWith("restoring-")) && existsSync(join(dirname(path), "node.sqlite"));
+}
+
 function markersOf(entries: { name: string; isDirectory: () => boolean }[]): string[] {
   const names = new Set(entries.map((entry) => entry.name));
   const markers: string[] = [];
@@ -301,6 +309,10 @@ export async function scanProjects(options: ScanOptions): Promise<ScanOutcome> {
       return;
     }
     visited += entries.length;
+
+    // A copy of a node's data (`clarkcant backup`) and what a restore set aside repeat the projects kept in that data.
+    // Listing them would offer the same project several times, two of them stale.
+    if (isDataCopy(path, entries)) return;
 
     const markers = markersOf(entries);
     const extensionCounts = new Map<string, number>();

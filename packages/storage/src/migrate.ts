@@ -2806,6 +2806,22 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 68,
+    name: "work_run_backend",
+    // Two columns an older build never reads. It knows no other backend, so it treats an interrupted `pi-durable` run as
+    // its own and may run the request again from the start on the Pi backend, with a real model (Autonomous mode, under
+    // a day old, not yet re-run). That work is read-only, so the cost of a downgrade is the tokens.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- Which execution backend owns a run. NULL is the Pi coding-agent backend, every run from before this included.
+        ALTER TABLE work_runs ADD COLUMN backend TEXT;
+        -- That backend's own id for the run's transcript.
+        ALTER TABLE work_runs ADD COLUMN backend_ref TEXT;
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

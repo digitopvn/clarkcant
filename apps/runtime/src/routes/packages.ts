@@ -374,11 +374,8 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
       lock: outcome.lock,
       /*
        * A capability the policy would ask about, or refused outright, named in the response rather than folded
-       * into "installed" as if it were granted. There is no UI control for a pending capability approval today
-       * (AGENTS: no control before its real action exists), so this plain-language note names the route that
-       * already resolves one — `POST /packages/approvals/:id/decision` — as the only place a caller can act on it
-       * until a UI is built; the structured arrays beside it are what that future UI or a CLI would read instead
-       * of parsing prose.
+       * into "installed" as if it were granted. The note is for a person, so it carries no route or approval id; a
+       * caller that resolves one (`POST /packages/approvals/:id/decision`) reads the structured arrays beside it.
        */
       pendingCapabilities: outcome.pendingCapabilities,
       deniedCapabilities: outcome.deniedCapabilities,
@@ -388,7 +385,7 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
             note: [
               outcome.pendingCapabilities.length === 0
                 ? undefined
-                : `${String(outcome.pendingCapabilities.length)} capability request(s) need approval before they work: ${outcome.pendingCapabilities.map((pending) => `${pending.ref} (approvalId ${pending.approvalId})`).join(", ")}. They stay off until you approve them.`,
+                : `${String(outcome.pendingCapabilities.length)} capability request(s) need approval before they work: ${outcome.pendingCapabilities.map((pending) => pending.ref).join(", ")}. They stay off until you approve them.`,
               outcome.deniedCapabilities.length === 0
                 ? undefined
                 : `${String(outcome.deniedCapabilities.length)} capability request(s) were denied by policy: ${outcome.deniedCapabilities.join(", ")}.`,

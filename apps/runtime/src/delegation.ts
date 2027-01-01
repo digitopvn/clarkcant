@@ -142,6 +142,8 @@ export function taskGrant(input: {
   expiresAt: Instant;
   /** How long one run may take on the receiver, at most; absent leaves it to the receiver's own limits. */
   maxWallClockMs?: number;
+  /** The most model tokens one run may use on the receiver; absent leaves it to the receiver's own limits. */
+  maxTokens?: number;
   /** How many bytes of files one run may bring back from the receiver; absent brings none back. */
   maxArtifactBytes?: number;
   /** How many tasks may be handed over under it; absent sets no number. */
@@ -149,6 +151,7 @@ export function taskGrant(input: {
 }): { ok: true; grant: Grant } | { ok: false; message: string } {
   const budget = {
     ...(input.maxWallClockMs === undefined ? {} : { maxWallClockMs: input.maxWallClockMs }),
+    ...(input.maxTokens === undefined ? {} : { maxTokens: input.maxTokens }),
     ...(input.maxArtifactBytes === undefined ? {} : { maxArtifactBytes: input.maxArtifactBytes }),
     ...(input.maxRuns === undefined ? {} : { maxRuns: input.maxRuns }),
   };

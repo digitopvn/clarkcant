@@ -340,6 +340,49 @@ const PHRASES: readonly {
   // and a noun would make those command-shaped and then refused. Said on its own, it means this conversation's turn.
   // Never the bare word: without tone marks "dừng" is also "đúng", the most common one-word answer there is.
   { phrase: "dung lai", kind: "turn.stop", wholeSentence: true },
+  { phrase: "just show the icon", kind: "window.orb", wholeSentence: true },
+  { phrase: "show just the icon", kind: "window.orb", wholeSentence: true },
+  { phrase: "show only the icon", kind: "window.orb", wholeSentence: true },
+  { phrase: "orb mode", kind: "window.orb", wholeSentence: true },
+  { phrase: "switch to orb mode", kind: "window.orb", wholeSentence: true },
+  { phrase: "shrink to the orb", kind: "window.orb", wholeSentence: true },
+  { phrase: "collapse to the orb", kind: "window.orb", wholeSentence: true },
+  { phrase: "chi hien bieu tuong", kind: "window.orb", wholeSentence: true },
+  { phrase: "chi hien icon", kind: "window.orb", wholeSentence: true },
+  { phrase: "chi hien orb", kind: "window.orb", wholeSentence: true },
+  { phrase: "che do orb", kind: "window.orb", wholeSentence: true },
+  { phrase: "thu ve orb", kind: "window.orb", wholeSentence: true },
+  { phrase: "thu nho thanh orb", kind: "window.orb", wholeSentence: true },
+  { phrase: "shrink the window", kind: "window.minimal", wholeSentence: true },
+  { phrase: "pop the chart out into its own window", kind: "widget.detach", wholeSentence: true },
+  { phrase: "pop the calendar out into its own window", kind: "widget.detach", wholeSentence: true },
+  { phrase: "pop the table out into its own window", kind: "widget.detach", wholeSentence: true },
+  { phrase: "pop the widget out into its own window", kind: "widget.detach", wholeSentence: true },
+  { phrase: "pop this out into its own window", kind: "widget.detach", wholeSentence: true },
+  { phrase: "pop it out into its own window", kind: "widget.detach", wholeSentence: true },
+  { phrase: "pop out the chart", kind: "widget.detach", wholeSentence: true },
+  { phrase: "pop out the calendar", kind: "widget.detach", wholeSentence: true },
+  { phrase: "pop out the table", kind: "widget.detach", wholeSentence: true },
+  { phrase: "pop out the widget", kind: "widget.detach", wholeSentence: true },
+  { phrase: "pop it out", kind: "widget.detach", wholeSentence: true },
+  { phrase: "pop this out", kind: "widget.detach", wholeSentence: true },
+  { phrase: "pop the widget out", kind: "widget.detach", wholeSentence: true },
+  { phrase: "detach the widget", kind: "widget.detach", wholeSentence: true },
+  { phrase: "detach this widget", kind: "widget.detach", wholeSentence: true },
+  { phrase: "tach widget ra cua so rieng", kind: "widget.detach", wholeSentence: true },
+  { phrase: "tach ra cua so rieng", kind: "widget.detach", wholeSentence: true },
+  { phrase: "mo widget trong cua so rieng", kind: "widget.detach", wholeSentence: true },
+  { phrase: "dua widget ra cua so rieng", kind: "widget.detach", wholeSentence: true },
+  { phrase: "stop everything", kind: "work.stop-all", wholeSentence: true },
+  { phrase: "stop all work", kind: "work.stop-all", wholeSentence: true },
+  { phrase: "stop all tasks", kind: "work.stop-all", wholeSentence: true },
+  { phrase: "stop all active tasks", kind: "work.stop-all", wholeSentence: true },
+  { phrase: "emergency stop", kind: "work.stop-all", wholeSentence: true },
+  { phrase: "dung khan cap", kind: "work.stop-all", wholeSentence: true },
+  { phrase: "ngung tat ca", kind: "work.stop-all", wholeSentence: true },
+  { phrase: "ngung het", kind: "work.stop-all", wholeSentence: true },
+  { phrase: "ngung tat ca cong viec", kind: "work.stop-all", wholeSentence: true },
+  { phrase: "dung tat ca viec dang chay", kind: "work.stop-all", wholeSentence: true },
   { phrase: "xoa hoi thoai nay", kind: "conversation.delete", wholeSentence: true },
   { phrase: "xoa cuoc tro chuyen nay", kind: "conversation.delete", wholeSentence: true },
   { phrase: "delete this conversation", kind: "conversation.delete", wholeSentence: true },
@@ -1123,6 +1166,8 @@ export function matchAppIntent(
   }
 
   const whole = wholeSentenceMatch(normalised);
+  // "Đúng tất cả việc đang chạy" reads as the stop once the marks are gone. Written with them, it is not one.
+  if (whole?.kind === "work.stop-all" && /(?:^|\s)(?:đúng|dùng)(?:\s|$)/u.test(text.normalize("NFC").toLowerCase())) return undefined;
   if (whole !== undefined) {
     // A notice action names which action and never which notice; the node fills that in (see the phrases above).
     return { kind: "intent", intent: { kind: whole.kind, ...(whole.noticeAction === undefined ? {} : { noticeAction: whole.noticeAction }) } };

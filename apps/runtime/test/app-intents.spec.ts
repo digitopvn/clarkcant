@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { APP_INTENT_NOT_UNDERSTOOD } from "@clarkcant/contracts";
 
-import { consumeConfirmation, mintConfirmation, type AppIntentDeps } from "../src/app-intents.ts";
+import { consumeConfirmation, decideAppIntent, mintConfirmation, type AppIntentDeps } from "../src/app-intents.ts";
 import { handleRequest, type GatewayDeps, type GatewayRequest, type GatewayResponse } from "../src/gateway.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 
@@ -488,5 +488,18 @@ describe("the page's report on an action Clark asked a widget to perform", () =>
     const signed = await request("POST", "/app-intents/widget-perform/perform_3", { status: "refused", by: "page", code: "FRAME_NOT_MOUNTED", message: "no frame" });
     expect(signed.status).toBe(200);
     expect(await waiting).toEqual({ status: "refused", by: "page", code: "FRAME_NOT_MOUNTED", message: "no frame" });
+  });
+});
+describe("the emergency stop as an app intent", () => {
+  it("is the person's by sentence, and refused to the agent's own sources", () => {
+    const decide = (source: "chat" | "agent" | "voice-agent") =>
+      decideAppIntent(
+        { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: () => AT, newId: () => "evt_stop_all" } as unknown as AppIntentDeps,
+        { principalId: services.runtime.identity.ownerPrincipalId, request: { source, text: "stop everything" } },
+        () => { throw new Error("nothing to confirm"); },
+      );
+    expect(decide("chat")).toMatchObject({ kind: "intent", intent: { kind: "work.stop-all" } });
+    expect(decide("agent")).toMatchObject({ kind: "refused" });
+    expect(decide("voice-agent")).toMatchObject({ kind: "refused" });
   });
 });
