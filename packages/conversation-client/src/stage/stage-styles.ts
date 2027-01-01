@@ -315,8 +315,12 @@ ${S} .cc-onstage-ref-mark {
   ${OPEN} .cc-onstage-chat-head { grid-row: 1; }
   ${OPEN} .cc-scroll { grid-row: 2; visibility: visible; }
   ${OPEN} .cc-composer-wrap { grid-row: 5; margin-top: 0; padding: 8px 12px 12px; }
-  ${OPEN} .cc-body > :is(.cc-pins, .cc-pin-expanded) { grid-column: 1; grid-row: 1 / -1; align-self: start; margin-top: 168px; }
+  /* Above the stage's own column, which is empty while pins stand here but would still take their clicks. */
+  ${OPEN} .cc-body > :is(.cc-pins, .cc-pin-expanded) { position: relative; z-index: 1; grid-column: 1; grid-row: 1 / -1; align-self: start; margin-top: 168px; }
   ${OPEN}[data-canvas-open] .cc-body > :is(.cc-pins, .cc-pin-expanded) { margin-top: 0; }
+  /* The shelf shares its cell with an open view, whose close button is in the same line: only the pins take a press. */
+  ${OPEN} .cc-body > .cc-pins { pointer-events: none; }
+  ${OPEN} .cc-body > .cc-pins > * { pointer-events: auto; }
   ${OPEN} .cc-body > .cc-canvas { grid-column: 1; grid-row: 1 / -1; inset: 0; border: 0; }
   ${OPEN}[data-canvas-open="beside"] .cc-body { padding-inline-end: 16px; }
   /* The voice bar stands where the drawer's composer is. */

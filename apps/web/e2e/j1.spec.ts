@@ -204,7 +204,8 @@ test("the Pin button's own words, typed, pin what was shown without a model", as
   await page.locator("[data-composer]").press("Enter");
 
   await expect(page.locator("[data-pin-shelf='true'] [data-pin-id]")).toHaveCount(1);
-  await expect(page.getByText("Ghim rồi nhé.")).toBeVisible();
+  // The stage also says the reply's first words as its headline, so the reply is read in the transcript.
+  await expect(page.locator(".cc-timeline").getByText("Ghim rồi nhé.")).toBeVisible();
 });
 
 test("reopening the app resumes the same conversation", async ({ page }) => {
