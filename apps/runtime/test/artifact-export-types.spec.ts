@@ -38,6 +38,14 @@ describe("an SVG a widget saves", () => {
     expect(takes(SVG, bytes(source))).toBe(true);
   });
 
+  it("reads a very long value at once, since the widget chooses its length", () => {
+    const long = "a".repeat(400_000);
+    const started = performance.now();
+    expect(takes(SVG, bytes(rect(`id="${long}"`)))).toBe(true);
+    expect(takes(SVG, bytes(rect(`id="${long}("`)))).toBe(false);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
   it.each([
     // The declared encoding is honoured by what opens the file: here ESC ( B ends a "comment" the check still sees.
     ["ISO-2022-JP hiding a script", `<?xml version="1.0" encoding="ISO-2022-JP"?><svg ${NS}><!--${FAR}-${ESC}(B-><script>alert(1)</script><!-- --></svg>`],
@@ -108,9 +116,10 @@ const SOURCE = [
 const made = docxOf({ title: "Tất cả <các> khối \u0085", blocks: parseBlocks(SOURCE), locale: "vi", chartImage: () => ({ png: PNG, width: 40, height: 20 }) }) as Uint8Array;
 
 type Entry = { name: string; data: Uint8Array | string };
+type Said = { name?: string; method?: number | undefined; flags?: number | undefined; crc?: number | undefined; size?: number };
 type Twist = {
   /** What the local header says, where it differs from the central directory. */
-  local?: { name?: string; method?: number; flags?: number; crc?: number; size?: number };
+  local?: Said;
   method?: number;
   flags?: number;
   crc?: number;
@@ -133,7 +142,7 @@ function zip(entries: readonly (Entry & Twist)[], tail: number[] = [], comment =
     const data = typeof entry.data === "string" ? bytes(entry.data) : entry.data;
     out.push(...Array<number>(entry.gap ?? 0).fill(0));
     const offset = out.length;
-    const common = (name: string, say: Twist["local"] & object, extra: number): number[] => [
+    const common = (name: string, say: Said, extra: number): number[] => [
       ...le(2, 20),
       ...le(2, say.flags ?? 0x0800),
       ...le(2, say.method ?? 0),

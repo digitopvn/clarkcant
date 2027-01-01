@@ -26,6 +26,21 @@ const CSS_FUNCTIONS = new Set([
   "matrix", "translate", "translatex", "translatey", "scale", "scalex", "scaley", "rotate", "skew", "skewx", "skewy",
 ]);
 
+const NAME_CHARACTER = /[-\w\u0080-\uFFFF]/;
+
+/**
+ * Whether every `(` in `value` calls one of those functions, so a bare `(` is refused too. Read backwards from each one:
+ * a pattern matched forwards takes the square of a long name's length, and a widget chooses the length.
+ */
+function callsOnlyListedFunctions(value: string): boolean {
+  for (let bracket = value.indexOf("("); bracket !== -1; bracket = value.indexOf("(", bracket + 1)) {
+    let start = bracket;
+    while (start > 0 && NAME_CHARACTER.test(value.charAt(start - 1))) start -= 1;
+    if (!CSS_FUNCTIONS.has(value.slice(start, bracket).toLowerCase())) return false;
+  }
+  return true;
+}
+
 function staticAttributes(attributes: ReadonlyMap<string, string>): boolean {
   for (const [name, value] of attributes) {
     const key = name.toLowerCase();
@@ -41,10 +56,7 @@ function staticAttributes(attributes: ReadonlyMap<string, string>): boolean {
     // A CSS escape could spell what the checks below look for.
     if (value.includes("\\")) return false;
     if ((key === "href" || key.endsWith(":href")) && !value.startsWith("#")) return false;
-    // Whatever stands before a `(` has to be one of the functions above, so a bare `(` is refused too.
-    for (const [, called = ""] of value.matchAll(/([-\w\u0080-\u{10FFFF}]*)\(/gu)) {
-      if (!CSS_FUNCTIONS.has(called.toLowerCase())) return false;
-    }
+    if (!callsOnlyListedFunctions(value)) return false;
     if (/url\((?![ \t\r\n]*["']?#)/iu.test(value)) return false;
   }
   return true;
