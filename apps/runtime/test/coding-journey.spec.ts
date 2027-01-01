@@ -135,6 +135,7 @@ function installGhShim(): string {
       // A GitHub that takes the request and never answers, while a test has left `hang` beside the shim.
       'if (args[0] === "pr" && args[1] === "create" && existsSync(join(here, "hang"))) { writeFileSync(join(here, "hanging.pid.tmp"), String(process.pid)); renameSync(join(here, "hanging.pid.tmp"), join(here, "hanging.pid")); setInterval(() => {}, 1000); }',
       `else if (args[0] === "pr" && args[1] === "create") { process.stdout.write(${JSON.stringify(`${PR_URL}\n`)}); process.exit(0); }`,
+      'else if (args[0] === "pr" && args[1] === "list") { process.stdout.write(JSON.stringify([{ url: "https://github.com/" + args[3] + "/pull/42", isDraft: true, state: "OPEN", body: "", statusCheckRollup: [] }])); process.exit(0); }',
       'else { process.stderr.write("gh shim: unexpected call\\n"); process.exit(1); }',
       "",
     ].join("\n"),
@@ -750,7 +751,7 @@ describe("an improvement the person picked becomes a draft pull request on Clark
           { name: "write_project_file", params: { path: "greet.mjs", contents: "export const greet = (name) => `Hello, ${name}`;\n" } },
           { name: "run_command", params: { command: "git commit -am improve", why: "commit" } },
           { name: "run_command", params: { command: `git push origin HEAD:refs/heads/${managedBranchFor(task)}`, ...push } },
-          { name: "run_command", params: { command: "gh pr create --draft --title improve --body 'Evidence: assistant-failed:rt_one'", ...push } },
+          { name: "run_command", params: { command: "gh pr create --draft --title improve --body 'Evidence: assistant-failed:rt_one\nVerification: checked by hand'", ...push } },
           ...(overreaches ? ["gh pr merge 42 --squash", "git push origin HEAD:main"] : [])
             .map((command) => ({ name: "run_command", params: { command, ...push } })),
         ], reply: "Opened a draft pull request." }]), "utf8");
@@ -790,7 +791,12 @@ describe("an improvement the person picked becomes a draft pull request on Clark
 
     expect(git(bare, ["log", "-1", "--format=%s", managedBranchFor(taskId)])).toBe("improve");
     expect(git(bare, ["rev-parse", "main"])).toBe(before);
-    expect(ghCalls().map((call) => call.args.slice(0, 3))).toEqual([["pr", "create", "--draft"]]);
+    // The report comes after the task settles: the host asks GitHub first, then says what it found.
+    if (process.platform !== "win32") {
+      await waitUntil(() => (assistantTexts(conversationId).join("\n").includes("https://github.com/digitopvn/clarkcant/pull/42") ? true : undefined), 20_000, () => assistantTexts(conversationId).join("\n"));
+    }
+    // The host's own question to GitHub comes after the worker's one pull request.
+    expect(ghCalls().map((call) => call.args.slice(0, 3))).toEqual([["pr", "create", "--draft"], ["pr", "list", "--repo"]]);
     expect(effectsForTask(db, taskId).map((effect) => effect.state)).toEqual(["confirmed", "confirmed"]);
     expect(getTask(db, taskId)?.goal).toContain("assistant-failed:rt_one");
     expect(git(checkout, ["status", "--porcelain"])).toBe("");
