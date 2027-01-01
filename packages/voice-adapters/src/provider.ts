@@ -1,7 +1,19 @@
-import type { VoiceCapabilities, VoiceState, VoiceTranscriptFragment } from "@clarkcant/contracts";
+import type { RealtimeContextUpdate, VoiceCapabilities, VoiceState, VoiceTranscriptFragment } from "@clarkcant/contracts";
 
 /** Speech boundaries in 16 kHz input samples from the start of the current provider stream. */
 export type VoiceActivity = { kind: "start" | "end"; sample: number } | { kind: "invalid" };
+
+/**
+ * Host context stated to a running session.
+ *
+ * `replace`: a newer snapshot takes the place of the older one. `append`: what was sent stays, so withdrawing anything
+ * means closing the session.
+ */
+export interface VoiceContextChannel {
+  readonly mode: "append" | "replace";
+  /** Resolves with the revision the provider acknowledged. Resolving is the only evidence that it was applied. */
+  apply(update: RealtimeContextUpdate): Promise<{ revision: number }>;
+}
 
 /**
  * The seam every voice provider sits behind.
@@ -18,6 +30,10 @@ export type VoiceActivity = { kind: "start" | "end"; sample: number } | { kind: 
 export interface VoiceProviderAdapter {
   /** A rejected input can contain a correction. Do not resume it through another transcript. */
   readonly inputTooLong?: boolean;
+  /**
+   * Mid-session context, only where support has been verified for the provider and model. Absent: nothing is sent.
+   */
+  readonly context?: VoiceContextChannel;
   readonly provider: string;
   /**
    * What this provider can do, as it reports it.

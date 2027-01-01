@@ -51,8 +51,8 @@ import {
   nowInstant,
   openMiniAppSchema,
 } from "@clarkcant/contracts";
-import { type ModelTurnInput, matchAppIntent, recordVoiceTranscript } from "@clarkcant/core";
-import { getConversation, latestMessages } from "@clarkcant/storage";
+import { type ModelTurnInput, getInstance, matchAppIntent, readWidgetStateRow, recordVoiceTranscript } from "@clarkcant/core";
+import { getConversation, instanceIsInConversation, latestMessages, oneRow } from "@clarkcant/storage";
 import {
   DEFAULT_LIVE_MODEL,
   GeminiLiveAdapter,
@@ -71,6 +71,7 @@ import { type RawData, WebSocketServer, type WebSocket } from "ws";
 
 import { hostText } from "./host-text.ts";
 import { createReplyReader } from "./live-reply-reader.ts";
+import { createVoiceContextBroker, type VoiceContextDelivery, type VoiceHostState } from "./voice-context.ts";
 import { readVoicePreview, selectedVoice } from "./voice-preview.ts";
 import { type SpeechLocale, spokenApprovalDecided, spokenApprovalQuestion } from "./application/action-speech.ts";
 import { attachmentBytesMatch, resolveAttachmentRefs } from "./attachments.ts";
@@ -98,7 +99,7 @@ import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFile
 import { prepareVoiceProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
 import { currentProjectPrompt, projectCorrection } from "./local-project-turn.ts";
 import { asksWhichWork } from "./work-cancellation.ts";
-import { isWorkStopRequest, spokenWorkName, workRevision } from "./work-stop-target.ts";
+import { cancellableWork, isWorkStopRequest, spokenWorkName, workRevision } from "./work-stop-target.ts";
 import { asksWorkProgress, spokenWorkProgress } from "./voice-work-progress.ts";
 import { VoiceWebsiteRequest, websiteCorrection, websiteDestination } from "./voice-website-request.ts";
 import { indexMessages } from "./session-search.ts";
@@ -228,6 +229,10 @@ export interface VoiceGatewayOptions {
   credential: () => string | undefined;
   /** Model id, without the `models/` prefix. */
   model?: string;
+  /** Size and acknowledgement time of each context update a provider applied. No content. */
+  onVoiceContext?: (delivery: VoiceContextDelivery) => void;
+  /** Shortens the context broker's timers in a test. */
+  contextBudget?: Parameters<typeof createVoiceContextBroker>[0]["budget"];
   /** Provider counters only. Never sent to the voice client or treated as a bill. */
   onLiveUsage?: (role: "microphone" | "reader", counts: GeminiLiveUsage) => void;
   /**
@@ -695,6 +700,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       locale() === "en" ? "I did not catch that. Say “yes” or “no”, please." : "Tui chưa rõ ý bạn. Bạn nói “đồng ý” hoặc “không” giúp tui nhé.";
     let adapter: VoiceProviderAdapter | undefined;
     let reader: ReturnType<typeof createReplyReader> | undefined;
+    let contextBroker: ReturnType<typeof createVoiceContextBroker> | undefined;
 
     /*
      * The person's words, when a dedicated recognizer hears them.
@@ -2441,6 +2447,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       picks?.cancel();
       turnScene?.drop();
       selectionLifetime.abort();
+      contextBroker?.stop();
       const readingStopped = reader?.stop();
       const disconnecting = adapter?.disconnect().catch(() => undefined);
       // An utterance still settling - its retry is bounded - is waited for, so it is kept in the record instead of
@@ -2464,6 +2471,41 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         stopping?.stop().catch(() => undefined),
       ]);
       if (!photo && !preview) send({ type: "ended", recordedMessages });
+    };
+
+    /** What this node holds for this socket now. A widget counts only when this conversation shows or pins it. */
+    const hostState = (): VoiceHostState => {
+      const { db, identity } = options.services.runtime;
+      const id = conversationId;
+      const authorized = id !== undefined && oneRow(db,
+        "SELECT 1 FROM conversations JOIN conversation_authority USING (conversation_id, home_node_id) WHERE conversation_id = ? AND home_node_id = ?",
+        id, identity.nodeId) !== undefined;
+      if (!id || !authorized) return { authorized: false, work: { running: 0, queued: 0 }, approvalPending: false };
+      const shown = (instanceId: string | undefined) =>
+        instanceId !== undefined && instanceIsInConversation(db, { conversationId: id, instanceId }) ? instanceId : undefined;
+      const focused = shown(focusedInstanceId);
+      const instance = focused === undefined ? undefined : getInstance({ db, nodeId: identity.nodeId, now, newId: (prefix) => `${prefix}_${randomUUID()}` }, focused);
+      const miniApp = shown(openMiniApp);
+      const jobs = cancellableWork(id);
+      return {
+        authorized,
+        conversationId: id,
+        ...(projectOpening?.current() && { projectId: projectOpening.pinned.reference.projectId }),
+        ...(instance && {
+          focus: {
+            instanceId: instance.instanceId,
+            revision: instance.revision,
+            stateRevision: readWidgetStateRow(db, instance.instanceId)?.revision ?? 0,
+            actions: instance.actionBindingIds.length,
+          },
+        }),
+        ...(miniApp && { miniAppInstanceId: miniApp }),
+        work: {
+          running: jobs.filter((job) => job.state === "running").length,
+          queued: jobs.filter((job) => job.state === "queued").length,
+        },
+        approvalPending: hasPendingApproval(options.services, id, now()),
+      };
     };
 
     const rejectOversizedInput = () => {
@@ -2670,10 +2712,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (next !== focusedInstanceId) focusEpoch++;
         focusReported = true;
         focusedInstanceId = next;
+        contextBroker?.refreshSoon();
         return;
       }
       if (control?.["type"] === "mini-app") {
         openMiniApp = openMiniAppSchema.safeParse(control["instanceId"]).data;
+        contextBroker?.refreshSoon();
         return;
       }
     });
@@ -3141,6 +3185,24 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         // the transcript will not be stored instead of finding out later.
         willRecord: conversationId !== undefined,
       });
+      // Only a provider that can take context mid-session is told anything about the workspace.
+      if (gatewayReady && adapter.context) {
+        contextBroker = createVoiceContextBroker({
+          channel: adapter.context,
+          read: hostState,
+          reset: () => {
+            if (!currentSession()) return;
+            void finish();
+            deny("VOICE_CONTEXT_CHANGED", locale() === "en"
+              ? "What voice was allowed to see has changed, so I closed this session. The conversation is kept. Open voice again to continue."
+              : "Những gì phiên thoại được phép biết đã thay đổi nên tui đã đóng phiên này. Cuộc trò chuyện vẫn còn. Hãy mở lại mic để tiếp tục.",
+              {}, CLOSE_TRY_LATER);
+          },
+          ...(options.onVoiceContext && { delivered: options.onVoiceContext }),
+          ...(options.contextBudget && { budget: options.contextBudget }),
+        });
+        contextBroker.start();
+      }
     }
 
     /*
