@@ -6,7 +6,7 @@
  * message carries. Choosing one puts a reference to it in the composer, the same one typing `@` offers, so nothing is
  * sent or opened until the person sends the message. A node that knows no project shows no pill.
  */
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
+import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactElement } from "react";
 
 import type { ComposerReference, ComposerReferenceSuggestion, ComposerSuggestion } from "@clarkcant/contracts";
 
@@ -112,6 +112,13 @@ export function ProjectPill({
     const at = items.indexOf(document.activeElement as HTMLButtonElement);
     items[(at + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
   };
+  /*
+   * Tab past either end leaves the list, which closes behind the focus; Escape could no longer reach it. Only focus that
+   * landed elsewhere counts: some browsers do not focus a pressed button, and a press outside is handled above.
+   */
+  const onBlur = (event: FocusEvent<HTMLDivElement>): void => {
+    if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+  };
   const choose = (row: ComposerReferenceSuggestion): void => {
     if (references.insert(row.key, row.ref) === "full") {
       setProblem(t("stage.project.full"));
@@ -123,7 +130,7 @@ export function ProjectPill({
   const label = current === undefined ? t("stage.project") : t("stage.project.current").replace("{name}", current);
 
   return (
-    <div className="cc-onstage-project" ref={holder} onKeyDown={onKeyDown}>
+    <div className="cc-onstage-project" ref={holder} onKeyDown={onKeyDown} onBlur={onBlur}>
       <button
         ref={button}
         type="button"
