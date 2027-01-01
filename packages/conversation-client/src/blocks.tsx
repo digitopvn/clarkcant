@@ -2848,7 +2848,9 @@ export function MarketplaceResultsBlock({
                     <span data-marketplace-source="true">{describePackageSource(result.source, t)}</span>
                     {/* Which directory listed the row: results from several sources share one card. */}
                     {origin !== undefined && (
-                      <span data-marketplace-origin={origin.kind}>{t("blocks.marketplace.listedBy").replace("{label}", origin.label)}</span>
+                      <span data-marketplace-origin={origin.kind}>
+                        {origin.kind === "bundled" ? t("blocks.marketplace.builtIn") : t("blocks.marketplace.listedBy").replace("{label}", origin.label)}
+                      </span>
                     )}
                     <span data-marketplace-risk={lane}>{riskLaneLabel(t, lane)}</span>
                     {/* Truncated for the line, complete in the title: the digest is checkable, not decorative. */}

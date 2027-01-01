@@ -47,6 +47,8 @@ import { listenOnUnixSocket, prepareSocketPath } from "./unix-socket.ts";
 import { registerNodeTools } from "./tool-catalogue.ts";
 import { createNodeTools } from "./node-tools.ts";
 import { configureDashboardReview } from "./dashboard-review.ts";
+import { bundledReportLines, syncBundledPackages } from "./application/bundled-packages.ts";
+import { packageInstallDepsOf } from "./application/package-install.ts";
 import { bootNodeServices, type NodeServices } from "./services.ts";
 
 interface CliOptions {
@@ -93,6 +95,12 @@ function useBuiltWebApp(): void {
   if ((process.env["CC_WEB_DIST"] ?? "") !== "") return;
   const built = join(import.meta.dirname, "..", "..", "web", "dist");
   if (existsSync(join(built, "index.html"))) process.env["CC_WEB_DIST"] = built;
+}
+
+/** The packages this app ships are listed from its own folder. A value already set is kept, so `off` turns them off. */
+function useBundledPackages(): void {
+  if ((process.env["CC_BUILTIN_PACKAGES"] ?? "") !== "") return;
+  process.env["CC_BUILTIN_PACKAGES"] = join(import.meta.dirname, "..", "..", "..");
 }
 
 /** In both languages: which one the person reads is kept in the very data that is not open yet. */
@@ -167,6 +175,7 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   useBuiltWebApp();
+  useBundledPackages();
 
   // Checked once here, after `.env` is read, so a malformed value stops the node with the reason instead of every
   // widget frame failing later without one.
@@ -451,6 +460,11 @@ async function main(): Promise<void> {
     }
   } catch (cause) {
     process.stderr.write(`could not look into unsettled photo edits: ${cause instanceof Error ? cause.message : String(cause)}\n`);
+  }
+
+  // What ships with the app is installed before anyone can ask for it, so the library offers it from the first page.
+  for (const line of bundledReportLines(await syncBundledPackages(packageInstallDepsOf(services)))) {
+    process.stderr.write(`${line}\n`);
   }
 
   // After recovery, so a task an automation started before the node stopped is already called uncertain rather than

@@ -12,6 +12,8 @@ and ask for no permission.
 
 Ask Clark to design a canvas or to make slides about something, or edit by hand with the keyboard, pointer or touch.
 
+It ships with ClarkCant: a node installs it by itself when it first starts.
+
 How it is built: [widget development §24.5](../../../docs/widget-development.md#245-studio).
 
 ```sh

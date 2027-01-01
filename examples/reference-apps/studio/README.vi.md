@@ -12,6 +12,8 @@ mạng và không xin quyền nào.
 
 Nhờ Clark thiết kế canvas hoặc làm slide về một chủ đề, hoặc tự sửa bằng bàn phím, chuột hay cảm ứng.
 
+Package đi kèm ClarkCant: node tự cài nó ngay lần khởi động đầu tiên.
+
 Cách nó được dựng: [phát triển widget §24.5](../../../docs/widget-development.vi.md#245-studio).
 
 ```sh

@@ -189,6 +189,16 @@ function statesKept(deps: InstallDeps, widgetIds: readonly string[]): number {
 }
 
 /**
+ * What an uninstall of this package took offline and an install would bring back: the widgets, and how many of them
+ * have stored state.
+ */
+export function offlineByUninstall(deps: InstallDeps, packageId: string): { instances: number; statesKept: number } {
+  const instances =
+    oneRow<{ n: number }>(deps.db, "SELECT COUNT(*) AS n FROM package_uninstall_lifecycles WHERE package_id = ?", packageId)?.n ?? 0;
+  return { instances, statesKept: statesKept(deps, widgetIdsFor(deps, packageId, [])) };
+}
+
+/**
  * Uninstall: retire the active generation and take the package's widgets offline.
  *
  * The generation row stays, superseded, so **Restore** can bring back exactly these bytes.
