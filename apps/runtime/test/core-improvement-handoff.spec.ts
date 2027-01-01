@@ -45,7 +45,11 @@ beforeEach(() => {
       },
       runGh: async (args) => {
         calls.push([...args]);
-        if (args[0] === "api") return JSON.stringify(lineComments);
+        if (args[0] === "api") {
+          return JSON.stringify(args[1]?.includes("/actions/jobs/")
+            ? { steps: [{ name: "Lint", conclusion: "success" }, { name: "Typecheck", conclusion: "skipped" }, { name: "Tests", conclusion: "failure" }, { name: "Set up job", conclusion: "success" }] }
+            : lineComments);
+        }
         if (args[1] !== "create") return JSON.stringify([pullRequest]);
         const body = readFileSync(args[args.indexOf("--body-file") + 1] ?? "", "utf8");
         bodies.push(body);
@@ -123,6 +127,17 @@ describe("a finding handed to an installed coding agent", () => {
     expect(notices()).toHaveLength(1);
     expect(notices()[0]?.body).toContain("pull/7");
     expect(notices()[0]?.body).not.toContain("do not read me");
+  });
+
+  it("sets the description's verification claims against the checks' steps once they ended", async () => {
+    await handOver();
+    pullRequest.body = "## Evidence\nx\n\n## Verification\n- pnpm lint passed\n- pnpm typecheck clean\n- unit tests pass\n- tried it by hand";
+    pullRequest.statusCheckRollup = [{ name: "verify (ubuntu, node 22)", conclusion: "FAILURE", detailsUrl: "https://github.com/digitopvn/clarkcant/actions/runs/1/job/2" }];
+    await node.dispatcher.followPullRequests();
+    await node.dispatcher.followPullRequests();
+    expect(notices()).toHaveLength(1);
+    expect(notices()[0]?.body).toContain("đạt: Lint; lỗi: Tests; bị bỏ qua, không chạy: Typecheck. 1 dòng không đối chiếu được.");
+    expect(calls.filter((args) => args[1]?.endsWith("/actions/jobs/2"))).toHaveLength(1);
   });
 
   it("publishes nothing of what the person committed and never pushed", async () => {

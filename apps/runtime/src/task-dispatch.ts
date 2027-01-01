@@ -83,7 +83,9 @@ import { GITHUB_TOKEN_SECRET_NAME } from "@clarkcant/signal-sources";
 
 import { commandEnvironment } from "./child-env.ts";
 import { coreImprovementCommandRefusal, evidenceOf, PR_BODY_FILE } from "./core-improvement.ts";
-import { type RunGh, checkPullRequest, pullRequestNews, pullRequestText, runGh } from "./core-improvement-pull-request.ts";
+import {
+  type PullRequestCheck, type RunGh, checkedSteps, checkPullRequest, claimsText, pullRequestNews, pullRequestText, runGh,
+} from "./core-improvement-pull-request.ts";
 import {
   type PublishPayload, type RunGit, heldText, publicationDescription, publishDigest, publishPayload, reviewImprovement, sendImprovement,
 } from "./core-improvement-publish.ts";
@@ -2456,6 +2458,13 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       });
       const news = pullRequestNews(check, ownersLocale());
       if (news === undefined || closing || !deps.conductor.db.isOpen) continue;
+      const dedupKey = `core-pr:${row.task_id}:${news.signature}`;
+      // Once the checks have ended, what the description says was verified can be set against them. Asked once per news.
+      const claims = check.kind === "found" && check.checks.pending === 0 && check.state === "OPEN" &&
+          oneRow(deps.conductor.db, "SELECT 1 AS found FROM notifications WHERE dedup_key = ?", dedupKey) === undefined
+        ? await verified(check, row.repository, ownersLocale())
+        : "";
+      if (closing || !deps.conductor.db.isOpen) continue;
       // What the owner can do about a failed check or a request for changes, which is theirs alone to ask for.
       const next = news.failed
         ? ownersLocale() === "vi" ? ` Để gửi lại cho một công cụ viết mã, gõ /improvements fix ${row.task_id}` : ` To send this back to a coding agent, type /improvements fix ${row.task_id}`
@@ -2463,7 +2472,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       recordNotification(deps.conductor.db, {
         notificationId: deps.conductor.newId("notice"), principalId, sourceKind: "system",
         category: news.failed ? "alert" : "result", severity: news.failed ? "warning" : "info",
-        title: news.title, body: `${news.body}${next}`, dedupKey: `core-pr:${row.task_id}:${news.signature}`, at: at(),
+        title: news.title, body: `${news.body}${claims === "" ? "" : ` ${claims}`}${next}`, dedupKey, at: at(),
       });
     }
   }
@@ -2472,6 +2481,16 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   // Once soon after start, so that what a restart interrupted is not ten minutes of silence.
   const firstFollow = setTimeout(() => void followPullRequests().catch(() => undefined), 5_000);
   firstFollow.unref();
+
+  /** The host's line setting a description's verification claims against the checks and their steps. */
+  async function verified(check: Extract<PullRequestCheck, { kind: "found" }>, repository: string, locale: "vi" | "en"): Promise<string> {
+    if (check.claims.length === 0) return "";
+    const steps = await checkedSteps({
+      repository, env: githubEnvironment(), jobIds: check.ran.flatMap(({ jobId }) => (jobId === undefined ? [] : [jobId])),
+      ...(deps.runGh === undefined ? {} : { run: deps.runGh }),
+    });
+    return claimsText(check.claims, [...check.ran, ...steps], locale);
+  }
 
   /** What GitHub says about the pull request a core-improvement run was to open, as a line under its report. */
   async function checkedPullRequest(branch: string, improvement: { hypothesisId: string; repository: string }): Promise<MessageBlock[]> {
@@ -2484,7 +2503,11 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     });
     const principalId = deps.ownerPrincipalId?.();
     const locale = principalId === undefined ? "vi" : preferredAppIntentLocale({ db: deps.conductor.db, now: at }, principalId) ?? "vi";
-    return [{ type: "text", format: "plain", content: pullRequestText(check, branch, locale), streaming: false }];
+    const claims = check.kind === "found" && check.checks.pending === 0 && check.checks.passed + check.checks.failed > 0
+      ? await verified(check, improvement.repository, locale)
+      : "";
+    const content = [pullRequestText(check, branch, locale), ...(claims === "" ? [] : [claims])].join(" ");
+    return [{ type: "text", format: "plain", content, streaming: false }];
   }
 
   return {
