@@ -1,15 +1,39 @@
 import { GatewayError, NODE_NOT_ANSWERING, NodeViewUnreadable } from "./api.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
-import type { MessageKey } from "./i18n/messages.ts";
+import { readStoredLocale, type LocaleChoice } from "./i18n/locale.ts";
+import { GATEWAY_ERRORS_VI } from "./i18n/messages-gateway-errors.ts";
+import { CATALOGS, type MessageKey } from "./i18n/messages.ts";
+
+/** A letter only Vietnamese uses here: a sentence with one was already written in the reader's language by the node. */
+const VIETNAMESE = /[ăâđêôơưàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ]/iu;
+
+/** The browsers' own words for a request that never arrived (Chromium, WebKit, Firefox). */
+const NEVER_ARRIVED = /failed to fetch|load failed|networkerror/iu;
+
+/** A gateway refusal in Vietnamese: the code's sentence where it has one, else the node's own words. */
+function vietnameseRefusal(error: GatewayError): string {
+  if (VIETNAMESE.test(error.reason)) return error.reason;
+  const known = Object.hasOwn(GATEWAY_ERRORS_VI, error.code) ? GATEWAY_ERRORS_VI[error.code] : undefined;
+  return known ?? error.reason;
+}
 
 /**
- * The node's own sentence for a refusal, without the code in front of it: what a person reads, not a log. A surface
- * puts it after its own words for what did not happen, in the reader's language (`settings.providers.startFailed`,
- * `commandCard.thinking.failed`, ...), so a refusal never reads as `CODE: message`.
+ * What a person reads for a failure, without the code in front of it. A surface puts it after its own words for what
+ * did not happen, in the reader's language (`settings.providers.startFailed`, `commandCard.thinking.failed`, ...), so a
+ * refusal never reads as `CODE: message`.
+ *
+ * In English it is the sentence the node or this app wrote. In Vietnamese a gateway refusal is said in Vietnamese
+ * (`messages-gateway-errors.ts`), and a request that never arrived is said in the reader's language either way.
  */
-export function refusalReason(error: unknown): string {
-  if (error instanceof GatewayError) return error.reason;
+export function refusalReason(error: unknown, locale: LocaleChoice = readStoredLocale()): string {
+  if (error instanceof GatewayError) return locale === "vi" ? vietnameseRefusal(error) : error.reason;
+  if (error instanceof TypeError && NEVER_ARRIVED.test(error.message)) return CATALOGS[locale]["shell.connection.unreachable"];
   return error instanceof Error ? error.message : String(error);
+}
+
+/** The language a translator writes in, so the node's reason inside its sentence is said in the same one. */
+export function languageOf(t: (key: MessageKey) => string): LocaleChoice {
+  return t("shell.language.code") === "en" ? "en" : "vi";
 }
 
 /**
@@ -18,7 +42,7 @@ export function refusalReason(error: unknown): string {
  */
 export function refusalSentence(error: unknown, t: (key: MessageKey) => string, withReason: MessageKey, fallback: MessageKey): string {
   if (!(error instanceof Error)) return t(fallback);
-  return fillMessage(t(withReason), { reason: refusalReason(error) });
+  return fillMessage(t(withReason), { reason: refusalReason(error, languageOf(t)) });
 }
 
 /**
@@ -93,5 +117,5 @@ export function liveActionRefusal(cause: unknown, t: (key: MessageKey) => string
   if (cause instanceof GatewayError && cause.code === "REVISION_MISMATCH") return t("shell.live.revisionMismatch");
   // The browser's own words for a request that did not arrive ("Failed to fetch") say nothing to a person.
   if (cause instanceof TypeError) return t("shell.connection.unreachable");
-  return refusalReason(cause);
+  return refusalReason(cause, languageOf(t));
 }

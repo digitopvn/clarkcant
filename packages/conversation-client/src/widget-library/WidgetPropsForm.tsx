@@ -5,6 +5,7 @@ import { validateProps } from "@clarkcant/widget-catalog";
 
 import { useT } from "../i18n/locale-context.tsx";
 import { propFields } from "./widget-lab.ts";
+import { refusalReason } from "../node-view-refusal.ts";
 
 /**
  * A props editor generated from the definition's own schema.
@@ -48,7 +49,7 @@ export function WidgetPropsForm({ definition, props, onChange }: WidgetPropsForm
       setProblems([
         t("widgets.propsForm.jsonUnreadable").replace(
           "{message}",
-          cause instanceof Error ? cause.message : String(cause),
+          refusalReason(cause),
         ),
       ]);
       return;

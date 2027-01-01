@@ -30,6 +30,7 @@ import { useWidgetArtifactHost } from "./widget-artifacts.tsx";
 import { noLinkOpener, useWidgetLinkHost } from "./widget-links.tsx";
 import { WidgetDevStatus } from "./widget-dev-status.tsx";
 import { WidgetBoundary, WidgetFailed } from "./widget-boundary.tsx";
+import { refusalReason } from "./node-view-refusal.ts";
 
 /**
  * The detached widget window's document.
@@ -166,7 +167,7 @@ function DetachedFrame({ bridge, instanceRef, title }: { bridge: DetachedBridge;
       merge(await read());
       setProblem(undefined);
     } catch (cause) {
-      setProblem(cause instanceof Error ? cause.message : String(cause));
+      setProblem(refusalReason(cause));
     }
   }, [merge, read]);
 

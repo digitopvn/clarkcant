@@ -19,6 +19,7 @@ import {
 } from "@clarkcant/contracts";
 
 import type { MessageKey } from "../i18n/messages.ts";
+import { refusalReason } from "../node-view-refusal.ts";
 
 /** The server's own cap on how many notices one `GET /inbox` returns (`apps/runtime/src/inbox.ts`'s `limit`). */
 export const NOTICE_LIST_LIMIT = 50;
@@ -228,7 +229,7 @@ export function gatewayErrorCode(cause: unknown): string | undefined {
 export function sanitizeReason(cause: unknown): string | undefined {
   if (!(cause instanceof Error)) return undefined;
   if (cause.name === "ZodError") return undefined;
-  return cause.message;
+  return refusalReason(cause);
 }
 
 /**

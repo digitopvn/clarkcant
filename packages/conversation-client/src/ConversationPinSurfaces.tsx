@@ -7,6 +7,7 @@ import { AwayOnCanvas, type DrawnOnCanvas } from "./canvas/chat-surface.tsx";
 import { LiveSlot } from "./canvas/live-surfaces.tsx";
 import { useT } from "./i18n/locale-context.tsx";
 import { resolveRenderer } from "./renderers.tsx";
+import { refusalReason } from "./node-view-refusal.ts";
 
 export interface ConversationPinSurfacesProps {
   client: GatewayClient;
@@ -90,7 +91,7 @@ export function ConversationPinSurfaces({
                     void client
                       .setPinDisplayMode(conversationId, pin.pinId, "expanded")
                       .then((result) => applyTimeline(result.timeline))
-                      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
+                      .catch((cause: unknown) => setError(refusalReason(cause)));
                   }}
                 >
                   ⤢
@@ -104,7 +105,7 @@ export function ConversationPinSurfaces({
                   void client
                     .unpin(conversationId, pin.pinId)
                     .then((result) => applyTimeline(result.timeline))
-                    .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
+                    .catch((cause: unknown) => setError(refusalReason(cause)));
                 }}
               >
                 ×
@@ -146,7 +147,7 @@ export function ConversationPinSurfaces({
                   ? client.setPinDisplayMode(conversationId, pin.pinId, "compact")
                   : client.unpin(conversationId, pin.pinId))
                   .then((result) => applyTimeline(result.timeline))
-                  .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
+                  .catch((cause: unknown) => setError(refusalReason(cause)))
                   // After the shelf has been drawn again, so the pin's Expand button is there to take focus.
                   .finally(() => requestAnimationFrame(() => {
                     const trigger = liveTrigger.current;

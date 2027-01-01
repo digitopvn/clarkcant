@@ -9,7 +9,7 @@ import type { BlockActions, CommandActionState, FeedbackCardState } from "../src
 import { CommandCardBlock, commandActionRetryable } from "../src/command-card.tsx";
 import { FEEDBACK_PRESS_PHASE, FeedbackCardBlock, FeedbackResult } from "../src/feedback-card.tsx";
 import { MESSAGES_EN, MESSAGES_VI, type MessageKey } from "../src/i18n/messages.ts";
-import { retryableFailure } from "../src/node-view-refusal.ts";
+import { retryableFailure, languageOf, refusalReason } from "../src/node-view-refusal.ts";
 import { type CommandPressDeps, commandPresses, developStartRefused, feedbackPressFailed, feedbackReportToReuse, forgetRefused } from "../src/use-block-actions.ts";
 import { signInStartRefused, signOutRefused } from "../src/use-provider-sign-ins.ts";
 import { findAll, textOf } from "./block-helpers.ts";
@@ -222,7 +222,8 @@ describe("a feedback press that did not come back readable", () => {
         expect(state).toMatchObject({ status: "unknown", reportId: "rpt_1", requestKey: "k" });
         const message = state.status === "unknown" ? state.message : "";
         expect(message.startsWith(messages["feedback.notKnown.sent"].split("{reason}")[0]!)).toBe(true);
-        expect(message).toContain(error.reason);
+        // Said in the language of the card around it: a code with a sentence of its own is not quoted in English.
+        expect(message).toContain(refusalReason(error, languageOf(t)));
         expect(message).not.toContain(messages["feedback.failed.final"].split("{reason}")[0]!);
       }
     }
@@ -246,7 +247,8 @@ describe("a feedback press that did not come back readable", () => {
         expect(state).not.toHaveProperty("next");
         const message = state.status === "unknown" ? state.message : "";
         expect(message.startsWith(messages["feedback.notKnown.check"].split("{reason}")[0]!)).toBe(true);
-        expect(message).toContain(error instanceof GatewayError ? error.reason : error.message);
+        expect(message).toContain(refusalReason(error, languageOf(t)));
+        expect(message).not.toContain("Failed to fetch");
         expect(message).not.toContain(messages["feedback.failed"].split("{reason}")[0]!);
       }
     }

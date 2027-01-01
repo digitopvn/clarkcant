@@ -102,6 +102,7 @@ import { useScreenShape } from "./workspace/projection/screen-shape.ts";
 import { ScreensNotice } from "./workspace/projection/screens-notice.tsx";
 import { useScreens } from "./workspace/projection/use-screens.ts";
 import { TurnMarksView } from "./workspace/turn-marks.tsx";
+import { refusalReason } from "./node-view-refusal.ts";
 
 /**
  * Conversation surface.
@@ -496,7 +497,7 @@ export function Conversation({
       return;
     }
     if ((awaited || actionRunning) && conversationId !== undefined) {
-      void client.stopTurn(conversationId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
+      void client.stopTurn(conversationId).catch((cause: unknown) => setError(refusalReason(cause)));
     }
   };
 
@@ -757,7 +758,7 @@ export function Conversation({
   const { clickIntent, openSettings, setWidgetLibrary } = appIntents;
   /** Straight to where a model is added. A window that could not grow to show it says so beside the composer. */
   const openModelSettings = useCallback(() => {
-    void openSettings("ai").catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
+    void openSettings("ai").catch((cause: unknown) => setError(refusalReason(cause)));
   }, [openSettings]);
   // A model is added in Settings or on a card in the conversation, so either one is a reason to ask again, and only
   // while the node is known to have none.
@@ -934,13 +935,13 @@ export function Conversation({
     try {
       turnScreen.lens.run({ kind: "lens.open" });
     } catch (cause) {
-      appIntents.setIntentNotice(cause instanceof Error ? cause.message : String(cause));
+      appIntents.setIntentNotice(refusalReason(cause));
     }
   }, [appIntents.setIntentNotice, turnScreen.lens]);
   const keepNumbered = useCallback(
     (itemIds: string[]) => {
       turnScreen.lens.close();
-      void canvas.controller.run({ kind: "canvas.select", canvasItemIds: itemIds as NonNullable<CanvasIntent["canvasItemIds"]> }).catch((cause: unknown) => appIntents.setIntentNotice(cause instanceof Error ? cause.message : String(cause)));
+      void canvas.controller.run({ kind: "canvas.select", canvasItemIds: itemIds as NonNullable<CanvasIntent["canvasItemIds"]> }).catch((cause: unknown) => appIntents.setIntentNotice(refusalReason(cause)));
     },
     [appIntents.setIntentNotice, canvas.controller, turnScreen.lens],
   );

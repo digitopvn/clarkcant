@@ -14,6 +14,7 @@ import type { PreferencesHandle } from "./controls/use-preferences.ts";
 import { useLocale, useT } from "../i18n/locale-context.tsx";
 import { PhotoEditsSettings } from "./PhotoEditsSettings.tsx";
 import { modelSwitchShortcut } from "../use-model-alias.ts";
+import { refusalReason, languageOf } from "../node-view-refusal.ts";
 
 /** A model's roles in the interface language: the ids are the contract's, and read as English words in a Vietnamese panel. */
 const MODEL_ROLE_LABEL: Record<ModelRole, MessageKey> = {
@@ -138,7 +139,7 @@ export function AiRoutingSettings({ client, prefs, facts }: AiRoutingSettingsPro
       .catch((error: unknown) =>
         setModelStatus(
           error instanceof GatewayError && error.status === 409
-            ? fillMessage(t("settings.ai.model.status.refused"), { reason: error.reason })
+            ? fillMessage(t("settings.ai.model.status.refused"), { reason: refusalReason(error, languageOf(t)) })
             : t("settings.ai.model.status.saveFailed"),
         ),
       );
@@ -380,7 +381,7 @@ function ModelPoolSection({ client }: { client: GatewayClient }): ReactElement {
                 .putModelPool(pool)
                 .then((answer) => setPool(answer.pool))
                 .then(() => setStatus(t("settings.modelPool.saved").replace("{shortcut}", shortcut)))
-                .catch((cause: unknown) => setStatus(cause instanceof Error ? cause.message : t("settings.modelPool.saveFailed")));
+                .catch((cause: unknown) => setStatus(cause instanceof Error ? refusalReason(cause, languageOf(t)) : t("settings.modelPool.saveFailed")));
             }}
           >
             {t("settings.modelPool.save")}

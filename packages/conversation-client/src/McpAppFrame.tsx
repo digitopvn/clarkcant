@@ -14,6 +14,7 @@ import type { MessageKey } from "./i18n/messages.ts";
 import { useWidgetAppearance } from "./use-widget-appearance.ts";
 import { webAddress } from "./widget-links.tsx";
 import { afterFrameLoad, DEFAULT_FRAME_HEIGHT, type FrameSource, startFrameMount } from "./WidgetFrame.tsx";
+import { refusalReason } from "./node-view-refusal.ts";
 
 /**
  * A tool result drawn by the tool's own MCP app.
@@ -110,7 +111,7 @@ export function McpAppFrame(input: McpAppFrameProps): ReactElement {
         if (!cancelled) setMount((state) => ({ ...state, source: fresh }));
       },
       (cause: unknown) => {
-        if (!cancelled) setMount((state) => ({ ...state, failure: cause instanceof Error ? cause.message : String(cause) }));
+        if (!cancelled) setMount((state) => ({ ...state, failure: refusalReason(cause) }));
       },
     );
     return () => {

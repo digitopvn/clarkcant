@@ -1645,7 +1645,7 @@ export class GatewayClient {
    */
   async listMemories(): Promise<
     | { ok: true; items: MemoryRecord[]; counts: Record<string, number>; unreadFields?: UnreadListingFields }
-    | { ok: false; reason: string; cause?: NodeViewUnreadable }
+    | { ok: false; reason: string; cause?: NodeViewUnreadable; thrown?: unknown }
   > {
     try {
       const body = await this.#call<unknown>("GET", "/memory");
@@ -1660,7 +1660,7 @@ export class GatewayClient {
       const unreadFields = unreadFieldsAcross([envelope.unreadFields, items.unreadFields]);
       return { ok: true, items: items.data, counts: envelope.data.counts, ...(unreadFields === undefined ? {} : { unreadFields }) };
     } catch (cause) {
-      return { ok: false, reason: cause instanceof Error ? cause.message : "the node did not answer" };
+      return { ok: false, reason: cause instanceof Error ? cause.message : "the node did not answer", thrown: cause };
     }
   }
 

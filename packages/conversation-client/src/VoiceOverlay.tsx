@@ -20,6 +20,7 @@ import type { VoiceProject, VoiceSession, VoiceTranscriptUpdate, VoiceTrouble } 
 import type { WebsiteEditSelection, WebsiteReviewSelection } from "./website-reviews.ts";
 import { isInDialog, keepTabIn } from "./tab-loop.ts";
 import type { TurnScreen } from "./workspace/turn-screen.ts";
+import { refusalReason, languageOf } from "./node-view-refusal.ts";
 
 /**
  * Voice, as its own screen.
@@ -684,7 +685,7 @@ export function VoiceOverlay({
       .catch((cause: unknown) => {
         if (signal.aborted) return;
         // The node's refusal is worded for a person, so it is shown as it arrived.
-        setProblem(cause instanceof Error ? cause.message : t("voice.startFailedGeneric"));
+        setProblem(cause instanceof Error ? refusalReason(cause, languageOf(t)) : t("voice.startFailedGeneric"));
         setState("failed");
         sessionRef.current = undefined;
       });

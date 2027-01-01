@@ -4,6 +4,7 @@ import { SignIcon } from "../canvas/canvas-icons.tsx";
 import { fillMessage } from "../i18n/fill-message.ts";
 import { useT } from "../i18n/locale-context.tsx";
 import type { Lens, LensEntry, LensIntent, LensView } from "./lens-controller.ts";
+import { refusalReason } from "../node-view-refusal.ts";
 
 /**
  * The numbers, drawn over what they are on, and a bar that says what is chosen.
@@ -71,7 +72,7 @@ function Numbers({ lens, view, opener, onUse, t }: { lens: Lens; view: LensView;
       lens.run(intent);
       setProblem("");
     } catch (cause) {
-      setProblem(cause instanceof Error ? cause.message : String(cause));
+      setProblem(refusalReason(cause));
     }
   };
   const choose = (numbers: readonly number[]): void => run({ kind: "lens.choose", lensId, lensNumbers: [...new Set(numbers)] });

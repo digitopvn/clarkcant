@@ -9,6 +9,8 @@
  */
 
 export const MESSAGES_SHELL_VI = {
+  // Read by code, never shown: which language a translator writes in.
+  "shell.language.code": "vi",
   "shell.appFailed.body": "Clark không hiển thị được màn hình này. Cuộc trò chuyện và công việc đang chạy vẫn còn nguyên. Tải lại trang để tiếp tục.",
   "shell.appFailed.reload": "Tải lại trang",
   "shell.header.restartTitle": "Bắt đầu lại",
@@ -539,6 +541,7 @@ export const MESSAGES_SHELL_VI = {
 export type ShellMessageKey = keyof typeof MESSAGES_SHELL_VI;
 
 export const MESSAGES_SHELL_EN = {
+  "shell.language.code": "en",
   "shell.appFailed.body": "Clark could not draw this screen. Your conversation and any running work are kept. Reload the page to go on.",
   "shell.appFailed.reload": "Reload the page",
   "shell.header.restartTitle": "Start over",

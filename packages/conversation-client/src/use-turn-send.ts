@@ -22,16 +22,17 @@ import type { MessageKey } from "./i18n/messages.ts";
 import { websiteEditSaid } from "./website-preview-shots.ts";
 import type { WebsiteEditSelection } from "./website-reviews.ts";
 import type { TurnScreen } from "./workspace/turn-screen.ts";
+import { refusalReason } from "./node-view-refusal.ts";
 
 /** The node's own sentence for a refused send; the code in front of it belongs in a log, not the status line. */
 function sendFailure(cause: unknown, t: (key: MessageKey) => string): string {
   // The path in the message is one on the person's own device, and what to do about it is theirs to read in their language.
   if (cause instanceof GatewayError && cause.code === WEB_SESSION_ERRORS.localPath) return t("webAccess.path.notOnNode");
-  if (cause instanceof GatewayError) return cause.reason;
+  if (cause instanceof GatewayError) return refusalReason(cause);
   // fetch rejects with a TypeError when the request never reached the node ("Failed to fetch", "Load failed"): the
   // browser's own words, in English, say nothing about what was kept or what to do next.
   if (cause instanceof TypeError) return t("shell.send.unreachable");
-  return cause instanceof Error ? cause.message : String(cause);
+  return refusalReason(cause);
 }
 
 export interface TurnSendState {

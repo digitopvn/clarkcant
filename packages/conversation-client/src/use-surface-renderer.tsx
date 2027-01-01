@@ -64,6 +64,7 @@ import { tableViewReporterFor } from "./table-view-reports.ts";
 import { MiniAppSurface, type CompositeSurfaceView } from "./mini-app-surface.tsx";
 import type { ObjectUrls } from "./use-object-urls.ts";
 import { WidgetBoundary, WidgetFailed } from "./widget-boundary.tsx";
+import { refusalReason } from "./node-view-refusal.ts";
 
 /**
  * Turn a captured bundle into what the surface renders.
@@ -320,7 +321,7 @@ export function useSurfaceRenderer({
         requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-pin-live="${held.pinId}"] [data-close-live], [data-unpin="${held.pinId}"]`)?.focus());
       }
     };
-    void pin().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
+    void pin().catch((cause: unknown) => setError(refusalReason(cause)));
   };
   /*
    * Open and Save As for a file card that points at an artifact. Both go through the person's own routes, which check
@@ -600,7 +601,7 @@ export function useSurfaceRenderer({
           // kept, and what happens next — the inbox only when the node recorded the question there.
           const message =
             cause instanceof GatewayError
-              ? actionRefusalMessage(t, { code: cause.code, reason: cause.reason, details: cause.details })
+              ? actionRefusalMessage(t, { code: cause.code, reason: refusalReason(cause), details: cause.details })
               : t("widgets.action.refusedGeneric");
           setActionRuns((current) => ({ ...current, [id]: { pending: false, tone: "refused", message } }));
           onResult?.(undefined, cause);
