@@ -1097,6 +1097,8 @@ export function Conversation({
         connection={connection.state}
         backgroundTick={backgroundTick}
         onWorkMoved={readAgainIn}
+        conversationId={conversationId}
+        onOpenConversation={canOpenOtherConversation(switchGuard) ? onOpenConversation : undefined}
         // A new message may be an approval card or a question, which is what the mark counts first.
         inboxRefreshKey={`${inboxTick}:${blocks.length}`}
         shell={shell}
