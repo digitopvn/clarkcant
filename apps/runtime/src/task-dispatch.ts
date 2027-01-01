@@ -73,15 +73,16 @@ import {
   type ManagedDiffStatus,
   type ManagedWorktree,
 } from "@clarkcant/project-work";
-import { appendAuditEvent, getPeerAllowance, getPersistentIntent, getTask, livePeerAllowance, oneRow, parseJson, recordRun, transaction, type Database } from "@clarkcant/storage";
+import { allRows, appendAuditEvent, recordNotification, getPeerAllowance, getPersistentIntent, getTask, livePeerAllowance, oneRow, parseJson, recordRun, transaction, type Database } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { fitHead } from "./card-text.ts";
 import { GITHUB_TOKEN_SECRET_NAME } from "@clarkcant/signal-sources";
 
 import { commandEnvironment } from "./child-env.ts";
-import { coreImprovementCommandRefusal, PR_BODY_FILE } from "./core-improvement.ts";
-import { type RunGh, checkPullRequest, pullRequestText } from "./core-improvement-pull-request.ts";
+import { coreImprovementCommandRefusal, evidenceOf, PR_BODY_FILE } from "./core-improvement.ts";
+import { type RunGh, checkPullRequest, pullRequestNews, pullRequestText, runGh } from "./core-improvement-pull-request.ts";
+import { type RunGit, heldText, publishImprovement } from "./core-improvement-publish.ts";
 import { madeReadmeDraft } from "./delegated-inputs.ts";
 import { hostText } from "./host-text.ts";
 import type { BackgroundFallback } from "./model-turn.ts";
@@ -303,6 +304,8 @@ export interface TaskDispatcherDeps {
   conductor: ConductorDeps;
   /** How the host asks GitHub whether a core-improvement pull request exists. Absent means the `gh` on this machine. */
   runGh?: RunGh;
+  /** Runs `git` for the host's own publication of a coding agent's work on ClarkCant. */
+  runGit?: RunGit;
   readmeImages?: ImageDraftHost;
   websiteProjects?: ProjectFinderDeps;
   /** Local project index for timers, explicit edits of a selected symbol, and work given to a coding agent. */
@@ -462,6 +465,10 @@ type RootPlan =
       checkedRepositories?: ReadonlyMap<string, string> }
   | { ok: false; refusal: DispatchRefusal };
 
+/** How often, and for how long after the run, the pull request of work on ClarkCant is followed. */
+const FOLLOW_EVERY_MS = 10 * 60_000;
+const FOLLOWED_FOR_MS = 14 * 86_400_000;
+
 export interface TaskDispatcher {
   /** Evaluate a local scheduled project before consuming its pending run. */
   scheduledProjectWait?: (task: TaskRecord, resume?: () => void) => ScheduledWait | "checking" | undefined;
@@ -528,6 +535,8 @@ export interface TaskDispatcher {
    * `undefined` when nothing states it, including when the answer could not be read: unknown never refuses anything.
    */
   workersCallTools(): Promise<boolean | undefined>;
+  /** Ask GitHub about recent work on ClarkCant and record what is new. Runs on a timer; callable for tests. */
+  followPullRequests(): Promise<void>;
   /** Refuse every dispatch from now on. Called once, when the node starts to close. */
   close(): void;
   /** SIGKILL every worker's group now, without the grace: for a node that exits before the grace runs out. */
@@ -1063,7 +1072,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         const category = grantCategory(deps.conductor.db, queued.taskId, digest);
         return category && { category };
       },
-      settle: (queued, outcome, message, ran, reason) => { settle(queued, outcome, message, ran, undefined, reason); },
+      settle: (queued, outcome, message, ran, reason, blocks) => { settle(queued, outcome, message, ran, undefined, reason, undefined, blocks); },
+      publish: publishAgentImprovement,
       hold: (runId, entry) => void liveChildren.set(runId, entry),
       release: (runId) => void liveChildren.delete(runId),
       stopping: (taskId) => stopping.has(taskId),
@@ -2215,16 +2225,89 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     });
   }
 
+  /** The environment `gh` and `git` get for work on ClarkCant: the person's token when they gave `gh` one. */
+  function githubEnvironment(): Record<string, string> {
+    // Through the broker that records the use; else `gh`'s own sign-in.
+    const token = deps.commandDeps?.()?.broker?.environmentFor({ name: GITHUB_TOKEN_SECRET_NAME, consumer: "command:gh" }, "GH_TOKEN");
+    return commandEnvironment(token?.ok === true ? token.env : {});
+  }
+
+  function ownersLocale(): "vi" | "en" {
+    const principalId = deps.ownerPrincipalId?.();
+    return principalId === undefined || preferredAppIntentLocale({ db: deps.conductor.db, now: at }, principalId) !== "en" ? "vi" : "en";
+  }
+
+  /**
+   * Publish what a coding agent did on ClarkCant. The person's command asked for the draft pull request; the policy and
+   * the emergency stop are asked again here, at the moment something is to leave the node.
+   */
+  async function publishAgentImprovement(task: TaskRecord, tree: ManagedWorktree, head: string, agent: string, said: string): Promise<MessageBlock[]> {
+    const improvement = task.origin?.kind === "interactive" ? task.origin.coreImprovement : undefined;
+    const principalId = deps.ownerPrincipalId?.();
+    if (improvement === undefined || principalId === undefined) return [];
+    const branch = managedBranchFor(task.taskId);
+    const line = (content: string): MessageBlock => ({ type: "text", format: "plain", content, streaming: false });
+    const decision = decideExecution({
+      policy: readExecutionPolicy(coordination(), principalId),
+      action: { kind: "effect", category: "external-write", operationDigest: `sha256:task-effect:${task.taskId}:publish` },
+      intent: executionIntentOf(task.origin),
+    });
+    if (decision.kind !== "execute" || emergencyStopActive(coordination()).active) return [line(heldText("policy", branch, ownersLocale()))];
+    const done = await publishImprovement({
+      path: tree.path, head, branch, repository: improvement.repository, hypothesisId: improvement.hypothesisId,
+      evidence: evidenceOf(task.goal), agent, said, env: githubEnvironment(), gh: deps.runGh ?? runGh,
+      ...(deps.runGit === undefined ? {} : { git: deps.runGit }),
+    });
+    appendAuditEvent(deps.conductor.db, {
+      auditId: deps.conductor.newId("audit"), principalId, nodeId: deps.conductor.nodeId, kind: "command",
+      summary: `task ${task.taskId}: ${done.kind === "published" ? `pushed ${branch} and opened a draft pull request` : `did not publish ${branch} (${done.reason})`}`,
+      outcome: done.kind === "published" ? "done" : "refused", ref: task.taskId, at: at(),
+    });
+    if (done.kind === "held") return [line(heldText(done.reason, branch, ownersLocale()))];
+    return checkedPullRequest(task.taskId, improvement);
+  }
+
+  /**
+   * Follow the pull requests of recent work on ClarkCant: tell the owner in the inbox when checks finish, someone
+   * reviews, or it is merged or closed. Each piece of news is recorded once, also across restarts. Nothing is answered,
+   * changed or merged.
+   */
+  async function followPullRequests(): Promise<void> {
+    const principalId = deps.ownerPrincipalId?.();
+    if (principalId === undefined || !deps.conductor.db.isOpen) return;
+    const since = new Date(Date.now() - FOLLOWED_FOR_MS).toISOString();
+    const recent = allRows<{ task_id: string; repository: string; hypothesis_id: string }>(
+      deps.conductor.db,
+      `SELECT task_id, json_extract(origin, '$.coreImprovement.repository') AS repository,
+              json_extract(origin, '$.coreImprovement.hypothesisId') AS hypothesis_id
+         FROM tasks WHERE repository IS NOT NULL AND state = 'succeeded' AND updated_at >= ?`,
+      since,
+    );
+    for (const row of recent) {
+      const check = await checkPullRequest({
+        repository: row.repository, branch: managedBranchFor(row.task_id), hypothesisId: row.hypothesis_id,
+        env: githubEnvironment(), ...(deps.runGh === undefined ? {} : { run: deps.runGh }),
+      });
+      const news = pullRequestNews(check, ownersLocale());
+      if (news === undefined || closing || !deps.conductor.db.isOpen) continue;
+      recordNotification(deps.conductor.db, {
+        notificationId: deps.conductor.newId("notice"), principalId, sourceKind: "system",
+        category: news.failed ? "alert" : "result", severity: news.failed ? "warning" : "info",
+        title: news.title, body: news.body, dedupKey: `core-pr:${row.task_id}:${news.signature}`, at: at(),
+      });
+    }
+  }
+  const follower = setInterval(() => void followPullRequests().catch(() => undefined), FOLLOW_EVERY_MS);
+  follower.unref();
+
   /** What GitHub says about the pull request a core-improvement run was to open, as a line under its report. */
   async function checkedPullRequest(taskId: string, improvement: { hypothesisId: string; repository: string }): Promise<MessageBlock[]> {
     const branch = managedBranchFor(taskId);
-    // The person's GitHub token when they gave `gh` one, through the broker that records the use; else `gh`'s own sign-in.
-    const token = deps.commandDeps?.()?.broker?.environmentFor({ name: GITHUB_TOKEN_SECRET_NAME, consumer: "command:gh" }, "GH_TOKEN");
     const check = await checkPullRequest({
       repository: improvement.repository,
       branch,
       hypothesisId: improvement.hypothesisId,
-      env: commandEnvironment(token?.ok === true ? token.env : {}),
+      env: githubEnvironment(),
       ...(deps.runGh === undefined ? {} : { run: deps.runGh }),
     });
     const principalId = deps.ownerPrincipalId?.();
@@ -2361,8 +2444,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       if (deps.workerModel?.available() !== true || deps.workerModel.toolCalls === undefined) return undefined;
       return await deps.workerModel.toolCalls().catch(() => undefined);
     },
+    followPullRequests,
     close() {
       closing = true;
+      clearInterval(follower);
       clearTimeout(wake);
     },
     killAllNow() {

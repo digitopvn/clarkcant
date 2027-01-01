@@ -218,7 +218,7 @@ type Target =
   | { why: string };
 
 /** The branch the person's own words name, at the commit it points to now, or the one checked out when they name none. */
-async function resolveBranch(project: Pick<ProjectRecord, "path" | "projectId" | "name">, input: { said: string; asked: string; signal: AbortSignal }): Promise<Target> {
+export async function resolveBranch(project: Pick<ProjectRecord, "path" | "projectId" | "name">, input: { said: string; asked: string; signal: AbortSignal }): Promise<Target> {
   const { path: root, projectId, name } = project;
   const { said, asked, signal } = input;
   const unread = { why: "The project's Git revision could not be read, or changed while it was. It needs a commit and a checked-out branch." };
@@ -420,6 +420,8 @@ export type LaunchInput = {
   posture?: CodingAgentPosture;
   /** Asked once more right before the task is made: a start that takes a moment can be taken back meanwhile. */
   wanted?: () => boolean;
+  /** Work on ClarkCant the person handed over from an improvement finding. The host publishes it after the run. */
+  improvement?: { hypothesisId: string; repository: string };
 } & Pick<CodingAgentWork, "head" | "pinnedBranch" | "continues" | "review" | "inputs">;
 
 /** Make the task and hand it to the dispatcher. One message asks for one piece of work once, however often a call for it is repeated. */
@@ -427,7 +429,7 @@ export async function launch(request: AgentRequest, input: LaunchInput): Promise
   const { services, host, conversationId, messageId, owner, signal } = request;
   const { conductor, taskDispatch, runtime } = services;
   const locale = ownerLocale(runtime);
-  const { agent, path, goal, taskId: named, posture = host.posture(), wanted, ...pinned } = input;
+  const { agent, path, goal, taskId: named, posture = host.posture(), wanted, improvement, ...pinned } = input;
   const { runtimeId, displayName } = agent.adapter;
   const { nodeId, db } = conductor;
   const taskId = named ?? agentTaskId([nodeId, conversationId, messageId, runtimeId, pinned.continues ?? pinned.review ?? [path, goal]]);
@@ -445,7 +447,7 @@ export async function launch(request: AgentRequest, input: LaunchInput): Promise
     taskId, conversationId: conversationIdSchema.parse(conversationId), goal,
     principal: { principalId: principalIdSchema.parse(owner), nodeId: nodeIdSchema.parse(nodeId), kind: "user" },
     resources: [{ kind: "repository", path }],
-    origin: { kind: "interactive", principalId: owner, turnOrigin: "person", codingAgent: work },
+    origin: { kind: "interactive", principalId: owner, turnOrigin: "person", codingAgent: work, ...(improvement === undefined ? {} : { coreImprovement: improvement }) },
   });
   if (!applyTaskEvent(conductor, taskId, "resolve.start").ok ||
       !advanceResolving(conductor, taskId, { kind: "ready", executionNodeId: nodeId }).ok ||

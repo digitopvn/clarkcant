@@ -2,7 +2,7 @@ import type { ChildProcess } from "node:child_process";
 
 import {
   codingAgentPostureSchema, narrowerCodingAgentPosture, runIdSchema, taskIdSchema,
-  type CodingAgentPosture, type EffectCategory, type TaskRecord,
+  type CodingAgentPosture, type EffectCategory, type MessageBlock, type TaskRecord,
 } from "@clarkcant/contracts";
 import {
   acquireLease, applyTaskEvent, decideExecution, executionIntentOf, getCapability, readExecutionPolicy, recordEffectExecution,
@@ -56,7 +56,9 @@ export interface AgentDispatchSeam {
   /** The approval that already covers this exact operation, or undefined. */
   grantFor: (job: QueuedRun, operationDigest: string) => { category: EffectCategory } | undefined;
   refuse: (job: QueuedRun, reason: DispatchRefusal, ran?: boolean) => Promise<void>;
-  settle: (job: QueuedRun, outcome: "succeeded" | "failed" | "uncertain" | "cancelled", message: string, ran: boolean, reason?: TaskSettledReason) => void;
+  settle: (job: QueuedRun, outcome: "succeeded" | "failed" | "uncertain" | "cancelled", message: string, ran: boolean, reason?: TaskSettledReason, blocks?: MessageBlock[]) => void;
+  /** For work on ClarkCant itself: push the copy's branch and open its draft pull request, and say what came of it. */
+  publish: (task: TaskRecord, tree: ManagedWorktree, head: string, agent: string, said: string) => Promise<MessageBlock[]>;
   journal: (write: (journal: NonNullable<TaskDispatcherDeps["journal"]>) => void) => void;
   /** The dispatcher holds the process while it lives, so every stop there reaches it. */
   hold: (runId: string, entry: { taskId: string; child: ChildProcess; agent: RunningAgent }) => void;
@@ -275,7 +277,10 @@ export async function dispatchCodingAgent(seam: AgentDispatchSeam, job: QueuedRu
       taskId, collectEvidence: async () => ({ kind: review ? "exit-status" : "file-diff", verified: true, summary }),
     });
     seam.journal((j) => { j.taskEnded(taskId, outcome.outcome === "succeeded" ? "done" : "failed"); });
-    seam.settle(job, outcome.outcome, outcome.message, true, outcome.reason);
+    const published = outcome.outcome === "succeeded" && !review && !stopped.aborted && task.origin?.kind === "interactive" && task.origin.coreImprovement !== undefined
+      ? await seam.publish(task, tree, work.head, name, end.said ?? "")
+      : undefined;
+    seam.settle(job, outcome.outcome, outcome.message, true, outcome.reason, published);
   } catch (cause) {
     if (!db.isOpen) return;
     seam.journal((j) => { j.taskEnded(taskId, "failed"); });
