@@ -309,38 +309,42 @@ test("a document: a save that another window got in front of keeps what was type
   await otherPage.close();
 });
 
-test("on the stage, the library opens the chat where an earlier document is, from this conversation or another",async ({ page }) => {
-  await install("com.clarkcant.reference.text-editor");
-  const chosen = await fetch(`${node.origin}/preferences/experience.shell`, {
-    method: "PUT",
-    headers: { authorization: `Bearer ${node.localToken}`, "content-type": "application/json" },
-    body: JSON.stringify({ value: "stage" }),
+test.describe("the closed stage", () => {
+  test.use({ stageChat: "closed" });
+
+  test("on the stage, the library opens the chat where an earlier document is, from this conversation or another",async ({ page }) => {
+    await install("com.clarkcant.reference.text-editor");
+    const chosen = await fetch(`${node.origin}/preferences/experience.shell`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${node.localToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ value: "stage" }),
+    });
+    expect(chosen.status).toBe(200);
+    await open(page);
+    const shell = page.locator(".cc-shell");
+    await expect(shell).toHaveAttribute("data-experience", "stage", { timeout: 15_000 });
+    const widget = page.locator('[data-widget-instance][data-widget-definition^="com.clarkcant.reference.text-editor.document"]');
+    await say(page, "đặt tài liệu mẫu");
+    await expect(widget).toHaveCount(1, { timeout: 30_000 });
+    // A later turn that makes something else leaves the document behind the closed chat. Words alone would keep it on
+    // the stage.
+    await say(page, "đặt thẻ trạng thái");
+    await expect(widget).toHaveCount(0, { timeout: 30_000 });
+
+    await say(page, "/library");
+    await libraryItems(page).first().click();
+    await expect(shell).toHaveAttribute("data-stage-chat", "open");
+    await expect(widget.first()).toBeInViewport({ timeout: 20_000 });
+    await expect(page.locator("[data-pin-id]")).toHaveCount(0);
+
+    await say(page, "/new");
+    await expect(widget).toHaveCount(0, { timeout: 20_000 });
+    await say(page, "/library");
+    await libraryItems(page).first().click();
+    await expect(page.locator("[data-artifact-library]")).toBeHidden();
+    await expect(widget.first()).toBeInViewport({ timeout: 20_000 });
+    await expect(page.locator("[data-pin-id]")).toHaveCount(0);
   });
-  expect(chosen.status).toBe(200);
-  await open(page);
-  const shell = page.locator(".cc-shell");
-  await expect(shell).toHaveAttribute("data-experience", "stage", { timeout: 15_000 });
-  const widget = page.locator('[data-widget-instance][data-widget-definition^="com.clarkcant.reference.text-editor.document"]');
-  await say(page, "đặt tài liệu mẫu");
-  await expect(widget).toHaveCount(1, { timeout: 30_000 });
-  // A later turn that makes something else leaves the document behind the closed chat. Words alone would keep it on
-  // the stage.
-  await say(page, "đặt thẻ trạng thái");
-  await expect(widget).toHaveCount(0, { timeout: 30_000 });
-
-  await say(page, "/library");
-  await libraryItems(page).first().click();
-  await expect(shell).toHaveAttribute("data-stage-chat", "open");
-  await expect(widget.first()).toBeInViewport({ timeout: 20_000 });
-  await expect(page.locator("[data-pin-id]")).toHaveCount(0);
-
-  await say(page, "/new");
-  await expect(widget).toHaveCount(0, { timeout: 20_000 });
-  await say(page, "/library");
-  await libraryItems(page).first().click();
-  await expect(page.locator("[data-artifact-library]")).toBeHidden();
-  await expect(widget.first()).toBeInViewport({ timeout: 20_000 });
-  await expect(page.locator("[data-pin-id]")).toHaveCount(0);
 });
 
 test("a spreadsheet: Clark fills a column from another sheet, the person undoes or keeps it, and it comes back", async ({ page }) => {

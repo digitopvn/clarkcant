@@ -249,36 +249,41 @@ test("on the canvas the approval card is never drawn where the widget is", async
   await expect(card(page).locator("[data-approval-decision]")).toHaveCount(0);
 });
 
-for (const [width, height] of [
-  [1440, 900],
-  [390, 844],
-] as const) {
-  test(`on the stage at ${String(width)}px no approval button can be pressed where the widget was`, async ({ bench }) => {
-    const { page, api } = bench;
-    await page.setViewportSize({ width, height });
-    await api("PUT", "/preferences/experience.shell", { value: "stage" });
-    await askingWidget(bench);
-    const widget = await growTall(page);
-    await arm(page, { ask: true, height: 80 });
-    const spot = { x: widget.x + widget.width - 30, y: widget.y + widget.height - 25 };
-    await page.mouse.click(spot.x, spot.y);
-    await expect(approve(page)).toHaveCount(1, { timeout: 20_000 });
-    await page.waitForTimeout(1_500);
+// The stage with its chat closed, which is where the widget takes the stage as a window.
+test.describe("the closed stage", () => {
+  test.use({ stageChat: "closed" });
 
-    const reachable = await page.evaluate(
-      ({ area, answers }) =>
-        [...document.querySelectorAll(answers)].filter((button) => {
-          const at = button.getBoundingClientRect();
-          const x = at.left + at.width / 2;
-          const y = at.top + at.height / 2;
-          const onWidget = x >= area.x && x <= area.x + area.width && y >= area.y && y <= area.y + area.height;
-          const hit = document.elementFromPoint(x, y);
-          return onWidget && hit !== null && button.contains(hit);
-        }).length,
-      { area: widget, answers: ANSWERS },
-    );
-    expect(reachable, "the card stands behind the widget's window or above where the widget has been").toBe(0);
-    await pressRepeatedly(page, spot, 8);
-    await expect(receipt(page)).toHaveCount(0);
-  });
-}
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ] as const) {
+    test(`on the stage at ${String(width)}px no approval button can be pressed where the widget was`, async ({ bench }) => {
+      const { page, api } = bench;
+      await page.setViewportSize({ width, height });
+      await api("PUT", "/preferences/experience.shell", { value: "stage" });
+      await askingWidget(bench);
+      const widget = await growTall(page);
+      await arm(page, { ask: true, height: 80 });
+      const spot = { x: widget.x + widget.width - 30, y: widget.y + widget.height - 25 };
+      await page.mouse.click(spot.x, spot.y);
+      await expect(approve(page)).toHaveCount(1, { timeout: 20_000 });
+      await page.waitForTimeout(1_500);
+
+      const reachable = await page.evaluate(
+        ({ area, answers }) =>
+          [...document.querySelectorAll(answers)].filter((button) => {
+            const at = button.getBoundingClientRect();
+            const x = at.left + at.width / 2;
+            const y = at.top + at.height / 2;
+            const onWidget = x >= area.x && x <= area.x + area.width && y >= area.y && y <= area.y + area.height;
+            const hit = document.elementFromPoint(x, y);
+            return onWidget && hit !== null && button.contains(hit);
+          }).length,
+        { area: widget, answers: ANSWERS },
+      );
+      expect(reachable, "the card stands behind the widget's window or above where the widget has been").toBe(0);
+      await pressRepeatedly(page, spot, 8);
+      await expect(receipt(page)).toHaveCount(0);
+    });
+  }
+});

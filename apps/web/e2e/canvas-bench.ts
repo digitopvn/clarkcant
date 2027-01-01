@@ -1,7 +1,8 @@
 import { join } from "node:path";
 
-import { expect, test as base, type Frame, type Locator, type Page } from "@playwright/test";
+import { expect, type Frame, type Locator, type Page } from "@playwright/test";
 
+import { test as base } from "./layout-journeys.ts";
 import { startOwnNode, type OwnNode } from "./own-node.ts";
 
 /** A canvas of notes on a node of its own, for journeys about what a sentence means by the things on it. */

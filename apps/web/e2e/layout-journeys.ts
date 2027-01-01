@@ -1,14 +1,19 @@
 /**
- * Journeys that run against either layout. In a stage run (`CC_E2E_LAYOUT=stage`) each page opens the chat drawer as
- * soon as the stage is drawn, because these journeys read and type in the transcript, which the stage keeps there. In
- * the classic layout there is no drawer and nothing is added. The closed stage is what `stage-*.spec.ts` cover.
+ * Journeys that run against either layout. The stage is the default, and there each page opens the chat drawer as soon
+ * as the stage is drawn, because these journeys read and type in the transcript, which the stage keeps there. A classic
+ * run (`CC_E2E_LAYOUT=classic`) chooses the classic layout, which has no drawer, and adds nothing. The closed stage is
+ * what `stage-*.spec.ts` cover.
  */
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 
-export const STAGE_RUN = process.env.CC_E2E_LAYOUT === "stage";
+export const STAGE_RUN = process.env.CC_E2E_LAYOUT !== "classic";
 
 /** Runs in the page before its own scripts: opens the drawer once, the first time the stage offers its button. */
 const openDrawerOnce = (): void => {
+  // A page may be given this twice, by its context and by itself. Two openers would put a closed drawer back.
+  const page = window as unknown as { ccDrawerOpener?: boolean };
+  if (page.ccDrawerOpener === true) return;
+  page.ccDrawerOpener = true;
   const watch = new MutationObserver(() => {
     const toggle = document.querySelector<HTMLButtonElement>('[data-stage-chat-toggle="true"][aria-expanded="false"]');
     if (toggle === null) return;
@@ -23,9 +28,32 @@ export async function openDrawerInStageRun(page: Page): Promise<void> {
   if (STAGE_RUN) await page.addInitScript(openDrawerOnce);
 }
 
-export const test = base.extend({
-  page: async ({ page }, use) => {
-    await openDrawerInStageRun(page);
+/**
+ * `test.use({ stageChat: "closed" })` leaves the drawer shut for a journey about the stage itself: its start screen, or
+ * a stage journey that chooses the layout on its own. In the classic layout it changes nothing.
+ */
+export const test = base.extend<{ stageChat: "open" | "closed"; drawerInEveryContext: void }>({
+  stageChat: ["open", { option: true }],
+  // A journey may open windows of its own, a phone's or a second person's. They get the drawer too.
+  drawerInEveryContext: [
+    async ({ browser, stageChat }, use) => {
+      if (!STAGE_RUN || stageChat === "closed") return await use();
+      const own = browser.newContext;
+      browser.newContext = async (options) => {
+        const context = await own.call(browser, options);
+        await context.addInitScript(openDrawerOnce);
+        return context;
+      };
+      try {
+        await use();
+      } finally {
+        browser.newContext = own;
+      }
+    },
+    { auto: true },
+  ],
+  page: async ({ page, stageChat }, use) => {
+    if (stageChat === "open") await openDrawerInStageRun(page);
     await use(page);
   },
 });

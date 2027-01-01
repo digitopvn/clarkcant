@@ -3,8 +3,9 @@ import { stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
+import { test as base } from "./layout-journeys.ts";
 import { startOwnNode, type OwnNode } from "./own-node.ts";
 import type { Instant, Pin, WidgetInstance } from "@clarkcant/contracts";
 import { createPin, upsertWidgetInstance } from "../../../packages/storage/src/repositories/widgets.ts";

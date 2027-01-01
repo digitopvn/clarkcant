@@ -51,12 +51,13 @@ async function say(page: Page, text: string): Promise<void> {
 
 const shell = (page: Page) => page.locator(".cc-shell");
 
-// The node is shared with every other journey, which expects the classic layout.
+// The node is shared with every other journey, which runs on the default layout.
 test.afterEach(async ({ request }) => {
-  await chooseLayout(request, "classic");
+  await chooseLayout(request, "stage");
 });
 
-test("a slash command picks the stage, and a typed request completes with the chat closed", async ({ page }) => {
+test("a slash command picks the stage, and a typed request completes with the chat closed", async ({ page, request }) => {
+  await chooseLayout(request, "classic");
   await openApp(page);
   await say(page, "/layout stage");
   await expect(shell(page)).toHaveAttribute("data-experience", "stage", { timeout: 15_000 });
@@ -160,6 +161,7 @@ test("going back to classic from Settings keeps the history and the draft", asyn
 });
 
 test("a spoken command picks the stage", async ({ page, request }) => {
+  await chooseLayout(request, "classic");
   await openApp(page);
   await say(page, MESSAGE);
   await expect(page.locator('[data-role="assistant"]').last()).toContainText(FIXTURE_REPLY, { timeout: 20_000 });
@@ -385,5 +387,4 @@ test("without WebGL the orb is cut to its ball instead of drawing a dark square"
   await expect(orb).toBeVisible({ timeout: 20_000 });
   expect(await orb.evaluate((node) => getComputedStyle(node).clipPath)).toBe("circle(27%)");
   await page.screenshot({ path: "/tmp/stage-orb-fallback.png" });
-  await chooseLayout(request, "classic");
 });

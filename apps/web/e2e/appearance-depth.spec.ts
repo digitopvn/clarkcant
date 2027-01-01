@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { STAGE_RUN, test } from "./layout-journeys.ts";
 
 /**
  * A theme's look beyond colour, in the browser.
@@ -368,7 +368,8 @@ test("a theme's button recipe never reaches the host's answers or Stop", async (
     const stop = page.locator("[data-stop]");
     await expect(stop).toBeVisible({ timeout: 15_000 });
     expect(await buttonLook(stop), `${name} Stop`).toEqual({
-      fill: await drawnColor(page, "--cc-elevated"),
+      // The stage's chat keeps send and Stop in one round button, filled with the layout's own primary colour.
+      fill: await drawnColor(page, STAGE_RUN ? "--cc-stage-primary" : "--cc-elevated"),
       edge: await drawnColor(page, "--cc-border"),
       shadow: "none",
     });

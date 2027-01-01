@@ -14,7 +14,8 @@ import { type OwnNode, startOwnNode } from "./own-node.ts";
  */
 
 test.setTimeout(150_000);
-test.use({ viewport: { width: 1440, height: 900 } });
+// These journeys choose the stage themselves and work on it with the chat closed.
+test.use({ viewport: { width: 1440, height: 900 }, stageChat: "closed" });
 
 const DIRECTORY = join(import.meta.dirname, "fixtures", "directory.json");
 /** Where review pictures go, when somebody asks for them. */

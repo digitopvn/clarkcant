@@ -138,6 +138,15 @@ export async function startOwnNode(
   await start();
 
   const { localToken } = JSON.parse(readFileSync(join(dataDir, "identity.json"), "utf8")) as { localToken: string };
+  // A classic run (playwright.config.ts) keeps every node's journeys on the classic layout, as the shared node is.
+  if (process.env.CC_E2E_LAYOUT === "classic") {
+    const chosen = await fetch(`${origin}/preferences/experience.shell`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${localToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ value: "classic" }),
+    });
+    if (!chosen.ok) throw new Error(`could not choose the classic layout: ${String(chosen.status)}`);
+  }
   const cli = (...args: string[]): Promise<unknown> =>
     new Promise((resolve, reject) => {
       execFile(
