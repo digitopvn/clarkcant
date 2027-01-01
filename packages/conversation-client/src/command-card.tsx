@@ -111,7 +111,13 @@ export function CommandCardBlock({
         {picker !== undefined && actions !== undefined ? (
           <ModelPicker t={t} pickerKey={`${block.cardId}/picker`} initialQuery={picker.query ?? ""} port={actions} />
         ) : improvements !== undefined ? (
-          <ImprovementList t={t} read={improvements} onStart={actions?.onStartImprovement} />
+          <ImprovementList
+            t={t}
+            read={improvements}
+            onStart={actions?.onStartImprovement}
+            onDismiss={actions?.onDismissImprovement}
+            onRestore={actions?.onRestoreImprovements}
+          />
         ) : block.rows.length === 0 ? (
           <p className="cc-list-subtitle">{block.empty ?? t("commandCard.empty")}</p>
         ) : (

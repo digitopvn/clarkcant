@@ -276,7 +276,7 @@ Host tính các điểm yếu lặp lại từ bản ghi của chính nó khi đ
 
 | Method | Đường dẫn | Kết quả |
 |---|---|---|
-| GET | `/improvements` | `{ version, checkedAt, windowDays, hypotheses }`, tối đa 10. Mỗi mục có `signal`, `subject`, `evidence` (`count` trên `total`, from, to, tối đa 10 id bản ghi), `confidence` (lượng bằng chứng), `finding` và `proposedChange`. |
+| GET | `/improvements` | `{ version, checkedAt, windowDays, hypotheses, dismissed }`, tối đa 10; `dismissed` đếm số mục chủ máy đã ẩn bằng `/improvements dismiss <id>`. Mỗi mục có `signal`, `subject`, `evidence` (`count` trên `total`, from, to, tối đa 10 id bản ghi), `confidence` (lượng bằng chứng), `finding` và `proposedChange`. |
 
 Các dấu hiệu và ngưỡng nằm ở [adaptive-substrate.vi.md](adaptive-substrate.vi.md).
 

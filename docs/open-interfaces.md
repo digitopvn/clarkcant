@@ -271,7 +271,7 @@ The host works out recurring weaknesses from its own records when asked, for its
 
 | Method | Path | Result |
 |---|---|---|
-| GET | `/improvements` | `{ version, checkedAt, windowDays, hypotheses }`, at most 10. Each has its `signal`, `subject`, `evidence` (`count` of `total`, from, to, at most 10 record ids), `confidence` (how much evidence), `finding` and `proposedChange`. |
+| GET | `/improvements` | `{ version, checkedAt, windowDays, hypotheses, dismissed }`, at most 10; `dismissed` counts findings the owner hid with `/improvements dismiss <id>`. Each has its `signal`, `subject`, `evidence` (`count` of `total`, from, to, at most 10 record ids), `confidence` (how much evidence), `finding` and `proposedChange`. |
 
 The signals and their thresholds are in [adaptive-substrate.md](adaptive-substrate.md).
 

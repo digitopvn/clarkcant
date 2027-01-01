@@ -648,6 +648,9 @@ export interface BlockActions extends ModelPickerPort {
   readImprovements?: () => Promise<ImprovementsResponse>;
   /** Asks for one of those findings to be worked on, as the person's own `/improvements work <id>`. */
   onStartImprovement?: (hypothesisId: string) => void;
+  /** Stops showing a finding, or shows the dismissed ones again, as the person's own `/improvements` commands. */
+  onDismissImprovement?: (hypothesisId: string) => void;
+  onRestoreImprovements?: () => void;
   websitePreview?: WebsitePreviewActions;
   /** Opens Settings where a model is added or its key replaced. Absent, a card that needs one only says so. */
   onOpenModelSettings?: () => void;

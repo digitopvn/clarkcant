@@ -25,6 +25,7 @@ const PERSON_ONLY = [
   "maps.tilePolicy",
   "memory.learning",
   "signals.github.selfLogins",
+  "improvements.dismissed",
   "voice.wake",
 ];
 

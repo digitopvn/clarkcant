@@ -21,7 +21,8 @@ const EXECUTION_PREFIX = "execution.";
  * - `memory.learning`: whether what the person says is read in the background and kept;
  * - `instructions.packages`: which projects a package's instructions apply in;
  * - `voice.wake`: whether the microphone listens before anybody presses anything;
- * - `signals.github.selfLogins`: which activity is Clark's own and so starts no automation.
+ * - `signals.github.selfLogins`: which activity is Clark's own and so starts no automation;
+ * - `improvements.dismissed`: which findings about Clark's own weaknesses the person is no longer shown.
  */
 const PERSON_ONLY_PREFERENCES: ReadonlySet<string> = new Set([
   MAP_TILE_POLICY_PREFERENCE,
@@ -32,6 +33,7 @@ const PERSON_ONLY_PREFERENCES: ReadonlySet<string> = new Set([
   PACKAGE_INSTRUCTIONS_PREFERENCE,
   "voice.wake",
   "signals.github.selfLogins",
+  "improvements.dismissed",
 ]);
 
 /** Whether only the person may write or undo this preference. Reading one stays reachable from every surface. */

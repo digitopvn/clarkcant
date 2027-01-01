@@ -10,6 +10,7 @@ import { messagesSince } from "@clarkcant/storage";
 import { answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
 
 import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
+import { readImprovements } from "../src/improvements.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 
 /** The improvement observer: worked out from the node's records, shown when asked, changing nothing. */
@@ -137,6 +138,39 @@ describe("GET /improvements", () => {
     expect(JSON.stringify(answer)).not.toContain("PACKAGE WORDS");
   });
 
+  it("finds a tool the person keeps refusing, and a skill they said went wrong", async () => {
+    const now = new Date().toISOString();
+    ["denied", "denied", "denied", "expired"].forEach((decision, index) => {
+      const id = `apr_no_${String(index)}`;
+      services.runtime.db
+        .prepare(
+          `INSERT INTO approvals (approval_id, operation_digest, operation_description, effect_category, decider,
+             decision, requested_at, expires_at) VALUES (?, 'd', 'secret text', 'communication', 'user', ?, ?, ?)`,
+        )
+        .run(id, decision, now, now);
+      services.runtime.db
+        .prepare("INSERT INTO permission_grant_offers (approval_id, principal_id, document) VALUES (?, ?, ?)")
+        .run(id, services.runtime.identity.ownerPrincipalId, JSON.stringify({ subject: { kind: "capability", capabilityRef: "cap_post" } }));
+    });
+    const node = services.runtime.identity.nodeId;
+    services.runtime.db
+      .prepare(
+        `INSERT INTO skill_generations (generation_id, node_id, skill_name, revision_id, reason, activated_by, activated_at)
+         VALUES ('gen_1', ?, 'review', 'r', 'promoted', 'p', ?)`,
+      )
+      .run(node, now);
+    [1, 1, 0].forEach((failed, index) => {
+      services.runtime.db
+        .prepare("INSERT INTO skill_outcomes (subject_id, ref, failed, recorded_at) VALUES ('gen_1', ?, ?, ?)")
+        .run(`use_${String(index)}`, failed, now);
+    });
+    const found = (await improvements()).hypotheses.map((entry) => [entry.hypothesisId, entry.subject.kind, entry.evidence.count]);
+    expect(found).toEqual([
+      ["approval-refused:cap_post", "tool", 3],
+      ["skill-failed:review", "skill", 2],
+    ]);
+  });
+
   it("ignores records older than the window", async () => {
     for (let index = 0; index < 6; index += 1) endedRun(index, "failed", "2020-01-01T00:00:00.000Z");
     expect((await improvements()).hypotheses).toEqual([]);
@@ -165,6 +199,28 @@ describe("/improvements in the conversation", () => {
     expect(cardOf()).toMatchObject({ command: "improvements", rows: [], picker: { kind: "improvements" } });
     expect(JSON.stringify(messagesSince(services.runtime.db, "conv_improve", 0, 40))).not.toContain("Some Agent");
     expect(count()).toEqual(before);
+  });
+
+  it("hides a finding the owner dismisses for the window, and shows it again on restore", async () => {
+    for (let index = 0; index < 6; index += 1) endedRun(index, index < 3 ? "failed" : "succeeded");
+    const say = (text: string) => call("POST", "/conversations/conv_improve/messages", { text });
+    const id = "assistant-failed:rt_one";
+    expect((await say(`/improvements dismiss ${id}`)).status).toBeLessThan(300);
+    let answer = await improvements();
+    expect(answer.dismissed).toBe(1);
+    expect(answer.hypotheses.map((entry) => entry.hypothesisId)).not.toContain(id);
+
+    // A dismissal lasts no longer than the records it was made about.
+    const later = new Date(Date.now() + 31 * 86_400_000).toISOString();
+    for (let index = 10; index < 16; index += 1) endedRun(index, "failed", later);
+    const then = readImprovements(services, { at: later as never, locale: "en" });
+    expect(then.dismissed).toBe(0);
+    expect(then.hypotheses.map((entry) => entry.hypothesisId)).toContain(id);
+
+    await say("/improvements restore");
+    answer = await improvements();
+    expect(answer.dismissed).toBe(0);
+    expect(answer.hypotheses.map((entry) => entry.hypothesisId)).toContain(id);
   });
 
   it("can be asked aloud", async () => {

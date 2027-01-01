@@ -29,6 +29,10 @@ export const IMPROVEMENT_SIGNALS = [
   "tool-outcome-unknown",
   /** The person keeps approving the same tool although the card offered to remember it. */
   "approval-repeated",
+  /** The person keeps refusing the same tool when it asks. */
+  "approval-refused",
+  /** The person said a skill's served version went wrong. */
+  "skill-failed",
 ] as const;
 export const improvementSignalSchema = z.enum(IMPROVEMENT_SIGNALS);
 export type ImprovementSignal = z.infer<typeof improvementSignalSchema>;
@@ -40,7 +44,7 @@ export const improvementHypothesisSchema = z.strictObject({
   signal: improvementSignalSchema,
   /** What it is about. `id` is the node's own identifier; `label` is what a person would call it. */
   subject: z.strictObject({
-    kind: z.enum(["assistant", "tool"]),
+    kind: z.enum(["assistant", "tool", "skill"]),
     id: z.string().min(1).max(200),
     label: z.string().min(1).max(300),
   }),
@@ -72,5 +76,16 @@ export const improvementsResponseSchema = z.strictObject({
       }),
     )
     .max(IMPROVEMENT_HYPOTHESES_MAX),
+  /** How many findings the person has dismissed and is not being shown. */
+  dismissed: z.int().nonnegative(),
 });
 export type ImprovementsResponse = z.infer<typeof improvementsResponseSchema>;
+
+/**
+ * The findings the person dismissed, by hypothesis id, with when. A dismissal holds for the observer's window: after that
+ * none of the records the person saw is counted any more, so what is found then is new.
+ */
+export const improvementDismissalsSchema = z
+  .record(z.string().min(1).max(400), instantSchema)
+  .refine((entries) => Object.keys(entries).length <= 200, "too many dismissals are kept");
+export type ImprovementDismissals = z.infer<typeof improvementDismissalsSchema>;

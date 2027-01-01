@@ -7,16 +7,21 @@ import type { MessageKey } from "./i18n/messages.ts";
 /**
  * The list an `/improvements` card shows, read from the node each time it is drawn so that nothing in the conversation
  * keeps a claim after the records behind it are gone. Reading it changes
- * nothing; Start is the person asking for one finding to be worked on, sent as the command they could type.
+ * nothing. Start, Dismiss and showing dismissed ones again are the person's own, sent as the commands they could type.
  */
 
 type Read = ImprovementsResponse | "loading" | "failed";
 
-export function ImprovementList({ t, read, onStart }: {
+export interface ImprovementActions {
+  onStart?: ((hypothesisId: string) => void) | undefined;
+  onDismiss?: ((hypothesisId: string) => void) | undefined;
+  onRestore?: (() => void) | undefined;
+}
+
+export function ImprovementList({ t, read, ...actions }: {
   t: (key: MessageKey) => string;
   read: () => Promise<ImprovementsResponse>;
-  onStart?: ((hypothesisId: string) => void) | undefined;
-}): ReactElement {
+} & ImprovementActions): ReactElement {
   const [answer, setAnswer] = useState<Read>("loading");
   useEffect(() => {
     let shown = true;
@@ -28,18 +33,30 @@ export function ImprovementList({ t, read, onStart }: {
       shown = false;
     };
   }, [read]);
-  return <ImprovementListView t={t} answer={answer} onStart={onStart} />;
+  return <ImprovementListView t={t} answer={answer} {...actions} />;
 }
 
-export function ImprovementListView({ t, answer, onStart }: {
+export function ImprovementListView({ t, answer, onStart, onDismiss, onRestore }: {
   t: (key: MessageKey) => string;
   answer: Read;
-  onStart?: ((hypothesisId: string) => void) | undefined;
-}): ReactElement {
+} & ImprovementActions): ReactElement {
   if (answer === "loading") return <p className="cc-list-subtitle">{t("commandCard.improvements.loading")}</p>;
   if (answer === "failed") return <p className="cc-list-subtitle" role="alert">{t("commandCard.improvements.failed")}</p>;
-  if (answer.hypotheses.length === 0) return <p className="cc-list-subtitle">{t("commandCard.improvements.none")}</p>;
+  const restore = answer.dismissed === 0 || onRestore === undefined ? null : (
+    <button type="button" className="cc-action" onClick={onRestore}>
+      {t("commandCard.improvements.restore")} ({answer.dismissed})
+    </button>
+  );
+  if (answer.hypotheses.length === 0) {
+    return (
+      <>
+        <p className="cc-list-subtitle">{t("commandCard.improvements.none")}</p>
+        {restore}
+      </>
+    );
+  }
   return (
+    <>
     <ul className="cc-list">
       {answer.hypotheses.map((hypothesis) => (
         <li key={hypothesis.hypothesisId} className="cc-list-item cc-command-row">
@@ -54,20 +71,34 @@ export function ImprovementListView({ t, answer, onStart }: {
               )}
             </div>
           </div>
-          {onStart === undefined ? null : (
+          {onStart === undefined && onDismiss === undefined ? null : (
             <div className="cc-command-actions">
-              <button
-                type="button"
-                className="cc-action"
-                aria-label={`${t("commandCard.improvements.start")}: ${hypothesis.finding}`}
-                onClick={() => onStart(hypothesis.hypothesisId)}
-              >
-                {t("commandCard.improvements.start")}
-              </button>
+              {onStart === undefined ? null : (
+                <button
+                  type="button"
+                  className="cc-action"
+                  aria-label={`${t("commandCard.improvements.start")}: ${hypothesis.finding}`}
+                  onClick={() => onStart(hypothesis.hypothesisId)}
+                >
+                  {t("commandCard.improvements.start")}
+                </button>
+              )}
+              {onDismiss === undefined ? null : (
+                <button
+                  type="button"
+                  className="cc-action"
+                  aria-label={`${t("commandCard.improvements.dismiss")}: ${hypothesis.finding}`}
+                  onClick={() => onDismiss(hypothesis.hypothesisId)}
+                >
+                  {t("commandCard.improvements.dismiss")}
+                </button>
+              )}
             </div>
           )}
         </li>
       ))}
     </ul>
+    {restore}
+    </>
   );
 }

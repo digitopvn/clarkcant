@@ -28,6 +28,7 @@ import { appendAuditEvent, getConversation, getTask, listConversations, listProj
 import { type PageNow, preferredAppIntentLocale } from "../app-intents.ts";
 import { conversationLabel } from "../composer-suggestions.ts";
 import { startCoreImprovement, type CoreImprovementRefusal } from "../core-improvement.ts";
+import { dismissImprovement, IMPROVEMENT_WINDOW_DAYS, restoreImprovements } from "../improvements.ts";
 import { startBackgroundWork, typedAppIntent } from "../routes/conversations.ts";
 import { type NodeServices } from "../services.ts";
 import { type WorkView, nodeWork } from "../work-supervisor.ts";
@@ -262,7 +263,7 @@ export async function answerSlashCommand(
     case "projects":
       return projectsAnswer(services, say, card);
     case "improvements":
-      return argument === "" ? improvementsAnswer(say, card) : workOnImprovement(services, principal, input, say, locale);
+      return argument === "" ? improvementsAnswer(say, card) : changeImprovements(services, principal, input, say, locale);
     case "skills":
       return skillsAnswer(services, say, card);
   }
@@ -771,6 +772,39 @@ function improvementsAnswer(say: Say, card: CardOf): SlashCommandAnswer {
       empty: say("Danh sách được đọc khi mở trong ứng dụng.", "The list is read when this is open in the app."),
     }),
   };
+}
+
+/**
+ * `/improvements dismiss <id>` and `/improvements restore`: the person stops being shown a finding, or sees the dismissed
+ * ones again. Like `work`, only their own message does it. Anything else is handled as `work`.
+ */
+function changeImprovements(
+  services: SlashServices,
+  principal: Principal,
+  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant; origin?: TurnOrigin },
+  say: Say,
+  locale: Locale,
+): SlashCommandAnswer {
+  const asked = /^(?:(dismiss)\s+(\S.*)|(restore))$/iu.exec(input.typed.argument);
+  if (asked === null) return workOnImprovement(services, principal, input, say, locale);
+  if (input.origin !== "person" || principal.principalId !== services.runtime.identity.ownerPrincipalId) {
+    return { text: say("Chỉ chủ máy mới đổi được danh sách này, bằng tin nhắn của chính họ. Chưa đổi gì.", "Only the owner can change this list, with their own message. Nothing was changed.") };
+  }
+  const at = input.at();
+  if (asked[3] !== undefined) {
+    const count = restoreImprovements(services, at);
+    return { text: count === 0
+      ? say("Không có mục nào đang bị bỏ qua.", "Nothing is dismissed.")
+      : say(`Đã cho hiện lại ${count} mục đã bỏ qua.`, `Showing ${count} dismissed item${count === 1 ? "" : "s"} again.`) };
+  }
+  const dismissed = dismissImprovement(services, { hypothesisId: asked[2] ?? "", at, locale });
+  if (!dismissed.ok) {
+    return { text: say("Danh sách hiện không có mục đó. Gõ /improvements để xem lại.", "The list has no such item now. Type /improvements to see it.") };
+  }
+  return { text: say(
+    `Đã bỏ qua: ${dismissed.finding}\nMục này ẩn trong ${IMPROVEMENT_WINDOW_DAYS} ngày. Gõ /improvements restore để hiện lại.`,
+    `Dismissed: ${dismissed.finding}\nIt stays hidden for ${IMPROVEMENT_WINDOW_DAYS} days. Type /improvements restore to show it again.`,
+  ) };
 }
 
 /**
