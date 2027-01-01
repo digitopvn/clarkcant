@@ -856,6 +856,10 @@ function improvementRefusalText(result: { code: CoreImprovementRefusal; taskId?:
     "several-checkouts": say(`Có nhiều bản clone của ${FEEDBACK_REPOSITORY}: ${result.paths?.join(", ") ?? ""}. Chỉ giữ một bản trong thư mục được phép.`, `There are several clones of ${FEEDBACK_REPOSITORY}: ${result.paths?.join(", ") ?? ""}. Keep one in the approved folders.`),
     "already-working": say(`Mục này đang được làm (${result.taskId ?? ""}).`, `This one is already being worked on (${result.taskId ?? ""}).`),
     unavailable: say("Máy này hiện không nhận được việc viết mã.", "This node cannot take code work right now."),
+    "no-public-base": say(
+      "Không tải được nhánh mặc định của origin, nên chưa bắt đầu gì.",
+      "origin's default branch could not be fetched, so nothing was started.",
+    ),
   };
   return why[result.code];
 }
@@ -917,8 +921,8 @@ async function agentHandoffAnswer(
     kind: "interaction", summary: `handed core improvement work to ${agent.adapter.displayName} from /improvements`, outcome: "done", ref: result.taskId, at: input.at(),
   });
   const handed = say(
-    `Đã giao cho ${agent.adapter.displayName}: ${result.finding}\nNó làm trên bản sao riêng của ${result.path}, nhánh ${result.branch}. Khi nó xong, máy này đẩy nhánh đó và mở pull request nháp. Không có gì được merge hay phát hành.`,
-    `Handed to ${agent.adapter.displayName}: ${result.finding}\nIt works on its own copy of ${result.path}, on branch ${result.branch}. When it finishes, this node pushes that branch and opens a draft pull request. Nothing is merged or released.`,
+    `Đã giao cho ${agent.adapter.displayName}: ${result.finding}\nNó làm trên bản sao riêng của ${result.path}, nhánh ${result.branch}, bắt đầu từ nhánh mặc định của origin, nên commit chưa đẩy lên đó không nằm trong công việc. Khi nó xong, máy này đẩy nhánh đó và mở pull request nháp; nếu chế độ thực thi yêu cầu hỏi trước, bạn sẽ nhận thẻ duyệt lúc đó, còn nếu chính sách cấm thì không đẩy gì. Không có gì được merge hay phát hành.`,
+    `Handed to ${agent.adapter.displayName}: ${result.finding}\nIt works on its own copy of ${result.path}, on branch ${result.branch}, starting from origin's default branch, so commits not pushed there are not part of it. When it finishes, this node pushes that branch and opens a draft pull request; if your execution mode asks first, you get an approval card then, and if your policy forbids it, nothing is pushed. Nothing is merged or released.`,
   );
   return { text: result.notice === undefined ? handed : `${handed}\n\n${result.notice}` };
 }
@@ -1003,11 +1007,13 @@ async function skillsAnswer(services: SlashServices, say: Say, card: CardOf): Pr
         : trial !== undefined
           ? { text: say("dùng thử", "on trial"), tone: "active" }
           : { text: skill.activeReason === "rolled-back" ? say("đã quay lại", "went back") : say("đang dùng", "in use"), tone: "success" },
-      // A consent too long to show in full is given from the command line, where all of it is printed.
+      // A consent too long to show in full is given from the command line, where all of it is printed. A card row takes
+      // four buttons: when all four are about the version in use, writing a new one is typed (`/skills edit <name>`),
+      // rather than hiding "It went wrong", whose press is what tells the node the skill failed.
       actions: [
-        ...(`${reach}`.length > 400 ? actions.filter((entry) => entry.actionId !== "try" && entry.actionId !== "promote") : actions).slice(0, 3),
+        ...(`${reach}`.length > 400 ? actions.filter((entry) => entry.actionId !== "try" && entry.actionId !== "promote") : actions).slice(0, 4),
         ...(skill.setAside ? [] : [{ actionId: "edit", label: say("Viết bản mới", "New version"), action: { kind: "skill-edit" as const, skillName: skill.skillName } }]),
-      ],
+      ].slice(0, 4),
     });
   }
   const empty = say(

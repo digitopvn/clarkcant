@@ -344,6 +344,8 @@ export interface HostText {
     isolationRemembered: string;
     /** The line left where the person asked for an answer to be remembered. */
     permissionRemembered: (scope: "session" | "standing") => string;
+    /** The receipt on a publication card; what came of it is written under it. */
+    publicationDecided: string;
     /** A command's stderr when isolation worked for this node and then did not for this command. */
     isolationFailed: string;
     /** Names a file a command left in its private home folder, which goes with the command; the name follows. */
@@ -1007,6 +1009,7 @@ const VI: HostText = {
       (scope === "session"
         ? "Đã ghi nhớ quyền này cho cuộc trò chuyện này, tối đa 12 giờ."
         : "Đã ghi nhớ quyền này.") + " Bạn thu hồi được bằng /policy hoặc trong Cài đặt → Kiểm soát.",
+    publicationDecided: "Bạn đã duyệt việc đẩy nhánh",
     isolationFailed: "máy này không cô lập được lệnh trong thư mục dự án như đã định, nên không có gì được chạy",
     strayHomeFile: "Lưu ý: lệnh đã ghi vào thư mục home riêng của nó, và tệp này không được giữ lại:",
     terminalScope: (project) =>
@@ -1618,6 +1621,7 @@ const EN: HostText = {
     permissionRemembered: (scope) =>
       (scope === "session" ? "Remembered for this conversation, for up to 12 hours." : "Remembered.") +
       " You can revoke it with /policy or in Settings → Control.",
+    publicationDecided: "You approved the publication",
     isolationFailed: "this machine could not keep the command inside its project folder as intended, so nothing was run",
     strayHomeFile: "Note: the command wrote to its private home folder, and this file was not kept:",
     terminalScope: (project) => `Clark opened this terminal, and it sees only the project ${project}. To use the whole machine, open a terminal of your own.`,

@@ -41,6 +41,9 @@ export function suiteFromCases(cases: readonly SkillCase[]): SkillEvalSuite | un
   return { suiteId: "editor", cases: built };
 }
 
+/** What a verdict was given for: the text and the cases that are tested. An empty row changes neither. */
+export const testedWords = (content: string, cases: readonly SkillCase[]): string => JSON.stringify([content, suiteFromCases(cases) ?? null]);
+
 export function casesFromSuite(suite: SkillEvalSuite): SkillCase[] {
   return suite.cases.map((entry) => ({
     input: entry.input,
@@ -60,7 +63,7 @@ export function SkillEditor({ t, skillName, hypothesisId, act }: {
   const [cases, setCases] = useState<SkillCase[]>(() => [emptyCase(), emptyCase(), emptyCase()]);
   const [busy, setBusy] = useState<"drafting" | "testing" | undefined>(undefined);
   const [said, setSaid] = useState<string | undefined>(undefined);
-  const [tested, setTested] = useState<SkillRevisionAnswer | undefined>(undefined);
+  const [verdict, setTested] = useState<{ of: string; answer: SkillRevisionAnswer } | undefined>(undefined);
   const [onTrial, setOnTrial] = useState(false);
 
   const refused = (error: unknown): void => setSaid(fillMessage(t("skillEditor.failed"), { reason: refusalReason(error) }));
@@ -109,10 +112,12 @@ export function SkillEditor({ t, skillName, hypothesisId, act }: {
         if (proposed.revisionId === undefined) throw new Error("no revision");
         return act({ action: "evaluate", skillName, revisionId: proposed.revisionId, suite });
       })
-      .then(setTested, refused)
+      .then((answer) => setTested({ of: testedWords(content, cases), answer }), refused)
       .finally(() => setBusy(undefined));
   };
 
+  // Once the words change there is nothing to try: Try would start the earlier text.
+  const tested = verdict?.of === testedWords(content, cases) ? verdict.answer : undefined;
   const candidate = tested?.skill.candidates.find((entry) => entry.revisionId === tested.revisionId);
   const reach = candidate === undefined ? [] : [...candidate.addedReach.tools, ...candidate.addedReach.networkHosts, ...candidate.addedReach.paths];
   const tryIt = (): void => {
