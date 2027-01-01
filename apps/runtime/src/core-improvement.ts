@@ -36,7 +36,7 @@ const HOW_TO = "Write the pull request with `gh pr create --draft --title '...' 
 
 /** Shells and programs that mostly exist to start another, also refused as an argument of a runner. */
 const SHELLS = [
-  "sh", "bash", "zsh", "dash", "fish", "ksh", "cmd", "powershell", "pwsh", "busybox", "toybox", "env", "sudo", "doas", "su",
+  "sh", "bash", "zsh", "dash", "ash", "csh", "tcsh", "fish", "ksh", "cmd", "powershell", "pwsh", "busybox", "toybox", "env", "sudo", "doas", "su",
   "xargs", "flock", "nohup", "setsid",
 ];
 /** Programs that run a command given to them, so the line does not say what runs. */
@@ -97,7 +97,8 @@ export function coreImprovementCommandRefusal(
   for (const { words } of line.segments) {
     const head = words[0] ?? "";
     const program = programOf(head);
-    if (head.includes("=") || WRAPPERS.has(program)) return refused;
+    // `git-push` and its siblings are git's own subcommands under another name.
+    if (head.includes("=") || WRAPPERS.has(program) || program.startsWith("git-")) return refused;
     if (program === "find" && words.some((word) => /^-(exec|execdir|ok|okdir)$/u.test(word))) return refused;
     if (RUNNERS.has(program) && words.slice(1).some((word) =>
       ["git", "gh", ...SHELLS].includes(programOf(word)) || /^(-c|--call|--shell-mode)(=|$)/u.test(word))) return refused;
