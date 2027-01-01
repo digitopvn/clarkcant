@@ -331,6 +331,9 @@ ${S} .cc-onstage-ref-mark {
   ${OPEN} .cc-body > :is(.cc-pins, .cc-pin-expanded) { position: relative; z-index: 1; grid-column: 1; grid-row: 1 / -1; align-self: start; margin-top: 168px; }
   /* An open view can be taller than the window, and the shell does not scroll: it scrolls in the room under the Orb. */
   ${OPEN} .cc-body > .cc-pin-expanded { max-height: calc(100% - 168px - var(--cc-space-sm)); }
+  /* What still plays out of view is said, with its Stop, beside the drawer and above what the stage's column holds. */
+  ${OPEN} .cc-body { --cc-notice-inset-end: calc(408px + 32px); }
+  ${OPEN} .cc-body > .cc-pin-expanded:has([data-offscreen-playing]) { z-index: 3; }
   /* The canvas takes the stage's column, so pins and an open view stand in the drawer with the conversation. */
   ${OPEN}[data-canvas-open] .cc-body > :is(.cc-pins, .cc-pin-expanded) { grid-column: 2; grid-row: auto; margin-top: 0; }
   ${OPEN}[data-canvas-open] .cc-body > .cc-pin-expanded { max-height: 40dvh; padding-inline: var(--cc-space-md); }

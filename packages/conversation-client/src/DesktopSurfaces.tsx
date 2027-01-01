@@ -1031,7 +1031,8 @@ export function PinnedLiveSurface({
             data-offscreen-playing={instanceId}
             style={{
               position: "fixed",
-              insetInlineEnd: "calc(var(--cc-space-md) + var(--cc-safe-right))",
+              // A layout that stands something at that edge says how far in to stand.
+              insetInlineEnd: "calc(var(--cc-notice-inset-end, 0px) + var(--cc-space-md) + var(--cc-safe-right))",
               insetBlockEnd: "calc(var(--cc-space-md) + var(--cc-safe-bottom))",
               zIndex: 20,
               display: "flex",
