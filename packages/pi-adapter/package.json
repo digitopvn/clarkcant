@@ -8,7 +8,8 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./durable": "./src/durable-backend.ts"
   },
   "clarkcant": {
     "phase": "P0",
@@ -21,7 +22,10 @@
   "dependencies": {
     "@clarkcant/contracts": "workspace:*",
     "@clarkcant/core": "workspace:*",
+    "@earendil-works/chord": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
     "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-durable": "1.10.0",
     "typebox": "1.3.31"
   }
 }
