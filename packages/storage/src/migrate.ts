@@ -2806,6 +2806,21 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 68,
+    name: "work_run_backend",
+    // Two columns an older build never reads. It knows no other backend, so it would treat such a run as its own: the
+    // runs concerned are read-only background work, and it closes the row, which nothing resumes after that.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- Which execution backend owns a run. NULL is the Pi coding-agent backend, every run from before this included.
+        ALTER TABLE work_runs ADD COLUMN backend TEXT;
+        -- That backend's own id for the run's transcript.
+        ALTER TABLE work_runs ADD COLUMN backend_ref TEXT;
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

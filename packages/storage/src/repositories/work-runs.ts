@@ -1,4 +1,4 @@
-import type { Instant } from "@clarkcant/contracts";
+import type { ExecutionBackendId, Instant } from "@clarkcant/contracts";
 
 import { type Database, allRows, oneRow } from "../db.ts";
 
@@ -38,6 +38,10 @@ export interface WorkRunRecord {
   endedAt?: Instant;
   /** The work a person started again from this run's notice, once they have. Written only by `claimWorkRunRetry`. */
   retriedAs?: string;
+  /** The execution backend that owns a background run. Written once, before it executes, and never changed. */
+  backend?: ExecutionBackendId;
+  /** That backend's id for the run's transcript. Written only by `setWorkRunBackendRef`. */
+  backendRef?: string;
 }
 
 interface WorkRunRow {
@@ -58,6 +62,8 @@ interface WorkRunRow {
   started_at: string;
   ended_at: string | null;
   retried_as: string | null;
+  backend: string | null;
+  backend_ref: string | null;
 }
 
 function fromRow(row: WorkRunRow): WorkRunRecord {
@@ -79,6 +85,8 @@ function fromRow(row: WorkRunRow): WorkRunRecord {
     startedAt: row.started_at as Instant,
     ...(row.ended_at === null ? {} : { endedAt: row.ended_at as Instant }),
     ...(row.retried_as === null ? {} : { retriedAs: row.retried_as }),
+    ...(row.backend === null ? {} : { backend: row.backend as ExecutionBackendId }),
+    ...(row.backend_ref === null ? {} : { backendRef: row.backend_ref }),
   };
 }
 
@@ -86,8 +94,8 @@ function fromRow(row: WorkRunRow): WorkRunRecord {
 export function recordWorkRun(db: Database, run: WorkRunRecord): void {
   db.prepare(
     `INSERT INTO work_runs (work_id, node_id, kind, conversation_id, title, request_text, pid, pgid, proc_start_time,
-       machine_boot_id, node_boot_id, state, effectful, attempt, started_at, ended_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       machine_boot_id, node_boot_id, state, effectful, attempt, started_at, ended_at, backend)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(work_id) DO UPDATE SET
        conversation_id = excluded.conversation_id, title = excluded.title, request_text = excluded.request_text,
        pid = excluded.pid, pgid = excluded.pgid, proc_start_time = excluded.proc_start_time,
@@ -111,7 +119,12 @@ export function recordWorkRun(db: Database, run: WorkRunRecord): void {
     run.attempt,
     run.startedAt,
     run.endedAt ?? null,
+    run.backend ?? null,
   );
+}
+
+export function setWorkRunBackendRef(db: Database, workId: string, ref: string): void {
+  db.prepare("UPDATE work_runs SET backend_ref = ? WHERE work_id = ?").run(ref, workId);
 }
 
 /** Move a run to a new state. Ending states carry the time they ended; `running` clears it. */

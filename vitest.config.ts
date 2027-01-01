@@ -54,6 +54,7 @@ export default defineConfig({
         find: /^@clarkcant\/core\/test-support\/fake-npm-registry$/,
         replacement: `${root}packages/core/src/test-support/fake-npm-registry.ts`,
       },
+      { find: /^@clarkcant\/pi-adapter\/durable-faux$/, replacement: `${root}packages/pi-adapter/src/durable-faux.ts` },
       ...Object.entries(aliases).map(([name, rel]) => ({ find: name, replacement: `${root}${rel}` })),
     ],
   },

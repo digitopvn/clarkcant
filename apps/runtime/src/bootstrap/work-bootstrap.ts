@@ -6,6 +6,7 @@ import { withholdFromChildren } from "../child-env.ts";
 import { answerApprovalDecision, answerUncertain } from "../delegation-handlers.ts";
 import { releaseFollowUps } from "../coding-agents/follow-up.ts";
 import { interruptedAgentText, recoverCodingAgentRuns } from "../coding-agents/recovery.ts";
+import { createDurablePilot, durablePilotEnabled } from "../durable-pilot.ts";
 import { ownerHostText, ownerLocale } from "../host-text.ts";
 import { noticeText } from "../notice-text.ts";
 import { tryRecordNodeNotice } from "../notices.ts";
@@ -129,6 +130,15 @@ export function attachNodeWork(input: {
   });
   services.packageJobs = packageJobs;
 
+  if (durablePilotEnabled(input.env)) {
+    services.durablePilot = createDurablePilot({
+      coordination: { db: runtime.db, nodeId, now: () => nowInstant(), newId: services.conductor.newId },
+      principalId,
+      dataDir: runtime.dataDir,
+    });
+    process.stderr.write("background work runs on the Pi Durable pilot with a SCRIPTED model: its answers are not real (CC_DURABLE_PILOT=faux)\n");
+  }
+
   supervisor.addSource({
     kind: "command",
     list: () =>
@@ -202,6 +212,16 @@ export function recoverNodeTasks(services: NodeServices, nodeBootId: string): Wo
       const started = startBackgroundWork(services, owner, () => nowInstant(), run.conversationId, run.requestText, {
         workId: run.workId,
         attempt: run.attempt + 1,
+        backend: "pi-coding-agent",
+      });
+      return !("refusal" in started);
+    },
+    ...(services.durablePilot === undefined ? {} : { durableOwns: (workId) => services.durablePilot?.owns(workId) === true }),
+    resumeDurable: (run) => {
+      const started = startBackgroundWork(services, owner, () => nowInstant(), run.conversationId, run.requestText, {
+        workId: run.workId,
+        attempt: run.attempt,
+        backend: "pi-durable",
       });
       return !("refusal" in started);
     },

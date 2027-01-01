@@ -88,6 +88,7 @@ export interface HostText {
     retryConversationGone: string;
     rebootRerun: (title: string, queued: boolean) => string;
     rebootLost: (title: string, queued: boolean) => string;
+    rebootContinue: (title: string, queued: boolean) => string;
   };
   /** A duration as the conversation says it: seconds under a minute, so a short limit never reads "0 minutes". */
   duration: (ms: number) => string;
@@ -699,6 +700,8 @@ const VI: HostText = {
       `Clark vừa khởi động lại khi việc nền “${title}” ${queued ? "đang chờ đến lượt" : "đang chạy"}. Việc này chỉ đọc, không thay đổi gì bên ngoài, nên tui đang chạy lại nó một lần; kết quả sẽ báo ở đây.`,
     rebootLost: (title, queued) =>
       `Clark đã khởi động lại khi việc nền “${title}” ${queued ? "đang chờ đến lượt" : "đang chạy"}, nên việc đó chưa xong và chưa có kết quả. Nhắn lại nếu bạn vẫn cần, tui sẽ chạy lại.`,
+    rebootContinue: (title, queued) =>
+      `Clark vừa khởi động lại khi việc nền “${title}” ${queued ? "đang chờ đến lượt" : "đang chạy"}. Tui đang làm tiếp từ chỗ đã lưu; kết quả sẽ báo ở đây.`,
   },
   duration: (ms) => (ms < 60_000 ? `${String(Math.max(1, Math.round(ms / 1_000)))} giây` : `${String(Math.round(ms / 60_000))} phút`),
   tasks: {
@@ -1300,6 +1303,8 @@ const EN: HostText = {
       `Clark restarted while the background work “${title}” was ${queued ? "waiting its turn" : "running"}. It only reads and changes nothing outside, so I'm running it once more; the result will be reported here.`,
     rebootLost: (title, queued) =>
       `Clark restarted while the background work “${title}” was ${queued ? "waiting its turn" : "running"}, so it did not finish and has no result. Send it again if you still need it and I'll run it.`,
+    rebootContinue: (title, queued) =>
+      `Clark restarted while the background work “${title}” was ${queued ? "waiting its turn" : "running"}. I'm continuing from where it was saved; the result will be reported here.`,
   },
   duration: (ms) => {
     if (ms < 60_000) {
