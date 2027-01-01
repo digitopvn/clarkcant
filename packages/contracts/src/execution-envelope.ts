@@ -20,8 +20,9 @@ import { taskResourceSchema, type TaskResource } from "./tasks.ts";
  * asked about, and a run, a delegation or a retry started from it may narrow it but never widen it. It runs through the
  * existing signal, intent and task path; it is not a second scheduler.
  *
- * Standing intents carry the parts the host can enforce today: resources, effects and the node that runs them.
- * Capabilities, connections, budgets and delivery targets are declared here but nothing enforces them yet.
+ * Standing intents carry the parts the host can enforce today: resources, effects, the node that runs them, channel
+ * delivery targets and a wall-clock limit per run. Capabilities and the token and cost budgets are declared here but
+ * nothing sets or enforces them for a standing intent yet.
  */
 
 /** The version of the execution envelope. */
