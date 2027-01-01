@@ -400,7 +400,16 @@ describe("narrowing what a standing request leaves in the inbox", () => {
     expect(changed).toContain("Not changed");
   });
 
-  it.each(["do it", "notify me about the plants", "nhắc mình tưới cây rồi báo cáo nhé"])(
+  it.each([
+    "do it",
+    "notify me about the plants",
+    "nhắc mình tưới cây rồi báo cáo nhé",
+    "keep me notified",
+    "don't forget to notify me",
+    "don’t stop sending me notifications",
+    "đừng quên báo tôi",
+    "đừng quên thông báo cho mình nhé",
+  ])(
     "does not narrow on a message that does not ask for less: %s",
     async (words) => {
       expect(await create(reminder([{ channel: "inbox", on: ["failed"] }]), "person", words)).toContain("does not ask to be told less");
@@ -408,7 +417,7 @@ describe("narrowing what a standing request leaves in the inbox", () => {
     },
   );
 
-  it.each(["only tell me when it fails", "no notifications for this one", "chỉ báo khi lỗi nhé", "đừng thông báo việc này"])(
+  it.each(["only tell me when it fails", "no notifications for this one", "chỉ báo khi lỗi nhé", "đừng thông báo việc này", "keep my notifications down", "keep it out of my inbox"])(
     "narrows on a message that does: %s",
     async (words) => {
       expect(await create(reminder([{ channel: "inbox", on: ["failed"] }]), "person", words)).toContain("inbox only for failed");

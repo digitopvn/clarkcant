@@ -183,6 +183,12 @@ test("a pinned live view opens from the shelf and goes back there from any scree
   await page.locator("[data-pin-live] [data-close-live]").click();
   await expect(page.locator("[data-pin-live]")).toHaveCount(0);
   await expect(expand).toBeFocused();
+  // The card's own way to the current view opens the same pin, so closing it returns the pin to the shelf.
+  const pinId = await expand.getAttribute("data-expand-pin");
+  await page.locator(`[data-open-live="${instanceId}"]`).last().click();
+  await expect(page.locator(`[data-pin-live="${pinId}"]`)).toBeVisible();
+  await page.locator("[data-pin-live] [data-close-live]").click();
+  await expect(expand).toHaveAttribute("data-expand-pin", pinId ?? "");
   await page.locator("[data-pin-shelf='true'] [data-pin-id]").filter({ has: page.locator("[data-expand-pin]") }).locator("[data-unpin]").click();
   await expect(expand).toHaveCount(0);
 });

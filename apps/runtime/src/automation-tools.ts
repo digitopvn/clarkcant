@@ -529,10 +529,17 @@ function saysName(words: string, name: string): boolean {
  * Whether the words ask to hear less. Narrowing hides news, so an owner's message about something else never does it.
  */
 function asksForLess(words: string): boolean {
-  const said = words.normalize("NFC").toLowerCase();
+  const said = words
+    .normalize("NFC")
+    .toLowerCase()
+    .replaceAll("\u2019", "'")
+    // "don't forget to tell me" and "đừng quên báo tôi" ask to hear, so their negation narrows nothing.
+    .replace(/\b(don't|do not|never) (forget|fail|stop|miss)\b/gu, " ")
+    .replace(/(?<!\p{L})(đừng|không được|chớ)( có)? (quên|ngừng|ngưng|bỏ lỡ)(?!\p{L})/gu, " ");
   return [
     /\b(only|just)\b[^.!?\n]{0,40}\b(when|if|on)\b[^.!?\n]{0,40}\b(fail\w*|errors?|wrong|breaks?|problems?)/u,
-    /\b(only|just|don't|do not|not|no|never|stop|without|less|fewer|quiet|mute|keep)\b[^.!?\n]{0,40}\b(inbox|notif\w*|alerts?|ping\w*|bother\w*)/u,
+    /\b(only|just|don't|do not|not|no|never|stop|without|less|fewer|quiet|mute)\b[^.!?\n]{0,40}\b(inbox|notif\w*|alerts?|ping\w*|bother\w*)/u,
+    /\bkeep\b[^.!?\n]{0,40}\b(quiet|down|clean|clear|out of|minimum)\b/u,
     /\b(don't|do not|no need to|never|stop)\b[^.!?\n]{0,20}\b(tell|telling|message|messaging) me\b/u,
     /\b(quietly|silently)\b/u,
     /\bonly\b[^.!?\n]{0,30}\b(in (the|this) (conversation|chat))/u,
