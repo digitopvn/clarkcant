@@ -434,8 +434,9 @@ browser or the owner's token.
 A node installs the editors that come with ClarkCant when it first starts: documents and text files, spreadsheets,
 design canvases and slides. No network or marketplace is needed. Remove any of them in Settings → Extensions; it stays
 removed after restarts and updates, and can be restored there. Updating ClarkCant updates the ones you kept, and their
-widgets keep what you made. If your execution policy asks before every effect, the install waits in the inbox for your
-answer. To install none, set `CC_BUILTIN_PACKAGES=off`.
+widgets keep what you made. If your execution policy asks before every effect, the install or update waits in the inbox
+for your answer. While an update waits, and if you say no or a rule refuses it, the copy you have keeps working. To
+install none, set `CC_BUILTIN_PACKAGES=off`; editors installed before keep working until you remove them.
 
 ## Updating
 

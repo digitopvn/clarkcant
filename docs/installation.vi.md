@@ -430,7 +430,9 @@ Node cài các trình soạn đi kèm ClarkCant ngay lần khởi động đầu
 kế và slide. Không cần mạng hay marketplace. Bạn có thể gỡ bất kỳ trình soạn nào trong Cài đặt → Tiện ích; nó
 vẫn ở trạng thái đã gỡ sau khi khởi động lại và cập nhật, và khôi phục được ở đó. Cập nhật ClarkCant sẽ cập nhật những
 trình soạn bạn giữ lại, và widget của chúng giữ nguyên những gì bạn đã tạo. Nếu execution policy của bạn hỏi trước mọi
-tác động, việc cài sẽ nằm trong inbox chờ bạn trả lời. Để không cài trình soạn nào, đặt `CC_BUILTIN_PACKAGES=off`.
+tác động, việc cài hay cập nhật sẽ nằm trong inbox chờ bạn trả lời. Trong lúc bản cập nhật đang chờ, và cả khi bạn từ
+chối hoặc một quy tắc không cho phép, bản bạn đang có vẫn chạy. Để không cài trình soạn nào, đặt
+`CC_BUILTIN_PACKAGES=off`; những trình soạn đã cài trước đó vẫn chạy cho tới khi bạn gỡ.
 
 ## Cập nhật
 

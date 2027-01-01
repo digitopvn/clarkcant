@@ -2182,8 +2182,17 @@ The shipped types are `WidgetAuthorApi` in `packages/widget-sdk/src/index.ts`. W
 - `artifacts.create` takes the attachment types. It also takes two types that exist only to be saved, a Word document
   (`application/vnd.openxmlformats-officedocument.wordprocessingml.document`) and an SVG drawing (`image/svg+xml`):
   make one, `finalize` it, `export` it and `discard` it. The node checks their bytes, never attaches one to a
-  conversation or reads it for Clark, and never serves one to be shown in place. An SVG must be a static drawing: one
-  with a script, an event handler, a style, a link or anything loaded from outside is refused.
+  conversation or reads it for Clark, and never serves one to be shown in place. Both are checked strictly, and an
+  unusual spelling is refused rather than interpreted:
+  - An SVG must be a static drawing of the usual shape, path, text and paint elements: one with a script, an event
+    handler, a style, a link or anything loaded from outside is refused. It is UTF-8 (a declaration may name no other
+    encoding), with no control character other than tab, line feed and carriage return, no document type and no CDATA
+    section. Attribute values may call only colour functions, transform functions and `url(#…)`; any other `(` in an
+    attribute is refused, so put free text in elements.
+  - A Word document must hold only what the built-in document editor writes
+    ([`docx-static.ts`](../apps/runtime/src/docx-static.ts)): stored (uncompressed) entries; the document, styles, lists,
+    core properties and PNG chart pictures; relationships to those parts only; and no field, external relationship,
+    macro or other part. A Word file from another library is usually refused.
 - `locale.current()` is the language the app is shown in (`vi` or `en`), already set when `lifecycle.onMount` runs, and
   `locale.subscribe(handler)` follows a change without reloading the frame. It is `undefined` on a host that does not say,
   so fall back to `navigator.language`. The host sends it as `{ kind: "locale.changed", nonce, locale }` just before
