@@ -141,7 +141,8 @@ export const REALTIME_SOURCES: Record<RealtimeFrameType, readonly Source[]> = {
   error: ["host", "provider"],
 };
 
-const REQUIRES: Partial<Record<RealtimeFrameType, (typeof REALTIME_CAPABILITIES)[number]>> = {
+/** The capability a frame needs to have been negotiated. A type not listed needs none. */
+export const REALTIME_REQUIRES: Partial<Record<RealtimeFrameType, (typeof REALTIME_CAPABILITIES)[number]>> = {
   "audio.chunk": "audio",
   "video.frame": "video",
   "transcript.fragment": "transcript",
@@ -294,7 +295,7 @@ export function createRealtimeReceiver(sessionId: string) {
       if (closed) return "session_closed";
       if (input.type !== "session.open" && input.type !== "session.ready" && input.type !== "session.closed" && input.type !== "error") {
         if (!capabilities) return "not_open";
-        const needed = REQUIRES[input.type];
+        const needed = REALTIME_REQUIRES[input.type];
         if (needed && !capabilities.has(needed)) return "unsupported_capability";
       }
       const verdict = apply(input);

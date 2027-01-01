@@ -8,6 +8,7 @@ import { z } from "zod";
 import {
   createRealtimeReceiver,
   REALTIME_LIMITS,
+  REALTIME_REQUIRES,
   REALTIME_SOURCES,
   REALTIME_VERSION,
   realtimeFrameSchema,
@@ -34,7 +35,15 @@ function pinned(path: string, current: unknown): void {
 describe("realtime protocol v1", () => {
   it("matches the published JSON Schema and receiver rules", () => {
     pinned("schema.json", z.toJSONSchema(realtimeFrameSchema));
-    pinned("rules.json", { version: REALTIME_VERSION, limits: REALTIME_LIMITS, sources: REALTIME_SOURCES });
+    pinned("rules.json", { version: REALTIME_VERSION, limits: REALTIME_LIMITS, sources: REALTIME_SOURCES, requires: REALTIME_REQUIRES });
+  });
+
+  // Without this, dropping the gate of one type would pass: every type that needs a capability is refused somewhere.
+  it("refuses every gated type that was not negotiated in some scenario", () => {
+    const refused = new Set(scenarios.flatMap((file) =>
+      (JSON.parse(read(`scenarios/${file}`)) as { frames: { frame?: { type?: string }; expect: string }[] }).frames
+        .filter((step) => step.expect === "unsupported_capability").map((step) => step.frame?.type)));
+    expect(Object.keys(REALTIME_REQUIRES).filter((type) => !refused.has(type))).toEqual([]);
   });
 
   it("pins every file by digest", () => {

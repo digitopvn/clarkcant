@@ -180,13 +180,13 @@
     },
     {
       "path": "realtime-protocol.md",
-      "bytes": 5085,
-      "sha256": "91eb5a3bd43193aa25b3a89885583382693e1f7707996787fd5e57c6680bd345"
+      "bytes": 5374,
+      "sha256": "366943a28e41748c8adff19baf1de38aba91e67d163c73e92d0a74732e6d6ff4"
     },
     {
       "path": "realtime-protocol.vi.md",
-      "bytes": 6289,
-      "sha256": "bd5ec999cf6322345c2fb62d8ef09940695a873172e9cf5c759d5273ea3a8bbc"
+      "bytes": 6670,
+      "sha256": "44d6f62306c1cd3ebe720fc35acc41dbcf968e85849fe6cc1db114d700b22415"
     }
   ]
 }

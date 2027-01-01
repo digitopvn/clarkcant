@@ -81,5 +81,19 @@
       "host",
       "provider"
     ]
+  },
+  "requires": {
+    "audio.chunk": "audio",
+    "video.frame": "video",
+    "transcript.fragment": "transcript",
+    "context.update": "context",
+    "context.ack": "context",
+    "tool.request": "tools",
+    "tool.result": "tools",
+    "tool.cancel": "tools",
+    "task.progress": "tasks",
+    "task.result": "tasks",
+    "approval.request": "approval",
+    "approval.decision": "approval"
   }
 }
