@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { isStaticSvg } from "../../../../apps/runtime/src/svg-static.ts";
 import { addFrame, boundsOf, emptyDoc } from "../widgets/design/design-core.js";
 import { framesToSvg } from "../widgets/design/svg.js";
 
@@ -45,6 +46,17 @@ describe("a frame as SVG", () => {
     expect(svg).not.toContain("<đọc>");
     expect(svg).toContain('text-anchor="middle"');
     expect(svg).toContain(">Tiếp tục</tspan>");
+  });
+
+  it("leaves out control characters its text still carries, which the node refuses", () => {
+    // The design itself turns them into spaces; this is the writer's own guard for text that reached it another way.
+    const pasted = drawing();
+    const text = pasted[0]!.layers.find((layer) => layer.type === "text")!;
+    text.text = "một\u001b\u0007\u007f\u009b\uffffhai";
+    const out = framesToSvg(pasted, boundsOf(pasted), context);
+    expect(out).toContain(">mộthai</tspan>");
+    expect(isStaticSvg(out)).toBe(true);
+    expect(isStaticSvg(svg)).toBe(true);
   });
 
   it("lays frames side by side as they are on the page", () => {
