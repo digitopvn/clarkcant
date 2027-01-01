@@ -1,12 +1,13 @@
 import {
   type Instant,
+  type RealtimeContextUpdate,
   type VoiceCapabilities,
   type VoiceState,
   type VoiceTranscriptFragment,
   nowInstant,
   voiceTranscriptFragmentSchema,
 } from "@clarkcant/contracts";
-import type { VoiceActivity, VoiceProviderAdapter } from "@clarkcant/voice-adapters";
+import type { VoiceActivity, VoiceContextChannel, VoiceProviderAdapter } from "@clarkcant/voice-adapters";
 
 /**
  * A provider that answers on a script instead of over the network.
@@ -62,6 +63,16 @@ export class FixtureLiveAdapter implements VoiceProviderAdapter {
     ],
     supportsPreview: false,
     note: "fixture: danh sách giọng là scripted, không phải provider thật",
+  };
+
+  /** Every context update it was given, in order. The fixture acknowledges at once. */
+  readonly contextUpdates: RealtimeContextUpdate[] = [];
+  readonly context: VoiceContextChannel = {
+    mode: "replace",
+    apply: async (update) => {
+      this.contextUpdates.push(update);
+      return { revision: update.revision };
+    },
   };
 
   #sessionId = "";

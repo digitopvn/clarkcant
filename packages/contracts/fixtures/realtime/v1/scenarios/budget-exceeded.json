@@ -1,0 +1,90 @@
+{
+  "name": "budget-exceeded",
+  "description": "Once the budget is spent no new call starts.",
+  "frames": [
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e1",
+        "seq": 1,
+        "source": "host",
+        "type": "session.open",
+        "payload": {
+          "versions": [
+            1
+          ],
+          "capabilities": [
+            "audio",
+            "video",
+            "transcript",
+            "context",
+            "tools",
+            "tasks",
+            "approval"
+          ]
+        }
+      },
+      "expect": "accepted"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e2",
+        "seq": 1,
+        "source": "provider",
+        "type": "session.ready",
+        "payload": {
+          "version": 1,
+          "capabilities": [
+            "audio",
+            "video",
+            "transcript",
+            "context",
+            "tools",
+            "tasks",
+            "approval"
+          ]
+        }
+      },
+      "expect": "accepted"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e3",
+        "seq": 2,
+        "source": "host",
+        "type": "error",
+        "payload": {
+          "code": "budget_exceeded",
+          "retryable": false
+        }
+      },
+      "expect": "accepted"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e4",
+        "seq": 2,
+        "source": "provider",
+        "type": "tool.request",
+        "payload": {
+          "callId": "c1",
+          "name": "get_task_status",
+          "arguments": {},
+          "contextRevision": 0
+        }
+      },
+      "expect": "budget_exceeded"
+    }
+  ]
+}

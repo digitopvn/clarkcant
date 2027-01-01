@@ -1,0 +1,115 @@
+{
+  "name": "unsupported-capability",
+  "description": "A capability that was not negotiated is refused.",
+  "frames": [
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e1",
+        "seq": 1,
+        "source": "host",
+        "type": "session.open",
+        "payload": {
+          "versions": [
+            1
+          ],
+          "capabilities": [
+            "audio",
+            "transcript"
+          ]
+        }
+      },
+      "expect": "accepted"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e2",
+        "seq": 1,
+        "source": "provider",
+        "type": "session.ready",
+        "payload": {
+          "version": 1,
+          "capabilities": [
+            "audio",
+            "transcript"
+          ]
+        }
+      },
+      "expect": "accepted"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e3",
+        "seq": 1,
+        "source": "client",
+        "type": "media.consent",
+        "payload": {
+          "kind": "video",
+          "granted": true
+        }
+      },
+      "expect": "accepted"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e4",
+        "seq": 2,
+        "source": "client",
+        "type": "video.frame",
+        "payload": {
+          "streamId": "screen",
+          "index": 0,
+          "byteLength": 100,
+          "mimeType": "image/jpeg"
+        }
+      },
+      "expect": "unsupported_capability"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e5",
+        "seq": 2,
+        "source": "host",
+        "type": "context.update",
+        "payload": {
+          "revision": 1,
+          "ttlMs": 10000,
+          "items": []
+        }
+      },
+      "expect": "unsupported_capability"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e6",
+        "seq": 2,
+        "source": "provider",
+        "type": "tool.request",
+        "payload": {
+          "callId": "c1",
+          "name": "get_task_status",
+          "arguments": {},
+          "contextRevision": 0
+        }
+      },
+      "expect": "unsupported_capability"
+    }
+  ]
+}

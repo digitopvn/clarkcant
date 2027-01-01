@@ -1,0 +1,143 @@
+{
+  "name": "tool-timeout",
+  "description": "A timed-out call is cancelled; a late result is kept as evidence.",
+  "frames": [
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e1",
+        "seq": 1,
+        "source": "host",
+        "type": "session.open",
+        "payload": {
+          "versions": [
+            1
+          ],
+          "capabilities": [
+            "audio",
+            "video",
+            "transcript",
+            "context",
+            "tools",
+            "tasks",
+            "approval"
+          ]
+        }
+      },
+      "expect": "accepted"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e2",
+        "seq": 1,
+        "source": "provider",
+        "type": "session.ready",
+        "payload": {
+          "version": 1,
+          "capabilities": [
+            "audio",
+            "video",
+            "transcript",
+            "context",
+            "tools",
+            "tasks",
+            "approval"
+          ]
+        }
+      },
+      "expect": "accepted"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e3",
+        "seq": 2,
+        "source": "provider",
+        "type": "tool.request",
+        "payload": {
+          "callId": "c1",
+          "name": "get_task_status",
+          "arguments": {},
+          "contextRevision": 0
+        }
+      },
+      "expect": "accepted"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e4",
+        "seq": 2,
+        "source": "host",
+        "type": "tool.cancel",
+        "payload": {
+          "callId": "c1",
+          "reason": "timeout"
+        }
+      },
+      "expect": "accepted"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e5",
+        "seq": 3,
+        "source": "host",
+        "type": "tool.cancel",
+        "payload": {
+          "callId": "c1",
+          "reason": "user"
+        }
+      },
+      "expect": "stale"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e6",
+        "seq": 4,
+        "source": "host",
+        "type": "tool.result",
+        "payload": {
+          "callId": "c1",
+          "outcome": "ok"
+        }
+      },
+      "expect": "accepted"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e7",
+        "seq": 5,
+        "source": "host",
+        "type": "tool.result",
+        "payload": {
+          "callId": "c9",
+          "outcome": "ok"
+        }
+      },
+      "expect": "unknown_call"
+    }
+  ],
+  "final": {
+    "calls": {
+      "c1": "ok"
+    }
+  }
+}
