@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { expect, type Page } from "@playwright/test";
-import { inTranscript, test } from "./layout-journeys.ts";
+import { cardsReturned, inTranscript, test } from "./layout-journeys.ts";
 
 import { optionOf, question } from "./journeys/question-ways.ts";
 import { openBench } from "./journeys/release-bench.ts";
@@ -131,6 +131,7 @@ test("when the first one fails the person is told why, and one press starts the 
     await question(page).scrollIntoViewIfNeeded();
     await shoot(page, "desktop-held");
     await page.setViewportSize({ width: 390, height: 844 });
+    await cardsReturned(page);
     await question(page).scrollIntoViewIfNeeded();
     await shoot(page, "phone-held");
     await optionOf(page, "Vẫn cho Codex bắt đầu").click();

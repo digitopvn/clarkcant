@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type Locator, type Page } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { cardsReturned, placedCard, test } from "./layout-journeys.ts";
 
 /**
  * A surface the model arranged as a tree, in a real browser.
@@ -45,7 +45,7 @@ async function arrange(page: Page, which: "bảng điều khiển" | "đầy đ�
   const before = await page.locator("[data-layout-root]").count();
   await say(page, `bố cục ${which}`);
   await expect(page.locator("[data-layout-root]")).toHaveCount(before + 1, { timeout: 30_000 });
-  return page.locator("[data-layout-root]").nth(before);
+  return placedCard(page, "[data-layout-root]", before);
 }
 
 /** How many columns a grid is drawing right now, from the browser's own layout. */
@@ -100,6 +100,7 @@ test("a grid of two tiles and a card is drawn as the tree says, and again from h
 
   // Narrow: one column, nothing wider than the screen.
   await page.setViewportSize({ width: 375, height: 812 });
+  await cardsReturned(page);
   await again.scrollIntoViewIfNeeded();
   await expect.poll(() => columnsOf(again.locator(".cc-layout-grid-body").first())).toBe(1);
   expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);

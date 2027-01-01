@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type FrameLocator, type Locator, type Page } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { placedCard, STAGE_RUN, test } from "./layout-journeys.ts";
 
 import { box, middle, pressRepeatedly, settled, visible, within } from "./canvas-bench.ts";
 
@@ -109,7 +109,7 @@ async function placeFileCard(page: Page, frame: FrameLocator): Promise<Locator> 
   const before = await page.locator("[data-widget-role='file']").count();
   await say(page, "đặt thẻ tệp của widget");
   await expect(page.locator("[data-widget-role='file']")).toHaveCount(before + 1, { timeout: 20_000 });
-  return page.locator("[data-widget-role='file']").nth(before);
+  return placedCard(page, "[data-widget-role='file']", before);
 }
 
 /** Longer than the host waits, after a person says no, before it asks the same thing again. */
@@ -322,7 +322,9 @@ test("the host's file questions fit a phone and both themes", async ({ page }, t
  */
 test("a widget that moves its own file's card under a run of clicks gets nothing saved", async ({ page }) => {
   test.setTimeout(180_000);
-  await page.setViewportSize({ width: 1280, height: 900 });
+  // The card has to stand under the widget for the widget to move it. A wide stage puts the open view beside the chat
+  // drawer, so there the window is narrow enough for the two to stand one over the other.
+  await page.setViewportSize({ width: STAGE_RUN ? 880 : 1280, height: 900 });
   const frame = await openFileWidget(page);
   const save = (await placeFileCard(page, frame)).locator("[data-file-save]");
   await expect(save).toBeVisible({ timeout: 20_000 });

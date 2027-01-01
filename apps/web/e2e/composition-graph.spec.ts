@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type APIRequestContext, type Locator, type Page, type Route } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { placedCard, test } from "./layout-journeys.ts";
 
 /**
  * Widgets on one surface that affect one another through state the node holds.
@@ -48,7 +48,7 @@ async function linked(page: Page): Promise<Locator> {
   const before = await page.locator("[data-layout-root]").count();
   await say(page, "bố cục có liên kết");
   await expect(page.locator("[data-layout-root]")).toHaveCount(before + 1, { timeout: 30_000 });
-  return page.locator("[data-layout-root]").nth(before);
+  return placedCard(page, "[data-layout-root]", before);
 }
 
 /**

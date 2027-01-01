@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type Locator, type Page } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { placedCard, test } from "./layout-journeys.ts";
 
 /**
  * The activity timeline, placed in the conversation from the Library's own fixture, and previewed in the Library.
@@ -57,7 +57,7 @@ async function place(page: Page, which: Which): Promise<Locator> {
   const before = await page.locator(TIMELINES).count();
   await say(page, `đặt dòng thời gian${which === "" ? "" : ` ${which}`}`);
   await expect(page.locator(TIMELINES)).toHaveCount(before + 1, { timeout: 20_000 });
-  return page.locator(TIMELINES).nth(before);
+  return placedCard(page, TIMELINES, before);
 }
 
 /** Which conversation the page is in, read from the requests the page itself makes for it. */
@@ -135,7 +135,6 @@ test("the timeline groups entries by its own timezone, walks them from the keybo
   await page.emulateMedia({ colorScheme: "dark" });
   const conversation = watchConversation(page);
   await openApp(page);
-  const before = await page.locator(TIMELINES).count();
   const timeline = await place(page, "");
 
   await expect(timeline.locator("[data-timeline-summary]")).toHaveText(
@@ -194,7 +193,7 @@ test("the timeline groups entries by its own timezone, walks them from the keybo
 
   // After a reload the timeline opens as it was left.
   await openApp(page);
-  const again = page.locator(TIMELINES).nth(before);
+  const again = timeline;
   await expect(again.locator("[data-timeline-selected-entry='rc-tagged']")).toBeVisible({ timeout: 20_000 });
 
   // Escape clears the selection, and the node forgets it too.

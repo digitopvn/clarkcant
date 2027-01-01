@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { openDrawerInStageRun, STAGE_RUN, test } from "./layout-journeys.ts";
+import { openDrawerInStageRun, placedCard, STAGE_RUN, test } from "./layout-journeys.ts";
 
 /**
  * A status, the progress of one thing, and a few labelled facts, placed in the conversation and browsed in the library.
@@ -52,7 +52,7 @@ async function place(page: Page, which: Which): Promise<Locator> {
   await say(page, `đặt thẻ ${which}`);
   await expect(page.locator(selector)).toHaveCount(before + 1, { timeout: 20_000 });
   // By position, not `.last()`: a later card must not move this locator onto itself.
-  return page.locator(selector).nth(before);
+  return placedCard(page, selector, before);
 }
 
 async function placeAll(page: Page): Promise<{ status: Locator; value: Locator; steps: Locator; details: Locator }> {
@@ -375,7 +375,7 @@ async function arrangeCards(page: Page): Promise<Locator> {
   const before = await page.locator("[data-layout-root]").count();
   await say(page, "bố cục thẻ trạng thái");
   await expect(page.locator("[data-layout-root]")).toHaveCount(before + 1, { timeout: 30_000 });
-  return page.locator("[data-layout-root]").nth(before);
+  return placedCard(page, "[data-layout-root]", before);
 }
 
 /**
@@ -476,7 +476,7 @@ test("a status card an older node stored with a line break in its label says it 
   const before = await page.locator("[data-widget-role='status']").count();
   await say(page, "đặt thẻ trạng thái cũ");
   await expect(page.locator("[data-widget-role='status']")).toHaveCount(before + 1, { timeout: 20_000 });
-  const card = page.locator("[data-widget-role='status']").nth(before);
+  const card = await placedCard(page, "[data-widget-role='status']", before);
   await expect(card.locator("[data-status-state='error']")).toHaveText("Thẻ trạng thái này không đọc được nên chưa hiển thị.");
   await expect(card.locator("[data-status-state='ready']")).toHaveCount(0);
   await expect(card).not.toContainText("Dòng hai");

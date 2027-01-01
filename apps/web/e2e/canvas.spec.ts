@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { test as base } from "./layout-journeys.ts";
+import { STAGE_RUN, test as base } from "./layout-journeys.ts";
 import { startOwnNode, type OwnNode } from "./own-node.ts";
 import type { Instant, Pin, WidgetInstance } from "@clarkcant/contracts";
 import { createPin, upsertWidgetInstance } from "../../../packages/storage/src/repositories/widgets.ts";
@@ -716,9 +716,12 @@ test("everything is done from the keyboard, without movement and without a micro
   expect(moving, "nothing on the canvas moves by itself").toBe(0);
   expect(await page.evaluate(() => (window as unknown as { __listened: number }).__listened)).toBe(0);
   await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
   await expect(canvas(page)).toHaveCount(0);
   await expect(composer(page)).toBeFocused();
+  // One more Escape goes to what was under the canvas. The classic layout has nothing left to close; the stage closes
+  // its chat drawer and hands the keyboard to the button that opens it, so it is never left nowhere.
+  await page.keyboard.press("Escape");
+  await expect(STAGE_RUN ? page.locator("[data-stage-chat-toggle]") : composer(page)).toBeFocused();
 });
 
 test("two edits that met are both kept in words, and the keyboard comes back when the question closes", async ({ bench }) => {

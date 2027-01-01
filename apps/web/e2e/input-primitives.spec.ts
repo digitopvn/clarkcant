@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type Locator, type Page } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { placedCard, test } from "./layout-journeys.ts";
 
 /**
  * A form, a list and a search box, used the way a person uses them.
@@ -50,7 +50,7 @@ async function place(page: Page, what: "biểu mẫu" | "danh sách" | "danh sá
   await say(page, `đặt ${what}`);
   await expect(page.locator(selector)).toHaveCount(before + 1, { timeout: 20_000 });
   // By position, not `.last()`: a later widget must not move this locator onto itself.
-  return page.locator(selector).nth(before);
+  return placedCard(page, selector, before);
 }
 
 /**
@@ -272,7 +272,7 @@ test("a search box in a composed surface narrows the table beside it, and nothin
   const before = await page.locator("[data-layout-root]").count();
   await say(page, "bố cục bảng điều khiển");
   await expect(page.locator("[data-layout-root]")).toHaveCount(before + 1, { timeout: 30_000 });
-  const surface = page.locator("[data-layout-root]").nth(before);
+  const surface = await placedCard(page, "[data-layout-root]", before);
   const card = surface.locator("[data-layout='card']");
   const search = card.locator("[data-slot='search'] [data-search-input]");
   const table = card.locator("[data-slot='table']");

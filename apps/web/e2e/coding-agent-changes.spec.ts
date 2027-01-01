@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type Page } from "@playwright/test";
-import { inTranscript, test } from "./layout-journeys.ts";
+import { cardsReturned, inTranscript, STAGE_RUN, test } from "./layout-journeys.ts";
 
 import { openBench } from "./journeys/release-bench.ts";
 
@@ -73,6 +73,12 @@ test("the changed files go into the project as chosen, beside the person's own w
     // On a phone in the dark, the rest goes in and all of it comes out.
     await page.emulateMedia({ colorScheme: "dark" });
     await page.setViewportSize({ width: 390, height: 844 });
+    await cardsReturned(page);
+    // A narrow stage has no room for the card and draws it in its reply anew, where the comparison is asked for again.
+    if (STAGE_RUN) {
+      await compare.click();
+      await opener.click();
+    }
     await changes.scrollIntoViewIfNeeded();
     await changes.getByRole("checkbox", { name: /ghi-chu/u }).check();
     await shoot(page, "phone");

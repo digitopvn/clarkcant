@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { inTranscript, test } from "./layout-journeys.ts";
 
 /**
  * An install the person's execution mode asks about, decided in the inbox.
@@ -143,7 +143,7 @@ test("A capability gap asks once in the inbox, and the conversation goes on afte
   const composer = page.locator("[data-composer='true']");
   await composer.fill("thêm khả năng vẽ biểu đồ");
   await composer.press("Enter");
-  await expect(page.getByText("Đã hỏi người dùng trong hộp thư")).toBeVisible({ timeout: 20_000 });
+  await expect(inTranscript(page).getByText("Đã hỏi người dùng trong hộp thư")).toBeVisible({ timeout: 20_000 });
   expect(await installed(request)).toEqual([]);
 
   const inbox = (await (await request.get(`${GATEWAY}/inbox`, { headers: headers() })).json()) as {

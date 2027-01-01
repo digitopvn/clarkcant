@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { type APIRequestContext, type Locator, type Page, type TestInfo, expect } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { placedCard, test } from "./layout-journeys.ts";
 
 /**
  * Tools composed over tables a person can change: a timeline, a survey, a set of candidates.
@@ -44,7 +44,7 @@ async function composed(page: Page, proposal: Record<string, unknown>): Promise<
   const before = await page.locator("[data-layout-root]").count();
   await say(page, `bố cục JSON ${JSON.stringify(proposal)}`);
   await expect(page.locator("[data-layout-root]"), "the proposal compiled").toHaveCount(before + 1, { timeout: 30_000 });
-  const inline = page.locator("[data-layout-root]").nth(before);
+  const inline = await placedCard(page, "[data-layout-root]", before);
   await page.locator("[data-open-live]").last().click();
   const live = liveSurface(page);
   await expect(live).toBeVisible({ timeout: 30_000 });

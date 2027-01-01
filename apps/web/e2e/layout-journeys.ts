@@ -68,6 +68,25 @@ export const replyCards = (page: Page, selector: string): Locator =>
     `.cc-onstage-result ${selector}, body:not(:has(.cc-onstage-result ${selector})) .cc-row[data-role="assistant"] ${selector}`,
   );
 
+/**
+ * The card a turn just placed, when `before` cards matched `selector` ahead of it, for a journey that goes on using it.
+ * In the classic layout that is the next by position, so a later card never moves the locator onto itself. The stage
+ * lifts the newest one out of its reply, ahead of the transcript, and puts it back when a later turn makes something
+ * new; its position does not last there, so it is followed by its message instead.
+ */
+export async function placedCard(page: Page, selector: string, before: number): Promise<Locator> {
+  const lifted = page.locator(`.cc-onstage-result:has(${selector})`);
+  if (!STAGE_RUN || (await lifted.count()) === 0) return page.locator(selector).nth(before);
+  const message = await lifted.last().getAttribute("data-stage-message");
+  return page.locator(`[data-stage-message="${message}"] ${selector}, [data-row-id="${message}"] ${selector}`);
+}
+
+/**
+ * For a journey that has just made the window phone narrow: waits until the stage has no card outside the transcript,
+ * so nothing is still moving under the next press. The classic layout never has one.
+ */
+export const cardsReturned = (page: Page): Promise<void> => expect(page.locator(".cc-onstage-result")).toHaveCount(0);
+
 /** The conversation itself. With chat open the stage also repeats the latest reply under the Orb, outside it. */
 export const inTranscript = (page: Page): Locator => page.locator(".cc-timeline");
 
