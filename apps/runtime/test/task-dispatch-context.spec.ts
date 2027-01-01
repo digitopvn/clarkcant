@@ -113,6 +113,7 @@ interface Dispatched {
   leaseHeld: boolean;
   launched: unknown[];
   state: TaskRecord["state"] | undefined;
+  summaries: string[];
 }
 
 async function dispatch(
@@ -217,7 +218,8 @@ async function dispatch(
     n: number;
   };
   const state = getTask(db, task.taskId)?.state;
-  return { options: seen, settled, settledWith, bundles, leaseHeld: leaseHeld.n > 0, launched, state };
+  const summaries = (db.prepare("SELECT summary FROM evidence").all() as { summary: string }[]).map((row) => row.summary);
+  return { options: seen, settled, settledWith, bundles, leaseHeld: leaseHeld.n > 0, launched, state, summaries };
 }
 
 async function dispatchOnce(goal: string, overrides: { owner?: boolean; bundles?: boolean } = {}): Promise<WorkerProcessOptions> {
@@ -437,6 +439,15 @@ describe("a run that fails", () => {
     expect(run.state).toBe("failed");
     expect(run.settledWith).toMatchObject({ outcome: "failed" });
     expect(run.leaseHeld).toBe(false);
+  });
+
+  it("keeps a credential the worker printed out of the task's record", async () => {
+    // Built at runtime so no token-shaped text sits in the repository.
+    const printed = ["ghp", "a1B2".repeat(9)].join("_");
+    const run = await dispatch(GOAL, { crash: `push refused for ${printed}` });
+
+    expect(run.summaries.join(" ")).toContain("push refused");
+    expect(run.summaries.join(" ")).not.toContain(printed);
   });
 
   it.each([

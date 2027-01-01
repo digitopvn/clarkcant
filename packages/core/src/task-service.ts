@@ -19,6 +19,7 @@ import {
   peerEnvelopeSchema,
   reduceTask,
   taskStateSchema,
+  redactSecrets,
 } from "@clarkcant/contracts";
 
 import {
@@ -237,7 +238,7 @@ export function recordEvidence(
     ...input.evidence,
     // A run's own words have no bound (a crashed worker's stderr), and a record refused for its length would leave the
     // task unsettled. The start says what failed, so the end is what is cut.
-    summary: fitSummary(input.evidence.summary),
+    summary: fitSummary(redactSecrets(input.evidence.summary)),
     observedAt: input.evidence.observedAt ?? deps.now(),
   });
 

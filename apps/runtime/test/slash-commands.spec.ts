@@ -603,11 +603,18 @@ describe("/automations says what limits each one", () => {
     });
     const at = new Date(Date.parse(AT) + 60_000).toISOString();
     made({ summary: "Nhắc một lần", schedule: { at }, do: { kind: "remind", message: "x" } });
+    made({
+      summary: "Việc một lần", schedule: { at },
+      do: { kind: "task", goal: "tidy", resources: [{ kind: "folder", path: tmpdir(), access: "read" }], allowedCategories: ["read"] },
+    });
 
     const later = new Date(Date.parse(AT) + 120_000).toISOString();
     const service = startAutomationService(services, { intervalMs: 3_600_000, now: () => later as never });
     service.tick();
     service.stop();
+
+    // The run was handed to a worker, and its task has not ended.
+    services.runtime.db.prepare("UPDATE intent_runs SET state = 'started' WHERE state = 'pending'").run();
 
     writeRegisteredPreference({ db: services.runtime.db, now: () => AT as never }, { principalId, key: "experience.language", value: "en", source: "user" });
     const rows = (await command(conversationId, "/automations")).card?.rows ?? [];
@@ -617,6 +624,10 @@ describe("/automations says what limits each one", () => {
     const reminder = rows.find((row) => row.label === "Nhắc một lần");
     expect(reminder?.badge?.text).toBe("finished");
     expect(reminder?.actions?.map((action) => action.actionId)).toEqual(["remove"]);
+    // A one-time task whose work has not ended is not called finished.
+    const once = rows.find((row) => row.label === "Việc một lần");
+    expect(once?.badge?.text).toBe("running");
+    expect(once?.actions?.map((action) => action.actionId)).toEqual(["remove"]);
   });
 
   it("names UTC once", () => {

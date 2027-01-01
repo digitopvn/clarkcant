@@ -922,10 +922,20 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     } catch (cause) {
       // The settlement could not be written: the task is still ended, or it would read as running with no worker.
       process.stderr.write(`tasks: could not record how ${job.taskId} ended (${cause instanceof Error ? cause.message : String(cause)})\n`);
-      const state = abandonRun(deps.conductor, job.taskId);
+      let state: ReturnType<typeof abandonRun>;
+      try {
+        state = abandonRun(deps.conductor, job.taskId);
+      } catch {
+        // Storage cannot be written at all: the next boot ends the task, and this run is reported as uncertain.
+      }
       outcome = state === "succeeded" || state === "failed" || state === "cancelled" ? state : "uncertain";
     }
-    settle(job, outcome, refusal, ran, undefined, reason);
+    try {
+      settle(job, outcome, refusal, ran, undefined, reason);
+    } catch (cause) {
+      // Callers do not wait on a refusal, so a report that cannot be made must not go unhandled.
+      process.stderr.write(`tasks: could not report how ${job.taskId} ended (${cause instanceof Error ? cause.message : String(cause)})\n`);
+    }
   };
 
   const heldHere = (job: Waiting): boolean => [...active.values()].some((run) => run.exclusive === job.exclusive);
