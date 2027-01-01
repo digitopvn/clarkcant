@@ -9,15 +9,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CodingAgentRunSummary, CodingAgentsResponse, WorkEntry } from "@clarkcant/contracts";
 
 import { GatewayError, type GatewayClient } from "../api.ts";
+import { useNodeEvents } from "../use-node-events.ts";
 import { anyAgentWork, isActiveRun, mergeDetail, type RunDetail } from "./agent-model.ts";
 
 export type AgentClient = Pick<
   GatewayClient,
-  "codingAgentRuns" | "codingAgentRun" | "work" | "cancelWork" | "codingAgents" | "openCodingAgentCopy"
+  "codingAgentRuns" | "codingAgentRun" | "work" | "cancelWork" | "codingAgents" | "openCodingAgentCopy" | "events"
 >;
 
-/** How often the list is read while an agent is at work, and while none is. */
-const BUSY_MS = 2_000;
+/** How long a run that could not be read is left before it is read again. */
 const IDLE_MS = 5_000;
 /** How often the run on screen is read while it goes on. */
 const RUN_MS = 1_500;
@@ -38,8 +38,8 @@ export interface AgentWorkRead {
 const NOTHING: { runs: readonly CodingAgentRunSummary[]; work: readonly WorkEntry[] } = { runs: [], work: [] };
 
 /**
- * The runs and the work list. The runs are read only when the list shows an agent at work or waiting, unless `history`
- * asks for the ended ones too.
+ * The runs and the work list, read again when the node says work changed and on a timer only while its stream is down.
+ * The runs are read only when the list shows an agent at work or waiting, unless `history` asks for the ended ones too.
  */
 export function useAgentWork(client: AgentClient, options: { history: boolean; refreshKey?: number }): AgentWorkRead {
   const { history, refreshKey } = options;
@@ -47,36 +47,29 @@ export function useAgentWork(client: AgentClient, options: { history: boolean; r
   const [status, setStatus] = useState<ReadStatus>("loading");
   const [asked, setAsked] = useState(0);
   const refresh = useCallback(() => setAsked((count) => count + 1), []);
+  const failures = useRef(0);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: number | undefined;
-    let failures = 0;
-    const load = async (): Promise<void> => {
-      let busy = false;
+  useNodeEvents(client, {
+    topics: ["work.changed"],
+    refreshKey: `${String(history)}:${String(refreshKey)}:${String(asked)}`,
+    load: async (live) => {
       try {
         const work = await client.work();
-        busy = anyAgentWork(work);
-        const runs = busy || history ? (await client.codingAgentRuns({ limit: LISTED, signal: controller.signal })).runs : [];
-        if (controller.signal.aborted) return;
-        failures = 0;
-        busy ||= runs.some((run) => isActiveRun(run.state));
+        const runs = anyAgentWork(work) || history ? (await client.codingAgentRuns({ limit: LISTED })).runs : [];
+        if (!live()) return;
+        failures.current = 0;
         setRead({ runs, work });
         setStatus("ready");
-      } catch {
-        if (controller.signal.aborted) return;
-        failures += 1;
-        if (failures >= 2) setRead(NOTHING);
+      } catch (cause) {
+        if (!live()) return;
+        failures.current += 1;
+        if (failures.current >= 2) setRead(NOTHING);
         setStatus("failed");
+        // Asked again shortly by the hook: no further event may come for what could not be read.
+        throw cause;
       }
-      timer = window.setTimeout(() => void load(), busy ? BUSY_MS : IDLE_MS);
-    };
-    void load();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [client, history, refreshKey, asked]);
+    },
+  });
 
   return { ...read, status, refresh };
 }

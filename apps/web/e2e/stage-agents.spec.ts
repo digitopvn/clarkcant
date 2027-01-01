@@ -187,3 +187,26 @@ test("“/agents” and a sentence open the view without speech, a message start
     await bench.close();
   }
 });
+
+test("an idle stage reads the agents when the node says work changed, never on a timer", async ({ browser }) => {
+  const bench = await onStage(browser);
+  const { agents, page, tell } = bench;
+  try {
+    const asked: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "GET") asked.push(new URL(request.url()).pathname);
+    });
+    // Let the first reads finish.
+    await page.waitForTimeout(4_000);
+    const before = asked.length;
+    await page.waitForTimeout(12_000);
+    expect(asked.slice(before).filter((path) => path === "/work" || path === "/coding-agents/runs")).toEqual([]);
+
+    agents.script("claude", "[[say Đang đọc account.ts.]][[wait claude]]");
+    await tell(FOR_CLAUDE);
+    await expect(page.locator("[data-stage-agent]")).toHaveCount(1, { timeout: 30_000 });
+    await expect(page.locator("[data-stage-agent]")).toContainText("Đang đọc account.ts.", { timeout: 20_000 });
+  } finally {
+    await bench.close();
+  }
+});
