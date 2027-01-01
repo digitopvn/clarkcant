@@ -29,6 +29,8 @@ export type DispatchRefusal =
   | { code: "browser-sites-mismatch" }
   | { code: "unscoped-background" }
   | { code: "root-not-owned"; path: string }
+  /** A folder of the run led somewhere else while it was going. */
+  | { code: "folder-moved"; path: string }
   | { code: "data-class"; dataClass: DataClass; model: string; checked: "model" | "every-candidate"; unread: boolean }
   | { code: "no-model" }
   | { code: "model-not-chosen"; detail: string }
@@ -87,6 +89,8 @@ export function dispatchRefusalMessage(reason: DispatchRefusal): string {
         "refused: work nobody asked for in this conversation has to name the folder or repository it may touch, " +
         "and this task named none, so the worker was never started"
       );
+    case "folder-moved":
+      return `stopped: ${reason.path} no longer leads where it did when the run was checked, so the run was ended; nothing it did was verified`;
     case "root-not-owned":
       return `refused: ${reason.path} is not a root this node owns, so the worker was never started`;
     case "data-class":

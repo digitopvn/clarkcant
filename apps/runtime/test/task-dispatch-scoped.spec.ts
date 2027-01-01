@@ -370,6 +370,57 @@ describe("work nobody asked for in the conversation names what it may touch", ()
     expect(settled[1]).toContain("not a root this node owns");
   });
 
+  it("ends a standing run whose folder is swapped for a link while it goes, and accepts one only emptied", async () => {
+    const { runtime, conductor } = testNode();
+    const owned = realpathSync.native(tempDir("cc-scoped-moved-"));
+    for (const name of ["given", "emptied", "private"]) mkdirSync(join(owned, name));
+    putPersistentIntent(conductor.db, {
+      intentId: "intent_1", principalId: "user_test", conversationId: "conv_1", state: "active", revision: 0,
+      when: { topic: "timer.fired" }, createdAt: conductor.now(), updatedAt: conductor.now(),
+      envelope: {
+        version: 1, allowedEffects: ["read", "local-write"],
+        resources: ["given", "emptied"].map((name) => ({ kind: "folder", path: join(owned, name), access: "write" })),
+      },
+    } as unknown as PersistentIntent);
+    const settled: { outcome: string; message: string }[] = [];
+    const replies: { kind: string; text: string }[] = [];
+    let during: (options: Parameters<typeof runWorkerProcess>[0]) => Promise<void> = async () => {};
+    const dispatcher = dispatcherFor({
+      conductor, projectRoots: () => [owned], ownedRoots: () => [owned],
+      commandDeps: () => commandDeps(owned),
+      onSettled: (input) => settled.push(input),
+      runWorker: async (options) => {
+        await during(options);
+        return verifiedResult();
+      },
+    });
+    const run = async (name: string) => {
+      const task = dispatchedTask(conductor, runtime.identity.nodeId, {
+        origin: AUTOMATION, resources: [{ kind: "folder", path: join(owned, name), access: "write" }],
+      });
+      const before = settled.length;
+      dispatcher.dispatch({ taskId: task.taskId, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: runtime.identity.nodeId });
+      await waitUntil(() => settled.length > before, 5_000);
+    };
+
+    during = async () => {
+      rmdirSync(join(owned, "emptied"));
+      mkdirSync(join(owned, "emptied"));
+    };
+    await run("emptied");
+    expect(settled[0]?.message).not.toContain("no longer leads");
+
+    during = async (options) => {
+      rmdirSync(join(owned, "given"));
+      symlinkSync(join(owned, "private"), join(owned, "given"), "junction");
+      replies.push(await options.onCommand!({ command: "echo after" }) as { kind: string; text: string });
+    };
+    await run("given");
+    expect(replies[0]?.kind).toBe("refused");
+    expect(settled[1]?.outcome).toBe("failed");
+    expect(settled[1]?.message).toContain("no longer leads where it did");
+  });
+
   it("does not let a link carry a peer's work out of the node's folders or into its data folder", async () => {
     const { runtime, conductor } = testNode();
     const owned = tempDir("cc-scoped-owned-");

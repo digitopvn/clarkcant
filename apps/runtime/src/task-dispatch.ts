@@ -88,6 +88,7 @@ import {
   type PublishPayload, type RunGit, heldText, publicationDescription, publishDigest, publishPayload, reviewImprovement, sendImprovement,
 } from "./core-improvement-publish.ts";
 import { madeReadmeDraft } from "./delegated-inputs.ts";
+import { FOLDER_RECHECK_MS, type HeldFolder, movedFolder } from "./run-folders.ts";
 import { hostText } from "./host-text.ts";
 import type { BackgroundFallback } from "./model-turn.ts";
 import type { CommandToolDeps } from "./node-tools.ts";
@@ -468,7 +469,9 @@ export type PlacedInputs =
 type RootPlan =
   | { ok: true; read: string[]; write: string[]; repositories: string[]; scoped: boolean;
       /** For a standing run: where each named repository was found to lead. */
-      checkedRepositories?: ReadonlyMap<string, string> }
+      checkedRepositories?: ReadonlyMap<string, string>;
+      /** The folders of a standing or delegated run, to be followed again while it goes on. */
+      held?: HeldFolder[] }
   | { ok: false; refusal: DispatchRefusal };
 
 /** How often, and for how long after the run, the pull request of work on ClarkCant is followed. */
@@ -1638,7 +1641,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         ? undefined
         : createWorkerCommandBroker({
             command: commandDeps,
-            stopRequested: () => stopped.aborted || wallClockExceeded || isolation.stoppedAt !== undefined,
+            stopRequested: () => stopped.aborted || wallClockExceeded || isolation.stoppedAt !== undefined || foldersMoved(),
             lease: lockedResource,
             taskId: job.taskId,
             conversationId: task.conversationId,
@@ -1681,6 +1684,24 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
      * every settle path below so a run that finishes first does not leave a dangling timer that later
      * kills a since-reused `runId`.
      */
+    // Followed again while the run goes on: a folder that now leads elsewhere ends it, and nothing it did is accepted.
+    const held: HeldFolder[] = plan.held === undefined
+      ? []
+      : [...plan.held, ...worktrees.map((tree) => ({ path: tree.path, real: resolvedFolder(tree.path) }))];
+    let moved: string | undefined;
+    const foldersMoved = (): boolean => {
+      if (moved !== undefined) return true;
+      moved = movedFolder(held);
+      if (moved === undefined) return false;
+      const live = liveChildren.get(runId);
+      if (live !== undefined) void stopTree(live.child);
+      stopEffectsOf(job.taskId);
+      return true;
+    };
+    const movedRefusal = (): DispatchRefusal => ({ code: "folder-moved", path: moved ?? "" });
+    const folderTimer = held.length === 0 ? undefined : setInterval(foldersMoved, FOLDER_RECHECK_MS);
+    folderTimer?.unref();
+
     // A task on a model that set no ceiling of its own gets the node's worker budget: a model nobody is watching is
     // never unbounded.
     const maxWallClockMs = task.budget?.maxWallClockMs ?? launch?.maxWallClockMs;
@@ -1809,6 +1830,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         await refuse(job, { code: "worker-failed", detail: routineBriefs?.detail ?? "this node cannot call capabilities from a routine" });
         return;
       }
+      if (foldersMoved()) {
+        await refuse(job, movedRefusal());
+        return;
+      }
       const startedAt = at();
       const result = await runWorker({
         nodeId: job.executionNodeId,
@@ -1885,7 +1910,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           if (launch !== undefined) recordModelRun(job, runId, launch);
           // A stop, or a wall-clock budget, that ran out while the run was being prepared ends the worker as soon as it
           // exists.
-          if (stopping.has(job.taskId) || wallClockExceeded) {
+          if (stopping.has(job.taskId) || wallClockExceeded || moved !== undefined) {
             void stopTree(child);
             stopEffectsOf(job.taskId);
           }
@@ -1906,6 +1931,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       await useCapability?.idle();
       // Once the worker and all its effects have ended, a slow host observation cannot exhaust its budget.
       if (wallClockTimer !== undefined) clearTimeout(wallClockTimer);
+      // Looked at once more now that nothing of the run is going, before anything it did is accepted.
+      foldersMoved();
       liveChildren.delete(runId);
       if (waitsForPermission()) {
         journal((j) => j.taskEnded(job.taskId, "stopped"));
@@ -1924,7 +1951,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       let verifiedCheckout = false;
       // Pin what the host actually saw, separately from the worker's claims and the single observation
       // the conductor settles on. A diff cannot turn a failing test or an absent report into success.
-      if (job.capabilityRef === CONTROLLED_CODE_TASK.ref && worktrees.length > 0 && !wallClockExceeded && !stopping.has(job.taskId)) {
+      if (job.capabilityRef === CONTROLLED_CODE_TASK.ref && worktrees.length > 0 && !wallClockExceeded && moved === undefined && !stopping.has(job.taskId)) {
         const output = result.outputs?.length === 1 ? result.outputs[0] : undefined;
         const expectedEdit = edit && output ? { relativePath: edit.path, output } : undefined;
         const matches = matchesRun && (!edit || expectedEdit !== undefined);
@@ -1953,6 +1980,12 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       if (wallClockExceeded) {
         journal((j) => j.taskEnded(job.taskId, "failed"));
         await refuse(job, wallClockRefusal(), true);
+        return;
+      }
+
+      if (moved !== undefined) {
+        journal((j) => j.taskEnded(job.taskId, "failed"));
+        await refuse(job, movedRefusal(), true);
         return;
       }
 
@@ -2012,10 +2045,12 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         return;
       }
       const stopped = stopping.has(job.taskId);
-      journal((j) => j.taskEnded(job.taskId, wallClockExceeded ? "failed" : stopped ? "stopped" : "failed"));
+      journal((j) => j.taskEnded(job.taskId, wallClockExceeded || moved !== undefined ? "failed" : stopped ? "stopped" : "failed"));
       const refusal: DispatchRefusal = wallClockExceeded
         ? wallClockRefusal()
-        : stopped
+        : moved !== undefined
+          ? movedRefusal()
+          : stopped
           ? { code: "stopped-during-run" }
           : { code: "worker-failed", detail: cause instanceof Error ? cause.message : String(cause) };
       try {
@@ -2024,6 +2059,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         settle(job, "failed", dispatchRefusalMessage(refusal), true, undefined, refusal);
       }
     } finally {
+      if (folderTimer !== undefined) clearInterval(folderTimer);
       if (wallClockTimer !== undefined) clearTimeout(wallClockTimer);
       // The run's browser goes with the run, profile and all; nothing is left open for a worker that no longer exists.
       await browser?.close();
@@ -2227,6 +2263,11 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       plan.write = folders.filter((resource) => resource.access === "write").map((resource) => resource.path);
       plan.checkedRepositories = new Map(resources.flatMap((resource, index) =>
         resource.kind === "repository" ? [[resource.path, real[index]!.path] as const] : []));
+      // Both the name and the place it led to: either one pointing elsewhere later ends the run.
+      plan.held = resources.flatMap((resource, index) => {
+        const followed = real[index]!.path;
+        return [{ path: resource.path, real: followed }, { path: followed, real: followed }];
+      });
     }
     // An owned folder reached through a link owns where it leads too.
     const roots = deps.ownedRoots();

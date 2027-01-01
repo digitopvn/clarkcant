@@ -89,6 +89,8 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
         "refused: work nobody asked for in this conversation has to name the folder or repository it may touch, " +
         `and this task named none, so ${never}`
       );
+    case "folder-moved":
+      return `stopped: ${reason.path} started leading somewhere else while the work was running, so it was ended; nothing it did was verified`;
     case "root-not-owned":
       return `refused: ${reason.path} is not a folder this machine lets Clark work in, so ${never}`;
     case "data-class": {
@@ -168,6 +170,8 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
       return `đã từ chối: các trang web đã kiểm tra cho việc này không khớp với các trang mà mục tiêu của nó nêu; ${never}`;
     case "unscoped-background":
       return `đã từ chối: việc không ai yêu cầu trong cuộc trò chuyện này phải nêu thư mục hoặc kho mã nó được động vào, mà việc này không nêu cái nào, nên ${never}`;
+    case "folder-moved":
+      return `đã dừng: trong lúc đang chạy, ${reason.path} bắt đầu trỏ sang chỗ khác, nên lần chạy đã bị kết thúc; chưa có gì đã làm được xác minh`;
     case "root-not-owned":
       return `đã từ chối: ${reason.path} không phải thư mục mà máy này cho Clark làm việc, nên ${never}`;
     case "data-class": {
