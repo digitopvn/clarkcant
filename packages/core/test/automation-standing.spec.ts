@@ -198,6 +198,18 @@ describe("the envelope a standing task is held to", () => {
     expect(prepareIntentRun(deps(), run).kind).toBe("parked");
   });
 
+  it("lets a time-limited task be edited into a reminder, which is past no limit", () => {
+    mkdirSync(join(root, "given"));
+    const made = createAutomation(deps(), {
+      principalId: PRINCIPAL, conversationId: "conv_1", summary: "s", schedule, do: task(join(root, "given")), maxWallClockMs: 300_000,
+    });
+    if (!made.ok) throw new Error(made.message);
+    expect(updateAutomation(deps(), {
+      intentId: made.intent.intentId, principalId: PRINCIPAL, change: { do: { kind: "remind", message: "look" } },
+    })).toMatchObject({ ok: true });
+    expect(prepareIntentRun(deps(), due()).kind).toBe("remind");
+  });
+
   it("refuses a time limit on a reminder", () => {
     expect(createAutomation(deps(), {
       principalId: PRINCIPAL, conversationId: "conv_1", summary: "s", schedule, do: { kind: "remind", message: "x" }, maxWallClockMs: 1_000,
