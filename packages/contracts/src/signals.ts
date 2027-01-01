@@ -3,6 +3,7 @@ import { jsonObject } from "./any-json.ts";
 
 import { calendarScheduleSchema } from "./calendar-rule.ts";
 import { executionEnvelopeSchema } from "./execution-envelope.ts";
+import { capabilityRefSchema } from "./grants.ts";
 import { effectCategorySchema, instantSchema } from "./primitives.ts";
 import { taskResourceSchema } from "./tasks.ts";
 
@@ -112,7 +113,13 @@ export const intentActionSchema = z.discriminatedUnion("kind", [
     .object({
       kind: z.literal("task"),
       goal: z.string().min(1).max(2000),
-      resources: z.array(taskResourceSchema).min(1).max(8),
+      /** Empty for a routine that touches no folder, which then names `capabilities`. */
+      resources: z.array(taskResourceSchema).max(8),
+      /**
+       * Installed package capabilities a routine with no folder may call, and all it may call. Their connections are
+       * reached through them; the worker gets no file, command or browser tool.
+       */
+      capabilities: z.array(capabilityRefSchema).min(1).max(8).optional(),
       /** The effects this automation was given. A risky one outside this list is asked about, in every mode. */
       allowedCategories: z.array(effectCategorySchema).max(8),
       /**
@@ -127,7 +134,16 @@ export const intentActionSchema = z.discriminatedUnion("kind", [
        */
       grantId: z.string().min(1).max(128).optional(),
     })
-    .strict(),
+    .strict()
+    .superRefine((action, ctx) => {
+      const folderless = action.capabilities !== undefined;
+      if (folderless === action.resources.length > 0) {
+        ctx.addIssue({ code: "custom", path: ["resources"], message: "a task names folders or repositories, or capabilities, not both and not neither" });
+      }
+      if (folderless && action.executor !== undefined) {
+        ctx.addIssue({ code: "custom", path: ["executor"], message: "a routine that uses capabilities runs on this node" });
+      }
+    }),
   z.object({ kind: z.literal("remind"), message: z.string().min(1).max(2000) }).strict(),
 ]);
 export type IntentAction = z.infer<typeof intentActionSchema>;

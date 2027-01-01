@@ -146,6 +146,8 @@ export interface WorkerProcessOptions {
    * expanded up front and every read goes back through the host's principal-scoped readers.
    */
   onContext?: (request: unknown) => Promise<unknown>;
+  /** Where a routine worker's calls to its capabilities are answered. */
+  onCapability?: (request: unknown) => Promise<unknown>;
 }
 
 /** The messages that cross the worker's IPC channel, a request and its reply per kind. Anything else is ignored. */
@@ -155,6 +157,8 @@ export const WORKER_BROWSER_REQUEST = "clarkcant.browser.request";
 export const WORKER_BROWSER_REPLY = "clarkcant.browser.reply";
 export const WORKER_CONTEXT_REQUEST = "clarkcant.context.request";
 export const WORKER_CONTEXT_REPLY = "clarkcant.context.reply";
+export const WORKER_CAPABILITY_REQUEST = "clarkcant.capability.request";
+export const WORKER_CAPABILITY_REPLY = "clarkcant.capability.reply";
 
 export interface WorkerProcessResult {
   adapter: string;
@@ -200,12 +204,14 @@ export async function runWorkerProcess(options: WorkerProcessOptions): Promise<W
 
   try {
     const channel = options.onCommand !== undefined || options.onBrowser !== undefined || options.onContext !== undefined ||
+      options.onCapability !== undefined ||
       (options.adapter === "real" && options.brief.writableFile !== undefined);
     // The worker is told which kinds this host answers, so it offers only the tools that can work.
     const hostChannels = [
       ...(options.onCommand === undefined ? [] : (["command"] as const)),
       ...(options.onBrowser === undefined ? [] : (["browser"] as const)),
       ...(options.onContext === undefined ? [] : (["context"] as const)),
+      ...(options.onCapability === undefined ? [] : (["capability"] as const)),
     ];
     const brief = channel ? { ...options.brief, hostChannels } : options.brief;
     writeFileSync(briefPath, `${JSON.stringify(brief, null, 2)}\n`, "utf8");
@@ -246,6 +252,7 @@ export async function runWorkerProcess(options: WorkerProcessOptions): Promise<W
           { request: WORKER_COMMAND_REQUEST, reply: WORKER_COMMAND_REPLY, answer: options.onCommand, what: "commands" },
           { request: WORKER_BROWSER_REQUEST, reply: WORKER_BROWSER_REPLY, answer: options.onBrowser, what: "the browser" },
           { request: WORKER_CONTEXT_REQUEST, reply: WORKER_CONTEXT_REPLY, answer: options.onContext, what: "retrieved context" },
+          { request: WORKER_CAPABILITY_REQUEST, reply: WORKER_CAPABILITY_REPLY, answer: options.onCapability, what: "capabilities" },
         ];
         child.on("message", (message: unknown) => {
           if (message === null || typeof message !== "object") return;

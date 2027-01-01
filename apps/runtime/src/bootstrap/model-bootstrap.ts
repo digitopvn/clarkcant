@@ -1,3 +1,4 @@
+import { routineCapabilityProblem } from "../routine-capabilities.ts";
 import { join } from "node:path";
 
 import { type DataClass, type Instant, instantSchema, type TurnOrigin } from "@clarkcant/contracts";
@@ -663,6 +664,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           origin: turn.origin,
           ...(turn.userMessageId && { userMessageId: turn.userMessageId }),
           commandsForbidden: turn.commandsForbidden,
+          routineCapabilityProblem: (ref) => routineCapabilityProblem(deps.services().serviceHost, ref),
           db: deps.services().runtime.db,
           nodeId: deps.services().runtime.identity.nodeId,
           principalId: search.principalId,

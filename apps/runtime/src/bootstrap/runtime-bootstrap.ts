@@ -1,3 +1,4 @@
+import { capabilityInvokeDeps } from "../application/capability-invoke.ts";
 import { join } from "node:path";
 
 import { type Instant } from "@clarkcant/contracts";
@@ -371,6 +372,8 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       readmeImages: { dataDir: deps.services.runtime.dataDir, projects: deps.services.projects },
       // The same command path the conversation uses, so a worker's command is decided and recorded the same way.
       commandDeps: () => wiring.command.deps,
+      // A routine with no folder calls its capabilities through the same gate the conversation does.
+      capabilities: () => capabilityInvokeDeps(deps.services),
       // A browser task's managed profile lives under the node's own data, one directory per task, removed when it ends.
       browser: () => ({ services: deps.services, profilesDir: join(deps.services.runtime.dataDir, "browser-profiles") }),
       ...taskDispatchReports(deps.services),

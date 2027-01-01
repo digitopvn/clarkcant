@@ -1,3 +1,5 @@
+import type { CapabilityInvokeDeps } from "./application/capability-invoke.ts";
+import { createRoutineCapabilityBroker, routineCapabilityBriefs } from "./routine-capabilities.ts";
 import type { ChildProcess } from "node:child_process";
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -435,6 +437,8 @@ export interface TaskDispatcherDeps {
    * click into the task's effect ledger.
    */
   browser?: () => TaskBrowserHost | undefined;
+  /** How a routine with no folder calls the capabilities it was given. Absent, such a task is refused. */
+  capabilities?: () => CapabilityInvokeDeps;
   /**
    * Reported when a finished task's worktree could not be taken away, which is what happens when it holds changes
    * nobody committed: those exist nowhere else, so they are kept and the person is told where.
@@ -1238,6 +1242,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       await refuse(job, invalidCapture);
       return;
     }
+    const routineRefs = task.origin?.kind === "persistent" ? task.origin.capabilityRefs : undefined;
     const galleryHost = deps.readmeImages;
     const invalidDraft = { code: "worker-failed", check: "draft", detail: README_DRAFT_FAILURES.source } as const;
     const draftRefusal = (): DispatchRefusal => stopped.aborted ? { code: "stopped-before-start" } : invalidDraft;
@@ -1286,7 +1291,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
        * answer in words. Refused here, before the policy is asked or a worker exists. Unknown is let through: the worker
        * then reports plainly if the model answered without using the browser.
        */
-      if (browsing && launch.toolCalls === false) {
+      if ((browsing || routineRefs !== undefined) && launch.toolCalls === false) {
         freeLease();
         await refuse(job, { code: "model-no-tools", model: `${launch.model.provider}/${launch.model.id}` });
         return;
@@ -1662,6 +1667,22 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     // never unbounded.
     const maxWallClockMs = task.budget?.maxWallClockMs ?? launch?.maxWallClockMs;
     let wallClockExceeded = false;
+    const capabilityHost = routineRefs === undefined ? undefined : deps.capabilities?.();
+    const routineBriefs = capabilityHost === undefined || routineRefs === undefined
+      ? undefined
+      : routineCapabilityBriefs(capabilityHost, routineRefs);
+    const useCapability = capabilityHost === undefined || routineRefs === undefined
+      ? undefined
+      : createRoutineCapabilityBroker({
+          capabilities: capabilityHost,
+          ledger: { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId },
+          taskId: job.taskId,
+          runId,
+          conversationId: task.conversationId,
+          allowed: routineRefs,
+          intent,
+          stopRequested: () => stopped.aborted || wallClockExceeded || stopping.has(job.taskId),
+        });
     const wallClockTimer =
       maxWallClockMs === undefined
         ? undefined
@@ -1766,6 +1787,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         await refuse(job, edit ? wallClockExceeded ? wallClockRefusal() : editRefusal() : changedSchedule);
         return;
       }
+      if (routineRefs !== undefined && routineBriefs?.ok !== true) {
+        await refuse(job, { code: "worker-failed", detail: routineBriefs?.detail ?? "this node cannot call capabilities from a routine" });
+        return;
+      }
       const startedAt = at();
       const result = await runWorker({
         nodeId: job.executionNodeId,
@@ -1780,8 +1805,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           ...(plan.scoped ? { writableRoots: browsing ? [] : write } : {}),
           ...(edit ? { writableFile: edit.path } : {}),
           // Neither an explicit file edit nor a timer grants a command channel.
-          allowedCapabilityRefs: scheduled || edit
-            ? [CONTROLLED_CODE_TASK.ref, READ_FILE_QUESTION.ref] : [...workerCapabilitiesFor(job.capabilityRef)],
+          allowedCapabilityRefs: routineRefs ?? (scheduled || edit
+            ? [CONTROLLED_CODE_TASK.ref, READ_FILE_QUESTION.ref] : [...workerCapabilitiesFor(job.capabilityRef)]),
+          ...(routineBriefs?.ok === true ? { hostCapabilities: routineBriefs.capabilities } : {}),
           ...(launch === undefined ? {} : { model: launch.model, allowedDataClasses: [...allowedFor(launch)] }),
           ...(maxTokens === undefined ? {} : { maxTokens }),
           ...(context === undefined ? {} : { contextItems: context.items }),
@@ -1817,6 +1843,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
                 return browser(request);
               },
             }),
+        ...(useCapability === undefined ? {} : { onCapability: useCapability }),
         ...(context === undefined ? {} : { onContext: async (raw: unknown) => context.answer(raw) }),
         onChild: (child) => {
           const handle = edit && pin && launch && child.connected ? bindWorkerEdit(
@@ -1858,6 +1885,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       // reported before then is reported without knowing whether one of its effects landed. A browser action the same.
       await broker?.idle();
       await browser?.idle();
+      await useCapability?.idle();
       // Once the worker and all its effects have ended, a slow host observation cannot exhaust its budget.
       if (wallClockTimer !== undefined) clearTimeout(wallClockTimer);
       liveChildren.delete(runId);
@@ -1960,6 +1988,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       // ends the worker and its commands together, and the worker usually goes first; the report waits for the commands.
       await broker?.idle();
       await browser?.idle();
+      await useCapability?.idle();
       if (waitsForPermission()) {
         journal((j) => j.taskEnded(job.taskId, "stopped"));
         return;
@@ -2122,7 +2151,15 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   function planRoots(task: NonNullable<ReturnType<typeof getTask>>): RootPlan {
     const resources = task.resources ?? [];
     let plan: Extract<RootPlan, { ok: true }>;
-    if (resources.length === 0) {
+    const capabilityOnly = task.origin?.kind === "persistent" && task.origin.capabilityRefs !== undefined;
+    if (resources.length === 0 && capabilityOnly && task.origin?.kind === "persistent") {
+      // No folder at all: the run reaches only its capabilities, and only those the request was given.
+      const envelope = getPersistentIntent(deps.conductor.db, task.origin.intentId)?.envelope;
+      const given = new Set<string>(envelope?.capabilities ?? []);
+      const beyond = task.origin.capabilityRefs?.find((ref) => !given.has(ref));
+      if (beyond !== undefined) return { ok: false, refusal: { code: "worker-failed", detail: `the routine was not given ${beyond}` } };
+      plan = { ok: true, read: [], write: [], repositories: [], scoped: true };
+    } else if (resources.length === 0) {
       if (task.origin !== undefined && task.origin.kind !== "interactive") {
         return {
           ok: false,

@@ -417,6 +417,7 @@ function taskOrigin(intent: PersistentIntent, run: IntentRun, action: Extract<In
     intentId: intent.intentId,
     triggerSignalId: run.signalId,
     allowedCategories: action.allowedCategories,
+    ...(action.capabilities === undefined ? {} : { capabilityRefs: action.capabilities }),
     ...(sourceRef === undefined ? {} : { sourceRef: sourceRef.slice(0, 300) }),
   };
 }
@@ -479,6 +480,7 @@ export function prepareIntentRun(
       task?.resources ?? action.resources,
       task?.origin?.kind === "persistent" ? task.origin.allowedCategories : action.allowedCategories,
       task === undefined ? intent.envelope.budget : task.budget,
+      task?.origin?.kind === "persistent" ? task.origin.capabilityRefs : action.capabilities,
     );
     const widening = envelopeWidening(reach, intent.envelope);
     if (widening.length > 0) {
@@ -496,7 +498,7 @@ export function prepareIntentRun(
       principal,
       origin: taskOrigin(intent, run, action, context.sourceRef),
       // Kept as the person named them; the dispatcher follows and checks them again when the work starts.
-      resources: action.resources,
+      ...(action.resources.length === 0 ? {} : { resources: action.resources }),
       // The dispatcher stops a worker that reaches its task's budget. A peer's run carries its limit in the grant.
       ...(intent.envelope?.budget === undefined || action.executor !== undefined
         ? {}

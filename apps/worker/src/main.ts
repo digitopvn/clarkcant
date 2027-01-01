@@ -38,7 +38,9 @@ import {
 import {
   allWorkerTools,
   createContextTool,
+  createCapabilityTools,
   processBrowserChannel,
+  processCapabilityChannel,
   processCommandChannel,
   processContextChannel,
 } from "./tools.ts";
@@ -245,6 +247,8 @@ async function main(): Promise<number> {
     envelope.writableFile === undefined && (envelope.hostChannels === undefined || envelope.hostChannels.includes(kind));
   const commands = answers("command") ? processCommandChannel() : undefined;
   const browser = answers("browser") ? processBrowserChannel() : undefined;
+  const capability = (envelope.hostCapabilities?.length ?? 0) > 0 && envelope.hostChannels?.includes("capability") === true
+    ? processCapabilityChannel() : undefined;
   // What the host retrieved for this task is read through the same channel, on demand, and only when it retrieved any.
   const context = (envelope.contextItems ?? 0) > 0 ? processContextChannel() : undefined;
   const deps: WorkerDeps = {
@@ -257,6 +261,7 @@ async function main(): Promise<number> {
       ...(envelope.writableRoots === undefined ? {} : { writableRoots: envelope.writableRoots }),
       ...(commands === undefined ? {} : { commands }),
       ...(browser === undefined ? {} : { browser }),
+      ...(capability === undefined ? {} : { capabilities: createCapabilityTools(capability, envelope.hostCapabilities ?? []) }),
     }),
   };
 
