@@ -698,6 +698,8 @@ async function main(): Promise<void> {
         });
         if (dashboard && !await dashboard.drainDashboardReview(1_800)) dashboard.stopDashboardReviewNow();
         await work.supervisor.drain(1_500);
+        // After the drain, which left unfinished Durable work unfinished: this only lets go of its storage.
+        await services.durablePilot?.close().catch(() => undefined);
         // A child given SIGTERM gets its grace before the group is killed; exiting first would skip the second step.
         if (stopped.commands + stopped.tasks + stopped.jobs > 0) {
           await new Promise((resolve) => setTimeout(resolve, STOP_GRACE_MS + 100));

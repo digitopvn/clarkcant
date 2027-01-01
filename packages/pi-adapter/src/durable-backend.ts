@@ -243,6 +243,8 @@ export function createDurableBackend(options: DurableBackendOptions): AgentExecu
     id: "pi-durable",
     owns,
 
+    reference: async (runId) => String((await open(runId)).root.id),
+
     async admit(request: ExecutionRequest) {
       // Admitting again resumes unfinished work, so it needs the host's permission like any resume.
       if (!(await options.authorize({ runId: request.runId }))) {

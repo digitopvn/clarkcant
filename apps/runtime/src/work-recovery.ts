@@ -28,6 +28,8 @@ import { isSameProcess, signalTree } from "./process-tree.ts";
  *   - **Effect-free background work is run again, once.** Only in Autonomous mode, only within a day, and only for a
  *     request that has not already been re-run: a background worker has no folders and read-only tools, so running it
  *     again cannot do anything twice. Every other case asks instead.
+ *   - **Work the Durable backend owns is only ever continued by it.** Never re-run from the start, whether or not that
+ *     backend is on now: off, the request is reported as unfinished.
  *   - **Work with effects is never re-run.** A task this node was executing moves to `uncertain` through the ordinary
  *     state machine, which is the state that says "reconcile before believing either outcome"; a command is reported
  *     with its result unverified, and an effect the ledger still shows as handed off is marked `unknown`.
@@ -65,6 +67,10 @@ export interface WorkRecoveryDeps {
   interruptedText?: (taskId: string, goal: string) => string | undefined;
   /** Submit a background request again under its own work id. Answers whether it was accepted. */
   rerun: (run: WorkRunRecord & { conversationId: string; requestText: string }) => boolean;
+  /** Whether the Durable backend recorded itself as this work's owner. Absent when it is not on. */
+  durableOwns?: (workId: string) => boolean;
+  /** Continue a background request the Durable backend owns, from its checkpoint. Answers whether it was accepted. */
+  resumeDurable?: (run: WorkRunRecord & { conversationId: string; requestText: string }) => boolean;
   /** End a task that was only waiting for a place as not run, and say so. Answers whether it did. */
   notRun?: (taskId: string) => boolean;
   /**
@@ -180,6 +186,15 @@ function recoverBackground(
 ): boolean {
   const say = (deps.text ?? hostText()).background;
   const queued = run.state === "queued";
+  // One backend owns a run: what is recorded as Durable's never falls back to being run again from the start.
+  if (run.backend === "pi-durable" || deps.durableOwns?.(run.workId) === true) {
+    const resumed =
+      mode === "autonomous" &&
+      run.requestText !== undefined &&
+      deps.resumeDurable?.({ ...run, conversationId, requestText: run.requestText }) === true;
+    deps.report(conversationId, resumed ? say.rebootContinue(run.title, queued) : say.rebootLost(run.title, queued));
+    return resumed;
+  }
   const eligible =
     mode === "autonomous" &&
     !run.effectful &&

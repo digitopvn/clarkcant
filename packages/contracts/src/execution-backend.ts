@@ -46,6 +46,8 @@ export interface AgentExecutionBackend {
   readonly id: ExecutionBackendId;
   /** Whether this backend is the recorded owner of the run. Every other recovery path leaves such a run alone. */
   owns(runId: string): boolean;
+  /** The backend's own id for where this run's transcript lives, so the host can map its run to it. */
+  reference(runId: string): Promise<string>;
   /** Record ownership, then start. Repeating the same request is harmless; a different one is refused. */
   admit(request: ExecutionRequest): Promise<void>;
   submit(runId: string, submission: ExecutionSubmission): Promise<void>;

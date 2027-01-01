@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 
 import {
+  type ExecutionBackendId,
   CHANNEL_CONTRACT_VERSION,
   type ChannelReplyRoute,
   type AppIntent,
@@ -998,7 +999,7 @@ export function ownedResourcesFor(services: Pick<NodeServices, "runtime" | "proj
  * not told twice.
  */
 export function startBackgroundWork(
-  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "turnControl">,
+  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "turnControl" | "durablePilot">,
   principal: Principal,
   at: () => Instant,
   conversationId: string,
@@ -1017,6 +1018,8 @@ export function startBackgroundWork(
      * may have changed, and a retry is a new request rather than a replay of old context.
      */
     data?: string;
+    /** The backend that already owns this run. New work goes to the Durable pilot when it is on and can take it. */
+    backend?: ExecutionBackendId;
   } = {},
 ):
   | { sessionId: string; state: "running" | "queued"; position?: number }
@@ -1029,13 +1032,20 @@ export function startBackgroundWork(
   const title = (options.title ?? text).replace(/\s+/g, " ").trim().slice(0, 120);
   const maxTokens = options.maxTokens;
   const data = options.data;
+  const pilot = services.durablePilot;
+  // The pilot takes neither host-read data nor a token budget, so work with either stays on the Pi worker.
+  const backend: ExecutionBackendId =
+    options.backend ?? (pilot !== undefined && data === undefined && maxTokens === undefined ? "pi-durable" : "pi-coding-agent");
+  if (backend === "pi-durable" && pilot === undefined) return { refusal: say().noModel };
   const submitted = nodeWork().submitBackground({
     ...(options.workId === undefined ? {} : { workId: options.workId }),
     ...(options.attempt === undefined ? {} : { attempt: options.attempt }),
     conversationId,
     title,
     requestText: text,
+    backend,
     onDequeued: () => {
+      if (backend === "pi-durable" && options.workId !== undefined) void pilot?.stop(options.workId).catch(() => undefined);
       appendHostReply(services, {
         conversationId,
         text: say().dequeued(title),
@@ -1044,7 +1054,7 @@ export function startBackgroundWork(
     },
     run: async (signal, workId) => {
       try {
-        const said = await control.runInBackground({
+        const said = backend === "pi-durable" && pilot !== undefined ? await pilot.run({ workId, text, signal }) : await control.runInBackground({
           workId,
           conversationId,
           principal,
@@ -1123,7 +1133,7 @@ export type RetryBackgroundOutcome =
  * notice is dismissed, because the new run reports for itself.
  */
 export function retryBackgroundWork(
-  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "turnControl">,
+  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "turnControl" | "durablePilot">,
   principal: Principal,
   at: () => Instant,
   workId: string,

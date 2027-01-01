@@ -77,6 +77,7 @@ export function createWorkJournal(deps: {
           effectful: entry.effectful,
           attempt: entry.attempt,
           startedAt: entry.startedAt,
+          ...(entry.backend === undefined ? {} : { backend: entry.backend }),
         }),
       );
     },

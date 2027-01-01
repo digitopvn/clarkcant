@@ -1,3 +1,4 @@
+import type { DurablePilot } from "./durable-pilot.ts";
 import { randomBytes } from "node:crypto";
 
 import { type AppIntentLocale, type Instant, TIMELINE_PAGE_DEFAULT_LIMIT, TIMELINE_WINDOW_VERSION, type TimelinePageQuery, type TimelineWindow, type TurnOrigin, type VoiceCapabilities, type WidgetDefinition, nowInstant } from "@clarkcant/contracts";
@@ -246,6 +247,8 @@ export interface NodeServices {
    */
   frameGrantFixture?: { lifetimeMs(): number | undefined; setLifetimeMs(lifetimeMs: number | undefined): void };
 
+  /** The Pi Durable pilot (#402). Absent unless it was turned on, and then background work runs on it. */
+  durablePilot?: DurablePilot;
   /**
    * Queue utterances for processing by the live voice provider (test infrastructure only).
    *
