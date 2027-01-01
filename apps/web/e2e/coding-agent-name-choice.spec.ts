@@ -28,6 +28,31 @@ interface Asked extends ReleaseBench {
   oneRunOn: (chosen: Spelling) => Promise<void>;
 }
 
+/**
+ * Every read of the conversation answers as if the question had not been asked, until the inbox has listed it. This is
+ * the order when it is asked after Voice has ended: the page's last read comes before the question does.
+ */
+async function askedAfterTheLastRead(page: Page): Promise<void> {
+  let listed = false;
+  await page.route(/\/inbox$/u, async (route) => {
+    const response = await route.fetch();
+    const inbox = (await response.json()) as { waiting: { kind: string }[] };
+    listed ||= inbox.waiting.some(({ kind }) => kind === "question");
+    await route.fulfill({ response });
+  });
+  await page.route(/\/timeline\?/u, async (route) => {
+    const response = await route.fetch();
+    if (listed) return route.fulfill({ response });
+    const timeline = (await response.json()) as { messages: { blocks: { type: string }[] }[]; window: { fromSequence: number; toSequence: number; sequences: number[] } };
+    // The message that asks is left out whole: a stored message never changes, so it cannot gain the card later.
+    const stored = timeline.messages.map(({ blocks }) => !blocks.some(({ type }) => type === "question-card"));
+    timeline.messages = timeline.messages.filter((_, index) => stored[index]);
+    timeline.window.sequences = timeline.window.sequences.filter((_, index) => stored[index]);
+    timeline.window.toSequence = timeline.window.sequences.at(-1) ?? timeline.window.fromSequence;
+    await route.fulfill({ response, json: timeline });
+  });
+}
+
 async function askedWhichName(browser: Browser, way: Way, run: (bench: Asked) => Promise<void>): Promise<void> {
   const bench = await openBench(browser, way, false);
   const { agents, page, project, record, taskState, tell } = bench;
@@ -40,6 +65,7 @@ async function askedWhichName(browser: Browser, way: Way, run: (bench: Asked) =>
       execFileSync("git", ["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: project, stdio: "pipe" });
     }
     agents.script("claude", "[[wait chosen]][[write done.txt|xong]]");
+    if (way === "voice") await askedAfterTheLastRead(page);
     await tell(SAID);
     await expectBoth(page);
     expect(runs()).toEqual([]);
@@ -99,6 +125,14 @@ test("a name asked for at the desk is chosen by touch on the phone, and neither 
       const place = await chosen.boundingBox();
       if (place === null) throw new Error("the choice is not on the phone's screen");
       const [x, y] = [place.x + place.width / 2, place.y + place.height / 2];
+      // The desk is told of the answer as it happens. Its reads are held, so the press below is made on what it showed
+      // before being told, which is when a late press can still happen.
+      let release = (): void => undefined;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await bench.page.route(/\/timeline\?/u, async (route) => {
+        await held;
+        await route.continue();
+      });
       await phone.page.touchscreen.tap(x, y);
       await phone.page.touchscreen.tap(x, y);
       const expectClosed = async (page: Page): Promise<void> => {
@@ -106,9 +140,10 @@ test("a name asked for at the desk is chosen by touch on the phone, and neither 
         await expect(question(page).locator("[data-question-option]")).toHaveCount(0);
       };
       await expectClosed(phone.page);
-      // The desk has not looked again since, so both are still there. The other one, pressed now, comes too late.
+      // Both are still there on the desk. The other one, pressed now, comes too late.
       await optionOf(bench.page, /getUserId/u).click();
       await expect(bench.page.getByText("Câu hỏi này đã được trả lời hoặc đã bỏ qua.")).toBeVisible();
+      release();
       await expectClosed(bench.page);
       await bench.oneRunOn("getUserID");
     } finally {

@@ -8,6 +8,7 @@ import { ownerHostText } from "./host-text.ts";
 import { openIsolationQuestions, readIsolationQuestion } from "./isolation-question.ts";
 import type { NodeServices } from "./services.ts";
 import { resumeParkedTask } from "./task-dispatch.ts";
+import { stopHolding } from "./application/emergency-stop.ts";
 
 /**
  * What waited for the person's answer about a computer that cannot isolate a command, let go once it is given.
@@ -69,7 +70,7 @@ export function releaseIsolationWaiters(
     ISOLATION_QUESTION_DIGEST,
     now,
   );
-  if (waiting.length === 0) return 0;
+  if (waiting.length === 0 || stopHolding(runtime.db, runtime.identity.nodeId) !== undefined) return 0;
   const forGood = answeredForGood(services, now);
   const coordination: CoordinationDeps = { db: runtime.db, nodeId: runtime.identity.nodeId, now: () => now, newId: conductor.newId };
   const decidingPrincipal = {

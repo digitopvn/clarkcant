@@ -50,7 +50,7 @@ body {
   --cc-safe-bottom: env(safe-area-inset-bottom, 0px); --cc-safe-left: env(safe-area-inset-left, 0px);
 }
 .cc-shell {
-  display: flex; flex-direction: column; height: 100vh; position: relative; overflow: hidden; isolation: isolate;
+  display: flex; flex-direction: column; height: 100vh; height: 100dvh; position: relative; overflow: hidden; isolation: isolate;
   padding: var(--cc-safe-top) var(--cc-safe-right) var(--cc-safe-bottom) var(--cc-safe-left);
 }
 
@@ -208,6 +208,12 @@ body {
 }
 /* The four suggestions land one after another instead of all at once. */
 .cc-chip-row > .cc-chip { animation-delay: calc(var(--cc-chip-index, 0) * 70ms + 120ms); }
+/*
+ * The start screen's Orb anchor does not enter. The canvas is placed and scaled from the anchor's box on screen, and an
+ * entrance transform shrinks and lowers that box, so a measurement taken during it left the Orb small. The anchor is
+ * invisible there; the first-run screen draws its Orb inside it, so that one still enters.
+ */
+.cc-shell:not([data-onboarding]) .cc-empty > .cc-hero-orb { animation: none; }
 
 /*
  * Header: identity and honest status. The gear is the only settings affordance.
@@ -359,6 +365,9 @@ body {
 .cc-connection-notice button { cursor: pointer; font: inherit; min-height: 32px; }
 .cc-connection-notice button[aria-disabled="true"] { cursor: default; opacity: 0.6; }
 
+/* A button held back from a press (press-guard.ts) looks held, whatever kind of button it is. */
+button[data-press-held][aria-disabled="true"] { cursor: default; opacity: 0.6; }
+
 /*
  * The inbox mark and the inbox panel.
  *
@@ -394,6 +403,7 @@ body {
 /* The read time belongs to the panel, not to the first list: the first heading stands off it as a group would. */
 .cc-inbox > .cc-inbox-section:first-of-type { margin-top: var(--cc-space-sm); }
 .cc-inbox-section + .cc-inbox-section { margin-top: var(--cc-space-sm); padding-top: var(--cc-space-md); border-top: var(--cc-line, 1px solid) var(--cc-border); }
+.cc-inbox[data-inbox-settling] .cc-inbox-section .cc-action { opacity: 0.6; cursor: default; }
 .cc-inbox-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--cc-space-sm); }
 .cc-inbox-command {
   margin: 0; padding: var(--cc-space-sm); overflow-x: auto; max-height: 160px;

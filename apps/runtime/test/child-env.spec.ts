@@ -34,6 +34,11 @@ describe("what a command the model runs inherits", () => {
     const env = commandEnvironment({ GH_TOKEN: "granted-for-this-command" }, SOURCE);
     expect(env["GH_TOKEN"]).toBe("granted-for-this-command");
   });
+
+  it("carries the node's mark, which a granted secret cannot be named over", () => {
+    expect(commandEnvironment({}, SOURCE)["CLARKCANT_AGENT_SHELL"]).toBe("1");
+    expect(commandEnvironment({ CLARKCANT_AGENT_SHELL: "" }, SOURCE)["CLARKCANT_AGENT_SHELL"]).toBe("1");
+  });
 });
 
 describe("what a terminal inherits", () => {

@@ -32,8 +32,9 @@ import { attachmentIdSchema, digestSchema } from "./primitives.ts";
  * `audio` is named in the prompt and never read into it: this node has no reader for sound, and a model told only
  * the file's name, type and size says what it does not know instead of inventing it. Its bytes are for widgets and
  * package services the person chose, which receive them by reference.
+ * `video` is treated the same way: a widget plays it from the node, and a model is told only what the file is.
  */
-export const attachmentKindSchema = z.enum(["image", "pdf", "text", "audio"]);
+export const attachmentKindSchema = z.enum(["image", "pdf", "text", "audio", "video"]);
 export type AttachmentKind = z.infer<typeof attachmentKindSchema>;
 
 export const ATTACHMENT_LIMITS = Object.freeze({
@@ -97,6 +98,8 @@ const MIME_KINDS: readonly { mime: string; kind: AttachmentKind }[] = [
   { mime: "text/tab-separated-values", kind: "text" },
   { mime: "application/json", kind: "text" },
   { mime: "audio/wav", kind: "audio" },
+  { mime: "video/mp4", kind: "video" },
+  { mime: "video/webm", kind: "video" },
 ];
 
 export const ATTACHMENT_MIME_ALLOWLIST: readonly string[] = MIME_KINDS.map((entry) => entry.mime);

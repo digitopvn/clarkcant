@@ -34,7 +34,6 @@ export function toolDisclosureFromEnv(env: NodeJS.ProcessEnv = process.env): Too
  */
 export const CORE_TOOLS: readonly string[] = [
   "ask_user",
-  "ask_user_question",
   "request_secret",
   "remember",
   "search_history",
@@ -79,9 +78,9 @@ export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
     about: "running commands and terminals",
   },
   work: {
-    tools: ["list_work", "stop_work", "start_browser_task", "use_coding_agent", "run_on_machine", "where_is_work", "capture_project_homepage", "find_runtime"],
+    tools: ["list_work", "stop_work", "read_job", "start_browser_task", "use_coding_agent", "run_on_machine", "where_is_work", "capture_project_homepage", "find_runtime"],
     hints: [
-      "task", "tasks", "viec", "cong viec", "background", "chay nen", "stop", "dừng", "huy", "cancel", "browser",
+      "task", "tasks", "job", "jobs", "tien do", "progress", "viec", "cong viec", "background", "chay nen", "stop", "dừng", "huy", "cancel", "browser",
       "trinh duyet", "website", "web", "site", "homepage", "home page", "trang", "runtime", "worker", "dang chay", "running",
       "claude", "codex", "antigravity", "anti gravity", "agy", "coding agent","agent lap trinh", "may nao", "tren may", "may kia", "may khac", "sang may", "gpu",
       "machine", "computer", "laptop", "which machine", "node",
@@ -109,13 +108,13 @@ export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
     about: "developing a widget from a folder, placing an installed widget or using its actions",
   },
   packages: {
-    tools: ["search_directory", "manage_package", "invoke_capability"],
+    tools: ["search_directory", "manage_package", "invoke_capability", "find_capabilities", "request_capability"],
     hints: [
       "package", "packages", "gói", "tim goi", "extension", "extensions", "marketplace", "marketplaces", "capability",
       "capabilities", "plugin", "plugins", "skill", "skills", "tien ich", "phan mo rong", "kho widget", "chợ widget",
-      "go cai", "uninstall", "update", "cap nhat",
+      "go cai", "uninstall", "update", "cap nhat", "what can help", "cong cu nao", "kha nang",
     ],
-    about: "searching the marketplace for packages, managing installed packages or running their capabilities",
+    about: "finding what could help with a need, searching the marketplace for packages, managing installed packages or running their capabilities",
   },
   feedback: {
     tools: ["report_feedback"],
@@ -146,6 +145,11 @@ export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
       "phut nua", "gio nua", "phut sau", "minutes from now", "minute from now", "hours from now", "hour from now",
     ],
     about: "scheduled automations and other machines allowed to send tasks",
+  },
+  memory: {
+    tools: ["read_memory", "forget_memory"],
+    hints: ["memory", "memories", "remember", "remembered", "forget", "note", "notes", "nhớ", "quên", "ghi nho", "ghi chu"],
+    about: "looking up what is remembered about the person, or forgetting a note",
   },
   inbox: {
     tools: ["read_inbox", "act_on_notice"],
@@ -212,7 +216,7 @@ function postfixEditTarget(text: string): boolean {
   // Work *in* a checkout names its location. An attachment or notes *for* a
   // project are still the object of the edit, even if the project is indexed.
   const before = line.slice(0, suffix.index).trim()
-    .replace(/^(?:(?:hey )?clark )?(?:(?:please|could you|can you|hay|giup minh|giup toi) )?/u, "")
+    .replace(/^(?:(?:hey )?clark )?(?:(?:please|could you|can you|hay|giup minh|giup toi|giup tui) )?/u, "")
     .split(" ");
   const boundary = before.findLastIndex((word) => /^(?:in|inside|under|trong|tai|for|of|from|on|cua|cho)$/u.test(word));
   if (boundary >= 0) {
@@ -228,12 +232,12 @@ const searchQualification = / (?:no|not|never|except|without|dont|don t|khong|du
 // Only the words between the Vietnamese search verb and the project marker
 // are optional. Keep the actual project name and any scope qualifiers intact.
 function lookupPhrasing(line: string): string {
-  return line.replace(/ tim(?: kiem)?(?: lai)?(?: (?:giup|ho|cho)(?: (?:minh|toi|anh|chi|em|to|con|ban|chung toi))?)?(?= (?:the |my |local |git |mot |cai )*(?:du an|kho git|project|repository|repo) )/u, " tim");
+  return line.replace(/ tim(?: kiem)?(?: lai)?(?: (?:giup|ho|cho)(?: (?:minh|toi|tui|anh|chi|em|to|con|ban|chung toi))?)?(?= (?:the |my |local |git |mot |cai )*(?:du an|kho git|project|repository|repo) )/u, " tim");
 }
 
 /** A drive scope must belong directly to an affirmative search, never to an alternative or exclusion. */
 function separateSearch(line: string): boolean {
-  const request = line.trim().replace(/^(?:(?:hey )?clark (?:oi )?)?(?:please |could you |can you |hay |giup minh |giup toi )?/u, "");
+  const request = line.trim().replace(/^(?:(?:hey )?clark (?:oi )?)?(?:please |could you |can you |hay |giup minh |giup toi |giup tui )?/u, "");
   if (searchQualification.test(line)) return false;
   const object = request.replace(/^(?:search for|look for|find|locate|tim kiem|tim) /u, "");
   if (object === request) return false;
@@ -261,7 +265,7 @@ export function localProjectRequest(text: string): "lookup" | "timer" | undefine
   const line = fold(text);
   if (!/ (?:du an|kho git|project|repository|repo) /u.test(line)) return;
   // A reminder to the person is not a request to schedule a project edit.
-  if (/ (?:remind me|set a reminder|nhac (?:minh|toi|nho)) /u.test(line)) return;
+  if (/ (?:remind me|set a reminder|nhac (?:minh|toi|tui|nho)) /u.test(line)) return;
   const delayed = / (?:phut nua|gio nua|hen gio|len lich|sau [a-z0-9]+ (?:phut|gio)|schedule|(?:in|after) [a-z0-9]+(?: [a-z]+)? (?:minutes?|hours?)) /u.test(line);
   const edit = projectEdit.test(line);
   const recurring = / (?:every [a-z0-9]+ (?:minutes?|hours?)|every (?:minute|hour)|moi (?:[a-z0-9]+ )?(?:phut|gio)) /u.test(line);
@@ -279,7 +283,7 @@ export function localProjectRequest(text: string): "lookup" | "timer" | undefine
   // Only a plain edit of a generic object in an unnamed checkout can wait for a coding worker.
   // Extra words can identify a project, another action or a time the timer parser does not support.
   if (edit && targeted && /^[\p{L}\p{M} ]+[.!?]?$/u.test(text.trim())) {
-    const request = line.replace(/^ (?:please|can you|could you|hay|giup minh|giup toi) /u, " ");
+    const request = line.replace(/^ (?:please|can you|could you|hay|giup minh|giup toi|giup tui) /u, " ");
     const verb = projectEdit.exec(request);
     if (verb?.index === 0) {
       const object = request.slice(verb[0].length);
@@ -303,14 +307,14 @@ export function imageToolScope(
   const folded = fold(text);
   const hasImages = refs.some((ref) => ref.kind === "image");
   const readme = hasImages && /\bread\s?mes?\b/iu.test(text);
-  if (readme && /^ (?:hey )?(?:clark )?(?:please |hay |lam on |giup minh |giup toi )?(?:add|append|include|insert|put|embed|place|them|chen|dua|gan|bo sung) /u.test(folded)) return "readme";
+  if (readme && /^ (?:hey )?(?:clark )?(?:please |hay |lam on |giup minh |giup toi |giup tui )?(?:add|append|include|insert|put|embed|place|them|chen|dua|gan|bo sung) /u.test(folded)) return "readme";
   // Keep explicit addresses with the existing named-site browser. A reference to a screenshot
   // in a question or a file search is not an instruction to capture one.
-  const command = /^ (?:hey )?(?:clark )?(?:please |hay |lam on |giup minh |giup toi )?(?:(?:take|capture) (?:a |one |a few |some |several )?screen ?shots?|screen ?shots?|capture|chup) /u;
+  const command = /^ (?:hey )?(?:clark )?(?:please |hay |lam on |giup minh |giup toi |giup tui )?(?:(?:take|capture) (?:a |one |a few |some |several )?screen ?shots?|screen ?shots?|capture|chup) /u;
   if (command.test(folded) && / (?:website|web|webpage|site|home ?page|trang chu|trang web|dashboard) /u.test(folded)) {
     const address = /(?:^|\s)(?:https?:\/\/)?(?:[\w-]+\.)+[a-z]{2,}(?:[/:?#]\S*)?[.,!]?(?=\s|$)/iu;
     const subject = fold(text.replace(address, " ")).replace(command, "");
-    const urlOnly = /^(?:(?:of|the|public|anh|man hinh|cua|trang chu|trang web|cong khai|website|webpage|home ?page|site|at|tai) )*(?:now )?(?:(?:please|nhe|nha|giup minh|giup toi) )?$/u;
+    const urlOnly = /^(?:(?:of|the|public|anh|man hinh|cua|trang chu|trang web|cong khai|website|webpage|home ?page|site|at|tai) )*(?:now )?(?:(?:please|nhe|nha|giup minh|giup toi|giup tui) )?$/u;
     if (!address.test(text) || !urlOnly.test(subject)) return "website";
   }
   // The same request in another order or with other words: “add a hero shot of Atlas to the README”.

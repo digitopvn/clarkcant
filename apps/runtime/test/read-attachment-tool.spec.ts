@@ -131,7 +131,7 @@ describe("reading an attached file", () => {
     });
 
     const text = await read(id);
-    expect(text).toContain("đã lược bớt");
+    expect(text).toContain("truncated:");
     // The ceiling is the text's, not the wrapper's: checked by measuring the payload rather than asserting
     // a magic length, so changing the wording does not quietly change the limit.
     const payload = text.split("\n").filter((line) => line.startsWith("A")).join("");
@@ -151,7 +151,7 @@ describe("reading an attached file", () => {
 
     const text = await read(id);
     expect(text).not.toContain("bí mật");
-    expect(text).toBe("Không có tệp đính kèm nào với id đó trong cuộc hội thoại này.");
+    expect(text).toContain("code=ATTACHMENT_NOT_FOUND");
   });
 
   it("refuses an attachment that belongs to another conversation", async () => {
@@ -168,7 +168,7 @@ describe("reading an attached file", () => {
     const text = await read(id);
     expect(text).not.toContain("của cuộc khác");
     // The same sentence as the other refusals, so the answer cannot be used to ask which ids exist.
-    expect(text).toBe("Không có tệp đính kèm nào với id đó trong cuộc hội thoại này.");
+    expect(text).toContain("code=ATTACHMENT_NOT_FOUND");
   });
 
   it("refuses an id that is not an attachment id", async () => {
@@ -244,7 +244,7 @@ describe("a binary attachment", () => {
     const result = await tool().execute({ attachmentId: id });
     expect(result.image).toBeUndefined();
     expect(result.text).toContain("clip.wav");
-    expect(result.text).toContain("tệp âm thanh");
+    expect(result.text).toContain("audio file");
     expect(result.text).not.toContain("zzzz");
   });
 

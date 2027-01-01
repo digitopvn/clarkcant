@@ -1,5 +1,8 @@
 import { z } from "zod";
+import { jsonObject } from "./any-json.ts";
 
+import { calendarScheduleSchema } from "./calendar-rule.ts";
+import { executionEnvelopeSchema } from "./execution-envelope.ts";
 import { effectCategorySchema, instantSchema } from "./primitives.ts";
 import { taskResourceSchema } from "./tasks.ts";
 
@@ -44,7 +47,7 @@ export const signalInputSchema = z
       })
       .strict()
       .optional(),
-    payload: z.record(z.string(), z.unknown()),
+    payload: jsonObject,
     occurredAt: instantSchema,
     /** The same fact delivered twice carries the same key, and is recorded once. */
     dedupeKey: z.string().min(1).max(300),
@@ -85,14 +88,17 @@ export const matchConditionSchema = z
   ]);
 export type MatchCondition = z.infer<typeof matchConditionSchema>;
 
-/** When a timer intent fires: every so many minutes from when it was set up, or once at a time. */
+/** When a timer intent fires: every so many minutes from when it was set up, once at a time, or on a calendar. */
 export const automationScheduleSchema = z.union([
   z.object({ everyMinutes: z.number().int().min(1).max(60 * 24 * 31) }).strict(),
   z.object({ at: instantSchema }).strict(),
+  z.object({ calendar: calendarScheduleSchema }).strict(),
 ]);
 export type AutomationSchedule = z.infer<typeof automationScheduleSchema>;
 
 export const persistentIntentStateSchema = z.enum(["active", "paused", "removed"]);
+/** What `POST /automations/{intentId}/state` reads. */
+export const automationStateRequestSchema = z.strictObject({ state: persistentIntentStateSchema });
 export type PersistentIntentState = z.infer<typeof persistentIntentStateSchema>;
 
 /**
@@ -148,6 +154,11 @@ export const persistentIntentSchema = z
     when: z.object({ topic: signalTopicSchema }).strict(),
     match: z.array(matchConditionSchema).max(16),
     do: intentActionSchema,
+    /**
+     * What this standing request may touch, written by the host when it was set up. Every run is checked against it
+     * before it starts, and an edit may narrow it but not reach past it. Absent on requests set up before it existed.
+     */
+    envelope: executionEnvelopeSchema.optional(),
     schedule: automationScheduleSchema.optional(),
     state: persistentIntentStateSchema,
     /** Whether a signal Clark's own work caused may start this intent again. Off unless asked for. */

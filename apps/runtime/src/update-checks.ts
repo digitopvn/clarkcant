@@ -1,12 +1,14 @@
-import { entryFitsHost, platformForHost, type Instant, type Platform } from "@clarkcant/contracts";
+import { entryFitsHost, platformForHost, type Instant, type PackageSource, type Platform } from "@clarkcant/contracts";
 import {
   HOST_API_VERSION,
   LOCAL_DIRECTORY_SOURCE_ID,
   PRE_SOURCES_DIRECTORY_SOURCE,
+  originIsSource,
   originOf,
   readDirectory,
   refreshDirectory,
   listInstalledPackages,
+  takesFrom,
   type DirectoryOrigin,
   type InstallDeps,
   type InstalledPackageView,
@@ -14,8 +16,11 @@ import {
 import { skippedVersionsOf, type SkippedVersionKind } from "@clarkcant/storage";
 
 import { ownerLocale } from "./host-text.ts";
+import { newPartsOf } from "./package-new-parts.ts";
 import {
   packageUpdateKeyPrefixes,
+  packagePartsKeyPrefix,
+  packagePartsNotice,
   packageUpdateNotice,
   tryRecordUpdateNotice,
   tryRetirePiUpdateNotices,
@@ -52,7 +57,8 @@ import {
  * the same package id listed by another source is another publisher's claim, not a newer version of what is installed.
  * A package installed before the source was recorded came from the person's index file, the only source there was, so
  * it takes its updates from the index file alone; when the index file does not list it, no update is offered. The
- * notice names the source.
+ * notice names the source. It is also only offered from the same npm name or git repository as the installed files
+ * (`takesFrom`), which the install refuses to change.
  */
 
 export const DEFAULT_UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60_000;
@@ -65,6 +71,8 @@ export interface UpdateCandidate {
   packageId: string;
   version: string;
   sourceKind: "npm" | "git" | "local";
+  /** Where the entry takes the package from: the npm name, git repository or folder an install would fetch. */
+  source: PackageSource;
   lane: "isolated-ui" | "service" | "declarative" | "trusted-native";
   /** The digest the directory entry publishes. An update is never reported for an entry with none — see `installPackage`. */
   digest: string;
@@ -83,9 +91,9 @@ const NOTICE_SOURCE_LABEL_MAX = 120;
  * Whether `candidate` comes from the source an update for `installed` may be offered from: the one recorded at install,
  * or, for a package installed before sources were recorded, the index file (`PRE_SOURCES_DIRECTORY_SOURCE`).
  */
-function fromInstalledSource(candidate: UpdateCandidate, installed: InstalledPackageView): boolean {
-  const pinned = (installed.directorySource ?? PRE_SOURCES_DIRECTORY_SOURCE).id;
-  return (candidate.origin?.id ?? LOCAL_DIRECTORY_SOURCE_ID) === pinned;
+function fromInstalledSource(candidate: Pick<UpdateCandidate, "origin">, installed: InstalledForUpdate): boolean {
+  const pinned = installed.directorySource ?? PRE_SOURCES_DIRECTORY_SOURCE;
+  return candidate.origin === undefined ? pinned.id === LOCAL_DIRECTORY_SOURCE_ID : originIsSource(candidate.origin, pinned);
 }
 
 function noticeSourceLabel(origin: DirectoryOrigin | undefined): { sourceLabel?: string } {
@@ -182,13 +190,40 @@ export interface CheckForUpdatesInput {
  * `installPackage` runs (`entryFitsHost`), plus a non-empty digest. Reusing the shared check rather than
  * re-deriving compatibility here means this module can never offer an update the install path would refuse.
  */
-function isInstallableCandidate(candidate: UpdateCandidate, platform: Platform): boolean {
+function isInstallableCandidate(candidate: Pick<UpdateCandidate, "digest" | "hostApi" | "platforms">, platform: Platform): boolean {
   if (candidate.digest.trim() === "") return false;
   return entryFitsHost({
     entry: { hostApi: candidate.hostApi, platforms: [...candidate.platforms] },
     hostApi: HOST_API_VERSION,
     platform,
   }).ok;
+}
+
+/** What of an installed package an update is judged against, with the id the directory lists it by. */
+export type InstalledForUpdate = Pick<InstalledPackageView, "packageId" | "version" | "directorySource" | "fetchedFrom">;
+
+/** The version a package installed from a folder no listing names is recorded with: there is no published one to compare. */
+const UNPUBLISHED_VERSION = "0.0.0-local";
+
+/**
+ * Whether a listing is an update this node would take for an installed package: the same id, from the directory source it
+ * was installed from, from the same npm name or git repository as its files (`takesFrom`, which the install refuses to
+ * change), accepted by the installer on this host, and newer. The update notices and the installed list both ask here,
+ * so neither offers what an install would refuse.
+ */
+export function isUpdateFor(
+  installed: InstalledForUpdate,
+  candidate: Pick<UpdateCandidate, "packageId" | "version" | "source" | "digest" | "hostApi" | "platforms" | "origin">,
+  platform: Platform,
+): boolean {
+  return (
+    installed.version !== UNPUBLISHED_VERSION &&
+    candidate.packageId === installed.packageId &&
+    fromInstalledSource(candidate, installed) &&
+    takesFrom(installed.fetchedFrom ?? { kind: "unknown" }, candidate.source) &&
+    isInstallableCandidate(candidate, platform) &&
+    isNewerVersion(candidate.version, installed.version)
+  );
 }
 
 /**
@@ -215,14 +250,7 @@ export function checkForUpdates(input: CheckForUpdatesInput): UpdateCheckReport 
     for (const installed of input.installedPackages) {
       const skipped = skippedFor(input.services, "package", installed.packageId);
       const newest = input.directory
-        .filter(
-          (entry) =>
-            entry.packageId === installed.packageId &&
-            fromInstalledSource(entry, installed) &&
-            isInstallableCandidate(entry, platform) &&
-            isNewerVersion(entry.version, installed.version) &&
-            !skipped(entry.version),
-        )
+        .filter((entry) => isUpdateFor(installed, entry, platform) && !skipped(entry.version))
         .reduce<UpdateCandidate | undefined>(
           (best, entry) => (best === undefined || isNewerVersion(entry.version, best.version) ? entry : best),
           undefined,
@@ -290,6 +318,7 @@ export function runUpdateCheckOnce(deps: UpdateCheckJobDeps): UpdateCheckReport 
             packageId: entry.packageId,
             version: entry.version,
             sourceKind: sourceKindOf(entry.source),
+            source: entry.source,
             lane: entry.riskTier,
             digest: entry.digest,
             hostApi: entry.hostApi,
@@ -299,6 +328,17 @@ export function runUpdateCheckOnce(deps: UpdateCheckJobDeps): UpdateCheckReport 
         })
       : [];
 
+  // After a host upgrade, an install may have left out parts this node understands now.
+  if (deps.dataDir !== undefined) {
+    checkForNewParts({
+      services: deps.services,
+      runtime: { db: deps.installDeps.db, dataDir: deps.dataDir, identity: { nodeId: deps.installDeps.nodeId } },
+      installedPackages: installed,
+      index,
+      now,
+    });
+  }
+
   return checkForUpdates({
     services: deps.services,
     installedPackages: installed,
@@ -306,6 +346,37 @@ export function runUpdateCheckOnce(deps: UpdateCheckJobDeps): UpdateCheckReport 
     ...("platform" in deps ? { platform: deps.platform } : {}),
     now,
   });
+}
+
+/**
+ * One notice per installed package whose install left out parts this node can turn on now. It changes nothing else: the
+ * parts stay inert until the person agrees.
+ */
+export function checkForNewParts(input: {
+  services: NoticeServices;
+  runtime: Parameters<typeof newPartsOf>[0];
+  installedPackages: readonly Pick<InstalledPackageView, "packageId" | "skippedFacets">[];
+  index: Parameters<typeof newPartsOf>[2];
+  now: () => Instant;
+}): void {
+  for (const installed of input.installedPackages) {
+    if (installed.skippedFacets === undefined) continue;
+    const parts = newPartsOf(input.runtime, installed.packageId, input.index);
+    if (parts.state !== "offered") continue;
+    tryRecordUpdateNotice(
+      input.services,
+      packagePartsNotice({
+        packageId: installed.packageId,
+        version: parts.generation.version,
+        codeGeneration: parts.generation.codeGeneration,
+        parts: parts.view.parts,
+        lane: parts.view.lane,
+        at: input.now(),
+        language: ownerLocale(input.services.runtime),
+      }),
+      [packagePartsKeyPrefix(installed.packageId)],
+    );
+  }
 }
 
 /**

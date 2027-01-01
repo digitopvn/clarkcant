@@ -1,0 +1,19 @@
+name: Review attestation base change
+
+# A change of base branch changes which files a PR carries and whether it is gated, but it starts no CI. This run does
+# nothing itself: being requested is what makes review-attestation.yml evaluate the PR again, from the default branch
+# and with its own token. It has no permissions, because a PR can edit this file.
+on:
+  pull_request:
+    types: [edited]
+
+permissions: {}
+
+jobs:
+  note:
+    name: note base change
+    if: github.event.changes.base != null
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "The base branch changed, so the review attestation is evaluated again."

@@ -125,7 +125,7 @@ async function installBridge(page: Page, shape: BridgeShape): Promise<void> {
 }
 
 async function openApp(page: Page, compactPreview = false): Promise<void> {
-  await page.route("**/suggestions", (route) =>
+  await page.route("**/suggestions?language=*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }),
   );
   await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}${compactPreview ? "&cc-compact=1" : ""}`);
@@ -416,7 +416,7 @@ test("a newer spoken return to the conversation cancels a pending Settings openi
   await scriptVoice(request, "quay lại cuộc trò chuyện");
   await page.locator("button[data-voice-open]").click();
   await whilePaused(() => pressSettingsAsWindowCollapses(page));
-  await expect(page.locator("[data-voice-transcript-agent]")).toContainText("Tôi quay lại cuộc trò chuyện", { timeout: 20_000 });
+  await expect(page.locator("[data-voice-transcript-agent]")).toContainText("Tui quay lại cuộc trò chuyện", { timeout: 20_000 });
   await page.locator("[data-voice-mute]").click();
   await releaseExpand(page);
   await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "normal");
@@ -830,11 +830,14 @@ test("a late startup snapshot cannot reopen a window collapsed by a newer host e
   await expect(page.locator("[data-composer]")).toBeFocused();
 });
 
-/** Script what the fixture voice provider will hear next. */
-async function scriptVoice(request: APIRequestContext, words: string): Promise<void> {
+/**
+ * Script what the fixture voice provider will hear next. With `seconds` the words are said once, after that much audio;
+ * without it, again after every second of audio.
+ */
+async function scriptVoice(request: APIRequestContext, words: string, seconds?: number): Promise<void> {
   const response = await request.post(`${GATEWAY}/voice-fixture/words`, {
     headers: { authorization: `Bearer ${token()}` },
-    data: { words },
+    data: { words, seconds },
   });
   expect(response.status()).toBe(200);
 }
@@ -848,7 +851,8 @@ async function askOrbForSettings(page: Page, request: APIRequestContext, shape: 
   await page.locator("[data-suggestion]").first().click();
   await expect(page.locator('[data-role="user"]')).toHaveCount(1);
   await page.locator("[data-composer]").fill("Keep this draft");
-  await scriptVoice(request, "mở settings");
+  // Asked once. Heard again after the host shrinks the window, it would rightly open Settings a second time.
+  await scriptVoice(request, "mở settings", 1);
   await page.locator("button[data-voice-open]").click();
   await whilePaused(async () => {
     await pushMode(page, "orb");
@@ -996,7 +1000,29 @@ test("saying “phóng to toàn màn hình” reaches the same verb as the butto
   await page.locator('[data-voice-open="true"]').click();
   await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
 
-  await expect(page.getByText("Tôi phóng to cửa sổ ra toàn màn hình").first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Tui phóng to cửa sổ ra toàn màn hình").first()).toBeVisible({ timeout: 20_000 });
   await expect.poll(() => windowCalls(page), { timeout: 20_000 }).toContainEqual(["setFullScreen", true]);
   await expect(fullScreen(page)).toHaveAttribute("aria-pressed", "true");
+});
+
+test("the voice screen leaves the window's own buttons uncovered and working", async ({ page }) => {
+  await installBridge(page, "current");
+  await holdVoiceAudio(page);
+  await openApp(page);
+  await page.locator("button[data-voice-open]").click();
+  await expect(page.locator('.cc-voice-scrim[data-voice-collapsed="false"]')).toBeVisible();
+  const covered = await page.locator(".cc-desktop-chrome button:visible").evaluateAll((buttons) =>
+    buttons.filter((button) => {
+      const box = button.getBoundingClientRect();
+      return !button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }).map((button) => button.getAttribute("aria-label")));
+  expect(covered).toEqual([]);
+  await page.screenshot({ path: test.info().outputPath("voice-below-title-strip.png") });
+  await minimize(page).click();
+  await expect.poll(() => windowCalls(page)).toContainEqual(["minimizeWindow"]);
+  await page.locator("[data-desktop-compact]").click();
+  await expect(page.locator(".cc-shell")).toHaveAttribute("data-window-mode", "compact");
+  await page.setViewportSize({ width: 68, height: 56 });
+  // The compact window is the voice bar itself, with no strip above it.
+  await expect.poll(async () => (await page.locator(".cc-voice-scrim").boundingBox())?.y).toBe(0);
 });

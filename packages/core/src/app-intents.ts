@@ -61,6 +61,7 @@ import { canvasCommandIntent, matchCanvasIntent } from "./canvas-intents.ts";
 import { matchTrayIntent, trayCommandIntent } from "./tray-intents.ts";
 import { matchLensIntent } from "./lens-intents.ts";
 import { matchPlaceIntent, saysAnotherPlaceWord } from "./place-intents.ts";
+import { selfWordForms } from "./self-words.ts";
 
 /**
  * Verbs a command to the application can open with, written **with** their tone marks.
@@ -320,6 +321,10 @@ const PHRASES: readonly {
   { phrase: "cai ban cap nhat moi nhat", kind: "notice.act", noticeAction: "update", wholeSentence: true },
   { phrase: "cap nhat theo thong bao moi nhat", kind: "notice.act", noticeAction: "update", wholeSentence: true },
   { phrase: "install the latest update", kind: "notice.act", noticeAction: "update", wholeSentence: true },
+  { phrase: "bat cac phan moi", kind: "notice.act", noticeAction: "turn-on-parts", wholeSentence: true },
+  { phrase: "bat phan moi", kind: "notice.act", noticeAction: "turn-on-parts", wholeSentence: true },
+  { phrase: "turn on the new parts", kind: "notice.act", noticeAction: "turn-on-parts", wholeSentence: true },
+  { phrase: "turn on new parts", kind: "notice.act", noticeAction: "turn-on-parts", wholeSentence: true },
   { phrase: "bo qua phien ban nay", kind: "notice.act", noticeAction: "skip-version", wholeSentence: true },
   { phrase: "skip this version", kind: "notice.act", noticeAction: "skip-version", wholeSentence: true },
   { phrase: "skip that version", kind: "notice.act", noticeAction: "skip-version", wholeSentence: true },
@@ -398,7 +403,8 @@ const PHRASES: readonly {
  * A whole-sentence phrase is recognised only when it is the entire request, so "mở hộp thư" opens the inbox and
  * "mở hộp thư email của tôi" goes to the agent. These endings are the ones that do not change what was asked.
  */
-const WHOLE_SENTENCE_POLITE: readonly string[] = [" giup toi", " cho toi", " cua toi", " di", " nhe", " nha", " please", " for me"];
+const WHOLE_SENTENCE_POLITE: readonly string[] = [" giup toi", " cho toi", " cua toi", " di", " nhe", " nha", " please", " for me"]
+  .flatMap(selfWordForms);
 
 /** The request with punctuation and courtesy trimmed off its end, for comparing against a whole-sentence phrase. */
 function wholeSentenceOf(bare: string): string {
@@ -520,7 +526,7 @@ function containsPhrase(words: readonly string[], phrase: string): boolean {
 function tabRefusal(locale: AppIntentLocale): string {
   return locale === "en"
     ? `I am not sure which tab you want to open. The tabs available are: ${settingsTabLabelList("en")}.`
-    : `Tôi chưa rõ bạn muốn mở tab nào. Các tab đang có: ${settingsTabLabelList("vi")}.`;
+    : `Tui chưa rõ bạn muốn mở tab nào. Các tab đang có: ${settingsTabLabelList("vi")}.`;
 }
 
 /**
@@ -662,6 +668,8 @@ export function slashCommandAppIntent(
       return layoutCommandIntent(typed.argument, locale);
     case "canvas":
       return { kind: "intent", intent: canvasCommandIntent(typed.argument) };
+    case "memory":
+      return { kind: "intent", intent: { kind: "settings.tab", tab: "memory" } };
     case "tray":
       return trayCommandIntent(typed.argument, options?.trayItems, locale);
     case "tools": {
@@ -721,15 +729,15 @@ const TOOL_OPENERS: readonly string[] = ["mo cong cu ", "mo lai cong cu ", "open
 const NAME_BEFORE_TOOL = /^open (?:my|the) (.+) tool$/u;
 
 /** Words around a request that change nothing about it, in the bare spelling. */
-const ASKED_KINDLY = /^(?:(?:(?:hey )?clark(?: oi)?|hay|lam on|giup (?:toi|minh)|please|can you|could you)[, ]+)*(?:cho (?:toi|minh) (?=xem |mo ))?/u;
-const SAID_KINDLY = /(?:,? (?:giup (?:toi|minh|em)|nhe|nha|di|a|please|for me))+$/u;
+const ASKED_KINDLY = /^(?:(?:(?:hey )?clark(?: oi)?|hay|lam on|giup (?:toi|minh|tui)|please|can you|could you)[, ]+)*(?:cho (?:toi|minh|tui) (?=xem |mo ))?/u;
+const SAID_KINDLY = /(?:,? (?:giup (?:toi|minh|tui|em)|nhe|nha|di|a|please|for me))+$/u;
 /** "Lưu bảng này thành công cụ", "keep this as a tool": what is shown is kept, whatever it is called. */
 const SAVE_THIS = new RegExp(
   "^(?:(?:luu|giu)(?: lai)?(?: (?:(?:cai|bang|ban|widget|mini-app|bieu do) (?:nay|do)|no))?(?: lai)? (?:thanh|lam)(?: mot)? cong cu(?: de (?:dung|xai) lai)?|luu(?: lai)? cong cu nay"
   + "|(?:save|keep) (?:this|it|that)(?: (?:table|widget|mini-app|view|chart))? as (?:a|my)(?: reusable)? tool(?: (?:i can|to) reuse)?|save this tool)$", "u",
 );
 const SHOW_SAVED = new RegExp(
-  "^(?:(?:mo|xem)(?: giup (?:toi|minh))? (?:(?:cac|nhung) )?cong cu (?:(?:toi|minh) )?da luu|(?:open|show)(?: me)? (?:my saved tools|the saved tools|(?:the )?tools i(?:'ve| have)? saved))$", "u",
+  "^(?:(?:mo|xem)(?: giup (?:toi|minh|tui))? (?:(?:cac|nhung) )?cong cu (?:(?:toi|minh|tui) )?da luu|(?:open|show)(?: me)? (?:my saved tools|the saved tools|(?:the )?tools i(?:'ve| have)? saved))$", "u",
 );
 
 /** How many tools a question offers. The rest are found by typing more of the name. */
@@ -776,7 +784,7 @@ export function savedToolNamed(asked: string, targets: readonly SavedToolTarget[
     say:
       locale === "en"
         ? `You have no saved tool called “${named}”, so nothing was opened. Type /tools to see the ones you saved.`
-        : `Bạn chưa lưu công cụ nào tên “${named}”, nên tôi chưa mở gì cả. Gõ /tools để xem các công cụ đã lưu.`,
+        : `Bạn chưa lưu công cụ nào tên “${named}”, nên tui chưa mở gì cả. Gõ /tools để xem các công cụ đã lưu.`,
   };
 }
 
@@ -940,7 +948,7 @@ const APPEARANCE_VOCABULARY: ReadonlySet<string> = new Set([
   ..."giao dien chu de che do nen mau toi he thong tu dong mac dinh danh sach thu vien cac".split(" "),
   ..."theme themes appearance mode dark light system automatic default gallery list of available color colour scheme".split(" "),
   // Courtesy.
-  ..."giup minh nhe nha di voi ban ho".split(" "),
+  ..."giup minh tui nhe nha di voi ban ho".split(" "),
 ]);
 
 function accountedFor(bareWords: readonly string[], target: ThemeTarget | undefined): boolean {
@@ -1004,7 +1012,7 @@ const SHELL_PHRASES: Readonly<Record<ShellName, readonly string[]>> = {
 const SHELL_VOCABULARY: ReadonlySet<string> = new Set([
   ...SHELL_VERBS,
   ...[...SHELL_NOUNS, ...SHELL_PHRASES.stage, ...SHELL_PHRASES.classic].flatMap((phrase) => phrase.split(" ")),
-  ..."dung sang qua ve thanh lai cho toi minh giup nhe nha di voi".split(" "),
+  ..."dung sang qua ve thanh lai cho toi minh tui giup nhe nha di voi".split(" "),
   ..."please to the back a me my into on".split(" "),
 ]);
 

@@ -208,6 +208,7 @@ export function DesktopContextTray({ tray, placement, talk, onPickFiles }: Deskt
           key={row.key}
           row={row}
           number={tray.numberOf(row.key)}
+          isPicture={orb && row.state === "attached" && images.has(row.key)}
           picture={row.state === "attached" && images.has(row.key) ? thumbnail(row.key) : undefined}
           preview={row.state === "suggested" && tray.shown?.handle === row.item.handle ? tray.shown.preview : undefined}
           onPreview={(item) => {
@@ -446,9 +447,10 @@ function sourceText(t: Translate, row: TrayRow): string {
   return row.chip.source === undefined ? "" : t(`tray.source.${row.chip.source.way}`);
 }
 
-function TrayItem({ row, number, picture, preview, onPreview, onAttach, onSave, onPin, onRemove }: {
+function TrayItem({ row, number, isPicture, picture, preview, onPreview, onAttach, onSave, onPin, onRemove }: {
   row: TrayRow;
   number: number | undefined;
+  isPicture: boolean;
   picture: string | undefined;
   preview: { kind: "image"; url: string } | { kind: "text"; text: string } | undefined;
   onPreview: (item: DesktopContextRef) => void;
@@ -486,7 +488,10 @@ function TrayItem({ row, number, picture, preview, onPreview, onAttach, onSave, 
     >
       {/* Read out too: it is what the thing is called by, and above the composer it does not start at 1. */}
       {number !== undefined && <span className="cc-chip-index" data-tray-number={number}>{number}</span>}
-      {picture !== undefined && <img className="cc-chip-preview" src={picture} alt="" draggable={false} />}
+      {/* A picture is decoded after the row is drawn, so its room is kept: a row that grew would push what is under it away. */}
+      {isPicture && (picture === undefined
+        ? <span className="cc-chip-preview" aria-hidden="true" />
+        : <img className="cc-chip-preview" src={picture} alt="" draggable={false} />)}
       <span className="cc-desk-name">
         <bdi>{name}</bdi>
         <small>

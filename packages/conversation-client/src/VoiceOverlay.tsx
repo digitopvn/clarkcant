@@ -1,4 +1,4 @@
-import { type ReactElement, type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from "react";
+import { type ReactElement, type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { VOICE_ATTACHMENT_PICK_LIMIT, type AppIntentDecision, type VoiceProgress, type VoiceState } from "@clarkcant/contracts";
@@ -655,7 +655,8 @@ export function VoiceOverlay({
           onEnded: (count) => {
             clearReply();
             setRecordedMessages(count);
-            setState("ended");
+            // A connection that dropped on its own stays "failed": "ended" would read as the person's own choice.
+            setState((current) => (current === "failed" ? current : "ended"));
             sessionRef.current = undefined;
             // A sentence the agent could not answer is still written, by the fallback, when the session
             // closes. Asking once more here is what makes that visible without a reload.
@@ -835,43 +836,32 @@ export function VoiceOverlay({
    * What is said belongs on screen: things in the tray must not push the words, and Clark's answer to them, under the
    * controls. A line is brought in as it begins and followed while its end is in view, so somebody who went back up to
    * the tray meanwhile is left there.
+   *
+   * A browser reports a scroll on its next frame, so more words can be drawn between a scroll and its report. An end
+   * out of view therefore means the line was left only when the view has also gone up since it was last seen.
    */
   const spokenBody = useRef<HTMLDivElement>(null);
   const spokenLines = useRef({ count: 0, followed: true, top: 0 });
   const lineEnd = (): HTMLElement | undefined => [...(spokenBody.current?.querySelectorAll<HTMLElement>("[data-voice-transcript], [data-voice-transcript-agent]") ?? [])].at(-1);
-  const followEnd = (): void => {
-    // The person may have gone back up without that scroll having been reported yet.
-    noteSpokenPosition();
-    if (!spokenLines.current.followed) return;
-    void lineEnd()?.scrollIntoView({ block: "nearest" });
-    // Noted now: the person can go back up before the scroll of our own has been reported.
-    spokenLines.current.top = spokenBody.current?.scrollTop ?? 0;
+  const noteSpokenPosition = (): void => {
+    const body = spokenBody.current;
+    const end = lineEnd()?.getBoundingClientRect().bottom;
+    if (body === null || end === undefined) return;
+    if (end <= body.getBoundingClientRect().bottom + 1) spokenLines.current.followed = true;
+    else if (body.scrollTop < spokenLines.current.top - 1) spokenLines.current.followed = false;
+    spokenLines.current.top = body.scrollTop;
   };
   useEffect(() => {
     const began = utterances.length !== spokenLines.current.count;
     spokenLines.current.count = utterances.length;
-    // A line is brought in as it begins, wherever the person was.
-    if (began) {
-      spokenLines.current.followed = true;
-      spokenLines.current.top = 0;
-    }
-    followEnd();
+    // A scroll up that has not been reported yet counts too: the person is not taken back down by the next words.
+    noteSpokenPosition();
+    // A line is followed from where it begins: more words can be drawn before the scroll that brought it in is reported.
+    if (began) spokenLines.current.followed = true;
+    if (!spokenLines.current.followed) return;
+    void lineEnd()?.scrollIntoView({ block: "nearest" });
+    spokenLines.current.top = spokenBody.current?.scrollTop ?? 0;
   }, [utterances]);
-  // Only going back up stops the following: what grows under a scroll of our own must not read as the person leaving.
-  const noteSpokenPosition = (): void => {
-    const body = spokenBody.current;
-    const end = lineEnd()?.getBoundingClientRect().bottom;
-    if (body === null) return;
-    const wentUp = body.scrollTop < spokenLines.current.top;
-    spokenLines.current.top = body.scrollTop;
-    if (end === undefined) return;
-    if (end <= body.getBoundingClientRect().bottom + 1) spokenLines.current.followed = true;
-    else if (wentUp) spokenLines.current.followed = false;
-  };
-  /** A picture of the tray is drawn after its row, and can arrive once the words are already in view under it. */
-  const followPicture = (event: SyntheticEvent): void => {
-    if (event.target instanceof Element && event.target.matches(".cc-chip-preview")) followEnd();
-  };
 
   if (client === undefined) {
     return (
@@ -1059,7 +1049,7 @@ export function VoiceOverlay({
           {status}
         </header>
 
-        <div className="cc-voice-body" ref={spokenBody} onScroll={noteSpokenPosition} onLoadCapture={followPicture}>
+        <div className="cc-voice-body" ref={spokenBody} onScroll={noteSpokenPosition}>
           <div className="cc-voice-orb" data-voice-orb="true" style={{ transform: `scale(${(1 + level * 0.06).toFixed(3)})` }}>
             <Orb
               size={190}

@@ -44,7 +44,7 @@ function forgetNoteTurn(services: Services, conversationId: string, text: string
 }
 
 /** The notes that say everything the request does. One that says exactly that comes before any that only contains it. */
-function notesAbout(notes: readonly MemoryRecordInput[], { about }: ForgetRequest): MemoryRecordInput[] {
+export function notesAbout(notes: readonly MemoryRecordInput[], { about }: ForgetRequest): MemoryRecordInput[] {
   const exact = notes.filter((note) => noteDigest(note.text) === noteDigest(about));
   return exact.length > 0 ? exact : notes.filter((note) => saysAllOf(about, note.text).all);
 }
@@ -61,7 +61,7 @@ function forget(services: Services, request: ForgetRequest, principalId: string,
     }], now()));
     return en
       ? `I have no note about that, and I will not start keeping one. What I do remember is in Settings, under ${settings.en}.`
-      : `Mình không có ghi nhớ nào về điều đó, và sẽ không tự ghi nhớ. Những gì mình đang nhớ có trong Cài đặt, mục ${settings.vi}.`;
+      : `Tui không có ghi nhớ nào về điều đó, và sẽ không tự ghi nhớ. Những gì tui đang nhớ có trong Cài đặt, mục ${settings.vi}.`;
   }
   const said = found.slice(0, NOTES_SAID).map(({ text }) => `“${text}”`).join("; ");
   if (found.length > 1) {
@@ -74,7 +74,7 @@ function forget(services: Services, request: ForgetRequest, principalId: string,
   // One word of a note is little to go on, and "quên chuyện đó đi" is also how somebody is told not to mind.
   if (!request.explicit && saysAllOf(request.about, note.text).words < 2) return en
     ? `Do you want me to forget ${said}? Then say “delete the note about ${request.about}”. Nothing is forgotten yet.`
-    : `Bạn muốn mình quên điều này: ${said}? Hãy nói “xóa ghi nhớ về ${request.about}”. Hiện chưa quên điều gì.`;
+    : `Bạn muốn tui quên điều này: ${said}? Hãy nói “xóa ghi nhớ về ${request.about}”. Hiện chưa quên điều gì.`;
   if (!deleteMemory({ db, now, newId }, principalId, note.memoryId)) return en ? "That note is already gone." : "Ghi nhớ đó không còn nữa.";
-  return en ? `Forgotten: ${said}. I will not bring it up again unless you tell me again.` : `Đã quên: ${said}. Mình sẽ không nhắc lại, trừ khi bạn nói lại điều đó.`;
+  return en ? `Forgotten: ${said}. I will not bring it up again unless you tell me again.` : `Đã quên: ${said}. Tui sẽ không nhắc lại, trừ khi bạn nói lại điều đó.`;
 }

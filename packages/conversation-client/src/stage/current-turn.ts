@@ -26,13 +26,17 @@ export function arrivedAfter(messages: readonly { readonly messageId: string }[]
 }
 
 /**
- * The messages holding a question or an approval the person has not answered. A later message does not answer it, so it
+ * The messages holding a question, an approval or a secret request the person has not answered. A later message does not answer it, so it
  * stays in view from whichever turn asked. A stored card never changes: what closed it is the node's own record, which
  * the caller reads from the conversation, or the time it named having passed.
  */
 export function waitingOnPerson(
   messages: readonly { readonly messageId: string; readonly blocks: readonly Record<string, unknown>[] }[],
-  closed: { readonly answeredQuestions?: readonly string[] | undefined; readonly decidedApprovals?: readonly string[] | undefined },
+  closed: {
+    readonly answeredQuestions?: readonly string[] | undefined;
+    readonly decidedApprovals?: readonly string[] | undefined;
+    readonly credentialOutcomes?: Readonly<Record<string, string>> | undefined;
+  },
   now: number,
 ): ReadonlySet<string> {
   const waiting = new Set<string>();
@@ -43,6 +47,10 @@ export function waitingOnPerson(
     }
     if (block.type === "approval-card") {
       return block.decision === "pending" && typeof block.approvalId === "string" && closed.decidedApprovals?.includes(block.approvalId) !== true;
+    }
+    // Only a card that names when it runs out: an older one without a time would be held on screen for good.
+    if (block.type === "credential-card") {
+      return typeof block.expiresAt === "string" && typeof block.requestId === "string" && closed.credentialOutcomes?.[block.requestId] === undefined;
     }
     return false;
   };

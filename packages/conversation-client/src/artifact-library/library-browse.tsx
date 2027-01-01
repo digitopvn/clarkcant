@@ -1,4 +1,4 @@
-import type { ArtifactKindProblemCode, ArtifactLibraryItem, ArtifactLibraryKind, ArtifactLibraryResponse } from "@clarkcant/contracts";
+import type { ArtifactKindProblemCode, ArtifactLibraryItem, ArtifactLibraryKind, ArtifactLibraryResponse, ArtifactLibrarySort } from "@clarkcant/contracts";
 import type { ReactElement } from "react";
 
 import { useLocale, useT } from "../i18n/locale-context.tsx";
@@ -65,6 +65,8 @@ export interface LibraryBrowseProps {
   kindId: string | undefined;
   /** The search words the answer was asked with. */
   asked: string;
+  sort: ArtifactLibrarySort;
+  onSort: (sort: ArtifactLibrarySort) => void;
   /** The card whose opening is under way. */
   opening: string | undefined;
   now: Date;
@@ -84,6 +86,8 @@ export function LibraryBrowse({
   status,
   kindId,
   asked,
+  sort,
+  onSort,
   opening,
   now,
   canShowConversation,
@@ -158,7 +162,13 @@ export function LibraryBrowse({
               </button>
             ))}
           </div>
-          <span className="cc-library-sorted">{t("artifacts.sorted")}</span>
+          <label className="cc-library-sort">
+            <span>{t("artifacts.sort")}</span>
+            <select value={sort} data-library-sort="" onChange={(event) => onSort(event.target.value === "name" ? "name" : "recent")}>
+              <option value="recent">{t("artifacts.sort.recent")}</option>
+              <option value="name">{t("artifacts.sort.name")}</option>
+            </select>
+          </label>
         </div>
       )}
 
@@ -200,6 +210,7 @@ export function LibraryBrowse({
                     </span>
                     <span className="cc-library-card-title">{item.title}</span>
                     <span className="cc-library-card-meta">{itemMeta(item, kinds, now, locale, t)}</span>
+                    {item.matched === "content" && <span className="cc-library-card-meta">{t("artifacts.matchedContent")}</span>}
                     {held && <span className="cc-library-card-meta">{t("artifacts.blocked")}</span>}
                     {opening === item.itemId && (
                       <span className="cc-library-card-meta" role="status">
@@ -215,6 +226,7 @@ export function LibraryBrowse({
       )}
 
       {status === "ready" && data?.truncated === true && <p className="cc-library-note">{t("artifacts.truncated")}</p>}
+      {status === "ready" && data?.contentPartial === true && <p className="cc-library-note">{t("artifacts.contentPartial")}</p>}
       {data !== undefined && data.problems.length > 0 && (
         <div className="cc-library-note">
           <p>{t("artifacts.problems")}</p>

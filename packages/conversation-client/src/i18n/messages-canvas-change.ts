@@ -4,11 +4,11 @@
  */
 export const MESSAGES_CANVAS_CHANGE_VI = {
   "canvas.change.ok": "Đã xong.",
-  "canvas.change.done": "Tôi đã {did}.",
+  "canvas.change.done": "Tui đã {did}.",
   "canvas.change.and": " và ",
   "canvas.change.undo": "Nói “hoàn tác” để trở lại như cũ.",
   "canvas.change.undoRemoval": "Nói “hoàn tác” để lấy lại.",
-  "canvas.change.same": "Mọi thứ trên canvas đã như vậy rồi nên tôi không đổi gì.",
+  "canvas.change.same": "Mọi thứ trên canvas đã như vậy rồi nên tui không đổi gì.",
   "canvas.change.several": "làm {count} việc trên canvas",
   "canvas.change.open": "mở “{title}”",
   "canvas.change.view.all": "cho bạn thấy cả canvas",

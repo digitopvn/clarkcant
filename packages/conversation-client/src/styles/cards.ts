@@ -129,6 +129,18 @@ ${PHASE_MARK_CSS}
   background: var(--cc-elevated); color: var(--cc-text); overflow-wrap: anywhere;
 }
 .cc-artifact-prompt[data-artifact-prompt="notice"] { border-color: var(--cc-border); background: transparent; }
+/*
+ * In the window's top layer, so it takes no room beside the frame and nothing around the widget can clip it. Where it
+ * goes is worked out at the question (host-question-place.ts). While another view is in front it waits, unseen.
+ */
+.cc-artifact-prompt[popover] {
+  position: fixed; inset: auto; margin: 0; width: min(420px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto;
+  box-shadow: var(--cc-shadow-popover, 0 8px 24px rgb(0 0 0 / 35%));
+}
+.cc-artifact-prompt[popover][data-artifact-prompt="notice"] { background: var(--cc-elevated); }
+.cc-artifact-prompt[data-question-waiting] { display: none; }
+/* A question with no room beside the widget lies over it, and the widget takes no press until it is answered. */
+.cc-widget-frame-document[data-held-by-question] { opacity: 0.45; }
 .cc-artifact-prompt p { margin: 0; }
 .cc-artifact-prompt-title { font-weight: 600; }
 .cc-artifact-prompt-detail { font-size: var(--cc-text-label); color: var(--cc-text-muted); }
@@ -142,6 +154,12 @@ ${PHASE_MARK_CSS}
 .cc-marketplace-item + .cc-marketplace-item { border-top: 1px solid var(--cc-border); }
 .cc-marketplace-item:first-child { padding-top: 0; }
 .cc-marketplace-item:last-child { padding-bottom: 0; }
+/* What the node has of a package is a sentence, so on a phone it wraps rather than running off the card. */
+.cc-marketplace-item .cc-badge { display: inline-block; white-space: normal; }
+/* Older versions of a package sit folded under its row, so a result is one row per package until asked. */
+.cc-marketplace-versions > summary { cursor: pointer; font-size: var(--cc-text-label); color: var(--cc-text-muted); }
+.cc-marketplace-versions > summary:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 2px; }
+.cc-marketplace-versions li { display: flex; flex-direction: column; gap: var(--cc-space-xxs); padding-block: var(--cc-space-xs); }
 .cc-marketplace-name { font-weight: 600; overflow-wrap: anywhere; }
 .cc-marketplace-version { font-weight: 400; color: var(--cc-text-muted); font-size: var(--cc-text-label); }
 .cc-marketplace-desc { color: var(--cc-text); overflow-wrap: anywhere; }
@@ -156,9 +174,9 @@ ${PHASE_MARK_CSS}
   border: 1px solid var(--cc-border); background: transparent; color: inherit; max-width: 100%; overflow-wrap: anywhere;
 }
 .cc-artifact-button[data-primary="true"] { border-color: var(--cc-accent); font-weight: 600; }
-.cc-artifact-button:hover:not(:disabled), .cc-viewer-file-button:hover:not(:disabled) { border-color: var(--cc-focus); background: var(--cc-card); }
+.cc-artifact-button:hover:not(:disabled, [aria-disabled="true"]), .cc-viewer-file-button:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--cc-focus); background: var(--cc-card); }
 .cc-artifact-button:focus-visible, .cc-viewer-file-button:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 2px; }
-.cc-artifact-button:disabled, .cc-viewer-file-button:disabled { cursor: default; opacity: 0.6; }
+.cc-artifact-button:disabled, .cc-artifact-button[aria-disabled="true"], .cc-viewer-file-button:disabled, .cc-viewer-file-button[aria-disabled="true"] { cursor: default; opacity: 0.6; }
 /* Tables */
 .cc-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .cc-table th, .cc-table td { text-align: left; padding: var(--cc-space-xs) var(--cc-space-sm); border-bottom: var(--cc-line, 1px solid) var(--cc-border); }
@@ -336,6 +354,11 @@ ${PHASE_MARK_CSS}
 .cc-note-area:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 1px; }
 .cc-note-meta[data-note-status="draft"] { color: var(--cc-warning); }
 .cc-note-meta[data-note-status="conflict"] { color: var(--cc-danger); }
+.cc-note-newer {
+  margin: 0; max-height: 12rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  padding: var(--cc-space-sm); border-inline-start: 2px solid var(--cc-danger); background: var(--cc-elevated);
+}
+.cc-note-newer:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 1px; }
 /* "saved" stays muted: the save is optimistic until the host confirms it, so it is not shown as a success. */
 .cc-note-meta { font-size: var(--cc-text-label); color: var(--cc-text-muted); }
 

@@ -41,6 +41,13 @@ export function toneWav(input: { seconds: number; sampleRate?: number; frequency
   return bytes;
 }
 
+/** A WAV the node accepts and no browser plays: the tone, declared as MS ADPCM. */
+export function unplayableWav(): Uint8Array {
+  const bytes = toneWav({ seconds: 2 });
+  new DataView(bytes.buffer).setUint16(20, 2, true);
+  return bytes;
+}
+
 /* DER, by hand: the handful of ASN.1 shapes an X.509 certificate needs. */
 
 function length(size: number): Buffer {

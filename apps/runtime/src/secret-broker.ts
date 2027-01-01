@@ -1,8 +1,12 @@
 import type { Instant } from "@clarkcant/contracts";
+import { choosePackageSecret, packageConsumer } from "@clarkcant/core";
+import { appendAuditEvent } from "@clarkcant/storage";
+import { secretEnvVarRefusal } from "./secret-env-var.ts";
 import {
   type Database,
   type SecretMetadata,
   getSecretMetadata,
+  keptPackageSecretValue,
   markSecretUsed,
   secretBackendFor,
 } from "@clarkcant/storage";
@@ -48,13 +52,19 @@ export type SecretDenialCode =
   | "SECRET_NOT_FOUND"
   | "CONSUMER_NOT_ALLOWED"
   | "EXPOSURE_NOT_ALLOWED"
-  | "BACKEND_UNAVAILABLE";
+  | "BACKEND_UNAVAILABLE"
+  | "ENV_VAR_NOT_ALLOWED";
 
 export type SecretDenial = { ok: false; code: SecretDenialCode; message: string };
 
 export interface SecretBrokerDeps {
   db: Database;
   principalId: string;
+  /**
+   * This node, whose install history says which source a package's secret belongs to. A broker without it hands a
+   * `package:` consumer nothing.
+   */
+  nodeId?: string;
   now: () => Instant;
   /**
    * Where a use is written down, when this node keeps a trail.
@@ -80,34 +90,105 @@ function exposureAllowed(policy: string, requested: SecretExposure): boolean {
   return policy === requested;
 }
 
-function resolve(
-  deps: SecretBrokerDeps,
-  request: SecretUseRequest,
-): { ok: true; metadata: SecretMetadata; value: string } | SecretDenial {
+type Resolved = { ok: true; metadata: SecretMetadata; value: string } | SecretDenial;
+
+/** Write the use down, by name and consumer, and answer with the value. */
+function used(deps: SecretBrokerDeps, request: SecretUseRequest, metadata: SecretMetadata, value: string): Resolved {
+  deps.audit?.({
+    summary: `dùng secret “${request.name}” cho ${request.consumer} qua ${request.exposure}`,
+    ref: request.name,
+  });
+  return { ok: true, metadata, value };
+}
+
+const PACKAGE_CONSUMER_PREFIX = packageConsumer("");
+
+/**
+ * A package's secret belongs to the source it was given to (`package-ownership.ts`). Answers with the value kept for the
+ * installed source, or a refusal; undefined when the value under the name is that source's and the ordinary rules apply.
+ */
+function packageSecret(deps: SecretBrokerDeps, request: SecretUseRequest, consumer: string): Resolved | undefined {
+  if (!consumer.startsWith(PACKAGE_CONSUMER_PREFIX)) return undefined;
+  const notAllowed: SecretDenial = {
+    ok: false,
+    code: "CONSUMER_NOT_ALLOWED",
+    message: `“${request.name}” không cho phép ${consumer} dùng nó.`,
+  };
+  if (deps.nodeId === undefined) return notAllowed;
+  const packageId = consumer.slice(PACKAGE_CONSUMER_PREFIX.length);
+  const input = { principalId: deps.principalId, packageId, name: request.name };
+  const choice = choosePackageSecret({ db: deps.db, nodeId: deps.nodeId }, input);
+  if (choice.use === "live") return undefined;
+  if (choice.use === "none") {
+    // Nothing of this package's under the name at all: the ordinary rules say what is wrong.
+    return choice.otherSource ? notAllowed : undefined;
+  }
+  const metadata = getSecretMetadata(deps.db, deps.principalId, request.name);
+  const value = keptPackageSecretValue(deps.db, { ...input, source: choice.source });
+  if (metadata === undefined || value === undefined) return notAllowed;
+  if (!exposureAllowed(choice.injectionPolicy, request.exposure)) {
+    return {
+      ok: false,
+      code: "EXPOSURE_NOT_ALLOWED",
+      message: `“${request.name}” chỉ cho phép ${choice.injectionPolicy}, không cho phép ${request.exposure}.`,
+    };
+  }
+  return used(deps, request, { ...metadata, allowedConsumers: [consumer], injectionPolicy: choice.injectionPolicy as SecretMetadata["injectionPolicy"] }, value);
+}
+
+/** What the recorded consumers and injection policy refuse, or undefined when they allow this use. */
+function ruleDenial(name: string, metadata: SecretMetadata, consumer: string, exposure: SecretExposure): SecretDenial | undefined {
+  // An empty list means nobody recorded a consumer, which is how every secret stored before this existed looks. It
+  // is treated as unrestricted rather than as "nobody may use it": a rule that quietly disables existing secrets
+  // would be discovered as an outage rather than as a policy.
+  if (metadata.allowedConsumers.length > 0 && !metadata.allowedConsumers.includes(consumer)) {
+    return {
+      ok: false,
+      code: "CONSUMER_NOT_ALLOWED",
+      message: `“${name}” không cho phép ${consumer === "" ? "consumer không tên" : consumer} dùng nó.`,
+    };
+  }
+  if (!exposureAllowed(metadata.injectionPolicy, exposure)) {
+    return {
+      ok: false,
+      code: "EXPOSURE_NOT_ALLOWED",
+      message: `“${name}” chỉ cho phép ${metadata.injectionPolicy}, không cho phép ${exposure}.`,
+    };
+  }
+  return undefined;
+}
+
+/**
+ * Whether a stored secret would be refused to this consumer, decided from the records alone: no value is read. How the
+ * consumer receives it follows from what it is: a command in its environment, a package's service as a request header.
+ */
+export function refusesConsumer(
+  deps: Pick<SecretBrokerDeps, "db" | "principalId" | "nodeId">,
+  name: string,
+  consumer: string,
+): boolean {
+  const ofPackage = consumer.startsWith(PACKAGE_CONSUMER_PREFIX);
+  const exposure: SecretExposure = consumer.startsWith("command:") ? "process-env" : ofPackage ? "http-header" : "tool-only";
+  if (ofPackage && deps.nodeId !== undefined) {
+    const packageId = consumer.slice(PACKAGE_CONSUMER_PREFIX.length);
+    const choice = choosePackageSecret({ db: deps.db, nodeId: deps.nodeId }, { principalId: deps.principalId, packageId, name });
+    if (choice.use === "kept") return !exposureAllowed(choice.injectionPolicy, exposure);
+    if (choice.use === "none" && choice.otherSource) return true;
+  }
+  const metadata = getSecretMetadata(deps.db, deps.principalId, name);
+  return metadata === undefined || ruleDenial(name, metadata, consumer, exposure) !== undefined;
+}
+
+function resolve(deps: SecretBrokerDeps, request: SecretUseRequest): Resolved {
+  const ofPackage = packageSecret(deps, request, request.consumer.trim());
+  if (ofPackage !== undefined) return ofPackage;
   const metadata = getSecretMetadata(deps.db, deps.principalId, request.name);
   if (metadata === undefined) {
     return { ok: false, code: "SECRET_NOT_FOUND", message: `Clark chưa có khóa “${request.name}”.` };
   }
 
-  // An empty list means nobody recorded a consumer, which is how every secret stored before this existed looks. It
-  // is treated as unrestricted rather than as "nobody may use it": a rule that quietly disables existing secrets
-  // would be discovered as an outage rather than as a policy.
-  const consumer = request.consumer.trim();
-  if (metadata.allowedConsumers.length > 0 && !metadata.allowedConsumers.includes(consumer)) {
-    return {
-      ok: false,
-      code: "CONSUMER_NOT_ALLOWED",
-      message: `“${request.name}” không cho phép ${consumer === "" ? "consumer không tên" : consumer} dùng nó.`,
-    };
-  }
-
-  if (!exposureAllowed(metadata.injectionPolicy, request.exposure)) {
-    return {
-      ok: false,
-      code: "EXPOSURE_NOT_ALLOWED",
-      message: `“${request.name}” chỉ cho phép ${metadata.injectionPolicy}, không cho phép ${request.exposure}.`,
-    };
-  }
+  const denied = ruleDenial(request.name, metadata, request.consumer.trim(), request.exposure);
+  if (denied !== undefined) return denied;
 
   // No silent downgrade: a row that names a backend this build does not have is reported, not read from the node
   // store instead.
@@ -121,11 +202,7 @@ function resolve(
   }
 
   markSecretUsed(deps.db, deps.principalId, request.name, deps.now());
-  deps.audit?.({
-    summary: `dùng secret “${request.name}” cho ${request.consumer} qua ${request.exposure}`,
-    ref: request.name,
-  });
-  return { ok: true, metadata, value };
+  return used(deps, request, metadata, value);
 }
 
 export interface SecretBroker {
@@ -163,6 +240,9 @@ export function createSecretBroker(deps: SecretBrokerDeps): SecretBroker {
       return { ok: true, result: use(found.value, found.metadata) };
     },
     environmentFor: (request, variable) => {
+      // Checked here, where every path that injects a secret comes through, before the value is read.
+      const refused = secretEnvVarRefusal(variable);
+      if (refused !== undefined) return { ok: false, code: "ENV_VAR_NOT_ALLOWED", message: refused };
       const found = resolve(deps, { ...request, exposure: "process-env" });
       if (!found.ok) return found;
       return { ok: true, env: { [variable]: found.value } };
@@ -173,6 +253,33 @@ export function createSecretBroker(deps: SecretBrokerDeps): SecretBroker {
       return { ok: true, headers: { [header]: found.value } };
     },
   };
+}
+
+/** The node owner's broker, with every use written to the node's trail by name and consumer. */
+export function nodeSecretBroker(input: {
+  db: SecretBrokerDeps["db"];
+  principalId: string;
+  nodeId: string;
+  newId: (prefix: string) => string;
+  now?: () => Instant;
+}): SecretBroker {
+  const now = input.now ?? ((): Instant => new Date().toISOString() as Instant);
+  return createSecretBroker({
+    db: input.db,
+    principalId: input.principalId,
+    now,
+    audit: (event) =>
+      appendAuditEvent(input.db, {
+        auditId: input.newId("audit"),
+        principalId: input.principalId,
+        nodeId: input.nodeId,
+        kind: "secret-use",
+        summary: event.summary,
+        outcome: "done",
+        ref: event.ref,
+        at: now(),
+      }),
+  });
 }
 
 /**

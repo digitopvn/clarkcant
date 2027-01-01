@@ -1,5 +1,7 @@
 import {
   type AutomationSchedule,
+  type CalendarSchedule,
+  type ExecutionEnvelope,
   type CapabilityRef,
   type Instant,
   type IntentAction,
@@ -11,7 +13,12 @@ import {
   type TaskRecord,
   SIGNAL_PAYLOAD_MAX_BYTES,
   automationScheduleSchema,
+  envelopeWidening,
+  type DeliveryOutcome,
+  type DeliveryTarget,
+  executionEnvelopeSchema,
   intentActionSchema,
+  parseCalendarRule,
   matchConditionSchema,
   persistentIntentSchema,
   signalInputSchema,
@@ -39,6 +46,8 @@ import {
   transaction,
 } from "@clarkcant/storage";
 
+import { UNRESOLVED, actionEnvelope, intentEnvelope } from "./automation-envelope.ts";
+import { nextCalendarFire } from "./calendar-schedule.ts";
 import { listCapabilitySummaries } from "./capability-registry.ts";
 import { advanceResolving, applyTaskEvent, cancelTask, createTask, type TaskServiceDeps } from "./task-service.ts";
 
@@ -252,12 +261,30 @@ export function timerProvenance({ localProjectRevision }: PersistentIntent): Sig
  * one — never a burst of every slot it slept through.
  */
 export function nextTimerSlot(schedule: AutomationSchedule, scheduledAt: Instant, now: Instant): Instant | undefined {
+  if ("calendar" in schedule) {
+    return nextCalendarFire(schedule.calendar, Date.parse(now) > Date.parse(scheduledAt) ? now : scheduledAt);
+  }
   if (!("everyMinutes" in schedule)) return undefined;
   const step = schedule.everyMinutes * 60_000;
   const from = Date.parse(scheduledAt);
   const current = Date.parse(now);
   const skipped = Math.max(1, Math.floor((current - from) / step) + 1);
   return new Date(from + skipped * step).toISOString() as Instant;
+}
+
+/** How late a calendar time may still fire when its schedule skips missed times: a busy node, not a stopped one. */
+export const MISFIRE_GRACE_MS = 5 * 60_000;
+
+/** The newest slot from `due` up to `now` that is no more than the grace late, if there is one. */
+function latestOnTime(schedule: CalendarSchedule, due: Instant, now: Instant): Instant | undefined {
+  const from = Math.max(Date.parse(due), Date.parse(now) - MISFIRE_GRACE_MS) - 1;
+  let latest: Instant | undefined;
+  let slot = nextCalendarFire(schedule, new Date(from).toISOString() as Instant);
+  while (slot !== undefined && Date.parse(slot) <= Date.parse(now)) {
+    latest = slot;
+    slot = nextCalendarFire(schedule, slot);
+  }
+  return latest;
 }
 
 /**
@@ -270,26 +297,31 @@ export function fireDueTimers(deps: TaskServiceDeps): { fired: string[] } {
   const now = deps.now();
   const fired: string[] = [];
   for (const intent of dueTimerIntents(deps.db, now)) {
-    const scheduledAt = intent.nextFireAt;
-    if (scheduledAt === undefined || intent.schedule === undefined) continue;
-    const signal: Signal = signalSchema.parse({
-      source: { kind: "timer", sourceId: `timer:${intent.intentId}` },
-      topic: TIMER_TOPIC,
-      subject: { type: "automation", id: intent.intentId },
-      payload: { scheduledAt },
-      occurredAt: scheduledAt,
-      dedupeKey: `timer:${intent.intentId}:${scheduledAt}`,
-      provenance: timerProvenance(intent),
-      signalId: deps.newId("sig"),
-      receivedAt: now,
-    });
-    const next = nextTimerSlot(intent.schedule, scheduledAt, now);
+    const due = intent.nextFireAt;
+    if (due === undefined || intent.schedule === undefined) continue;
+    // A skipping calendar fires the latest time still on time, not the oldest one it slept through.
+    const scheduledAt = "calendar" in intent.schedule && intent.schedule.calendar.misfire === "skip"
+      ? latestOnTime(intent.schedule.calendar, due, now)
+      : due;
+    const next = nextTimerSlot(intent.schedule, due, now);
     transaction(deps.db, () => {
-      recordSignalDelivery(deps.db, signal);
+      if (scheduledAt !== undefined) {
+        recordSignalDelivery(deps.db, signalSchema.parse({
+          source: { kind: "timer", sourceId: `timer:${intent.intentId}` },
+          topic: TIMER_TOPIC,
+          subject: { type: "automation", id: intent.intentId },
+          payload: { scheduledAt },
+          occurredAt: scheduledAt,
+          dedupeKey: `timer:${intent.intentId}:${scheduledAt}`,
+          provenance: timerProvenance(intent),
+          signalId: deps.newId("sig"),
+          receivedAt: now,
+        }));
+      }
       const { nextFireAt: _fired, ...rest } = intent;
       putPersistentIntent(deps.db, { ...rest, ...(next === undefined ? {} : { nextFireAt: next }) });
     });
-    fired.push(intent.intentId);
+    if (scheduledAt !== undefined) fired.push(intent.intentId);
   }
   return { fired };
 }
@@ -315,6 +347,8 @@ export type PreparedRun =
       reason: string;
       newlyParked: boolean;
     }
+  /** The run would reach past what the request was given. It is not started. */
+  | { kind: "refused"; run: IntentRun; intent: PersistentIntent; widening: string[] }
   /** The task already moved past dispatch before a crash; there is nothing left to start. */
   | { kind: "already-started"; run: IntentRun; intent: PersistentIntent; taskId: string }
   | { kind: "skipped"; run: IntentRun; reason: string };
@@ -436,6 +470,22 @@ export function prepareIntentRun(
   if (action.kind === "remind") return { kind: "remind", run, intent, message: action.message };
 
   let task = getTask(deps.db, run.taskId);
+  // Checked on every attempt, against what the task already recorded when there is one: a retry runs that, not the
+  // request as it reads now. A task past dispatch is left alone; refusing it here could not stop what it did.
+  if (intent.envelope !== undefined && (task === undefined || ["queued", "resolving", "waiting_capability", "dispatched"].includes(task.state))) {
+    const reach = actionEnvelope(
+      deps.nodeId,
+      action.executor,
+      task?.resources ?? action.resources,
+      task?.origin?.kind === "persistent" ? task.origin.allowedCategories : action.allowedCategories,
+      task === undefined ? intent.envelope.budget : task.budget,
+    );
+    const widening = envelopeWidening(reach, intent.envelope);
+    if (widening.length > 0) {
+      if (task !== undefined) cancelTask(deps, task.taskId);
+      return { kind: "refused", run, intent, widening };
+    }
+  }
   if (task === undefined) {
     const principal: Principal = { principalId: intent.principalId, kind: "user", nodeId: deps.nodeId };
     task = createTask(deps, {
@@ -445,7 +495,18 @@ export function prepareIntentRun(
       goal: (context.trigger === undefined ? action.goal : `${action.goal}\n\n${context.trigger}`).slice(0, 4000),
       principal,
       origin: taskOrigin(intent, run, action, context.sourceRef),
+      // Kept as the person named them; the dispatcher follows and checks them again when the work starts.
       resources: action.resources,
+      // The dispatcher stops a worker that reaches its task's budget. A peer's run carries its limit in the grant.
+      ...(intent.envelope?.budget === undefined || action.executor !== undefined
+        ? {}
+        : {
+            budget: {
+              ...(intent.envelope.budget.maxWallClockMs === undefined ? {} : { maxWallClockMs: intent.envelope.budget.maxWallClockMs }),
+              ...(intent.envelope.budget.maxTokens === undefined ? {} : { maxTokens: intent.envelope.budget.maxTokens }),
+              maxDelegationDepth: 0,
+            },
+          }),
     });
   }
 
@@ -568,11 +629,42 @@ export interface AutomationInput {
   do: IntentAction;
   schedule?: AutomationSchedule;
   allowSelfTriggered?: boolean;
+  /** The longest one run of a task this node runs may take. Set only here; an edit keeps it. */
+  maxWallClockMs?: number;
+  /**
+   * External channels told how each run ended. Set only here, never by an edit. The caller has already established that
+   * the owner asked for it: naming a channel puts it, and the `communication` effect, in the envelope.
+   */
+  channelDelivery?: Extract<DeliveryTarget, { kind: "channel" }>[];
+  /**
+   * Which routine outcomes still leave an inbox entry, when the owner narrowed it. Absent, all of them do; failures and
+   * anything waiting for the person always do. Set only here, never by an edit.
+   */
+  inboxDelivery?: DeliveryOutcome[];
 }
 
 export type AutomationResult = { ok: true; intent: PersistentIntent } | { ok: false; code: string; message: string };
 
+/** A folder that cannot be followed, or whose real path is too long to keep, cannot be held to anything later. */
+function envelopeProblem(envelope: ExecutionEnvelope): string | undefined {
+  if (envelope.resources?.some((resource) => resource.path.startsWith(UNRESOLVED))) {
+    return "a folder is a link that leads nowhere; name a folder that exists";
+  }
+  return executionEnvelopeSchema.safeParse(envelope).success ? undefined : "a folder's real path is too long to keep";
+}
+
+/** INTERVAL counts from the start, so a rule that skips periods keeps the date it was set up as that start. */
+function anchored(schedule: AutomationSchedule, now: Instant): AutomationSchedule {
+  if (!("calendar" in schedule) || schedule.calendar.startAt !== undefined) return schedule;
+  const rule = parseCalendarRule(schedule.calendar.rrule);
+  return typeof rule === "string" || rule.interval === 1 ? schedule : { calendar: { ...schedule.calendar, startAt: now } };
+}
+
 function firstFire(schedule: AutomationSchedule, now: Instant): { ok: true; at: Instant } | { ok: false; message: string } {
+  if ("calendar" in schedule) {
+    const at = nextCalendarFire(schedule.calendar, now);
+    return at === undefined ? { ok: false, message: "that calendar schedule has no time left to fire" } : { ok: true, at };
+  }
   if ("at" in schedule) {
     if (Date.parse(schedule.at) <= Date.parse(now)) return { ok: false, message: `${schedule.at} has already passed` };
     return { ok: true, at: schedule.at };
@@ -599,10 +691,12 @@ export function createAutomation(
   }
   const now = deps.now();
   let nextFireAt: Instant | undefined;
+  let kept: AutomationSchedule | undefined;
   if (input.schedule !== undefined) {
     const schedule = automationScheduleSchema.safeParse(input.schedule);
     if (!schedule.success) return { ok: false, code: "AUTOMATION_INVALID", message: schedule.error.issues[0]?.message ?? "the schedule is not valid" };
-    const first = firstFire(schedule.data, now);
+    kept = anchored(schedule.data, now);
+    const first = firstFire(kept, now);
     if (!first.ok) return { ok: false, code: "AUTOMATION_INVALID", message: first.message };
     nextFireAt = first.at;
   } else if (input.topic === undefined) {
@@ -618,7 +712,7 @@ export function createAutomation(
     do: input.do,
     ...(input.localProjectRequest ? { localProjectRequest: input.localProjectRequest } : {}),
     ...(input.namedProject ? { namedProject: input.namedProject } : {}),
-    ...(input.schedule === undefined ? {} : { schedule: input.schedule }),
+    ...(kept === undefined ? {} : { schedule: kept }),
     state: "active",
     allowSelfTriggered: input.allowSelfTriggered ?? false,
     revision: 0,
@@ -634,8 +728,33 @@ export function createAutomation(
       message: parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; "),
     };
   }
-  putPersistentIntent(deps.db, parsed.data);
-  return { ok: true, intent: parsed.data };
+  // Derived after validation, so only a well-formed action is ever looked up on disk.
+  const limit = input.maxWallClockMs;
+  if (limit !== undefined && (parsed.data.do.kind !== "task" || parsed.data.do.executor !== undefined)) {
+    return { ok: false, code: "AUTOMATION_INVALID", message: "a time limit per run is kept here only for a task this node runs" };
+  }
+  const reach = intentEnvelope(deps.nodeId, parsed.data.do, limit === undefined ? undefined : { maxWallClockMs: limit });
+  const channels = input.channelDelivery ?? [];
+  const targets: DeliveryTarget[] = [
+    ...(input.inboxDelivery === undefined ? [] : [{ kind: "inbox" as const, on: input.inboxDelivery }]),
+    // The words a channel is sent are the ones set here: an edit of the summary does not reach the channel.
+    ...channels.map((target) => ({ ...target, label: parsed.data.summary.slice(0, 200) })),
+  ];
+  const envelope: ExecutionEnvelope = {
+    ...reach,
+    ...(channels.length === 0
+      ? {}
+      : {
+          connections: [...new Set(channels.map((target) => target.connectionId))],
+          allowedEffects: [...new Set<ExecutionEnvelope["allowedEffects"][number]>([...reach.allowedEffects, "communication"])],
+        }),
+    ...(targets.length === 0 ? {} : { deliveryTargets: targets }),
+  };
+  const unusable = envelopeProblem(envelope);
+  if (unusable !== undefined) return { ok: false, code: "AUTOMATION_INVALID", message: unusable };
+  const intent: PersistentIntent = { ...parsed.data, envelope };
+  putPersistentIntent(deps.db, intent);
+  return { ok: true, intent };
 }
 
 export interface AutomationChange {
@@ -647,6 +766,8 @@ export interface AutomationChange {
   do?: IntentAction;
   schedule?: AutomationSchedule;
   allowSelfTriggered?: boolean;
+  /** What reaches the inbox from now on; `everything` lifts a narrowing. The caller has checked the owner asked. */
+  inboxDelivery?: DeliveryOutcome[] | "everything";
 }
 
 /**
@@ -676,7 +797,22 @@ export function updateAutomation(
   if (change.topic !== undefined && !signalTopicSchema.safeParse(change.topic).success) {
     return { ok: false, code: "AUTOMATION_INVALID", message: "a topic is dotted lower-case words, such as github.issue.labeled" };
   }
-  const schedule = change.schedule ?? existing.schedule;
+  if (change.do !== undefined && existing.envelope !== undefined) {
+    // `communication` added for the host's own channel messages is not the action's to take up.
+    const bound =
+      existing.envelope.deliveryTargets === undefined
+        ? existing.envelope
+        : { ...existing.envelope, allowedEffects: existing.do.kind === "task" ? existing.do.allowedCategories : [] };
+    const widening = envelopeWidening(intentEnvelope(deps.nodeId, change.do, existing.envelope.budget), bound);
+    if (widening.length > 0) {
+      return {
+        ok: false,
+        code: "AUTOMATION_WIDENING",
+        message: `that would add ${widening.join(", ")}; remove this automation and set up a new one to give it more`,
+      };
+    }
+  }
+  const schedule = change.schedule === undefined ? existing.schedule : anchored(change.schedule, now);
   const state = change.state ?? existing.state;
   let nextFireAt = existing.nextFireAt;
   if (schedule !== undefined && state === "active") {
@@ -689,14 +825,27 @@ export function updateAutomation(
       nextFireAt = first.at;
     }
   }
-  // The summary is only a label. Other edits revoke previously fired slots, even within the same clock tick.
+  let envelope = existing.envelope;
+  if (change.inboxDelivery !== undefined) {
+    if (envelope === undefined) {
+      return { ok: false, code: "AUTOMATION_INVALID", message: "it was set up before results could be narrowed; remove it and set it up again" };
+    }
+    const { deliveryTargets, ...bare } = envelope;
+    const targets: DeliveryTarget[] = [
+      ...(change.inboxDelivery === "everything" ? [] : [{ kind: "inbox" as const, on: change.inboxDelivery }]),
+      ...(deliveryTargets ?? []).filter((target) => target.kind !== "inbox"),
+    ];
+    envelope = targets.length === 0 ? bare : { ...bare, deliveryTargets: targets };
+  }
+  // The summary and the inbox choice change nothing about what runs. Other edits revoke previously fired slots, even within the same clock tick.
   const { nextFireAt: _previous, schedule: _schedule, localProjectRequest: previousRequest, ...rest } = existing;
-  const rename = Object.keys(change).every((key) => key === "summary");
+  const rename = Object.keys(change).every((key) => key === "summary" || key === "inboxDelivery");
   const request = rename ? previousRequest : change.localProjectRequest;
   const editedProject = schedule !== undefined && !rename && (previousRequest || request || existing.localProjectRevision !== undefined);
   const candidate: PersistentIntent = {
     ...rest,
     ...(request ? { localProjectRequest: request } : {}),
+    ...(envelope === undefined ? {} : { envelope }),
     ...(editedProject ? { localProjectRevision: existing.revision + 1 } : {}),
     ...(change.summary === undefined ? {} : { summary: change.summary }),
     when: { topic: schedule !== undefined ? TIMER_TOPIC : (change.topic ?? existing.when.topic) },

@@ -8,12 +8,14 @@ import {
   type ReferenceBlock,
   SKILL_TOKEN_PREFIX,
   composerReferencesSchema,
+  nowInstant,
   referenceBlockSchema,
   referenceToken,
 } from "@clarkcant/contracts";
 import type { PiSkill, PiSkillBody } from "@clarkcant/pi-adapter";
 import { type Database, getConversation, getNotification, getProject, latestMessages, messageById } from "@clarkcant/storage";
 
+import { preferredAppIntentLocale } from "./app-intents.ts";
 import { isWithinRoot } from "./path-roots.ts";
 import { type ProjectFinderDeps, relativePaths, verifyProject } from "./project-finder.ts";
 import type { ServiceHost } from "./service-host.ts";
@@ -36,6 +38,8 @@ import { type WorkView, nodeWork } from "./work-supervisor.ts";
 export interface SkillCatalog {
   list(): Promise<readonly PiSkill[]>;
   body(name: string, revision: string): Promise<PiSkillBody>;
+  /** The skill's own file, for keeping revisions of it. */
+  source?(name: string): Promise<string | undefined>;
 }
 
 export interface ReferenceServices {
@@ -52,14 +56,31 @@ export type ReferenceResolution = { ok: true; blocks: ReferenceBlock[] } | { ok:
 /** How much skill text one turn may carry, across every skill it names. */
 export const SKILL_BRIEF_BUDGET_CHARS = 32_000;
 
-const WORK_STATE: Record<WorkView["state"], string> = {
-  queued: "đang chờ",
-  running: "đang chạy",
-  done: "đã xong",
-  failed: "thất bại",
-  stopped: "đã dừng",
-  interrupted: "bị gián đoạn",
+type Locale = "vi" | "en";
+type Words = Record<Locale, string>;
+
+export const WORK_STATE: Record<WorkView["state"], Words> = {
+  queued: { vi: "đang chờ", en: "waiting" },
+  running: { vi: "đang chạy", en: "running" },
+  done: { vi: "đã xong", en: "done" },
+  failed: { vi: "thất bại", en: "failed" },
+  stopped: { vi: "đã dừng", en: "stopped" },
+  interrupted: { vi: "bị gián đoạn", en: "interrupted" },
 };
+
+export const SERVICE_STATE = {
+  running: { vi: "đang chạy", en: "running" },
+  failed: { vi: "đang lỗi", en: "failing" },
+  idle: { vi: "chưa chạy", en: "not running" },
+} satisfies Record<string, Words>;
+
+/** The language the person reads, for the words a refusal or a row's note is said in. */
+export function referenceLocale(services: ReferenceServices): Locale {
+  return preferredAppIntentLocale(
+    { db: services.runtime.db, now: () => nowInstant() },
+    services.runtime.identity.ownerPrincipalId,
+  );
+}
 
 /**
  * Check the references a message carries, in the order they were given.
@@ -75,7 +96,12 @@ export async function resolveComposerReferences(
   if (input.value === undefined) return { ok: true, blocks: [] };
   const parsed = composerReferencesSchema.safeParse(input.value);
   if (!parsed.success) {
-    return { ok: false, message: "Tham chiếu trong tin nhắn không đúng dạng: cần { version: 1, items } với tối đa 8 mục." };
+    return {
+      ok: false,
+      message: referenceLocale(services) === "en"
+        ? "The references in this message could not be read. Remove them and add up to 8 again."
+        : "Tham chiếu trong tin nhắn không đúng dạng. Bỏ chúng đi rồi thêm lại, tối đa 8 mục.",
+    };
   }
 
   const blocks: ReferenceBlock[] = [];
@@ -117,6 +143,8 @@ async function checkReference(
   reference: ComposerReference,
 ): Promise<{ ok: true; block: ReferenceBlock } | { ok: false; message: string }> {
   const token = referenceToken(reference);
+  const locale = referenceLocale(services);
+  const say = (vi: string, en: string): string => (locale === "vi" ? vi : en);
   const refuse = (sentence: string) => ({ ok: false as const, message: `${token}: ${sentence}` });
   const accept = (note?: string) => ({
     ok: true as const,
@@ -127,42 +155,42 @@ async function checkReference(
     case "skill": {
       const skills = services.skills === undefined ? [] : await services.skills.list();
       const skill = skills.find((candidate) => candidate.name === reference.skillId && candidate.source === reference.source);
-      if (skill === undefined) return refuse("kỹ năng này không còn trên máy này. Bỏ nó khỏi tin nhắn rồi gửi lại.");
+      if (skill === undefined) return refuse(say("kỹ năng này không còn trên máy này. Bỏ nó khỏi tin nhắn rồi gửi lại.", "this skill is no longer on this computer. Remove it from the message and send again."));
       if (skill.revision !== reference.revision) {
-        return refuse("kỹ năng này đã được sửa sau khi bạn chọn. Chọn lại để dùng bản mới.");
+        return refuse(say("kỹ năng này đã được sửa sau khi bạn chọn. Chọn lại để dùng bản mới.", "this skill changed after you chose it. Choose it again to use the new version."));
       }
       return accept();
     }
     case "project": {
-      const project = checkProject(services.projects, reference.projectId);
+      const project = checkProject(services.projects, reference.projectId, locale);
       return project.ok ? accept(project.kind) : refuse(project.sentence);
     }
     case "file":
     case "folder": {
-      const project = checkProject(services.projects, reference.projectId);
+      const project = checkProject(services.projects, reference.projectId, locale);
       if (!project.ok) return refuse(project.sentence);
-      const inside = insideProject(project.path, reference.path);
+      const inside = insideProject(project.path, reference.path, locale);
       if (!inside.ok) return refuse(inside.sentence);
-      if (reference.kind === "file" && !inside.isFile) return refuse("đây không còn là một tệp.");
-      if (reference.kind === "folder" && !inside.isDirectory) return refuse("đây không còn là một thư mục.");
+      if (reference.kind === "file" && !inside.isFile) return refuse(say("đây không còn là một tệp.", "this is no longer a file."));
+      if (reference.kind === "folder" && !inside.isDirectory) return refuse(say("đây không còn là một thư mục.", "this is no longer a folder."));
       return accept(reference.kind === "file" ? describeSize(inside.size) : undefined);
     }
     case "mcp-server": {
       const service = services.serviceHost?.status().find((entry) => entry.key === reference.serviceKey);
-      if (service === undefined) return refuse("dịch vụ này không còn được cài trên máy này.");
-      return accept(service.state === "running" ? "đang chạy" : service.state === "failed" ? "đang lỗi" : "chưa chạy");
+      if (service === undefined) return refuse(say("dịch vụ này không còn được cài trên máy này.", "this service is no longer installed on this computer."));
+      return accept(SERVICE_STATE[service.state === "running" || service.state === "failed" ? service.state : "idle"][locale]);
     }
     case "conversation":
       return getConversation(services.runtime.db, reference.conversationId) === undefined
-        ? refuse("hội thoại này không còn tồn tại.")
+        ? refuse(say("hội thoại này không còn tồn tại.", "this conversation no longer exists."))
         : accept();
     case "background-work": {
       const work = (services.work ?? defaultWork)().find((entry) => entry.workId === reference.workId);
-      return work === undefined ? refuse("việc này không còn trong danh sách việc nền.") : accept(WORK_STATE[work.state]);
+      return work === undefined ? refuse(say("việc này không còn trong danh sách việc nền.", "this work is no longer in the background list.")) : accept(WORK_STATE[work.state][locale]);
     }
     case "notice": {
       const found = getNotification(services.runtime.db, services.runtime.identity.ownerPrincipalId, reference.noticeId);
-      return found === undefined || found.dismissed ? refuse("thông báo này đã được ẩn hoặc không còn.") : accept(found.notice.title);
+      return found === undefined || found.dismissed ? refuse(say("thông báo này đã được ẩn hoặc không còn.", "this notice was dismissed or is gone.")) : accept(found.notice.title);
     }
   }
 }
@@ -171,7 +199,12 @@ function defaultWork(): readonly WorkView[] {
   return nodeWork().list({ includeFinished: true });
 }
 
-const PROJECT_KIND: Record<string, string> = { code: "mã nguồn", docs: "tài liệu", media: "media", generic: "thư mục" };
+export const PROJECT_KIND: Record<string, Words> = {
+  code: { vi: "mã nguồn", en: "code" },
+  docs: { vi: "tài liệu", en: "documents" },
+  media: { vi: "media", en: "media" },
+  generic: { vi: "thư mục", en: "folder" },
+};
 
 /**
  * A project a reference may point into. A lease held by another writer does not refuse it: naming a directory is not
@@ -180,23 +213,26 @@ const PROJECT_KIND: Record<string, string> = { code: "mã nguồn", docs: "tài 
 export function checkProject(
   deps: ProjectFinderDeps,
   projectId: string,
+  locale: Locale = "vi",
 ): { ok: true; path: string; kind: string } | { ok: false; sentence: string } {
+  const say = (vi: string, en: string): string => (locale === "vi" ? vi : en);
+  const kindOf = (kind: string): string => (PROJECT_KIND[kind] ?? PROJECT_KIND.generic!)[locale];
   const verified = verifyProject(deps, projectId);
-  if (verified.ok) return { ok: true, path: verified.project.path, kind: PROJECT_KIND[verified.project.kind] ?? "thư mục" };
+  if (verified.ok) return { ok: true, path: verified.project.path, kind: kindOf(verified.project.kind) };
   switch (verified.code) {
     case "LEASED": {
       // Reported only after the project was found inside an approved root and on disk, so those checks already hold.
       const project = getProject(deps.db, projectId);
       return project === undefined
-        ? { ok: false, sentence: "dự án này không còn trong danh sách của máy này." }
-        : { ok: true, path: project.path, kind: PROJECT_KIND[project.kind] ?? "thư mục" };
+        ? { ok: false, sentence: say("dự án này không còn trong danh sách của máy này.", "this project is no longer on this computer's list.") }
+        : { ok: true, path: project.path, kind: kindOf(project.kind) };
     }
     case "PROJECT_UNKNOWN":
-      return { ok: false, sentence: "dự án này không còn trong danh sách của máy này." };
+      return { ok: false, sentence: say("dự án này không còn trong danh sách của máy này.", "this project is no longer on this computer's list.") };
     case "OUTSIDE_APPROVED_ROOTS":
-      return { ok: false, sentence: "dự án này không còn nằm trong thư mục được phép." };
+      return { ok: false, sentence: say("dự án này không còn nằm trong thư mục được phép.", "this project is no longer inside an approved folder.") };
     case "PATH_MISSING":
-      return { ok: false, sentence: "thư mục của dự án này không còn trên đĩa." };
+      return { ok: false, sentence: say("thư mục của dự án này không còn trên đĩa.", "this project's folder is no longer on disk.") };
   }
 }
 
@@ -210,23 +246,25 @@ export function checkProject(
 export function insideProject(
   projectPath: string,
   relativePath: string,
+  locale: Locale = "vi",
 ):
   | { ok: true; realPath: string; isFile: boolean; isDirectory: boolean; size: number }
   | { ok: false; sentence: string } {
+  const gone = locale === "vi" ? "không còn tồn tại." : "no longer exists.";
   let projectReal: string;
   let targetReal: string;
   try {
     projectReal = realpathSync(projectPath);
     targetReal = realpathSync(join(projectPath, ...relativePath.split("/")));
   } catch {
-    return { ok: false, sentence: "không còn tồn tại." };
+    return { ok: false, sentence: gone };
   }
-  if (!isWithinRoot(projectReal, targetReal)) return { ok: false, sentence: "trỏ ra ngoài dự án của nó." };
+  if (!isWithinRoot(projectReal, targetReal)) return { ok: false, sentence: locale === "vi" ? "trỏ ra ngoài dự án của nó." : "points outside its project." };
   try {
     const stat = statSync(targetReal);
     return { ok: true, realPath: targetReal, isFile: stat.isFile(), isDirectory: stat.isDirectory(), size: stat.size };
   } catch {
-    return { ok: false, sentence: "không còn tồn tại." };
+    return { ok: false, sentence: gone };
   }
 }
 
@@ -351,6 +389,10 @@ export async function referenceBrief(input: {
           lines.push(`- Kỹ năng ${referenceToken(reference)}: đã thay đổi hoặc bị gỡ sau khi gửi, nên không được chèn.`);
           break;
         }
+        if (remaining <= 0) {
+          lines.push(`- Kỹ năng ${referenceToken(reference)}: không còn chỗ trong lượt này, nên không được chèn.`);
+          break;
+        }
         const text = body.body.length <= remaining ? body.body : `${body.body.slice(0, Math.max(0, remaining))}\n[…đã cắt bớt]`;
         remaining -= Math.min(body.body.length, remaining);
         lines.push(`- Kỹ năng ${referenceToken(reference)}: làm theo chỉ dẫn trong khối <skill> bên dưới cho yêu cầu này.`);
@@ -432,6 +474,8 @@ function subjectPointer(notice: Notice): string | undefined {
       return `task taskId ${subject.taskId}${subject.conversationId === undefined ? "" : ` trong hội thoại conversationId ${subject.conversationId}`}`;
     case "package":
       return `gói packageId ${subject.packageId}${subject.version === undefined ? "" : `, phiên bản ${subject.version}`}`;
+    case "package-parts":
+      return `phần mới của gói packageId ${subject.packageId}, phiên bản ${subject.version}`;
     case "pi-update":
       return `bản ${subject.version} của ${subject.packageName}`;
     case "peer":

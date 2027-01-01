@@ -28,7 +28,7 @@ const words = (list: string) => new Set(list.split(/\s+/u).filter(Boolean));
 const AROUND = words(`
   please clark hey hi ok okay thanks thank you a an the of its it me us my our i we need needs want like would could can will now just only both
   and then also plus one two three four few some several couple bunch nice good new latest public main project from on at as well too again
-  oi giup gium ho dum minh toi em anh chi ban cau voi va cung cac nhung mot hai ba bon vai may so it cai tam buc chiec cua du an cong khai
+  oi giup gium ho dum minh toi tui em anh chi ban cau voi va cung cac nhung mot hai ba bon vai may so it cai tam buc chiec cua du an cong khai
   nhe nha nhen a nay di luon roi xong sau do can muon xin lam on cam dep moi ngay bay gio ca lan thoi them nua lai tren tu
 `);
 const ACTIONS = words("take capture grab get snap shoot chup lay");
@@ -53,11 +53,11 @@ const PHRASES: readonly [RegExp, string][] = [
   [/\bscreen ?shot\b|\b(?:picture|photo|image|shot)\b|\bman hinh\b|\bhinh(?: anh)?\b/gu, " _picture "],
 ];
 
-const HELP = "(?:please|clark|hey|hi|ok|giup minh|giup toi|giup em|giup|hay)";
+const HELP = "(?:please|clark|hey|hi|ok|giup minh|giup toi|giup tui|giup em|giup|hay)";
 const UPDATE = "(?:cap nhat|lam moi|update|refresh)(?: lai)?(?: (?:the|all|cac|may|nhung|het))*";
 const SHOTS = "(?:_picture(?: chup)?(?: man hinh)?|(?:hinh|anh)(?: anh)?(?: chup)?(?: man hinh)?|(?:screen ?)?shots|pictures|photos|images)";
 const PAGE = "(?: (?:trang chu|trang gia|home ?page|pricing page))?";
-const TAIL = "(?: (?:di|nhe|nha|voi|giup|giup minh|please))*[ .!]*$";
+const TAIL = "(?: (?:di|nhe|nha|voi|giup|giup minh|giup tui|please))*[ .!]*$";
 
 /**
  * “Cập nhật ảnh trong README” names no page: it asks for new pictures of the public website, to go where the earlier
@@ -65,7 +65,7 @@ const TAIL = "(?: (?:di|nhe|nha|voi|giup|giup minh|please))*[ .!]*$";
  */
 function asksForNewPictures(said: string): boolean {
   const readme = "(?:the |its |our |my |file |du an |project )*(?:@(?:['’]s)? )?read ?me(?:\\.md)?";
-  const whose = "(?: (?:(?:of|for|cua)(?: the| project| du an)* @|cua (?:no|minh)))?";
+  const whose = "(?: (?:(?:of|for|cua)(?: the| project| du an)* @|cua (?:no|minh|toi|tui)))?";
   const tidy = said.replaceAll(/ {2,}/gu, " ");
   return new RegExp(`^ (?:${HELP},? )*${UPDATE} (?:${SHOTS}${PAGE} (?:in|on|of|trong|o|cua) ${readme}${whose}|${readme} ${SHOTS}${whose})${TAIL}`, "u")
     .test(tidy);
@@ -85,6 +85,8 @@ export function readCaptureWords(text: string, name: string | undefined): Captur
   }
   // “ảnh” is a picture and “anh” a person, but only somebody who writes the marks makes that difference.
   said = said.replaceAll(/(?<!\p{L})ảnh(?!\p{L})/gu, " _picture ").replaceAll(/(?<!\p{L})hãy(?!\p{L})/gu, " ");
+  // Likewise "túi" is a bag, and "tui" the person speaking.
+  said = said.replaceAll(/(?<!\p{L})túi(?!\p{L})/gu, " bag ");
   const marked = /[^\p{ASCII}]/u.test(text);
   said = " " + fold(said).replaceAll(/["'“‘]@["'”’]/gu, "@").replaceAll(/@['’]s(?![\p{L}])/gu, "@").replaceAll(/\bi['’]d like\b/gu, "i would like")
     .replaceAll(/\bwould you mind (?:taking|capturing|getting|grabbing)\b/gu, "would you take") + " ";
@@ -105,7 +107,7 @@ export function readCaptureWords(text: string, name: string | undefined): Captur
   }
   // The README, with what is done there: “to the README”, “rồi nhét vô README”, “Multix's README needs …”.
   const other = name === undefined ? "(?:[\\p{L}\\p{N}_-]+ )?" : "";
-  const file = "(?:the |its |their |our |my |file |tep |trong |project |du an |@ )*(?:project |du an )?" + other + "read ?me(?:\\.md)?(?: file)?(?: (?:of|for|cua)(?: the| project| du an)* @(?: project)?| @| cua (?:no|minh))?";
+  const file = "(?:the |its |their |our |my |file |tep |trong |project |du an |@ )*(?:project |du an )?" + other + "read ?me(?:\\.md)?(?: file)?(?: (?:of|for|cua)(?: the| project| du an)* @(?: project)?| @| cua (?:no|minh|toi|tui))?";
   const before = said;
   let readme = false;
   const place = (pattern: string) => {
@@ -116,10 +118,10 @@ export function readCaptureWords(text: string, name: string | undefined): Captur
   };
   place(`,? (?:(?:and|then|to|de|va|roi|sau do) )*(?:(?:add|put|insert|place|embed|include|use|drop|dua|them|chen|gan|nhet|bo|dat|dan|cho|lam|dung) )?(?:(?:them|it|those|chung|no|ca|luon|het) )*(?:in|into|inside|to|for|on|onto|vao|vo|cho|trong|len)(?: trong| cho)? ${file}(?= |,)`);
   place(`,? (?:va )?de (?:lam|minh hoa|cap nhat) ${file}(?= |,)`);
-  place(`^ (?:(?:please|clark|hey|giup minh|giup toi|giup) )*(?:update|illustrate|cap nhat|minh hoa) ${file} (?:with|using|bang|voi)(?= )`);
+  place(`^ (?:(?:please|clark|hey|giup minh|giup toi|giup tui|giup) )*(?:update|illustrate|cap nhat|minh hoa) ${file} (?:with|using|bang|voi)(?= )`);
   place(`^ ${file} (?:needs|need|can|dang can)(?= )`);
   // “Bỏ … trong README” takes a picture out. Page 3 and the page somebody has in front of them are no website.
-  if (/^ (?:(?:please|clark|giup minh|giup toi|giup) )*bo (?!.* (?:vao|vo) )/u.test(before)) return;
+  if (/^ (?:(?:please|clark|giup minh|giup toi|giup tui|giup) )*bo (?!.* (?:vao|vo) )/u.test(before)) return;
   if (/\b(?:trang|page)(?: so| number)? \d|\btrang nay\b/u.test(said)) return;
   // A picture somebody needs, or gets from the site, may be another picture. A screenshot, or a picture “of” the site, is not.
   const taken = /\b(?:screen ?)?shots?\b|\bman hinh\b/u.test(said);
@@ -127,7 +129,7 @@ export function readCaptureWords(text: string, name: string | undefined): Captur
   said = said.replace(/^ ((?:(?:please|clark|hey|hi|ok|can|could|would|will|you),? )*)screen ?shot (?!of )/u, " $1capture ");
   for (const [phrase, word] of PHRASES) said = said.replaceAll(phrase, word);
   // For somebody, or for the project itself. For anything else is a purpose nobody here can serve.
-  said = said.replaceAll(/ (?:for|cho) (?=(?:(?:the|project|du an|cai) )*@|(?:me|us|minh|toi|em|anh|chi)[ ,])/gu, " ");
+  said = said.replaceAll(/ (?:for|cho) (?=(?:(?:the|project|du an|cai) )*@|(?:me|us|minh|toi|tui|em|anh|chi)[ ,])/gu, " ");
   // A pause may stand between complete clauses. Any other mark could hide a second errand or an address.
   const parts = said.replaceAll(/,(?= )|\.(?= )/gu, " ").split(" ").filter(Boolean);
   const seen = new Set<string>();

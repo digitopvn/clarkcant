@@ -294,17 +294,19 @@ function start() {
 
 function mount(api) {
   let props = api.props.read();
-  const locale = () => (props.locale === "en" ? "en" : "vi");
+  // The app's language as it is now; on a host that does not say it, the one the sheet was placed with, or the browser's.
+  const locale = () => (String(api.locale?.current() || props.locale || navigator.language).toLowerCase().startsWith("vi") ? "vi" : "en");
   const t = () => TEXT[locale()];
+  // Default sheet names stay in the language the sheet was placed in: formulas name them.
+  const firstLocale = props.locale === "en" || (props.locale === undefined && locale() === "en") ? "en" : "vi";
   const filesAvailable = api.artifacts.available();
 
   applyAppearance(api.appearance.current());
   api.appearance.subscribe(applyAppearance);
-  document.documentElement.lang = locale();
 
   /* ------------------------------------------------------------ the model */
 
-  const names = readSheetNames(api.state.get().sheetNames, (index) => t().sheetName(index + 1));
+  const names = readSheetNames(api.state.get().sheetNames, (index) => TEXT[firstLocale].sheetName(index + 1));
   /** Every sheet, in tab order; `sheet` is the one on screen. */
   let book = names.map((name) => ({ name, sheet: createSheet() }));
   let current = 0;
@@ -367,14 +369,14 @@ function mount(api) {
   /* -------------------------------------------------------------- the DOM */
 
   const title = element("h2", { "data-sheet-title": "" }, String(props.title ?? ""));
-  const importButton = element("button", { type: "button", "data-sheet-import": "" }, t().import);
-  const exportCsv = element("button", { type: "button", "data-sheet-export": "csv" }, t().exportCsv);
-  const exportTsv = element("button", { type: "button", "data-sheet-export": "tsv" }, t().exportTsv);
-  const askFormat = element("button", { type: "button", "data-sheet-ask-format": "" }, t().askFormat);
-  const selectRange = element("button", { type: "button", "data-sheet-select-range": "", "aria-pressed": "false" }, t().selectRange);
-  const undoFormat = element("button", { type: "button", "data-sheet-undo-format": "", hidden: "" }, t().undoFormat);
-  const chartToggle = element("button", { type: "button", "data-sheet-chart-toggle": "", "aria-pressed": "false" }, t().chart);
-  const filterToggle = element("button", { type: "button", "data-sheet-filter-toggle": "", "aria-pressed": "false" }, t().filter);
+  const importButton = element("button", { type: "button", "data-sheet-import": "" });
+  const exportCsv = element("button", { type: "button", "data-sheet-export": "csv" });
+  const exportTsv = element("button", { type: "button", "data-sheet-export": "tsv" });
+  const askFormat = element("button", { type: "button", "data-sheet-ask-format": "" });
+  const selectRange = element("button", { type: "button", "data-sheet-select-range": "", "aria-pressed": "false" });
+  const undoFormat = element("button", { type: "button", "data-sheet-undo-format": "", hidden: "" });
+  const chartToggle = element("button", { type: "button", "data-sheet-chart-toggle": "", "aria-pressed": "false" });
+  const filterToggle = element("button", { type: "button", "data-sheet-filter-toggle": "", "aria-pressed": "false" });
   const actions = element("div", { class: "actions" });
   actions.append(filterToggle, chartToggle, importButton, exportCsv, exportTsv, askFormat, selectRange, undoFormat);
   const bar = element("header", { class: "bar" });
@@ -382,7 +384,7 @@ function mount(api) {
 
   const notice = element("p", { "data-sheet-notice": "", class: "notice", hidden: "" });
   const address = element("span", { class: "address", "data-sheet-address": "" }, "A1");
-  const formula = element("output", { class: "formula-text", "data-sheet-formula": "", "aria-label": t().formula });
+  const formula = element("output", { class: "formula-text", "data-sheet-formula": "" });
   const formulaBar = element("div", { class: "formula" });
   formulaBar.append(address, formula);
 
@@ -391,48 +393,50 @@ function mount(api) {
     class: "viewport",
     role: "grid",
     tabindex: "0",
-    "aria-label": t().grid,
     "aria-multiselectable": "true",
     "data-sheet-grid": "",
   });
   const canvas = element("div", { class: "canvas", role: "presentation" });
   const head = element("div", { class: "row head", role: "row", "aria-rowindex": "1" });
   const body = element("div", { class: "body", role: "rowgroup" });
-  const editor = element("input", { class: "editor", type: "text", "data-sheet-editor": "", hidden: "", "aria-label": t().formula });
+  const editor = element("input", { class: "editor", type: "text", "data-sheet-editor": "", hidden: "" });
   canvas.append(head, body, editor);
   viewport.append(canvas);
 
   const fillText = element("span", { class: "fill-text", "data-sheet-fill-text": "" });
-  const keepFill = element("button", { type: "button", "data-sheet-keep": "" }, t().keep);
-  const undoFillButton = element("button", { type: "button", "data-sheet-undo-fill": "" }, t().undoFill);
+  const keepFill = element("button", { type: "button", "data-sheet-keep": "" });
+  const undoFillButton = element("button", { type: "button", "data-sheet-undo-fill": "" });
   const fillBanner = element("div", { class: "fill", "data-sheet-fill": "", role: "group", hidden: "" });
   fillBanner.append(element("span", { class: "fill-dot", "aria-hidden": "true" }), fillText, keepFill, undoFillButton);
 
-  const tabList = element("div", { class: "tabs", role: "tablist", "aria-label": t().sheets });
-  const addSheetButton = element("button", { type: "button", class: "add-sheet", "data-sheet-add": "", "aria-label": t().addSheet, title: t().addSheet }, "+");
+  const tabList = element("div", { class: "tabs", role: "tablist" });
+  const addSheetButton = element("button", { type: "button", class: "add-sheet", "data-sheet-add": "" }, "+");
   const tabBar = element("div", { class: "tabbar" });
   tabBar.append(tabList, addSheetButton);
 
   const chartPanel = element("aside", { class: "chart", "data-sheet-chart": "", hidden: "" });
   const noticedText = element("p", { "data-sheet-noticed-text": "" });
-  const noticedShow = element("button", { type: "button", "data-sheet-noticed-show": "" }, t().noticedShow);
-  const noticedDismiss = element("button", { type: "button", "data-sheet-noticed-dismiss": "" }, t().noticedDismiss);
+  const noticedShow = element("button", { type: "button", "data-sheet-noticed-show": "" });
+  const noticedDismiss = element("button", { type: "button", "data-sheet-noticed-dismiss": "" });
   const noticedActions = element("div", { class: "noticed-actions" });
   noticedActions.append(noticedShow, noticedDismiss);
-  const noticedCard = element("section", { class: "noticed", "data-sheet-noticed": "", "aria-label": t().noticed, hidden: "" });
-  noticedCard.append(element("h3", {}, t().noticed), noticedText, noticedActions);
+  const noticedCard = element("section", { class: "noticed", "data-sheet-noticed": "", hidden: "" });
+  const noticedHeading = element("h3", {});
+  noticedCard.append(noticedHeading, noticedText, noticedActions);
   const side = element("div", { class: "side" });
   side.append(chartPanel, noticedCard);
 
   const filterColumn = element("select", { "data-sheet-filter-column": "" });
   const filterText = element("input", { type: "search", "data-sheet-filter-text": "", maxlength: "100" });
-  const filterClear = element("button", { type: "button", "data-sheet-filter-clear": "" }, t().filterClear);
+  const filterClear = element("button", { type: "button", "data-sheet-filter-clear": "" });
   const filterCount = element("p", { class: "filter-count", "data-sheet-filter-count": "", "aria-live": "polite" });
-  const columnLabel = element("label", {}, t().filterColumn);
-  columnLabel.append(filterColumn);
-  const textLabel = element("label", {}, t().filterText);
-  textLabel.append(filterText);
-  const filterBar = element("div", { class: "filter", "data-sheet-filter": "", role: "group", "aria-label": t().filter, hidden: "" });
+  const columnCaption = element("span", {});
+  const columnLabel = element("label", {});
+  columnLabel.append(columnCaption, filterColumn);
+  const textCaption = element("span", {});
+  const textLabel = element("label", {});
+  textLabel.append(textCaption, filterText);
+  const filterBar = element("div", { class: "filter", "data-sheet-filter": "", role: "group", hidden: "" });
   filterBar.append(columnLabel, textLabel, filterClear, filterCount);
   const gridColumn = element("div", { class: "grid-column" });
   gridColumn.append(formulaBar, viewport, tabBar);
@@ -440,6 +444,19 @@ function mount(api) {
   work.append(gridColumn, side);
 
   root.append(bar, status, notice, fillBanner, filterBar, work);
+
+  /** The fixed labels, said again whenever the app's language changes. */
+  const relabel = () => {
+    document.documentElement.lang = locale();
+    const text = t();
+    for (const [button, label] of [[importButton, text.import], [exportCsv, text.exportCsv], [exportTsv, text.exportTsv], [askFormat, text.askFormat], [selectRange, text.selectRange], [undoFormat, text.undoFormat], [chartToggle, text.chart], [keepFill, text.keep], [undoFillButton, text.undoFill], [filterToggle, text.filter], [filterClear, text.filterClear], [noticedShow, text.noticedShow], [noticedDismiss, text.noticedDismiss], [noticedHeading, text.noticed], [columnCaption, text.filterColumn], [textCaption, text.filterText]]) {
+      button.textContent = label;
+    }
+    for (const [node, label] of [[formula, text.formula], [viewport, text.grid], [editor, text.formula], [tabList, text.sheets], [addSheetButton, text.addSheet], [noticedCard, text.noticed], [filterBar, text.filter]]) {
+      node.setAttribute("aria-label", label);
+    }
+    addSheetButton.title = text.addSheet;
+  };
 
   /* --------------------------------------------------------- dimensions */
 
@@ -1557,6 +1574,16 @@ function mount(api) {
     setBusy(busy);
   });
 
+  api.locale?.subscribe(() => {
+    relabel();
+    if (status.getAttribute("data-sheet-status") === "idle") {
+      status.textContent = !filesAvailable ? t().noFiles : sheet.used().rows === 0 ? t().empty : "";
+    }
+    renderTabs();
+    render();
+    if (!loading) publish();
+  });
+
   const fit = () => api.host.resize({ height: Math.ceil(document.documentElement.scrollHeight) });
   new window.ResizeObserver(() => {
     renderGrid(false);
@@ -1564,6 +1591,7 @@ function mount(api) {
   }).observe(document.body);
 
   // Until the saved sheet is back, the buttons wait too: an import or a format must not land on a sheet still loading.
+  relabel();
   setBusy(true);
   renderTabs();
   render();

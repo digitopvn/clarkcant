@@ -228,6 +228,11 @@ canvas đều phải giữ các quy tắc sau:
   không phải bản rút gọn.
 - Điều người dùng đã đổi thì trả lại được và làm lại được (Ctrl hoặc Cmd+Z, thêm Shift để làm lại), kể cả sau khi tải lại
   trang. Chỉ trả lại thay đổi của chính màn hình này, và không bao giờ ghi đè lên điều người khác đã đổi từ lúc đó.
+- Hoàn tác bằng lời là trả lại điều người dùng vừa đổi gần nhất, trên canvas hay bên trong một bản xem ghép (một ô của
+  bảng), kể cả khi bản xem đó đã bị cuộn hay kéo khuất: điều đó được trả lại bằng chính thao tác Hoàn tác của bản xem, và
+  chỉ được nói là xong khi node đã làm xong. Bản xem thuộc cuộc trò chuyện khác và không nằm trên canvas thì được để
+  yên. Một bản xem chỉ rời khỏi canvas khi việc thêm hay dời nó đúng là việc làm
+  sau cùng. Nút của canvas và Ctrl hoặc Cmd+Z vẫn chỉ dành cho canvas.
 - Bỏ một thứ khỏi canvas thì không hỏi trước, kể cả khi bỏ tất cả: hoàn tác một lần là lấy lại hết, và thứ được lấy lại
   vẫn là chính nó, nên những gì đang chỉ tới nó vẫn chỉ đúng. Thứ nào nằm trên thứ nào cũng hoàn tác
   được: đưa một thứ ra sau, hay bấm vào một thứ đang bị che cho nó hiện ra trước, đều là một bước. Kéo rồi thả một thứ lên
@@ -501,6 +506,16 @@ Trang mở từ một node chỉ cần một thứ trước tiên: mã lấy t�
 
 Các tương tác dưới đây áp dụng khi mở chat. Giữ lịch sử, bản nháp, tệp đính kèm và lệnh dùng được khi tắt giọng nói. Mở chat để tiếp tục cùng công việc mà không lặp lại thao tác.
 
+Tin nhắn đã gõ mà chưa gửi vẫn còn sau khi ứng dụng desktop thoát rồi mở lại. Nó chỉ hiện lại đúng trên home và cuộc trò
+chuyện nơi nó được viết, và trên màn hình bắt đầu nếu đó là tin nhắn đầu tiên. Nó nằm trong hồ sơ ứng dụng trên máy đó:
+không có gì được tải lên hay gửi đi vì nó, và chỉ tên tệp được giữ, không bao giờ giữ đường dẫn hay nội dung. Tin nhắn đã
+gửi hoặc đã xóa thì không quay lại.
+
+Trong tiếng Việt, Clark chỉ có một từ để xưng: **tui**. Mọi câu trả lời, câu đọc thành tiếng, thẻ và cài đặt là lời của
+Clark đều dùng từ này, và model cũng được dặn như vậy. Những gì Clark lắng nghe vẫn nhận cả "tôi", "tui" và "mình", vì
+người ta dùng cả ba. Nút hay tin nhắn là lời của người dùng, và chữ "mình" mang nghĩa "của chính bạn", không phải là Clark
+đang nói.
+
 ### 6.1 Header
 
 Header mặc định chỉ nên có:
@@ -549,6 +564,7 @@ Bắt buộc:
 - paste/drag-drop;
 - mic/voice button;
 - send/stop cùng vị trí;
+- tin nhắn có thể chỉ gồm tệp: Send bật khi một tệp đã sẵn sàng, và tin đã gửi nêu tên các tệp đó;
 - file chip states;
 - status/error gần field liên quan;
 - typewriter placeholder chỉ khi empty/idle;
@@ -636,6 +652,8 @@ Action reversible nên tạo ephemeral Undo affordance trong timeline/status:
 - local note edit;
 - file move khi underlying capability hỗ trợ rollback.
 
+Nút Mở rộng trên kệ ghim, chỉ có khi khung đã ghim có bản sống, mở khung đó ra; đóng khung mở theo cách này thì nó quay lại kệ; nút × mới bỏ ghim.
+
 Không hứa Undo cho irreversible external actions.
 
 ### 6.7 Hộp thư
@@ -664,6 +682,10 @@ phải một nơi điều hướng thứ hai. Mỗi mục trỏ về hội tho�
   ngay task đó với quyền vừa cấp, không hỏi lại lần hai; từ chối, hoặc để hết hạn, thì việc dừng hẳn và hội thoại
   được báo như vậy — không để một việc treo "đang chờ" mãi. Mô tả việc chờ là câu đọc được, không có mã nội bộ. Duyệt/Từ chối trong hộp thư đi qua đúng route của thẻ (hoặc
   route riêng khi không có thẻ); câu hỏi chỉ có "Mở hội thoại", vì câu trả lời thuộc về hội thoại đã hỏi.
+- **Khoá mà Clark đang xin cũng là một việc chờ**, chỉ có "Mở hội thoại": giá trị được gõ vào thẻ, không bao giờ vào
+  hộp thư. Khi hết hạn thì được báo một lần và thẻ ghi đã hết hạn.
+- **Trả lời một thẻ không bao giờ để Clark đứng yên.** Duyệt, Từ chối (kèm lý do nếu muốn, ô này đóng cho tới khi mở)
+  và lưu khoá đều đưa hội thoại đi tiếp, hiện thành một dòng nhỏ của host.
 - **Việc chờ luôn được suy ra lúc đọc**, từ thẻ và bản ghi duyệt, nên hộp thư không thể nói một việc còn chờ sau khi
   nó đã được quyết định trên thẻ, hoặc đã hết hạn.
 - **Clark trả lời được "có gì chờ tôi không?"** bằng tool chỉ đọc `read_inbox`, cùng dữ liệu với panel; tool không
@@ -892,7 +914,9 @@ Widget đang focus publish semantic summary:
 
 Gắn cụm “cái này” với lựa chọn, thiết bị, cảnh và phiên bản ngay lúc nói. Bản ghi đến trễ hoặc bố cục thay đổi không được làm đổi đối tượng. Đánh dấu mục dự định thao tác và hỏi lại khi tham chiếu đã cũ hoặc chưa rõ. Chỉ thực hiện một lần theo ý định cuối cùng sau khi sửa.
 
-Ngắt lời chỉ dừng phát âm thanh. Khi hủy việc, nêu rõ lượt chạy và báo kết quả thực tế. Giữ nút dừng khẩn cấp riêng, luôn dùng được qua ứng dụng chủ.
+Ngắt lời chỉ dừng phát âm thanh. Khi hủy việc, nêu rõ lượt chạy và báo kết quả thực tế. Giữ nút dừng khẩn cấp riêng, luôn dùng được qua ứng dụng chủ. Dừng khẩn cấp vẫn giữ nguyên: cuộc trò chuyện nói rõ việc gì đang bị giữ và có một nút để chạy tiếp.
+
+Thẻ phê duyệt chỉ đề nghị ghi nhớ câu trả lời khi ứng dụng chủ thực hiện được điều đó, nêu chính xác sẽ cho phép gì, và mặc định vẫn là "một lần". Quyền đã lưu gỡ được bằng một lần bấm.
 
 ### 7.5 Khay ngữ cảnh và câu trả lời trên Orb
 
@@ -915,6 +939,8 @@ Orb nhỏ là một hàng nút đều nhau, không có chữ. Mỗi nút vẫn c
 **Chỗ cần yên tĩnh.** Tiếng của Clark và micro là hai công tắc và hai cụm chữ trong dòng trạng thái. Tắt tiếng sẽ ngắt ngay phần đang phát, còn phụ đề, các lựa chọn và micro giữ nguyên. Clark không nói loa của máy có đang tắt hay không, vì không thể biết.
 
 **Không nghe được.** Chưa có khoá, phiên hết hạn, micro bị từ chối hoặc không có: mỗi trường hợp nói rõ lý do và đưa một bước tiếp theo ngay trên Orb (nhập khoá, bắt đầu lại, thử lại). Viết thì lúc nào cũng được, và khay giữ nguyên những gì đang có.
+
+**Một micro.** Cuộc nói chuyện lấy micro từ phần thử micro. Bật thử giữa cuộc nói chuyện thì được báo là Clark đang dùng micro và không thu gì.
 
 **Cửa sổ bị ẩn.** Orb ngừng chuyển động, tiếng ngừng phát và micro tắt. Quay lại không phát phần đã lỡ và không tự bật micro; người dùng tự bật lại. Mở lại hoặc bung Orb không bao giờ bật phần thu mà người dùng đã tắt.
 
@@ -995,6 +1021,21 @@ trong tầm tay.
    Iframe/origin sandbox, typed bridge, CSP, bounded capabilities.
 
 Tất cả lane dùng chung instance/state/action model ở host.
+
+Widget đổi chiều cao thì làm xê dịch những gì đứng quanh frame của nó, nên nó có thể đưa một nút của host vào đúng chỗ
+người dùng đang bấm. Nút của host nằm trong trang bị giữ lại khi nó đứng ở chỗ một frame widget đã đứng trong mười giây
+qua, hoặc ở chỗ người dùng vừa bấm trên một widget: nút hiện là chưa dùng được, và chỉ nhận cú bấm khi đã đứng yên ở đó
+một giây và trong một giây ngay trước đó không có cú bấm nào khác. Quy tắc này áp dụng cho nút trên thẻ duyệt và mọi thẻ
+khác của host, nút Cài đặt một gói, và mọi nút trong trang lưu tệp về máy (Tải về của tệp đính kèm, Lưu thành của thẻ
+tệp, nút xuất của bảng hay dashboard), vì tệp đó có thể do widget tạo ra. Đây là quy tắc của những câu hỏi host đặt về
+widget, áp dụng cho các nút không thể đặt tránh ra ngoài widget. Mọi nút khác của host trả lời ngay, và Stop không bao
+giờ phải chờ. Host không nghe được cú bấm bên trong frame, nên người bấm ở đó cách nhau từ một giây trở lên không được
+phân biệt với người đã dừng lại để đọc.
+
+Một nút không bao giờ trông như bấm được trong lúc nó sẽ từ chối cú bấm. Theo quy tắc này và trong các câu hỏi của host,
+nút hiện là chưa dùng được cho tới khi đã ngừng bấm một giây, nên người cứ bấm tiếp sẽ thấy nó đang bị giữ, và một chuỗi
+bấm kéo dài quá mười giây vẫn bị từ chối. Lựa chọn trong một ghi chú đã bị đổi ở chỗ khác (Lưu bản của tôi, Dùng bản mới
+hơn) cũng chờ như vậy dù thẻ đứng ở đâu, vì Lưu bản của tôi chính là nút Lưu mang tên mới.
 
 ### 8.2 Widget chrome
 
@@ -1118,6 +1159,8 @@ Effect actions đi qua host:
 - external mutation.
 
 UI phải nhìn khác nhau đủ để user hiểu “đang xem” vs “đang làm”.
+
+Lần bấm của người dùng và lời gọi của frame không giống nhau. Nút do host vẽ, yêu cầu nói và yêu cầu gõ là yêu cầu của người dùng. Widget của package hoặc MCP app chạy script riêng, nên lời gọi của nó chỉ được tính là của người dùng khi là thao tác đọc, hoặc một thao tác ghi ngay sau một lần bấm bên trong frame đó. Mọi thứ khác, và mọi thao tác phá hủy, tài chính, liên lạc hoặc thu âm/ghi hình, đều hỏi trên thẻ của host; thẻ nêu widget và có lần bấm hay không. Điều người dùng đã từ chối ở đó không được hỏi lại trong năm phút. Frame không bao giờ tự báo được lần bấm. Chi tiết: [widgets and extensions §8.2](docs/widgets-and-extensions.vi.md#82-lời-gọi-từ-script-của-frame).
 
 ---
 

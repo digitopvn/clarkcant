@@ -494,31 +494,33 @@ export function tableView(dataset: readonly unknown[], input: TableViewInput = {
  *
  * The summary is English and bounded; it names the counts, the sort, the search, the page
  * and the selection, and says when row ids are positions rather than stable ids.
+ *
+ * `listed` is how many matching rows travel with the summary, so that a sample is said to be one. `brief` leaves out
+ * the column names and the note about row ids, for a reader that is given the columns and rows beside the summary.
  */
 export function tableSemanticState(
   view: TableView,
-  input: { title?: unknown; selectedIds?: unknown; selection?: unknown } = {},
+  input: { title?: unknown; selectedIds?: unknown; selection?: unknown; listed?: number; brief?: boolean } = {},
 ): TableSemanticState {
   const selectedIds = normalizeTableSelectedIds(input.selectedIds, normalizeTableSelection(input.selection));
   const title = boundedString(input.title, TABLE_LIMITS.maxLabelLength);
+  const label = (key: string): string => view.columns.find((candidate) => candidate.key === key)?.label ?? key;
   const parts: string[] = [];
   const matched = view.total === view.datasetTotal ? `${view.total} rows` : `${view.total} of ${view.datasetTotal} rows`;
   parts.push(`${title === undefined ? "Table" : `Table "${title}"`}: ${matched}`);
-  if (view.columns.length > 0) parts.push(`columns ${view.columns.map((candidate) => candidate.label).join(", ")}`);
+  if (input.listed !== undefined && input.listed < view.total) parts.push(`${input.listed} listed, ${view.total - input.listed} not listed`);
+  if (view.columns.length > 0 && input.brief !== true) parts.push(`columns ${view.columns.map((candidate) => candidate.label).join(", ")}`);
   if (view.query.trim() !== "") parts.push(`search "${view.query.trim()}"`);
-  const filterText = Object.entries(view.filters).map(([key, value]) => `${key}=${value === null ? "empty" : String(value)}`);
+  const filterText = Object.entries(view.filters).map(([key, value]) => `${label(key)}=${value === null ? "empty" : String(value)}`);
   if (filterText.length > 0) parts.push(`filtered by ${filterText.join(", ")}`);
-  if (view.sort !== null) {
-    const label = view.columns.find((candidate) => candidate.key === view.sort?.column)?.label ?? view.sort.column;
-    parts.push(`sorted by ${label} ${view.sort.direction === "desc" ? "descending" : "ascending"}`);
-  }
+  if (view.sort !== null) parts.push(`sorted by ${label(view.sort.column)} ${view.sort.direction === "desc" ? "descending" : "ascending"}`);
   if (view.total > 0) {
     const first = (view.page - 1) * view.pageSize + 1;
     const last = first + view.pageRows.length - 1;
     parts.push(`page ${view.page} of ${view.pageCount} showing rows ${first}-${last}`);
   }
   if (selectedIds.length > 0) parts.push(`${selectedIds.length} selected`);
-  if (!view.stableIds) parts.push("row ids are positions and change when the data changes");
+  if (!view.stableIds && input.brief !== true) parts.push("row ids are positions and change when the data changes");
   const summary = `${parts.join("; ")}.`;
   return {
     summary: summary.length > TABLE_LIMITS.maxSummaryLength ? `${summary.slice(0, TABLE_LIMITS.maxSummaryLength - 1)}…` : summary,

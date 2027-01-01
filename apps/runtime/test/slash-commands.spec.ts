@@ -5,11 +5,14 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type CommandCard, type ProviderSignInView, isPersonOnlyRoute, parseSlashCommand } from "@clarkcant/contracts";
+import { createAutomation, writeRegisteredPreference } from "@clarkcant/core";
 import { FakePiAdapter } from "@clarkcant/pi-adapter";
 import { messagesSince } from "@clarkcant/storage";
 
 import { type ProviderAuthPort, ProviderSignIns, providerAuthPort } from "../src/application/provider-sign-in.ts";
 import { createWidgetDevSessions } from "../src/application/widget-dev-sessions.ts";
+import { startAutomationService } from "../src/automation-service.ts";
+import { instantWords, scheduleWords } from "../src/schedule-words.ts";
 import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 
@@ -174,8 +177,8 @@ describe("slash commands in a conversation", () => {
   it("answers /settings with the host's own decision to open Settings, on a tab when one is named", async () => {
     const id = await createConversation("cài đặt");
     const plain = await command(id, "/settings");
-    expect(plain.body["appIntent"]).toEqual({ kind: "intent", intent: { kind: "settings.open" }, requiresConfirmation: false, readBack: "Tôi mở Cài đặt nhé." });
-    expect(plain.text).toBe("Tôi mở Cài đặt nhé.");
+    expect(plain.body["appIntent"]).toEqual({ kind: "intent", intent: { kind: "settings.open" }, requiresConfirmation: false, readBack: "Tui mở Cài đặt nhé." });
+    expect(plain.text).toBe("Tui mở Cài đặt nhé.");
     expect(plain.card).toBeUndefined();
 
     // A tab by its id, by its Vietnamese words with or without marks, and after the word "tab".
@@ -205,7 +208,7 @@ describe("slash commands in a conversation", () => {
       const named = await command(id, `/settings ${argument}`);
       expect(named.body["appIntent"], argument).toMatchObject({ kind: "intent", intent: { kind: "settings.tab", tab } });
     }
-    expect((await command(id, "/settings bộ nhớ")).text).toBe("Tôi mở Cài đặt ở mục Bộ nhớ nhé.");
+    expect((await command(id, "/settings bộ nhớ")).text).toBe("Tui mở Cài đặt ở mục Bộ nhớ nhé.");
   });
 
   it("writes the same app-intent record for /settings and /new as typed \"open settings\" does", async () => {
@@ -535,5 +538,102 @@ describe("ProviderSignIns", () => {
     const signIns = new ProviderSignIns(port);
 
     expect(signIns.answer("missing", "x")).toMatchObject({ ok: false, code: "SIGN_IN_NOT_FOUND" });
+  });
+});
+
+describe("/automations says when each one runs", () => {
+  async function card(locale: "vi" | "en"): Promise<string> {
+    const conversationId = await createConversation("lịch");
+    let count = 0;
+    const made = (summary: string, schedule: unknown) => {
+      const result = createAutomation(
+        { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: () => AT as never, newId: (prefix: string) => `${prefix}_${String(++count)}_${summary.length}` },
+        {
+          principalId: services.runtime.identity.ownerPrincipalId,
+          conversationId,
+          summary,
+          schedule: schedule as never,
+          do: { kind: "remind", message: summary },
+        } as never,
+      );
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+    };
+    made("Nhắc họp", { calendar: { rrule: "FREQ=WEEKLY;BYDAY=MO,FR;BYHOUR=9;BYMINUTE=0", timezone: "Asia/Ho_Chi_Minh" } });
+    made("Uống nước nhé", { everyMinutes: 120 });
+    const written = writeRegisteredPreference(
+      { db: services.runtime.db, now: () => AT as never },
+      { principalId: services.runtime.identity.ownerPrincipalId, key: "experience.language", value: locale, source: "user" },
+    );
+    expect(written.ok).toBe(true);
+    const answered = await command(conversationId, "/automations");
+    return (answered.card?.rows ?? []).map((row) => row.note).join("\n");
+  }
+
+  it("in Vietnamese, with the time zone and the next run", async () => {
+    const notes = await card("vi");
+
+    expect(notes).toContain("Hằng tuần vào Thứ Hai và Thứ Sáu lúc 09:00 (Giờ Đông Dương, GMT+7)");
+    expect(notes).toContain("Mỗi 2 giờ");
+    expect(notes).toMatch(/Lần tới: .*09:00.*2026/);
+    expect(notes).not.toMatch(/FREQ|BYDAY|\d{4}-\d{2}-\d{2}/);
+  });
+
+  it("in English", async () => {
+    const notes = await card("en");
+
+    expect(notes).toContain("Every week on Monday and Friday at 09:00 (Indochina Time, GMT+7)");
+    expect(notes).toContain("Every 2 hours");
+    expect(notes).toContain("Next run: Fri, Oct 9, 2026, 09:00 (Indochina Time, GMT+7)");
+  });
+});
+
+describe("/automations says what limits each one", () => {
+  it("shows the run time limit and the Inbox choice, and stops calling a finished reminder on", async () => {
+    const conversationId = await createConversation("giới hạn");
+    const principalId = services.runtime.identity.ownerPrincipalId;
+    let count = 0;
+    const deps = { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: () => AT as never, newId: (prefix: string) => `${prefix}_limit_${String(++count)}` };
+    const made = (input: object) => {
+      const result = createAutomation(deps, { principalId, conversationId, ...input } as never);
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+    };
+    made({
+      summary: "Dọn thư mục", schedule: { everyMinutes: 60 }, maxWallClockMs: 5 * 60_000, inboxDelivery: ["succeeded"],
+      do: { kind: "task", goal: "tidy", resources: [{ kind: "folder", path: tmpdir(), access: "read" }], allowedCategories: ["read"] },
+    });
+    const at = new Date(Date.parse(AT) + 60_000).toISOString();
+    made({ summary: "Nhắc một lần", schedule: { at }, do: { kind: "remind", message: "x" } });
+    made({
+      summary: "Việc một lần", schedule: { at },
+      do: { kind: "task", goal: "tidy", resources: [{ kind: "folder", path: tmpdir(), access: "read" }], allowedCategories: ["read"] },
+    });
+
+    const later = new Date(Date.parse(AT) + 120_000).toISOString();
+    const service = startAutomationService(services, { intervalMs: 3_600_000, now: () => later as never });
+    service.tick();
+    service.stop();
+
+    // The run was handed to a worker, and its task has not ended.
+    services.runtime.db.prepare("UPDATE intent_runs SET state = 'started' WHERE state = 'pending'").run();
+
+    writeRegisteredPreference({ db: services.runtime.db, now: () => AT as never }, { principalId, key: "experience.language", value: "en", source: "user" });
+    const rows = (await command(conversationId, "/automations")).card?.rows ?? [];
+    const task = rows.find((row) => row.label === "Dọn thư mục");
+    expect(task?.note).toContain("Each run stops after 5 min");
+    expect(task?.note).toContain("Inbox gets only successes, failures, and questions");
+    const reminder = rows.find((row) => row.label === "Nhắc một lần");
+    expect(reminder?.badge?.text).toBe("finished");
+    expect(reminder?.actions?.map((action) => action.actionId)).toEqual(["remove"]);
+    // A one-time task whose work has not ended is not called finished.
+    const once = rows.find((row) => row.label === "Việc một lần");
+    expect(once?.badge?.text).toBe("not finished");
+    expect(once?.actions?.map((action) => action.actionId)).toEqual(["remove"]);
+  });
+
+  it("names UTC once", () => {
+    expect(instantWords(AT, "UTC", "en")).toMatch(/\(UTC\)$/u);
+    expect(scheduleWords({ calendar: { rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0", timezone: "Etc/UTC" } } as never, "vi", "UTC", AT))
+      .toContain("(UTC)");
+    expect(instantWords(AT, "Etc/GMT-7", "en")).toMatch(/\(GMT\+7\)$/u);
   });
 });

@@ -303,7 +303,11 @@ describe("the window that shows another home", () => {
     page.openHandler?.({ url: "https://docs.example/page" });
     await settle();
     expect(at.external).toEqual(["https://docs.example/page"]);
-    // What is not an https address is not even asked about.
+    page.openHandler?.({ url: "mailto:a@docs.example?subject=Hi&attach=/etc/passwd" });
+    await settle();
+    expect(at.asked.at(-1)?.message).toBe("Open your mail program to write this email?");
+    expect(at.external).toEqual(["https://docs.example/page", "mailto:a@docs.example?subject=Hi"]);
+    // What is not an https address or a mail link is not even asked about.
     const before = at.asked.length;
     for (const url of ["file:///home/x", "clarkcant://x", "javascript:alert(1)"]) page.openHandler?.({ url });
     await settle();

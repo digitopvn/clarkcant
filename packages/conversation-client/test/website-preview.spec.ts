@@ -129,17 +129,17 @@ describe("changing which pictures are chosen", () => {
     [{ swap: [1, 3] }, "applied", 3, "Đã đổi chỗ ảnh 1 và ảnh 3."],
     [{ omit: 2 }, "applied", 3, "Đã bỏ ảnh 2. Bạn có thể hoàn tác."],
     ["undo", "applied", 3, "Đã hoàn tác."],
-    [{ swap: [1, 3] }, "missing", 2, "Không có ảnh số 3. Bộ này có 2 ảnh, tôi chưa đổi gì."],
-    [{ omit: 2 }, "missing", 1, "Không có ảnh số 2. Bộ này chỉ có 1 ảnh, tôi chưa đổi gì."],
-    [{ omit: 1 }, "last", 1, "Đây là ảnh cuối cùng của bộ này nên tôi không bỏ. Tôi chưa đổi gì."],
+    [{ swap: [1, 3] }, "missing", 2, "Không có ảnh số 3. Bộ này có 2 ảnh, tui chưa đổi gì."],
+    [{ omit: 2 }, "missing", 1, "Không có ảnh số 2. Bộ này chỉ có 1 ảnh, tui chưa đổi gì."],
+    [{ omit: 1 }, "last", 1, "Đây là ảnh cuối cùng của bộ này nên tui không bỏ. Tui chưa đổi gì."],
     ["undo", "nothing", 2, "Không có thay đổi nào để hoàn tác."],
     [{ omit: "dashboard" }, "applied", 3, "Đã bỏ ảnh dashboard. Bạn có thể hoàn tác."],
-    [{ omit: "pricing" }, "missing", 2, "Bộ này không có ảnh trang giá. Tôi chưa đổi gì."],
+    [{ omit: "pricing" }, "missing", 2, "Bộ này không có ảnh trang giá. Tui chưa đổi gì."],
     [{ swap: ["home", "dashboard"] }, "applied", 3, "Đã đổi chỗ hai ảnh."],
     [{ restore: 2 }, "applied", 3, "Đã lấy lại ảnh."],
     [{ restore: 2 }, "nothing", 3, "Chưa bỏ ảnh nào khỏi bộ này."],
-    [{ restore: "home" }, "present", 3, "Ảnh đó vẫn đang ở trong bộ. Tôi chưa đổi gì."],
-    [{ omit: 1 }, "unavailable", undefined, "Tôi chưa đổi gì. Hãy mở một bản xem trước ảnh rồi thử lại."],
+    [{ restore: "home" }, "present", 3, "Ảnh đó vẫn đang ở trong bộ. Tui chưa đổi gì."],
+    [{ omit: 1 }, "unavailable", undefined, "Tui chưa đổi gì. Hãy mở một bản xem trước ảnh rồi thử lại."],
   ])("says what came of it: %j, %s", (change, outcome, count, said) => {
     expect(websiteEditSaid((key) => CATALOGS.vi[key], change, outcome, count)).toBe(said);
     expect(websiteEditSaid((key) => CATALOGS.en[key], change, outcome, count)).not.toMatch(/\{|undefined/u);

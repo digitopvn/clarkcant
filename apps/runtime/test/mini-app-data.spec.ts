@@ -11,7 +11,7 @@ import {
   surfaceCompositionSpecSchema,
 } from "@clarkcant/contracts";
 import { type TaskServiceDeps, createTask } from "@clarkcant/core";
-import { createConversation, migrate, openDatabase, upsertTask, type Database } from "@clarkcant/storage";
+import { appendMessage, createConversation, migrate, openDatabase, upsertTask, type Database } from "@clarkcant/storage";
 
 import { FAMILY_BY_DEFINITION, OVERVIEW, WIDGETS as CATALOG_WIDGETS } from "@clarkcant/data-canvas";
 import {
@@ -23,6 +23,7 @@ import {
   validateProps,
 } from "@clarkcant/widget-host";
 
+import { composeLayout } from "../src/compose-layout.ts";
 import { handleRequest, type GatewayDeps, type GatewayRequest, type GatewayResponse } from "../src/gateway.ts";
 import {
   calendarRowsForRange,
@@ -641,6 +642,46 @@ describe("gateway routes", () => {
     const other = publishMiniAppData(deps(), { principalId: PRINCIPAL, period: "week", timezone: TZ, reference: new Date(AT) });
     const refused = await call("GET", `/datasets/${other.trendRef}`);
     expect(refused.status).toBe(404);
+  });
+
+  it.each([
+    { withHostRecords: false, writes: 0 },
+    { withHostRecords: true, writes: 4 },
+  ])("refreshes host datasets once only when a live table uses them (host records: $withHostRecords)", async ({ withHostRecords, writes }) => {
+    const { db: node, identity } = services.runtime;
+    const conversationId = "conv_table";
+    const messageId = "msg_table";
+    createConversation(node, { conversationId, homeNodeId: identity.nodeId, at: AT });
+    const table = { kind: "widget", widget: "canvas.table@1", rows: "items" };
+    const host = [{ kind: "widget", widget: "canvas.metrics@1" }, { kind: "widget", widget: "canvas.calendar@1" }];
+    const result = composeLayout(services.compose, {
+      conversationId, messageId, principalId: identity.ownerPrincipalId as Principal["principalId"], intent: "Items",
+      statedDatasets: [{ name: "items", columns: ["name", "price"], rows: [{ name: "Tea", price: 12 }] }],
+      tables: [{ key: "items", label: "Items" }],
+      layout: { kind: "stack", children: withHostRecords ? [table, ...host] : [table] },
+    });
+    if (!result.ok) throw new Error(result.problems?.join(", ") ?? result.message);
+    appendMessage(node, {
+      conversationId, messageId, authorNodeId: identity.nodeId, createdAt: AT,
+      role: "assistant", delivery: "accepted", blocks: [result.block],
+    }, 1);
+    const path = `/conversations/${conversationId}/widgets/${result.instanceId}/live`;
+    // Count updates as well as inserts. The initial capture already created the host datasets.
+    const changes = () => Number(node.prepare("SELECT total_changes() AS n").get()?.n);
+    const before = changes();
+    const live = await call("GET", path);
+    expect(live.status).toBe(200);
+    expect(live.body).toMatchObject({
+      followsRecords: withHostRecords,
+      availability: {
+        "table-1": "cached",
+        ...(withHostRecords ? { "metrics-1": "live", "calendar-1": "missing" } : {}),
+      },
+      data: { document: { tables: { items: [{ cells: { name: "Tea", price: 12 } }] } } },
+    });
+    expect(changes() - before).toBe(writes);
+    expect((await call("GET", path)).body).toEqual(live.body);
+    expect(changes() - before).toBe(writes * 2);
   });
 
   it("answers a composition read with the stored spec and captured rows", async () => {

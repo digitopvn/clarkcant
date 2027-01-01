@@ -14,8 +14,10 @@ import {
 import { captureCompositeSurface } from "@clarkcant/core";
 import { appendMessage, appendEvent, upsertTask } from "@clarkcant/storage";
 
+import { composeLayout } from "../src/compose-layout.ts";
 import { handleRequest, type GatewayDeps, type GatewayRequest, type GatewayResponse } from "../src/gateway.ts";
 import { bootNodeServices, buildTimeline, type NodeServices } from "../src/services.ts";
+import { buildWidgetSemantic } from "../src/widget-semantic.ts";
 
 /**
  * Composed-surface routes (Phase 4).
@@ -332,6 +334,43 @@ describe("view action route", () => {
 });
 
 describe("live and snapshot reads", () => {
+  it("shows and describes seven days after a monthly view is switched to a week", async () => {
+    const outcome = composeLayout(services.compose, {
+      conversationId, messageId: "msg_month", principalId: services.runtime.identity.ownerPrincipalId as never,
+      intent: "", period: "month",
+      layout: { kind: "stack", children: [
+        { kind: "widget", widget: "canvas.filter@1" },
+        { kind: "widget", widget: "canvas.table@1", props: { title: "Task days" } },
+      ] },
+    });
+    if (!outcome.ok) throw new Error(outcome.message);
+    const path = `/conversations/${conversationId}/widgets/${outcome.instanceId}`;
+    const read = async () => data<{
+      period: string;
+      revision: number;
+      bindings: { sectionId: string; actionBindingId: string; bindingDigest: string }[];
+      sections: { slot: string; rows?: unknown[] }[];
+    }>(await call("GET", path + "/live"));
+    const month = await read();
+    expect(month.period).toBe("month");
+    expect(month.sections.find((section) => section.slot === "table")?.rows?.length).toBeGreaterThan(7);
+    const filter = month.bindings.find((binding) => binding.sectionId === "filter-1");
+    if (filter === undefined) throw new Error("no period filter");
+    const changed = await call("POST", path + "/actions", {
+      body: {
+        actionBindingId: filter.actionBindingId, expectedRevision: month.revision, expectedBindingDigest: filter.bindingDigest,
+        input: { period: "week" }, invocationId: "inv_week",
+      },
+    });
+    expect(changed.status).toBe(200);
+    const week = await read();
+    const semantic = buildWidgetSemantic(services.conductor, outcome.instanceId);
+    expect(week.period).toBe("week");
+    expect(week.sections.find((section) => section.slot === "table")?.rows).toHaveLength(7);
+    expect(semantic?.values.period).toBe("week");
+    expect(semantic?.content?.[0]).toContain("7 rows");
+  });
+
   it("resolves the live surface from current records, with availability per region", async () => {
     // One completed task this week, written the way the reducer writes it. The live read asks the
     // node for "tuần này" from its own clock rather than from `AT`, so the seed is anchored to the

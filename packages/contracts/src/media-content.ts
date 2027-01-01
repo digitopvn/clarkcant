@@ -18,6 +18,10 @@ import { ATTACHMENT_LIMITS } from "./attachments.ts";
 export const AUDIO_MIME_TYPES = ["audio/mpeg", "audio/ogg", "audio/wav", "audio/webm"] as const;
 export type AudioMimeType = (typeof AUDIO_MIME_TYPES)[number];
 
+/** The video types the node keeps and plays, decided by the bytes: a container that holds a picture track. */
+export const VIDEO_MIME_TYPES = ["video/mp4", "video/webm"] as const;
+export type VideoMimeType = (typeof VIDEO_MIME_TYPES)[number];
+
 /** The document types the node previews as text. A PDF's text is recovered on the node; the rest are text already. */
 export const DOCUMENT_MIME_TYPES = [
   "application/pdf",

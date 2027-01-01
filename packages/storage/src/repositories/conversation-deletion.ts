@@ -38,10 +38,19 @@ export function deleteConversationRows(db: Database, id: string, artifactInstanc
     UNION SELECT instance_id FROM widget_semantic_state WHERE conversation_id = ?`).all(id, id, id) as {instance_id: string}[];
   const tasks = "SELECT task_id FROM tasks WHERE conversation_id = ?";
   const runs = `SELECT run_id FROM runs WHERE task_id IN (${tasks})`;
+  // Approvals are named by a task of this conversation or by a card in its messages (a command or tool question has
+  // no task). What was kept beside them holds command words and goal text, so it goes before the rows that name it.
+  const approvals = `SELECT approval_id FROM approvals WHERE task_id IN (${tasks})
+    UNION SELECT json_extract(card.value, '$.approvalId') FROM messages, json_tree(messages.document) AS card
+      WHERE messages.conversation_id = ? AND card.type = 'object' AND json_extract(card.value, '$.type') = 'approval-card'`;
+  for (const table of ["approval_intents", "permission_grant_offers", "approvals"]) {
+    db.prepare(`DELETE FROM ${table} WHERE approval_id IN (${approvals})`).run(id, id);
+  }
+  // A permission for this conversation alone can never apply again. A standing one is the person's and stays.
+  db.prepare("DELETE FROM permission_grants WHERE json_extract(document, '$.conversationId') = ?").run(id);
   db.prepare("DELETE FROM conditional_documents WHERE document_id IN (SELECT ? || task_id FROM tasks WHERE conversation_id = ?)")
     .run(README_RECOVERY_PREFIX, id);
   for (const sql of [
-    `DELETE FROM approvals WHERE task_id IN (${tasks})`,
     `DELETE FROM evidence WHERE run_id IN (${runs})`,
     `DELETE FROM task_artifacts WHERE task_id IN (${tasks})`,
     `DELETE FROM task_routes WHERE task_id IN (${tasks})`,
@@ -75,7 +84,7 @@ export function deleteConversationRows(db: Database, id: string, artifactInstanc
   for (const instanceId of new Set([...instances.map((row) => row.instance_id), ...artifactInstances])) {
     const kept = db.prepare("SELECT 1 FROM pins WHERE instance_id = ? UNION SELECT 1 FROM surface_compositions WHERE instance_id = ? UNION SELECT 1 FROM widget_snapshots WHERE instance_id = ? LIMIT 1").get(instanceId, instanceId, instanceId);
     if (kept !== undefined || db.prepare("SELECT 1 FROM messages WHERE instr(document, ?) > 0 LIMIT 1").get(instanceId) !== undefined) continue;
-    for (const table of ["action_invocations", "action_bindings", "widget_live_owners", "widget_state", "package_uninstall_lifecycles", "widget_instances"]) {
+    for (const table of ["action_invocations", "action_bindings", "widget_live_owners", "widget_state", "package_uninstall_lifecycles", "package_instance_sources", "mcp_app_views", "widget_instances"]) {
       db.prepare(`DELETE FROM ${table} WHERE instance_id = ?`).run(instanceId);
     }
   }

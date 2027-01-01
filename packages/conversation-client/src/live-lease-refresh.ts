@@ -22,6 +22,8 @@ export interface LiveLeaseRefresh {
    * refused, and the conversation keeps the widget. Nobody ends up as a second owner.
    */
   settled(withinMs?: number): Promise<void>;
+  /** Re-claims at once instead of at the next tick, under the same rules. */
+  now(): void;
 }
 
 /** How long a hand-off waits for a re-claim still on its way before it goes ahead. */
@@ -46,7 +48,7 @@ export function refreshLiveLease(input: {
 }): LiveLeaseRefresh {
   let stopped = false;
   let inFlight: Promise<void> | undefined;
-  const timer = setInterval(() => {
+  const reclaim = (): void => {
     if (stopped || inFlight !== undefined || input.paused()) return;
     let deadline: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<false>((resolve) => {
@@ -64,8 +66,10 @@ export function refreshLiveLease(input: {
     inFlight = sent.finally(() => {
       inFlight = undefined;
     });
-  }, input.refreshMs);
+  };
+  const timer = setInterval(reclaim, input.refreshMs);
   return {
+    now: reclaim,
     stop: () => {
       stopped = true;
       clearInterval(timer);

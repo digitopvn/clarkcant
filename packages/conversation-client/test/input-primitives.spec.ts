@@ -110,7 +110,7 @@ describe("inputs, forms, search and lists", () => {
     const receive = (intent: SurfaceIntent): void => { sent.push(intent); };
     for (const action of [
       "query.change", "selection.change", "calendar.view", "timeline.select", "tree.select", "tree.toggle",
-      "diagram.select", "media.select", "map.select", "map.view",
+      "diagram.select", "media.select", "map.select", "map.view", "chart.view", "media.view",
     ]) {
       emitSurfaceIntent(receive, { sectionId: "current", action, input: {} });
     }

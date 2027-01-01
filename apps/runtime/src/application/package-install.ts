@@ -1,6 +1,7 @@
 import { join } from "node:path";
 
 import {
+  isPlainPackageId,
   capabilityRefSchema,
   declaredReachMismatch,
   declaredReachOf,
@@ -20,6 +21,9 @@ import {
   type PackageGeneration,
   type PackageManifest,
   type Principal,
+  type ReachExpansionPlan,
+  type TurnOrigin,
+  type AppIntentLocale,
 } from "@clarkcant/contracts";
 import {
   artifactRequest,
@@ -40,6 +44,7 @@ import {
   PRE_SOURCES_DIRECTORY_SOURCE,
   activeGeneration,
   artifactMatchesPlan,
+  continuedSource,
   decideApprovalWithinTransaction,
   decideExecution,
   declaredWidgetIds,
@@ -50,28 +55,46 @@ import {
   directoryProblems,
   originOf,
   sourcesUnreadBefore,
+  originHasId,
+  originIsSource,
   effectCategoryForLane,
   fetchGitArtifact,
   fetchNpmArtifact,
   installFromEntry,
+  mayReceive,
   refreshDirectory,
   readExecutionPolicy,
   readPackage,
   recordEffectExecution,
   requestApproval,
-  resolveLocalSource,
+  installedSource,
+  installedSourceIdentity,
+  rememberListedAddress,
+  packageGenerations,
+  type InstalledSourceIdentity,
+  fetchedFromOf,
+  takesFrom,
+  conflictingWidgetClaim,
+  localPackageSkip,
   snapshotLocalPackage,
+  type PackageLimit,
+  type WidgetClaimConflict,
   type CoordinationDeps,
   type ExecutionIntent,
   type DirectoryIndexState,
   type DirectoryOrigin,
   type DirectorySourceStatus,
 } from "@clarkcant/core";
-import { type Database, allRows, appendEvent, oneRow, parseJson, toJson, transaction } from "@clarkcant/storage";
+import { type Database, allRows, appendEvent, dismissNotificationsByKeyPrefix, oneRow, parseJson, toJson, transaction } from "@clarkcant/storage";
 
 import { hostText, ownerLocale } from "../host-text.ts";
+import { packagePartsKeyPrefix } from "../notices.ts";
+import { newPartsOf, type NewParts } from "../package-new-parts.ts";
 import { forgetPackageInstructionsQuietly } from "./package-instructions.ts";
+import { packageName, packageRefusalText } from "./package-refusal-text.ts";
+import { installedRoots, installedWidgetIdsReader, instanceOwnership } from "./package-widget-ids.ts";
 import { readNodeDirectory } from "./widget-dev-store.ts";
+import { stopHolding } from "./emergency-stop.ts";
 
 /**
  * Installing a package a directory listed.
@@ -390,23 +413,26 @@ export const LOCAL_DIGEST_MAX_BYTES = 64 * 1024 * 1024;
  *
  * Bounded, because it runs on every local row a search lists (ten by default) and every install question the inbox
  * shows: a path past `LOCAL_DIGEST_MAX_FILES` files or `LOCAL_DIGEST_MAX_BYTES` bytes is not digested at
- * all (`tooLarge`). Nothing is skipped to fit: the digest covers every file the listing's own digest covers, so it can
- * be compared with what a publisher packed.
+ * all (`tooLarge`). Nothing is skipped to fit: only what no package of the folder ships is left out
+ * (`localPackageSkip`), as the snapshot an install copies leaves it out.
  */
 export function localContentDigest(
   entry: DirectoryEntry,
-): { ok: true; digest: string } | { ok: false; tooLarge: boolean; message: string } | undefined {
+): { ok: true; digest: string } | { ok: false; tooLarge: boolean; message: string; limit?: PackageLimit } | undefined {
   if (entry.source.kind !== "local") return undefined;
   try {
     const digest = digestOfDirectory(entry.source.path, {
-      exclude: [".git"],
-      // As the snapshot leaves it out: `.GIT` is the same folder as `.git` on Windows and macOS.
-      excludeAnyCase: true,
+      skip: localPackageSkip(entry.source.path),
       limits: { maxFiles: LOCAL_DIGEST_MAX_FILES, maxBytes: LOCAL_DIGEST_MAX_BYTES },
     });
     return digest.ok
       ? { ok: true, digest: digest.digest }
-      : { ok: false, tooLarge: digest.code === "ARTIFACT_TOO_LARGE", message: digest.message };
+      : {
+          ok: false,
+          tooLarge: digest.code === "ARTIFACT_TOO_LARGE",
+          message: digest.message,
+          ...(digest.limit === undefined ? {} : { limit: digest.limit }),
+        };
   } catch (cause) {
     // A path that is gone or unreadable has no digest, and so cannot be the files anybody approved.
     return { ok: false, tooLarge: false, message: cause instanceof Error ? cause.message : String(cause) };
@@ -434,17 +460,46 @@ export function localFilesChangedSinceListingMessage(packageId: string, version:
 
 /** Why a local install was refused before anything was decided: its files could not be digested. */
 function localSourceUnreadable(
-  packageId: string,
-  version: string,
-  failure: { tooLarge: boolean; message: string },
+  entry: DirectoryEntry,
+  locale: AppIntentLocale,
+  failure: { message: string; limit?: PackageLimit },
 ): PackageInstallOutcome {
   return {
     kind: "refused",
     status: 400,
     code: "LOCAL_SOURCE_UNREADABLE",
-    message: failure.tooLarge
-      ? `${packageId}@${version}'s files on this machine are too large to verify: ${failure.message}`
-      : `${packageId}@${version}'s files on this machine could not be read: ${failure.message}`,
+    message:
+      failure.limit === undefined
+        ? `${entry.packageId}@${entry.version}'s files on this machine could not be read: ${failure.message}`
+        : packageRefusalText(locale).folderTooLarge(entry.displayName, failure.limit),
+  };
+}
+
+/** The fetch failures whose own message is git's or the HTTP client's text. */
+const TRANSPORT_FAILURES: ReadonlySet<string> = new Set(["NPM_FETCH_FAILED", "GIT_FETCH_FAILED", "GIT_TIMEOUT"]);
+
+/** The refusal for a listing that would install another source's files over the installed package. */
+function sourceChanged(locale: AppIntentLocale, entry: DirectoryEntry, installedFrom: InstalledSourceIdentity): PackageInstallOutcome {
+  return {
+    kind: "refused",
+    status: 409,
+    code: "PACKAGE_SOURCE_CHANGED",
+    message: packageRefusalText(locale).sourceChanged(entry.displayName, installedFrom, fetchedFromOf(entry.source)),
+  };
+}
+
+/** The refusal for an install that would claim a widget id another installed package holds. */
+function widgetIdTaken(
+  locale: AppIntentLocale,
+  entry: DirectoryEntry,
+  listed: readonly DirectoryEntry[],
+  conflict: WidgetClaimConflict,
+): PackageInstallOutcome {
+  return {
+    kind: "refused",
+    status: 409,
+    code: "WIDGET_ID_TAKEN",
+    message: packageRefusalText(locale).widgetIdTaken("install", entry.displayName, packageName(listed, conflict.packageId), conflict),
   };
 }
 
@@ -465,6 +520,11 @@ function installedDirectorySource(deps: PackageInstallDeps, packageId: string): 
   return recorded.success ? recorded.data : PRE_SOURCES_DIRECTORY_SOURCE;
 }
 
+/** A directory source as a generation records it and an approval card shows it. */
+export function directorySourceRecordOf(origin: DirectoryOrigin): DirectorySourceRef {
+  return { id: origin.id, kind: origin.kind, label: origin.label.slice(-DIRECTORY_SOURCE_LABEL_MAX) };
+}
+
 /**
  * Whether an approved install is refused because another source owns the listing than the one that owned it when the
  * person was asked. The bytes are pinned by digest either way, but the source decides where the package's updates come
@@ -478,7 +538,8 @@ export function approvalSourceRefusal(input: {
   askedSourceId: string | undefined;
 }): { status: 409; code: "DIRECTORY_SOURCE_CHANGED"; message: string } | undefined {
   const { packageId, version, origin, askedSourceId } = input;
-  if ((origin?.id ?? LOCAL_DIRECTORY_SOURCE_ID) === (askedSourceId ?? LOCAL_DIRECTORY_SOURCE_ID)) return undefined;
+  const asked = askedSourceId ?? LOCAL_DIRECTORY_SOURCE_ID;
+  if (origin === undefined ? asked === LOCAL_DIRECTORY_SOURCE_ID : originHasId(origin, asked)) return undefined;
   return {
     status: 409,
     code: "DIRECTORY_SOURCE_CHANGED",
@@ -499,7 +560,7 @@ export function approvalSourceRefusal(input: {
 export function sourceRefusal(input: {
   packageId: string;
   version: string;
-  origin: DirectorySourceRef | undefined;
+  origin: DirectoryOrigin | undefined;
   unreadBefore: readonly DirectorySourceStatus[];
   installedFrom: DirectorySourceRef | undefined;
   chosenSourceId: string | undefined;
@@ -507,7 +568,7 @@ export function sourceRefusal(input: {
   const { packageId, version, origin, unreadBefore, installedFrom, chosenSourceId } = input;
   const listing = `${packageId}@${version}`;
   if (chosenSourceId !== undefined) {
-    if (origin === undefined || origin.id === chosenSourceId) return undefined;
+    if (origin === undefined || originHasId(origin, chosenSourceId)) return undefined;
     return {
       kind: "refused",
       status: 409,
@@ -518,7 +579,7 @@ export function sourceRefusal(input: {
   if (origin === undefined) return undefined;
   if (installedFrom !== undefined) {
     // The person chose this package's source when they installed it; that choice holds, and nothing else stands in for it.
-    if (installedFrom.id === origin.id) return undefined;
+    if (originIsSource(origin, installedFrom)) return undefined;
     return {
       kind: "refused",
       status: 409,
@@ -555,6 +616,28 @@ interface InstallOptions {
    * policy decides it as Clark's own proposal rather than as the person's request.
    */
   intent?: ExecutionIntent;
+  /**
+   * Install the installed version again to turn on the parts its install left out, which this node now understands.
+   * Refused unless that is exactly what there is to do (`newPartsOf`). Only the person's own surface passes it.
+   */
+  turnOnParts?: boolean;
+  /**
+   * Set when Clark asks for this install to close a capability gap. Adding something new is the person's to decide, so
+   * the question is asked even in a mode that would run the install; a refusing policy still refuses. Recorded with the
+   * question, so the answer carries the conversation on.
+   */
+  gap?: GapAsk;
+}
+
+/** What a capability-gap question was asked for, and what the person's answer is bound to. */
+export interface GapAsk {
+  conversationId: string;
+  /** The model's sentence for what it is trying to do. Untrusted text: redacted and bounded before it is stored. */
+  goal: string;
+  origin?: TurnOrigin;
+  plan: ReachExpansionPlan;
+  /** The listing's whole declared reach when it was asked about (`listingBinding`). */
+  binding: string;
 }
 
 /**
@@ -583,6 +666,14 @@ async function installHolding(
 ): Promise<PackageInstallOutcome> {
   const { runtime, conductor } = deps;
   const { packageId, version } = request;
+  const coordination = {
+    db: runtime.db,
+    nodeId: runtime.identity.nodeId,
+    now: () => nowInstant(),
+    newId: conductor.newId,
+    // A package installed before widget ids were recorded is read from its files for the ids it holds.
+    legacyWidgetIds: installedWidgetIdsReader(runtime.dataDir, { db: runtime.db, nodeId: runtime.identity.nodeId }),
+  };
 
   /*
    * This host's own platform, from Node's pair. A host the vocabulary cannot name has no answer to "can this
@@ -630,10 +721,56 @@ async function installHolding(
       kind: "refused",
       status: 404,
       code: "NOT_IN_DIRECTORY",
-      message: `${packageId}@${version} is not in the directory${problems === undefined ? "" : ` (${problems})`}`,
+      message: packageRefusalText(ownerLocale(runtime)).notInDirectory(`${packageId}@${version}`, problems),
     };
   }
   const origin = originOf(index, entry);
+  /*
+   * Installing over an installed package is only the same package when its files come from the same npm name or git
+   * repository as before: another one is another author's code taking over this id, its widgets and their state. Before
+   * the directory source below, so switching is said once, and for an approved install too, since a listing can change
+   * after the question was asked.
+   */
+  // Before anything installed is compared with this listing: an older install may know its repository by a folder alone.
+  rememberListedAddress(coordination, entry.source);
+  const installedNow = activeGeneration(coordination, entry.packageId, runtime.identity.nodeId);
+  if (installedNow !== undefined) {
+    const installedFrom = installedSourceIdentity(coordination, installedNow);
+    if (!takesFrom(installedFrom, entry.source)) return sourceChanged(ownerLocale(runtime), entry, installedFrom);
+  }
+  /*
+   * A package id is put into sentences the person and their agent read, so a new package needs a plain one. A package
+   * installed here before that rule keeps its id and goes on updating.
+   */
+  /*
+   * Turning on parts installs what is installed again, so there must still be an installed generation of this version
+   * holding parts back, and the listing must still name exactly it. An approval answered after an uninstall or an update
+   * must not install anything.
+   */
+  let turningOn: Extract<NewParts, { state: "offered" }> | undefined;
+  if (options.turnOnParts === true) {
+    const parts = newPartsOf(runtime, entry.packageId, index);
+    if (parts.state !== "offered" || parts.generation.version !== version) {
+      return {
+        kind: "refused",
+        status: 409,
+        code: "PARTS_NOT_OFFERED",
+        message: `${packageId}@${version} has no new parts that can be turned on now, so nothing changed`,
+      };
+    }
+    turningOn = parts;
+  }
+  const idRefusal = (id: string): PackageInstallOutcome | undefined =>
+    isPlainPackageId(id) || packageGenerations(coordination, entry.packageId).length > 0
+      ? undefined
+      : {
+          kind: "refused",
+          status: 400,
+          code: "PACKAGE_ID_INVALID",
+          message: packageRefusalText(ownerLocale(runtime)).packageIdNotPlain(entry.displayName),
+        };
+  const listedIdRefused = idRefusal(entry.packageId);
+  if (listedIdRefused !== undefined) return listedIdRefused;
   /*
    * Which source a listing comes from is part of what is installed: the same package id in another source is another
    * publisher's claim. An approved install already pins the artifact the person was asked about by its digest, which
@@ -722,6 +859,17 @@ async function installHolding(
 
   const cacheRoot = join(runtime.dataDir, "package-cache");
   /*
+   * One installed package holds each widget id. Refused as soon as the package's files are on this node, before anyone
+   * is asked or an effect is recorded; activation checks again in the transaction that claims the ids.
+   */
+  const claimRefusal = (root: string): PackageInstallOutcome | undefined => {
+    const conflict = conflictingWidgetClaim(coordination, {
+      packageIds: [entry.packageId, ...(entry.source.kind === "local" ? [entry.source.path] : [])],
+      claimed: declaredWidgetIds(root),
+    });
+    return conflict === undefined ? undefined : widgetIdTaken(ownerLocale(runtime), entry, index.entries, conflict);
+  };
+  /*
    * A listing by a path on this machine is installed from a snapshot, not from the path: the node copies the files into
    * its content-addressed package cache, digests the copy, and everything the install reads (the manifest, its reach,
    * its widgets) and everything that later serves the package reads that copy. Edits to the path after this change
@@ -742,7 +890,7 @@ async function installHolding(
    */
   let snapshot: { path: string; digest: string } | undefined;
   if (entry.source.kind === "local") {
-    const expectedDigest = approved?.localDigest ?? request.contentDigest;
+    const expectedDigest = approved?.localDigest ?? turningOn?.generation.snapshotDigest ?? request.contentDigest;
     const taken = await snapshotLocalPackage({
       path: entry.source.path,
       cacheRoot,
@@ -773,11 +921,11 @@ async function installHolding(
         message: `${packageId}@${version} was not installed: this node could not write its copy of the files into its package cache (${taken.message}). The files on this machine were not changed, and whatever was installed before keeps running. Try again; if it keeps failing, check the free space and permissions of ${cacheRoot}.`,
       };
     }
-    if (!taken.ok) {
-      return localSourceUnreadable(packageId, version, { tooLarge: taken.code === "ARTIFACT_TOO_LARGE", message: taken.message });
-    }
+    if (!taken.ok) return localSourceUnreadable(entry, ownerLocale(runtime), taken);
     holds.push(taken.release);
     snapshot = taken.artifact;
+    const claimed = claimRefusal(snapshot.path);
+    if (claimed !== undefined) return claimed;
   }
 
   const principalId = runtime.identity.ownerPrincipalId;
@@ -801,18 +949,13 @@ async function installHolding(
   const decision =
     approved !== undefined && asked.kind === "ask"
       ? { kind: "execute" as const, reason: "the person approved this install", audit: true }
-      : asked;
+      : options.gap !== undefined && approved === undefined && asked.kind === "execute"
+        ? { kind: "ask" as const, reason: "Clark asks before it adds a new package to close a gap" }
+        : asked;
 
   if (decision.kind === "deny") {
     return { kind: "refused", status: 403, code: "POLICY_REFUSED", message: decision.reason };
   }
-
-  const coordination = {
-    db: runtime.db,
-    nodeId: runtime.identity.nodeId,
-    now: () => nowInstant(),
-    newId: conductor.newId,
-  };
 
   if (decision.kind === "ask") {
     /*
@@ -835,6 +978,9 @@ async function installHolding(
       // A question asked about another source's listing of the same bytes is another question.
       const asked = findInstallApprovalRequest(runtime.db, runtime.identity.nodeId, row.approval_id);
       return (
+        (asked?.turnOnParts === true) === (turningOn !== undefined) &&
+        // A gap question carries its conversation on when answered, so only the same conversation's is the same question.
+        asked?.gap?.conversationId === options.gap?.conversationId &&
         approvalSourceRefusal({ packageId, version, origin, askedSourceId: asked?.sourceId }) === undefined &&
         (localDigest === undefined || asked?.localDigest === localDigest)
       );
@@ -850,9 +996,16 @@ async function installHolding(
         const created = requestApproval(coordination, {
           operationDigest,
           operationDescription:
-            options.consentScope === undefined
-              ? hostText(ownerLocale(runtime)).approvals.installCard(entry.displayName, entry.version, entry.riskTier)
-              : hostText(ownerLocale(runtime)).approvals.devSessionCard(entry.displayName, entry.version, entry.riskTier),
+            turningOn !== undefined
+              ? hostText(ownerLocale(runtime)).approvals.turnOnPartsCard(
+                  entry.displayName,
+                  entry.version,
+                  [...new Set(turningOn.view.parts.map((part) => part.kind))].join(", "),
+                  riskLaneFor([entry.riskTier, turningOn.view.lane]),
+                )
+              : options.consentScope === undefined
+                ? hostText(ownerLocale(runtime)).approvals.installCard(entry.displayName, entry.version, entry.riskTier)
+                : hostText(ownerLocale(runtime)).approvals.devSessionCard(entry.displayName, entry.version, entry.riskTier),
           effectCategory: "local-write",
           ttlMs: INSTALL_APPROVAL_TTL_MS,
         });
@@ -864,6 +1017,8 @@ async function installHolding(
           ...(localDigest === undefined ? {} : { localDigest }),
           ...(options.consentScope === undefined ? {} : { consentScope: options.consentScope }),
           ...(origin === undefined ? {} : { sourceId: origin.id }),
+          ...(turningOn === undefined ? {} : { turnOnParts: true }),
+          ...(options.gap === undefined ? {} : { gap: options.gap }),
           result: "asked",
         });
         return created.approvalId;
@@ -891,8 +1046,20 @@ async function installHolding(
     snapshot === undefined
       ? await fetchRemoteArtifact(entry, cacheRoot)
       : { ok: true, entry: { ...entry, source: { kind: "local", path: snapshot.path } } };
-  if (!fetched.ok) return { kind: "refused", status: fetched.status, code: fetched.code, message: fetched.message };
+  if (!fetched.ok) {
+    let message = fetched.message;
+    if (TRANSPORT_FAILURES.has(fetched.code)) {
+      // git's and fetch's own words, in English whatever the person reads: for the log, not the refusal.
+      process.stderr.write(`packages: could not fetch ${entry.packageId}@${entry.version} (${fetched.code}): ${message}\n`);
+      message = packageRefusalText(ownerLocale(runtime)).sourceUnreachable(entry.displayName);
+    }
+    return { kind: "refused", status: fetched.status, code: fetched.code, message };
+  }
   const { entry: resolvedEntry, localDigest: fetchedLocalDigest } = fetched;
+  if (snapshot === undefined && resolvedEntry.source.kind === "local") {
+    const claimed = claimRefusal(resolvedEntry.source.path);
+    if (claimed !== undefined) return claimed;
+  }
   const directoryForInstall = index.entries.map((candidate) => (candidate === entry ? resolvedEntry : candidate));
 
   /*
@@ -903,6 +1070,10 @@ async function installHolding(
   const fetchedPackage = resolvedEntry.source.kind === "local" ? readPackage(resolvedEntry.source.path) : undefined;
   const fetchedManifest = fetchedPackage?.manifest;
   const skippedFacets = fetchedPackage?.skippedFacets ?? [];
+  // The id the package gives itself, which its listing need not repeat. An unreadable package gives none.
+  const manifestId = (fetchedManifest as Partial<PackageManifest> | undefined)?.id;
+  const manifestIdRefused = manifestId === undefined ? undefined : idRefusal(manifestId);
+  if (manifestIdRefused !== undefined) return manifestIdRefused;
 
   /*
    * The listing's host API range was checked above; the package's own manifest says it too, and a listing written by
@@ -1064,6 +1235,11 @@ async function installHolding(
             `${scope}:`,
           ).map((row) => row.operation_digest.slice(scope.length + 1)),
         );
+  /*
+   * Turning on parts runs the same files again, so a capability the person already granted this generation stays
+   * granted. Only one the policy would ask about; one it denies now stays denied.
+   */
+  if (turningOn !== undefined) for (const ref of turningOn.generation.grantedCapabilities) grantedForScope.add(ref);
   const grant = {
     granted: [...derived.granted, ...derived.needsApproval.filter((ref) => grantedForScope.has(ref))],
     needsApproval: derived.needsApproval.filter((ref) => !grantedForScope.has(ref)),
@@ -1094,11 +1270,24 @@ async function installHolding(
     };
   });
 
-  // A package installed while none was: whatever pairs an earlier one left are not a decision about this one.
-  const fresh = activeGeneration(coordination, entry.packageId, runtime.identity.nodeId) === undefined;
+  /*
+   * A package installed while none was, or from another source than the one a folder install was carrying on: whatever
+   * pairs an earlier one left are not a decision about this one.
+   */
+  const running = activeGeneration(coordination, entry.packageId, runtime.identity.nodeId);
+  const fresh = running === undefined || !mayReceive(continuedSource(coordination, running), fetchedFromOf(entry.source));
+  // Which widgets of this id are the package's own rather than the host's, from every version's files and these.
+  const roots = installedRoots(
+    coordination,
+    index.entries.filter((candidate) => candidate.packageId === entry.packageId),
+    cacheRoot,
+    packageGenerations(coordination, entry.packageId),
+  );
+  const ownsInstance = instanceOwnership(resolvedEntry.source.kind === "local" ? [...roots, resolvedEntry.source.path] : roots);
   const outcome = installFromEntry(coordination, {
     entry: resolvedEntry,
     directory: directoryForInstall,
+    listedSource: entry.source,
     platform,
     ownerPrincipalId: principalId,
     codeGeneration: conductor.newId("codegen"),
@@ -1123,19 +1312,35 @@ async function installHolding(
       ? {}
       : { requestedCapabilityRefs: request.requestedCapabilityRefs }),
     grantedCapabilities: grant.granted,
+    ownsInstance,
     // Kept on the generation, so uninstalling can still reach these widgets' instances once the files are gone.
     ...(resolvedEntry.source.kind === "local" ? { widgetIds: declaredWidgetIds(resolvedEntry.source.path) } : {}),
     // Recorded on the generation, so every later read of this package finds the snapshot rather than the path.
     ...(snapshot === undefined ? {} : { snapshotDigest: snapshot.digest }),
     // What it left out, so those facets stay inert for this generation even on a host that understands them later.
     ...(skippedFacets.length === 0 ? {} : { skippedFacets: recordSkippedFacets(skippedFacets) }),
+    // The same bytes are already running; a new generation of them is what consent to the new parts makes.
+    ...(turningOn === undefined ? {} : { replaceFinishedPlan: true }),
     // Where it came from, so its updates are taken from that source only. A long index path keeps its end, the file name.
     ...(origin === undefined
       ? {}
-      : { directorySource: { id: origin.id, kind: origin.kind, label: origin.label.slice(-DIRECTORY_SOURCE_LABEL_MAX) } }),
+      : { directorySource: directorySourceRecordOf(origin) }),
   });
 
-  if (!outcome.ok) return { kind: "refused", status: 400, code: outcome.code, message: outcome.message };
+  if (!outcome.ok) {
+    if (outcome.installedFrom !== undefined) return sourceChanged(ownerLocale(runtime), entry, outcome.installedFrom);
+    return outcome.heldBy === undefined
+      ? { kind: "refused", status: 400, code: outcome.code, message: outcome.message }
+      : widgetIdTaken(ownerLocale(runtime), entry, index.entries, outcome.heldBy);
+  }
+  if (turningOn !== undefined) {
+    // What the notice asked about is done, whether it was pressed there or approved from the question it raised.
+    dismissNotificationsByKeyPrefix(runtime.db, {
+      principalId,
+      dedupKeyPrefix: packagePartsKeyPrefix(entry.packageId),
+      at: nowInstant(),
+    });
+  }
   deps.packagesChanged?.();
   // New code is running: tokens its frames were given under the code it replaced, and the declaration that allowed
   // them, end with it. A first install has none, and joining an install already made changes no code.
@@ -1192,6 +1397,10 @@ export interface InstallApprovalEvent {
   consentScope?: string;
   /** The id of the directory source that owned the listing when the question was asked. */
   sourceId?: string;
+  /** Set when the question was about turning on parts of the installed version; see `InstallOptions.turnOnParts`. */
+  turnOnParts?: boolean;
+  /** Set on the question Clark raised to close a capability gap; see `GapAsk`. */
+  gap?: GapAsk;
   result: InstallApprovalResult;
   code?: string;
   generationId?: string;
@@ -1246,6 +1455,8 @@ export function findInstallApprovalRequest(
   localDigest?: string;
   consentScope?: string;
   sourceId?: string;
+  turnOnParts?: boolean;
+  gap?: GapAsk;
 } | undefined {
   const row = oneRow<{ document: string }>(
     db,
@@ -1266,6 +1477,8 @@ export function findInstallApprovalRequest(
     ...(event.localDigest === undefined ? {} : { localDigest: event.localDigest }),
     ...(event.consentScope === undefined ? {} : { consentScope: event.consentScope }),
     ...(typeof event.sourceId === "string" ? { sourceId: event.sourceId } : {}),
+    ...(event.turnOnParts === true ? { turnOnParts: true } : {}),
+    ...(event.gap === undefined ? {} : { gap: event.gap }),
   };
 }
 
@@ -1309,7 +1522,8 @@ export type CapabilityApprovalDecisionOutcome =
         | "APPROVAL_ALREADY_DECIDED"
         | "NOT_HOME_AUTHORITY"
         | "NOT_A_CAPABILITY_APPROVAL"
-        | "NO_GENERATION_FOR_APPROVAL";
+        | "NO_GENERATION_FOR_APPROVAL"
+        | "EMERGENCY_STOPPED";
       message: string;
     };
 
@@ -1377,6 +1591,10 @@ export function decideInstallCapabilityApproval(
       code: "NOT_A_CAPABILITY_APPROVAL" as const,
       message: "this approval does not name a package capability",
     };
+  }
+  // Refused before the approval is used, so it is still there to answer once new work is allowed again.
+  if (input.decision === "granted" && stopHolding(runtime.db, runtime.identity.nodeId) !== undefined) {
+    return { ok: false as const, status: 409, code: "EMERGENCY_STOPPED" as const, message: "an emergency stop is holding new work back; nothing was decided, so resume first" };
   }
 
   /*
@@ -1666,8 +1884,8 @@ export function resolveGenerationGrantedCapabilities(
   if (entry === undefined) return [];
 
   const cacheRoot = join(runtime.dataDir, "package-cache");
-  const resolvedSource = resolveLocalSource(entry, cacheRoot, generation);
-  if (resolvedSource.kind !== "local") return []; // Not fetched onto this node (yet); nothing to read a manifest from.
+  const resolvedSource = installedSource(entry, cacheRoot, generation);
+  if (resolvedSource?.kind !== "local") return []; // Not fetched onto this node (yet); nothing to read a manifest from.
 
   const requested = readPackage(resolvedSource.path, { skippedAtInstall: generation.skippedFacets })
     .manifest.requestedCapabilities?.map((ref) => capabilityRefSchema.safeParse(ref))

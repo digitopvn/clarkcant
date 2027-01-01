@@ -235,3 +235,41 @@ describe("the frame of a package installed from a path on this machine", () => {
     expect(answer.body).toMatchObject({ code: "NOT_INSTALLED" });
   });
 });
+
+describe("a frame whose package does not hold the file asked for", () => {
+  const missing = (path: string, headers: Record<string, string> = {}): Promise<GatewayResponse> => {
+    const url = `/frame/${mintFrameGrant({
+      instanceId,
+      packageId: PACKAGE,
+      version: VERSION,
+      secret: services.runtime.identity.localToken,
+      expiresAtMs: Date.now() + 60_000,
+    })}/${path}`;
+    return handleRequest(deps, { method: "GET", path: url, query: {}, headers, body: "" });
+  };
+
+  it("shows the person a sentence naming the file, in both languages, rather than JSON", async () => {
+    const answer = await missing("widgets/main/gone.html", { "sec-fetch-dest": "iframe" });
+
+    expect(answer.status).toBe(404);
+    expect(answer.binary?.contentType).toBe("text/html; charset=utf-8");
+    expect(answer.binary?.headers?.["content-security-policy"]).toContain("default-src 'none'");
+    expect(text(answer)).toContain("thiếu tệp <code>widgets/main/gone.html</code>");
+    expect(text(answer)).toContain("its package is missing the file");
+    expect(text(answer)).toContain("What was saved is kept");
+  });
+
+  it("writes the path as text, whatever it holds", async () => {
+    const answer = await missing("widgets/main/<script>.html");
+
+    expect(text(answer)).not.toContain("<script>");
+    expect(text(answer)).toContain("&#60;script&#62;.html");
+  });
+
+  it("answers a file the page loads with the error it always had", async () => {
+    for (const answer of [await missing("widgets/main/gone.js"), await missing("widgets/main/gone.html", { "sec-fetch-dest": "empty" })]) {
+      expect(answer.status).toBe(404);
+      expect(answer.body).toMatchObject({ code: "FILE_NOT_FOUND" });
+    }
+  });
+});

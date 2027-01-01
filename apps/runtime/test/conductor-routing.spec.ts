@@ -110,10 +110,15 @@ let dir: string;
 let services: NodeServices | undefined;
 let timeoutBefore: string | undefined;
 
-function boot(fake: FakeProvider, overrides: Partial<JevConfig> = {}): NodeServices {
+function boot(
+  fake: FakeProvider,
+  overrides: Partial<JevConfig> = {},
+  extra: Partial<Parameters<typeof bootNodeServices>[0]> = {},
+): NodeServices {
   services = bootNodeServices({
     dataDir: dir,
     label: "routing node",
+    ...extra,
     jev: {
       config: {
         enabled: true,
@@ -287,5 +292,42 @@ describe("route A: choosing between usable capabilities", () => {
     expect(fake.calls).toBe(1);
     expect(rendered(messages)).toContain(thisNode);
     expect(rendered(messages)).not.toContain(otherNode);
+  });
+});
+
+describe("a request the selector says is about none of the capabilities", () => {
+  it("is answered by the model instead of going to whichever capability sorts first", async () => {
+    const fake = provider({ choose: () => "none" });
+    let asked = 0;
+    const node = boot(fake, {}, {
+      respondWithModel: async () => {
+        asked += 1;
+        return { text: "answered by the model", segments: [{ kind: "text", text: "answered by the model" }], provider: "p", model: "m", elapsedMs: 1 };
+      },
+    });
+    registerBoth(node);
+
+    const messages = await ask(node, "hôm nay thế nào?");
+
+    expect(fake.calls).toBe(1);
+    expect(asked).toBe(1);
+    expect(rendered(messages)).toContain("answered by the model");
+  });
+});
+
+describe("a turn the host opens with its own sentence", () => {
+  it("is never made into a task for an installed runner", async () => {
+    const node = boot(provider({ choose: (options) => options.find((option) => option !== "none") ?? "none" }));
+    registerBoth(node);
+
+    const outcome = await handleUserMessage(node.conductor, {
+      conversationId: "conv_route" as never,
+      principal: { principalId: node.runtime.identity.ownerPrincipalId as never, kind: "user", nodeId: node.runtime.identity.nodeId as never },
+      text: "Người dùng đã đồng ý cài com.example.agenda.",
+      hostWritten: { kind: "host-continuation", version: 1 },
+      at: AT,
+    });
+
+    expect(outcome.taskId).toBeUndefined();
   });
 });

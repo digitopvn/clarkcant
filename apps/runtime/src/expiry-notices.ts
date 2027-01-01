@@ -3,7 +3,9 @@ import { applyTaskEvent } from "@clarkcant/core";
 import { allRows, getTask, parseJson } from "@clarkcant/storage";
 
 import { expireInstallApprovals } from "./application/install-approval.ts";
+import { resumeAfterGapDecision } from "./capability-gap-resume.ts";
 import { QUESTION_TTL_MS, expireQuestions, interactionFromBlock } from "./interactions.ts";
+import { sweepExpiredCredentialRequests } from "./credential-requests.ts";
 import { releaseFollowUps } from "./coding-agents/follow-up.ts";
 import { releaseIsolationWaiters } from "./isolation-release.ts";
 import { appendHostReply, interactionDepsFor } from "./routes/conversations.ts";
@@ -98,6 +100,17 @@ function sweepExpiredApprovals(services: ExpiryNoticeServices, now: Instant): vo
       dedupKey: `expired:${expired.approvalId}`,
       at: now,
     });
+    // A question a capability gap raised has a task waiting on it, which goes on without what was not answered.
+    if (expired.gap !== undefined) {
+      void resumeAfterGapDecision(services, {
+        approvalId: expired.approvalId,
+        packageId: expired.packageId,
+        gap: expired.gap,
+        answer: { ok: false, status: 409, code: "APPROVAL_EXPIRED", message: "nobody answered in time" },
+      }).catch((cause: unknown) => {
+        process.stderr.write(`capability gap: could not carry the conversation on: ${cause instanceof Error ? cause.message : String(cause)}\n`);
+      });
+    }
   }
   const settledInstalls = new Set(expiredInstalls.map((expired) => expired.approvalId));
 
@@ -268,6 +281,7 @@ export function sweepExpired(services: ExpiryNoticeServices, now: Instant): void
   releaseFollowUps(services);
   sweepExpiredApprovals(services, now);
   sweepExpiredQuestions(services, now);
+  sweepExpiredCredentialRequests(services, now);
 }
 
 /**

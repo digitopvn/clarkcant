@@ -65,9 +65,11 @@ describe("what is written down", () => {
     // its own copy; 54 keeps saved tools and their versions; 55 keeps where routed work went and why; 56 keeps
     // memory revisions and corrected names; 57 keeps the number two machines compare while they are paired, when
     // remembering was paused, and which notes each model session was given; 58 keeps work that waits for other work;
-    // 59 keeps what coding agent runs report while they work.
+    // 59 keeps what coding agent runs report while they work; 60 keeps which source each package's widgets, secrets
+    // and account connection belong to; 61 counts the changes to a widget's unsaved draft; 62 keeps when a pinned view
+    // was last refreshed.
     // The schema version is the count of migrations that have run.
-    expect(currentSchemaVersion(db)).toBe(59);
+    expect(currentSchemaVersion(db)).toBe(67);
   });
 
   it("reads back newest first, with the fields it was given", () => {

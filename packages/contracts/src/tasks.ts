@@ -472,6 +472,14 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
      * machine surfaces. Absent on tasks created before it was recorded, which are read as the person's.
      */
     turnOrigin: turnOriginSchema.optional(),
+    /**
+     * Work on ClarkCant itself that the person started from an improvement finding. Its commands may push its own branch
+     * and open a draft pull request, and change nothing else outside the node.
+     */
+    coreImprovement: z.strictObject({
+      hypothesisId: z.string().min(1).max(400),
+      repository: z.string().min(3).max(140),
+    }).optional(),
   }),
   /** An automation the person set up earlier matched something that happened. */
   z.strictObject({

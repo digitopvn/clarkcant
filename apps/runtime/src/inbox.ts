@@ -24,8 +24,10 @@ import {
 
 import { listPendingInstallApprovals } from "./application/install-approval.ts";
 import { listPendingCapabilityApprovals } from "./application/package-install.ts";
+import { pendingCredentialRequests } from "./credential-requests.ts";
 import { QUESTION_TTL_MS, pendingForConversation } from "./interactions.ts";
 import { noticeActionsFor } from "./notice-actions.ts";
+import { newPartsOf } from "./package-new-parts.ts";
 import { noticeReachChange, noticeUnreadFields } from "./package-reach-change.ts";
 import { CUT_MARK } from "./card-text.ts";
 import { AGENT_FILES_DIGEST, AGENT_REQUEST_DIGEST } from "./coding-agents/agent-requests.ts";
@@ -289,6 +291,7 @@ export function waitingItems(services: InboxServices, now: Instant): WaitingItem
     ...listPendingInstallApprovals(services, now),
     ...pendingTaskApprovals(services, now),
     ...pendingQuestions(services, now),
+    ...pendingCredentialRequests(services, now).map((request): WaitingItem => ({ kind: "credential-request", ...request })),
   ];
   return askedOnce(items.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)));
 }
@@ -300,17 +303,23 @@ export function waitingItems(services: InboxServices, now: Instant): WaitingItem
 export function readInbox(services: InboxServices, now: Instant, limit = 50): InboxResponse {
   const { db } = services.runtime;
   const principalId = services.runtime.identity.ownerPrincipalId;
-  const context = { nodeId: services.runtime.identity.nodeId, now };
   // Read once per inbox read, and only when an update notice needs it.
   let index: DirectoryIndexState | undefined;
   const directory = (): DirectoryIndexState => (index ??= readDirectory({ env: process.env, dataDir: services.runtime.dataDir }));
+  const context = {
+    nodeId: services.runtime.identity.nodeId,
+    now,
+    newParts: (packageId: string) => newPartsOf(services.runtime, packageId, directory()),
+  };
   const withActions = (notice: Notice): Notice => {
     const isPackageUpdate = notice.category === "update" && notice.subject?.kind === "package";
     const reachChange = isPackageUpdate ? noticeReachChange(services.runtime, notice, directory()) : undefined;
     const unreadFields = isPackageUpdate ? noticeUnreadFields(notice, directory()) : undefined;
+    const parts = notice.subject?.kind === "package-parts" ? context.newParts(notice.subject.packageId) : undefined;
     return {
       ...notice,
       actions: noticeActionsFor(db, principalId, notice, context),
+      ...((parts?.state === "offered" || parts?.state === "listing-changed") && parts.view !== undefined ? { newParts: parts.view } : {}),
       ...(reachChange === undefined ? {} : { reachChange }),
       ...(unreadFields === undefined ? {} : { unreadFields }),
     };

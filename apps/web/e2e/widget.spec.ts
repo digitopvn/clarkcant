@@ -64,7 +64,7 @@ async function openApp(page: Page): Promise<void> {
   // This suite is about those chips - it clicks one by its text and expects what that chip opens. Once the node
   // can offer suggestions drawn from what a person was actually doing, which chips appear depends on what
   // happens to be in .data/e2e, so a test clicking a chip by text would be testing the database.
-  await page.route("**/suggestions", (route) =>
+  await page.route("**/suggestions?language=*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }),
   );
   await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
@@ -572,6 +572,31 @@ test("a paused local video is read back by inspect_ui and restored without playi
 
   await page.screenshot({ path: join(EVIDENCE, "widget-05-local-video.png"), fullPage: true });
 });
+
+/*
+ * The node keeps a video by its container alone, so a browser can be handed codecs it does not decode. Both clips hold
+ * MPEG-4 Part 2 video, which Chromium does not play; the first also holds Opus sound, which it does.
+ */
+for (const [fixture, trouble, said] of [
+  ["unsupported-picture.mp4", "noPicture", "không hiển thị được hình của video"],
+  ["unsupported-video.mp4", "unplayable", "không phát được video này"],
+] as const) {
+  test(`a local video says so under the player when the browser reports ${trouble}`, async ({ page }) => {
+    const bytes = readFileSync(join(process.cwd(), "apps", "web", "e2e", "fixtures", "media", fixture));
+    await page.route(`${GATEWAY}/images/${LOCAL_CLIP_REF}`, (route) => route.fulfill({ status: 200, contentType: "video/mp4", body: bytes }));
+    await openApp(page);
+
+    const composer = page.locator("[data-composer='true']");
+    await composer.fill("đặt video cục bộ");
+    await composer.press("Enter");
+
+    const player = page.locator("figure.cc-video", { has: page.locator(`video[data-video-ref='${LOCAL_CLIP_REF}']`) }).last();
+    await player.scrollIntoViewIfNeeded({ timeout: 20_000 });
+    const status = player.getByRole("status");
+    await expect(status).toHaveAttribute("data-video-trouble", trouble, { timeout: 20_000 });
+    await expect(status).toContainText(said);
+  });
+}
 
 test("a youtube widget embeds the video the host named, and nothing else", async ({ page }) => {
   await openApp(page);

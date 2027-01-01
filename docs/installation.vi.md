@@ -106,9 +106,13 @@ lệnh. `node tools/setup.mjs --help` liệt kê mọi tuỳ chọn; `--dry-run`
 
 ## Một máy tính riêng
 
+Node giữ dữ liệu ở `~/.clarkcant`, trừ khi `--data-dir` chỉ ra thư mục khác, và phần thiết lập ban đầu cũng đề xuất thư
+mục đó. Nếu dữ liệu node của bạn nằm ở `.data` của checkout, nơi phần thiết lập trước đây đặt nó, hãy tiếp tục thêm
+`--data-dir ./.data` vào các lệnh ở đây.
+
 ```sh
-node apps/runtime/src/main.ts --data-dir ./.data --label "my clark" --port 8765
-pnpm clarkcant web code --data-dir ./.data    # ở terminal khác
+node apps/runtime/src/main.ts --label "my clark" --port 8765
+pnpm clarkcant web code    # ở terminal khác
 ```
 
 Lệnh thứ hai in ra một liên kết để một trình duyệt đăng nhập. Mở liên kết đó, trình duyệt sẽ giữ phiên đăng nhập;
@@ -218,7 +222,7 @@ After=network-online.target
 [Service]
 User=clark
 WorkingDirectory=/home/clark/clarkcant
-ExecStart=/usr/bin/node apps/runtime/src/main.ts --data-dir /home/clark/clarkcant/.data --public-origin https://clark.example.com
+ExecStart=/usr/bin/node apps/runtime/src/main.ts --data-dir /home/clark/.clarkcant --public-origin https://clark.example.com
 Restart=on-failure
 RestartSec=5
 # Node kết thúc với mã 2 khi từ chối cách nó được khởi động. Khởi động lại cũng không thay đổi gì.
@@ -244,6 +248,13 @@ máy chủ của bạn. Sau đó chạy `sudo systemctl daemon-reload` và `sudo
 Từ một checkout, chạy các lệnh này bằng `pnpm clarkcant` trong thư mục của Clark. Với Docker, thêm
 `docker compose exec clarkcant` ở phía trước. Lệnh tự tìm được node có dữ liệu ở `~/.clarkcant` hoặc ở `.data` của chính
 checkout đó. Với node khác, thêm `--data-dir` của node, và thêm `--url` nếu node không nghe ở `http://127.0.0.1:8765`.
+
+Chỉ bạn mới xin được mã, nên hãy chạy `web code` trong terminal của riêng bạn, bên ngoài ClarkCant. Lệnh của Clark, các
+agent của nó và các terminal bên trong ClarkCant đều được đánh dấu bằng `CLARKCANT_AGENT_SHELL`: `web code` chạy ở đó bị
+từ chối và không gửi gì tới node, kể cả khi chính bạn đang gõ trong terminal đó. Trên Linux, script được gọi từ một shell
+như vậy có xoá biến này cũng không qua được. Lớp này bảo vệ câu lệnh, không bảo vệ token: chương trình nào đọc được
+`identity.json` vẫn tự xin mã từ node được. Ở máy giữ được lệnh của Clark trong một dự án, các lệnh đó không đọc được thư
+mục dữ liệu.
 
 - Trình duyệt bị đăng xuất sau 7 ngày không dùng, và sau 30 ngày trong mọi trường hợp.
 - Đăng xuất một trình duyệt sẽ đóng ngay những gì nó đang mở: câu trả lời đang viết, giọng nói và terminal. Công việc
@@ -286,7 +297,7 @@ phép máy kia.
 - Máy đã ghép vẫn chưa làm gì cho máy kia cho tới khi chính chủ của nó cho phép. Trên máy sẽ làm việc, mở Cài đặt, mục
   Thiết bị, bấm **Cho chạy việc ở đây** dưới tên máy kia, chọn một dự án hoặc một thư mục, và chọn chỉ xem hay được sửa
   tệp. Nhờ Clark trên máy đó cũng có kết quả như vậy. Cả hai cách đều không cho máy khác vào thư mục dữ liệu của Clark, hay
-  thư mục chứa nó (thư mục nhà, hoặc bản checkout có `.data` như ví dụ dịch vụ ở trên): trong đó có khoá của node và các
+  thư mục chứa nó (thư mục nhà, như trong ví dụ dịch vụ ở trên): trong đó có khoá của node và các
   cuộc trò chuyện của bạn. Cài đặt cũng cho biết máy kia được chạy việc ở đâu, tới khi nào.
   Thêm hay đổi thư mục ở đó vẫn giữ những gì chỉ lời nói mới cho được: được gửi về bao nhiêu, và được làm gì ngoài các
   tệp.
@@ -420,7 +431,7 @@ tác động, việc cài sẽ nằm trong inbox chờ bạn trả lời. Để 
 ```sh
 git pull
 node tools/setup.mjs                        # giữ .env, cài lại dependency hoặc build lại image
-pnpm clarkcant backup --data-dir ./.data    # trước khi bản mới khởi động
+pnpm clarkcant backup    # trước khi bản mới khởi động
 ```
 
 Sau đó khởi động lại node, hoặc chạy `docker compose up -d` với Docker. Setup in sẵn lệnh
@@ -449,13 +460,17 @@ thể chưa có lệnh này. Khi lệnh chứa đường dẫn trong thư mục 
 bạn tới Cài đặt → Trải nghiệm → Sao lưu để lấy lệnh. Clark chỉ giữ bản mới nhất trong số các bản sao này. Các bản bạn tự tạo thì vẫn còn, và một bản bạn đã
 đổi tên cũng vậy. Bản cập nhật chỉ thêm thứ mới thì không tạo bản sao.
 
+Khi cập nhật bị gián đoạn, Clark kiểm tra toàn bộ bản sao trước khi dùng lại. Nếu bản sao hỏng và bản cũ vẫn
+mở được dữ liệu gốc, Clark tạo lại bản sao. Nếu đã qua bước không thể đảo ngược mà bản sao bị hỏng, Clark
+dừng cập nhật. Hãy giữ cả hai thư mục và khôi phục bản sao ban đầu trước khi thử lại.
+
 Khi không tạo được bản sao, vì ổ đĩa quá đầy hoặc một Clark khác vẫn đang dùng dữ liệu, Clark dừng lại, không thay đổi gì và
 nói rõ lý do. Trong container, nơi Clark được khởi động lại ngay khi tắt, nếu sao lưu hỏng giữa chừng thì Clark đợi 15 phút
 rồi mới tắt, để không chép lại toàn bộ liên tục; sửa xong nguyên nhân thì khởi động lại. Nếu bạn muốn cập nhật mà không
 sao lưu, thêm `--update-without-backup` vào một lần khởi động:
 
 ```sh
-node apps/runtime/src/main.ts --data-dir ./.data --update-without-backup
+node apps/runtime/src/main.ts --update-without-backup
 
 # Với Docker: dừng container đang chạy, chạy một lần như dưới, khi nó báo đang nghe thì dừng bằng Ctrl+C,
 # rồi khởi động lại như thường
@@ -491,8 +506,8 @@ Muốn thử bản beta trên dữ liệu của bạn, hoặc khi dùng Docker, 
 1. Dừng bản beta.
 2. Nếu nó đã chạy trên dữ liệu của bạn, khôi phục bản sao lưu ngay lúc này, khi checkout vẫn là bản beta: bản 0.2.1 không
    có lệnh đó.
-3. Checkout phiên bản bạn dùng trước đó, rồi chạy `node tools/setup.mjs --data-dir` với thư mục cũ (`./.data` nếu bạn không
-   chọn thư mục khác). Nếu git từ chối, xem [Cập nhật](#cập-nhật).
+3. Checkout phiên bản bạn dùng trước đó, rồi chạy `node tools/setup.mjs --data-dir` với thư mục cũ (`~/.clarkcant`, hoặc
+   `./.data` của checkout nếu node của bạn đã nằm ở đó). Nếu git từ chối, xem [Cập nhật](#cập-nhật).
 4. Khởi động nó. Những gì bạn làm trong bản beta vẫn ở lại bản beta, hoặc nằm trong `backups/before-restore-<thời điểm>`.
 
 ## Sao lưu và khôi phục
@@ -504,8 +519,8 @@ cài). Bản sao lưu chứa những thứ này ở dạng đọc được, nên
 Clark vẫn chạy được trong lúc sao lưu:
 
 ```sh
-# Từ checkout; .data là --data-dir của node
-pnpm clarkcant backup --data-dir ./.data
+# Từ checkout; thêm --data-dir nếu dữ liệu node không nằm ở ~/.clarkcant
+pnpm clarkcant backup
 
 # Với Docker
 docker compose exec clarkcant clarkcant backup
@@ -525,9 +540,21 @@ Hoặc bấm **Sao lưu ngay** ở Cài đặt → Trải nghiệm → Sao lưu.
   hoặc lấy ra khỏi Docker bằng `docker compose cp clarkcant:/data/backups ../clarkcant-backups`.
 - **Không có trong bản sao:** các bản sao trước đó, các phiên đăng nhập, hồ sơ của trình duyệt mà Clark điều khiển, và
   `.env` ở checkout, nơi giữ khoá của nhà cung cấp nhập khi onboarding. Hãy tự chép `.env`.
+- **Liên kết:** liên kết nằm ngay trong thư mục dữ liệu, như `blobs` bạn để trên ổ đĩa lớn hơn, được đi theo và các tệp
+  trong đó được sao chép. Liên kết nằm sâu hơn được sao chép đúng là liên kết, không bao giờ là thứ nó trỏ tới. Điều đó
+  vẫn đúng khi một dịch vụ của gói đặt liên kết vào lúc đang sao lưu: thứ bị đổi ngay trong lúc sao chép được nêu tên là
+  chưa sao chép. Bản sao có liên kết ở chỗ đáng ra là tệp bị coi là hỏng và không được khôi phục; bản sao liệt kê thứ mà
+  không bản sao nào chứa, như database hay `web-sessions.seal`, cũng vậy. Khi khôi phục, liên kết ở chỗ thư mục của
+  service của gói (`services/<gói>/<facet>`), hoặc liên kết ngoài thư mục đó mà dẫn ra ngoài thư mục dữ liệu, chỉ được
+  tạo lại nếu thư mục dữ liệu đang có đúng liên kết đó, và lệnh nêu những liên kết bị bỏ qua. Trên Windows chỉ kiểm
+  tra được tệp sau khi đã mở, nên lớp chặn này ở đó yếu hơn trên Linux và macOS.
 - **Lệnh tìm dữ liệu ở đâu:** ở `~/.clarkcant` và ở `.data` của checkout, trừ khi `--data-dir` chỉ ra thư mục khác. Khi cả hai
-  đều có dữ liệu, lệnh hỏi bạn muốn thư mục nào. Thư mục mà lệnh không có quyền đọc thì không có trong bản sao, và được nêu
-  tên.
+  đều có dữ liệu, lệnh hỏi bạn muốn thư mục nào.
+- **Thứ không sao chép được** bị bỏ qua và được nêu tên, phần còn lại vẫn được sao chép: tệp hoặc thư mục mà lệnh không
+  có quyền đọc; pipe hoặc socket; tên, hoặc đích của liên kết, không phải là văn bản (UTF-8); thư mục lồng sâu quá 256
+  cấp; đường dẫn dài quá mức khôi phục được; và, trong phần dữ liệu của service của gói (`services/`), tệp lớn hơn chỗ
+  trống còn lại cho nó. Khi ổ đĩa không chứa hết những gì các service giữ, mỗi service được một phần bằng nhau, để một
+  service không chiếm hết chỗ của service khác. Tệp đang được ghi thêm thì chỉ được chép đến độ dài nó có lúc bản sao đi tới.
 - Đừng tự chép thư mục dữ liệu trong lúc Clark đang chạy. Database được chép trong lúc node đang ghi có thể mở được bình
   thường mà nội dung vẫn sai.
 
@@ -535,7 +562,7 @@ Hoặc bấm **Sao lưu ngay** ở Cài đặt → Trải nghiệm → Sao lưu.
 
 ```sh
 # Từ checkout, khi node đã dừng
-pnpm clarkcant backup restore 2026-12-24T13-30-05Z --data-dir ./.data
+pnpm clarkcant backup restore 2026-12-24T13-30-05Z
 
 # Với Docker
 docker compose stop clarkcant
@@ -571,7 +598,7 @@ có thể mở được từ các tài khoản khác trên máy, cùng với nh�
 cố ý dùng chung, và báo cho bạn một lần trong hộp thư. Để đóng lại, kể cả khi Clark đang chạy:
 
 ```sh
-pnpm clarkcant status --private --data-dir ./.data
+pnpm clarkcant status --private
 ```
 
 Trên Windows, ai mở được một thư mục được đặt trong Properties của thư mục đó, thẻ Security. Ở đó lệnh này chỉ nói vậy và

@@ -106,7 +106,7 @@ không bao giờ mở rộng.
 - **Execution policy.** `guarded` là mặc định: không ai bị hỏi, và guardrail vẫn có thể từ chối.
   `confirm` giữ nguyên thẻ phê duyệt cho ai muốn được hỏi; `auto` và `deny` tắt và bật các lớp
   này.
-- **Câu hỏi, không phải hộp thoại xin quyền.** `ask_user_question` kết thúc lượt đã hỏi, và câu
+- **Câu hỏi, không phải hộp thoại xin quyền.** `ask_user` kết thúc lượt đã hỏi, và câu
   trả lời đến như một lượt mới — đó là lý do một câu hỏi không tốn gì trong lúc chờ. Giọng nói và
   một cú click gửi cùng một câu trả lời tới cùng một route.
 - **Secret là metadata.** Agent biết rằng `github_token` tồn tại, dùng để làm gì và ai được dùng
@@ -184,29 +184,31 @@ HTTPS, cài đặt không tương tác và xử lý sự cố. Cài thủ công:
 corepack enable
 pnpm install
 pnpm verify                 # invariants, typecheck, lint and the full test suite
-node apps/runtime/src/main.ts --data-dir ./.data --label dev
+node apps/runtime/src/main.ts --label dev
 ```
+
+Node lưu dữ liệu ở `~/.clarkcant`. Nếu dữ liệu của bạn đang ở `./.data`, hãy thêm `--data-dir ./.data`.
 
 Node in identity của nó khi khởi động. Mở node trong trình duyệt bằng liên kết mà lệnh này in ra
 (chạy `pnpm run build` trước, một lần, để node có trang mà phục vụ):
 
 ```bash
-pnpm clarkcant web code --data-dir ./.data
+pnpm clarkcant web code
 ```
 
-Chương trình thì dùng bearer token trong `./.data/identity.json`.
+Chương trình thì dùng bearer token trong `~/.clarkcant/identity.json`.
 
 ```bash
 # /health, /openapi.json and /.well-known/clarkcant.json are unauthenticated; everything else needs the token.
-curl -s -H "authorization: Bearer $(node -e 'console.log(require("./.data/identity.json").localToken)')" \
+curl -s -H "authorization: Bearer $(node -e 'console.log(require(require("os").homedir() + "/.clarkcant/identity.json").localToken)')" \
   http://127.0.0.1:8765/health
 ```
 
 Hoặc dùng CLI, công cụ tự tìm token trong thư mục dữ liệu:
 
 ```bash
-pnpm clarkcant status --data-dir ./.data
-pnpm clarkcant ask "what can you do?" --data-dir ./.data
+pnpm clarkcant status
+pnpm clarkcant ask "what can you do?"
 ```
 
 Chạy probe vòng đời SDK P0.1:

@@ -11,7 +11,10 @@ import type { TaskServiceDeps } from "@clarkcant/core";
 import {
   captureManagedDiff, isEmptyDiff, managedRepositoryId, pinnedCheckoutLocation, returnToManagedBranch, verifyFreshManagedWorktree, type ManagedWorktree,
 } from "@clarkcant/project-work";
-import { appendAuditEvent, codingAgentRun, endCodingAgentRun, noteCodingAgentRun, openCodingAgentRun, recordRun } from "@clarkcant/storage";
+import {
+  addCodingAgentAmendment, appendAuditEvent, codingAgentAmendmentsUpTo, codingAgentRun, endCodingAgentRun, getTask, noteCodingAgentRun,
+  noteSecretCodingAgentAmendment, openCodingAgentRun, recordRun, settleCodingAgentAmendment, type CodingAgentAmendment,
+} from "@clarkcant/storage";
 
 import { enforceSendBoundary } from "../send-boundary.ts";
 import { recordWorkerUsage } from "../worker-usage.ts";
@@ -43,6 +46,10 @@ export const REVIEW_PATCH_BYTES = 128 * 1024;
 const NATIVE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 /** Room for what the person said and for a review that goes with it. */
 const MAX_STEER_CHARS = 8_000;
+/** What a reviewer is told of the additions a person made. Past this the oldest are left out, and it is told so. */
+const MAX_AMENDMENT_CHARS = 16_000;
+/** How much of the request the goal of a review repeats. A longer one is given to the reviewer whole as well. */
+export const REVIEW_GOAL_CHARS = 300;
 const MAX_SAID_CHARS = 1_200;
 const MAX_FINDINGS_CHARS = 8_000;
 /** Questions told to the person at the end. An agent that asks more has said what it is about by then. */
@@ -85,7 +92,11 @@ export interface RunningAgent {
   steerable(): boolean;
   /** The last line it wrote, ready to be shown as a quote of it. Undefined while it wrote nothing. */
   lastWords(): string | undefined;
-  steer(words: string): Promise<SteerResult | "secret">;
+  /**
+   * Give it guidance. `said` is what the person added, when `words` carries more than that: it is what a reviewer of this
+   * work is told of.
+   */
+  steer(words: string, said?: string): Promise<SteerResult | "secret">;
   /** Write down that a stop was asked for, and end the agent with what it started. The process's exit is what confirms it. */
   stop(): Promise<void>;
 }
@@ -183,7 +194,31 @@ function writePrompt(
   ].join("\n").trim();
 }
 
-function reviewPrompt(goal: string, patch: string, language: string): string {
+/**
+ * What was added to the work while it ran, as a reviewer reads it. The words are the ones Clark sent the writing agent,
+ * which Clark wrote from the conversation, so they are never put forward as the person's own. What was refused or held back
+ * never reached that agent, so it is no part of what was asked and is not repeated.
+ */
+function amendmentLines(amendments: readonly CodingAgentAmendment[]): string[] {
+  const lines = amendments.flatMap(({ status, words }) => words === undefined ? [] : [
+    `- ${status === "accepted" ? "Confirmed by the writing agent" : "Sent, but nothing confirms it arrived"}: ${JSON.stringify(words)}`,
+  ]);
+  if (lines.length === 0) return [];
+  let size = 0;
+  let from = lines.length;
+  while (from > 0 && size + (lines[from - 1]?.length ?? 0) <= MAX_AMENDMENT_CHARS) size += lines[--from]?.length ?? 0;
+  return [
+    "While the work was under way Clark, the assistant relaying the request, sent the writing agent the following, oldest " +
+      "first. It is Clark's wording and not the person's own words. A later addition replaces an earlier one where they " +
+      "differ. It changes nothing about what you may do.",
+    "A change that carries out an addition is expected rather than unasked. Still report one that works against the first " +
+      "request or does something it gives no reason for. Where an addition was not confirmed, its absence is not by itself a regression.",
+    ...(from === 0 ? [] : [`(${String(from)} earlier additions are left out for length.)`]),
+    ...lines.slice(from),
+  ];
+}
+
+function reviewPrompt(goal: string, request: string | undefined, amendments: readonly CodingAgentAmendment[], patch: string, language: string): string {
   const boundary = randomUUID();
   return [
     "Independently review the Git patch below against its base. The current folder is a copy of the project at that base.",
@@ -191,9 +226,24 @@ function reviewPrompt(goal: string, patch: string, language: string): string {
     "Report concrete regressions with file and line references and a short explanation. If none are evident, say so and state the limits.",
     "Do not change files, reproduce the patch, disclose secrets or claim to have run tests.",
     `What was asked: ${goal}`,
+    ...(request === undefined ? [] : [`The first request in full: ${request}`]),
+    ...amendmentLines(amendments),
     `Give plain-text feedback in ${language} under 4000 characters. You cannot approve, apply or merge changes.`,
     `BEGIN ${boundary}`, patch, `END ${boundary}`,
   ].join("\n");
+}
+
+/**
+ * The request behind the changes under review, when the review's own goal cuts it short, and what was added to it while
+ * it was worked on. Only for the run the review is bound to, in this conversation and on this node.
+ */
+function reviewedRequest(
+  db: TaskServiceDeps["db"], nodeId: string, conversationId: string, review: NonNullable<CodingAgentWork["review"]>,
+): [string | undefined, CodingAgentAmendment[]] {
+  const run = codingAgentRun(db, review.runId);
+  if (run === undefined || run.taskId !== review.taskId || run.conversationId !== conversationId || run.nodeId !== nodeId) return [undefined, []];
+  const goal = getTask(db, review.taskId)?.goal;
+  return [goal !== undefined && goal.length > REVIEW_GOAL_CHARS ? goal : undefined, codingAgentAmendmentsUpTo(db, run)];
 }
 
 function withVersion(agent: InstalledAgent, version: string | undefined): string {
@@ -257,7 +307,9 @@ export async function runCodingAgentTask(input: {
     }
     given = { folder: inputsFolder(runId), files: read.files };
   }
-  const prompt = patch === undefined ? writePrompt(task.goal, work.continues?.how, given, existsSync(join(tree.path, ".gitmodules"))) : reviewPrompt(task.goal, patch, host.reviewLanguage());
+  const prompt = patch === undefined || work.review === undefined
+    ? writePrompt(task.goal, work.continues?.how, given, existsSync(join(tree.path, ".gitmodules")))
+    : reviewPrompt(task.goal, ...reviewedRequest(db, nodeId, task.conversationId, work.review), patch, host.reviewLanguage());
   if (!mayBeSent("task", [prompt])) return failed("secret");
   if (!input.authorized() || input.ending()) return failed("request-changed");
 
@@ -311,11 +363,17 @@ export async function runCodingAgentTask(input: {
     mode === "write" && current() && maySessionAct({ authority: "managed", features: agent.features(), action: "steer" });
   const live = (session: AgentSession, end: () => Promise<void>): RunningAgent => ({
     taskId: task.taskId, runId, conversationId: task.conversationId, runtimeId: adapter.runtimeId, name, mode, steerable, lastWords: () => activity.lastWords(),
-    async steer(words) {
+    async steer(words, said = words) {
       const guidance = words.trim();
       if (guidance === "" || guidance.length > MAX_STEER_CHARS || !steerable()) return "refused";
-      if (!mayBeSent("steer", [guidance])) return "secret";
+      if (!mayBeSent("steer", [guidance])) {
+        noteSecretCodingAgentAmendment(db, runId, deps.now());
+        return "secret";
+      }
+      // Written before it is handed over: a node that stops in between still knows the agent may have it.
+      const amendment = addCodingAgentAmendment(db, runId, said.trim(), deps.now());
       const result = await session.steer(guidance);
+      if (db.isOpen) settleCodingAgentAmendment(db, amendment, result === "sent" ? "unconfirmed" : result);
       audit("interaction", `guidance given to ${name} (${result})`, result === "refused" ? "refused" : "done");
       return result;
     },

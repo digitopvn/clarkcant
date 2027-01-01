@@ -59,7 +59,7 @@ function token(): string {
 }
 
 async function openApp(page: Page): Promise<void> {
-  await page.route("**/suggestions", (route) =>
+  await page.route("**/suggestions?language=*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }),
   );
   await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
@@ -135,5 +135,5 @@ test("a spoken sentence the registry does not match reaches control_app, with th
    * what proves the decision was carried out; the overlay staying open is what proves the browser did not
    * navigate anywhere else while proving it.
    */
-  await expect(page.getByText("Tôi về màn hình bắt đầu nhé").first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Tui về màn hình bắt đầu nhé").first()).toBeVisible({ timeout: 20_000 });
 });

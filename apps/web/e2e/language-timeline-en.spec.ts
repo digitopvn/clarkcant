@@ -91,7 +91,7 @@ const VIETNAMESE_LETTER = /[ăâđêôơưạảãàáậầấẩẫặằắ�
 
 test("in English, the first suggestion's sample reply is written in English by the node", async ({ page }) => {
   // The start screen's own chips, not the node's suggestions from earlier specs, so the first chip is the sample chart.
-  await page.route("**/suggestions", (route) =>
+  await page.route("**/suggestions?language=*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }),
   );
   await openApp(page);

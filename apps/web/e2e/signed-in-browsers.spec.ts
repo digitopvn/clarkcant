@@ -151,8 +151,8 @@ test("the first browser signed in to a new node sees the Orb, and is told when i
     await expect(page.locator("[data-onboarding-start]")).toBeVisible({ timeout: 20_000 });
     await expect(page.locator("[data-onboarding] .cc-hero-orb canvas"), "the first screen has its Orb").toBeVisible();
 
+    // The node closes the page's event stream with the session, so it is told there and then, with nothing pressed.
     await fresh.cli("web", "revoke", "--all");
-    await page.locator("[data-onboarding-start]").click();
     await expect(page.locator('[data-web-session-ended="revoked"]')).toBeVisible();
   } finally {
     await fresh.stop();
@@ -216,6 +216,9 @@ test("a browser the owner signs out loses its open answer and everything it coul
   // The other browser is untouched, and still has the answer to stop.
   await phone.page.reload();
   await expect(phone.page.locator("[data-reply-elsewhere]")).toBeVisible();
+  // A refused file beside the composer is nothing to send, so Stop stays where Send would be.
+  await phone.page.locator("[data-attachment-input]").setInputFiles({ name: "chay.exe", mimeType: "application/x-msdownload", buffer: Buffer.from("MZ") });
+  await expect(phone.page.locator('[data-attachment-chip][data-attachment-state="failed"]')).toBeVisible();
   await phone.page.locator("[data-stop]").click();
   await expect(phone.page.locator("[data-reply-elsewhere]")).toHaveCount(0, { timeout: 20_000 });
 });

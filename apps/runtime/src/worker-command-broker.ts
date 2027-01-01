@@ -1,22 +1,26 @@
-import { advanceEffect, type CapabilityRef, type EffectCategory, type EffectRecord } from "@clarkcant/contracts";
+import { advanceEffect, isTerminal, type CapabilityRef, type EffectCategory, type EffectRecord } from "@clarkcant/contracts";
 import {
+  type CoordinationDeps,
+  mayActUnderLease,
   type ExecutionIntent,
   type ExecutionQuestion,
   type PolicyDecision,
   type TaskServiceDeps,
   decideExecution,
   guardrailCovers,
+  decideWithGrants,
   markEffectUnknown,
   prepareEffect,
   recordEffectExecution,
 } from "@clarkcant/core";
-import { effectsForTask, transaction, upsertEffect } from "@clarkcant/storage";
+import { effectsForTask, getTask, transaction, upsertEffect } from "@clarkcant/storage";
 
 import { COMMAND_STOPPED_ON_REQUEST } from "./effect-notices.ts";
 import { asksOnlyForIsolation } from "./isolation-question.ts";
 import { decideGuardrailForCommand, scopesFor, type CommandToolDeps } from "./node-tools.ts";
 import { changesSomethingOutside, commandSegmentCount, ownedResources, preflightCommand } from "./preflight.ts";
 import { commandDigest, refusingNewCommands, runGuardedCommand, type CommandOutcome } from "./run-command.ts";
+import { defaultSecretEnvVar } from "./secret-env-var.ts";
 
 /**
  * Commands a task's worker asks the host to run.
@@ -239,6 +243,8 @@ export type WorkerCommandBroker = ((request: WorkerCommandRequest) => Promise<Wo
   idle: () => Promise<void>;
 };
 
+const FENCED = "refused: another run now holds what this task was working on; nothing was run";
+
 export function createWorkerCommandBroker(input: {
   command: CommandToolDeps;
   taskId: string;
@@ -252,7 +258,13 @@ export function createWorkerCommandBroker(input: {
    * Where a command that reaches outside the node is written into the effect ledger. Absent means nothing is written,
    * which is only right for a caller with no task row to write against.
    */
+  /** A task held to less than its policy allows: why this command may not run, asked before the policy is. */
+  restrict?: (command: string, secretRef: string | undefined) => string | undefined;
   ledger?: CommandLedger;
+  /** The lease this run works under. Once another run took the resource, nothing more is run for this one. */
+  lease?: { deps: CoordinationDeps; resourceNodeId: string; resourceId: string; heldEpoch: number };
+  /** A stop or expired budget can end this run before its task record is settled. */
+  stopRequested?: () => boolean;
   /**
    * The question of a computer that cannot isolate this task's commands: whether the person already allowed the task to
    * run them anyway, and how to stop the task until they answer. Absent refuses, like every other question here.
@@ -282,7 +294,22 @@ export function createWorkerCommandBroker(input: {
     await Promise.allSettled([...answering]);
   };
 
+  const stopped = (): boolean => {
+    if (input.stopRequested?.()) return true;
+    if (!input.ledger) return false;
+    const { db } = input.ledger.deps;
+    const task = db.isOpen ? getTask(db, input.taskId) : undefined;
+    return !task || task.state === "cancel_requested" || isTerminal(task.state);
+  };
+
+  const fencedOut = (): boolean => {
+    const lease = input.lease;
+    return lease !== undefined && lease.deps.db.isOpen && !mayActUnderLease(lease.deps, lease).allowed;
+  };
+
   async function answerRequest(request: WorkerCommandRequest): Promise<WorkerCommandReply> {
+    if (stopped()) return refuse("refused: this task is stopping or has ended; nothing was run");
+    if (fencedOut()) return refuse(FENCED);
     const first = input.roots[0];
     if (first === undefined) return refuse("refused: this task has no folder it may run commands in");
 
@@ -302,6 +329,8 @@ export function createWorkerCommandBroker(input: {
     const { reach } = reached;
 
     const policy = deps.autonomy();
+    const held = input.restrict?.(envelope.command, request.secretRef);
+    if (held !== undefined) return refuse(held);
     const question: ExecutionQuestion = {
       policy,
       action: {
@@ -312,16 +341,27 @@ export function createWorkerCommandBroker(input: {
       intent: input.intent,
       reach: reach.kind,
     };
+    const memory = deps.grants?.();
     const onlyIsolation = input.unisolated !== undefined && asksOnlyForIsolation(question);
     const allowed = onlyIsolation && input.unisolated?.allowed() === true;
     const decision: PolicyDecision = allowed
       ? { kind: "execute", reason: "the person allowed this task to run commands without isolation", audit: true }
-      : decideExecution(question);
+      : memory === undefined
+        ? decideExecution(question)
+        : decideWithGrants(
+            { ...memory, conversationId: input.conversationId },
+            question,
+            request.secretRef === undefined ? { kind: "command", command: envelope.command, cwd: envelope.cwd } : undefined,
+          );
     if (decision.kind === "deny") return refuse(`refused: ${decision.reason}; nothing was run`);
 
     let guarded = envelope;
     if (guardrailCovers(policy, envelope)) {
       const judgment = await decideGuardrailForCommand(deps, { policy, envelope, why, reach });
+      // Stop only reaches processes that already exist. Recheck after the last await before opening the
+      // effect and starting its process, while neither the ledger nor the command list contains this request.
+      if (stopped()) return refuse("refused: this task is stopping or has ended; nothing was run");
+      if (fencedOut()) return refuse(FENCED);
       if (judgment.kind === "refuse") return refuse(judgment.text);
       if (judgment.kind === "ask") {
         return refuse(
@@ -353,7 +393,7 @@ export function createWorkerCommandBroker(input: {
       const executable = guarded.command.split(/\s+/)[0] ?? "";
       const built = deps.broker.environmentFor(
         { name: request.secretRef, consumer: `command:${executable}` },
-        request.secretEnvVar ?? request.secretRef.toUpperCase(),
+        request.secretEnvVar ?? defaultSecretEnvVar(request.secretRef),
       );
       if (!built.ok) return refuse(`refused: ${built.message}`);
       env = built.env;

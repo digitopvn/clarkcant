@@ -28,16 +28,89 @@ import {
 } from "./render-core.js";
 
 const TEXT = {
-  pick: "Chọn tệp WAV",
-  render: "Dựng",
-  cancel: "Dừng dựng",
-  attach: "Đính kèm vào cuộc trò chuyện",
-  export: "Lưu bản dựng",
-  noSource: "Chưa chọn tệp nào",
-  gain: "Âm lượng (dB)",
-  trimStart: "Cắt đầu (ms)",
-  trimEnd: "Cắt cuối (ms)",
-  noBinding: "Dịch vụ dựng chưa được gắn vào widget này, nên chưa dựng được.",
+  vi: {
+    title: "Trình dựng âm thanh",
+    pick: "Chọn tệp WAV",
+    render: "Dựng",
+    cancel: "Dừng dựng",
+    attach: "Đính kèm vào cuộc trò chuyện",
+    export: "Lưu bản dựng",
+    noSource: "Chưa chọn tệp nào",
+    parameters: "Thông số dựng",
+    gain: "Âm lượng (dB)",
+    trimStart: "Cắt đầu (ms)",
+    trimEnd: "Cắt cuối (ms)",
+    jobTitle: "Bản dựng",
+    previewTitle: "Bản dựng hoàn tất",
+    waveform: "Dạng sóng của bản dựng",
+    noBinding: "Dịch vụ dựng chưa được gắn vào widget này, nên chưa dựng được.",
+    notRunning: "Dịch vụ dựng chưa chạy được.",
+    cannotRender: (reason) => `Chưa dựng được: ${reason}`,
+    summaryEmpty: "Trình dựng âm thanh, chưa chọn tệp.",
+    summary: (source, status, hasOutput) =>
+      `Trình dựng âm thanh với “${source}”, bản dựng: ${status}${hasOutput ? ", đã có tệp kết quả" : ""}.`,
+    notKept: (reason) => `Chưa giữ được trạng thái: ${reason}`,
+    reading: "Đang đọc bản dựng…",
+    digest: (value) => `Mã băm: ${value}`,
+    notOurWav: "Bản dựng không phải tệp WAV mà dịch vụ này viết ra.",
+    channels: (count) => (count === 1 ? "đơn kênh" : "hai kênh"),
+    unreadable: (reason) => `Không đọc được bản dựng: ${reason}`,
+    rendered: (name) => `Đã dựng xong “${name}”.`,
+    waitingPick: "Đang chờ bạn chọn tệp…",
+    pickClosed: "Bạn đã đóng hộp chọn tệp.",
+    picked: (name) => `Đã chọn “${name}”.`,
+    sending: "Đang gửi yêu cầu dựng…",
+    noJob: "Host trả lời mà không có việc dựng nào.",
+    started: "Đã bắt đầu dựng.",
+    stopping: "Đang dừng…",
+    notStopped: (reason) => `Chưa dừng được: ${reason}. Bản dựng vẫn đang chạy; bấm Dừng dựng để thử lại.`,
+    attached: (name) => `Đã đưa “${name}” vào ô soạn tin; gửi tin nhắn để chia sẻ.`,
+    saving: "Đang chờ bạn lưu ở hộp của ứng dụng…",
+    exported: "Đã giao bản dựng cho ứng dụng; xem thông báo của ứng dụng để biết nó ở đâu.",
+    notSaved: "Chưa lưu: bạn đã đóng hộp lưu.",
+    restored: "Đang theo dõi lại bản dựng trước.",
+  },
+  en: {
+    title: "Audio renderer",
+    pick: "Choose a WAV file",
+    render: "Render",
+    cancel: "Stop render",
+    attach: "Attach to conversation",
+    export: "Save render",
+    noSource: "No file chosen yet",
+    parameters: "Render settings",
+    gain: "Volume (dB)",
+    trimStart: "Trim start (ms)",
+    trimEnd: "Trim end (ms)",
+    jobTitle: "Render",
+    previewTitle: "Render complete",
+    waveform: "Waveform of the render",
+    noBinding: "The render service is not attached to this widget, so it cannot render yet.",
+    notRunning: "The render service is not running.",
+    cannotRender: (reason) => `Cannot render yet: ${reason}`,
+    summaryEmpty: "Audio renderer, no file chosen yet.",
+    summary: (source, status, hasOutput) => `Audio renderer with “${source}”, render: ${status}${hasOutput ? ", result file ready" : ""}.`,
+    notKept: (reason) => `The state could not be kept: ${reason}`,
+    reading: "Reading the render…",
+    digest: (value) => `Digest: ${value}`,
+    notOurWav: "The render is not a WAV file this service writes.",
+    channels: (count) => (count === 1 ? "mono" : "stereo"),
+    unreadable: (reason) => `The render could not be read: ${reason}`,
+    rendered: (name) => `Finished rendering “${name}”.`,
+    waitingPick: "Waiting for you to choose a file…",
+    pickClosed: "You closed the file chooser.",
+    picked: (name) => `Chose “${name}”.`,
+    sending: "Sending the render request…",
+    noJob: "The host answered without a render job.",
+    started: "Render started.",
+    stopping: "Stopping…",
+    notStopped: (reason) => `Could not stop it: ${reason}. The render is still running; press Stop render to try again.`,
+    attached: (name) => `Put “${name}” in the message box; send a message to share it.`,
+    saving: "Waiting for you to save it in the app's dialog…",
+    exported: "Handed the render to the app; see the app's notice for where it is.",
+    notSaved: "Not saved: you closed the save dialog.",
+    restored: "Following the earlier render again.",
+  },
 };
 
 const root = document.getElementById("root");
@@ -80,6 +153,9 @@ function start() {
   if (root.dataset.drawn === "true") return;
   root.dataset.drawn = "true";
   const api = runtime.api();
+  // The app's language as it is now, or the browser's on a host that does not say it.
+  const language = () => (String(api.locale?.current() || navigator.language).toLowerCase().startsWith("vi") ? "vi" : "en");
+  const t = () => TEXT[language()];
 
   let saved = readPersistedState(api.state.get());
   let following;
@@ -87,6 +163,8 @@ function start() {
   let busy = false;
   let peaks;
   let previewFor;
+  /** What the preview describes, kept so it can be described again in another language. */
+  let described;
   let disposed = false;
   let lastPublished = "";
   /** The last snapshot of the followed job, so the view and the semantic document say the same thing. */
@@ -101,45 +179,46 @@ function start() {
 
   const title = element("h2", { id: "media-title" }, "");
   const sourceRow = element("div", { class: "row" });
-  const pickButton = element("button", { type: "button", "data-media-pick": "" }, TEXT.pick);
-  const sourceName = element("p", { class: "source", "data-media-source": "" }, TEXT.noSource);
+  const pickButton = element("button", { type: "button", "data-media-pick": "" });
+  const sourceName = element("p", { class: "source", "data-media-source": "" });
   sourceRow.append(pickButton, sourceName);
 
-  const field = (id, label, attributes) => {
+  const field = (id, attributes) => {
     const wrap = element("label", { class: "field", for: id });
-    wrap.append(element("span", {}, label));
+    const label = element("span");
     const input = element("input", { id, type: "number", inputmode: "decimal", ...attributes });
-    wrap.append(input);
-    return { wrap, input };
+    wrap.append(label, input);
+    return { wrap, label, input };
   };
   // Text, not a number field: see GAIN_INPUT. The range is said in the error next to it, and checked again on press.
-  const gain = field("media-gain", TEXT.gain, { ...GAIN_INPUT, "data-media-gain": "" });
-  const trimStart = field("media-trim-start", TEXT.trimStart, { min: "0", step: "100", "data-media-trim-start": "" });
-  const trimEnd = field("media-trim-end", TEXT.trimEnd, { min: "0", step: "100", "data-media-trim-end": "" });
+  const gain = field("media-gain", { ...GAIN_INPUT, "data-media-gain": "" });
+  const trimStart = field("media-trim-start", { min: "0", step: "100", "data-media-trim-start": "" });
+  const trimEnd = field("media-trim-end", { min: "0", step: "100", "data-media-trim-end": "" });
   const params = element("fieldset", { class: "params" });
-  params.append(element("legend", {}, "Thông số dựng"), gain.wrap, trimStart.wrap, trimEnd.wrap);
+  const legend = element("legend");
+  params.append(legend, gain.wrap, trimStart.wrap, trimEnd.wrap);
 
   const actions = element("div", { class: "row" });
-  const renderButton = element("button", { type: "button", class: "primary", "data-media-render": "", "aria-describedby": "media-unavailable media-param-error" }, TEXT.render);
-  const cancelButton = element("button", { type: "button", "data-media-cancel": "" }, TEXT.cancel);
+  const renderButton = element("button", { type: "button", class: "primary", "data-media-render": "", "aria-describedby": "media-unavailable media-param-error" });
+  const cancelButton = element("button", { type: "button", "data-media-cancel": "" });
   actions.append(renderButton, cancelButton);
   const paramError = element("p", { id: "media-param-error", class: "error", "data-media-param-error": "" }, "");
   const unavailable = element("p", { id: "media-unavailable", class: "notice", role: "status", "data-media-unavailable": "" }, "");
 
   const job = element("section", { class: "job", "aria-labelledby": "media-job-title", "data-media-job": "", hidden: "" });
-  const jobTitle = element("h3", { id: "media-job-title" }, "Bản dựng");
+  const jobTitle = element("h3", { id: "media-job-title" });
   const progress = element("progress", { max: "1", "aria-labelledby": "media-job-title", "data-media-progress": "" });
   const jobMessage = element("p", { class: "muted", "data-media-job-message": "" }, "");
   job.append(jobTitle, progress, jobMessage);
 
   const preview = element("section", { class: "preview", "aria-labelledby": "media-preview-title", "data-media-preview": "", hidden: "" });
-  const previewTitle = element("h3", { id: "media-preview-title", tabindex: "-1" }, "Bản dựng hoàn tất");
-  const canvas = element("canvas", { role: "img", "aria-label": "Dạng sóng của bản dựng", "data-media-waveform": "" });
+  const previewTitle = element("h3", { id: "media-preview-title", tabindex: "-1" });
+  const canvas = element("canvas", { role: "img", "data-media-waveform": "" });
   const previewMeta = element("p", { class: "muted", "data-media-preview-meta": "" }, "");
   const previewDigest = element("p", { class: "digest", "data-media-digest": "" }, "");
   const previewActions = element("div", { class: "row" });
-  const attachButton = element("button", { type: "button", "data-media-attach": "" }, TEXT.attach);
-  const exportButton = element("button", { type: "button", "data-media-export": "" }, TEXT.export);
+  const attachButton = element("button", { type: "button", "data-media-attach": "" });
+  const exportButton = element("button", { type: "button", "data-media-export": "" });
   previewActions.append(attachButton, exportButton);
   preview.append(previewTitle, canvas, previewMeta, previewDigest, previewActions);
 
@@ -159,26 +238,29 @@ function start() {
 
   function availabilityReason() {
     const binding = renderBinding();
-    if (binding === undefined) return TEXT.noBinding;
+    if (binding === undefined) return t().noBinding;
     const entry = api.actions.availability().find((candidate) => candidate.actionBindingId === binding);
     if (entry === undefined || entry.available) return undefined;
-    return entry.reason ?? "Dịch vụ dựng chưa chạy được.";
+    return entry.reason ?? t().notRunning;
   }
 
   function render() {
-    title.textContent = String(api.props.read().title ?? "Trình dựng âm thanh");
+    title.textContent = String(api.props.read().title ?? t().title);
     const reason = availabilityReason();
     const view = current === undefined ? undefined : jobView(current);
     const running = view !== undefined && view.open;
-    const parameters = readParameters({ gainDb: gain.input.value, trimStartMs: trimStart.input.value, trimEndMs: trimEnd.input.value });
-    sourceName.textContent = saved.source === null ? TEXT.noSource : `${saved.source.name} · ${formatBytes(saved.source.sizeBytes)}`;
+    const parameters = readParameters(
+      { gainDb: gain.input.value, trimStartMs: trimStart.input.value, trimEndMs: trimEnd.input.value },
+      language(),
+    );
+    sourceName.textContent = saved.source === null ? t().noSource : `${saved.source.name} · ${formatBytes(saved.source.sizeBytes)}`;
     sourceName.setAttribute("data-media-source", saved.source === null ? "" : saved.source.name);
     pickButton.disabled = busy || running;
     for (const input of [gain.input, trimStart.input, trimEnd.input]) input.disabled = running;
     renderButton.disabled = busy || running || reason !== undefined || saved.source === null || !parameters.ok;
     cancelButton.disabled = !running;
     paramError.textContent = parameters.ok ? "" : parameters.reason;
-    unavailable.textContent = reason === undefined ? "" : `Chưa dựng được: ${reason}`;
+    unavailable.textContent = reason === undefined ? "" : t().cannotRender(reason);
     root.setAttribute("data-media-available", reason === undefined ? "true" : "false");
     root.setAttribute("data-media-busy", String(busy));
     attachButton.disabled = busy;
@@ -197,9 +279,7 @@ function start() {
       output: saved.output === null ? "" : saved.output.name,
     };
     const summary =
-      saved.source === null
-        ? "Trình dựng âm thanh, chưa chọn tệp."
-        : `Trình dựng âm thanh với “${saved.source.name}”, bản dựng: ${values.jobStatus}${saved.output === null ? "" : ", đã có tệp kết quả"}.`;
+      saved.source === null ? t().summaryEmpty : t().summary(saved.source.name, values.jobStatus, saved.output !== null);
     const key = JSON.stringify([summary, values]);
     if (key === lastPublished) return;
     lastPublished = key;
@@ -217,7 +297,7 @@ function start() {
       try {
         await api.state.update(api.state.revision(), patch);
       } catch (error) {
-        say("refused", `Chưa giữ được trạng thái: ${reasonOf(error)}`);
+        say("refused", t().notKept(reasonOf(error)));
       }
     });
     return writing;
@@ -253,17 +333,27 @@ function start() {
     }
   }
 
+  /** The rendered file's name, length, format and digest, in the language in use now. */
+  function describePreview() {
+    if (described === undefined) return;
+    const { ref, header } = described;
+    previewDigest.textContent = ref.digest === undefined ? "" : t().digest(ref.digest);
+    if (header === undefined) return;
+    previewMeta.textContent = `${ref.name} · ${formatSeconds(header.durationSeconds, language())} · ${t().channels(header.channels)}, ${String(header.sampleRate)} Hz · ${formatBytes(ref.sizeBytes)}`;
+  }
+
   /** Read the rendered file once, a chunk at a time, into a waveform; the bytes are not kept. */
   async function loadPreview(ref) {
     previewFor = ref.artifactId;
     preview.hidden = false;
-    previewMeta.textContent = "Đang đọc bản dựng…";
-    previewDigest.textContent = ref.digest === undefined ? "" : `Mã băm: ${ref.digest}`;
+    described = { ref, header: undefined };
+    previewMeta.textContent = t().reading;
+    describePreview();
     previewDigest.setAttribute("data-media-digest", ref.digest ?? "");
     const head = await api.artifacts.read(ref, { offset: 0, length: Math.min(RENDER_LIMITS.chunkBytes, Math.max(44, ref.sizeBytes)) });
     if (previewFor !== ref.artifactId) return;
     const header = outputHeader(head.bytes);
-    if (header === undefined) throw new Error("Bản dựng không phải tệp WAV mà dịch vụ này viết ra.");
+    if (header === undefined) throw new Error(t().notOurWav);
     const next = createPeaks(header, 512);
     next.add(head.bytes.subarray(44));
     let offset = head.bytes.byteLength;
@@ -278,14 +368,15 @@ function start() {
     }
     peaks = next;
     drawWaveform();
-    const channels = header.channels === 1 ? "đơn kênh" : "hai kênh";
-    previewMeta.textContent = `${ref.name} · ${formatSeconds(header.durationSeconds)} · ${channels}, ${String(header.sampleRate)} Hz · ${formatBytes(ref.sizeBytes)}`;
+    described = { ref, header };
+    describePreview();
     previewMeta.setAttribute("data-media-duration", header.durationSeconds.toFixed(3));
     preview.setAttribute("data-media-preview", "ready");
   }
 
   function hidePreview() {
     previewFor = undefined;
+    described = undefined;
     peaks = undefined;
     preview.hidden = true;
     preview.setAttribute("data-media-preview", "");
@@ -301,12 +392,21 @@ function start() {
         if (announce) previewTitle.focus();
       })
       .catch((error) => {
-        previewMeta.textContent = `Không đọc được bản dựng: ${reasonOf(error)}`;
+        previewMeta.textContent = t().unreadable(reasonOf(error));
         preview.setAttribute("data-media-preview", "unreadable");
       });
   }
 
   /* ------------------------------------------------------------ job */
+
+  function describeJob(view) {
+    const ending = view.status === "failed" || view.status === "cancelled" ? view.error ?? "" : view.note ?? "";
+    // A completed job that kept no file says what failed in the widget's own words, not the host's note.
+    const keptNothing = view.status === "completed" && view.output === undefined;
+    jobMessage.textContent = [statusText(view, language()), view.open ? view.message : keptNothing ? "" : ending]
+      .filter((part) => part !== "")
+      .join(" ");
+  }
 
   function onSnapshot(jobId, snapshot) {
     if (following !== jobId || disposed) return;
@@ -319,16 +419,13 @@ function start() {
     if (view.fraction === undefined) progress.removeAttribute("value");
     else progress.value = view.fraction;
     progress.setAttribute("data-media-progress", view.fraction === undefined ? "" : String(Math.round(view.fraction * 100)));
-    const ending = view.status === "failed" || view.status === "cancelled" ? view.error ?? "" : view.note ?? "";
-    // A completed job that kept no file says what failed in the widget's own words, not the host's note.
-    const keptNothing = view.status === "completed" && view.output === undefined;
-    jobMessage.textContent = [statusText(view), view.open ? view.message : keptNothing ? "" : ending].filter((part) => part !== "").join(" ");
+    describeJob(view);
     if (view.output !== undefined && saved.output?.artifactId !== view.output.artifactId) {
       void keep({ output: view.output });
       showPreview(view.output, wasOpen);
-      say("completed", `Đã dựng xong “${view.output.name}”.`);
+      say("completed", t().rendered(view.output.name));
     } else if (endedWithoutOutput(view)) {
-      say(view.status === "completed" ? "unkept" : view.status, statusText(view));
+      say(view.status === "completed" ? "unkept" : view.status, statusText(view, language()));
     }
     render();
     publish();
@@ -360,14 +457,14 @@ function start() {
 
   pickButton.addEventListener("click", () => {
     void run(async () => {
-      say("working", "Đang chờ bạn chọn tệp…");
+      say("working", t().waitingPick);
       const ref = await api.artifacts.pick({ accept: ACCEPTED_TYPES });
       if (ref === undefined) {
-        say("cancelled", "Bạn đã đóng hộp chọn tệp.");
+        say("cancelled", t().pickClosed);
         return;
       }
       await keep({ source: ref });
-      say("picked", `Đã chọn “${ref.name}”.`);
+      say("picked", t().picked(ref.name));
     });
   });
 
@@ -387,10 +484,10 @@ function start() {
     if (binding === undefined || saved.source === null || !parameters.ok || availabilityReason() !== undefined) return;
     const source = saved.source;
     void run(async () => {
-      say("working", "Đang gửi yêu cầu dựng…");
+      say("working", t().sending);
       // The earlier render stays on screen, with Attach and Save, until this press is accepted: a refused press keeps it.
-      const jobId = await api.actions.invoke(binding, { source: source.artifactId, ...parameters.value }, window.crypto.randomUUID());
-      if (typeof jobId !== "string" || !/^job_/.test(jobId)) throw new Error("Host trả lời mà không có việc dựng nào.");
+      const jobId = await api.actions.invoke(binding, { source: source.artifactId, ...parameters.value });
+      if (typeof jobId !== "string" || !/^job_/.test(jobId)) throw new Error(t().noJob);
       // Accepted: the earlier output stays a file of its own, but it is not this render's and is no longer shown.
       unfollow();
       following = undefined;
@@ -399,17 +496,17 @@ function start() {
       job.hidden = true;
       await keep({ ...parameters.value, output: null, job: jobId });
       follow(jobId);
-      say("started", "Đã bắt đầu dựng.");
+      say("started", t().started);
     });
   });
 
   cancelButton.addEventListener("click", () => {
     if (following === undefined) return;
     cancelButton.disabled = true;
-    say("working", "Đang dừng…");
+    say("working", t().stopping);
     void api.jobs.cancel(following).catch((error) => {
       // Refused: the render goes on, so Stop and Escape are offered again.
-      say("refused", `Chưa dừng được: ${reasonOf(error)}. Bản dựng vẫn đang chạy; bấm Dừng dựng để thử lại.`);
+      say("refused", t().notStopped(reasonOf(error)));
       render();
     });
   });
@@ -419,7 +516,7 @@ function start() {
     if (output === null) return;
     void run(async () => {
       await api.artifacts.attachToConversation(output);
-      say("attached", `Đã đưa “${output.name}” vào ô soạn tin; gửi tin nhắn để chia sẻ.`);
+      say("attached", t().attached(output.name));
     });
   });
 
@@ -427,9 +524,9 @@ function start() {
     const output = saved.output;
     if (output === null) return;
     void run(async () => {
-      say("working", "Đang chờ bạn lưu ở hộp của ứng dụng…");
+      say("working", t().saving);
       const done = await api.artifacts.export(output, { suggestedName: renderedName(saved.source?.name) });
-      say(done ? "exported" : "cancelled", done ? "Đã giao bản dựng cho ứng dụng; xem thông báo của ứng dụng để biết nó ở đâu." : "Chưa lưu: bạn đã đóng hộp lưu.");
+      say(done ? "exported" : "cancelled", done ? t().exported : t().notSaved);
     });
   });
 
@@ -456,6 +553,35 @@ function start() {
   applyAppearance(api.appearance.current());
   api.appearance.subscribe(applyAppearance);
 
+  /** The fixed words, said again whenever the app's language changes. */
+  const relabel = () => {
+    const text = t();
+    document.documentElement.lang = language();
+    document.title = text.title;
+    pickButton.textContent = text.pick;
+    legend.textContent = text.parameters;
+    gain.label.textContent = text.gain;
+    trimStart.label.textContent = text.trimStart;
+    trimEnd.label.textContent = text.trimEnd;
+    renderButton.textContent = text.render;
+    cancelButton.textContent = text.cancel;
+    jobTitle.textContent = text.jobTitle;
+    previewTitle.textContent = text.previewTitle;
+    canvas.setAttribute("aria-label", text.waveform);
+    attachButton.textContent = text.attach;
+    exportButton.textContent = text.export;
+  };
+  relabel();
+  api.locale?.subscribe(() => {
+    relabel();
+    // The last thing the status line said was said in the old language.
+    status.textContent = "";
+    if (current !== undefined) describeJob(jobView(current));
+    if (preview.getAttribute("data-media-preview") === "ready") describePreview();
+    render();
+    publish();
+  });
+
   api.actions.subscribe(() => {
     render();
   });
@@ -479,7 +605,7 @@ function start() {
   if (saved.output !== null) showPreview(saved.output, false);
   if (saved.job !== null && api.jobs.available()) {
     follow(saved.job);
-    say("restored", "Đang theo dõi lại bản dựng trước.");
+    say("restored", t().restored);
   }
   render();
   publish();

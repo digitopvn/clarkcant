@@ -62,7 +62,7 @@ export async function handleInteractionRoutes(deps: InteractionRouteDeps): Promi
     if (request.method !== "GET") {
       return fail(405, "METHOD_NOT_ALLOWED", "a suggestion list is read, not written");
     }
-    return suggestionsResponse(services);
+    return suggestionsResponse(services, request.query.language);
   }
 
   if (segments[0] === "app-intents") {
@@ -89,15 +89,16 @@ export async function handleInteractionRoutes(deps: InteractionRouteDeps): Promi
  * there is nothing wrong with having nothing to suggest, and a 404 would make the client treat a normal state as
  * an error it has to recover from.
  */
-function suggestionsResponse(services: InteractionServices): GatewayResponse {
+function suggestionsResponse(services: InteractionServices, asked: string | undefined): GatewayResponse {
   const { runtime } = services;
   const items = buildSuggestions({
     db: runtime.db,
     nodeId: runtime.identity.nodeId,
     now: () => new Date().toISOString(),
     principalId: runtime.identity.ownerPrincipalId,
-    // The chips are the host's words, so they are written in the owner's interface language, read now.
-    language: ownerLocale(runtime),
+    // The chips are the host's words. The screen asking names its language, since a switch made on it may not have
+    // reached the preference yet; otherwise they are written in the owner's interface language, read now.
+    language: asked === "vi" || asked === "en" ? asked : ownerLocale(runtime),
   });
   return { status: 200, body: { items } };
 }

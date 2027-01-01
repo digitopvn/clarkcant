@@ -18,7 +18,7 @@ import {
 } from "@clarkcant/contracts";
 
 import { directoryEntryOf } from "./directory-entry-of.ts";
-import { digestOfDirectory, snapshotLocalPackage } from "./package-fetch.ts";
+import { digestOfDirectory, localPackageSkip, snapshotLocalPackage } from "./package-fetch.ts";
 import { readPackage } from "./widget-package.ts";
 
 /**
@@ -85,7 +85,8 @@ export const DEV_ENGINE_ROOT_MISSING_GRACE_MS = 2_000;
  * Folders at the package root that are not the package: version control, and the author's installed dependencies, which
  * the package does not ship and which may hold thousands of files and links (a pnpm `node_modules` is junctions). Left
  * out of the digest, the snapshot and the watch alike, as `clark widget pack` leaves them out of the archive. `dist` is
- * not left out: a built widget's entry may live there.
+ * not left out: a built widget's entry may live there. The digest and the snapshot also leave out what
+ * `localPackageSkip` does deeper in the tree, so an install of the snapshot digests the same files.
  */
 export const DEV_ENGINE_EXCLUDED_ROOT_NAMES = [".git", "node_modules"] as const;
 
@@ -280,10 +281,12 @@ export function devDiagnosticOf(root: string, problem: string, severity: WidgetD
 /** The bytes a package's files hold, the excluded root folders left out as the digest leaves them out. */
 function sizeOf(root: string): number {
   let total = 0;
+  const leftOut = localPackageSkip(root);
   const visit = (directory: string, depth: number): void => {
     for (const name of readdirSync(directory)) {
       if (depth === 0 && isExcludedRootName(name)) continue;
       const path = join(directory, name);
+      if (leftOut(relative(root, path).split(sep).join("/"))) continue;
       const stat = lstatSync(path, { throwIfNoEntry: false });
       if (stat === undefined) continue;
       if (stat.isDirectory()) visit(path, depth + 1);
@@ -441,6 +444,15 @@ export function devRootState(root: string, identity?: DevRootIdentity): "present
   return lookAtDevRoot(root, identity).state;
 }
 
+/** What kind of failure a diagnostic is, in words that carry no path and nothing a file holds. */
+const kindOfDiagnostic = (diagnostic: WidgetDevDiagnostic | undefined): string => {
+  if (diagnostic === undefined) return "none";
+  if (diagnostic.code !== undefined) return diagnostic.code;
+  if (diagnostic.message.endsWith(" does not exist")) return "a file does not exist";
+  if (diagnostic.message.includes(" is not valid JSON: ")) return "a file is not valid JSON";
+  return "other";
+};
+
 /** Whether two failed builds failed the same way: the same diagnostics, so a second one tells nobody anything new. */
 const sameFailure = (before: WidgetDevBuild | undefined, after: WidgetDevBuild): boolean =>
   before !== undefined &&
@@ -483,7 +495,10 @@ export function startDevEngine(options: DevEngineOptions): DevEngine {
     newestHold = undefined;
   };
 
+  /** The watched folder as it was at the moment a build failed: it may be back by the time the failure is reported. */
+  let lookedAtFailure: DevRootLook | undefined;
   const fail = (trigger: WidgetDevTrigger, diagnostics: WidgetDevDiagnostic[]): DevEngineEvent => {
+    lookedAtFailure = watcher === undefined ? undefined : lookAtDevRoot(root, identity, canonical);
     last = { ok: false, at: now(), trigger, ...capped(diagnostics) };
     return { kind: "failed", build: last };
   };
@@ -557,7 +572,12 @@ export function startDevEngine(options: DevEngineOptions): DevEngine {
     let hold: (() => void) | undefined;
     try {
       if (options.cacheRoot === undefined) {
-        const digested = digestOfDirectory(root, { exclude: DEV_ENGINE_EXCLUDED_ROOT_NAMES, excludeAnyCase: true, limits });
+        const digested = digestOfDirectory(root, {
+          exclude: DEV_ENGINE_EXCLUDED_ROOT_NAMES,
+          excludeAnyCase: true,
+          skip: localPackageSkip(root),
+          limits,
+        });
         if (!digested.ok) {
           return fail(trigger, [{ severity: "error", code: devFilesCodeOf(digested.code), message: `the files could not be digested: ${digested.message}` }]);
         }
@@ -732,12 +752,38 @@ export function startDevEngine(options: DevEngineOptions): DevEngine {
     return stillAwaited(look);
   };
 
+  /** `disturbances` as of the last build that succeeded. */
+  let disturbancesAtLastGood = 0;
+  const stateWords = (look: DevRootLook): string =>
+    look.state === "unknown" ? `unknown (${look.code})` : look.state === "gone" && look.missing === true ? "gone (missing)" : look.state;
+  /**
+   * Say on stderr that a failed build is being reported while the watched folder could not be seen there, when it failed
+   * or now, or after the folder had been away or replaced since the last good build, so a failure on a runner can be told
+   * from one in the package's files: the folder's state, its lookup error code and the kind of the first diagnostic only,
+   * never a path or anything a file holds.
+   */
+  const noteFailureOffFolder = (event: DevEngineEvent, atFailure: DevRootLook | undefined): void => {
+    if (event.kind !== "failed") {
+      disturbancesAtLastGood = disturbances;
+      return;
+    }
+    if (closed || watcher === undefined) return;
+    const off = [atFailure, lookAtDevRoot(root, identity, canonical)].find((look) => look !== undefined && look.state !== "present");
+    let when: string;
+    if (off !== undefined) when = `while the watched folder was ${stateWords(off)}`;
+    else if (disturbances !== disturbancesAtLastGood) when = "after the watched folder had been away or replaced";
+    else return;
+    process.stderr.write(`widget dev: a build failed ${when}; first diagnostic: ${kindOfDiagnostic(event.build.diagnostics[0])}\n`);
+  };
+
   /** Build, unless the folder is being made again; a build that failed because it was is held rather than reported. */
   const attempt = async (trigger: WidgetDevTrigger): Promise<Attempt> => {
     if (recreating()) return hold(trigger);
     const before = last;
     const seen = disturbances;
+    lookedAtFailure = undefined;
     const event = await build(held?.trigger ?? trigger);
+    const atFailure = lookedAtFailure;
     // The counter first: a folder that went and came back while the files were read, and was watched anew meanwhile,
     // looks present now, so only the counter says this failure was the absence. A look now is still needed for an
     // absence no look has seen yet, and it is taken only after the build has failed, since it may watch the folder anew.
@@ -745,6 +791,7 @@ export function startDevEngine(options: DevEngineOptions): DevEngine {
       last = before;
       return hold(trigger, event);
     }
+    noteFailureOffFolder(event, atFailure);
     const ends = held;
     held = undefined;
     return ends === undefined ? { event } : { event, ends };

@@ -4,7 +4,6 @@ import {
   ANSWER_TEXT_LIMIT,
   answerFromUtterance,
   answerNote,
-  answerSaid,
   foldWords,
   isWaiting,
   normalizeAnswer,
@@ -131,32 +130,32 @@ describe("checking an answer against its question", () => {
 describe("the turn an answer becomes", () => {
   it("says what was chosen, in the words the person saw", () => {
     const note = answerNote(
-      { questionId: "q_123", prompt: "Chọn môi trường triển khai.", options: OPTIONS },
+      { prompt: "Chọn môi trường triển khai.", options: OPTIONS },
       { kind: "single-choice", optionIds: ["production"] },
     );
-    expect(note).toContain("q_123");
+    // The person reads this as their own message, so no internal id.
+    expect(note).not.toContain("q_");
     expect(note).toContain("Chọn môi trường triển khai.");
     expect(note).toContain("Production");
     // Not the id: the model needs the choice, not the wire format.
     expect(note).not.toContain("production.");
   });
 
-  it("shows the person their own answer without the question's id", () => {
-    const said = answerSaid({ prompt: "Chọn môi trường triển khai.", options: OPTIONS }, { kind: "single-choice", optionIds: ["production"] });
-    expect(said).toContain("Chọn môi trường triển khai.");
-    expect(said).toContain("Production");
-    expect(said).not.toContain("q_");
+  it("is written in the person's language", () => {
+    expect(answerNote({ prompt: "Delete?", options: [] }, { kind: "confirm", confirmed: true }, "en")).toBe(
+      "Answer to the question “Delete?”: Yes.",
+    );
   });
 
   it("reads a confirmation as a sentence", () => {
-    expect(answerNote({ questionId: "q_1", prompt: "Xoá?", options: [] }, { kind: "confirm", confirmed: false })).toContain(
+    expect(answerNote({ prompt: "Xoá?", options: [] }, { kind: "confirm", confirmed: false })).toContain(
       "Không đồng ý",
     );
   });
 
   it("says so when nothing was chosen", () => {
     expect(
-      answerNote({ questionId: "q_1", prompt: "Thêm gì?", options: OPTIONS }, { kind: "multi-choice", optionIds: [] }),
+      answerNote({ prompt: "Thêm gì?", options: OPTIONS }, { kind: "multi-choice", optionIds: [] }),
     ).toContain("Không chọn lựa chọn nào");
   });
 });

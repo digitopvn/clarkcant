@@ -53,6 +53,8 @@ export type WindowStateAnswer =
 export interface SessionHandover {
   baseUrl: string;
   token: string;
+  /** The home the token belongs to. A shell from before this field does not say, and no draft is then kept. */
+  homeId?: string;
 }
 
 /**
@@ -118,7 +120,8 @@ export async function pickFolderOnDesktop(title: string, scope: unknown = global
  * Open a URL in the system browser, never inside the app: a provider's sign-in and consent page is the person's
  * conversation with that provider, and the host must not be able to read or script it. The desktop shell hands an https
  * URL to the operating system; a browser client opens a new tab with no opener. A loopback http URL — a development
- * provider such as the reference app's fake connector — opens as a tab, since the shell hands only https to the OS.
+ * provider such as the reference app's fake connector — asks for a new tab, since the shell's `openExternal` takes only
+ * https; the desktop shell makes no tab and hands the address to the system browser.
  */
 export function openInSystemBrowser(url: string, scope: unknown = globalThis): void {
   const bridge = desktopBridge(scope);
@@ -353,10 +356,10 @@ function readSession(answer: unknown): SessionHandover | undefined {
 
   const session = envelope.session;
   if (typeof session !== "object" || session === null) return undefined;
-  const { baseUrl, token } = session as { baseUrl?: unknown; token?: unknown };
+  const { baseUrl, token, homeId } = session as { baseUrl?: unknown; token?: unknown; homeId?: unknown };
   if (typeof baseUrl !== "string" || baseUrl.length === 0) return undefined;
   if (typeof token !== "string" || token.length === 0) return undefined;
-  return { baseUrl, token };
+  return { baseUrl, token, ...(typeof homeId === "string" && homeId !== "" ? { homeId } : {}) };
 }
 
 /**

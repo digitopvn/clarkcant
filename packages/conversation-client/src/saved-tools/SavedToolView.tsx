@@ -1,5 +1,5 @@
 import type { SavedToolBlocker, SavedToolDetail, SavedToolEditRequest, SavedToolMissingPart, SavedToolRecipe } from "@clarkcant/contracts";
-import { savedToolPartName, savedToolPartsGoneWith } from "@clarkcant/contracts";
+import { randomUuid, savedToolPartName, savedToolPartsGoneWith } from "@clarkcant/contracts";
 import { useCallback, useEffect, useId, useRef, useState, type ReactElement } from "react";
 
 import { GatewayError } from "../api.ts";
@@ -11,7 +11,7 @@ import type { SavedToolNote, SavedToolsView } from "../widget-library/widget-lib
 import { blockerText, partName, standInName } from "./saved-tool-text.ts";
 import type { SavedToolsApi } from "./saved-tools-api.ts";
 import { type OpenTool, SavedToolData } from "./SavedToolData.tsx";
-import { ToolAsWords } from "./SavedToolsList.tsx";
+import { ToolAsWords } from "./ToolAsWords.tsx";
 import { ToolButton } from "./ToolButton.tsx";
 import { ToolEditForm } from "./ToolEditForm.tsx";
 import { focusHeadingIfLost, ToolHeading } from "./ToolHeading.tsx";
@@ -110,7 +110,7 @@ export function SavedToolView({ api, view, hasConversation, onView, onOpen }: {
     if (gone === true) onView({ view: "list", deleted: { toolId, name: summary.name } });
   };
   const openSample = async (): Promise<void> => {
-    opening.current ??= `open-${crypto.randomUUID()}`;
+    opening.current ??= `open-${randomUuid()}`;
     const requestId = opening.current;
     await act(() => onOpen(toolId, { version, sources: [], sample: true, requestId }));
   };
@@ -206,6 +206,7 @@ export function SavedToolView({ api, view, hasConversation, onView, onOpen }: {
         {!older && <ToolButton name="delete" blocked={busy} onPress={() => void remove()}>{t("savedTools.tool.delete")}</ToolButton>}
       </div>
       {recipe?.sample !== undefined && <p className="cc-panel-note">{t("savedTools.tool.sampleNote")}</p>}
+      {recipe?.kept !== undefined && <p className="cc-panel-note" data-saved-tool-kept-content="true">{t("savedTools.tool.contentNote")}</p>}
 
       {recipe !== undefined && recipe.inputs.length > 0 && (
         <section className="cc-saved-tool-part">

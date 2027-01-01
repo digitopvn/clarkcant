@@ -1,15 +1,18 @@
-import { type AppIntentLocale, suggestionIdSchema, type Suggestion } from "@clarkcant/contracts";
+import { type AppIntentLocale, isHostWrittenMessage, type MessageRecord, suggestionIdSchema, type Suggestion } from "@clarkcant/contracts";
 import {
+  allRows,
   imageEditOfTask,
   listActiveTasks,
   listConversations,
   listMemoryRecords,
   listPins,
   listProjects,
+  parseJson,
   type Database,
 } from "@clarkcant/storage";
 
 import { CONTINUE_PREFIXES, type HostText, hostText } from "./host-text.ts";
+import { textOfMessage } from "./session-search.ts";
 
 /**
  * What to offer somebody who has just opened the app.
@@ -44,6 +47,21 @@ export interface SuggestionDeps {
   principalId: string;
   /** The language the chips are written in; Vietnamese when none is named. */
   language?: AppIntentLocale;
+}
+
+/** The sentences the host wrote to open a turn in this conversation, less any the person also said in those words. */
+function hostLines(db: Database, conversationId: string): Set<string> {
+  // The whole conversation, not a recent window: a task stored with a host sentence stays unfinished however long ago.
+  const messages = allRows<{ document: string }>(
+    db,
+    "SELECT document FROM messages WHERE conversation_id = ? AND json_extract(document, '$.role') = 'user'",
+    conversationId,
+  ).map((row) => parseJson<MessageRecord>(row.document, "messages.document"));
+  const written = new Set(messages.filter(isHostWrittenMessage).map((message) => textOfMessage(message).trim()));
+  for (const message of messages) {
+    if (!isHostWrittenMessage(message)) written.delete(textOfMessage(message).trim());
+  }
+  return written;
 }
 
 /** A suggestion's id is derived from what it points at, so the same offer keeps the same name. */
@@ -142,10 +160,14 @@ export function buildSuggestions(deps: SuggestionDeps): Suggestion[] {
     // continue prefix in front and the chip filled with the prefix instead of the work.
     // Goals that come out the same after that are one piece of work and get one chip.
     const seenGoals = new Set<string>();
+    // A task stored with a host sentence for its goal is not the person's unfinished work.
+    const written = hostLines(deps.db, latest);
     for (const task of listActiveTasks(deps.db, latest)) {
       // A photo edit goes on beside the photo. As a message it would only ask Clark for something Clark does not send.
       if (imageEditOfTask(deps.db, task.taskId) !== undefined) continue;
       const goal = withoutContinuePrefix(task.goal);
+      // An earlier chip may have sent the host sentence back with the prefix in front.
+      if (written.has(goal)) continue;
       if (seenGoals.has(goal)) continue;
       seenGoals.add(goal);
       offer({

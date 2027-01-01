@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 
+import { AGENT_SHELL_VARIABLE } from "@clarkcant/contracts";
 import { confineLaunch, type ExecutionScope, realPath, SHELL_STARTUP_FILES } from "@clarkcant/execution-supervisor";
 
 import { terminalEnvironment } from "./child-env.ts";
@@ -61,7 +62,14 @@ export type PtySpawn = (
   options: { name: string; cols: number; rows: number; cwd: string; env: Record<string, string> },
 ) => PtyProcess;
 
-export type PtyLoader = () => Promise<{ ok: true; spawn: PtySpawn } | { ok: false; reason: string }>;
+/** Why no terminal was opened, in both languages a person reads it in. */
+export interface TerminalRefusal {
+  ok: false;
+  reason: string;
+  reasonEn: string;
+}
+
+export type PtyLoader = () => Promise<{ ok: true; spawn: PtySpawn } | TerminalRefusal>;
 
 /**
  * node-pty, loaded when the first terminal is opened rather than when the node starts.
@@ -79,12 +87,14 @@ export const loadNodePty: PtyLoader = (() => {
       const spawn = module.spawn ?? module.default?.spawn;
       loaded =
         spawn === undefined
-          ? { ok: false, reason: "thư viện pseudo-terminal không có hàm spawn" }
+          ? { ok: false, reason: "thư viện pseudo-terminal không có hàm spawn", reasonEn: "the pseudo-terminal library has no spawn function" }
           : { ok: true, spawn };
     } catch (cause) {
+      const detail = cause instanceof Error ? cause.message.split("\n")[0] : String(cause);
       loaded = {
         ok: false,
-        reason: `máy này không mở được cửa sổ lệnh: ${cause instanceof Error ? cause.message.split("\n")[0] : String(cause)}`,
+        reason: `máy này không mở được cửa sổ lệnh: ${detail}`,
+        reasonEn: `this computer cannot open a command window: ${detail}`,
       };
     }
     return loaded;
@@ -163,7 +173,7 @@ export interface TerminalRegistry {
     rows?: number;
     /** Absent opens the person's own shell. A machine that cannot do it opens nothing rather than that. */
     confine?: TerminalConfinement;
-  }): Promise<{ ok: true; info: TerminalInfo } | { ok: false; reason: string }>;
+  }): Promise<{ ok: true; info: TerminalInfo } | TerminalRefusal>;
   get(terminalId: string): TerminalInfo | undefined;
   list(): TerminalInfo[];
   /** The raw bytes a newly attached view replays to reach the current screen. */
@@ -613,14 +623,15 @@ export function createTerminalRegistry(options: {
         return {
           ok: false,
           reason: `Đã có ${String(running)} terminal đang chạy, là mức tối đa. Đóng bớt một terminal rồi mở lại.`,
+          reasonEn: `${String(running)} terminals are already running, which is the most allowed. Close one and try again.`,
         };
       }
       // Absolute, because the shell starts in `cwd`: a relative rc path would be looked up from there and missed.
       const cwd = resolve(input.cwd);
       try {
-        if (!statSync(cwd).isDirectory()) return { ok: false, reason: `${cwd} không phải là thư mục.` };
+        if (!statSync(cwd).isDirectory()) return { ok: false, reason: `${cwd} không phải là thư mục.`, reasonEn: `${cwd} is not a folder.` };
       } catch {
-        return { ok: false, reason: `Không có thư mục ${cwd} trên máy này.` };
+        return { ok: false, reason: `Không có thư mục ${cwd} trên máy này.`, reasonEn: `There is no folder ${cwd} on this computer.` };
       }
       opening += 1;
       let loaded: Awaited<ReturnType<PtyLoader>>;
@@ -629,8 +640,8 @@ export function createTerminalRegistry(options: {
       } finally {
         opening -= 1;
       }
-      if (!loaded.ok) return { ok: false, reason: loaded.reason };
-      if (input.commandsForbidden?.()) return { ok: false, reason: "Lượt này không cho phép mở shell." };
+      if (!loaded.ok) return loaded;
+      if (input.commandsForbidden?.()) return { ok: false, reason: "Lượt này không cho phép mở shell.", reasonEn: "This turn does not allow opening a shell." };
 
       // Without what the node put into its own environment (`child-env.ts`): a shell has two drivers, and a key the
       // person never exported is not theirs to hand to either of them. Their rc file still runs, so what they did
@@ -643,6 +654,8 @@ export function createTerminalRegistry(options: {
       env.COLORTERM = "truecolor";
       env.TERM_PROGRAM = "ClarkCant";
       env.CLARKCANT_TERMINAL = "1";
+      // Every terminal here has two drivers, so none of them counts as the person's own for what only they may do.
+      env[AGENT_SHELL_VARIABLE] = "1";
       if (env.LANG === undefined || env.LANG === "") env.LANG = "C.UTF-8";
       const mark = randomBytes(12).toString("hex");
       env.CC_TERMINAL_MARK = mark;
@@ -651,7 +664,11 @@ export function createTerminalRegistry(options: {
       const unheld: ShellStart = { ...launch, file: shell.file, cwd };
       const start = input.confine === undefined ? unheld : confineShell(input.confine.scope, unheld, integrationDir);
       if (start === undefined) {
-        return { ok: false, reason: "máy này không giữ được shell trong thư mục dự án như đã định, nên không có gì được mở." };
+        return {
+          ok: false,
+          reason: "máy này không giữ được shell trong thư mục dự án như đã định, nên không có gì được mở.",
+          reasonEn: "this computer cannot keep a shell inside the project folder as asked, so nothing was opened.",
+        };
       }
 
       const cols = clamp(input.cols ?? 100, 20, 500, 100);
@@ -669,6 +686,7 @@ export function createTerminalRegistry(options: {
         return {
           ok: false,
           reason: `Không mở được shell ${shell.file}: ${cause instanceof Error ? cause.message : String(cause)}`,
+          reasonEn: `Could not start the shell ${shell.file}: ${cause instanceof Error ? cause.message : String(cause)}`,
         };
       }
 

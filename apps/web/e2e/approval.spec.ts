@@ -93,6 +93,8 @@ test("refusing runs nothing and says so", async ({ page }) => {
   await expect(refusal).toContainText("Đã từ chối");
   // Nothing ran, so there is no receipt to find.
   await expect(page.locator('[data-tool-name="run_command"]')).toHaveCount(0);
+  // Clark hears the refusal and carries on by himself.
+  await expect(page.getByText("Fixture: đã rõ là bạn từ chối, tui không thử lại và làm phần còn lại.").first()).toBeVisible({ timeout: 20_000 });
 
   // The card says which way it went and stops offering either button, as it does after an approval.
   await expect(card.locator("[data-approve]")).toHaveCount(0);

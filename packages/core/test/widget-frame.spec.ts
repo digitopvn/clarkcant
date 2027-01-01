@@ -160,6 +160,19 @@ describe("finding a widget's frame", () => {
     expect(found.message).toContain("catalog");
   });
 
+  it("tells the author of an mcp-app UI facet where MCP apps come from", () => {
+    const root = join(dir, "package");
+    writePackage(root, { widgetId: "com.example.frame.main@1", renderer: "mcp-app" });
+
+    const found = findIsolatedFrame({ directory: [entry({ kind: "local", path: root })], widgetId: "com.example.frame.main@1" });
+
+    expect(found.ok).toBe(false);
+    if (found.ok) return;
+    expect(found.code).toBe("NOT_AN_ISOLATED_APP");
+    expect(found.message).toContain("ui:// resource");
+    expect(found.message).not.toContain("drawn in the conversation rather than");
+  });
+
   it("refuses a widget no package this node can read declares", () => {
     const root = join(dir, "package");
     writePackage(root, { widgetId: "com.example.frame.main@1", renderer: "isolated-app" });

@@ -32,6 +32,9 @@ import { NEAR_MATCHABLE_KINDS } from "./transcript-normalizer.ts";
  * - `realtimeInput.audioStreamEnd: true` finalizes what has been heard when the stream pauses;
  * - a session lasts at most ten minutes.
  *
+ * Only the two `...InputTranscription` fields are read as the person's words. A `modelTurn` or an `outputTranscription`
+ * is the model's own output and never becomes an utterance; its presence is only noted in the origin record below.
+ *
  * Two choices are deliberate. The mode is `VERBATIM`, because `SMART` rewrites the sentence for readability and
  * rewriting is exactly what the canonical transcript must not suffer. And no language code is sent: the person's
  * interface language is a hint, and on this provider a code is a constraint, so automatic detection is what keeps
@@ -156,11 +159,49 @@ export function vocabularyBias(term: RecognitionTerm): string | undefined {
   return text;
 }
 
+/** `serverContent` fields that carry what the model produced itself rather than what it heard. */
+const MODEL_OUTPUT_FIELDS = ["modelTurn", "outputTranscription"] as const;
+type ModelOutputField = (typeof MODEL_OUTPUT_FIELDS)[number];
+/** `serverContent` fields whose meaning is known, so anything else is worth naming in the origin record. */
+const KNOWN_SERVER_FIELDS: ReadonlySet<string> = new Set([
+  ...MODEL_OUTPUT_FIELDS,
+  "inputTranscription",
+  "interimInputTranscription",
+  "turnComplete",
+  "generationComplete",
+  "interrupted",
+]);
+/** A field name the provider chose, kept only when it looks like one, so a log line cannot carry content. */
+const FIELD_NAME = /^[A-Za-z_]{1,40}$/u;
+/** Unknown names kept per utterance. */
+const MAX_UNKNOWN_FIELDS = 8;
+
+/**
+ * Where one final utterance came from, for the operator. Field names and fixed words only - never what was heard or
+ * what the model produced - so a wrong sentence can be traced to its channel afterwards.
+ */
+export interface TranscribeOrigin {
+  utteranceId: string;
+  /** `interim-carry` is a hypothesis a closed session never finalized; `no-final` is what was left when it stopped. */
+  channel: "inputTranscription" | "interim-carry" | "no-final";
+  /** Model output the session produced since the previous final. It was ignored. */
+  modelOutput: ModelOutputField[];
+  /** `serverContent` fields this module does not know, seen since the previous final. */
+  unknownFields: string[];
+}
+
+/** One log line for an origin record. */
+export function describeTranscribeOrigin(origin: TranscribeOrigin): string {
+  const list = (names: readonly string[]) => (names.length === 0 ? "none" : names.join(","));
+  return `voice: transcript origin ${origin.utteranceId} channel=${origin.channel} model-output=${list(origin.modelOutput)} unknown-fields=${list(origin.unknownFields)}`;
+}
+
 export type TranscribeEvent =
   | { kind: "ready" }
   | { kind: "voiceActivity"; activity: VoiceActivity }
   | { kind: "interim"; text: string }
   | { kind: "final"; text: string }
+  | { kind: "modelOutput"; fields: ModelOutputField[] }
   | { kind: "providerError"; message: string }
   | { kind: "unrecognised"; keys: string[] };
 
@@ -181,14 +222,15 @@ export function parseTranscribeMessage(raw: string): TranscribeEvent[] {
   }
   const server = asRecord(frame["serverContent"]);
   if (server !== undefined) {
+    const modelOutput = MODEL_OUTPUT_FIELDS.filter((field) => server[field] !== undefined);
+    if (modelOutput.length > 0) events.push({ kind: "modelOutput", fields: modelOutput });
     const interim = asString(asRecord(server["interimInputTranscription"])?.["text"]);
     if (interim !== undefined && (interim.length > 8000 || interim.trim() !== "")) events.push({ kind: "interim", text: interim });
     const final = asString(asRecord(server["inputTranscription"])?.["text"]);
     if (final !== undefined && (final.length > 8000 || final.trim() !== "")) events.push({ kind: "final", text: final });
-    // A model turn, `turnComplete` or `generationComplete` carries nothing a transcriber needs.
-    if (events.length === 0 && server["turnComplete"] === undefined && server["generationComplete"] === undefined && server["modelTurn"] === undefined) {
-      events.push({ kind: "unrecognised", keys: Object.keys(server).map((key) => `serverContent.${key}`) });
-    }
+    // Model output, `turnComplete` or `generationComplete` carries nothing a transcriber needs.
+    const unknown = Object.keys(server).filter((key) => !KNOWN_SERVER_FIELDS.has(key));
+    if (unknown.length > 0) events.push({ kind: "unrecognised", keys: unknown.map((key) => `serverContent.${key}`) });
     return events;
   }
   if (events.length === 0) {
@@ -210,6 +252,8 @@ export interface GeminiTranscribeOptions {
   setupTimeoutMs?: number;
   /** How long a reopened session has to continue the sentence the closed one was in, before that part is final. */
   carryTimeoutMs?: number;
+  /** Told where each final utterance came from. */
+  onOrigin?: (origin: TranscribeOrigin) => void;
 }
 
 export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
@@ -223,6 +267,10 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
   readonly #maxReopens: number;
   readonly #setupTimeoutMs: number;
   readonly #carryTimeoutMs: number;
+  readonly #onOrigin: GeminiTranscribeOptions["onOrigin"];
+  /** Seen since the previous final, for the next origin record. */
+  #modelOutput = new Set<ModelOutputField>();
+  #unknownFields = new Set<string>();
 
   #socket: LiveSocket | undefined;
   /** Ends the wait for a reopened session to continue the carried sentence. */
@@ -270,6 +318,7 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
     this.#maxReopens = options.maxReopens ?? DEFAULT_MAX_REOPENS;
     this.#setupTimeoutMs = options.setupTimeoutMs ?? DEFAULT_TRANSCRIBE_SETUP_TIMEOUT_MS;
     this.#carryTimeoutMs = options.carryTimeoutMs ?? DEFAULT_TRANSCRIBE_CARRY_TIMEOUT_MS;
+    this.#onOrigin = options.onOrigin;
     this.capabilities = {
       provider: this.provider,
       model: this.model,
@@ -313,6 +362,8 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
     this.#context = undefined;
     const socket = this.#socket;
     this.#socket = undefined;
+    // Output that followed the last final would otherwise go unrecorded.
+    if (this.#modelOutput.size > 0 || this.#unknownFields.size > 0) this.#reportOrigin("no-final");
     this.#clearSetupTimer();
     this.#clearCarryTimer();
     this.#backlog = [];
@@ -496,6 +547,7 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
       this.#carry = undefined;
       if (carry === undefined || carry === "" || this.#stopped) return;
       this.#interim = undefined;
+      this.#reportOrigin("interim-carry");
       this.#emit(carry, true, "session-end");
       this.#utterance += 1;
       this.#revision = 0;
@@ -566,6 +618,7 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
         if (text === undefined) return;
         this.#carry = undefined;
         this.#interim = undefined;
+        this.#reportOrigin("inputTranscription");
         this.#emit(text, true);
         this.#utterance += 1;
         this.#revision = 0;
@@ -576,13 +629,34 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
         this.#rejectPending(new Error(event.message));
         return;
       }
-      case "unrecognised":
+      case "modelOutput": {
+        for (const field of event.fields) this.#modelOutput.add(field);
         return;
+      }
+      case "unrecognised": {
+        for (const key of event.keys) {
+          const name = key.replace(/^serverContent\./u, "");
+          if (this.#unknownFields.size < MAX_UNKNOWN_FIELDS && FIELD_NAME.test(name)) this.#unknownFields.add(name);
+        }
+        return;
+      }
       default: {
         const unhandled: never = event;
         void unhandled;
       }
     }
+  }
+
+  #reportOrigin(channel: TranscribeOrigin["channel"]): void {
+    const origin: TranscribeOrigin = {
+      utteranceId: `${this.#sessionId}:s${this.#utterance}`,
+      channel,
+      modelOutput: [...this.#modelOutput],
+      unknownFields: [...this.#unknownFields],
+    };
+    this.#modelOutput.clear();
+    this.#unknownFields.clear();
+    this.#onOrigin?.(origin);
   }
 
   #emit(text: string, isFinal: boolean, settledBy: "provider" | "session-end" = "provider"): void {

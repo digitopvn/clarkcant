@@ -12,6 +12,8 @@ import { z } from "zod";
  * - `peer`: another node the person paired, handing work over.
  * - `channel`: a message on an external messaging channel bound to the conversation (Telegram, Discord, ...), accepted
  *   by the host's channel intake. Who wrote it is the message's `authorPrincipalId`, not the origin.
+ * - `widget`: the script of a widget's own frame: a call it made, or a turn a press inside it started. The node sets it;
+ *   no surface mark reads as it.
  *
  * The node derives it from what it already knows about the request — the surface mark its own relays set, and which
  * code path accepted the message — and never from anything a client puts in a body. MCP and the WebSocket relay build
@@ -19,10 +21,11 @@ import { z } from "zod";
  * node's token and calls the HTTP API directly is trusted like the page: it can send the composer's mark and be recorded
  * as the person, so this is a record of the path a message took, not proof of who typed it.
  *
- * Recorded, not acted on by default: the execution policy treats every origin exactly like the person unless the
- * person opts into asking for machine-surface turns (`ExecutionPolicyConfig.machineTurns`).
+ * Recorded, not acted on by default: the execution policy treats every origin except `widget` exactly like the person
+ * unless the person opts into asking for machine-surface turns (`ExecutionPolicyConfig.machineTurns`). A `widget` turn
+ * is asked before a destructive, financial, communication or media-capture effect.
  */
-export const TURN_ORIGINS = ["person", "mcp", "relay", "cli-api", "automation", "peer", "channel"] as const;
+export const TURN_ORIGINS = ["person", "mcp", "relay", "cli-api", "automation", "peer", "channel", "widget"] as const;
 export const turnOriginSchema = z.enum(TURN_ORIGINS);
 export type TurnOrigin = z.infer<typeof turnOriginSchema>;
 

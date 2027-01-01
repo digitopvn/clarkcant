@@ -15,6 +15,7 @@ logic thứ hai: một MCP tool, một frame WebSocket hay một lệnh CLI đ�
 |---|---|---|---|
 | REST API | HTTP/JSON, OpenAPI 3.1 | `/openapi.json` | `apps/runtime/src/routes/*` |
 | Streaming | Server-Sent Events | `POST /conversations/{id}/messages/stream` | `routes/conversations.ts` |
+| Sự kiện | Server-Sent Events, hoặc đăng ký trên `/ws` | `GET /events` | `routes/events.ts`, `node-events.ts` |
 | MCP | Model Context Protocol, Streamable HTTP | `POST /mcp` | `routes/mcp.ts` |
 | MCP (stdio) | Model Context Protocol, stdio | `clarkcant mcp` | `apps/cli/src/cli.ts` |
 | WebSocket | frame JSON, `clarkcant.ws.v1` | `/ws` | `apps/runtime/src/api-socket.ts` |
@@ -85,7 +86,10 @@ riêng mình ([cài đặt](installation.vi.md#cho-trình-duyệt-đăng-nhập-
 
 ## REST
 
-Bề mặt ổn định là phần `/openapi.json` mô tả:
+`/openapi.json` là tài liệu OpenAPI 3.1 mô tả các route của gateway, có schema cho mỗi câu trả lời JSON và cho những
+body mà route kiểm tra. Tài liệu được sinh từ các contract Zod (`packages/contracts/src/api/`). Đối tượng trong câu trả
+lời vẫn cho phép thêm trường mới. Một route có mặt trong đó chưa chắc đã ổn định: các mục bên dưới nói rõ route nào còn
+có thể thay đổi. Phần cốt lõi của bề mặt ổn định là:
 
 | Method | Path | Body |
 |---|---|---|
@@ -103,9 +107,17 @@ Bề mặt ổn định là phần `/openapi.json` mô tả:
 | POST | `/signals` | `{ source, topic, subject?, payload, occurredAt, dedupeKey, provenance? }` — báo một việc vừa xảy ra; `202` đã ghi, `200` đã ghi từ trước |
 | POST | `/signals/github` | một lần giao webhook của GitHub, ký bằng webhook secret thay cho token — xem bên dưới |
 | POST | `/signals/webhook/{source}` | `{ id, topic, payload?, subject?, occurredAt? }` ký bằng secret của nguồn đó thay cho token — xem bên dưới |
+| POST | `/signals/package/{packageId}/{source}` | lượt gửi của nhà cung cấp tới nguồn tín hiệu của một package đã cài, ký bằng secret của nguồn đó — xem bên dưới |
 | GET | `/automations` | – những việc tự động đã đặt trong hội thoại, kèm các lần chạy gần nhất |
+| POST | `/automations/{intentId}/state` | `{ state: active \| paused \| removed }` – chỉ người dùng |
+| GET | `/suggestions?language=vi\|en` | – những gì gợi ý ở màn hình bắt đầu, viết theo `language`, hoặc theo ngôn ngữ giao diện đã lưu nếu không có |
 | GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=&kind=project` | – những gì ô soạn tin gợi ý sau `/` hoặc `@` |
 | POST | `/stop` | – dừng khẩn cấp |
+
+Một việc tự động trong `GET /automations` có thể mang `schedule.calendar` (`rrule`, `timezone`, `startAt`, `endAt`, `misfire`) và `envelope` (`resources`, `allowedEffects`, `executor.nodeIds`, `deliveryTargets` loại `inbox` hoặc `channel`, và `connections` cho loại sau): xem [system-architecture.vi.md](system-architecture.vi.md).
+
+Một tin nhắn mang tối đa 20.000 ký tự (đơn vị UTF-16). Tin dài hơn bị từ chối với `413 MESSAGE_TOO_LONG` và không phần
+nào được lưu: node không bao giờ cắt tin nhắn. Phần mô tả trong lệnh `/report` gõ tay mang tối đa 4.000 ký tự.
 
 ```bash
 TOKEN=$(jq -r .localToken ~/.clarkcant/identity.json)
@@ -185,18 +197,88 @@ gửi không kèm header (MCP, relay WebSocket, `clarkcant api`, một script) �
 surface mới được tính là lời của chính người dùng ở những chỗ điều đó quan trọng, chẳng hạn các trang mà một việc trên
 trình duyệt được phép thao tác; mọi giá trị khác của header đều bị bỏ qua.
 
+### Có gì thay đổi: luồng sự kiện của node
+
+`GET /events` là một luồng Server-Sent Events duy nhất cho cả một trang hay một chương trình, để không nơi nào phải hỏi
+vài giây một lần. Nó chỉ nói rằng có thứ đã đổi, không nói đổi gì: bên đọc đọc lại route thông thường. Một frame mang
+nhiều nhất là id của một hội thoại.
+
+Client web và desktop theo dõi cùng luồng này bằng frame `subscribe` trên [`/ws`](#websocket), không dùng route này:
+trình duyệt chỉ cho sáu kết nối HTTP/1.1 tới một origin, tính chung mọi tab và cửa sổ, nên sáu trang cùng giữ
+`GET /events` sẽ khiến mọi request khác phải chờ. Vì vậy reverse proxy đứng trước node phải chuyển tiếp nâng cấp
+WebSocket trên `/ws`; nếu không, trang sẽ hỏi theo chu kỳ.
+
+```
+id: 3f9c01aa-4
+event: ready
+data: {"v":1,"resumed":false,"cursor":"3f9c01aa-4"}
+
+id: 3f9c01aa-5
+event: conversation.updated
+data: {"v":1,"type":"conversation.updated","conversationId":"conv_…"}
+```
+
+| Sự kiện | Đọc lại |
+|---|---|
+| `inbox.changed` | `/inbox`, `/inbox/summary` |
+| `work.changed` | `/work`, `/background-sessions`, `/terminals` |
+| `conversation.updated` | timeline của `conversationId`, hoặc của mọi hội thoại đang mở khi không có |
+| `workspace.changed` | scene của workspace trên canvas (`/workspace/scenes/:sceneId`) và `contents` của nó |
+| `model.changed` | `/node`, `/readiness` |
+| `readiness.changed` | `/readiness`, và dịch vụ của widget còn đó hay không |
+| `emergency-stop.changed` | `GET /stop`, và những việc đang chạy |
+
+- `ready` đến đầu tiên. Với `resumed: false` thì đọc lại mọi thứ. Khi kết nối lại, gửi `id` cuối cùng đã đọc trong
+  `Last-Event-ID` (hoặc `?after=`); nếu node còn giữ những gì xảy ra sau đó (512 sự kiện, giữ khi trong phút vừa qua
+  còn người nghe, không bao giờ qua lần khởi động lại) thì nó trả `resumed: true` và phát lại.
+- Cứ 15 giây có một frame chú thích để giữ kết nối. Thay đổi được gom trong khoảng 0,3 giây; những gì chỉ thời gian làm
+  đổi, như hết hạn tạm ẩn hay một yêu cầu phê duyệt hết hạn, được nhận ra trong khoảng 5 giây.
+- Chỉ token của chủ sở hữu hoặc trình duyệt đã đăng nhập được đọc, và luồng của trình duyệt kết thúc cùng phiên của nó.
+  Token của node khác bị từ chối. Một node giữ nhiều nhất 64 luồng (`TOO_MANY_EVENT_STREAMS`).
+- Request chuyển tiếp (`clarkcant api`, MCP) bị từ chối với `403 EVENT_STREAM_NOT_RELAYED`, vì nó sẽ không bao giờ được
+  trả lời. Chương trình trên `/ws` thì [đăng ký](#websocket).
+- Ứng dụng web giữ một luồng. Nó chỉ hỏi theo nhịp khi không có luồng, chẳng hạn với node cũ, và thả luồng của trang
+  đang ẩn trừ khi trang đó còn có thể hiện thông báo.
+
 ### Điều khiển công việc nội bộ trên máy
 
 Khi đang trò chuyện bằng giọng nói, hãy gọi riêng “Clark ơi” để nghe câu đáp ngắn. Khi bạn nói “Để mình nghĩ”, Clark sẽ im lặng chờ. Các câu này không thay đổi công việc hay quyết định đang chờ và không thể bật micro. Phần nhận dạng và phát giọng nói vẫn dùng nhà cung cấp đã cấu hình.
 
 Khi đã bật giọng nói, hãy hỏi riêng “Đang làm tới đâu rồi?”. Ngay cả khi tác nhân đang bận, máy kiểm tra những việc đang chạy hoặc chờ mà máy xác minh được trong cuộc trò chuyện hiện tại. Clark cũng có thể báo đang xử lý câu trả lời hoặc chờ xác nhận. Lượt hỏi tiến độ chỉ hiển thị tạm thời, không giao thêm việc, trả lời thay người dùng hay thay đổi dự án đã chọn. Câu hỏi nêu tên một việc cụ thể hoặc gửi kèm tệp vẫn theo luồng xử lý thông thường. Số việc được đọc lên không xác nhận rằng công việc trên máy khác đã kết thúc.
 
-Ứng dụng dùng hai đường dẫn nội bộ này để xem và dừng công việc. Chúng nằm ngoài API ổn định được công bố trong `/openapi.json`.
+Ứng dụng dùng hai đường dẫn này để xem và dừng công việc, `clarkcant work` cùng `list_work` và `stop_work` của MCP cũng vậy. Cả hai có trong `/openapi.json` và có thể thay đổi.
 
 | Phương thức | Đường dẫn | Kết quả |
 |---|---|---|
 | GET | `/work` | Liệt kê công việc trên máy này. Dùng đúng `workId` trong danh sách để dừng một việc. Terminal không có lệnh nào đang chạy mang `idle: true`. |
 | POST | `/work/{id}/cancel` | Trả về `200 { workId, outcome }` với `requested`, `stopped`, `dequeued` hoặc `already-ended`. `requested` cho biết bên thực thi đã nhận yêu cầu. Đọc lại danh sách công việc hoặc trạng thái tác vụ để xác nhận kết quả. Mã không tồn tại trả về `404 WORK_NOT_FOUND`. Nếu mã trùng, máy trả về `409 WORK_AMBIGUOUS` và không gửi lệnh dừng. Nếu không xác nhận được yêu cầu, máy trả về `409 WORK_STOP_FAILED`. |
+
+### Cái gì giúp được: capability graph
+
+Một truy vấn chỉ đọc trên những gì node đã biết, dành cho chủ node: capability đã đăng ký, tool của chính node, package đã cài cùng MCP server do chúng chạy, skill và extension của pi, project đã lập chỉ mục còn nằm trong thư mục được phép (chỉ tên, không đường dẫn), coding agent cài trên máy, và những gì node đã ghép cặp cho biết là sẽ chạy cho node này, cùng những gì các thư mục package đã cấu hình liệt kê. Tool `find_capabilities` của agent, `/capabilities <từ khóa>` trong ô soạn tin, `clarkcant capabilities <từ khóa>` và route này cùng hỏi một chỗ.
+
+| Method | Đường dẫn | Kết quả |
+|---|---|---|
+| GET | `/capabilities/graph?need=&limit=&furthest=` | `{ version, need?, candidates, matched, providers }`. |
+
+- Mỗi ứng viên là một `CapabilityCandidate`: nguồn, dạng, mức sẵn sàng, readiness khi registry có lưu, những gì còn cần, và provenance (provider, origin, trust). Bản ghi của registry, tool, service và coding agent là `verified` (host tự quan sát); mô tả package và câu trả lời của peer là `publisher-claimed`; mục skill và extension là `unverified`. Mục project là `verified`.
+- Mục từ thư mục (`dprov_directory`) lấy từ cùng thư mục tổng hợp mà `search_directory` đọc: Marketplace, các feed trong `CC_DIRECTORY_MARKETPLACES` và tệp `CC_DIRECTORY_INDEX`. Truy vấn graph chỉ đọc các bản sao đã có trên node và không bao giờ tải, nên nguồn chưa từng được tải sẽ không liệt kê gì và được đếm trong ghi chú của báo cáo; `search_directory` và việc cài đặt mới làm mới feed. Mỗi package chưa cài xuất hiện một lần, với mức `publisher-claimed`. `acquisition` chỉ có khi nguồn là phiên bản npm chính xác hoặc commit git qua https. Branch, khoảng phiên bản, host không tương thích hoặc, từ feed, tag git hay kho mã ở địa chỉ riêng tư viết trực tiếp sẽ cho `unavailable` kèm lý do, và `search_directory` không đưa nút Install cho các trường hợp từ feed hoặc không ghim phiên bản. Mục trỏ tới thư mục, và tag phiên bản trong tệp chỉ mục của bạn, được để cho `search_directory`. Tên miền không được phân giải ở bước này. Việc cài đặt vẫn đi qua thẻ Install của `search_directory`, nơi nguồn được phân giải lại và digest được kiểm tra.
+- Không gì trong câu trả lời cấp quyền, bật, kết nối hay cài đặt. Không đọc giá trị thiết lập, credential, token hay đường dẫn file vào đó, và đoạn văn bản giống secret cùng đường dẫn trên máy (ví dụ trong lỗi của một service) được che đi.
+- `need` được so khớp theo từ, không phân biệt hoa thường và dấu tiếng Việt; đây không phải tìm kiếm ngữ nghĩa và không dịch. Bỏ trống thì liệt kê tất cả.
+- Giới hạn: mặc định tối đa 40 ứng viên (`limit`, tối đa 100), 8 giây, và `furthest` dừng ở một nguồn (`granted`, `local`, `runtime`, `peer`, `package`, `directory`; mặc định là tất cả). `providers` cho biết nguồn nào đã trả lời, lỗi, quá giờ hoặc bị bỏ qua, để danh sách ngắn không bị hiểu là đầy đủ. Không quét thư mục nào. Thẻ `/capabilities` nói loại của từng dòng bằng ngôn ngữ của người dùng; những gì package hay skill tự mô tả vẫn giữ nguyên lời của chúng.
+- Node đã ghép cặp không đọc được route này. Nó chỉ có `GET /peers/capabilities`, theo mức chủ node cho phép.
+- Quan hệ giữa các mục (tài nguyên nào cung cấp gì) chưa được lưu hay trả về, ngoài `provides` và `location`.
+- Chưa tìm: tài nguyên khác của máy, công cụ dòng lệnh cục bộ, plugin, skill hay MCP server bên trong runtime agent khác, endpoint MCP/WebMCP, tài liệu OpenAPI, registry của công cụ dòng lệnh và Internet. Tag và branch git chưa được phân giải thành commit.
+
+### Việc gì có thể làm tốt hơn
+
+Host tính các điểm yếu lặp lại từ bản ghi của chính nó khi được hỏi, dành cho chủ node. `/improvements` hoặc câu "xem đề xuất cải thiện" trong ô soạn tin, `clarkcant improvements` và route này trả cùng một câu trả lời. Việc đọc không lưu gì, không đổi gì và không hỏi model. Hành động theo một đề xuất là việc riêng: lệnh `/improvements work <id>` do chính chủ máy gõ tạo một task trên bản clone ClarkCant, chỉ nhằm push nhánh của nó và mở pull request nháp. Rào chắn lệnh không phải sandbox; bắt buộc phải có branch protection trên repository để chặn merge hay phát hành (xem [adaptive-substrate.vi.md](adaptive-substrate.vi.md)).
+
+| Method | Đường dẫn | Kết quả |
+|---|---|---|
+| GET | `/improvements` | `{ version, checkedAt, windowDays, hypotheses }`, tối đa 10. Mỗi mục có `signal`, `subject`, `evidence` (`count` trên `total`, from, to, tối đa 10 id bản ghi), `confidence` (lượng bằng chứng), `finding` và `proposedChange`. |
+
+Các dấu hiệu và ngưỡng nằm ở [adaptive-substrate.vi.md](adaptive-substrate.vi.md).
 
 ### Không gian làm việc, cảnh và tham chiếu
 
@@ -333,7 +415,7 @@ Mọi cách yêu cầu đều đi tới cùng một nhóm app intent, qua `POST 
 | `canvas.select` | Chọn những gì `canvasQuery` nói: tên, số thứ tự đọc, một khoảng, một ngoại lệ ("2 đến 5 trừ 3") |
 | `canvas.back` | Quay lại mục đã xem trước đó |
 | `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Xem toàn bộ, sắp gọn, nhóm các mục đang chọn, trả lại cách sắp xếp trước. `canvasItemIds` có thể nói rõ các mục cần nhóm hoặc chọn, thay cho lựa chọn hiện tại hay lời nói. |
-| `canvas.undo`, `canvas.redo` | Trả lại thay đổi gần nhất mà màn hình này đã làm trên canvas, và làm lại thay đổi đó. Những gì trả lại được giữ theo tab, nên tải lại trang vẫn còn. Thứ đã đổi kể từ đó thì để nguyên và có lời báo. |
+| `canvas.undo`, `canvas.redo` | Trả lại thay đổi gần nhất mà màn hình này đã làm trên canvas, hoặc thay đổi mới hơn bên trong một bản xem ghép (qua `data.undo` của bản xem đó), và làm lại thay đổi đó. Những gì trả lại được giữ theo tab, nên tải lại trang vẫn còn. Thứ đã đổi kể từ đó thì để nguyên và có lời báo. |
 | `canvas.ungroup` | Tách nhóm đang được chọn |
 | `canvas.view` | Nhìn gần hơn (`canvasView` là `in`), nhìn từ xa hơn (`out`), hoặc dời góc nhìn sang `left`, `right`, `up`, `down`; chỉ trên màn hình này |
 | `canvas.remove` | Lấy các mục trong `canvasItemIds` ra khỏi canvas. Nội dung của chúng vẫn còn ở nơi nó được lưu. |
@@ -564,6 +646,9 @@ Node cũng ghi lại ai đã bắt đầu mỗi lượt, thành `origin` của t
 | `automation` | tác vụ của một tự động hoá đã lên lịch hoặc thường trực |
 | `peer` | tác vụ một node khác uỷ cho node này |
 | `channel` | một tin nhắn trên kênh nhắn tin bên ngoài được gắn với cuộc trò chuyện (chỉ dịch vụ kênh của node đặt giá trị này) |
+
+Một hành động widget được bấm với `mcp`, `relay` hoặc `cli-api` ghi những gì nó viết là của Clark: giá trị nó nhập vào
+một widget ghép được đánh dấu là giả định, không phải do người dùng đưa, và thay đổi được liệt kê là của Clark.
 
 Một trường trong thân như `"origin": "person"` bị bỏ qua, nên một bề mặt máy không thể tự nhận là người dùng. Token là
 ranh giới tin cậy, giống như với `surface`: người giữ token tự gửi header của ô soạn thảo được xem như chính trang.
@@ -889,15 +974,21 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
 - Với lượt chạy thành công của một coding agent đã cài, `diff-status?includeChanges=1` có thể trả `canBringIn: true`. Bỏ
   tùy chọn này để giữ phản hồi cũ. Khi đó có ba API dành riêng cho người dùng, nhận [chính mốc Git đó](../packages/contracts/src/coding-agent-changes.ts)
   làm `binding`; yêu cầu mang dấu `cli-api`, `mcp` hoặc `relay` nhận `403 PERSON_ONLY`, còn trường thừa trả `400`.
-  - `POST /tasks/{taskId}/changes` với `{version: 1, binding}` không ghi gì. `available` liệt kê mọi tệp đã đổi và mức khớp
+  - `POST /tasks/{taskId}/changes` với `{version: 2, binding}` không ghi gì. `available` liệt kê mọi tệp đã đổi và mức khớp
     với thư mục dự án lúc này (`ready`, `merged`, `same`, `conflict` hoặc `unsupported`), kèm dự án, nhánh đang checkout,
     `headSha`, `digest` và số tệp đã đưa vào trước đó (`brought`). Tệp `unsupported` kèm `why` (`repository`, `link`,
     `too-large`, `name` hoặc `in-the-way`), và tệp chỉ đổi tên kèm `renamedFrom` ở đường dẫn mới, `renamedTo` ở đường dẫn cũ.
-  - `POST /tasks/{taskId}/changes/bring` với `{version: 1, binding, headSha, digest, files?}` đưa đúng phiên bản đó vào thư mục
+    Phiên bản 2 còn trả về `destination` gồm mã kho `repositoryId`, `ref` đầy đủ của nhánh (null nếu HEAD tách rời)
+    và `headSha` của đích. Gửi lại nguyên giá trị này. Phiên bản 1 vẫn đọc được như trước. Yêu cầu áp dụng phiên bản 1
+    thiếu thông tin đích sẽ trả `changed` và không ghi gì. Xem lại bằng phiên bản 2 trước khi áp dụng.
+  - `POST /tasks/{taskId}/changes/bring` với `{version: 2, binding, headSha, digest, destination, files?}` đưa đúng phiên bản đó vào thư mục
     làm việc của dự án, hoặc chỉ các `files` được nêu, chưa commit. `conflict` nêu các tệp bị vướng và nghĩa là chưa ghi gì,
     cũng như mọi trả lời khác ngoài `done`. Hãy lấy lại danh sách khi nhận `changed`.
   - `POST /tasks/{taskId}/changes/take-out` với `{version: 1, binding}` lấy ra những gì đã đưa vào từ bản sao đó. `left` nêu các
     tệp mà người dùng đã sửa tiếp, được giữ nguyên.
+    Máy chủ kiểm tra lại đích đã lưu trước khi hoàn tác. Nếu nơi nhận đã đổi hoặc bản ghi cũ thiếu đích, máy chủ
+    trả `changed` và giữ nguyên tệp. Hãy trở về nhánh và commit ban đầu trước khi thử lại. Với bản ghi cũ thiếu
+    đích, hãy kiểm tra rồi hoàn tác thủ công.
   Mất phản hồi không cho biết đã ghi hay chưa: hãy đọc lại `changes`.
 - Thêm `?includeReview=1` vào yêu cầu xem bản vá. Nếu máy chủ hỗ trợ rà soát, phản hồi `available`
   sẽ kèm `canReview: true`.
@@ -972,6 +1063,12 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
 - Mỗi lần đọc tệp đính kèm để đưa vào lời nhắc, chạy `read_attachment`, hiển thị nội dung hoặc tải xuống, node đối chiếu
   dữ liệu với kích thước và mã băm SHA-256 đã lưu. Nếu tệp đã thay đổi hoặc bị mất, `GET /attachments/{id}/content`
   trả về `410 BLOB_MISSING`. Vẫn có thể xem thông tin tệp qua `GET /attachments/{id}`. Hãy đính kèm lại tệp để sử dụng.
+- Chỉ riêng tệp cũng là một tin nhắn: `text` được để trống khi `attachmentIds` nêu ít nhất một tệp còn dùng được. Tin
+  nhắn được lưu cùng các tệp, không có khối văn bản, không có lệnh nào được đọc từ nó, và khi đang có một lượt trả lời
+  thì nó chờ lượt riêng của mình thay vì nhập vào hay thế chỗ lượt đang chạy. `text` trống mà không có tệp thì nhận
+  `400 INVALID_SCHEMA`. Trường `text` vẫn bắt buộc, kiểu chuỗi.
+- Đóng kết nối tới `/messages/stream` không dừng lượt đang chạy: câu trả lời vẫn được viết tiếp và lưu lại. Node không
+  gửi yêu cầu `widget-perform` hay `host-control` nào cho bên gọi đã rời đi.
 - Trên cả `/messages` và `/messages/stream`, `attachmentIds` được kiểm tra trước mọi thứ khác xử lý tin nhắn. Một tệp
   không còn dùng được, hoặc một `attachmentIds` không phải danh sách id, bị từ chối với `400 ATTACHMENT_NOT_AVAILABLE`
   trên mọi đường đi: lệnh gạch chéo (slash command), lệnh ứng dụng gõ bằng chữ, hay trên `/messages` một tin nhắn gửi
@@ -1053,6 +1150,15 @@ Chủ sở hữu có thể đưa ra cùng câu trả lời đó kèm theo lời 
 `409 STANDING_NOT_OFFERED` và không quyết định gì; yêu cầu được một bề mặt máy đánh dấu trả về `403 PERSON_ONLY`. Route
 của task trả về `waitsItsTurn: true` khi task đã được cho phép và sẽ chạy khi task đang dùng cùng executor kết thúc.
 
+Khi từ chối có thể gửi kèm `"note"`, lý do của người dùng (tối đa 500 ký tự), lý do này đến model trong lượt tiếp theo.
+Một yêu cầu duyệt do lượt của model đưa ra, khi được trả lời, sẽ mở lượt đó. `POST /credentials` kèm `requestId` của một
+thẻ khoá đang mở trả `resumed: true` khi đã mở một lượt. Tin nhắn không gửi được vì lớp dữ liệu có thể gửi lại bằng model
+mà thẻ khôi phục nêu qua `POST /conversations/{id}/messages/{messageId}/retry-with-model` với `{"provider", "id"}`; route
+trả `409` kèm `RETRY_NOT_OFFERED`, `RETRY_SUPERSEDED`, `RETRY_MODEL_CHANGED` hoặc `TURN_RUNNING`. Route này là của người dùng: chỉ nhận dấu composer của trang, mọi thứ khác trả `403 PERSON_ONLY`.
+Một quyết định được trả lời ngay khi thao tác xong; lượt tiếp theo xuất hiện trong hội thoại, và không lượt nào như vậy
+được mở khi lệnh dừng khẩn cấp còn hiệu lực. Hộp thư liệt kê thẻ
+khoá đang mở là việc chờ loại `credential-request`.
+
 Lượt `channel` khác với các bề mặt máy: người gửi là một người trên kênh bên ngoài, không phải người giữ token của node
 này, và việc lượt đó được làm gì tùy vào người đó là ai. Node quyết định điều này từ principal mà tài khoản của người gửi
 được ánh xạ tới, không bao giờ từ tên hiển thị hay nội dung tin nhắn:
@@ -1067,7 +1173,19 @@ này, và việc lượt đó được làm gì tùy vào người đó là ai. 
   (`grantRefs`, mỗi mục dạng `tool:<tên>`) hoặc chủ sở hữu đã duyệt đúng lời gọi đó. Nếu không, lời gọi bị giữ lại,
   không có gì chạy, và chủ sở hữu được hỏi bằng một thẻ duyệt trong cuộc trò chuyện; duyệt thì lượt tiếp tục dưới tư
   cách người tham gia và cho đúng lời gọi đó chạy một lần. Việc quyết định một yêu cầu duyệt không bao giờ được mở cho
-  người tham gia.
+  người tham gia. Câu trả lời của Clark sau một lời gọi đã duyệt được gửi lại vào đúng cuộc trò chuyện đã hỏi; thẻ
+  duyệt nói rõ điều đó.
+
+Một quyền thường trực bao gồm một công cụ chứ không bao gồm tham số của nó, nên chỉ cấp được cho công cụ đọc một danh
+sách cố định (`list_automations`, `list_peers`, `list_work`, `search_directory`). Quyền cho công cụ khác bị từ chối khi
+ghi binding, và nếu đã được lưu từ trước thì không bao gồm gì cả.
+
+Những gì lượt của người tham gia để lại trên màn hình vẫn giữ tư cách của người đó khi chủ sở hữu thao tác lên nó. Trả
+lời câu hỏi, duyệt thẻ hay bấm nút `agent` của lượt đó lại mở một lượt của người tham gia, không phải lượt của chủ sở
+hữu. Câu trả lời mang `participantBindingId`, chỉ node đặt. Lượt của người tham gia không hiện được biểu mẫu, nút gọi
+thẳng một capability hay chạy workflow, hay khung xem một dataset mà node đang giữ, và không được cho biết có những
+dataset nào. Trong các lượt sau của chủ sở hữu, điều người tham gia nói và được trả lời được gắn nhãn không phải chỉ
+dẫn của chủ sở hữu.
 
 Đối tượng mặc định của binding nhận mọi người trong không gian đã gắn; các quy tắc trên là thứ giữ cho điều đó an toàn.
 Tin nhắn người dùng như vậy còn mang `authorPrincipalId` (principal mà người gửi trên kênh
@@ -1159,15 +1277,17 @@ người dùng mở với dữ liệu khác. Nội dung gửi và câu trả l�
 | Method | Path | Nội dung gửi và câu trả lời |
 |---|---|---|
 | GET | `/saved-tools` · `/saved-tools/{id}?version=` | `{ tools }`, hoặc một công cụ kèm các phiên bản và việc node này có vẽ được nó không |
-| POST | `/saved-tools/draft` | `{ instanceId }` — lưu mini-app đó thì giữ gì và bỏ gì; không lưu gì |
-| POST | `/saved-tools` | Lưu. `409 SAVED_TOOL_WORDS_REPEAT_DATA` cho đến khi mỗi từ lặp lại giá trị dữ liệu được sửa hoặc được chọn giữ |
+| POST | `/saved-tools/draft` | `{ instanceId }` — lưu mini-app đó thì giữ gì và bỏ gì; `contents` liệt kê các phần mã, diff, cây, sơ đồ và tài liệu; không lưu gì |
+| POST | `/saved-tools` | Lưu. Phần trong `contents` bị bỏ ra trừ khi `keepContent` nêu tên; khi đó nội dung nó đang hiện được giữ trên node này. `409 SAVED_TOOL_WORDS_REPEAT_DATA` cho đến khi mỗi từ lặp lại giá trị dữ liệu được sửa hoặc được chọn giữ |
 | POST | `/saved-tools/{id}/versions` · `/restore` · `/undo` | Mỗi lệnh thêm một phiên bản và không sửa phiên bản nào. Bắt buộc có `expectedVersion`; `409 SAVED_TOOL_CHANGED` khi đó không còn là phiên bản mới nhất |
 | GET | `/saved-tools/{id}/diff?from=&to=` | Hai phiên bản khác nhau ở đâu |
 | POST | `/saved-tools/{id}/preview` | `{ sources, bindings?, words?, allow? }` — cột nào vào trường nào, giá trị ví dụ, và còn gì chưa rõ; không lưu gì. Khi không mở được, `reasons` nêu lý do dưới dạng dữ liệu ([`SavedToolReason`](../packages/contracts/src/saved-tools.ts)) để client viết bằng ngôn ngữ của người dùng; `problems` là chữ tiếng Anh cho lập trình viên |
 | POST | `/saved-tools/{id}/open` · `/variant` | Mở thành một view mới trong cuộc trò chuyện (một lần cho mỗi `requestId`), hoặc lưu cách khớp thành công cụ riêng không kèm dữ liệu. `409 SAVED_TOOL_NOT_READY` khi còn câu hỏi |
 | POST | `/saved-tools/{id}/clone` · `/undelete`; DELETE `/saved-tools/{id}` | Nhân bản, xoá, lấy lại. Công cụ đã xoá lấy lại được trong 30 ngày; sau đó nó bị xoá hẳn khi có công cụ khác được lưu hoặc xoá |
-| GET | `/saved-tools/{id}/export` | Tệp công cụ. `409 SAVED_TOOL_NOT_PORTABLE` nêu từng đường dẫn, token, thông tin cá nhân, dòng mẫu, mã hoặc liên kết trong đó |
+| GET | `/saved-tools/{id}/export` | Tệp công cụ, không có các phần giữ nội dung riêng; `/variant` cũng bỏ chúng. `409 SAVED_TOOL_NOT_PORTABLE` nêu từng đường dẫn, token, thông tin cá nhân, dòng mẫu, mã hoặc liên kết trong đó, còn `409 SAVED_TOOL_NOTHING_PORTABLE` cho biết không còn phần nào để đưa vào tệp |
 | POST | `/saved-tools/import/check` · `/import` | Đọc tệp và nói trong đó có gì, rồi mới giữ. Tệp đã bị sửa, quá lớn hoặc có trường lạ bị từ chối toàn bộ; tệp ở định dạng mới hơn chỉ hiện bằng chữ |
+| GET | `/saved-tools/offers` | `{ offers, problems }`: các công cụ mà gói đã cài mang theo và người dùng chưa thêm, cùng những công cụ node này không đọc được |
+| POST | `/saved-tools/offers` | `{ packageId, facetId, digest }` — giữ một bản của công cụ được đề xuất; gọi lại thì trả về đúng bản đó. `404 SAVED_TOOL_OFFER_UNKNOWN`; `409 SAVED_TOOL_OFFER_CHANGED` khi gói giờ chứa một phiên bản khác của công cụ |
 
 Mọi thao tác ghi và việc xuất tệp là **chỉ dành cho người**. Cột ở đơn vị khác không bao giờ được đổi nếu người dùng chưa
 cho tỉ giá, và hai cột hợp như nhau là một câu hỏi (`several`). Khi có nhiều `sources` mà chưa có binding, mỗi đầu vào được
@@ -1192,7 +1312,7 @@ các dòng mẫu.
 
 ### Thư viện
 
-`GET /library?q=&kind=` trả `{ kinds, items, total, truncated, problems }`: những gì máy này đang giữ mà người dùng và Clark đã tạo hoặc đưa vào. Mục gồm công cụ đã lưu, tệp widget đã hoàn tất, tệp mà một tin nhắn mang theo, và widget đang được giữ thuộc một loại có quy tắc nêu tên nó. Mỗi mục có `kindId`, `title`, `updatedAt`, `sizeBytes` và `version` khi biết được, cùng `target` cho biết nó nằm ở đâu, không bao giờ là đường dẫn. Không có `q`, mỗi nơi máy lưu chỉ đưa ra 500 mục mới nhất, và `truncated` cho biết khi có mục bị bỏ lại. `q` khớp tên không phân biệt hoa thường và dấu và xét mọi tên trước, nên `total` và `count` của từng loại tính trên mọi kết quả khớp `q`; `kind` chỉ thu hẹp `items`, vốn chứa tối đa 200 mục. `problems` liệt kê các loại của package bị bỏ ra, mỗi mục có `packageId`, `kindId`, `code` và `message` chi tiết. Một loại chỉ có `create` khi lúc này máy tạo được. Danh sách được đọc từ bản ghi của chính máy ở mỗi yêu cầu và không có gì rời khỏi máy; tệp được mở qua các route artifact và attachment sẵn có. Route này gọi được với cùng token nhưng **chưa** có trong `/openapi.json` và có thể thay đổi. Hình dạng nằm ở `packages/contracts/src/artifact-library.ts`; package thêm loại bằng [facet `artifact-kinds`](widgets-and-extensions.vi.md#library-kinds).
+`GET /library?q=&kind=&sort=` trả `{ kinds, items, total, truncated, contentPartial, problems }`: những gì máy này đang giữ mà người dùng và Clark đã tạo hoặc đưa vào. Mục gồm công cụ đã lưu, tệp widget đã hoàn tất, tệp mà một tin nhắn mang theo, và widget đang được giữ thuộc một loại có quy tắc nêu tên nó. Mỗi mục có `kindId`, `title`, `updatedAt`, `sizeBytes` và `version` khi biết được, cùng `target` cho biết nó nằm ở đâu, không bao giờ là đường dẫn. Không có `q`, mỗi nơi máy lưu chỉ đưa ra 500 mục mới nhất, và `truncated` cho biết khi có mục bị bỏ lại. `sort` là `recent` (mặc định) hoặc `name` (theo tên, số được đọc như số; tối đa 2.000 mục mới nhất của mỗi nơi được xét trước khi lấy 200 mục). `q` khớp không phân biệt hoa thường và dấu và xét 2.000 mục mới nhất của mỗi nơi trước, nên `total` và `count` của từng loại tính trên các kết quả khớp trong số đó, và `truncated` cho biết khi có mục cũ hơn bị bỏ lại; `kind` chỉ thu hẹp `items`, vốn chứa tối đa 200 mục. `q` khớp tên, nếu không thì khớp nội dung: tệp văn bản (các kiểu text, Markdown, CSV, JSON và XML), những gì widget hoặc công cụ đã lưu hiển thị (`props`, `textAlternative`), trạng thái widget đã lưu, và tệp văn bản mới nhất mà trạng thái đó giữ. Mục như vậy có `matched: "content"`. PDF, ảnh và tệp văn phòng chỉ được tìm theo tên. Một lần tìm đọc tối đa 256 KiB mỗi tệp hoặc trạng thái widget đã lưu và khoảng 8 MiB nội dung tất cả; `contentPartial` cho biết khi có phần văn bản chưa được đọc. Không có nội dung nào được trả về. `problems` liệt kê các loại của package bị bỏ ra, mỗi mục có `packageId`, `kindId`, `code` và `message` chi tiết. Một loại chỉ có `create` khi lúc này máy tạo được. Danh sách được đọc từ bản ghi của chính máy ở mỗi yêu cầu và không có gì rời khỏi máy; tệp được mở qua các route artifact và attachment sẵn có. Route này gọi được với cùng token. Hình dạng nằm ở `packages/contracts/src/artifact-library.ts`; package thêm loại bằng [facet `artifact-kinds`](widgets-and-extensions.vi.md#library-kinds).
 
 Mở một mục widget sẽ đưa cuộc trò chuyện của nó lên màn hình, đọc ngược tới tin nhắn chứa widget và cuộn tới đó; không ghim gì cả.
 
@@ -1325,8 +1445,10 @@ dịch vụ của riêng bạn. Signal được ghi lại trước khi đối ch
 dài mà người dùng đã đặt bằng cách nói với Clark "khi X xảy ra thì làm Y". Topic là các từ chữ thường nối bằng dấu
 chấm (`build.finished`); payload tối đa 64 KB; cùng một `(source.sourceId, dedupeKey)` gửi lại thì nhận `200` kèm
 signal đã ghi từ trước, nên bên gửi có thử lại cũng không bao giờ khởi động công việc hai lần. Nguồn `timer` và
-`system` là của chính node và bị từ chối với `403 SOURCE_RESERVED`. Việc tự động được tạo, tạm dừng, chạy lại và xoá
-trong hội thoại; `/automations` chỉ để đọc.
+`system` là của chính node và bị từ chối với `403 SOURCE_RESERVED`. Việc tự động được tạo và sửa trong hội thoại; người dùng
+cũng tạm dừng, chạy lại hoặc xoá được từ thẻ `/automations`. `GET /automations` chỉ để đọc.
+
+**Các lệnh liệt kê.** `/processes`, `/automations` và `/projects` trả lời bằng một thẻ của host: việc đang chạy hoặc đang chờ kèm nút Dừng (cũng có trong `/sessions`), việc tự động (kèm lịch chạy bằng lời, múi giờ và lần chạy tới, theo ngôn ngữ giao diện, cùng giới hạn thời gian mỗi lượt và phần đã thu hẹp cho Hộp thư nếu có) với Tạm dừng, Chạy lại và Xoá (việc không còn lần chạy nào thì ghi đã xong và chỉ có Xoá, hoặc ghi chưa xong khi task của nó chưa kết thúc), và các dự án đã lập chỉ mục cùng thư mục được phép (chỉ đọc). `/inbox` và `/memory` mở hộp thư và phần Bộ nhớ trong Cài đặt. `/terminal [thư mục]` mở một shell ngay trong hội thoại, chỉ khi chính người dùng gõ hoặc nói (chương trình hay client khác bị từ chối, không mở gì), còn `/voice` bật giọng nói. Sau `@` có thể chọn một thông báo trong hộp thư để tham chiếu. Nói hoặc gõ trọn một câu như "xem việc tự động" hay "mở terminal" cũng được. Thẻ cho biết tình trạng tại lúc được hỏi. Nút Chạy lại của một việc sửa project theo lịch dùng được từ thẻ khi còn đọc được tin nhắn đã yêu cầu nó; nếu không, thẻ không đưa nút đó và nói lý do.
 
 ```bash
 curl -X POST localhost:8765/signals -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{
@@ -1378,6 +1500,9 @@ SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | sed '
 curl -X POST localhost:8765/signals/webhook/deploys -H 'content-type: application/json' \
   -H "x-signature-256: sha256=$SIG" -d "$BODY"
 ```
+
+<a id="package-signal-sources"></a>
+Một package đã cài có thể khai báo nguồn tín hiệu ([widgets and extensions](widgets-and-extensions.vi.md#signal-sources)). Lượt gửi của nguồn đi tới `POST /signals/package/{packageId}/{source}`, không cần token của node: JSON riêng của nhà cung cấp, ký bằng HMAC-SHA256 trong header và tiền tố mà package khai báo (ký trên phần thân, hoặc trên thời điểm gửi cùng phần thân khi package khai `verify.timestamp`; thời gian lệch quá năm phút trả `401`). Node ghi `package.<packageId>.<source>.<event>`, khử trùng theo id của sự kiện lấy từ phần thân đã ký. Nó trả `202` khi đã ghi, `200` cho lượt gửi lại hoặc sự kiện mà nguồn không phát, `401` khi chữ ký sai, `404` khi không có nguồn đó hoặc chưa đặt secret, và `413` khi vượt 256 KiB. Sau 30 lần từ chối (`401` hoặc `404`) từ một địa chỉ trong một phút, node trả `429` trước khi đọc bất cứ thứ gì; các bên gửi sau cùng một proxy dùng chung địa chỉ đó. Id sự kiện dạng số quá lớn để đọc chính xác bị từ chối `400`. Id và tham chiếu của đối tượng chỉ được giữ khi là một định danh, không có khoảng trắng hay xuống dòng.
 
 Một node đã ghép cặp báo cho node kia biết việc vừa xảy ra bằng `POST /peers/{nodeId}/signals` `{ id, topic, payload?,
 subject?, occurredAt? }` trên gateway của chính nó, với token của chính nó. Signal được xếp vào outbox và chuyển tới peer
@@ -1512,7 +1637,8 @@ kết quả trong hội thoại của chính mình. Trong lúc task chờ chủ 
 quyền quyết định. Tạm dừng hoặc gỡ automation sẽ rút grant riêng của nó bằng `revoke` (`grantId`, `reason`), và chỉ
 bên gửi grant mới gửi được message này. Giới hạn thời gian cho mỗi lần chạy, đặt khi tạo automation
 (`maxMinutesPerRun`), đi theo grant dưới dạng `budget.maxWallClockMs`, và bên nhận dừng lần chạy khi hết thời gian;
-`maxRuns` và `maxTokens` của grant cũng được giữ theo cách đó.
+`maxRuns` và `maxTokens` của grant cũng được giữ theo cách đó. Automation dạng task chạy trên chính node này cũng nhận
+giới hạn đó: nó được giữ trong envelope của intent, đặt lên task của mỗi lần chạy, và worker bị dừng khi hết thời gian.
 
 Một tin nhắn có thể mang theo những gì người dùng chọn sau `/` hoặc `@` trong ô soạn tin dưới dạng `references`:
 `{ "version": 1, "items": [...] }`, tối đa 8 mục, mỗi mục là một trong `skill { skillId, source, revision }`,
@@ -1555,8 +1681,7 @@ rồi đề nghị chọn model của provider đó ngay trong cùng bộ chọn
 nhập, hoặc không có model nào, được nói rõ kèm cách kiểm tra lại. Bản ghi của thẻ — trong bản ghi hội thoại, trong kết
 quả tìm kiếm — không vẽ bộ chọn.
 
-Bản thân việc đăng nhập — từ thẻ `/login` hay Cài đặt → AI & Định tuyến — đi qua các route chỉ dành cho người dùng, không
-có trong `/openapi.json`: `POST /providers/:id/sign-in { method }` (`oauth` hoặc `api_key`) bắt đầu lần đăng nhập của
+Bản thân việc đăng nhập — từ thẻ `/login` hay Cài đặt → AI & Định tuyến — đi qua các route chỉ dành cho người dùng: `POST /providers/:id/sign-in { method }` (`oauth` hoặc `api_key`) bắt đầu lần đăng nhập của
 chính provider, hoặc trả về lần đang chạy cho provider đó; `GET /providers/sign-ins/:id` cho biết nó đang ở đâu (một
 trang cần mở, một mã, một câu hỏi, hoặc nó kết thúc ra sao); `POST /providers/sign-ins/:id/answer { value }` chuyển câu
 trả lời của người dùng tới provider mà không giữ lại; `POST /providers/sign-ins/:id/cancel` kết thúc nó; và
@@ -1566,11 +1691,13 @@ các lần đăng nhập vẫn đang chạy hoặc đang chờ (tối đa một 
 tiếp tục nó; thẻ `/login` chỉ hiện mỗi lần đăng nhập ở hàng mới nhất. Lần đăng nhập nằm trong bộ nhớ và bị bỏ sau mười
 phút không có câu trả lời.
 
-`GET /coding-agents` (không có trong `/openapi.json`) tìm các coding agent mà node này biết cách chạy và trả về
+`GET /coding-agents` tìm các coding agent mà node này biết cách chạy và trả về
 `{ posture, isolation, agents: [{ descriptor, state, held? }] }` ([contract](../packages/contracts/src/coding-agents.ts)). `descriptor` là
 một `RuntimeDescriptor`; khả năng ghi `unknown` là chưa xác lập và không được đưa ra cho người dùng. `state` là
 `available`, `not-installed`, `not-signed-in`, `unsupported` (đã cài nhưng không phải phiên bản hoặc dạng node chạy được)
-hoặc `unknown` (đã cài nhưng không trả lời). Lần tìm chỉ hỏi từng chương trình về phiên bản và đã đăng nhập hay chưa,
+hoặc `unknown` (đã cài nhưng không trả lời: quá chậm, thoát sớm hoặc gặp lỗi). Chỉ phiên bản thấp hơn mức tối thiểu,
+hoặc câu trả lời cho biết không đọc được yêu cầu, mới là `unsupported`. Kết quả `unknown` không được dùng lại, nên lần
+hỏi sau sẽ tìm lại. Lần tìm chỉ hỏi từng chương trình về phiên bản và đã đăng nhập hay chưa,
 không mở phiên nào và không đọc thông tin đăng nhập. Node không có bộ chạy task trả `503 CODING_AGENTS_UNAVAILABLE`.
 `posture` là mức lượt chạy kế tiếp được chạm tới: `restricted`, `own-copy` (tự do trong bản sao của nó) hoặc
 `full-access`. Đó là preference `execution.codingAgentPosture`, chỉ người dùng mới ghi hoặc hoàn tác được. `isolation` cho
@@ -1588,7 +1715,7 @@ của agent đang chạy chờ trong `GET /inbox` dưới dạng `task-approval`
 `POST /tasks/{taskId}/approvals/{approvalId}/decide` như thường lệ; route đó nay cũng từ chối yêu cầu được một bề mặt máy
 đánh dấu bằng `403 PERSON_ONLY`.
 
-`GET /coding-agents/runs` và `GET /coding-agents/runs/{runId}` (không có trong `/openapi.json`) cho biết một lượt chạy
+`GET /coding-agents/runs` và `GET /coding-agents/runs/{runId}` cho biết một lượt chạy
 đang làm gì và kết quả ra sao ([contract](../packages/contracts/src/coding-agent-activity.ts)). Cả hai chỉ đọc. Route liệt
 kê nhận `conversationId` và `limit` (mặc định 20, tối đa 50) và trả `{ runs }`: các lượt của node này còn đang mở trước,
 rồi tới các lượt mới kết thúc nhất. Mỗi lượt có `runId`, `taskId`, `conversationId`, `agent { runtimeId, name, version? }`,
@@ -1626,7 +1753,7 @@ gì bên trong và giữ lại nhánh của nó. Route này từ chối bằng `
 `COPY_CHANGED` (không còn là bản sao đã được liệt kê với `digest` đó), `COPY_HOLDS_WORK` (có thứ chỉ nằm ở đó và `discard`
 là false) hoặc `COPY_NOT_REMOVED`. Cả hai route `POST` là của người dùng.
 
-Các route hộp thư gọi được với cùng token nhưng **chưa** có trong `/openapi.json` và có thể thay đổi: `GET /inbox`
+Các route hộp thư có trong `/openapi.json` và có thể thay đổi: `GET /inbox`
 (những gì đang chờ người dùng, các thông báo, các thông báo đang hoãn, các loại đang tắt báo và các phiên bản đã bỏ
 qua), `GET /inbox/summary`,
 `POST /inbox/read` và `/inbox/unread`, với từng thông báo là `POST /inbox/notices/:id/<action>` trong đó action là
@@ -1654,6 +1781,10 @@ ra thao tác trên chính thứ được nói tới, mỗi thao tác có route t
 lại một lần việc nền bị lỗi, bị dừng hoặc bị gián đoạn trong cùng hội thoại nếu còn lưu nội dung yêu cầu), `ask-again` là
 `POST /conversations/:id/questions/:questionId/ask-again` (hỏi lại một câu hỏi đã hết hạn thành câu hỏi mới),
 `update` là `POST /packages/install` thông thường với phiên bản mà thông báo nêu, và `review-update` mở Cài đặt.
+`turn-on-parts` (trên thông báo có subject `{ kind: "package-parts", packageId, version }`) cài lại version đang cài để
+bật các facet mà lần cài đã bỏ qua. Thao tác này chỉ dành cho người dùng như `update`, đi qua cùng chính sách thực thi,
+và không dùng được với lý do `package-gone`, `already-on` hoặc `listing-changed`. Thông báo đó, và mục
+`install-approval` mà nó tạo ra, mang `newParts`: `{ parts: [{ kind, id, lane }], lane, reach? }`.
 Thông báo cập nhật gói còn mang `reachChange` khi gói đã được cài: phạm vi tiếp cận mà listing của phiên bản được nêu
 có so với manifest đang cài, dạng `{ verdict: "wider" | "narrower" | "unchanged", profile?, gpu?, origins, secrets,
 keyDestinations, browserTokens, connectionScopes, connectionEndpoints }`, mỗi tập là `{ added, removed, addedMore?,
@@ -1670,7 +1801,7 @@ tác được liệt kê kèm `unavailable` (`conversation-gone`, `work-gone`, `
 sao lúc này không làm được. Hình dạng dữ liệu ở `packages/contracts/src/inbox.ts`; hành vi được mô tả trong
 [system-architecture.vi.md](system-architecture.vi.md) ở phần hộp thư.
 
-Các route theme gọi được với cùng token nhưng **chưa** có trong `/openapi.json` và có thể thay đổi. `GET /themes` trả
+Các route theme có trong `/openapi.json` và có thể thay đổi. `GET /themes` trả
 về `{ themes, problems, unchecked }`: Clark Default đứng đầu, rồi đến mọi theme mà facet `themes` của các gói đã cài
 cung cấp, mỗi theme kèm `themeRef` (`package:<package id>#<theme id>`) và nơi cung cấp (package id, phiên bản, digest,
 trust lane và source tier); `problems` nêu tên từng theme không qua được kiểm tra, còn `unchecked` nêu từng gói đã cài
@@ -1734,7 +1865,7 @@ hệ thống) và `appearance.open-theme-gallery`. `POST /app-intents` và `cont
 `POST /inbox/notices/:id/actions/:action` là route duy nhất cho các thao tác của chính một thông báo, dù ai yêu cầu:
 hộp thư, một câu gõ hoặc nói, agent chính và voice agent, `act_on_notice` của MCP và `clarkcant api`. Thao tác là
 một trong `mark-read`, `mark-unread`, `dismiss`, `restore`, `snooze`, `unsnooze`, `suppress`, `unsuppress`, `retry`,
-`update`, `skip-version` hoặc `ask-again` (`NOTICE_OPERATION_IDS`), so khớp đúng như được gửi: đoạn đường dẫn này không
+`update`, `skip-version`, `ask-again` hoặc `turn-on-parts` (`NOTICE_OPERATION_IDS`), so khớp đúng như được gửi: đoạn đường dẫn này không
 bao giờ được giải mã phần trăm, nên một tên đã mã hoá như `%75pdate` nhận `400 UNKNOWN_ACTION`, không thành `update`.
 Body là `{}`, hoặc mang `until` (một ISO instant, chỉ cho `snooze` và bắt buộc ở đó) và `source` (`click`, `chat`
 hoặc `voice`: người dùng đã yêu cầu bằng cách nào, được ghi lại cùng thao tác; đây là nhãn, không phải nguồn gốc đã
@@ -1747,7 +1878,7 @@ màn hình của người dùng, nên chỉ màn hình đó làm được), `404
 (`conversation-gone`, `work-gone`, `package-gone`, `already-current`) khi thao tác được liệt kê nhưng lúc này không làm
 được; client diễn đạt lý do đó cho người đọc, còn `message` tiếng Anh là để ghi log. `restore` là hoàn tác của
 `dismiss`: nó đưa trở lại một thông báo bị bỏ trong năm phút vừa qua (`NOTICE_DISMISS_UNDO_WINDOW_MS`), trả `done` với
-thông báo chưa bị bỏ, và `409 UNDO_EXPIRED` khi đã quá thời hạn đó. **`update` chỉ dành cho người dùng**: nó cài mã và
+thông báo chưa bị bỏ, và `409 UNDO_EXPIRED` khi đã quá thời hạn đó. **`update` và `turn-on-parts` chỉ dành cho người dùng**: chúng cài mã và
 cấp những gì gói yêu cầu, nên relay WebSocket, `clarkcant api` và MCP từ chối route này với `403 PERSON_ONLY`
 (`isPersonOnlyRoute`), `act_on_notice` của MCP không đưa ra nó, và node từ chối bằng cùng mã đó khi `act_on_notice` của
 một agent nêu tên nó. Trang của chính người dùng đi tới nó từ nút Cập nhật của thông báo, hoặc từ một yêu cầu bằng giọng
@@ -1780,6 +1911,11 @@ câu trả lời nào mang đường dẫn.
 | POST | `/conversations/{id}/widgets/{instanceId}/artifacts/{artifactId}/finalize` | – cố định các byte sau khi đối chiếu chúng với kiểu đã khai báo |
 | POST | `/conversations/{id}/widgets/{instanceId}/artifacts/{artifactId}/attach` | `{ name? }` – `201 { artifactRef, attachmentRef }` qua luồng đính kèm; người dùng gửi nó cùng tin nhắn kế tiếp. `name` là tên tệp widget đề xuất, được node làm sạch, giống như node làm sạch tên riêng của artifact khi không có `name` (`name` không phải chuỗi sẽ nhận `400 INVALID_SCHEMA`). Lần đính kèm đầu tiên quyết định tên: đính kèm lại cùng artifact đó sẽ trả về đúng tệp đính kèm ấy, dù đề xuất `name` nào |
 | DELETE | `/conversations/{id}/widgets/{instanceId}/artifacts/{artifactId}` | – bỏ một tệp instance này đã tạo, cùng byte của nó trừ khi một tệp đính kèm hoặc bản ghi khác vẫn trỏ tới; tệp của instance khác là `403 ARTIFACT_NOT_CREATOR` |
+| GET | `/conversations/{id}/widgets/{instanceId}/draft` | – `{ version, draft?, baseRevision?, savedAt? }`: những gì đã gõ vào ghi chú hoặc form mà chưa lưu. **Chỉ người dùng** |
+| PUT | `/conversations/{id}/widgets/{instanceId}/draft` | `{ expectedVersion, draft, baseRevision? }`, `draft: null` để bỏ; `200 { version }`, hoặc `409 DRAFT_CHANGED` kèm bản đang giữ. Chỉ `canvas.note@1` và `canvas.form@1` (`400 DRAFT_UNSUPPORTED`). Bản nháp của form có thể ghi `awaitingApproval`, là lần phê duyệt mà các giá trị đã gửi đang chờ; khi việc đó đã chạy, lần đọc kế tiếp sẽ bỏ bản nháp. **Chỉ người dùng** |
+| PUT | `/conversations/{id}/pins/{pinId}/refresh-policy` | `{ refreshPolicy: "on-open" \| "bounded-interval" }` — quyền thường trực người dùng cấp để một view đã ghim được cập nhật, và thu lại quyền đó. **Chỉ người dùng** |
+| PUT | `/conversations/{id}/pins/{pinId}/display-mode` | `{ displayMode: "compact" \| "expanded" }` — mở một view đã ghim, hoặc đưa nó về kệ ghim. Pin và quyền cập nhật vẫn giữ nguyên; node nhớ pin được mở từ kệ và đánh dấu `fromShelf` trong timeline |
+| POST | `/conversations/{id}/pins/{pinId}/refresh` | – `{ allowed, nextInMs? }`: view đã ghim có được tự đọc lại lúc này không, tối đa 15 phút một lần cho mỗi pin; không có quyền thì `{ allowed: false }`. **Chỉ người dùng** |
 
 **Trên bề mặt máy, năm route ghi đi qua chính sách thực thi.** Tạo, ghi chunk, chốt, đính kèm và bỏ tệp là việc của
 widget. App của chính người dùng vẫn gọi chúng như trước. Khi MCP, relay WebSocket hoặc `clarkcant api` mang một lời gọi
@@ -1886,7 +2022,8 @@ một tên dài hơn 120 ký tự được rút ngắn ở phần trước phầ
 `origin: { kind, label }` trên mỗi dòng khi card chứa nhiều nguồn (`kind` là `local-file`, `custom-marketplace`,
 `bundled` hoặc `official-marketplace`), và `sources: [{ kind, label, state, fetchedAt?, reason? }]` cho mỗi nguồn chưa trả lời đầy
 đủ (`state` là `stale`, `not-fetched`, `unreachable`, `unsupported` hoặc `unreadable`). Mỗi dòng còn mang `sourceId`
-(`local`, `bundled`, `official` hoặc `custom-<hash>`), được nút Cài gửi lại. `search_directory` nhận thêm `packageId` tuỳ chọn và
+(`local`, `bundled`, `official` hoặc `custom-<hash>`), được nút Cài gửi lại. Hash của feed tự cấu hình không tính phần query của
+địa chỉ, nên đổi token vẫn giữ nguyên id. `search_directory` nhận thêm `packageId` tuỳ chọn và
 khi đó liệt kê mọi version của gói đó kèm thông tin chi tiết. `POST /packages/install` làm mới một nguồn từ xa một lần
 khi listing không có trong bản sao của node, trả `404 NOT_IN_DIRECTORY` có nêu tên nguồn nào chưa trả lời, và
 `409 DIRECTORY_UNREADABLE` khi không đọc được nguồn nào hoặc file index bị hỏng. Route nhận thêm `sourceId` tuỳ chọn:
@@ -1901,6 +2038,23 @@ bao giờ xuất hiện trong kết quả tìm kiếm: một lần cài có `sou
 và `POST /packages/approvals/{id}/decision` với `granted` trả `409 DIRECTORY_SOURCE_CHANGED` khi lúc đó một nguồn khác
 đã sở hữu listing. Một listing từ marketplace được cài qua đúng những bước kiểm tra như listing từ file.
 
+**Kết quả theo gói, và những gì đã cài.** Một lần tìm không có `packageId` khớp theo gói chứ không theo phiên bản: tối
+đa 10 gói, mỗi gói kèm các phiên bản được liệt kê, mới nhất trước, trong phạm vi 50 dòng. Card hiển thị một dòng cho mỗi
+gói và nguồn, gập các phiên bản khác bên dưới, và đọc `GET /packages` để nói node đã có gì: khi card được vẽ, sau khi
+client này đổi một gói, và khi người dùng quay lại cửa sổ, vì node không đẩy thay đổi về gói. Route đó cho mỗi gói đã cài
+`listing: { displayName?, listingId, sourceId, update? }` — tên của gói, id mà một thư mục liệt kê nó, nguồn của nó và
+một phiên bản mới hơn từ chính nguồn đó mà chạy được trên máy này — và cho mỗi gói có thể khôi phục một `displayName`
+khi còn thư mục liệt kê nó.
+
+**Thêm một widget đã cài.** `GET /packages/widgets` nêu tên mỗi gói (`installedAs`, `displayName`, `sourceKind`) và
+đánh dấu widget chạy trong khung mà node đang chạy từ gói đó bằng `placement`: `direct`, hoặc `ask-clark` khi widget cần
+một giá trị hay một nút gọi service mà chỉ Clark điền được. `POST /packages/widgets/place`
+`{ "conversationId", "widgetId", "packageId", "requestId" }` là nút **Thêm vào cuộc trò chuyện** của thư viện: cùng cách
+đặt như `place_widget` của Clark, được ghi thành một tin nhắn của chính node. Route trả `201 { conversationId,
+messageId, instanceId }`, và `200` với cùng câu trả lời khi request được lặp lại; `404 CONVERSATION_NOT_FOUND`;
+`409 WIDGET_CHANGED` khi gói đó không đang chạy widget, `409 WIDGET_NEEDS_INPUT` hoặc `409 WIDGET_NOT_PLACED`. Route này
+chỉ dành cho người dùng.
+
 **Cài một gói chỉ dành cho người dùng.** `POST /packages/install` `{ "packageId", "version" }` là route mà nút Cài
 của chính ứng dụng và thao tác `update` của một thông báo gọi; không tool nào của agent cài gói từ thư mục (tool quản lý
 gói chỉ liệt kê, gỡ, khôi phục và quay lại bản trước), và relay WebSocket, `clarkcant api` cùng MCP từ chối route này với
@@ -1908,6 +2062,24 @@ gói chỉ liệt kê, gỡ, khôi phục và quay lại bản trước), và re
 ([phiên phát triển widget](#phiên-phát-triển-widget)). Tool này chỉ chạy trong một lượt do chính người dùng gửi. Nó
 theo dõi không gian widget riêng của Clark và những thư mục chính người dùng đã chọn
 ([thư mục nào](#phiên-phát-triển-widget)), và chính sách quyết định các lần cài của nó như đề xuất của chính Clark.
+
+**Mỗi widget id một chủ, mỗi gói một nguồn.** Một widget id chỉ thuộc về một package đã cài trên một node. Cài, khôi phục
+và quay lại bản trước trả `409 WIDGET_ID_TAKEN`, nêu cả hai package, khi chúng sắp nhận mới một id mà package đã cài khác
+đang giữ; gỡ package đó thì id được trả lại. Các package cài trước khi có luật này có thể trùng id: mỗi package vẫn cập
+nhật được, và package cài trước sở hữu id, nên gỡ package đó thì các widget đó chuyển offline, còn gỡ package kia thì
+chúng vẫn chạy. Widget mà node cũng có sẵn thì vẫn là của node: instance do node tạo được node tự vẽ, không vẽ trong
+frame của package, và vẫn còn khi gỡ một package khai báo id đó. Cài đè lên một package đã cài chỉ được chấp nhận từ đúng
+tên npm hoặc kho git mà tệp của nó được lấy về (nếu không, trả `409 PACKAGE_SOURCE_CHANGED`, trên cả đường cài trực tiếp
+lẫn đường chấp thuận, và kiểm tra lại lúc kích hoạt generation), và cả lần kiểm tra cập nhật lẫn danh sách đã cài chỉ đề
+xuất từ nguồn đó. Một thư mục trên máy này có thể thay, hoặc được thay bằng, bất kỳ nguồn nào. Những gì package để lại
+cũng thuộc về nguồn của nó: widget bị lần gỡ chuyển offline và state của chúng chỉ trở lại với lần cài sau, **Roll
+back** chỉ tới được bản trước, service chỉ nhận lại thư mục dữ liệu riêng của nó, key lưu cho package chỉ được gửi cho
+nguồn đó và kết nối tài khoản chỉ được nguồn đó dùng ([widget development](widget-development.vi.md)), theo đúng luật
+này. Một lần cài từ thư mục ở giữa không đổi chủ của những thứ đó, nên nguồn cài sau nó không nhận được gì của nguồn
+khác. Generation ghi lại nguồn (`fetchedFrom`); với lần cài cũ hơn, nguồn
+được đọc từ plan đã chấp thuận, và lần cài không xác định được nguồn thì không nhận npm hay git nào cho tới khi gỡ. Một
+lần cài git cũ từ địa chỉ có chứa mật khẩu hoặc token được khớp theo đúng địa chỉ đó; nếu thông tin đăng nhập đã đổi
+trước lần cài package đầu tiên trên phiên bản này, node không thể biết đó vẫn là kho ấy và coi là nguồn khác.
 
 Với một gói được liệt kê bằng đường dẫn trên máy này, node sao chép các tệp của nó vào bộ nhớ đệm gói
 (`<dataDir>/package-cache/local/<sha256>`) và tính digest của bản sao (`digestOfDirectory`, cùng digest mà một lần
@@ -1932,8 +2104,11 @@ tới khi gói được cài lại, và các widget của nó vẫn giữ trạn
 với `400 LOCAL_SOURCE_UNREADABLE`: không đọc được, chứa symbolic link, junction hay hard link (thứ mà bản sao từ chối
 thay vì đi theo; trên mọi nền tảng, một tệp bị thay bằng link hay một tệp khác sau khi đã được liệt kê cũng bị từ chối),
 hoặc quá lớn để xác minh (hơn 5.000 tệp, 5.000 thư mục, thư mục lồng sâu 64 cấp hay 64 MiB, giới hạn giữ cho các digest
-của một lần tìm kiếm rẻ; khi đó card không mang `contentDigest` cho nó). Thư mục `.git` ở gốc được bỏ qua dù viết hoa
-hay viết thường. Một bản sao mà node không ghi được vào bộ nhớ đệm của chính nó (đĩa đầy, thư mục bộ nhớ đệm không có
+của một lần tìm kiếm rẻ; khi đó card không mang `contentDigest` cho nó, và lời từ chối nêu giới hạn đã vượt). Những gì
+không bản đóng gói nào của thư mục đem theo thì bị bỏ khỏi bản sao, digest và các giới hạn đó, dù viết hoa hay viết
+thường: thư mục `node_modules` ở bất kỳ đâu, `.git` ở gốc, và những tệp `clark widget publish` ghi trong `dist/`. Gói có
+manifest khai báo một facet chạy mã trên node này (isolation `service` hoặc `trusted-native`) thì giữ `node_modules`, vì mã
+đó nạp những gì tác giả đóng kèm; `node_modules/.bin`, nơi npm đặt các link, vẫn bị bỏ. Một bản sao mà node không ghi được vào bộ nhớ đệm của chính nó (đĩa đầy, thư mục bộ nhớ đệm không có
 quyền ghi, một lần đổi tên mà Windows liên tục từ chối) bị từ chối với `503 PACKAGE_CACHE_UNAVAILABLE` kèm lý do nói rằng
 các tệp không bị thay đổi và hãy thử lại. Các kiểm tra này chạy trước khi chính sách thực thi quyết định, nên một người
 có chế độ sẽ từ chối lần cài vẫn nhận `409`, `400` hay `503` thay vì `403 POLICY_REFUSED`; bản sao mà một lần cài bị từ
@@ -1954,10 +2129,15 @@ Cài lại cùng version đang chạy sẽ nhập vào lần cài đó, còn kh�
 nó không bao gồm node này, và thông báo `409 DECLARED_REACH_MISMATCH` nói rõ khi phạm vi tiếp cận trong listing có thể
 tính cả những facet node không đọc được.
 
+Facet `skills`, `prompts`, `setup`, `driver` và `voice` được cài rồi không được nạp. `GET /packages` nêu những phần
+như vậy của một gói trong `notLoaded` (ví dụ `["skills", "prompts"]`), và mục `install-approval` trong inbox mang
+cùng trường đó; cả hai bỏ trường này khi mọi phần đều được nạp.
+
 Khi chế độ thực thi của người dùng yêu cầu hỏi trước khi cài, route trả `202` với
 `{ "code": "APPROVAL_REQUIRED", "approvalId" }` và không cài gì. Câu hỏi đó chờ trong `GET /inbox`, ở `waiting`, dưới
 dạng `{ "kind": "install-approval", approvalId, packageId, version, displayName, riskTier, permissions, description,
-operationDigest, requestedAt, expiresAt, reach?, reachChange?, unreadFields? }`: `permissions` là những quyền mà listing nói gói xin,
+operationDigest, requestedAt, expiresAt, directorySource?, reach?, reachChange?, unreadFields?, notLoaded? }`:
+`directorySource` (`{ id, kind, label }`) là nguồn liệt kê artifact, câu hỏi được gắn với nguồn đó; `permissions` là những quyền mà listing nói gói xin,
 `reach` là những gì gói tiếp cận ngoài vùng cách ly, `reachChange` (với bản cập nhật của gói đã cài) là những gì phiên
 bản đó thêm hoặc bỏ so với bản đang cài, cùng dạng như trên thông báo cập nhật, `unreadFields` (`{ count, names }`) là
 các trường listing mang mà node này không đọc được và đã bỏ đi, được đếm đủ và chỉ nêu tên khi là đường dẫn định danh thuần, tối đa 8 tên (cùng trường này có trên mỗi dòng
@@ -1993,6 +2173,7 @@ cuộc hội thoại bằng frame widget dùng trong bản chính thức. Dạng
 | `POST /widget-dev/sessions` `{ "root", "conversationId"?, "widgetId"? }` | Bắt đầu theo dõi `root` (đường dẫn tuyệt đối trên node). Trả `201` kèm phiên sau khi lần dựng đầu tiên đã chạy và đã được kích hoạt trong phạm vi chính sách cho phép. Có `conversationId` thì widget được đặt vào đó (ghim mở) ngay khi một generation chạy. Bắt đầu một thư mục đã có phiên bị dừng sẽ tiếp tục chính phiên đó. |
 | `GET /widget-dev/sessions` | `{ sessions: [...] }`. |
 | `GET /widget-dev/sessions/:id` | Một phiên: `latest` (bản dựng tốt mới nhất), `running` (generation node đang chạy), `activation` (`active`, `awaiting-approval` kèm `approvalId`, `refused` kèm `code` và `message`, hoặc `none`), `lastBuild` (kèm `diagnostics` khi lỗi), `showingLastKnownGood`, `placed`, và với phiên đã dừng là `stopReason` (`requested`, `watch-failed`, `folder-gone`, `capacity` hoặc `root-refused`, lý do có thể kèm `stopCode`; xem bên dưới). Việc đọc không thay đổi gì: nó không dựng, không cài và không theo một câu trả lời. Phiên tự theo câu trả lời từ hộp thư trong khoảng hai giây. |
+| `GET /widget-dev/sessions/:id/fixtures` | `{ generation?, fixtures: [{ id, props }] }`: các fixture của bản dựng đang chạy, `default` đứng đầu, để xem thử các trạng thái của widget. Khi không có gì đang chạy thì không có `generation` và danh sách rỗng. Việc đọc không thay đổi gì. |
 | `DELETE /widget-dev/sessions/:id` | Dừng theo dõi (`stopReason: "requested"`). Generation đang chạy vẫn được cài và vẫn hiển thị ở nơi nó đã được đặt. |
 | `POST /widget-dev/sessions/:id/rebuild` | Dựng thư mục ngay. `409 SESSION_STOPPED` với phiên đã dừng. |
 | `POST /widget-dev/sessions/:id/place` `{ "conversationId", "widgetId"? }` | Đặt widget đang chạy vào một cuộc hội thoại. |
@@ -2104,7 +2285,8 @@ cho riêng node này (`<dataDir>/widget-dev/sessions.json`). Không có index, n
 gì được phát hành.
 
 **Những gì được dựng.** Thư mục `node_modules` ở gốc bị loại khỏi digest, bản sao và việc theo dõi, với mọi kiểu chữ hoa
-thường, giống như `.git`. Đầu ra đã dựng như `dist` vẫn được giữ. Một lần dựng không lấy được các tệp sẽ lỗi với một
+thường, giống như `.git`. Những tệp `clark widget publish` ghi trong `dist/` cũng bị loại khỏi digest và bản sao, và các
+thư mục `node_modules` sâu hơn cũng vậy, trừ khi gói khai báo facet dịch vụ hoặc native. Đầu ra đã dựng khác trong `dist` vẫn được giữ. Một lần dựng không lấy được các tệp sẽ lỗi với một
 mã chẩn đoán, và generation đang chạy vẫn giữ nguyên:
 
 - `FILES_TOO_LARGE`: thư mục chứa hơn 5.000 tệp hoặc 64 MiB. Lần dựng vẫn bị từ chối cho tới khi bớt tệp.
@@ -2251,6 +2433,11 @@ lần ghi cũ hơn) cùng state và revision node đang giữ. `sequence` không
 nhận `400 INVALID_SCHEMA`; mọi binding khác nhận `400 UNSUPPORTED_ACTION`, và mọi giá trị `variant` khác nhận
 `400 INVALID_SCHEMA`. Xem [phát triển widget §8.11](widget-development.vi.md#811-widget-media-và-trạng-thái-semantic).
 
+`framePress` (tuỳ chọn, chuỗi tối đa 64 ký tự) là tên của lần bấm mà chính trang của node đã thấy người dùng thực hiện bên trong frame đang vẽ widget. Các lời gọi gửi cùng một tên đứng trên cùng một lần bấm, và một lần bấm chỉ cho một lời gọi có thay đổi dữ liệu chạy mà không hỏi. Node chỉ đọc trường này từ request mang dấu composer của trang; với mọi bên gọi khác, và khi không có trường này, lời gọi tới binding do frame vẽ được quyết định như không có lần bấm ([widgets and extensions §8.2](widgets-and-extensions.vi.md#82-lời-gọi-từ-script-của-frame)). Trường này không ảnh hưởng tới widget do host vẽ.
+
+Nút lưu của ghi chú là view operation `note.save` với input `{ body, baseRevision }`, trong đó `baseRevision` là revision
+đã lưu mà chữ đó được gõ đè lên. Giá trị cũ hơn revision của ghi chú nhận `409 NOTE_CHANGED` và không lưu gì.
+
 Một lời gọi thường gọi tới capability của service trả `200 { outcome: "done", output, structuredContent? }` cùng các
 trường ở trên. `output` là phần chữ service trả về, như trước. `structuredContent` là trường bổ sung, tuỳ chọn: object
 JSON mà service trả về trong `structuredContent` của MCP, khi node giữ lại nó. Node bỏ nó, và ghi lý do vào `output`,
@@ -2281,7 +2468,7 @@ cách (`readNodeView` và `readNodeViewList` trong `packages/contracts/src/node-
 
 | Câu trả lời | Cách đọc | Phần vẫn chặt, và điều ứng dụng nói |
 |---|---|---|
-| `GET /inbox`: câu trả lời, từng thông báo và từng thông báo đang tạm ẩn | khoan dung | Từng mục đang chờ vẫn chặt, và bị bỏ ra rồi được đếm khi không đọc được, như trước. `subject`, `actions`, `reachChange` và `unreadFields` của một thông báo vẫn chặt; thông báo bị chúng từ chối thì bị bỏ ra và được đếm. Hộp thư nói rằng node mới hơn và một số điều node gửi không được hiển thị. |
+| `GET /inbox`: câu trả lời, từng thông báo và từng thông báo đang tạm ẩn | khoan dung | Từng mục đang chờ vẫn chặt, và bị bỏ ra rồi được đếm khi không đọc được, như trước. `subject`, `actions`, `reachChange`, `unreadFields` và `newParts` của một thông báo vẫn chặt; thông báo bị chúng từ chối thì bị bỏ ra và được đếm. Hộp thư nói rằng node mới hơn và một số điều node gửi không được hiển thị. |
 | `GET /inbox/summary` | khoan dung | Cả hai con số. Dấu đếm trên thanh đầu không nói; hộp thư mà nó mở thì nói. |
 | `POST /inbox/notices/{id}/actions/{action}` | khoan dung | `action`, `outcome` và `state`. Không nói rằng node mới hơn khi chỉ có một trường bị bỏ qua. Một lần từ chối nói rằng node đã trả lời nhưng ứng dụng không đọc được node đã làm gì; với một bản cập nhật, nó đề nghị xem hộp thư, nơi hiện bản cài đang chờ phê duyệt. |
 | `POST /effects/{id}/reconcile` | khoan dung | `outcome` và `settled`. Không nói khi chỉ có một trường bị bỏ qua. Một lần từ chối nói rằng node đã ghi nhận câu trả lời nhưng ứng dụng không đọc được phần node trả lời thêm. |
@@ -2321,17 +2508,28 @@ trả lời được đọc khoan dung và mọi trường ở cấp trên cùng
 trong hai đều cần được xem xét. Phép kiểm dựa vào tên trường, nên nó bắt được lỗi thường gặp chứ không chứng minh
 rằng không còn lỗi nào.
 
+## Phiên bản kỹ năng
+
+Các kỹ năng được giữ theo phiên bản, dành cho chủ node. Chỉ người dùng được thay đổi: MCP, relay WebSocket và `clarkcant api` chỉ được đọc. `/skills`, `clarkcant skills` và route này dùng chung bản ghi.
+
+| Method | Path | Trả về |
+| --- | --- | --- |
+| GET | `/skill-revisions` | `{ skills }`: bản đang dùng, bản đang thử, bản bị hoàn lại gần nhất và các bản đề xuất kèm phạm vi mỗi bản thêm vào. |
+| POST | `/skill-revisions` | `{ action, skillName, … }` với `action` là `track`, `propose` (`content`), `evaluate` (`revisionId`, `suite`), `try` và `promote` (`revisionId`, `consentedReach`), `stop-trial`, `rollback`, `report-failure`. Trả `{ skill, revisionId?, verdict? }`, hoặc 409 kèm lý do. |
+
+Bộ ca có dạng `{ suiteId, cases: [{ caseId, input, checks: [{ kind: "includes" | "excludes", text }] }] }` với 3 đến 50 ca. `evaluate` gọi model hai lần cho mỗi ca và trả lời khi xong; dừng khẩn cấp sẽ kết thúc nó. Mỗi kỹ năng có `evaluationSpend` (`tokens`, `costUsd`).
+
 ## MCP
 
-`POST /mcp` hiện thực transport Streamable HTTP, trả lời bằng JSON (protocol `2025-06-18`, cùng `2025-03-26` và
+`POST /mcp` hiện thực transport Streamable HTTP, trả lời bằng JSON trừ khi báo tiến độ (xem bên dưới) (protocol `2025-06-18`, cùng `2025-03-26` và
 `2024-11-05`). `GET /mcp` trả `405`: server không bao giờ chủ động gửi trước. Method: `initialize`, `ping`,
-`tools/list`, `tools/call`; notification nhận `202` không có body. `initialize` xưng tên server là `clarkcant`, với phiên bản Clark
+`tools/list`, `tools/call`, `resources/list`, `resources/templates/list`, `resources/read`; notification nhận `202` không có body. `initialize` xưng tên server là `clarkcant`, với phiên bản Clark
 làm `serverInfo.version` ([một phiên bản Clark](releases.vi.md#một-phiên-bản-clark)), và khi node kết nối tới service MCP
 của một gói, nó tự giới thiệu theo cùng cách trong `clientInfo`.
 
 | Tool | Tham số | Route được gọi |
 |---|---|---|
-| `ask_clark` | `text`, `conversationId?`, `title?` | `POST /conversations` (khi cần), `POST /conversations/{id}/messages` |
+| `ask_clark` | `text`, `conversationId?`, `title?`, `attachmentIds?`, `references?` | `POST /conversations` (khi cần), `POST /conversations/{id}/messages` hoặc `/messages/stream` |
 | `list_conversations` | – | `GET /conversations` |
 | `create_conversation` | `title?` | `POST /conversations` |
 | `read_conversation` | `conversationId`, `after?` | `GET /conversations/{id}/timeline` |
@@ -2340,7 +2538,25 @@ của một gói, nó tự giới thiệu theo cùng cách trong `clientInfo`.
 | `stop_all_work` | – | `POST /stop` |
 | `node_status` | – | `GET /node` |
 | `read_inbox` | – | `GET /inbox` |
-| `act_on_notice` | `noticeId`, `action`, `until?` | `POST /inbox/notices/{noticeId}/actions/{action}` |
+| `act_on_notice` | `noticeId`, `action`, `snoozeHours?` hoặc `until?` | `POST /inbox/notices/{noticeId}/actions/{action}` |
+| `list_work` | `conversationId?`, `includeFinished?` | `GET /work` |
+| `stop_work` | `workId` | `POST /work/{workId}/cancel` |
+| `list_automations` | – | `GET /automations` |
+| `search_history` | `query`, `conversationId?`, `limit?` | `POST /search/sessions` |
+
+Hoãn thông báo nhận `snoozeHours` (1 đến 720) hoặc `until`, không nhận cả hai; không có cái nào thì hoãn một giờ. Tool
+`act_on_notice` của chính Clark nhận đúng hai tham số đó.
+
+`attachmentIds` (tối đa 8) trỏ tới các tệp đã tải lên bằng `POST /attachments`, nên cần có `conversationId`.
+
+**Tiến độ.** Một lệnh `tools/call` đơn lẻ gọi `ask_clark`, có `_meta.progressToken` và chấp nhận `text/event-stream`,
+được trả lời dạng stream: các thông điệp `notifications/progress` (đã gửi cho Clark, phần chữ trả lời khi đang viết,
+các tool đang chạy), rồi đến kết quả. `clarkcant mcp` chuyển tiếp từng dòng.
+
+**Resource** chỉ để đọc và không chạm tới gì ngoài những thứ token đã đọc được qua HTTP. `resources/list` đưa ra
+`clarkcant://memory`, mỗi hội thoại một bản ghi `clarkcant://conversations/{id}` (trang mới nhất) và các tệp
+`clarkcant://artifacts/{id}`, `clarkcant://attachments/{id}` trong thư viện. Tệp lớn hơn 256 KiB bị từ chối, kèm route
+HTTP phục vụ tệp đó. Không có subscription.
 
 `read_conversation` không có `after` sẽ đọc trang mới nhất (`window=latest`), nên câu hỏi Clark đang chờ luôn nằm trong đó
 dù cuộc trò chuyện dài đến đâu. `structuredContent.cursor` của nó là `window.toSequence` của trang: một số thứ tự tin nhắn,
@@ -2357,7 +2573,8 @@ chạy raise ra), chọn giữa hai chỉnh sửa đụng nhau trên một cản
 viết để giữ chữ của chính nó), chỉ vào mã trong trình soạn mã của họ (một `code-symbol` trên `POST /workspace/references`;
 nếu không, một client AI có thể chọn thay họ thứ mà "sửa hàm này" sẽ sửa), quyết định capability của package, cài một gói (`POST /packages/install`, hoặc `POST /widget-dev/sessions`,
 `/rebuild` và `/place` của một phiên phát triển widget) hoặc quyết định một lần
-cài mà chế độ thực thi của người dùng đã hỏi, ghi hoặc hoàn tác một cài đặt mở rộng những gì Clark được làm (liệt kê bên
+cài mà chế độ thực thi của người dùng đã hỏi, thêm widget của một gói đã cài từ thư viện
+(`POST /packages/widgets/place`; một bề mặt máy thì nhờ Clark, vốn có `place_widget`), ghi hoặc hoàn tác một cài đặt mở rộng những gì Clark được làm (liệt kê bên
 dưới), mở hoặc xóa một bản sao agent đã làm việc (mọi thao tác ghi dưới `/coding-agents`), xác nhận app intent, báo cáo trang đã làm gì với một hành động agent yêu cầu, báo cáo frame của widget đã làm gì với một hành động Clark nhờ nó thực hiện (`POST /app-intents/widget-perform/{performId}`), tin cậy một peer đã ghép cặp, cấp
 grant, xin token trình duyệt cho một frame (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; chỉ chrome
 của host đã mount frame mới xin, và một client máy xin tức là xin một credential để giữ), gửi một báo cáo sản phẩm
@@ -2370,7 +2587,9 @@ chúng không được là đường vòng qua route đó; gỡ một credential
 một client AI nói được "lần push đó đã thành công" thì có thể tự gỡ trạng thái chưa rõ của task của chính nó rồi tự
 báo là đã xong). Xuất một bảng ra file CSV
 (`POST /conversations/{id}/widgets/{instanceId}/export`) cũng bị các relay đó từ chối: file được viết cho người đang
-xem bảng, không trao cho một client máy. Lưu artifact của một widget ra tệp
+xem bảng, không trao cho một client máy. Đọc hoặc ghi những gì đã gõ vào ghi chú hoặc form mà chưa lưu
+(`GET` và `PUT /conversations/{id}/widgets/{instanceId}/draft`) cũng bị từ chối: chữ chưa gửi là của người dùng cho tới
+khi họ lưu hoặc gửi. Lưu artifact của một widget ra tệp
 (`POST /artifacts/{artifactId}/export`) và giao cho widget một tệp người dùng đã chọn
 (`POST /conversations/{id}/widgets/{instanceId}/artifacts/pick`) cũng bị từ chối như vậy. Điều bị giữ lại là hành động,
 không phải dữ liệu: lưu là người dùng chọn giữ một tệp, và một client máy vẫn đọc được byte của artifact đã cố định qua
@@ -2394,8 +2613,10 @@ người dùng.
 Một lời từ chối nói rõ bề mặt nào đã từ chối và vì sao. Thân của nó là `{ "code": "PERSON_ONLY", "surface", "message" }`,
 trong đó `surface` là `relay`, `mcp` hoặc `cli-api`, còn `message` nêu tên bề mặt đó cùng phương thức và đường dẫn bị từ
 chối (ví dụ "the WebSocket relay refused DELETE /credentials/typesafe: storing or removing a stored credential is the
-person's decision ..."); `clarkcant api` in ra đúng thông điệp đó. Một route credential bị gateway HTTP từ chối vì
-yêu cầu mang dấu của một bề mặt máy cũng nhận cùng thân đó. Client so khớp theo `code` vẫn chạy như cũ.
+person's decision ..."); `clarkcant api` in ra đúng thông điệp đó. Gateway HTTP từ chối mọi route thuộc nhóm này theo
+đúng cách đó khi yêu cầu mang dấu của một bề mặt máy (`x-clarkcant-surface: mcp`, `relay` hoặc `cli-api`), bất kể
+client nào gửi. Thao tác `update` của một thông báo trả lời bằng thông điệp `PERSON_ONLY` riêng của nó và được ghi vào
+nhật ký kèm bề mặt đã yêu cầu. Client so khớp theo `code` vẫn chạy như cũ.
 
 **Kết nối MCP riêng của service trong package.** Node là MCP client của mỗi service trong package mà nó chạy qua
 stdio. Khi facet `tools` của service khai báo `egress`, request `initialize` của node đề nghị
@@ -2447,6 +2668,11 @@ socket `/voice` và `/terminal`:
 - Request bị từ chối (`INVALID_FRAME`, `TOO_MANY_REQUESTS`) nhận một frame `error` mang `id` của nó thay cho
   `response`; đó là frame cuối cùng của `id` đó.
 - Route trả về bytes (attachment, ảnh) trả `415 USE_HTTP`.
+- `{ "type": "subscribe", "after": "<cursor>" }` bắt đầu [luồng sự kiện của node](#có-gì-thay-đổi-luồng-sự-kiện-của-node):
+  `subscribed { v, resumed, cursor }`, rồi `node-event { cursor, data }` với dữ liệu giống `GET /events`, đến khi
+  `{ "type": "unsubscribe" }` (được trả `unsubscribed`) hoặc socket đóng. Nó không chiếm chỗ nào trong 16 request. Frame
+  `request` tới `/events` nhận `USE_SUBSCRIBE`. Socket đã đăng ký còn được gửi `{ "type": "keepalive" }` mỗi 15
+  giây.
 - `ping` → `pong`. Không xác thực trong 10 giây, hoặc sai token: frame `error` và close code `4401`.
 
 ## CLI
@@ -2460,12 +2686,20 @@ các tệp cục bộ theo một hợp đồng mở, còn `backup` và `status -
 | `clarkcant ask "<text>" [-c <conversationId>]` | stream câu trả lời ra stdout; id hội thoại ra stderr |
 | `clarkcant status` | nhãn node, URL, model |
 | `clarkcant status --private` | đóng thư mục dữ liệu của một node trên máy này với các tài khoản khác của máy, không hỏi node ([các tài khoản khác](installation.vi.md#các-tài-khoản-khác-trên-cùng-máy)) |
-| `clarkcant conversations` / `new [title]` / `read <id>` | hội thoại |
-| `clarkcant stop` | dừng khẩn cấp |
+| `clarkcant conversations` / `new [title]` | liệt kê hội thoại, hoặc bắt đầu một hội thoại |
+| `clarkcant read <id> [--window latest\|oldest] [--after <n>] [--before <n>] [--limit <n>]` | một trang hội thoại, mặc định là trang mới nhất |
+| `clarkcant inbox` | những gì đang chờ bạn và các thông báo; approval được quyết định trong ứng dụng |
+| `clarkcant capabilities [từ khóa] [--limit n]` | những gì đang có có thể giúp với các từ đó |
+| `clarkcant improvements` | việc gì hay bị lỗi và nên đổi gì |
+| `clarkcant skills [list\|track\|propose\|evaluate\|try\|promote\|stop-trial\|rollback\|report-failure]` | phiên bản kỹ năng; thay đổi chỉ dành cho người dùng |
+| `clarkcant work [--all] [-c <id>]` / `work stop <workId>` | công việc chạy nền, hoặc dừng một việc |
+| `clarkcant answer <conversationId> <questionId> [text] [--option <id>]... [--yes \| --no]` | trả lời câu hỏi Clark đã hỏi, được ghi nhận là do chương trình trả lời. Trong shell do Clark mở, lệnh bị từ chối và không gửi gì |
+| `clarkcant stop` | dừng khẩn cấp; việc tự động và tác vụ mới chờ đến khi được cho chạy lại |
+| `clarkcant resume` | không gửi gì: chỉ người dùng cho chạy lại, trong ứng dụng |
 | `clarkcant api <METHOD> <path> [jsonBody]` | gọi route bất kỳ, trừ quyết định của con người và việc cài gói |
 | `clarkcant mcp` | MCP qua stdio |
 | `clarkcant discover` | discovery document |
-| `clarkcant web code [--label <tên>] [--origin <url>]` | một liên kết và một mã cho một trình duyệt đăng nhập, một lần, trong 10 phút |
+| `clarkcant web code [--label <tên>] [--origin <url>]` | một liên kết và một mã cho một trình duyệt đăng nhập, một lần, trong 10 phút. Chỉ dành cho người dùng: trong shell do Clark mở, lệnh bị từ chối và không gửi gì ([chi tiết](installation.vi.md#cho-trình-duyệt-đăng-nhập-và-đăng-xuất)) |
 | `clarkcant web sessions` | các trình duyệt đang đăng nhập |
 | `clarkcant web revoke <id>` / `--all` | đăng xuất một trình duyệt, hoặc tất cả |
 | `clarkcant backup [--to <thư mục>]` / `list` / `check <tên>` / `restore <tên>` | chép thư mục dữ liệu của một node, kể cả khi nó đang chạy; liệt kê, kiểm tra và khôi phục các bản sao ([sao lưu](installation.vi.md#sao-lưu-và-khôi-phục)) |

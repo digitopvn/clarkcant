@@ -548,7 +548,7 @@ test("withdrawing a spoken image request starts no job until a fresh request", a
     await page.locator("[data-voice-end]").click();
     expect(await readJobIds(page)).toEqual(before);
     expect(fake().requests).toHaveLength(asked);
-    expect(reply).toContain("Mình chưa làm gì");
+    expect(reply).toContain("Tui chưa làm gì");
     await expect(widget.locator("[data-image-prompt]")).toHaveValue(prompt);
   }
 
@@ -678,8 +678,12 @@ test("with a policy that asks before external writes, a press waits for the pers
     const card = page.locator('[data-host-card="approval"][data-decision="pending"]').last();
     await expect(card).toBeVisible({ timeout: 30_000 });
     await expect(card.locator("[data-approve]")).toBeEnabled();
-    await card.locator("[data-approve]").click();
-    await expect(card.locator("[data-approve]")).toHaveCount(0, { timeout: 30_000 });
+    // The card stands where the widget was, and a button that moved that instant ignores the press: press until it takes.
+    await expect(async () => {
+      const approve = card.locator("[data-approve]");
+      if ((await approve.count()) > 0) await approve.click({ timeout: 5_000 });
+      await expect(approve).toHaveCount(0, { timeout: 5_000 });
+    }).toPass({ timeout: 40_000 });
 
     // The approved press runs as the widget's own job, so the widget finds it in its list and follows it to the image.
     widget = await openLive(page);

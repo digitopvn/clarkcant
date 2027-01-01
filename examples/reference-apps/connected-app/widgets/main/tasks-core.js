@@ -7,6 +7,19 @@
 
 export const TASK_LIMITS = Object.freeze({ tasks: 50, titleChars: 200 });
 
+const PROBLEMS = Object.freeze({
+  vi: {
+    notAList: "Dịch vụ trả về thứ không phải danh sách công việc.",
+    empty: "Tên công việc không được để trống.",
+    tooLong: `Tên công việc dài tối đa ${String(TASK_LIMITS.titleChars)} ký tự.`,
+  },
+  en: {
+    notAList: "The service answered with something that is not a task list.",
+    empty: "A task name cannot be empty.",
+    tooLong: `A task name is at most ${String(TASK_LIMITS.titleChars)} characters.`,
+  },
+});
+
 /** A task as the widget draws it, or undefined for anything else. */
 function readTask(value) {
   if (typeof value !== "object" || value === null) return undefined;
@@ -16,14 +29,14 @@ function readTask(value) {
 }
 
 /** What `list-tasks` answered: `{ ok, tasks }`, or `{ ok: false, problem }` when it is not a task list. */
-export function readTaskList(output) {
+export function readTaskList(output, language = "vi") {
   let parsed;
   try {
     parsed = JSON.parse(String(output ?? ""));
   } catch {
-    return { ok: false, problem: "Dịch vụ trả về thứ không phải danh sách công việc." };
+    return { ok: false, problem: PROBLEMS[language].notAList };
   }
-  if (!Array.isArray(parsed?.tasks)) return { ok: false, problem: "Dịch vụ trả về thứ không phải danh sách công việc." };
+  if (!Array.isArray(parsed?.tasks)) return { ok: false, problem: PROBLEMS[language].notAList };
   const tasks = parsed.tasks.slice(0, TASK_LIMITS.tasks).map(readTask).filter((task) => task !== undefined);
   return { ok: true, tasks };
 }
@@ -38,9 +51,9 @@ export function readUpdatedTask(output) {
 }
 
 /** The title a person typed, as the service will accept it, or the reason it will not. */
-export function titleProblem(title) {
+export function titleProblem(title, language = "vi") {
   const trimmed = String(title ?? "").trim();
-  if (trimmed.length === 0) return "Tên công việc không được để trống.";
-  if (trimmed.length > TASK_LIMITS.titleChars) return `Tên công việc dài tối đa ${String(TASK_LIMITS.titleChars)} ký tự.`;
+  if (trimmed.length === 0) return PROBLEMS[language].empty;
+  if (trimmed.length > TASK_LIMITS.titleChars) return PROBLEMS[language].tooLong;
   return undefined;
 }

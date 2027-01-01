@@ -11,9 +11,11 @@ import {
   MAX_GRAPH_LIST,
   MAP_SELECT_OPERATION,
   MAP_VIEW_OPERATION,
+  MEDIA_VIEW_OPERATION,
   type PartRows,
   PICKS_SELECT_EVENT,
   TRACK_SELECT_EVENT,
+  XY_CHART_VIEW_OPERATION,
   applyGraphEvent,
   describeLayout,
   graphFeedState,
@@ -32,10 +34,13 @@ import { CompositionBar } from "./composition/composition-bar.tsx";
 import { CompositionRules } from "./composition/composition-rules.tsx";
 import type { CompositionDataView } from "./composition/composition-view.ts";
 import { PartFooter } from "./composition/part-footer.tsx";
+import { type TableViewState } from "./table-model.ts";
+import { type TableViewCause } from "./table-view-reports.ts";
 import { type PartHost, PartHostProvider } from "./composition/part-host.tsx";
 import { useComposition } from "./composition/use-composition.ts";
 import { useLocale, useT } from "./i18n/locale-context.tsx";
 import { SurfaceViewScope, useSurfaceViewState } from "./surface-view-state.tsx";
+import { WidgetBoundary, WidgetFailed } from "./widget-boundary.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
 
 /**
@@ -68,6 +73,10 @@ export interface CompositeSurfaceSection {
   /** The rows of the surface's own tables this part shows. */
   rowsFrom?: PartRows | undefined;
   textAlternative: string;
+  /** When what it shows was stated, where that is earlier than the view it is in. */
+  statedAt?: string | undefined;
+  /** Where a saved tool got what it shows: the data it was given, or its kept example rows. */
+  valuesFrom?: "given" | "sample" | undefined;
 }
 
 export interface CompositeSurfaceAction {
@@ -105,6 +114,8 @@ export interface CompositeSurfaceView {
   graph?: CompositionGraph;
   /** The graph values the node holds for a live surface. Absent for history, which shows the values it started with. */
   graphState?: unknown;
+  /** What the node holds of each part's own view, by section id: a chart's hidden series, a document's page. */
+  partState?: unknown;
   /** The surface's own tables, their rows and what can be undone. Absent on a surface with none. */
   data?: CompositionDataView;
   /**
@@ -133,7 +144,8 @@ interface PicturePick {
 }
 
 /** `outdated` is a refusal too: the surface had changed since the one the person was looking at. */
-type PickOutcome = "accepted" | "refused" | "outdated" | "unknown";
+/** `unreachable`: the request did not get to the node, or no answer came in time; no newer read will follow at once. */
+type PickOutcome = "accepted" | "refused" | "outdated" | "unknown" | "unreachable";
 
 /**
  * Both live hosts send graph events in order. Keep the newest click first, then earlier pending clicks and
@@ -159,6 +171,8 @@ export interface MiniAppSurfaceProps {
   imageUrl?: ((imageRef: string) => string | undefined) | undefined;
   /** Set while a change is in flight, so a control can be disabled rather than double-submitted. */
   busy?: boolean | undefined;
+  /** How a table part is being looked at, for the node to describe to Clark. */
+  onTableView?: ((sectionId: string, view: TableViewState, cause: TableViewCause) => void) | undefined;
 }
 
 const AVAILABILITY_TEXT_KEY: Record<RegionAvailability, MessageKey | undefined> = {
@@ -175,20 +189,30 @@ export const STATE_EVENT_OPERATION = "state.event";
 
 /**
  * These events describe the local view. Only a declared graph rule can report one to the node, through
- * `state.event`. For maps this keeps the camera local even when a selection drives another section.
- * A calendar's selected day still goes to `date.select`, which the surface itself answers.
+ * `state.event`. For maps this keeps the camera local even when a selection drives another section. A chart's hidden
+ * series and a document's page go to the node only through a view binding the part has (see `isPartView`); without
+ * one they stay on the page. A calendar's selected day still goes to `date.select`, which the surface itself answers.
  */
 const VIEW_EVENTS: ReadonlySet<string> = new Set([
   "query.change", "selection.change", "calendar.view", "timeline.select", "tree.select", "tree.toggle", "diagram.select",
   "media.select", MAP_SELECT_OPERATION, MAP_VIEW_OPERATION, TRACK_SELECT_EVENT, PICKS_SELECT_EVENT,
+  MEDIA_VIEW_OPERATION, XY_CHART_VIEW_OPERATION,
 ]);
 
 export function emitSurfaceIntent(onIntent: MiniAppSurfaceProps["onIntent"], intent: SurfaceIntent): void {
   if (!VIEW_EVENTS.has(intent.action)) onIntent?.(intent);
 }
 
-/** An intent the hosts send one at a time, each against the revision the last one made: a graph event or a table edit. */
-export const isQueuedIntent = (action: string): boolean => action === STATE_EVENT_OPERATION || isCompositionOperation(action);
+/** What a person looks at in one part, a chart's hidden series or a document's page, which the node keeps for the part. */
+export const isPartView = (operation: string | undefined): boolean =>
+  operation === XY_CHART_VIEW_OPERATION || operation === MEDIA_VIEW_OPERATION;
+
+/**
+ * An intent the hosts send one at a time, each against the revision the last one made: a graph event, a table edit or a
+ * part's view.
+ */
+export const isQueuedIntent = (action: string): boolean =>
+  action === STATE_EVENT_OPERATION || isCompositionOperation(action) || isPartView(action);
 
 /**
  * Undo, redo, and applying or dropping a proposal name nothing: they act on whatever the node holds last. The person
@@ -207,8 +231,9 @@ export function actionForIntent<T extends { sectionId: string; operation?: strin
   intent: Pick<SurfaceIntent, "sectionId" | "action">,
 ): T | undefined {
   if (isCompositionOperation(intent.action)) return actions.find((action) => action.operation === intent.action);
+  if (isPartView(intent.action)) return actions.find((action) => action.sectionId === intent.sectionId && action.operation === intent.action);
   const wantsGraph = intent.action === STATE_EVENT_OPERATION;
-  return actions.find((action) => action.sectionId === intent.sectionId && !isCompositionOperation(action.operation) && (action.operation === STATE_EVENT_OPERATION) === wantsGraph);
+  return actions.find((action) => action.sectionId === intent.sectionId && !isCompositionOperation(action.operation) && !isPartView(action.operation) && (action.operation === STATE_EVENT_OPERATION) === wantsGraph);
 }
 
 /** The graph a surface runs: the one it declares, or the one its search box implies. */
@@ -248,10 +273,12 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
   const [state, setState] = useSurfaceViewState<Record<string, Record<string, unknown>>>("sections", {});
   const readOnly = given.readOnly === true;
 
-  // A graph event's binding is plumbing, not something a person presses, so it is never announced as an action.
+  // A graph event's or a part view's binding is plumbing, not something a person presses, so it is never announced as an action.
   const actionBySection = useMemo(() => {
     const map = new Map<string, CompositeSurfaceAction>();
-    for (const action of given.actions) if (action.operation !== STATE_EVENT_OPERATION && !isCompositionOperation(action.operation)) map.set(action.sectionId, action);
+    for (const action of given.actions) {
+      if (action.operation !== STATE_EVENT_OPERATION && !isCompositionOperation(action.operation) && !isPartView(action.operation)) map.set(action.sectionId, action);
+    }
     return map;
   }, [given.actions]);
 
@@ -410,6 +437,22 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
     return Object.keys(labels).length === 0 ? {} : { filterLabels: labels };
   }
 
+  function partStateOf(sectionId: string): Record<string, unknown> {
+    const held = (given.partState as Record<string, unknown> | undefined)?.[sectionId];
+    return typeof held === "object" && held !== null ? (held as Record<string, unknown>) : {};
+  }
+
+  /*
+   * A view write the node did not keep is undrawn: the part counts a reset and goes back to what the node holds, or to
+   * how it opened when the node holds nothing for it.
+   */
+  function undoPartView(sectionId: string): void {
+    setState((current) => {
+      const { page: _page, viewReset, ...rest } = current[sectionId] ?? {};
+      return { ...current, [sectionId]: { ...rest, viewReset: (typeof viewReset === "number" ? viewReset : 0) + 1 } };
+    });
+  }
+
   function region(section: CompositeSurfaceSection): ReactElement {
     const availability = view.availability?.[section.sectionId] ?? (section.rows === undefined ? "missing" : "live");
     const Renderer = resolveRenderer(section.definitionRef.id);
@@ -441,6 +484,8 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
       ...fed,
       ...filterLabelsOf(section),
       ...localState,
+      // What the node keeps of this part's view, so it reads back after a reload and follows a change made elsewhere.
+      ...partStateOf(section.sectionId),
       // A sibling may change or clear a linked selection. Keep unrelated local state such as a map's camera.
       ...("selectedId" in fed ? { selectedId: fed.selectedId } : {}),
       ...("selectedIndex" in fed ? { selectedIndex: fed.selectedIndex, linkedPicture: true } : {}),
@@ -460,96 +505,116 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
         onBlurCapture={section.slot === "pictures" ? () => { focusedPictures.current = null; } : undefined}
         aria-busy={availability === "loading"}
       >
-        {message !== undefined ? (
-          <>
-            <p className="cc-freshness" data-region-state={availability} style={{ margin: 0 }}>
-              {message}
+        {/* One part that throws takes its own place; the rest of the surface is still drawn. */}
+        <WidgetBoundary resetKey={section} fallback={(again) => <WidgetFailed textAlternative={section.textAlternative} onRetry={again} />}>
+          {message !== undefined ? (
+            <>
+              <p className="cc-freshness" data-region-state={availability} style={{ margin: 0 }}>
+                {message}
+              </p>
+              <details className="cc-text-alt">
+                <summary>{t("widgets.surface.regionDescription")}</summary>
+                <p>{section.textAlternative}</p>
+              </details>
+              {availability === "missing" && section.slot === "calendar" && (
+                <p className="cc-freshness" style={{ margin: 0 }}>
+                  {t("widgets.surface.calendarMissingHint")}
+                </p>
+              )}
+              {availability === "missing" && (section.slot === "image" || section.slot === "pictures") && (
+                <p className="cc-freshness" style={{ margin: 0 }}>
+                  {t("widgets.surface.imageMissingHint")}
+                </p>
+              )}
+            </>
+          ) : Renderer === undefined ? (
+            // An unknown renderer is a normal outcome: the definition was pinned, but this
+            // client does not ship it. The text alternative is what history keeps.
+            <p className="cc-freshness" data-region-state="unrenderable" style={{ margin: 0 }}>
+              {section.textAlternative}
             </p>
-            <details className="cc-text-alt">
-              <summary>{t("widgets.surface.regionDescription")}</summary>
-              <p>{section.textAlternative}</p>
-            </details>
-            {availability === "missing" && section.slot === "calendar" && (
-              <p className="cc-freshness" style={{ margin: 0 }}>
-                {t("widgets.surface.calendarMissingHint")}
+          ) : (
+            <SurfaceViewScope id={section.sectionId}>
+            {overfull === section.sectionId && (
+              <p className="cc-freshness" role="status" data-pick-overfull="true" style={{ margin: 0 }}>
+                {t("widgets.surface.pickOverfull").replace("{max}", String(MAX_GRAPH_LIST))}
               </p>
             )}
-            {availability === "missing" && (section.slot === "image" || section.slot === "pictures") && (
-              <p className="cc-freshness" style={{ margin: 0 }}>
-                {t("widgets.surface.imageMissingHint")}
-              </p>
-            )}
-          </>
-        ) : Renderer === undefined ? (
-          // An unknown renderer is a normal outcome: the definition was pinned, but this
-          // client does not ship it. The text alternative is what history keeps.
-          <p className="cc-freshness" data-region-state="unrenderable" style={{ margin: 0 }}>
-            {section.textAlternative}
-          </p>
-        ) : (
-          <SurfaceViewScope id={section.sectionId}>
-          {overfull === section.sectionId && (
-            <p className="cc-freshness" role="status" data-pick-overfull="true" style={{ margin: 0 }}>
-              {t("widgets.surface.pickOverfull").replace("{max}", String(MAX_GRAPH_LIST))}
-            </p>
-          )}
-          <PartHostProvider value={host}>
-          <Renderer
-            definitionId={section.definitionRef.id}
-            props={section.props}
-            dataset={regionDataset(section, availability, projected?.assumed?.all === true)}
-            state={sectionState}
-            adjustment={adjustment}
-            calculatedFacts={calculations.filter((feed) => feed.sectionId === section.sectionId).map((feed) => ({
-              feed, value: Number(values[feed.key]),
-            }))}
-            statedAt={view.capturedAt}
-            {...(props.imageUrl === undefined ? {} : { imageUrl: props.imageUrl })}
-            {...(section.rowsFrom === undefined && view.availability?.[section.sectionId] === "live" ? { availablePictures: resolvedPictures(section) } : {})}
-            // Local view state stays interactive everywhere: which day is selected and which
-            // period is on screen are presentation, not a change to the node. Only the action
-            // channel is gated, because that is the one that would reach the server.
-            onStateChange={(patch: Record<string, unknown>) => {
-              if (!("selectedIndex" in fed)) {
-                setState((current) => ({ ...current, [section.sectionId]: { ...(current[section.sectionId] ?? {}), ...patch } }));
-              }
-              /*
-               * History cannot act, but it can still be read: a search box or a choice in a snapshot narrows what the
-               * snapshot shows, on the page only. Its value arrives here, as the control's own view state.
-               */
-              if (readOnly) {
-                for (const [event, spec] of Object.entries(GRAPH_EVENTS[section.definitionRef.id] ?? {})) {
-                  if (spec.echo !== undefined && spec.echo in patch && graphRuleFor(graph, section.sectionId, event) !== undefined) {
-                    // An emptied control has no value, which an event says as an empty one.
-                    applyLocally(section, event, { [spec.echo]: patch[spec.echo] ?? "" });
+            <PartHostProvider value={host}>
+            <Renderer
+              definitionId={section.definitionRef.id}
+              props={section.props}
+              dataset={regionDataset(section, availability, projected?.example === true)}
+              composed
+              {...(projected?.noMatch === true ? { noMatch: true } : {})}
+              state={sectionState}
+              adjustment={adjustment}
+              calculatedFacts={calculations.filter((feed) => feed.sectionId === section.sectionId).map((feed) => ({
+                feed, value: Number(values[feed.key]),
+              }))}
+              statedAt={section.statedAt ?? view.capturedAt}
+              {...(section.valuesFrom === "given" ? { fromGivenData: true } : {})}
+              {...(section.valuesFrom === "sample" ? { sample: true } : {})}
+              {...(props.imageUrl === undefined ? {} : { imageUrl: props.imageUrl })}
+              {...(props.onTableView === undefined
+                ? {}
+                : {
+                    onViewReport: (tableView: TableViewState, cause: TableViewCause) => {
+                      // A part drawn from history says only what the person does with it, not what it opens with.
+                      if (!readOnly || cause === "changed") props.onTableView?.(section.sectionId, tableView, cause);
+                    },
+                  })}
+              {...(section.rowsFrom === undefined && view.availability?.[section.sectionId] === "live" ? { availablePictures: resolvedPictures(section) } : {})}
+              // Local view state stays interactive everywhere: which day is selected and which
+              // period is on screen are presentation, not a change to the node. Only the action
+              // channel is gated, because that is the one that would reach the server.
+              onStateChange={(patch: Record<string, unknown>) => {
+                if (!("selectedIndex" in fed)) {
+                  setState((current) => ({ ...current, [section.sectionId]: { ...(current[section.sectionId] ?? {}), ...patch } }));
+                }
+                /*
+                 * History cannot act, but it can still be read: a search box or a choice in a snapshot narrows what the
+                 * snapshot shows, on the page only. Its value arrives here, as the control's own view state.
+                 */
+                if (readOnly) {
+                  for (const [event, spec] of Object.entries(GRAPH_EVENTS[section.definitionRef.id] ?? {})) {
+                    if (spec.echo !== undefined && spec.echo in patch && graphRuleFor(graph, section.sectionId, event) !== undefined) {
+                      // An emptied control has no value, which an event says as an empty one.
+                      applyLocally(section, event, { [spec.echo]: patch[spec.echo] ?? "" });
+                    }
                   }
                 }
-              }
-            }}
-            {...(readOnly
-              ? {}
-              : {
-                  onAction: (action: string, payload: Record<string, unknown>) => {
-                    // A wired event changes the surface's state here and on the node; what it also does on its own, it
-                    // still does below.
-                    if (graphRuleFor(graph, section.sectionId, action) !== undefined) {
-                      applyLocally(section, action, payload);
-                      // What the leaf also does on its own reaches the node only through a binding it has.
-                      if (!actionBySection.has(section.sectionId)) return;
-                    }
-                    emitSurfaceIntent(onIntent, { sectionId: section.sectionId, action, input: payload });
-                  },
-                })}
-          />
-          {host !== undefined && projected !== undefined && <PartFooter part={projected} host={host} definitionId={section.definitionRef.id} />}
-          </PartHostProvider>
-          </SurfaceViewScope>
-        )}
-        {action !== undefined && availability !== "denied" && (
-          <span className="cc-freshness" data-section-action={action.actionBindingId}>
-            {t("widgets.surface.availableAction").replace("{label}", action.label)}
-          </span>
-        )}
+              }}
+              {...(readOnly
+                ? {}
+                : {
+                    onAction: (action: string, payload: Record<string, unknown>) => {
+                      // A wired event changes the surface's state here and on the node; what it also does on its own, it
+                      // still does below.
+                      if (graphRuleFor(graph, section.sectionId, action) !== undefined) {
+                        applyLocally(section, action, payload);
+                        // What the leaf also does on its own reaches the node only through a binding it has.
+                        if (!actionBySection.has(section.sectionId)) return;
+                      }
+                      const intent = { sectionId: section.sectionId, action, input: payload };
+                      const kept = isPartView(action) && given.actions.some((entry) => entry.sectionId === section.sectionId && entry.operation === action);
+                      if (!kept) return emitSurfaceIntent(onIntent, intent);
+                      onIntent?.(intent, (outcome) => {
+                        if (outcome !== "accepted") undoPartView(section.sectionId);
+                      });
+                    },
+                  })}
+            />
+            {host !== undefined && projected !== undefined && <PartFooter part={projected} host={host} definitionId={section.definitionRef.id} />}
+            </PartHostProvider>
+            </SurfaceViewScope>
+          )}
+          {action !== undefined && availability !== "denied" && (
+            <span className="cc-freshness" data-section-action={action.actionBindingId}>
+              {t("widgets.surface.availableAction").replace("{label}", action.label)}
+            </span>
+          )}
+        </WidgetBoundary>
       </section>
     );
   }

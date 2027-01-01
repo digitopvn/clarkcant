@@ -1,5 +1,6 @@
 import {
   type ReactElement,
+  type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -45,6 +46,8 @@ import {
   readArtifactViewer,
   type ArtifactRef,
   emptyValueOf,
+  MAX_TEXT_LENGTH,
+  NOTE_BODY_MAX,
   eventDayCount,
   eventsOnDay,
   fieldFromProps,
@@ -226,6 +229,7 @@ import {
   togglePageSelection,
   toggleTableSelection,
 } from "./table-model.ts";
+import type { TableViewCause } from "./table-view-reports.ts";
 import type { MessageKey } from "./i18n/messages.ts";
 
 /**
@@ -285,6 +289,8 @@ export interface RendererProps {
    */
   onAction?: ((action: string, payload: Record<string, unknown>, options?: { leaving?: boolean; stateOnly?: boolean }) => void) | undefined;
   onStateChange?: ((patch: Record<string, unknown>) => void) | undefined;
+  /** A table says how it is being looked at, when drawn and after each change, for the node to describe to Clark. */
+  onViewReport?: ((view: TableViewState, cause: TableViewCause) => void) | undefined;
   /**
    * Resolves an imported image to a fetchable URL, or `undefined` while it is not available.
    *
@@ -309,14 +315,23 @@ export interface RendererProps {
    */
   canExport?: boolean | undefined;
   /**
+   * The widget is one part of a combined view, which offers no export per part: a table leaves the button out rather
+   * than showing one that can never be pressed.
+   */
+  composed?: boolean | undefined;
+  /** The view's controls hide every row the part has: it says nothing matches, not that there is nothing. */
+  noMatch?: boolean | undefined;
+  /**
    * When the message that placed the widget was kept: the snapshot's capture time.
    *
    * A card that shows only what the model wrote says when it was written, so a number on it is not read as a live one.
    * Absent where there is no such message (a preview in the library).
    */
   statedAt?: string | undefined;
+  /** The values are the data a saved tool was given: a card says so where it would say "As Clark stated". */
+  fromGivenData?: boolean | undefined;
   /**
-   * The props are a fixture shown in the widget library, not anything Clark said.
+   * The props are a fixture shown in the widget library, or a saved tool's kept example rows: not anything Clark said.
    *
    * A card that would say "As Clark stated" in a conversation says "Sample" instead, so a preview never claims words
    * nobody wrote.
@@ -519,14 +534,14 @@ function SeriesNote({ choice }: { choice: { requested?: string; series?: string;
   );
 }
 
-function LineChart({ props, dataset, state }: RendererProps): ReactElement {
+function LineChart({ props, dataset, state, noMatch }: RendererProps): ReactElement {
   const t = useT();
   const title = String(props.title ?? t("widgets.lineChart.title"));
   const [measure, width] = useMeasuredWidth(640);
   if (!dataset || dataset.rows.length === 0) {
     return (
       <Frame title={title} dataset={dataset} role="chart">
-        <Unavailable reason={t("widgets.lineChart.noData")} />
+        <Unavailable reason={t(noMatch === true ? "composition.noMatch" : "widgets.lineChart.noData")} />
       </Frame>
     );
   }
@@ -586,14 +601,14 @@ function LineChart({ props, dataset, state }: RendererProps): ReactElement {
   );
 }
 
-function BarChart({ props, dataset, state }: RendererProps): ReactElement {
+function BarChart({ props, dataset, state, noMatch }: RendererProps): ReactElement {
   const t = useT();
   const title = String(props.title ?? t("widgets.barChart.title"));
   const [measure, width] = useMeasuredWidth(640);
   if (!dataset || dataset.rows.length === 0) {
     return (
       <Frame title={title} dataset={dataset} role="chart">
-        <Unavailable reason={t("widgets.barChart.noData")} />
+        <Unavailable reason={t(noMatch === true ? "composition.noMatch" : "widgets.barChart.noData")} />
       </Frame>
     );
   }
@@ -767,6 +782,25 @@ const TOTAL_LABEL_KEY: Record<TableTotalFn, MessageKey> = {
 const SORT_ICON = { ascending: "▲", descending: "▼", none: "↕" } as const;
 
 /**
+ * The frozen columns lie over whatever scrolls beneath them, which a browser's own scroll-into-view does not count: a
+ * control it brings to the start edge can end up wholly underneath. A focused one is moved out from under them.
+ */
+function clearFrozenColumns(event: ReactFocusEvent<HTMLElement>): void {
+  const scroller = event.currentTarget;
+  const target = event.target as HTMLElement;
+  const cell = target.closest("th, td");
+  // Only for keyboard focus: moving a control under a pointer that is pressing it would lose the press.
+  if (cell === null || cell.matches(".cc-table-sticky, .cc-table-check-cell") || !target.matches(":focus-visible")) return;
+  const frozen = cell.parentElement?.querySelector(":scope > .cc-table-sticky");
+  if (frozen === null || frozen === undefined) return;
+  // Measured once the browser has done its own scrolling.
+  requestAnimationFrame(() => {
+    const covered = frozen.getBoundingClientRect().right - target.getBoundingClientRect().left;
+    if (covered > 0) scroller.scrollLeft -= covered;
+  });
+}
+
+/**
  * A table over a dataset: sortable, searchable, paged, selectable, with totals and a CSV export.
  *
  * The view (sort, search, filters, page) comes from `tableView`, the same function the node runs
@@ -778,7 +812,7 @@ const SORT_ICON = { ascending: "▲", descending: "▼", none: "↕" } as const;
  * carry ids and view parameters only: `row.select` sends row ids, never row contents, and
  * `export.requested` asks the host for a file rather than building one in the page.
  */
-function DataTable({ props, dataset, state, onAction, onStateChange, canExport }: RendererProps): ReactElement {
+function DataTable({ props, dataset, state, onAction, onStateChange, onViewReport, canExport, composed, noMatch }: RendererProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   const title = typeof props.title === "string" && props.title.trim() !== "" ? props.title : t("widgets.table.title");
@@ -792,11 +826,26 @@ function DataTable({ props, dataset, state, onAction, onStateChange, canExport }
   const externalKey = JSON.stringify(readTableViewState(state));
   const [view, setView] = useState<TableViewState>(() => readTableViewState(state));
   const adoptedKey = useRef(externalKey);
+  const viewCause = useRef<TableViewCause>("opened");
   useEffect(() => {
     if (adoptedKey.current === externalKey) return;
     adoptedKey.current = externalKey;
+    // The person's own change comes back through the host too; that one has been said already.
+    if (externalKey !== JSON.stringify(view)) viewCause.current = "followed";
     setView(JSON.parse(externalKey) as TableViewState);
-  }, [externalKey]);
+  }, [externalKey, view]);
+  const report = useRef(onViewReport);
+  useEffect(() => {
+    report.current = onViewReport;
+  });
+  const reported = useRef<TableViewState | undefined>(undefined);
+  useEffect(() => {
+    // The same view again, as when React runs effects twice, is nothing new to say.
+    if (reported.current === view) return;
+    reported.current = view;
+    report.current?.(view, viewCause.current);
+    viewCause.current = "followed";
+  }, [view]);
 
   // Typing stays immediate in the box; the view over every row follows when the browser has time, so a large dataset
   // never makes a keystroke wait for a full search.
@@ -823,7 +872,7 @@ function DataTable({ props, dataset, state, onAction, onStateChange, canExport }
   if (!dataset || dataset.rows.length === 0) {
     return (
       <Frame title={title} dataset={dataset} role="table">
-        <Unavailable reason={t("widgets.table.noData")} />
+        <Unavailable reason={t(noMatch === true ? "composition.noMatch" : "widgets.table.noData")} />
       </Frame>
     );
   }
@@ -853,6 +902,7 @@ function DataTable({ props, dataset, state, onAction, onStateChange, canExport }
         : t("widgets.table.selectedCount").replace("{count}", count(selectedIds.length));
 
   const update = (patch: Partial<TableViewState>): void => {
+    viewCause.current = "changed";
     setView((current) => ({ ...current, ...patch }));
     onStateChange?.({ ...patch });
   };
@@ -910,18 +960,21 @@ function DataTable({ props, dataset, state, onAction, onStateChange, canExport }
               {t("widgets.table.clearSelection")}
             </button>
           )}
-          <button
-            type="button"
-            className="cc-action cc-table-export"
-            data-table-export="true"
-            disabled={exportReason !== undefined || exporting}
-            aria-describedby={exportReason === undefined ? undefined : exportReasonId}
-            onClick={() => onAction?.("export.requested", { ...tableExportRequest(computed) })}
-          >
-            {exporting ? t("widgets.table.exporting") : t("widgets.table.export")}
-          </button>
+          {composed !== true && (
+            <button
+              type="button"
+              className="cc-action cc-table-export"
+              data-table-export="true"
+              data-press-guard="true"
+              disabled={exportReason !== undefined || exporting}
+              aria-describedby={exportReason === undefined ? undefined : exportReasonId}
+              onClick={() => onAction?.("export.requested", { ...tableExportRequest(computed) })}
+            >
+              {exporting ? t("widgets.table.exporting") : t("widgets.table.export")}
+            </button>
+          )}
         </div>
-        {exportReason !== undefined && (
+        {composed !== true && exportReason !== undefined && (
           <p id={exportReasonId} className="cc-freshness cc-table-note" data-table-export-reason="true">
             {exportReason}
           </p>
@@ -940,7 +993,7 @@ function DataTable({ props, dataset, state, onAction, onStateChange, canExport }
          * Scrolls on its own, sideways for wide data and down for a long page, with the header held in place, so a
          * table never pushes the conversation wider than the window. Focusable so the scroll is reachable by keyboard.
          */}
-        <div className="cc-table-scroll" role="region" aria-label={title} tabIndex={0}>
+        <div className="cc-table-scroll" role="region" aria-label={title} tabIndex={0} onFocus={clearFrozenColumns}>
           <table className="cc-table" data-multi={multi ? "true" : undefined}>
             <caption className="cc-sr-only">{title}</caption>
             <thead>
@@ -1111,75 +1164,96 @@ function DataTable({ props, dataset, state, onAction, onStateChange, canExport }
 function Note({ props, state, onStateChange, onAction }: RendererProps): ReactElement {
   const t = useT();
   const title = String(props.title ?? t("widgets.note.title"));
-  const initialBody = typeof state?.body === "string" ? state.body : String(props.body ?? "");
-  const serverRevision = typeof state?.revision === "number" ? state.revision : 0;
+  const saved = typeof state?.body === "string" ? state.body : String(props.body ?? "");
+  const revision = typeof state?.revision === "number" ? state.revision : 0;
+  const kept = typeof state?.draft === "string" ? state.draft : undefined;
+  // A host that keeps drafts holds the words being typed; without one they stay here.
+  const [local, setLocal] = useState<string | undefined>(undefined);
+  const text = (onStateChange === undefined ? local : kept) ?? saved;
+  const newerId = useId();
 
-  const [draft, setDraft] = useSurfaceViewState("note.draft", initialBody);
-  const [revision, setRevision] = useState(serverRevision);
-  const [conflict, setConflict] = useState(false);
-  const [saved, setSaved] = useState(false);
-
-  const dirty = draft !== initialBody;
-  const status = useMemo(() => {
-    if (conflict) return "conflict";
-    if (dirty) return "draft";
-    if (saved) return "saved";
-    return "idle";
-  }, [conflict, dirty, saved]);
+  const dirty = text !== saved;
+  const { pending, message, tone, unavailableReason } = actionStatus(state);
+  const typedOver = typeof state?.draftBase === "number" ? state.draftBase : revision;
+  // Saved elsewhere since these words were typed: the person sees both and chooses before anything is replaced. This
+  // outranks a refusal of the last press, which is usually how it was found out.
+  const conflicted = dirty && unavailableReason === undefined && typedOver < revision;
+  const status = pending
+    ? "saving"
+    : conflicted
+      ? "conflict"
+      : tone === "refused" && message !== undefined
+        ? "refused"
+        : unavailableReason !== undefined
+          ? "unavailable"
+          : dirty
+            ? "draft"
+            : revision > 0
+              ? "saved"
+              : "idle";
+  const discard = (): void => {
+    setLocal(undefined);
+    onStateChange?.({ draft: undefined });
+  };
 
   return (
     <Frame title={title} dataset={undefined} role="note">
       <>
         <textarea
           className="cc-note-area"
-          value={draft}
+          value={text}
+          maxLength={NOTE_BODY_MAX}
           aria-label={t("widgets.note.bodyAria")}
           placeholder={t("widgets.note.placeholder")}
           onChange={(event) => {
-            // The draft lives locally until it is saved, so a failed save cannot lose text.
-            setDraft(event.target.value);
-            setSaved(false);
+            setLocal(event.target.value);
+            onStateChange?.({ draft: event.target.value });
           }}
         />
         <div className="cc-note-meta" data-note-status={status} role="status">
-          {status === "draft" && t("widgets.note.unsaved")}
-          {status === "saved" && t("widgets.note.saved")}
-          {status === "idle" &&
-            (revision === 0 ? t("widgets.note.neverSaved") : t("widgets.note.currentRevision").replace("{revision}", String(revision)))}
+          {status === "saving" && t("widgets.action.pending")}
+          {status === "refused" && message}
+          {status === "unavailable" && unavailableReason}
           {status === "conflict" && t("widgets.note.conflict")}
+          {status === "draft" && (state?.draftSave === "kept" ? t("widgets.note.draftKept") : t("widgets.note.unsaved"))}
+          {status === "saved" && t("widgets.note.currentRevision").replace("{revision}", String(revision))}
+          {status === "idle" && t("widgets.note.neverSaved")}
         </div>
+        {conflicted && (
+          <div data-note-newer="true">
+            <p className="cc-freshness" id={newerId}>
+              {t("widgets.note.newerLabel")}
+            </p>
+            <blockquote className="cc-note-newer" aria-labelledby={newerId} tabIndex={0}>
+              {saved === "" ? t("widgets.note.newerEmpty") : saved}
+            </blockquote>
+          </div>
+        )}
         <div className="cc-card-actions">
           <button
             type="button"
             className="cc-action"
             data-emphasis="primary"
-            disabled={!dirty}
-            onClick={() => {
-              // A save reports the revision the user actually saw. If the server has moved
-              // on, the save is refused and the draft is preserved rather than overwritten.
-              onStateChange?.({ body: draft, revision: revision + 1 });
-              onAction?.("save.requested", { body: draft, expectedRevision: revision });
-              setRevision((current) => current + 1);
-              setSaved(true);
-              setConflict(false);
-              onAction?.("draft.changed", { length: draft.length });
-            }}
+            // In a conflict this same button replaces the newer words, so a press meant for Save must not reach it.
+            data-press-deliberate={conflicted ? "true" : undefined}
+            // Saved only by the node: a copy with nowhere to save offers no working button.
+            disabled={!dirty || pending || onAction === undefined || unavailableReason !== undefined}
+            // In a conflict the newer note has been shown, so saving over it is the person's own choice.
+            onClick={() => onAction?.("save.requested", { body: text, baseRevision: conflicted ? revision : typedOver })}
           >
-            {t("widgets.note.save")}
+            {t(conflicted ? "widgets.note.saveMine" : "widgets.note.save")}
           </button>
           <button
             type="button"
             className="cc-action"
-            // Nothing to discard until there is a draft or a conflict; an enabled button that changes nothing
-            // is a control that looks usable before its action exists.
-            disabled={!dirty && !conflict}
-            onClick={() => {
-              // Explicit conflict resolution: fetch the newer body rather than guessing.
-              setConflict(false);
-              setDraft(initialBody);
-            }}
+            // In a conflict this throws the person's own words away.
+            data-press-deliberate={conflicted ? "true" : undefined}
+            // Nothing to discard until there is a draft; an enabled button that changes nothing is a control that looks
+            // usable before its action exists.
+            disabled={!dirty || pending}
+            onClick={discard}
           >
-            {t("widgets.note.discard")}
+            {t(conflicted ? "widgets.note.useSaved" : "widgets.note.discard")}
           </button>
         </div>
       </>
@@ -1202,13 +1276,13 @@ function Note({ props, state, onStateChange, onAction }: RendererProps): ReactEl
 /** Distinct wedge tones before they repeat; the stylesheet defines one rule per tone. */
 const DONUT_TONES = 6;
 
-function Donut({ props, dataset, state }: RendererProps): ReactElement {
+function Donut({ props, dataset, state, noMatch }: RendererProps): ReactElement {
   const t = useT();
   const title = String(props.title ?? t("widgets.donut.title"));
   if (!dataset || dataset.rows.length === 0) {
     return (
       <Frame title={title} dataset={dataset} role="chart">
-        <Unavailable reason={t("widgets.donut.noData")} />
+        <Unavailable reason={t(noMatch === true ? "composition.noMatch" : "widgets.donut.noData")} />
       </Frame>
     );
   }
@@ -2384,7 +2458,7 @@ function pictureAlts(value: unknown, count: number): string[] {
 }
 
 /** Several pictures seen one at a time, with the controls a keyboard can reach. */
-function Carousel({ props, imageUrl, availablePictures, state, onAction, onStateChange }: RendererProps): ReactElement {
+function Carousel({ props, imageUrl, availablePictures, state, onAction, onStateChange, noMatch }: RendererProps): ReactElement {
   const t = useT();
   const refs = pictureRefs(props.imageRefs);
   const alts = pictureAlts(props.alts, refs.length);
@@ -2408,7 +2482,7 @@ function Carousel({ props, imageUrl, availablePictures, state, onAction, onState
     <Frame title={String(props.title ?? t("widgets.carousel.title"))} dataset={undefined} role="media">
       {previous === undefined || next === undefined ? (
         <Unavailable
-          reason={t("widgets.image.notLoaded").replace("{alt}", alts.filter((entry) => entry !== "").join(" · "))}
+          reason={noMatch === true ? t("composition.noMatch") : t("widgets.image.notLoaded").replace("{alt}", alts.filter((entry) => entry !== "").join(" · "))}
         />
       ) : (
         <div className="cc-carousel" data-carousel-index={current < 0 ? undefined : current}>
@@ -2479,7 +2553,7 @@ function ViewMessage({ state, name }: { state: Record<string, unknown> | undefin
 }
 
 /** The same pictures as a grid, for when seeing them together is the point. */
-function Gallery({ props, imageUrl, availablePictures, state, onAction, onStateChange }: RendererProps): ReactElement {
+function Gallery({ props, imageUrl, availablePictures, state, onAction, onStateChange, noMatch }: RendererProps): ReactElement {
   const t = useT();
   const refs = pictureRefs(props.imageRefs);
   const alts = pictureAlts(props.alts, refs.length);
@@ -2494,7 +2568,7 @@ function Gallery({ props, imageUrl, availablePictures, state, onAction, onStateC
     <Frame title={String(props.title ?? t("widgets.gallery.title"))} dataset={undefined} role="media">
       {shown.length === 0 ? (
         <Unavailable
-          reason={t("widgets.image.notLoaded").replace("{alt}", alts.filter((entry) => entry !== "").join(" · "))}
+          reason={noMatch === true ? t("composition.noMatch") : t("widgets.image.notLoaded").replace("{alt}", alts.filter((entry) => entry !== "").join(" · "))}
         />
       ) : (
         <ul className="cc-gallery" data-gallery-count={shown.filter((picture) => picture.url !== undefined).length}>
@@ -2858,6 +2932,18 @@ function PlayerWaiting(props: {
   );
 }
 
+type VideoTrouble = "unplayable" | "noPicture";
+
+/**
+ * What the browser made of a video it was given, when something is wrong. The node checks that a container holds a
+ * picture track and decodes nothing, so only the browser knows whether it can play the file's codecs.
+ */
+export function videoTrouble(video: { error: unknown; readyState: number; videoWidth: number }): VideoTrouble | undefined {
+  if (video.error !== null) return "unplayable";
+  // The metadata is read and there is no picture size: the sound may play, but this browser cannot draw the picture.
+  return video.readyState >= 1 && video.videoWidth === 0 ? "noPicture" : undefined;
+}
+
 function LocalVideo({ props, imageUrl, mediaUrls, state, onAction }: RendererProps): ReactElement {
   const t = useT();
   const ref = String(props.videoRef ?? "");
@@ -2868,6 +2954,11 @@ function LocalVideo({ props, imageUrl, mediaUrls, state, onAction }: RendererPro
   const poster = posterRef === "" ? undefined : imageUrl?.(posterRef);
   const { mediaRef, handlers } = useMediaPlayback<HTMLVideoElement>(state, onAction, pressedPlay);
   useFocusWhenShown(mediaRef, source.kind === "ready", started);
+  // Held with the source it was found on, so new bytes are judged afresh.
+  const [trouble, setTrouble] = useState<{ url: string; kind: VideoTrouble | undefined }>();
+  const url = source.kind === "ready" ? source.url : "";
+  const found = trouble?.url === url ? trouble.kind : undefined;
+  const judge = (video: HTMLVideoElement): void => setTrouble({ url, kind: videoTrouble(video) });
 
   return (
     <Frame title={title} dataset={undefined} role="media">
@@ -2893,11 +2984,21 @@ function LocalVideo({ props, imageUrl, mediaUrls, state, onAction }: RendererPro
             preload="metadata"
             ref={mediaRef}
             {...handlers}
+            onLoadedMetadata={(event) => {
+              handlers.onLoadedMetadata(event);
+              judge(event.currentTarget);
+            }}
+            onError={(event) => judge(event.currentTarget)}
+            onResize={(event) => judge(event.currentTarget)}
             src={source.url}
             {...(poster === undefined ? {} : { poster })}
             aria-label={alt}
             data-video-ref={ref}
           />
+          {/* Drawn empty from the start, so what is said later is announced. */}
+          <p className="cc-freshness" role="status" data-video-trouble={found} style={{ margin: 0 }}>
+            {found === "unplayable" ? t("widgets.video.unplayable") : found === "noPicture" ? t("widgets.video.noPicture") : ""}
+          </p>
           <figcaption className="cc-freshness">{alt}</figcaption>
         </figure>
       )}
@@ -2928,6 +3029,11 @@ function LocalAudio({ props, imageUrl, mediaUrls, state, onAction }: RendererPro
   const { source, started, start, observe, pressedPlay } = usePlayerSource(audio?.audioRef ?? "", imageUrl, mediaUrls);
   const { mediaRef, handlers } = useMediaPlayback<HTMLAudioElement>(state, onAction, pressedPlay);
   useFocusWhenShown(mediaRef, source.kind === "ready", started);
+  // The node reads an audio file's container and decodes nothing, so only the browser knows whether it can play it.
+  // Held as the source it failed on, so new bytes are judged afresh.
+  const [failedUrl, setFailedUrl] = useState<string>();
+  const url = source.kind === "ready" ? source.url : undefined;
+  const unplayable = url !== undefined && failedUrl === url;
   const describe = useCallback(
     (hidden: HiddenCharacter) => t(HIDDEN_TITLE[hidden.kind]).replace("{codePoint}", hidden.codePoint),
     [t],
@@ -2961,7 +3067,11 @@ function LocalAudio({ props, imageUrl, mediaUrls, state, onAction }: RendererPro
         />
       ) : (
         <figure className="cc-audio" data-audio-state="ready" data-media-state="ready">
-          <audio controls preload="metadata" ref={mediaRef} {...handlers} src={source.url} aria-label={audio.title} data-audio-ref={audio.audioRef} />
+          <audio controls preload="metadata" ref={mediaRef} {...handlers} onError={() => setFailedUrl(source.url)} src={source.url} aria-label={audio.title} data-audio-ref={audio.audioRef} />
+          {/* Drawn empty from the start, so what is said later is announced. */}
+          <p className="cc-freshness" role="status" data-audio-trouble={unplayable ? "unplayable" : undefined} style={{ margin: 0 }}>
+            {unplayable ? t("widgets.audio.unplayable") : ""}
+          </p>
           {facts.length > 0 && <figcaption className="cc-freshness">{facts.join(" · ")}</figcaption>}
         </figure>
       )}
@@ -3295,6 +3405,12 @@ function FieldControl({ field, value, onChange, onBlur, error, controlId, disabl
           {error}
         </p>
       )}
+      {/* The control takes no more, so a paste that was cut short is said rather than left to be noticed. */}
+      {field.kind === "text" && textOf(value).length >= MAX_TEXT_LENGTH && (
+        <p className="cc-field-help" role="status" data-field-full={field.name}>
+          {t("widgets.field.maxChars").replace("{n}", String(MAX_TEXT_LENGTH))}
+        </p>
+      )}
     </>
   );
   const options = field.options ?? [];
@@ -3331,6 +3447,8 @@ function FieldControl({ field, value, onChange, onBlur, error, controlId, disabl
             id={controlId}
             className="cc-field-input"
             rows={3}
+            // Longer text than this can be neither kept as a draft nor sent.
+            maxLength={MAX_TEXT_LENGTH}
             value={textOf(value)}
             placeholder={field.placeholder}
             disabled={disabled}
@@ -3343,6 +3461,7 @@ function FieldControl({ field, value, onChange, onBlur, error, controlId, disabl
             id={controlId}
             className="cc-field-input"
             type="text"
+            maxLength={MAX_TEXT_LENGTH}
             value={textOf(value)}
             placeholder={field.placeholder}
             disabled={disabled}
@@ -3369,7 +3488,7 @@ function FieldControl({ field, value, onChange, onBlur, error, controlId, disabl
             const raw = event.currentTarget.value;
             const parsed = Number(raw);
             // Text that is not a number is kept as typed, so the rule can say so instead of the value vanishing.
-            onChange(raw === "" ? undefined : Number.isFinite(parsed) ? parsed : raw);
+            onChange(raw === "" ? undefined : Number.isFinite(parsed) ? parsed : raw.slice(0, MAX_TEXT_LENGTH));
           }}
           onBlur={onBlur}
           {...aria}
@@ -4411,7 +4530,7 @@ function FileArtifactControls({ artifactRef, name, host }: { artifactRef: Artifa
         >
           {preview.state === "opening" ? t("widgets.file.opening") : expanded ? t("widgets.file.closePreview") : t("widgets.file.open")}
         </button>
-        <button type="button" className="cc-viewer-file-button" data-file-save="true" disabled={saving} onClick={() => void save()}>
+        <button type="button" className="cc-viewer-file-button" data-file-save="true" data-press-guard="true" disabled={saving} onClick={() => void save()}>
           {saving ? t("widgets.file.saving") : t("widgets.file.saveAs")}
         </button>
       </div>
@@ -4464,7 +4583,7 @@ function FileArtifactControls({ artifactRef, name, host }: { artifactRef: Artifa
  * the button is live only when the host says the binding can run (`state.itemActionReady`), and otherwise the list says
  * it is view-only rather than drawing buttons that do nothing.
  */
-function ListView({ props, state, onAction, onStateChange }: RendererProps): ReactElement {
+function ListView({ props, state, onAction, onStateChange, noMatch }: RendererProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   const groupName = useId();
@@ -4551,13 +4670,13 @@ function ListView({ props, state, onAction, onStateChange }: RendererProps): Rea
           <p className="cc-freshness" data-list-state="loading" role="status" style={{ margin: 0 }}>
             {t("widgets.list.loading")}
           </p>
-        ) : items.length === 0 ? (
+        ) : items.length === 0 && noMatch !== true ? (
           <p className="cc-freshness" data-list-state="empty" style={{ margin: 0 }}>
             {typeof props.emptyText === "string" && props.emptyText !== "" ? props.emptyText : t("widgets.list.empty")}
           </p>
         ) : visible.length === 0 ? (
           <p className="cc-freshness" data-list-state="no-match" style={{ margin: 0 }}>
-            {t("widgets.list.noMatch")}
+            {t(noMatch === true ? "composition.noMatch" : "widgets.list.noMatch")}
           </p>
         ) : (
           <ul className="cc-list" aria-label={title} data-list-state="ready">
@@ -5002,7 +5121,7 @@ function useMapTiles(host: MapTileHost | undefined, camera: MapCamera): {
   const failed = placements.some((placement) => !pictures.has(tileAddress(placement)) && failures.has(tileAddress(placement)));
   return { provider, offline, tiles, failed };
 }
-function MapCanvas({ map, title, state, onAction, onStateChange, mapTiles }: RendererProps & { map: MapView; title: string }): ReactElement {
+function MapCanvas({ map, title, state, onAction, onStateChange, mapTiles, noMatch }: RendererProps & { map: MapView; title: string }): ReactElement {
   const t = useT();
   const helpId = useId();
   const stored = useMemo(() => readMapState(state, map), [map, state]);
@@ -5293,7 +5412,7 @@ function MapCanvas({ map, title, state, onAction, onStateChange, mapTiles }: Ren
           {provider !== null && failed && <span data-map-tiles-failed="true">{fillMessage(t("widgets.map.tilesFailed"), { origin: provider.origin })}</span>}
         </div>
         {map.features.length === 0 ? (
-          <p className="cc-freshness" data-map-state="empty" role="status" style={{ margin: 0 }}>{t("widgets.map.empty")}</p>
+          <p className="cc-freshness" data-map-state="empty" role="status" style={{ margin: 0 }}>{t(noMatch === true ? "composition.noMatch" : "widgets.map.empty")}</p>
         ) : (
           <table className="cc-map-table" data-map-table="true">
             <caption className="cc-sr-only">{t("widgets.map.features")}</caption>
@@ -5554,17 +5673,20 @@ function statedTime(locale: string, at: Date): string {
  * day the model named; an instant carries its offset and is shown in the reader's own timezone, which is the moment it
  * names. "As Clark stated at 09:30" when `stated` is asked for: the time the message was kept, so a card that looks
  * like a reading says it is what Clark wrote then. A progress card always says it; a status card says it when it has no
- * "as of". A fixture in the library says "Sample" there instead: nobody stated it.
+ * "as of". A fixture in the library or a saved tool's kept example says "Sample" there instead: nobody stated it. A
+ * card a saved tool filled from the data it was given says the values are from that data.
  */
 function Provenance({
   asOf,
   stated,
   statedAt,
+  fromGivenData,
   sample,
 }: {
   asOf: string | undefined;
   stated: boolean;
   statedAt: string | undefined;
+  fromGivenData?: boolean | undefined;
   sample: boolean | undefined;
 }): ReactElement | null {
   const t = useT();
@@ -5586,7 +5708,9 @@ function Provenance({
       {asOfText !== undefined && <time dateTime={asOf}>{asOfText}</time>}
       {asOfText !== undefined && stated && " · "}
       {stated &&
-        (sample === true ? (
+        (fromGivenData === true ? (
+          <span data-status-given="">{t("widgets.status.fromYourData")}</span>
+        ) : sample === true ? (
           <span data-status-sample="">{t("widgets.status.sample")}</span>
         ) : statedText !== undefined ? (
           <time dateTime={statedAt} data-status-stated-at={statedAt}>
@@ -5599,7 +5723,7 @@ function Provenance({
   );
 }
 
-function StatusCardView({ props, statedAt, sample }: RendererProps): ReactElement {
+function StatusCardView({ props, statedAt, fromGivenData, sample }: RendererProps): ReactElement {
   const t = useT();
   const content = useMemo(() => readStatusCard("status", props), [props]);
   const title = typeof props.title === "string" && props.title !== "" ? props.title : t("widgets.status.title");
@@ -5630,12 +5754,12 @@ function StatusCardView({ props, statedAt, sample }: RendererProps): ReactElemen
           {detail !== undefined && detail !== "" && <p className="cc-status-card-detail">{detail}</p>}
         </div>
       </div>
-      <Provenance asOf={asOf} stated={asOf === undefined} statedAt={statedAt} sample={sample} />
+      <Provenance asOf={asOf} stated={asOf === undefined} statedAt={statedAt} fromGivenData={fromGivenData} sample={sample} />
     </Frame>
   );
 }
 
-function ProgressCardView({ props, statedAt, sample }: RendererProps): ReactElement {
+function ProgressCardView({ props, statedAt, fromGivenData, sample }: RendererProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   const content = useMemo(() => readStatusCard("progress", props), [props]);
@@ -5684,7 +5808,7 @@ function ProgressCardView({ props, statedAt, sample }: RendererProps): ReactElem
             {figure}
           </span>
         </div>
-        <Provenance asOf={card.asOf} stated statedAt={statedAt} sample={sample} />
+        <Provenance asOf={card.asOf} stated statedAt={statedAt} fromGivenData={fromGivenData} sample={sample} />
       </Frame>
     );
   }
@@ -5718,7 +5842,7 @@ function ProgressCardView({ props, statedAt, sample }: RendererProps): ReactElem
           </li>
         ))}
       </ol>
-      <Provenance asOf={card.asOf} stated statedAt={statedAt} sample={sample} />
+      <Provenance asOf={card.asOf} stated statedAt={statedAt} fromGivenData={fromGivenData} sample={sample} />
     </Frame>
   );
 }
@@ -5794,7 +5918,7 @@ function timelineDayLabel(locale: string, day: string): string {
  * Text that holds a hidden character is drawn with each one as a marker instead of applied: the node refuses them when
  * the timeline is placed, and a timeline stored before a rule tightened still reads the way it is stored.
  */
-function ActivityTimeline({ props, state, onAction, onStateChange, statedAt, sample }: RendererProps): ReactElement {
+function ActivityTimeline({ props, state, onAction, onStateChange, statedAt, fromGivenData, sample }: RendererProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   const namedZone = typeof props.timezone === "string" && props.timezone !== "" ? props.timezone : undefined;
@@ -6053,7 +6177,7 @@ function ActivityTimeline({ props, state, onAction, onStateChange, statedAt, sam
           </details>
         )}
       </div>
-      <Provenance asOf={undefined} stated statedAt={statedAt} sample={sample} />
+      <Provenance asOf={undefined} stated statedAt={statedAt} fromGivenData={fromGivenData} sample={sample} />
     </Frame>
   );
 }

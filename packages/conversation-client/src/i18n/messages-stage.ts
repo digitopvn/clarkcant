@@ -6,7 +6,7 @@ export const MESSAGES_STAGE_VI = {
   "stage.layout.classic": "Cổ điển",
   "stage.layout.stage": "Sân khấu",
   "stage.layout.changed": "Đã chuyển sang bố cục {name}.",
-  "shell.intent.notLayout": "Bản dựng này không đổi được bố cục, nên tôi chưa làm gì cả.",
+  "shell.intent.notLayout": "Bản dựng này không đổi được bố cục, nên tui chưa làm gì cả.",
   "stage.said": "Bạn vừa nói",
   "stage.asked": "Bạn vừa hỏi",
   "stage.row.voice": "Giọng nói",

@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   type AppIntentDecision,
-  type ApprovalStanding,
+  type ApprovalStanding, type GrantScope,
   type CommandCardAction,
+  type SkillRevisionRequest,
+  skillRevisionRequestSchema,
   type FeedbackPublishIntent,
   type FeedbackRequestInput,
   type SurfaceStatus,
@@ -13,6 +15,7 @@ import {
   taskSummaryCardSchema,
 } from "@clarkcant/contracts";
 
+import { capabilitiesSay } from "./inbox/inbox-model.ts";
 import { type GatewayClient, GatewayError, type Timeline, type WidgetDevSessionRead } from "./api.ts";
 import { settleCommandAction } from "./command-card.tsx";
 import { canPickFolder, pickFolderOnDesktop } from "./desktop-compact.ts";
@@ -59,6 +62,8 @@ export interface BlockActionsDeps {
   runIntent?: (decision: AppIntentDecision) => void;
   /** Opens the inbox on one waiting item: where an install the execution policy asked about is decided. */
   openInbox?: (target: string) => void;
+  /** An action on a card put something new in the inbox. */
+  onInboxChanged?: () => void;
   /** Opens Settings where a model is added: the way on from a reply that had no model to write it. */
   openModelSettings?: () => void;
   /** Opens another conversation, as the inbox does: a command card's `Open`. */
@@ -194,6 +199,8 @@ const APPROVAL_REFUSAL_KEYS: Readonly<Record<string, MessageKey>> = {
   APPROVAL_ALREADY_DECIDED: "inbox.decideFailed.alreadyDecided",
   TASK_NOT_WAITING: "inbox.decideFailed.taskNotWaiting",
   TASK_NOT_FOUND: "inbox.decideFailed.taskNotFound",
+  EMERGENCY_STOPPED: "stopLatch.decideRefused",
+  INTENT_CHANGED: "blocks.approval.changed",
 };
 
 /** Question refusals this client words itself, by the node's code; the node's own sentence is in one language only. */
@@ -384,6 +391,12 @@ export class TerminalAnnouncements implements TerminalFirstState {
 
 type RowStates<T> = Readonly<Record<string, T>>;
 
+/** The node's refusals that tell the person what to do next; anything else reads as "could not save". */
+const CREDENTIAL_REFUSALS: Readonly<Record<string, MessageKey>> = {
+  SECRET_SOURCE_CHANGED: "shell.credential.sourceChanged",
+  SECRET_FORM_CLOSED: "shell.credential.formClosed",
+};
+
 /**
  * Save the secrets typed on one credential card, saying "saving" first so the answer is a change the card says even
  * when it is the same answer as last time. Each card's status is settled on its own entry (keyed by request id), so a
@@ -395,6 +408,8 @@ export function submitCredentialSave(
     t: (key: MessageKey) => string;
     nextAttempt: () => number;
     update: (update: (current: RowStates<CredentialSaveStatus>) => RowStates<CredentialSaveStatus>) => void;
+    /** The node stored it: its record of the card, and the turn it may have started, are ready to be read. */
+    stored?: () => void;
   },
   input: { requestId: string; fields: { name: string; value: string; description?: string; consumer?: string }[] },
 ): void {
@@ -408,23 +423,28 @@ export function submitCredentialSave(
     }));
   settle({ phase: "pending", message: t("shell.credential.saving") });
   deps.client
-    .putCredential({ fields: input.fields })
-    .then((result) =>
+    .putCredential({ requestId, fields: input.fields })
+    .then((result) => {
+      // The node answers with every name it now holds; the card speaks only of what this save sent.
+      const saved = input.fields.map((field) => field.name.trim()).filter((name) => result.names.includes(name));
       settle({
         phase: "success",
-        message: result.names.length === 0 ? t("shell.credential.sentNoName") : t("shell.credential.saved").replace("{names}", result.names.join(", ")),
-      }),
-    )
-    .catch(() =>
+        message: saved.length === 0 ? t("shell.credential.sentNoName") : t("shell.credential.saved").replace("{names}", saved.join(", ")),
+      });
+      deps.stored?.();
+    })
+    .catch((error: unknown) => {
       // The failure message says nothing about what was typed. An error that repeated the
       // value would be the leak this card exists to prevent.
-      settle({ phase: "error", message: t("shell.credential.saveFailed") }),
-    );
+      const code = error instanceof GatewayError ? error.code : "";
+      const key = Object.hasOwn(CREDENTIAL_REFUSALS, code) ? CREDENTIAL_REFUSALS[code] : undefined;
+      settle({ phase: "error", message: t(key ?? "shell.credential.saveFailed") });
+    });
 }
 
 /** What a press on a command card needs, without React: `useBlockActions` wires it to its state. */
 export interface CommandPressDeps {
-  client: Pick<GatewayClient, "writePreference" | "startWidgetDevSession" | "forgetWidgetDevFolder" | "nodeOnThisMachine">;
+  client: Pick<GatewayClient, "writePreference" | "startWidgetDevSession" | "forgetWidgetDevFolder" | "nodeOnThisMachine" | "revokePermissionGrant" | "cancelWork" | "setAutomationState" | "actOnSkillRevision">;
   conversationId: string | undefined;
   t: (key: MessageKey) => string;
   /** The next attempt: one count for every press on every card, so a later press is always a later attempt. */
@@ -554,6 +574,40 @@ export function commandPresses(deps: CommandPressDeps): CommandPresses {
           (error: unknown) => settleThis(forgetRefused(error, t)),
         );
         return;
+      case "stop-work":
+        settleThis({ status: "pending" });
+        void client.cancelWork(action.workId).then(
+          // "requested" is not "stopped": the owner of the work has not confirmed its end.
+          (result) =>
+            settleThis({
+              status: "done",
+              message: t(`commandCard.work.${result.outcome}`),
+              now: result.outcome === "requested" ? "stopping" : result.outcome === "already-ended" ? "ended" : "stopped",
+            }),
+          (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.work.failed"), { reason: refusalReason(error) }) }),
+        );
+        return;
+      case "set-automation":
+        settleThis({ status: "pending" });
+        void client.setAutomationState(action.intentId, action.state).then(
+          () => settleThis({ status: "done", message: t(`commandCard.automation.${action.state}`), now: action.state }),
+          (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.automation.failed"), { reason: refusalReason(error) }) }),
+        );
+        return;
+      case "skill-revision":
+        settleThis({ status: "pending" });
+        void client.actOnSkillRevision(skillRevisionRequest(action)).then(
+          () => settleThis({ status: "done", message: t("commandCard.skill.done") }),
+          (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.skill.failed"), { reason: refusalReason(error) }) }),
+        );
+        return;
+      case "revoke-permission":
+        settleThis({ status: "pending" });
+        void client.revokePermissionGrant(action.grantId).then(
+          () => settleThis({ status: "done", message: t("commandCard.permission.revoked") }),
+          () => settleThis({ status: "failed", message: t("commandCard.permission.revokeFailed") }),
+        );
+        return;
     }
   };
 
@@ -561,6 +615,16 @@ export function commandPresses(deps: CommandPressDeps): CommandPresses {
     press,
     developTyped: ({ cardId, rowId, actionId, root }) => develop(`${cardId}/${rowId}/${actionId}`, root, deps.nextAttempt()),
   };
+}
+
+/** The request a skill row's button makes: exactly the fields its action takes. */
+function skillRevisionRequest(action: Extract<CommandCardAction, { kind: "skill-revision" }>): SkillRevisionRequest {
+  return skillRevisionRequestSchema.parse({
+    action: action.action,
+    skillName: action.skillName,
+    ...(action.revisionId === undefined ? {} : { revisionId: action.revisionId }),
+    ...(action.consentedReach === undefined ? {} : { consentedReach: action.consentedReach }),
+  });
 }
 
 function sessionOutcome(view: WidgetDevSessionView, t: (key: MessageKey) => string): string {
@@ -575,6 +639,12 @@ function sessionOutcome(view: WidgetDevSessionView, t: (key: MessageKey) => stri
   }
   return fillMessage(t("commandCard.develop.watching"), { folder });
 }
+
+const RETRY_REFUSALS: Record<string, MessageKey> = {
+  TURN_RUNNING: "blocks.recovery.turnRunning",
+  RETRY_SUPERSEDED: "blocks.recovery.superseded",
+  RETRY_MODEL_CHANGED: "blocks.recovery.modelChanged",
+};
 
 /**
  * Every action a card in the transcript can take, as one object.
@@ -600,6 +670,7 @@ export function useBlockActions({
   t,
   runIntent,
   openInbox,
+  onInboxChanged,
   openModelSettings,
   openConversation,
   newConversation,
@@ -615,19 +686,27 @@ export function useBlockActions({
   useMemo(() => terminalAnnouncements.advance(conversationId, timeline), [terminalAnnouncements, conversationId, timeline]);
 
   const decideApproval = useCallback(
-    (input: { approvalId: string; digest: string; decision: "granted" | "denied"; standing?: ApprovalStanding }) => {
+    (input: { approvalId: string; digest: string; decision: "granted" | "denied"; standing?: ApprovalStanding; remember?: GrantScope; note?: string }) => {
       if (conversationId === undefined) return;
       setDecidingApprovalId(input.approvalId);
       setError(undefined);
       void client
         .decideApproval(conversationId, input.approvalId, {
-          decision: input.decision, digest: input.digest, ...(input.standing === undefined ? {} : { standing: input.standing }),
+          decision: input.decision,
+          digest: input.digest,
+          ...(input.standing === undefined ? {} : { standing: input.standing }),
+          ...(input.remember === undefined ? {} : { remember: input.remember }),
+          ...(input.note === undefined ? {} : { note: input.note }),
         })
         .then((result) => applyTimeline(result.timeline))
-        .catch((cause: unknown) => setError(approvalRefusalText(cause, t)))
+        .catch((cause: unknown) => {
+          setError(approvalRefusalText(cause, t));
+          // The node wrote what became of an approval it used, so the card is read again rather than left open.
+          refreshTimeline?.();
+        })
         .finally(() => setDecidingApprovalId(undefined));
     },
-    [applyTimeline, client, conversationId, setError, t],
+    [applyTimeline, client, conversationId, refreshTimeline, setError, t],
   );
 
   /**
@@ -759,9 +838,56 @@ export function useBlockActions({
       requestId: string;
       fields: { name: string; value: string; description?: string; consumer?: string }[];
     }): void =>
-      submitCredentialSave({ client, t, nextAttempt: () => ++credentialAttempts.current, update: setCredentialStatus }, input),
-    [client, t],
+      submitCredentialSave(
+        {
+          client,
+          t,
+          nextAttempt: () => ++credentialAttempts.current,
+          update: setCredentialStatus,
+          ...(refreshTimeline === undefined ? {} : { stored: refreshTimeline }),
+        },
+        input,
+      ),
+    [client, refreshTimeline, t],
   );
+  /** What became of each credential card, and which recovery cards a later message of the person's has followed. */
+  const { credentialOutcomes, supersededRecoveries } = useMemo(() => {
+    const outcomes: Record<string, "saved" | "expired"> = {};
+    const offered: string[] = [];
+    const superseded: string[] = [];
+    for (const message of timeline?.messages ?? []) {
+      if (message.role === "user" && message.hostWritten === undefined) superseded.push(...offered.splice(0).filter((id) => id !== message.messageId));
+      for (const block of message.blocks) {
+        const recovery = block.type === "system-card" ? (block.recovery as { messageId?: unknown } | undefined) : undefined;
+        if (typeof recovery?.messageId === "string") offered.push(recovery.messageId);
+        if (block.type !== "tool-activity" || block.name !== "credential_request") continue;
+        const args = (block.args ?? {}) as Record<string, unknown>;
+        if (typeof args.requestId === "string") outcomes[args.requestId] = args.decision === "expired" ? "expired" : "saved";
+      }
+    }
+    return { credentialOutcomes: outcomes, supersededRecoveries: superseded };
+  }, [timeline]);
+
+  const [retryingMessageId, setRetryingMessageId] = useState<string | undefined>(undefined);
+  const retryWithModel = useCallback(
+    (input: { messageId: string; model: { provider: string; id: string } }) => {
+      if (conversationId === undefined) return;
+      setRetryingMessageId(input.messageId);
+      setError(undefined);
+      void client
+        .retryWithModel(conversationId, input.messageId, input.model)
+        .then((result) => applyTimeline(result.timeline))
+        .catch((cause: unknown) => {
+          const code = cause instanceof GatewayError ? cause.code : "";
+          const key = Object.hasOwn(RETRY_REFUSALS, code) ? RETRY_REFUSALS[code] : undefined;
+          setError(t(key ?? "blocks.recovery.failed"));
+          refreshTimeline?.();
+        })
+        .finally(() => setRetryingMessageId(undefined));
+    },
+    [applyTimeline, client, conversationId, refreshTimeline, setError, t],
+  );
+
   /**
    * Cards that may still be answered: a question's or a form's id, while nothing has come after
    * the message that asked. Derived from the transcript rather than tracked as state, because the
@@ -868,7 +994,7 @@ export function useBlockActions({
       contentDigest?: string;
       sourceId?: string;
     }) => {
-      setPackageInstall((current) => ({ ...current, [packageId]: { status: "installing" } }));
+      setPackageInstall((current) => ({ ...current, [packageId]: { status: "installing", version } }));
       void client.installPackage(packageId, version, contentDigest, sourceId).then(
         (answer) => {
           setPackageInstall((current) => ({
@@ -876,25 +1002,34 @@ export function useBlockActions({
             [packageId]:
               answer.code === "APPROVAL_REQUIRED"
                 ? {
+                    version,
                     status: "approval-required",
                     // Where to decide it, in the person's language, rather than the policy's own reason in the node's.
                     message: t("shell.package.approvalRequired"),
                     ...(answer.approvalId === undefined ? {} : { approvalId: answer.approvalId }),
                   }
                 : {
+                    version,
                     status: "installed",
-                    message: t("shell.package.installed"),
+                    // "Installed" alone would read as installed with everything it asked for.
+                    message: t("shell.package.installed") + capabilitiesSay(
+                      { pendingCapabilities: answer.pendingCapabilities?.length, deniedCapabilities: answer.deniedCapabilities?.length },
+                      t,
+                    ),
+                    ...(answer.pendingCapabilities?.[0] === undefined ? {} : { reviewApprovalId: answer.pendingCapabilities[0].approvalId }),
                     ...(answer.generationId === undefined ? {} : { generationId: answer.generationId }),
                     ...(answer.verified === undefined ? {} : { verified: answer.verified }),
                   },
           }));
+          // Something now waits in the inbox, so its count is read again at once.
+          if (answer.code === "APPROVAL_REQUIRED" || (answer.pendingCapabilities?.length ?? 0) > 0) onInboxChanged?.();
         },
         (error: unknown) => {
-          setPackageInstall((current) => ({ ...current, [packageId]: installRefusalState(error, contentDigest, t) }));
+          setPackageInstall((current) => ({ ...current, [packageId]: { ...installRefusalState(error, contentDigest, t), version } }));
         },
       );
     },
-    [client, t],
+    [client, onInboxChanged, t],
   );
 
   /**
@@ -954,6 +1089,7 @@ export function useBlockActions({
 
   /** The model picker a `/model` card draws and a sign-in offers next. */
   const modelPicker = useModelPickerPort(client, t);
+  const readImprovements = useCallback(() => client.improvements(), [client]);
 
   /** Rows of a `/develop` card asking for a folder's path in words, and why (`FolderEntryReason`). */
   const [folderEntries, setFolderEntries] = useState<Record<string, FolderEntryReason>>({});
@@ -1096,6 +1232,10 @@ export function useBlockActions({
       ...(decidingApprovalId === undefined ? {} : { decidingApprovalId }),
       onCredentialSubmit: submitCredential,
       credentialStatus,
+      credentialOutcomes,
+      onRetryWithModel: retryWithModel,
+      supersededRecoveries,
+      ...(retryingMessageId === undefined ? {} : { retryingMessageId }),
       /*
        * A chosen answer is sent as the user's own message — the same call the composer makes — so a
        * click and a typed reply are one act. Nothing here invents a second route into the agent for
@@ -1187,6 +1327,7 @@ export function useBlockActions({
           return rest;
         }),
       ...modelPicker,
+      readImprovements,
     }),
     [
       addFiles,
@@ -1197,6 +1338,7 @@ export function useBlockActions({
       client,
       timeline,
       modelPicker,
+      readImprovements,
       answeredFeedbackCards,
       client,
       conversationId,
@@ -1215,7 +1357,11 @@ export function useBlockActions({
       artifactOpen,
       controlSession,
       changeBrowserSession,
+      credentialOutcomes,
       credentialStatus,
+      retryWithModel,
+      retryingMessageId,
+      supersededRecoveries,
       decideApproval,
       decidedApprovals,
       deniedApprovals,

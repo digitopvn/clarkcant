@@ -281,8 +281,11 @@ it("refuses machine surfaces, ambiguous targets, truncated conditions and stale 
     "Add these images to the Atlas or Orion README.",
     "Add these images to the Atlas README only if I agree.",
     "Add these images to the README of Missing.",
-    text.padEnd(20_000) + "Wait for my approval.",
   ]) expect((await requestDraft(unsafe, ids)).body).toMatchObject({ resolution: "clarification", taskId: null });
+  // A condition past the message limit is never cut off: the whole message is refused and nothing starts.
+  const tooLong = await requestDraft(text.padEnd(20_000) + "Wait for my approval.", ids);
+  expect(tooLong.body).toMatchObject({ code: "MESSAGE_TOO_LONG" });
+  expect(tooLong.body).not.toHaveProperty("taskId");
   const other = repository(projects, "Orion");
   const originalProject = getProject(db, other.projectId)!;
   upsertProject(db, { ...originalProject, aliases: ["Atlas"] });

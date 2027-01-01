@@ -60,6 +60,10 @@ export interface DirectoryOrigin {
   kind: DirectorySourceKind;
   /** The index file's path, or the marketplace's name or address. */
   label: string;
+  /** Another id this source is known by: the one that covered a custom feed's whole address (`wholeAddressFeedId`). */
+  aliasId?: string;
+  /** No other configured custom feed has this label, so a record naming the label means this source. */
+  ownsLabel?: boolean;
 }
 
 /** The state of one source (`directorySourceStateSchema`), with what it contributes and why it is not `ready`. */

@@ -130,11 +130,22 @@ export function artifactKindFor(
 export const ARTIFACT_LIBRARY_LIMITS = Object.freeze({
   /** The most things read from each place the host keeps them. */
   perSource: 500,
+  /** The most read from each place when every one is looked at: a search, or ordering by name. */
+  searchRows: 2_000,
   /** The most items one answer carries. */
   items: 200,
   queryMaxChars: 120,
   titleMaxChars: 200,
+  /** The most bytes of one file a search looks through. */
+  searchFileBytes: 256 * 1024,
+  /** The most bytes of files one search looks through altogether. */
+  searchTotalBytes: 8 * 1024 * 1024,
 });
+
+/** How the list is ordered: the most recently changed first, or by title. */
+export const ARTIFACT_LIBRARY_SORTS = ["recent", "name"] as const;
+export const artifactLibrarySortSchema = z.enum(ARTIFACT_LIBRARY_SORTS);
+export type ArtifactLibrarySort = z.infer<typeof artifactLibrarySortSchema>;
 
 const recordIdSchema = z.string().min(1).max(200);
 
@@ -165,6 +176,8 @@ export const artifactLibraryItemSchema = z.strictObject({
   sizeBytes: z.int().nonnegative().optional(),
   version: z.int().positive().optional(),
   target: artifactTargetSchema,
+  /** Set on a search result whose title does not hold the words, only what is inside it. */
+  matched: z.literal("content").optional(),
 });
 export type ArtifactLibraryItem = z.infer<typeof artifactLibraryItemSchema>;
 
@@ -215,6 +228,8 @@ export const artifactLibraryResponseSchema = z.strictObject({
   total: z.int().nonnegative(),
   /** Whether items were left out of this answer. */
   truncated: z.boolean(),
+  /** Whether the search skipped some of what is inside a file because it is too large. */
+  contentPartial: z.boolean(),
   /** Kinds a package declares that were left out, and why. */
   problems: z.array(artifactKindProblemSchema),
 });
@@ -223,5 +238,6 @@ export type ArtifactLibraryResponse = z.infer<typeof artifactLibraryResponseSche
 export const artifactLibraryQuerySchema = z.strictObject({
   q: z.string().max(ARTIFACT_LIBRARY_LIMITS.queryMaxChars).optional(),
   kind: artifactKindIdSchema.optional(),
+  sort: artifactLibrarySortSchema.optional(),
 });
 export type ArtifactLibraryQuery = z.infer<typeof artifactLibraryQuerySchema>;

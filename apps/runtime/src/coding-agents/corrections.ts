@@ -12,7 +12,7 @@ export const typedEitherWay = (pattern: string): string => `(?:${pattern}|${unma
 export const TAKES_BACK: ReadonlySet<string> = eitherWay([
   "không", "no", "nope", "mean", "meant", "sorry", "actually", "rather", "wait", "oops", "nhầm", "lộn", "khoan", "ý",
 ]);
-const AROUND = eitherWay(["à", "i", "it", "that", "the", "make", "use", "to", "or", "phải", "mà", "là", "đã", "tôi", "mình", "xin", "lỗi", "ừ", "ừm", "ủa", "ấy", "um", "uh", "well", "oh"]);
+const AROUND = eitherWay(["à", "i", "it", "that", "the", "make", "use", "to", "or", "phải", "mà", "là", "đã", "tôi", "mình", "tui", "xin", "lỗi", "ừ", "ừm", "ủa", "ấy", "um", "uh", "well", "oh"]);
 
 const PAUSE = "[,;:.!?…—–\\n]";
 /**
@@ -27,7 +27,7 @@ export const CORRECTION = typedEitherWay(`(?:(?:à|ủa|ấy|ơ)\\s+không|(?<=(
   `(?<=${PAUSE}\\s*)(?:nope|actually|sorry|oops|correction|my\\s+(?:bad|mistake)|(?:hold|hang)\\s+on|wrong\\s+(?:one|project|repo|agent)|wait(?!\\s+(?:for|until|till)\\s)|` +
   "khoan(?:\\s+đã)?|xin\\s+lỗi|(?:đổi|chuyển)\\s+(?:lại|sang|qua)|(?:sửa\\s+lại|đúng\\s+hơn)\\s+là)(?![\\p{L}\\p{N}])|" +
   `(?:(?<=${PAUSE}\\s*)|à\\s+(?:mà\\s+)?)thôi(?![\\p{L}\\p{N}])|` +
-  `(?:(?<=(?:^|${PAUSE})\\s*)|(?:à|ủa|ấy)\\s+)(?:(?:tôi|tớ|mình|em|anh|chị)\\s+)?(?:nói\\s+)?nhầm(?:\\s+rồi)?(?![\\p{L}\\p{N}])|ý\\s+(?:tôi|tớ|mình|em|anh|chị)\\s+là)`);
+  `(?:(?<=(?:^|${PAUSE})\\s*)|(?:à|ủa|ấy)\\s+)(?:(?:tôi|tớ|mình|tui|em|anh|chị)\\s+)?(?:nói\\s+)?nhầm(?:\\s+rồi)?(?![\\p{L}\\p{N}])|ý\\s+(?:tôi|tớ|mình|tui|em|anh|chị)\\s+là)`);
 
 /** “À quên, nhớ viết test” adds something as often as it corrects, so these correct only with nothing but another name after them. */
 export const MAY_ADD = `(?:\\p{L}+\\s+)?${typedEitherWay("(?:quên|chết)")}(?![\\p{L}\\p{N}])`;
@@ -57,7 +57,7 @@ const NOTHING_ELSE_SAID = /^\s*(?:(?:nhé|nha|cơ|mà|đi|ạ|nhe|co|ma|di|a|ple
 
 /** Says of the person's own words that they were the wrong ones: “ý em là”, “mình nói nhầm”, “make it”. */
 const MEANT = new RegExp(`^(?:make (?:it|that)|${typedEitherWay(
-  "(?:(?:à|ủa|ấy|không|xin lỗi) )*(?:ý (?:tôi|tớ|mình|em|anh|chị)(?: nói)? là|(?:(?:tôi|tớ|mình|em|anh|chị) )?(?:nói )?nhầm(?: rồi)?)")})$`, "u");
+  "(?:(?:à|ủa|ấy|không|xin lỗi) )*(?:ý (?:tôi|tớ|mình|tui|em|anh|chị)(?: nói)? là|(?:(?:tôi|tớ|mình|tui|em|anh|chị) )?(?:nói )?nhầm(?: rồi)?)")})$`, "u");
 const SLIP = new RegExp(`(?:^| )(?:mean|meant|sorry|actually|rather|oops|nope|mistake|my bad|(?:hold|hang) on|never ?mind|scratch that|${typedEitherWay("nhầm|lộn|khoan")})(?: |$)`, "u");
 /** Whether somewhere in these words the person says that they misspoke. What was wrong is not always clear from them. */
 export const saysSlip = (words: readonly string[]): boolean => SLIP.test(words.join(" "));

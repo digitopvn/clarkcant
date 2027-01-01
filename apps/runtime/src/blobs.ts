@@ -20,6 +20,7 @@ import { DOCX_MIME_TYPE } from "@clarkcant/contracts";
 
 import { isWithinRoot } from "./path-roots.ts";
 import { isStaticSvg } from "./svg-static.ts";
+import { sniffVideo } from "./video-content.ts";
 
 /**
  * The node's blob store.
@@ -486,6 +487,14 @@ export function sniffContentType(bytes: Uint8Array, declaredMime: string): Conte
     return { ok: true, mime: "audio/wav", extension: "wav" };
   }
 
+  const video = sniffVideo(bytes);
+  if (video !== undefined) {
+    if (declared !== "" && declared !== video) {
+      return { ok: false, code: "ATTACHMENT_TYPE_MISMATCH", message: `the file is a ${video} but was declared as ${declared}` };
+    }
+    return { ok: true, mime: video, extension: video === "video/mp4" ? "mp4" : "webm" };
+  }
+
   if (looksLikeText(bytes)) {
     const textMime = declared === "" ? "text/plain" : declared;
     if (!TEXT_MIMES.includes(textMime)) {
@@ -501,7 +510,7 @@ export function sniffContentType(bytes: Uint8Array, declaredMime: string): Conte
   return {
     ok: false,
     code: "ATTACHMENT_TYPE_UNSUPPORTED",
-    message: declared === "" ? "the file is not an image, a pdf, a wav or readable text" : `${declared} does not match the file's bytes`,
+    message: declared === "" ? "the file is not an image, a pdf, a wav, an mp4 or webm video, or readable text" : `${declared} does not match the file's bytes`,
   };
 }
 

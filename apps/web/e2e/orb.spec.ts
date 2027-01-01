@@ -749,9 +749,32 @@ test.describe("the orb's frame budget follows what draws its WebGL", () => {
     const hero = page.locator(".cc-empty-orb[data-orb]");
     // The orb's own fallback is unchanged: the still gradient, with the reason published beside it.
     await expect(hero).toHaveAttribute("data-orb", "fallback");
+    await expect(hero).toHaveAttribute("data-orb-reason", /did not provide a WebGL context/);
+    // No frame budget to spend: what stands in for the orb is a still picture.
+    await heroSettled(page);
+    expect(await looksStill(page, ".cc-empty-orb[data-orb]")).toBe(true);
     await expect(hero).toHaveAttribute("data-orb-renderer", "none");
     await expect(page.locator(".cc-orb[data-orb]").first()).toHaveAttribute("data-orb-renderer", "none");
     expect(await composerGlow(page)).toEqual({ name: "cc-glow-orbit", timing: "steps(108)" });
+  });
+
+  test("with WebGL present but the orb's shader refused, no renderer is named and the glow keeps its pace", async ({ page }) => {
+    await page.addInitScript(() => {
+      const COMPILE_STATUS = 0x8b81;
+      const getShaderParameter = WebGLRenderingContext.prototype.getShaderParameter;
+      WebGLRenderingContext.prototype.getShaderParameter = function refused(this: WebGLRenderingContext, shader: WebGLShader, name: number) {
+        return name === COMPILE_STATUS ? false : (getShaderParameter.call(this, shader, name) as unknown);
+      } as typeof getShaderParameter;
+    });
+    await openApp(page);
+    const hero = page.locator(".cc-empty-orb[data-orb]");
+    await expect(hero).toHaveAttribute("data-orb", "fallback");
+    await expect(hero).toHaveAttribute("data-orb-reason", /shader/);
+    // The failure says nothing about the machine, so no budget is claimed and the composer's light is as designed.
+    await expect(page.locator("canvas[data-orb-renderer]")).toHaveCount(0);
+    await heroSettled(page);
+    expect(await looksStill(page, ".cc-empty-orb[data-orb]")).toBe(true);
+    expect(await composerGlow(page)).toEqual({ name: "cc-glow-orbit", timing: "linear" });
   });
 
   test("with no WebGL under reduced motion, the composer glow still rests", async ({ page }) => {

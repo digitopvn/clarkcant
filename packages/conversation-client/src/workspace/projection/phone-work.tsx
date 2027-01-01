@@ -356,6 +356,8 @@ function wordsOf(item: WaitingItem, t: Translate): { title: string; about: strin
       return { title: short(item.description), about: t("phone.waiting.capability") };
     case "question":
       return { title: short(item.prompt), about: t("phone.waiting.question") };
+    case "credential-request":
+      return { title: short(item.prompt), about: t("inbox.credential.title") };
   }
 }
 

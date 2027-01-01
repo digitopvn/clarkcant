@@ -1,3 +1,4 @@
+import { existsSync, renameSync } from "node:fs";
 import { join } from "node:path";
 
 import type { DirectoryEntry, DirectorySourceRef, UnreadEntryFields } from "@clarkcant/contracts";
@@ -13,11 +14,13 @@ import {
 } from "./directory-index.ts";
 import {
   OFFICIAL_MARKETPLACE_FEED_URL,
+  UNSHOWABLE_ADDRESS,
   customFeedId,
   feedLabel,
   feedUrlProblem,
   readRemoteSource,
   refreshRemoteSource,
+  wholeAddressFeedId,
   type FeedRefreshOptions,
 } from "./marketplace-directory.ts";
 
@@ -57,6 +60,9 @@ import {
  *   person chose it from a list that named its source (`sourcesUnreadBefore`, checked by the install path), and an
  *   update is only ever offered from the source a package was installed from.
  */
+
+/** The longest source label a generation records (`directorySourceRefSchema`). */
+const SOURCE_LABEL_KEPT = 300;
 
 export interface DirectoryConfig {
   /** Where the sources are configured. */
@@ -151,13 +157,69 @@ export function officialMarketplaceDirectory(cacheDir: string): DirectoryProvide
   });
 }
 
-/** A marketplace or catalog feed the person configured. */
-export function customMarketplaceDirectory(feedUrl: string, cacheDir: string): DirectoryProvider {
-  return marketplaceDirectory({
-    origin: { id: customFeedId(feedUrl), kind: "custom-marketplace", label: feedLabel(feedUrl) },
-    feedUrl,
-    cacheDir,
-  });
+/**
+ * A marketplace or catalog feed the person configured. `shared` says another configured feed has the same scheme, host
+ * and path, so only the whole address tells the two apart.
+ */
+export function customMarketplaceDirectory(
+  feedUrl: string,
+  cacheDir: string,
+  shared: { id?: boolean; label?: boolean } = {},
+): DirectoryProvider {
+  const whole = wholeAddressFeedId(feedUrl);
+  const id = shared.id === true ? whole : customFeedId(feedUrl);
+  const origin: DirectoryOrigin = {
+    id,
+    kind: "custom-marketplace",
+    label: feedLabel(feedUrl),
+    ...(id === whole ? {} : { aliasId: whole }),
+    ...(shared.id === true || shared.label === true ? {} : { ownsLabel: true }),
+  };
+  if (id !== whole) adoptCopy(cacheDir, whole, id);
+  return marketplaceDirectory({ origin, feedUrl, cacheDir });
+}
+
+/** Keep the copy fetched under the whole-address id, so a source does not read as never fetched after its id changed. */
+function adoptCopy(cacheDir: string, from: string, to: string): void {
+  const target = join(cacheDir, `${to}.json`);
+  if (existsSync(target)) return;
+  try {
+    renameSync(join(cacheDir, `${from}.json`), target);
+  } catch {
+    // No earlier copy, or a folder this node cannot write: the source is fetched again when it is asked for.
+  }
+}
+
+/** The configured custom feeds, each told apart from any other that has the same host and path. */
+function customProviders(urls: readonly string[], cacheDir: string): DirectoryProvider[] {
+  const count = (of: (url: string) => string, url: string): number => urls.filter((other) => of(other) === of(url)).length;
+  return urls.map((url) =>
+    customMarketplaceDirectory(url, cacheDir, {
+      id: count(customFeedId, url) > 1,
+      label: count(feedLabel, url) > 1,
+    }),
+  );
+}
+
+/** Whether `id`, as a search row or a record names a source, is this one. */
+export function originHasId(origin: DirectoryOrigin, id: string): boolean {
+  return origin.id === id || origin.aliasId === id;
+}
+
+/**
+ * Whether the source a generation recorded is `origin`. A custom feed whose token changed since it was recorded under
+ * its whole-address id is still known by its host and path, while no other configured feed shares them.
+ */
+export function originIsSource(origin: DirectoryOrigin, source: DirectorySourceRef): boolean {
+  if (originHasId(origin, source.id)) return true;
+  return (
+    origin.ownsLabel === true &&
+    origin.kind === "custom-marketplace" &&
+    source.kind === "custom-marketplace" &&
+    source.label !== UNSHOWABLE_ADDRESS &&
+    // A recorded label keeps the end of a long one.
+    origin.label.slice(-SOURCE_LABEL_KEPT) === source.label
+  );
 }
 
 /** The feed URLs in `CC_DIRECTORY_MARKETPLACES`, in order, each once. */
@@ -188,9 +250,7 @@ export function directoryProviders(config: DirectoryConfig): DirectoryProvider[]
   const path = directoryIndexPath(config.env);
   if (path !== undefined) providers.push(localFileDirectory(path));
   const cacheDir = config.dataDir === undefined ? undefined : directoryCacheDir(config.dataDir);
-  if (cacheDir !== undefined) {
-    for (const url of customFeedUrls(config.env)) providers.push(customMarketplaceDirectory(url, cacheDir));
-  }
+  if (cacheDir !== undefined) providers.push(...customProviders(customFeedUrls(config.env), cacheDir));
   const appRoot = bundledPackagesRoot(config.env);
   if (appRoot !== undefined) providers.push(bundledDirectoryProvider(appRoot));
   if (cacheDir !== undefined && !isOff(config.env["CC_OFFICIAL_MARKETPLACE"])) {

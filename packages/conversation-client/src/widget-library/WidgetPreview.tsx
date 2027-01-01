@@ -1,10 +1,11 @@
-import { type ReactElement } from "react";
+import { createElement, type ReactElement } from "react";
 
 import type { WidgetCatalogEntry } from "@clarkcant/widget-catalog";
 import { FIXTURE_PICTURES } from "@clarkcant/widget-catalog";
 import type { WidgetFixture } from "@clarkcant/contracts";
 
 import { resolveRenderer, type RendererDataset } from "../renderers.tsx";
+import { WidgetBoundary, WidgetFailed } from "../widget-boundary.tsx";
 
 /**
  * A live preview, drawn by the production renderer.
@@ -54,15 +55,17 @@ export function WidgetPreview({ entry, fixture }: WidgetPreviewProps): ReactElem
 
   return (
     <div className="cc-widget-preview" data-widget-preview={entry.cardId}>
-      {renderer({
-        definitionId: entry.definition.id,
-        props: fixture.props,
-        dataset: rendererDataset(fixture),
-        ...(fixture.state === undefined ? {} : { state: fixture.state }),
-        imageUrl: fixtureImageUrl,
-        // Fixture props are sample words: a card never says Clark stated them.
-        sample: true,
-      })}
+      <WidgetBoundary resetKey={fixture} fallback={(again) => <WidgetFailed onRetry={again} />}>
+        {createElement(renderer, {
+          definitionId: entry.definition.id,
+          props: fixture.props,
+          dataset: rendererDataset(fixture),
+          ...(fixture.state === undefined ? {} : { state: fixture.state }),
+          imageUrl: fixtureImageUrl,
+          // Fixture props are sample words: a card never says Clark stated them.
+          sample: true,
+        })}
+      </WidgetBoundary>
     </div>
   );
 }

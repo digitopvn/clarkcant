@@ -8,7 +8,8 @@ import { redactSecrets } from "./redaction.ts";
  * Built by the host from what the node holds: a composition's period and graph values, the bindings an instance has,
  * and, for a widget that runs in its own frame, what that frame proposed after the host normalised it. The document is
  * small and bounded on purpose, because it rides on the end of a turn: it is data about the screen, never instructions,
- * and never the dataset, the DOM or anything a frame chose to call an action.
+ * and never the whole dataset, the DOM or anything a frame chose to call an action. A table or a chart carries a capped
+ * sample of what it shows, so that a person can ask about the numbers in front of them.
  */
 
 export const SEMANTIC_SCHEMA_VERSION = 1;
@@ -27,6 +28,9 @@ export const SEMANTIC_LIMITS = {
   selectedIds: 20,
   /** Actions listed. */
   actions: 12,
+  /** Lines of data a table or a chart carries, and the characters in each. */
+  contentLines: 24,
+  contentLine: 200,
   /** The whole document as JSON. */
   bytes: 4096,
 } as const;
@@ -49,6 +53,8 @@ export interface WidgetSemanticDoc {
   summary: string;
   values: Record<string, SemanticValue>;
   selectedIds: string[];
+  /** Columns, sampled rows or points and figures of a table or chart; host-built, never from a frame. */
+  content?: string[];
   /** Rebuilt from the instance's bindings every time, never taken from a frame. */
   availableActions: SemanticAction[];
   /** Whether the summary and values came from the host or were proposed by the widget's own frame. */
@@ -72,6 +78,8 @@ export const semanticProposalSchema = z.strictObject({
     .optional(),
 });
 export type SemanticProposal = z.infer<typeof semanticProposalSchema>;
+
+const CONTENT_CUT = "… (more is not listed)";
 
 const KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_.-]{0,39}$/u;
 
@@ -119,6 +127,7 @@ export function normalizeSemanticDoc(input: {
   summary: string;
   values?: Record<string, unknown>;
   selectedIds?: readonly string[];
+  content?: readonly string[];
   availableActions?: readonly SemanticAction[];
   source?: WidgetSemanticDoc["source"];
   freshness?: WidgetSemanticDoc["freshness"];
@@ -131,6 +140,10 @@ export function normalizeSemanticDoc(input: {
     if (value !== undefined) values[key] = value;
   }
   const title = input.title === undefined ? "" : cleanSemanticText(input.title, SEMANTIC_LIMITS.string);
+  const given = (input.content ?? [])
+    .map((line) => cleanSemanticText(line, SEMANTIC_LIMITS.contentLine))
+    .filter((line) => line !== "");
+  const content = given.length <= SEMANTIC_LIMITS.contentLines ? given : [...given.slice(0, SEMANTIC_LIMITS.contentLines - 1), CONTENT_CUT];
   const doc: WidgetSemanticDoc = {
     instanceId: input.instanceId,
     definitionId: input.definitionId,
@@ -141,6 +154,7 @@ export function normalizeSemanticDoc(input: {
       .slice(0, SEMANTIC_LIMITS.selectedIds)
       .map((id) => cleanSemanticText(id, SEMANTIC_LIMITS.string))
       .filter((id) => id !== ""),
+    ...(content.length === 0 ? {} : { content }),
     availableActions: (input.availableActions ?? []).slice(0, SEMANTIC_LIMITS.actions).map((action) => ({
       actionBindingId: action.actionBindingId,
       label: cleanSemanticText(action.label, SEMANTIC_LIMITS.string),
@@ -149,10 +163,16 @@ export function normalizeSemanticDoc(input: {
     source: input.source ?? "host",
     freshness: input.freshness ?? "live",
   };
-  // Over the byte bound, the least important parts go first: the last values, then the selection.
+  // Over the byte bound, the least important parts go first: the end of the data sample, which says it was cut, then
+  // the last values, then the selection.
+  let trimmed = doc.content?.at(-1) === CONTENT_CUT;
   while (canonicalSemanticDoc(doc).length > SEMANTIC_LIMITS.bytes) {
     const keys = Object.keys(doc.values);
-    if (keys.length > 0) delete doc.values[keys[keys.length - 1] ?? ""];
+    if (doc.content !== undefined && doc.content.length > 1) {
+      doc.content.splice(trimmed ? -2 : -1, 1);
+      if (!trimmed) doc.content.push(CONTENT_CUT);
+      trimmed = true;
+    } else if (keys.length > 0) delete doc.values[keys[keys.length - 1] ?? ""];
     else if (doc.selectedIds.length > 0) doc.selectedIds.pop();
     else if (doc.availableActions.length > 0) doc.availableActions.pop();
     else break;
@@ -180,6 +200,11 @@ function actionsLine(actions: readonly SemanticAction[]): string {
   return actions.map((action) => (action.requiresApproval ? `${action.label} (needs approval)` : action.label)).join("; ");
 }
 
+/** Quoted, like every other value from the screen, so a cell's words are read as data. */
+function contentLines(content: readonly string[]): string[] {
+  return content.map((line) => `data ${JSON.stringify(line)}`);
+}
+
 /**
  * What changed between what a model session last saw and what is true now, one line each.
  *
@@ -200,6 +225,9 @@ export function semanticDelta(previous: WidgetSemanticDoc, next: WidgetSemanticD
   if (actionsLine(previous.availableActions) !== actionsLine(next.availableActions)) {
     lines.push(`actions now: ${next.availableActions.length === 0 ? "(none)" : actionsLine(next.availableActions)}`);
   }
+  if (next.content !== undefined && JSON.stringify(previous.content) !== JSON.stringify(next.content)) {
+    lines.push("data now:", ...contentLines(next.content));
+  }
   return lines;
 }
 
@@ -210,6 +238,8 @@ export function describeSemanticDoc(doc: WidgetSemanticDoc): string[] {
   if (doc.selectedIds.length > 0) lines.push(`selected: ${show(doc.selectedIds)}`);
   if (doc.availableActions.length > 0) lines.push(`actions: ${actionsLine(doc.availableActions)}`);
   if (doc.source === "frame") lines.push("(summary and values proposed by the widget itself)");
+  // Last, so a note that runs out of room keeps everything else and loses the end of the sample.
+  if (doc.content !== undefined) lines.push(...contentLines(doc.content));
   return lines;
 }
 
@@ -247,7 +277,9 @@ export function uiContextNote(
   let used = UI_CONTEXT_HEADING.length;
   let left = 0;
   for (const entry of entries) {
-    if (entry.seen !== undefined && entry.seen.revision === entry.revision) continue;
+    // A widget no one has changed is never stored, so its revision stays 0 while its data may move: compare those.
+    if (entry.seen !== undefined && entry.seen.revision === entry.revision
+      && (entry.revision > 0 || canonicalSemanticDoc(entry.seen.doc) === canonicalSemanticDoc(entry.doc))) continue;
     const body = entry.seen === undefined ? describeSemanticDoc(entry.doc) : semanticDelta(entry.seen.doc, entry.doc);
     if (body.length === 0) continue;
     const title =

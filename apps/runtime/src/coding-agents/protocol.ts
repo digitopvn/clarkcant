@@ -120,6 +120,13 @@ export interface AgentSession {
   outcome(): AgentOutcome | undefined;
 }
 
+/**
+ * The JSON-RPC codes for a request the other side cannot read: invalid request, unknown method, invalid parameters.
+ * Only such an answer says the two do not speak the same protocol. No answer, a process that ended and any other error
+ * can be different the next time, so a look that met one of those does not call the version unsupported.
+ */
+export const UNREADABLE_REQUEST: ReadonlySet<number> = new Set([-32600, -32601, -32602]);
+
 /** What a look at an installed agent established, without starting a session or needing a sign-in. */
 export interface AgentProbe {
   state: "available" | "not-signed-in" | "unsupported" | "unknown";

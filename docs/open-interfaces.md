@@ -14,6 +14,7 @@ could make, so the checks, refusals and audit trail are identical everywhere.
 |---|---|---|---|
 | REST API | HTTP/JSON, OpenAPI 3.1 | `/openapi.json` | `apps/runtime/src/routes/*` |
 | Streaming | Server-Sent Events | `POST /conversations/{id}/messages/stream` | `routes/conversations.ts` |
+| Events | Server-Sent Events, or a `/ws` subscription | `GET /events` | `routes/events.ts`, `node-events.ts` |
 | MCP | Model Context Protocol, Streamable HTTP | `POST /mcp` | `routes/mcp.ts` |
 | MCP (stdio) | Model Context Protocol, stdio | `clarkcant mcp` | `apps/cli/src/cli.ts` |
 | WebSocket | JSON frames, `clarkcant.ws.v1` | `/ws` | `apps/runtime/src/api-socket.ts` |
@@ -84,7 +85,10 @@ A page in a browser never gets that token. It trades a single-use code from `cla
 
 ## REST
 
-The stable surface is the one `/openapi.json` describes:
+`/openapi.json` is an OpenAPI 3.1 document that describes the gateway's routes, with a schema for each JSON answer and
+for the bodies the routes validate. It is generated from the Zod contracts (`packages/contracts/src/api/`). Answer
+objects stay open to new fields. A route being listed does not make it stable: the sections below say which may change.
+The core of the stable surface is:
 
 | Method | Path | Body |
 |---|---|---|
@@ -102,9 +106,17 @@ The stable surface is the one `/openapi.json` describes:
 | POST | `/signals` | `{ source, topic, subject?, payload, occurredAt, dedupeKey, provenance? }` — something happened; `202` recorded, `200` already recorded |
 | POST | `/signals/github` | a GitHub webhook delivery, signed with the webhook secret instead of the token — see below |
 | POST | `/signals/webhook/{source}` | `{ id, topic, payload?, subject?, occurredAt? }` signed with that source's secret instead of the token — see below |
+| POST | `/signals/package/{packageId}/{source}` | a provider's delivery to an installed package's signal source, signed with that source's secret — see below |
 | GET | `/automations` | – the standing requests set up in conversation, each with its recent runs |
+| POST | `/automations/{intentId}/state` | `{ state: active \| paused \| removed }` – person only |
+| GET | `/suggestions?language=vi\|en` | – what to offer on the start screen, written in `language`, or in the saved interface language without it |
 | GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=&kind=project` | – what the composer offers after `/` or `@` |
 | POST | `/stop` | – emergency stop |
+
+An automation in `GET /automations` may carry `schedule.calendar` (`rrule`, `timezone`, `startAt`, `endAt`, `misfire`) and `envelope` (`resources`, `allowedEffects`, `executor.nodeIds`, `deliveryTargets` of kind `inbox` or `channel`, and `connections` for the latter): see [system-architecture.md](system-architecture.md).
+
+A message carries at most 20,000 characters (UTF-16 units). A longer one is refused with `413 MESSAGE_TOO_LONG` and
+nothing of it is stored: the node never cuts a message. The description in a typed `/report` may carry at most 4,000.
 
 ```bash
 TOKEN=$(jq -r .localToken ~/.clarkcant/identity.json)
@@ -180,18 +192,88 @@ message posted without the header (MCP, the WebSocket relay, `clarkcant api`, a 
 Only a message with a surface counts as the person's own words where that matters, such as which sites a browser task
 may act on; any other value of the header is ignored.
 
+### What changed: the node's event stream
+
+`GET /events` is one Server-Sent Events stream for a whole page or program, so nothing has to ask every few seconds.
+It says that something changed, never what: the reader reads the ordinary route again. A frame carries at most a
+conversation id.
+
+The web and desktop client follows the same stream with a `subscribe` frame on [`/ws`](#websocket), not with this route:
+a browser allows six HTTP/1.1 connections to one origin across all its tabs and windows, so six pages each holding
+`GET /events` would leave every other request waiting. A reverse proxy in front of a node therefore has to pass
+WebSocket upgrades on `/ws`; without them the page asks on a timer.
+
+```
+id: 3f9c01aa-4
+event: ready
+data: {"v":1,"resumed":false,"cursor":"3f9c01aa-4"}
+
+id: 3f9c01aa-5
+event: conversation.updated
+data: {"v":1,"type":"conversation.updated","conversationId":"conv_…"}
+```
+
+| Event | Read again |
+|---|---|
+| `inbox.changed` | `/inbox`, `/inbox/summary` |
+| `work.changed` | `/work`, `/background-sessions`, `/terminals` |
+| `conversation.updated` | the timeline of `conversationId`, or of every open conversation when there is none |
+| `workspace.changed` | the workspace scene on the canvas (`/workspace/scenes/:sceneId`) and its `contents` |
+| `model.changed` | `/node`, `/readiness` |
+| `readiness.changed` | `/readiness`, and whether a widget's service is still there |
+| `emergency-stop.changed` | `GET /stop`, and what was running |
+
+- `ready` comes first. With `resumed: false` read everything again. A reconnect sends the last `id` it read as
+  `Last-Event-ID` (or `?after=`); when the node still holds what came after it (512 events, kept while somebody listened
+  in the last minute, never across a restart) it answers `resumed: true` and replays them.
+- A comment frame every 15 s keeps the connection alive. Changes are gathered for about 0.3 s; what only time changes,
+  such as a snooze ending or an approval expiring, is noticed within about 5 s.
+- Only the owner's token or a signed-in browser may read it, and a browser's stream ends with its session. Another
+  node's token is refused. A node holds at most 64 streams (`TOO_MANY_EVENT_STREAMS`).
+- A relayed request (`clarkcant api`, MCP) is refused with `403 EVENT_STREAM_NOT_RELAYED`, since it would never be
+  answered. A program on `/ws` [subscribes](#websocket) instead.
+- The web app holds one stream. It asks on a timer only while it has none, such as against an older node, and lets the
+  stream of a hidden page go unless that page may still show a notification.
+
 ### Internal work controls on the node
 
 In an open voice conversation, say “Clark, are you there?” on its own for a short local acknowledgement. Say “Let me think” and Clark waits quietly. These phrases leave work and pending decisions alone. They cannot turn on the microphone. Voice recognition and speech playback still use the configured provider.
 
 With voice on, ask “How is the work going?” as a standalone question. The host checks the running and queued work it can verify in the current conversation, even while the agent is busy. It can also report an outstanding reply or confirmation. This temporary status exchange does not submit a second task, answer a pending approval or replace a project selection. A question naming a particular task or submitted with files goes through normal routing. The spoken count does not establish that work on another node has finished.
 
-The app uses these two internal routes to inspect and stop work. Both are outside the stable API published in `/openapi.json`.
+The app uses these two routes to inspect and stop work, as do `clarkcant work` and MCP's `list_work` and `stop_work`. Both are in `/openapi.json` and may change.
 
 | Method | Path | Result |
 |---|---|---|
 | GET | `/work` | List work on this node. Use its exact `workId` to stop one item. A terminal with no command running in it carries `idle: true`. |
 | POST | `/work/{id}/cancel` | `200 { workId, outcome }` with `requested`, `stopped`, `dequeued` or `already-ended`. `requested` means the owner accepted the signal. Refresh the work list or task status to confirm the outcome. An unknown ID returns `404 WORK_NOT_FOUND`. Multiple owners return `409 WORK_AMBIGUOUS` without signalling any of them. An unconfirmed request returns `409 WORK_STOP_FAILED`. |
+
+### What could help: the capability graph
+
+One read-only query over what a node already knows, for its owner: registered capabilities, the node's own tools, installed packages and the MCP servers they run, pi skills and extensions, indexed projects still inside an approved folder (by name, never path), coding agents installed on the node, what paired nodes say they will run for this one, and what the configured package directories list. The agent's `find_capabilities` tool, `/capabilities <words>` in the composer, `clarkcant capabilities <words>` and this route all ask it.
+
+| Method | Path | Result |
+|---|---|---|
+| GET | `/capabilities/graph?need=&limit=&furthest=` | `{ version, need?, candidates, matched, providers }`. |
+
+- Each candidate is a `CapabilityCandidate`: source, form, availability, readiness when the registry holds it, what it would still require, and provenance (provider, origin, trust). Registry, tool, service and coding-agent records are `verified` (the host's own observation); package descriptions and peer answers are `publisher-claimed`; skill and extension entries are `unverified`. Project entries are `verified`.
+- Directory entries (`dprov_directory`) come from the same composed directory `search_directory` reads: the Marketplace, feeds in `CC_DIRECTORY_MARKETPLACES` and the `CC_DIRECTORY_INDEX` file. A graph query reads only the copies already on the node and never fetches, so a source never fetched lists nothing and is counted in the report note; `search_directory` and installing refresh feeds. Each package that is not installed appears once, as `publisher-claimed`. `acquisition` is set only for an exact npm version or an https git commit. A branch, a version range, an incompatible host or, from a feed, a git tag or a repository on a private address literal gives `unavailable` with the reason, and `search_directory` offers no Install for the feed or unpinned cases. Folder listings, and version tags in your own index file, are left to `search_directory`. Host names are not resolved here. Installing still goes through the `search_directory` Install card, which re-resolves the source and checks the digest.
+- Nothing in an answer grants, enables, connects or installs anything. No setting value, credential, token or file path is read into it, and secret-shaped text and machine paths (in a service error, for one) are redacted.
+- `need` is matched by words, ignoring case and Vietnamese diacritics; it is not a semantic search and does not translate. Without it, everything is listed.
+- Bounds: at most 40 candidates by default (`limit`, up to 100), 8 seconds, and `furthest` stops at a source (`granted`, `local`, `runtime`, `peer`, `package`, `directory`; all of them by default). `providers` says which source answered, failed, timed out or was skipped, so a short list is not read as a complete one. No folder is scanned. The `/capabilities` card names each row's kind in the person's language; what a package or skill says about itself stays in its own words.
+- A paired node cannot read this route. It gets only `GET /peers/capabilities`, from its owner's allowance.
+- Relationships between entries (which resource provides what) are not stored or returned beyond `provides` and `location`.
+- Not searched yet: other host resources, local command-line tools, plugins, skills or MCP servers inside another agent runtime, MCP/WebMCP endpoints, OpenAPI documents, command-line package registries and the Internet. Git tags and branches are not resolved to commits.
+
+### What could work better
+
+The host works out recurring weaknesses from its own records when asked, for its owner. `/improvements` or "show me the improvement suggestions" in the composer, `clarkcant improvements` and this route give the same answer. Reading it stores nothing, changes nothing and asks no model. Acting on one is separate: the owner's own `/improvements work <id>` starts a task on a ClarkCant clone that is meant only to push its branch and open a draft pull request. The command guard is not a sandbox; branch protection on the repository is required to stop a merge or release (see [adaptive-substrate.md](adaptive-substrate.md#8-improvement)).
+
+| Method | Path | Result |
+|---|---|---|
+| GET | `/improvements` | `{ version, checkedAt, windowDays, hypotheses }`, at most 10. Each has its `signal`, `subject`, `evidence` (`count` of `total`, from, to, at most 10 record ids), `confidence` (how much evidence), `finding` and `proposedChange`. |
+
+The signals and their thresholds are in [adaptive-substrate.md](adaptive-substrate.md).
 
 ### Workspace, scenes and references
 
@@ -326,7 +408,7 @@ the agent's `control_app`:
 | `canvas.select` | Chooses what `canvasQuery` says: names, places in reading order, a range, an exception ("2 to 5 except 3") |
 | `canvas.back` | Goes to the item before this one |
 | `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Shows all of it, tidies it, groups the selection, takes the last arrangement back. `canvasItemIds` can say which items to group or choose, in place of the selection or the words. |
-| `canvas.undo`, `canvas.redo` | Takes back the last change this screen made to the canvas, and does it again. What can be taken back is kept for the tab, so it is still there after a reload. A thing that was changed since is left as it is, and that is said. |
+| `canvas.undo`, `canvas.redo` | Takes back the last change this screen made to the canvas, or the newer one made inside a composed view (through that view's `data.undo`), and does it again. What can be taken back is kept for the tab, so it is still there after a reload. A thing that was changed since is left as it is, and that is said. |
 | `canvas.ungroup` | Takes the group that is chosen apart |
 | `canvas.view` | Looks closer (`canvasView` `in`), from further away (`out`), or `left`, `right`, `up` or `down` along it, on this screen only |
 | `canvas.remove` | Takes the items in `canvasItemIds` off the canvas. What they show stays where it lives. |
@@ -555,6 +637,9 @@ from what the gateway already knows and never from the request body:
 | `automation` | a scheduled or standing automation's task |
 | `peer` | a task another node delegated to this one |
 | `channel` | a message on an external messaging channel bound to the conversation (set only by the node's channel service) |
+
+A widget action pressed with any of `mcp`, `relay` or `cli-api` records what it writes as Clark's: a value it enters in
+a composed widget is marked assumed, not given by the person, and the change is listed as Clark's.
 
 A body field such as `"origin": "person"` is ignored, so a machine surface cannot claim to be the person. The token
 is the trust boundary, as it is for `surface`: a holder that sends the composer's header itself is treated as the page.
@@ -875,16 +960,22 @@ The origin stays with the work it started:
 - For a successful run of an installed coding agent, `diff-status?includeChanges=1` can return `canBringIn: true`. Omitting
   the query keeps the original response. Three person-only routes then take the [same Git observation](../packages/contracts/src/coding-agent-changes.ts)
   as `binding`; requests marked `cli-api`, `mcp` or `relay` get `403 PERSON_ONLY`, and extra fields return `400`.
-  - `POST /tasks/{taskId}/changes` with `{version: 1, binding}` writes nothing. `available` lists every changed file with
+  - `POST /tasks/{taskId}/changes` with `{version: 2, binding}` writes nothing. `available` lists every changed file with
     how it fits the project folder now (`ready`, `merged`, `same`, `conflict` or `unsupported`), the project, the branch
     that is checked out, `headSha`, `digest`, and how many files were put in before (`brought`). An `unsupported` file
     carries `why` (`repository`, `link`, `too-large`, `name` or `in-the-way`), and a file that only got a new name carries
     `renamedFrom` on the new path and `renamedTo` on the old one.
-  - `POST /tasks/{taskId}/changes/bring` with `{version: 1, binding, headSha, digest, files?}` puts exactly that revision into
+    Version 2 also returns `destination` with the opaque `repositoryId`, the full branch `ref` (null for detached HEAD)
+    and destination `headSha`. Echo it unchanged. Version 1 reads keep their original shape. An unbound version 1
+    apply returns `changed` without writing. Repeat the preview with version 2 before applying.
+  - `POST /tasks/{taskId}/changes/bring` with `{version: 2, binding, headSha, digest, destination, files?}` puts exactly that revision into
     the project's working folder, or only the named `files`, uncommitted. `conflict` names the files in the way and means that
     nothing was written, as does every other answer but `done`. Ask for the list again on `changed`.
   - `POST /tasks/{taskId}/changes/take-out` with `{version: 1, binding}` takes out what was put in from that copy. `left` names
     the files the person has changed since, which stay as they are.
+    The server checks the stored destination again before undoing. If the checkout has changed or an older receipt
+    does not identify a destination, it returns `changed` and keeps the files. Return to the original branch and
+    commit before retrying. For an older receipt without a destination, inspect and undo the edits manually.
   A lost answer does not say whether it was written: read `changes` again.
 - Add `?includeReview=1` to the preview request. An available patch can then include `canReview: true`
   if the host offers review. Previewing never contacts the model. Only on an explicit request to send, call
@@ -954,6 +1045,12 @@ The origin stays with the work it started:
 - Each time the node reads an attachment for a prompt, `read_attachment`, a media view or a download, it checks the
   bytes against the stored size and SHA-256. If the file has changed or disappeared, `GET /attachments/{id}/content`
   returns `410 BLOB_MISSING`. The metadata stays available at `GET /attachments/{id}`. Attach the file again to use it.
+- Files can be the whole message: `text` may be empty when `attachmentIds` names at least one available file. The
+  message is stored with the files and no text block, no command is read from it, and while a turn is answering it
+  waits for its own turn instead of joining or replacing the running one. Empty `text` with no file is
+  `400 INVALID_SCHEMA`. `text` itself is still required, as a string.
+- Closing the connection to `/messages/stream` does not stop the turn: the answer goes on being written and stored. The
+  node sends a caller that has gone no `widget-perform` or `host-control` request.
 - On both `/messages` and `/messages/stream`, `attachmentIds` is checked before anything else acts on the message. A
   file that is not available, or an `attachmentIds` that is not a list of ids, is refused with
   `400 ATTACHMENT_NOT_AVAILABLE` on every path: a slash command, a typed app command, or on `/messages` a message sent
@@ -1033,6 +1130,15 @@ The owner can give the same answer together with a yes. An approval that exists 
 STANDING_NOT_OFFERED` and decides nothing; a request marked by a machine surface answers `403 PERSON_ONLY`. The task route
 answers `waitsItsTurn: true` when the task was allowed and starts once the task that uses the same executor has ended.
 
+A denial may carry `"note"`, the person's reason (at most 500 characters), which reaches the model in the turn that
+follows. An answered approval a model's turn asked for starts that turn. `POST /credentials` with the `requestId` of an
+open credential card answers `resumed: true` when it started one. A message that was not sent for its data class can be
+sent again on the model its recovery card names with `POST /conversations/{id}/messages/{messageId}/retry-with-model`
+and `{"provider", "id"}`; it answers `409` with `RETRY_NOT_OFFERED`, `RETRY_SUPERSEDED`, `RETRY_MODEL_CHANGED` or
+`TURN_RUNNING`. That route is the person's: only the page's composer mark is taken, and anything else answers `403
+PERSON_ONLY`. A decision answers as soon as the operation has; the turn that follows arrives in the conversation, and no
+such turn starts while an emergency stop holds. The inbox lists an open credential card as a waiting item of kind `credential-request`.
+
 A `channel` turn is different from the machine surfaces: its sender is someone on an external channel, not a holder of
 this node's token, and what the turn may do depends on who that is. The node decides it from the principal the
 sender's account maps to, never from a display name or anything the message says:
@@ -1045,7 +1151,18 @@ sender's account maps to, never from a display name or anything the message says
   thread, a view or a question put in it) stays autonomous; any other tool call runs only when a standing grant on the binding covers that tool
   (`grantRefs`, each `tool:<name>`) or the owner approved that exact call. Otherwise the call is held, nothing runs,
   and the owner is asked on an approval card in the conversation; approving it carries on as the participant's turn and
-  lets that one call through once. Deciding an approval is never opened to a participant.
+  lets that one call through once. Deciding an approval is never opened to a participant. Clark's answer after an
+  approved call goes back to the chat it was asked in; the approval card says so.
+
+A grant covers a tool and not its arguments, so only tools that read one fixed listing can be granted
+(`list_automations`, `list_peers`, `list_work`, `search_directory`). A grant on any other tool is refused when the
+binding is written and covers nothing if it is already stored.
+
+What a participant's turn leaves on screen keeps that sender's standing when the owner acts on it. Answering its
+question, approving its card or pressing its `agent` button starts a participant's turn again, not an owner's. The
+reply carries `participantBindingId`, set only by the node. A participant's turn cannot show a form, a button that
+calls a capability or runs a workflow, or a view of a dataset this node keeps, and is not told which datasets exist.
+In the owner's later turns, what a participant said and was answered is labelled as not the owner's instruction.
 
 The default binding audience admits everyone in the bound space; the rules above are what keep that safe. Such a user
 message also carries `authorPrincipalId` (the principal the channel's sender maps to, so the
@@ -1136,15 +1253,17 @@ file is [saved-tool-file.ts](../packages/contracts/src/saved-tool-file.ts). Ever
 | Method | Path | Body and answer |
 |---|---|---|
 | GET | `/saved-tools` · `/saved-tools/{id}?version=` | `{ tools }`, or one tool with its versions and whether this node can draw it |
-| POST | `/saved-tools/draft` | `{ instanceId }` — what saving that mini-app would keep and leave out; stores nothing |
-| POST | `/saved-tools` | Save it. `409 SAVED_TOOL_WORDS_REPEAT_DATA` until every word that repeats a data value is changed or kept by name |
+| POST | `/saved-tools/draft` | `{ instanceId }` — what saving that mini-app would keep and leave out; `contents` lists its code, diff, tree, diagram and document parts; stores nothing |
+| POST | `/saved-tools` | Save it. A part in `contents` is left out unless `keepContent` names it; then what it shows is kept on this node. `409 SAVED_TOOL_WORDS_REPEAT_DATA` until every word that repeats a data value is changed or kept by name |
 | POST | `/saved-tools/{id}/versions` · `/restore` · `/undo` | Each adds a version and changes none. `expectedVersion` is required; `409 SAVED_TOOL_CHANGED` when it is no longer the newest |
 | GET | `/saved-tools/{id}/diff?from=&to=` | What changed between two versions |
 | POST | `/saved-tools/{id}/preview` | `{ sources, bindings?, words?, allow? }` — which column fills which field, example values, and what is still open; stores nothing. When it cannot open, `reasons` says why as data ([`SavedToolReason`](../packages/contracts/src/saved-tools.ts)) for the client to put in the person's language; `problems` is English text for developers |
 | POST | `/saved-tools/{id}/open` · `/variant` | Open it as a new view in a conversation (once per `requestId`), or save the fit as a tool of its own without the data. `409 SAVED_TOOL_NOT_READY` while a question is open |
 | POST | `/saved-tools/{id}/clone` · `/undelete`; DELETE `/saved-tools/{id}` | Copy, remove, bring back. A removed tool can be brought back for 30 days; after that it is erased with the next tool saved or removed |
-| GET | `/saved-tools/{id}/export` | The file. `409 SAVED_TOOL_NOT_PORTABLE` names each path, token, personal detail, sample row, code or link in it |
+| GET | `/saved-tools/{id}/export` | The file, without the parts that keep their content; `/variant` leaves them out too. `409 SAVED_TOOL_NOT_PORTABLE` names each path, token, personal detail, sample row, code or link in it, and `409 SAVED_TOOL_NOTHING_PORTABLE` says no part is left for a file |
 | POST | `/saved-tools/import/check` · `/import` | Read a file and say what is in it, then keep it. A file that was changed, is too large, or holds an unknown field is refused whole; one from a newer format is shown as words only |
+| GET | `/saved-tools/offers` | `{ offers, problems }`: the tools installed packages carry that the person has not added, and the ones this node cannot read |
+| POST | `/saved-tools/offers` | `{ packageId, facetId, digest }` — keep a copy of an offered tool; asking again answers with the same copy. `404 SAVED_TOOL_OFFER_UNKNOWN`; `409 SAVED_TOOL_OFFER_CHANGED` when the package now holds another version of the tool |
 
 Every write and the export are **person-only**. A column in another unit is never converted without a rate the person
 gave, and two columns that fit equally well are a question (`several`). With several `sources` and no binding, each input is
@@ -1168,7 +1287,7 @@ charts and sample rows.
 
 ### The library
 
-`GET /library?q=&kind=` answers `{ kinds, items, total, truncated, problems }`: what this node holds that the person and Clark made or brought. Items are saved tools, finished widget files, files a message carried, and held widgets of a kind some rule names. Each item has `kindId`, `title`, `updatedAt`, `sizeBytes` and `version` where known, and a `target` that says where it lives, never a path. Without `q`, each place the node keeps things gives only its newest 500, and `truncated` says when any were left out. `q` matches titles without minding case or tone marks and looks at every name first, so `total` and each kind's `count` cover every match of `q`; `kind` narrows only `items`, which holds at most 200. `problems` lists package kinds left out, each with `packageId`, `kindId`, a `code` and a detail `message`. A kind carries `create` only when one can be made on this node now. The list is read from the node's own records on each request and nothing leaves the machine; files are opened through the existing artifact and attachment routes. The route is reachable with the same token but is **not** in `/openapi.json` yet and may change. The shapes are `packages/contracts/src/artifact-library.ts`; packages add kinds with an [`artifact-kinds` facet](widgets-and-extensions.md#library-kinds).
+`GET /library?q=&kind=&sort=` answers `{ kinds, items, total, truncated, contentPartial, problems }`: what this node holds that the person and Clark made or brought. Items are saved tools, finished widget files, files a message carried, and held widgets of a kind some rule names. Each item has `kindId`, `title`, `updatedAt`, `sizeBytes` and `version` where known, and a `target` that says where it lives, never a path. Without `q`, each place the node keeps things gives only its newest 500, and `truncated` says when any were left out. `sort` is `recent` (default) or `name` (by title, numbers read as numbers; up to the newest 2,000 of each place are looked at before the 200 are taken). `q` matches without minding case or tone marks and looks at the newest 2,000 of each place first, so `total` and each kind's `count` cover the matches among those, and `truncated` says when older items were left out; `kind` narrows only `items`, which holds at most 200. `q` matches titles and, failing that, content: text files (text, Markdown, CSV, JSON and XML types), what a widget or saved tool shows (`props`, `textAlternative`), a widget's saved state, and the newest text file that state holds. Such an item carries `matched: "content"`. PDF, pictures and office files are found by title only. One search reads at most 256 KiB of a file or saved widget state and about 8 MiB of content altogether; `contentPartial` says when text was left unread. No content is returned. `problems` lists package kinds left out, each with `packageId`, `kindId`, a `code` and a detail `message`. A kind carries `create` only when one can be made on this node now. The list is read from the node's own records on each request and nothing leaves the machine; files are opened through the existing artifact and attachment routes. The route is reachable with the same token. The shapes are `packages/contracts/src/artifact-library.ts`; packages add kinds with an [`artifact-kinds` facet](widgets-and-extensions.md#library-kinds).
 
 Opening a widget item brings its conversation on screen, reads back to the message that holds the widget and scrolls to it; nothing is pinned.
 
@@ -1303,8 +1422,10 @@ service of your own. It is recorded before anything is matched, then answered ag
 set up by saying "when X happens, do Y" to Clark. A topic is dotted lower-case words (`build.finished`); the payload is
 at most 64 KB; the same `(source.sourceId, dedupeKey)` sent again is answered `200` with the signal already recorded,
 so a sender that retries never starts the work twice. `timer` and `system` sources are the node's own and are refused
-with `403 SOURCE_RESERVED`. Automations are created, paused, resumed and removed in conversation; `/automations` only
+with `403 SOURCE_RESERVED`. Automations are created and edited in conversation; the person can also pause, resume or remove one from the `/automations` card. `GET /automations` only
 reads them.
+
+**List commands.** `/processes`, `/automations` and `/projects` answer with a host card: running or waiting work with Stop (also on `/sessions`), automations (with the schedule in words, its time zone and the next run, in the interface language, plus any run time limit and what the Inbox was narrowed to) with Pause, Resume and Remove (one with no time left to run reads as finished and offers only Remove, or as not finished while its task has not ended), and indexed projects with the approved folders (read only). `/inbox` and `/memory` open the inbox and Memory settings. `/terminal [folder]` opens a shell in the conversation, only for what the person typed or said themselves (a program or another client is refused and nothing opens), and `/voice` starts voice. After `@`, inbox notices can be picked as references. A whole sentence such as "show my automations" or "open a terminal" asks the same, typed or spoken. The card is what was true when it was asked for. Resume on a scheduled project edit works from the card while the message that asked for it can still be read; otherwise the card offers no Resume and says why.
 
 ```bash
 curl -X POST localhost:8765/signals -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{
@@ -1356,6 +1477,9 @@ SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | sed '
 curl -X POST localhost:8765/signals/webhook/deploys -H 'content-type: application/json' \
   -H "x-signature-256: sha256=$SIG" -d "$BODY"
 ```
+
+<a id="package-signal-sources"></a>
+An installed package can declare a signal source ([widgets and extensions](widgets-and-extensions.md#signal-sources)). Its deliveries go to `POST /signals/package/{packageId}/{source}`, without the node's token: the provider's own JSON, signed with HMAC-SHA256 in the header and prefix the package declares (over the body, or over the send time and the body when the package declares `verify.timestamp`; a time more than five minutes off is `401`). The node records `package.<packageId>.<source>.<event>`, deduplicated on the event's own id from the signed body. It answers `202` when recorded, `200` for a resend or an event the source does not yield, `401` for a bad signature, `404` when no such source is installed or no secret is set, and `413` over 256 KiB. After 30 refusals (`401` or `404`) from one address in a minute it answers `429` before reading anything; senders behind one proxy share that address. A numeric event id too large to read exactly is refused `400`. A subject id or reference is kept only when it is one identifier, without spaces or line breaks.
 
 A paired node tells another what happened with `POST /peers/{nodeId}/signals` `{ id, topic, payload?, subject?,
 occurredAt? }` on its own gateway, with its own token. The signal is queued in the outbox and carried to the peer as a
@@ -1490,7 +1614,8 @@ receiver says so with `status` (`taskState` `waiting_approval`, then `running` o
 is told without being offered the decision. Pausing or removing the automation withdraws its own grant with
 `revoke` (`grantId`, `reason`), which only the grant's sender can send. A per-run time limit given when the automation
 is set up (`maxMinutesPerRun`) travels as the grant's `budget.maxWallClockMs`, and the receiver stops a run when it
-runs out; a grant's `maxRuns` and `maxTokens` are held the same way.
+runs out; a grant's `maxRuns` and `maxTokens` are held the same way. A task automation this node runs takes the same
+limit: it is kept in the intent's envelope, given to each run's task, and the worker is stopped when it runs out.
 
 A message can carry what the person picked after `/` or `@` in the composer as `references`: `{ "version": 1,
 "items": [...] }`, at most 8, each one of `skill { skillId, source, revision }`, `project { projectId }`,
@@ -1532,8 +1657,7 @@ available, and offers that provider's models in the same picker or keeping the m
 listed as signed in yet, or has no models, is said so with a way to check again. A record of the card — a transcript, a
 search result — draws no picker.
 
-A sign-in itself — from a `/login` card or Settings → AI & Routing — goes through person-only routes, which are not in
-`/openapi.json`: `POST /providers/:id/sign-in { method }` (`oauth` or `api_key`) starts the provider's own sign-in, or
+A sign-in itself — from a `/login` card or Settings → AI & Routing — goes through person-only routes: `POST /providers/:id/sign-in { method }` (`oauth` or `api_key`) starts the provider's own sign-in, or
 answers with the one already running for that provider; `GET /providers/sign-ins/:id` is where it is (a page to open, a
 code, a question, or how it ended); `POST /providers/sign-ins/:id/answer { value }` hands the person's answer to the
 provider without keeping it; `POST /providers/sign-ins/:id/cancel` ends it; and `POST /providers/:id/sign-out` removes a
@@ -1542,11 +1666,13 @@ credential pi stored. `GET /providers/sign-ins` answers `{ "signIns": [...] }`, 
 sign-in where the person left it instead of offering buttons that would resume it unseen; a `/login` card shows each
 one in its newest row only. A sign-in is in memory and is given up after ten minutes without an answer.
 
-`GET /coding-agents` (not in `/openapi.json`) looks for the coding agents this node knows how to run and answers
+`GET /coding-agents` looks for the coding agents this node knows how to run and answers
 `{ posture, isolation, agents: [{ descriptor, state, held? }] }` ([contract](../packages/contracts/src/coding-agents.ts)). `descriptor` is a
 `RuntimeDescriptor`; a trait it marks `unknown` has not been established and must not be offered. `state` is `available`,
 `not-installed`, `not-signed-in`, `unsupported` (installed, but not a version or form the node can run) or `unknown`
-(installed, but it did not answer). The look asks each program for its version and whether it is signed in, starts no
+(installed, but it did not answer: too slow, ended early or failed). Only a version below the minimum or an answer that
+says the request cannot be read makes it `unsupported`. An `unknown` result is not reused, so the next request looks
+again. The look asks each program for its version and whether it is signed in, starts no
 session and reads no sign-in. A node without a task dispatcher answers `503 CODING_AGENTS_UNAVAILABLE`. `posture` is how
 much the next run may touch: `restricted`, `own-copy` (free inside its own copy) or `full-access`. It is the preference
 `execution.codingAgentPosture`, and only the person writes or undoes it. `isolation` says whether this machine can keep a
@@ -1564,7 +1690,7 @@ agent, and `POST /work/{id}/cancel` takes it off before it starts. A question a 
 `POST /tasks/{taskId}/approvals/{approvalId}/decide`; that route now refuses a request marked by a machine surface with
 `403 PERSON_ONLY` as well.
 
-`GET /coding-agents/runs` and `GET /coding-agents/runs/{runId}` (not in `/openapi.json`) show what a run does while it
+`GET /coding-agents/runs` and `GET /coding-agents/runs/{runId}` show what a run does while it
 works and what it came to ([contract](../packages/contracts/src/coding-agent-activity.ts)). Both only read. The listing
 takes `conversationId` and `limit` (default 20, at most 50) and answers `{ runs }`, this node's runs still open first,
 then the latest that ended. A run has `runId`, `taskId`, `conversationId`, `agent { runtimeId, name, version? }`, `mode`
@@ -1603,7 +1729,7 @@ keeps its branch. It refuses with `404 COPY_NOT_FOUND`, or `409` and `COPY_IN_US
 that `digest` was listed with), `COPY_HOLDS_WORK` (something is only there and `discard` is false) or `COPY_NOT_REMOVED`.
 Both `POST` routes are the person's.
 
-The inbox routes are reachable with the same token but are **not** in `/openapi.json` yet and may change: `GET /inbox`
+The inbox routes are in `/openapi.json` and may change: `GET /inbox`
 (what waits on the person, the notices, the notices snoozed for later, the kinds quieted and the versions skipped),
 `GET /inbox/summary`,
 `POST /inbox/read` and `/inbox/unread`, per notice `POST /inbox/notices/:id/<action>` where the action is `dismiss`,
@@ -1627,7 +1753,12 @@ stored as given, not provenance; who answered is the authenticated principal. A 
 also offer operations on the thing itself, each backed by a route: `retry` is `POST /work/:id/retry` (runs failed,
 stopped or interrupted background work once more in the same conversation if the request text was saved), `ask-again` is
 `POST /conversations/:id/questions/:questionId/ask-again` (asks an expired question again as a new one), `update` is
-the ordinary `POST /packages/install` with the version the notice names, and `review-update` opens Settings. A package
+the ordinary `POST /packages/install` with the version the notice names, and `review-update` opens Settings.
+`turn-on-parts` (on a notice whose subject is `{ kind: "package-parts", packageId, version }`) installs the installed
+version again so the facets its install skipped are turned on. It is person-only like `update`, goes through the same
+execution policy, and is unavailable as `package-gone`, `already-on` or `listing-changed`. That notice, and an
+`install-approval` item it raises, carry `newParts`: `{ parts: [{ kind, id, lane }], lane, reach? }`. A package
+
 update notice also carries `reachChange` when the package is installed: what the named version's listing reaches
 compared with the installed manifest, as `{ verdict: "wider" | "narrower" | "unchanged", profile?, gpu?, origins, secrets,
 keyDestinations, browserTokens, connectionScopes, connectionEndpoints }`, each set as `{ added, removed, addedMore?,
@@ -1643,7 +1774,7 @@ listed with `unavailable` (`conversation-gone`, `work-gone`, `package-gone`, `al
 taken now. The shapes are `packages/contracts/src/inbox.ts`; the behaviour is described in
 [system-architecture.md](system-architecture.md) under the inbox.
 
-The theme routes are reachable with the same token but are **not** in `/openapi.json` yet and may change.
+The theme routes are in `/openapi.json` and may change.
 `GET /themes` answers `{ themes, problems, unchecked }`: Clark Default first, then every theme the `themes` facets of
 the installed packages provide, each with its `themeRef` (`package:<package id>#<theme id>`) and its provider (package
 id, version, digest, trust lane and source tier); `problems` names each theme that did not pass validation, and
@@ -1709,7 +1840,7 @@ against this node's themes and refused with a sentence when it cannot be drawn. 
 `POST /inbox/notices/:id/actions/:action` is the one route for a notice's own actions, whoever asks: the inbox panel,
 a typed or spoken sentence, the main and voice agent, MCP's `act_on_notice` and `clarkcant api`. The action is one of
 `mark-read`, `mark-unread`, `dismiss`, `restore`, `snooze`, `unsnooze`, `suppress`, `unsuppress`, `retry`, `update`,
-`skip-version` or `ask-again` (`NOTICE_OPERATION_IDS`), matched as sent: the segment is never percent-decoded, so an
+`skip-version`, `ask-again` or `turn-on-parts` (`NOTICE_OPERATION_IDS`), matched as sent: the segment is never percent-decoded, so an
 encoded name such as `%75pdate` is `400 UNKNOWN_ACTION`, not `update`. The body is `{}`, or carries `until` (an ISO
 instant, for `snooze` only and required there) and `source` (`click`, `chat` or `voice`: how the person asked, recorded
 with the action; a label, not provenance). Apart from `mark-read` and `mark-unread`, the node checks the action against
@@ -1722,7 +1853,7 @@ that is gone, dismissed or another principal's, `409 ACTION_NOT_OFFERED` when th
 when it is listed but cannot be taken now; a client words that reason for its reader, and the English `message` is
 for logs. `restore` is the undo of `dismiss`: it brings back a notice dismissed within the last five minutes
 (`NOTICE_DISMISS_UNDO_WINDOW_MS`), answers `done` for a notice that is not dismissed, and `409 UNDO_EXPIRED` once the
-window has passed. **`update` is person-only**: it installs code and grants what the package asks for, so the
+window has passed. **`update` and `turn-on-parts` are person-only**: they install code and grant what the package asks for, so the
 WebSocket relay, `clarkcant api` and MCP refuse the route with `403 PERSON_ONLY` (`isPersonOnlyRoute`), MCP's
 `act_on_notice` does not offer it, and the node refuses it with the same code when an agent's `act_on_notice` names it.
 The person's own page reaches it from the notice's Update button, or from a spoken request they confirmed. A second
@@ -1732,7 +1863,8 @@ person's execution mode asks before installing; nothing is installed then, and a
 is still pending answers the same `approvalId`. That approval waits in the inbox as an `install-approval` item, where
 the person decides it (below). Otherwise `200` with
 `{ noticeId, action, outcome: "done" }` plus what the action produced (`snoozedUntil`, `workId` with `state` and
-`position`, `version` with `pendingCapabilities` and `deniedCapabilities` for an installed update, `questionId`);
+`position`, `version` with `pendingCapabilities` and `deniedCapabilities` for an installed update or turned-on parts,
+`questionId`);
 `retry` and `ask-again` take the old notice out, so asking twice answers `404` the second time. Every action, refused
 or not, is recorded as an `inbox.notice-action` event with the surface it came from and its result. The per-action
 routes above still answer as before.
@@ -1755,6 +1887,11 @@ carries a path.
 | POST | `/conversations/{id}/widgets/{instanceId}/artifacts/{artifactId}/finalize` | – fixes the bytes after checking them against the declared type |
 | POST | `/conversations/{id}/widgets/{instanceId}/artifacts/{artifactId}/attach` | `{ name? }` – `201 { artifactRef, attachmentRef }` through the attachment pipeline; the person sends it with their next message. `name` is the widget's proposed file name, which the node sanitizes, as it sanitizes the artifact's own name when `name` is absent (a non-string `name` is `400 INVALID_SCHEMA`). The first attach decides the name: attaching the same artifact again returns that attachment, whatever `name` it proposes |
 | DELETE | `/conversations/{id}/widgets/{instanceId}/artifacts/{artifactId}` | – discards a file this instance made, with its bytes unless an attachment or another record still points at them; another's is `403 ARTIFACT_NOT_CREATOR` |
+| GET | `/conversations/{id}/widgets/{instanceId}/draft` | – `{ version, draft?, baseRevision?, savedAt? }`: what was typed into a note or a form and not yet saved. **Person-only** |
+| PUT | `/conversations/{id}/widgets/{instanceId}/draft` | `{ expectedVersion, draft, baseRevision? }`, `draft: null` to drop it; `200 { version }`, or `409 DRAFT_CHANGED` with what is kept now. Only `canvas.note@1` and `canvas.form@1` (`400 DRAFT_UNSUPPORTED`). A form's draft may name `awaitingApproval`, the approval its values were sent to wait on; once that has run, the next read drops the draft. **Person-only** |
+| PUT | `/conversations/{id}/pins/{pinId}/refresh-policy` | `{ refreshPolicy: "on-open" \| "bounded-interval" }` — the person's standing grant to keep a pinned view up to date, and taking it back. **Person-only** |
+| PUT | `/conversations/{id}/pins/{pinId}/display-mode` | `{ displayMode: "compact" \| "expanded" }` — open a pinned view from the shelf, or put it back there. The pin and its refresh grant stay; the node remembers a pin opened from the shelf and marks it `fromShelf` in the timeline |
+| POST | `/conversations/{id}/pins/{pinId}/refresh` | – `{ allowed, nextInMs? }`: whether a pinned view may read itself again now, at most once in 15 minutes per pin; without the grant, `{ allowed: false }`. **Person-only** |
 
 **On a machine surface, the five write routes go through the execution policy.** Create, chunks, finalize, attach and
 discard are a widget's acts. The person's own app calls them as before. When MCP, the WebSocket relay or
@@ -1860,7 +1997,8 @@ unless `CC_BUILTIN_PACKAGES=off`), and the official ClarkCant Marketplace (on un
 `origin: { kind, label }` on each row when the card holds several sources (`kind` is `local-file`,
 `custom-marketplace`, `bundled` or `official-marketplace`), and `sources: [{ kind, label, state, fetchedAt?, reason? }]` for each
 source that did not fully answer (`state` is `stale`, `not-fetched`, `unreachable`, `unsupported` or `unreadable`).
-Each row also carries `sourceId` (`local`, `bundled`, `official` or `custom-<hash>`), which the Install button sends back.
+Each row also carries `sourceId` (`local`, `bundled`, `official` or `custom-<hash>`), which the Install button sends back. A
+custom feed's hash leaves the query of its address out, so changing a token keeps the id.
 `search_directory` takes an optional `packageId` and then lists every version of that package with its details.
 `POST /packages/install` refreshes a remote source once when the listing is missing from the node's copy, answers
 `404 NOT_IN_DIRECTORY` naming any source that did not answer, and `409 DIRECTORY_UNREADABLE` when no source could be
@@ -1878,6 +2016,24 @@ the listing when the person was asked, and `POST /packages/approvals/{id}/decisi
 `409 DIRECTORY_SOURCE_CHANGED` when another source owns it by then. A listing from a marketplace installs through
 exactly the same checks as one from a file.
 
+**Results by package, and what is installed.** A search without `packageId` matches packages rather than versions: at
+most 10 packages, each with its listed versions newest first, within 50 rows. The card shows one row per package and
+source, folds the other versions under it, and reads `GET /packages` to say what this node already has: when the card is
+drawn, after this client changes a package, and when the person comes back to the window, because the node does not push
+package changes. That route gives
+each installed package `listing: { displayName?, listingId, sourceId, update? }` — its name, the id a directory lists it
+under, its source and a newer version from that source that runs here — and each restorable one `displayName` when a
+directory still lists it.
+
+**Adding an installed widget.** `GET /packages/widgets` names each package (`installedAs`, `displayName`, `sourceKind`)
+and marks a frame widget this node is running from it with `placement`: `direct`, or `ask-clark` when it needs a value or
+a service button that only Clark can fill. `POST /packages/widgets/place`
+`{ "conversationId", "widgetId", "packageId", "requestId" }` is the library's **Add to conversation**: the same placement
+as Clark's `place_widget`, written as a message of the node's own. It answers `201 { conversationId, messageId,
+instanceId }`, and `200` with the same answer when the request is repeated; `404 CONVERSATION_NOT_FOUND`;
+`409 WIDGET_CHANGED` when that package is not running the widget, `409 WIDGET_NEEDS_INPUT` or `409 WIDGET_NOT_PLACED`.
+It is person-only.
+
 **Installing a package is person-only.** `POST /packages/install` `{ "packageId", "version" }` is what the app's own
 Install button and a notice's `update` call; no agent tool installs a package from a directory (the package tool lists,
 uninstalls, restores and rolls back), and the WebSocket relay, `clarkcant api` and MCP refuse the route with
@@ -1885,6 +2041,25 @@ uninstalls, restores and rolls back), and the WebSocket relay, `clarkcant api` a
 ([widget dev sessions](#widget-dev-sessions)). It runs only in a turn the person sent. It watches Clark's own widget
 workspace and the folders the person chose themselves ([which folders](#widget-dev-sessions)), and the policy decides
 its installs as Clark's own proposal.
+
+**One holder per widget id, one source per package.** A widget id belongs to one installed package on a node. Install,
+restore and roll back answer `409 WIDGET_ID_TAKEN`, naming both packages, when they would newly claim an id another
+installed package holds; uninstalling that one frees it. Packages installed before this rule may share an id: each can
+still be updated, and the one installed first owns it, so uninstalling that one takes those widgets offline and
+uninstalling the other leaves them running. A widget the node also provides stays the node's: instances the node made
+are drawn by the node, not in a package's frame, and stay when a package declaring that id is uninstalled.
+Installing over an installed package is accepted only from the npm name or git repository its files came from
+(`409 PACKAGE_SOURCE_CHANGED` otherwise, on the direct and the approved path, and again as the generation is activated),
+and both the update check and the installed list offer only that source. A folder on this machine may replace, or be
+replaced by, any source. What a package leaves behind stays with its source too: the widgets an uninstall took offline
+and their state come back to a later install, **Roll back** reaches an earlier version, a service gets its private data
+folder back, a key stored for the package is sent for it and its account connection is used
+([widget development](widget-development.md)), only under the same rule. A folder install in between does not change
+whose any of these is, so the source installed after it gets nothing of another's.
+The generation records the source (`fetchedFrom`); for an older install it is read from the consented plan, and one that
+cannot be placed takes neither npm nor git until it is uninstalled. An older git install from an address holding a
+password or token is matched by that same address; if the credential changed before the first install of the package on
+this version, the node cannot tell that it is the same repository and treats it as another source.
 
 For a package listed by a path on this machine the node copies its files into its package cache
 (`<dataDir>/package-cache/local/<sha256>`) and digests the copy (`digestOfDirectory`, the digest a git or npm fetch
@@ -1909,7 +2084,11 @@ their state. A path whose files cannot be copied is refused with `400 LOCAL_SOUR
 symbolic link, junction or hard link (which the copy refuses rather than follows; on every platform a file replaced by a
 link or another file after it was listed is refused too), or too large to verify (more than 5,000 files, 5,000 folders,
 folders 64 deep or 64 MiB, the bound that keeps a search's digests cheap; the card then carries no `contentDigest` for
-it). A `.git` folder at the root is left out in any letter case. A copy the node cannot write into its own cache (a full
+it, and the refusal names the bound passed). Left out of the copy, the digest and those bounds, in any letter case, is
+what no package of the folder ships: `node_modules` folders anywhere, a `.git` at the root, and the files
+`clark widget publish` writes under `dist/`. A package whose manifest declares a facet that runs code on this node
+(isolation `service` or `trusted-native`) keeps its `node_modules`, since that code loads what the author vendored;
+`node_modules/.bin`, where npm puts links, is left out. A copy the node cannot write into its own cache (a full
 disk, a cache folder it may not write, a rename Windows keeps refusing) is refused with `503 PACKAGE_CACHE_UNAVAILABLE`
 and a reason saying the files were not changed and to try again. These checks run before the execution policy decides,
 so a person whose mode would deny the install still gets the `409`, `400` or `503` rather than `403 POLICY_REFUSED`;
@@ -1930,10 +2109,16 @@ understand its kind. Installing the same running version again joins that instal
 a manifest whose own `hostApi` leaves this node out, and its `409 DECLARED_REACH_MISMATCH` message says when a listed
 reach may count facets the node could not read.
 
+`skills`, `prompts`, `setup`, `driver` and `voice` facets are installed and then not loaded. `GET /packages` names the
+ones a package has as `notLoaded` (for example `["skills", "prompts"]`), and the `install-approval` inbox item carries
+the same field; both leave it out when every part loads.
+
 When the person's execution mode asks before installing, it answers `202` with
 `{ "code": "APPROVAL_REQUIRED", "approvalId" }` and installs nothing. The question then waits in `GET /inbox` under
 `waiting` as `{ "kind": "install-approval", approvalId, packageId, version, displayName, riskTier, permissions,
-description, operationDigest, requestedAt, expiresAt, reach?, reachChange?, unreadFields? }`: `permissions` is what the listing says the package asks for,
+description, operationDigest, requestedAt, expiresAt, directorySource?, reach?, reachChange?, unreadFields?,
+notLoaded? }`: `directorySource` (`{ id, kind, label }`) is the source that lists the artifact, which the question is
+bound to, `permissions` is what the listing says the package asks for,
 `reach` what it reaches outside its sandbox, `reachChange` (for an update of an installed package) what that version
 adds to or drops from the installed one's reach, in the same shape as on the update notice, `unreadFields`
 (`{ count, names }`) the fields the listing carries that this node does not read and dropped, counted in full and named only as plain identifier paths, at most 8 (the same
@@ -1971,6 +2156,7 @@ and shown in the conversation in the production widget frame. Shapes are `widget
 | `POST /widget-dev/sessions` `{ "root", "conversationId"?, "widgetId"? }` | Start watching `root` (an absolute path on the node). Answers `201` with the session once its first build ran and was activated as far as the policy allows. With `conversationId`, the widget is placed there (pinned open) once a generation runs. Starting a folder that has a stopped session picks that session up again. |
 | `GET /widget-dev/sessions` | `{ sessions: [...] }`. |
 | `GET /widget-dev/sessions/:id` | One session: `latest` (newest good build), `running` (the generation the node runs), `activation` (`active`, `awaiting-approval` with `approvalId`, `refused` with `code` and `message`, or `none`), `lastBuild` (with `diagnostics` when it failed), `showingLastKnownGood`, `placed`, and for a stopped session `stopReason` (`requested`, `watch-failed`, `folder-gone`, `capacity` or `root-refused`, which may carry `stopCode`; see below). Reading changes nothing: it neither builds, installs nor follows an answer. The session follows an answer from the inbox on its own within about two seconds. |
+| `GET /widget-dev/sessions/:id/fixtures` | `{ generation?, fixtures: [{ id, props }] }`: the fixtures of the running build, `default` first, for a preview of the widget's states. `generation` is absent and the list empty when nothing runs. Reading changes nothing. |
 | `DELETE /widget-dev/sessions/:id` | Stop watching (`stopReason: "requested"`). The running generation stays installed and keeps rendering where it was placed. |
 | `POST /widget-dev/sessions/:id/rebuild` | Build the folder now. `409 SESSION_STOPPED` for a stopped session. |
 | `POST /widget-dev/sessions/:id/place` `{ "conversationId", "widgetId"? }` | Place the running widget in a conversation. |
@@ -2076,7 +2262,8 @@ Each generation is named by the content digest of its files, copied into the pac
 alone (`<dataDir>/widget-dev/sessions.json`). No index, npm or Marketplace is involved, and nothing is published.
 
 **What is built.** A `node_modules` folder at the root is left out of the digest, the copy and the watch, in any letter
-case, as `.git` is. Built output such as `dist` is kept. A build whose files cannot be taken fails with a diagnostic
+case, as `.git` is. The files `clark widget publish` writes under `dist/` are left out of the digest and the copy too, as
+are deeper `node_modules` folders unless the package declares a service or native facet. Other built output in `dist` is kept. A build whose files cannot be taken fails with a diagnostic
 code, and the running generation stays:
 
 - `FILES_TOO_LARGE`: the folder holds more than 5,000 files or 64 MiB. It stays refused until files are removed.
@@ -2221,6 +2408,11 @@ write) with the state and revision the node holds now. A `sequence` without the 
 `400 INVALID_SCHEMA`; any other binding is `400 UNSUPPORTED_ACTION`, and any other `variant` value is
 `400 INVALID_SCHEMA`. See [widget development §8.11](widget-development.md#811-media-widgets-and-semantic-state).
 
+An optional `framePress` (a string of at most 64 characters) names the press the node's own page saw the person make inside the frame that draws the widget. Calls sent with the same name stand on one press, and one press lets one call that changes something run without asking. It is read only from a request with the page's composer mark; from any other caller, and when it is absent, a call to a binding a frame draws is decided as made with no press ([widgets and extensions §8.2](widgets-and-extensions.md#82-a-call-from-a-frames-script)). It has no effect on a widget the host draws.
+
+A note's Save is the `note.save` view operation with input `{ body, baseRevision }`, where `baseRevision` is the saved
+revision the words were typed over. One older than the note's own answers `409 NOTE_CHANGED` and saves nothing.
+
 An ordinary invocation that called a service capability answers `200 { outcome: "done", output, structuredContent? }`
 beside the fields above. `output` is the service's text, as before. `structuredContent` is additive and optional: the
 JSON object the service returned as its MCP `structuredContent`, when the node kept it. The node drops it, and says why
@@ -2249,7 +2441,7 @@ ways (`readNodeView` and `readNodeViewList` in `packages/contracts/src/node-view
 
 | Answer | Read | What stays strict, and what the app says |
 |---|---|---|
-| `GET /inbox`: the answer, each notice and each snoozed notice | tolerant | Each waiting item stays strict and is left out and counted when it does not read, as before. A notice's `subject`, `actions`, `reachChange` and `unreadFields` stay strict; a notice they refuse is left out and counted. The inbox says the node is newer and that some of what it said is not shown. |
+| `GET /inbox`: the answer, each notice and each snoozed notice | tolerant | Each waiting item stays strict and is left out and counted when it does not read, as before. A notice's `subject`, `actions`, `reachChange`, `unreadFields` and `newParts` stay strict; a notice they refuse is left out and counted. The inbox says the node is newer and that some of what it said is not shown. |
 | `GET /inbox/summary` | tolerant | Both counts. Not said in the header mark; the inbox it opens says it. |
 | `POST /inbox/notices/{id}/actions/{action}` | tolerant | `action`, `outcome` and `state`. Not said that the node is newer when only a field is left out. A refusal says the node answered but the app can't read what it did; for an update, it says to check the inbox, where an install that waits for approval shows. |
 | `POST /effects/{id}/reconcile` | tolerant | `outcome` and `settled`. Not said when only a field is left out. A refusal says the node recorded the answer but the app can't read the rest of its reply. |
@@ -2289,17 +2481,28 @@ inside a strict object, or change the answer in a way older apps refuse.
 top-level field there whose name speaks of binding state, so adding either needs a review. The check goes by field
 names, so it catches the usual mistake rather than proving there is none.
 
+## Skill revisions
+
+Skills kept under versions, for the node's owner. Changes are person-only: MCP, the WebSocket relay and `clarkcant api` can only read. `/skills`, `clarkcant skills` and this route act on the same records.
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| GET | `/skill-revisions` | `{ skills }`: the revision in use, any trial, the revision last undone and the candidates with the reach each adds. |
+| POST | `/skill-revisions` | `{ action, skillName, … }` with `action` one of `track`, `propose` (`content`), `evaluate` (`revisionId`, `suite`), `try` and `promote` (`revisionId`, `consentedReach`), `stop-trial`, `rollback`, `report-failure`. Answers `{ skill, revisionId?, verdict? }`, or 409 with the reason. |
+
+A suite is `{ suiteId, cases: [{ caseId, input, checks: [{ kind: "includes" | "excludes", text }] }] }` with 3 to 50 cases. `evaluate` makes two model calls per case and answers when they finish; an emergency stop ends it. Each skill lists `evaluationSpend` (`tokens`, `costUsd`).
+
 ## MCP
 
-`POST /mcp` implements the Streamable HTTP transport with JSON answers (protocol `2025-06-18`, also `2025-03-26` and
+`POST /mcp` implements the Streamable HTTP transport, answering with JSON except for progress (below) (protocol `2025-06-18`, also `2025-03-26` and
 `2024-11-05`). `GET /mcp` answers `405`: the server never speaks first. Methods: `initialize`, `ping`, `tools/list`,
-`tools/call`; notifications get a bare `202`. `initialize` names the server `clarkcant` with the Clark version as its
+`tools/call`, `resources/list`, `resources/templates/list`, `resources/read`; notifications get a bare `202`. `initialize` names the server `clarkcant` with the Clark version as its
 `serverInfo.version` ([one Clark version](releases.md#one-clark-version)), and when the node connects to a package's MCP
 service it introduces itself the same way in `clientInfo`.
 
 | Tool | Arguments | Route it calls |
 |---|---|---|
-| `ask_clark` | `text`, `conversationId?`, `title?` | `POST /conversations` (when needed), `POST /conversations/{id}/messages` |
+| `ask_clark` | `text`, `conversationId?`, `title?`, `attachmentIds?`, `references?` | `POST /conversations` (when needed), `POST /conversations/{id}/messages` or `/messages/stream` |
 | `list_conversations` | – | `GET /conversations` |
 | `create_conversation` | `title?` | `POST /conversations` |
 | `read_conversation` | `conversationId`, `after?` | `GET /conversations/{id}/timeline` |
@@ -2308,7 +2511,25 @@ service it introduces itself the same way in `clientInfo`.
 | `stop_all_work` | – | `POST /stop` |
 | `node_status` | – | `GET /node` |
 | `read_inbox` | – | `GET /inbox` |
-| `act_on_notice` | `noticeId`, `action`, `until?` | `POST /inbox/notices/{noticeId}/actions/{action}` |
+| `act_on_notice` | `noticeId`, `action`, `snoozeHours?` or `until?` | `POST /inbox/notices/{noticeId}/actions/{action}` |
+| `list_work` | `conversationId?`, `includeFinished?` | `GET /work` |
+| `stop_work` | `workId` | `POST /work/{workId}/cancel` |
+| `list_automations` | – | `GET /automations` |
+| `search_history` | `query`, `conversationId?`, `limit?` | `POST /search/sessions` |
+
+A snooze takes `snoozeHours` (1 to 720) or `until`, not both; with neither it lasts one hour. Clark's own
+`act_on_notice` tool takes the same two.
+
+`attachmentIds` (at most 8) name files already uploaded with `POST /attachments`, so they need a `conversationId`.
+
+**Progress.** A single `tools/call` of `ask_clark` that carries `_meta.progressToken` and accepts `text/event-stream` is
+answered as a stream: `notifications/progress` messages (sent to Clark, the reply's text as it is written, the tools
+running), then the result. `clarkcant mcp` passes them on line by line.
+
+**Resources** are read-only and reach nothing the token cannot already read over HTTP. `resources/list` offers
+`clarkcant://memory`, one `clarkcant://conversations/{id}` transcript per conversation (the newest page) and the
+library's `clarkcant://artifacts/{id}` and `clarkcant://attachments/{id}` files. A file over 256 KiB is refused with the
+HTTP route that serves it. There are no subscriptions.
 
 `read_conversation` without `after` reads the newest page (`window=latest`), so a question Clark is waiting on is in it
 however long the conversation is. Its `structuredContent.cursor` is the page's `window.toSequence`: a message sequence,
@@ -2325,7 +2546,8 @@ raised), choosing which of two clashing edits a scene keeps
 wrote in favour of its own), pointing at code in their editor (a `code-symbol` on `POST /workspace/references`; an AI client
 could otherwise choose what "fix this function" changes), deciding a package capability, installing a package (`POST /packages/install`, or a widget dev session's
 `POST /widget-dev/sessions`, `/rebuild` and `/place`) or deciding an install the
-person's execution mode asked about, writing or undoing a setting that widens what Clark may do (listed below), opening or removing a copy one worked in (every write under `/coding-agents`), confirming an app intent, reporting what the page did with an action the agent asked for, reporting what a widget's frame did with an action Clark asked it to perform (`POST /app-intents/widget-perform/{performId}`), trusting a paired peer,
+person's execution mode asked about, adding an installed package's widget from the library
+(`POST /packages/widgets/place`; a machine surface asks Clark, which has `place_widget`), writing or undoing a setting that widens what Clark may do (listed below), opening or removing a copy one worked in (every write under `/coding-agents`), confirming an app intent, reporting what the page did with an action the agent asked for, reporting what a widget's frame did with an action Clark asked it to perform (`POST /app-intents/widget-perform/{performId}`), trusting a paired peer,
 issuing a grant, asking for a browser token for a frame
 (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; only the host chrome that mounted the frame asks, and a
 machine client would be asking for a credential to keep), publishing a product report (`POST /feedback/reports/{reportId}/publish`; filing to GitHub on the person's behalf is
@@ -2337,7 +2559,9 @@ removing a credential also forgets the description stored beside it; listing nam
 (`POST /effects/{effectId}/reconcile`; an AI client that could say "that push landed" could clear its own task's
 uncertainty and then report its own success). Exporting a table as a CSV file
 (`POST /conversations/{id}/widgets/{instanceId}/export`) is refused on the same relays too: the file is written for
-the person who is looking at the table, not handed to a machine client. Saving a widget's artifact
+the person who is looking at the table, not handed to a machine client. Reading or writing what is typed into a note or a
+form and not yet saved (`GET` and `PUT /conversations/{id}/widgets/{instanceId}/draft`) is refused too: unsent words are
+the person's until they save or send them. Saving a widget's artifact
 (`POST /artifacts/{artifactId}/export`) and handing a widget a file the person picked
 (`POST /conversations/{id}/widgets/{instanceId}/artifacts/pick`) are refused the same way. What is held back is the
 act, not the data: saving is the person choosing to keep a file, and a machine client can still read a finalized
@@ -2360,8 +2584,10 @@ directly with the node token and does not say what it is cannot be told from the
 A refusal says which surface refused and why. Its body is `{ "code": "PERSON_ONLY", "surface", "message" }`, where
 `surface` is `relay`, `mcp` or `cli-api` and `message` names that surface and the refused method and path (for
 example "the WebSocket relay refused DELETE /credentials/typesafe: storing or removing a stored credential is the
-person's decision ..."); `clarkcant api` prints the same message. A credential route refused on the HTTP gateway because
-the request was marked by a machine surface gets the same body. Clients that match on `code` keep working.
+person's decision ..."); `clarkcant api` prints the same message. The HTTP gateway refuses every one of these routes the
+same way when a request carries a machine surface's mark (`x-clarkcant-surface: mcp`, `relay` or `cli-api`), whichever
+client sent it. A notice's `update` action answers with its own `PERSON_ONLY` message and is written to the audit with
+the surface that asked. Clients that match on `code` keep working.
 
 **A package service's own MCP connection.** The node is the MCP client of each package service it runs over stdio.
 When the service's `tools` facet declares `egress`, the node's `initialize` request offers
@@ -2413,6 +2639,11 @@ stdio, for clients that launch a process (the bridge reads the token from `~/.cl
 - A refused request (`INVALID_FRAME`, `TOO_MANY_REQUESTS`) gets an `error` frame carrying its `id` instead of a
   `response`; that frame is the last one for the `id`.
 - A route that answers with bytes (attachments, images) returns `415 USE_HTTP`.
+- `{ "type": "subscribe", "after": "<cursor>" }` starts the [node's event stream](#what-changed-the-nodes-event-stream):
+  `subscribed { v, resumed, cursor }`, then `node-event { cursor, data }` with the same data as `GET /events`, until
+  `{ "type": "unsubscribe" }` (answered `unsubscribed`) or the socket closes. It holds none of the 16 request places. A
+  `request` frame for `/events` gets `USE_SUBSCRIBE`. A subscribed socket is also sent `{ "type": "keepalive" }`
+  every 15 s.
 - `ping` → `pong`. No auth within 10 s, or a wrong token: an `error` frame and close code `4401`.
 
 ## CLI
@@ -2426,12 +2657,20 @@ with `node apps/cli/src/main.ts` or `pnpm clarkcant`.
 | `clarkcant ask "<text>" [-c <conversationId>]` | streams the answer to stdout; the conversation id goes to stderr |
 | `clarkcant status` | node label, URL, model |
 | `clarkcant status --private` | closes the data directory of a node on this machine to the computer's other accounts, without asking a node ([other accounts](installation.md#other-accounts-on-the-same-computer)) |
-| `clarkcant conversations` / `new [title]` / `read <id>` | conversations |
-| `clarkcant stop` | emergency stop |
+| `clarkcant conversations` / `new [title]` | list conversations, or start one |
+| `clarkcant read <id> [--window latest\|oldest] [--after <n>] [--before <n>] [--limit <n>]` | one page of a conversation, the newest unless another is asked for |
+| `clarkcant inbox` | what waits for you, and the notices; approvals are decided in the app |
+| `clarkcant capabilities [words] [--limit n]` | what is already here that could help with those words |
+| `clarkcant improvements` | what keeps going wrong and what might help |
+| `clarkcant skills [list\|track\|propose\|evaluate\|try\|promote\|stop-trial\|rollback\|report-failure]` | versions of a skill; changes are person-only |
+| `clarkcant work [--all] [-c <id>]` / `work stop <workId>` | background work, or stop one piece of it |
+| `clarkcant answer <conversationId> <questionId> [text] [--option <id>]... [--yes \| --no]` | answers a question Clark asked, recorded as given by a program. Refused, with nothing sent, in a shell Clark started |
+| `clarkcant stop` | emergency stop; new automations and tasks wait until resumed |
+| `clarkcant resume` | sends nothing: only the person resumes, in the app |
 | `clarkcant api <METHOD> <path> [jsonBody]` | any route except a person's decision or installing a package |
 | `clarkcant mcp` | MCP over stdio |
 | `clarkcant discover` | the discovery document |
-| `clarkcant web code [--label <name>] [--origin <url>]` | a link and a code that sign one browser in, once, within 10 minutes |
+| `clarkcant web code [--label <name>] [--origin <url>]` | a link and a code that sign one browser in, once, within 10 minutes. The person's only: refused, with nothing sent, in a shell Clark started ([details](installation.md#signing-browsers-in-and-out)) |
 | `clarkcant web sessions` | the browsers signed in |
 | `clarkcant web revoke <id>` / `--all` | sign one browser out, or every one |
 | `clarkcant backup [--to <folder>]` / `list` / `check <name>` / `restore <name>` | copies a node's data directory, also while it runs; lists, checks and puts back copies ([backing up](installation.md#backing-up-and-restoring)) |

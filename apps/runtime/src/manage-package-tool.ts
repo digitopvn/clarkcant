@@ -1,4 +1,4 @@
-import { type TurnOrigin, nowInstant } from "@clarkcant/contracts";
+import { type TurnOrigin, nowInstant, unloadedFacetKinds } from "@clarkcant/contracts";
 import { listInstalledPackages, listRestorablePackages } from "@clarkcant/core";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 
@@ -11,7 +11,11 @@ import {
   requestPackageInstructions,
 } from "./application/package-instructions.ts";
 import type { PackageChange, PackageChangeOutcome } from "./application/package-lifecycle.ts";
+import { readNodeDirectory } from "./application/widget-dev-store.ts";
 import type { PackageConnectionBroker } from "./package-connections.ts";
+import { newPartsOf } from "./package-new-parts.ts";
+import { installedManifest } from "./package-resources.ts";
+import { refused } from "./tool-outcome.ts";
 
 /**
  * Uninstalling, restoring and rolling back a package from the conversation.
@@ -97,11 +101,31 @@ function describeList(deps: PackageInstallDeps): string {
   const installed = listInstalledPackages(core);
   const restorable = listRestorablePackages(core);
   const approvals = listPendingCapabilityApprovals(deps);
+  const index = readNodeDirectory(deps.runtime.dataDir);
+  // Parts an install left out that this node understands now: offered in the inbox, turned on by the person only.
+  const newParts = installed.flatMap((entry) => {
+    const parts = newPartsOf(deps.runtime, entry.packageId, index);
+    return parts.state === "offered"
+      ? [`${entry.packageId} ${entry.version}: ${parts.view.parts.map((part) => `${part.kind} (${part.lane})`).join(", ")}`]
+      : [];
+  });
   const lines = [
+    ...(newParts.length === 0
+      ? []
+      : [
+          `Có phần mới người dùng có thể bật từ thông báo trong hộp thư (nút “Bật phần mới”; công cụ này không bật được): ${newParts.join("; ")}.`,
+        ]),
     installed.length === 0
       ? "Chưa cài gói nào."
       : `Đang cài: ${installed
-          .map((entry) => `${entry.packageId} ${entry.version}${entry.previousVersion === undefined ? "" : ` (có thể quay về ${entry.previousVersion})`}`)
+          .map((entry) => {
+            const manifest = installedManifest(entry, deps.runtime.dataDir, index);
+            const notLoaded = manifest === "unreadable" ? [] : unloadedFacetKinds(manifest.facets.map((facet) => facet.kind));
+            return (
+              `${entry.packageId} ${entry.version}${entry.previousVersion === undefined ? "" : ` (có thể quay về ${entry.previousVersion})`}` +
+              (notLoaded.length === 0 ? "" : ` (chưa được nạp: ${notLoaded.join(", ")})`)
+            );
+          })
           .join("; ")}.`,
     ...(restorable.length === 0
       ? []
@@ -149,7 +173,7 @@ export function createManagePackageTool(deps: ManagePackageToolDeps): ToolDefini
     execute: async (params: Record<string, unknown>): Promise<{ text: string; hostCard?: Record<string, unknown> }> => {
       const action = typeof params.action === "string" ? params.action : "";
       if (!(ACTIONS as readonly string[]).includes(action)) {
-        return { text: `"${action}" không phải hành động hợp lệ; dùng ${ACTIONS.join(", ")}.` };
+        return refused("UNKNOWN_ACTION", `"${action}" is not an action here; use ${ACTIONS.join(", ")}.`, "Call with one of the listed actions.");
       }
       const instructions = deps.instructions?.();
       if (action === "list") {
@@ -158,12 +182,12 @@ export function createManagePackageTool(deps: ManagePackageToolDeps): ToolDefini
         return { text: extra === "" ? list : `${list} ${extra}` };
       }
       const packageId = typeof params.packageId === "string" ? params.packageId.trim() : "";
-      if (packageId === "") return { text: "Cần packageId; gọi action list để lấy đúng id." };
+      if (packageId === "") return refused("PACKAGE_ID_REQUIRED", "This needs a packageId.", "Call with action list for the exact id.");
       const origin = deps.origin?.();
       if (action === "enable_instructions" || action === "disable_instructions") {
-        if (instructions === undefined) return { text: "Clark không bật hướng dẫn từ gói." };
+        if (instructions === undefined) return refused("PACKAGE_INSTRUCTIONS_OFF", "Clark has package instructions turned off.", "Tell the user package instructions are off.");
         const project = typeof params.project === "string" ? params.project.trim() : "";
-        if (project === "") return { text: "Cần project: đường dẫn tuyệt đối của thư mục dự án." };
+        if (project === "") return refused("PROJECT_REQUIRED", "This needs project: the absolute path of the project folder.", "Call again with an absolute project path.");
         const outcome = requestPackageInstructions(instructions, {
           packageId,
           project,

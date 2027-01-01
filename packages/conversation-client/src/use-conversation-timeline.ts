@@ -3,6 +3,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { TIMELINE_PAGE_MAX_INSTANCES } from "@clarkcant/contracts";
 
 import { GatewayError, type GatewayClient, type ResolvedDataset, type SnapshotPresentationResponse, type Timeline } from "./api.ts";
+import { viewChanges } from "./canvas/view-changes.ts";
 import { capturedCompositionData, compositionPictures } from "./composition/composition-view.ts";
 import { composedImageRefs } from "./mini-app-surface.tsx";
 import { mergeTimeline, olderPageCursor } from "./timeline-window.ts";
@@ -11,6 +12,8 @@ import { useHostObjectUrls } from "./use-image-urls.ts";
 import type { ObjectUrls } from "./use-object-urls.ts";
 
 const NONE_ELSEWHERE: readonly string[] = [];
+const REFRESH_RETRY_MS = 2_000;
+const REFRESH_RETRY_MAX_MS = 8_000;
 
 /** How a view other than the transcript reads the conversation. */
 export interface TimelineReach {
@@ -123,6 +126,11 @@ export function useConversationTimeline(
   const [olderFailed, setOlderFailed] = useState(false);
   const olderInFlight = useRef(false);
 
+  /* Each view's history is read as it arrives, so a change nobody made by hand here still has its place in the order. */
+  useEffect(() => {
+    if (timeline !== undefined) viewChanges.observe(timeline.conversationId, timeline.instances, timeline.metadata?.updatedAt);
+  }, [timeline]);
+
   const replaceTimeline = useCallback((next: Timeline | undefined) => {
     held.current = next;
     setTimeline(next);
@@ -164,13 +172,24 @@ export function useConversationTimeline(
    * conversation from disagreeing until someone reloads the page. It reads the newest page, which merges into the held
    * window instead of replacing it.
    */
+  const refreshRetry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(refreshRetry.current), []);
   const refreshTimeline = useCallback((): void => {
     if (conversationId === undefined) return;
-    void readNewest(conversationId)
-      .then((loaded) => {
-        if (shownConversation.current === conversationId) applyTimeline(loaded);
-      })
-      .catch(() => undefined);
+    clearTimeout(refreshRetry.current);
+    const read = (wait: number): void => {
+      void readNewest(conversationId)
+        .then((loaded) => {
+          if (shownConversation.current === conversationId) applyTimeline(loaded);
+        })
+        .catch(() => {
+          // What was written is told once, so a read that fails is tried again a few times rather than left.
+          if (wait <= REFRESH_RETRY_MAX_MS && shownConversation.current === conversationId) {
+            refreshRetry.current = setTimeout(() => read(wait * 2), wait);
+          }
+        });
+    };
+    read(REFRESH_RETRY_MS);
   }, [applyTimeline, conversationId, readNewest]);
 
   /**

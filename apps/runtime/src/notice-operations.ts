@@ -1,18 +1,20 @@
 import {
   type Instant,
+  type MachineSurface,
   type Notice,
   type NoticeActionUnavailable,
   type NoticeOperationId,
   type NoticeOperationResponse,
   type NoticeOperationSource,
   type Principal,
+  MACHINE_SURFACES,
   NOTICE_SNOOZE_MAX_MS,
-  NOTICE_UPDATE_PERSON_ONLY_MESSAGE,
   isNoticeOperation,
   isPersonOnlyNoticeOperation,
   isReconcileAction,
   noticeActionIdSchema,
   noticeSuppressionKey,
+  personOnlyNoticeMessage,
 } from "@clarkcant/contracts";
 import {
   type Database,
@@ -32,7 +34,7 @@ import {
 } from "@clarkcant/storage";
 
 import { installPackage, packageInstallDepsOf } from "./application/package-install.ts";
-import { noticeActionsFor } from "./notice-actions.ts";
+import { noticeActionContext, noticeActionsFor } from "./notice-actions.ts";
 import { askExpiredQuestionAgain, retryBackgroundWork } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
 
@@ -65,14 +67,14 @@ export type NoticeOperationServices = Pick<NodeServices, "runtime" | "conductor"
 
 /**
  * Who asked. `click`, `chat` and `voice` are the person's own page, as it labels itself; `agent` and `voice-agent` are the
- * models' `act_on_notice`; `mcp` and `relay` are the machine surfaces that reach the route in process and say so; `api`
- * is any other HTTP caller that gave no label. Only the in-process surfaces are known for certain — a label a request
- * carries is recorded, never trusted — so the only thing decided from this is to refuse more, never to allow more.
+ * models' `act_on_notice`; `mcp`, `relay` and `cli-api` are the machine surfaces that mark their requests; `api` is any
+ * other HTTP caller that gave no label. A label a request carries is recorded, never trusted, so the only thing decided
+ * from this is to refuse more, never to allow more.
  */
-export type NoticeOperationSurface = NoticeOperationSource | "agent" | "voice-agent" | "mcp" | "relay" | "api";
+export type NoticeOperationSurface = NoticeOperationSource | MachineSurface | "agent" | "voice-agent" | "api";
 
 /** The surfaces that are never the person deciding: an agent, or a machine surface the node knows it is serving. */
-const NOT_THE_PERSON: ReadonlySet<NoticeOperationSurface> = new Set(["agent", "voice-agent", "mcp", "relay"]);
+const NOT_THE_PERSON: ReadonlySet<NoticeOperationSurface> = new Set(["agent", "voice-agent", ...MACHINE_SURFACES]);
 
 export interface NoticeOperationInput {
   noticeId: string;
@@ -242,7 +244,7 @@ async function carryOutNoticeOperation(
   const action: NoticeOperationId = asked;
   if (isPersonOnlyNoticeOperation(action) && NOT_THE_PERSON.has(input.surface)) {
     // Refused before the notice is read, the same answer the person-only route gives a machine surface.
-    return { ok: false, status: 403, code: "PERSON_ONLY", message: NOTICE_UPDATE_PERSON_ONLY_MESSAGE };
+    return { ok: false, status: 403, code: "PERSON_ONLY", message: personOnlyNoticeMessage(action) };
   }
 
   const now = at();
@@ -256,7 +258,12 @@ async function carryOutNoticeOperation(
 
   // Read and unread are attention state and always true to ask for: marking a read notice read changes nothing.
   if (action !== "mark-read" && action !== "mark-unread") {
-    const offered = noticeActionsFor(db, principalId, notice, { nodeId: identity.nodeId, now }).find((entry) => entry.id === action);
+    const offered = noticeActionsFor(db, principalId, notice, noticeActionContext(
+      { db, nodeId: identity.nodeId, dataDir: services.runtime.dataDir },
+      now,
+    )).find(
+      (entry) => entry.id === action,
+    );
     if (offered === undefined) {
       return { ok: false, status: 409, code: "ACTION_NOT_OFFERED", message: `${action} is not something that can be done to this notice now` };
     }
@@ -333,21 +340,29 @@ async function carryOutNoticeOperation(
       if (!retried.ok) return { ok: false, status: retried.status, code: retried.code, message: retried.message };
       return done({ workId: retried.workId, state: retried.state, ...(retried.position === undefined ? {} : { position: retried.position }) });
     }
-    case "update": {
+    case "update":
+    case "turn-on-parts": {
       const subject = notice.subject;
-      if (subject?.kind !== "package" || subject.version === undefined) return notOffered(action);
+      // Both install through the same path; turning on parts installs the version that is already installed.
+      const turnOnParts = action === "turn-on-parts";
+      if (subject?.kind !== (turnOnParts ? "package-parts" : "package")) return notOffered(action);
+      if ((subject.kind !== "package" && subject.kind !== "package-parts") || subject.version === undefined) return notOffered(action);
       let inFlight = updatesInFlight.get(db);
       if (inFlight === undefined) {
         inFlight = new Set();
         updatesInFlight.set(db, inFlight);
       }
       if (inFlight.has(notice.noticeId)) {
-        return { ok: false, status: 409, code: "ACTION_IN_PROGRESS", message: "this update is already being installed" };
+        return { ok: false, status: 409, code: "ACTION_IN_PROGRESS", message: "this is already being installed" };
       }
       inFlight.add(notice.noticeId);
       try {
         // The ordinary install, so every check an install makes applies, and an approval it needs stays the person's.
-        const installed = await installPackage(packageInstallDepsOf(services), { packageId: subject.packageId, version: subject.version });
+        const installed = await installPackage(
+          packageInstallDepsOf(services),
+          { packageId: subject.packageId, version: subject.version },
+          turnOnParts ? { turnOnParts: true } : {},
+        );
         if (installed.kind === "refused") {
           return { ok: false, status: httpStatusOf(installed.status), code: installed.code, message: installed.message };
         }

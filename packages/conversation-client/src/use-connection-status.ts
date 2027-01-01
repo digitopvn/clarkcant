@@ -27,9 +27,15 @@ export function useConnectionStatus(client: GatewayClient): ConnectionView {
 
   useEffect(() => {
     const visibility = typeof document === "undefined" ? undefined : documentVisibility(document);
+    let state: ConnectionStatus["state"] = "connecting";
     const current = watchConnection({
       check: (signal) => client.health({ signal }),
-      onChange: setStatus,
+      onChange: (next) => {
+        const back = state === "offline" && next.state === "ready";
+        state = next.state;
+        setStatus(next);
+        if (back) client.noteReconnected();
+      },
       now: () => Date.now(),
       setTimer: (run, ms) => setTimeout(run, ms),
       clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
@@ -38,7 +44,12 @@ export function useConnectionStatus(client: GatewayClient): ConnectionView {
     watch.current = current;
     const network = ["offline", "online"] as const;
     for (const event of network) window.addEventListener(event, current.doubt);
+    // Only a node thought ready is doubted: while it is known to be away the backoff already asks.
+    const stopListening = client.onRequestLost(() => {
+      if (state === "ready") current.doubt();
+    });
     return () => {
+      stopListening();
       for (const event of network) window.removeEventListener(event, current.doubt);
       current.stop();
       if (watch.current === current) watch.current = undefined;

@@ -24,6 +24,7 @@ import {
   questionsFor,
   readAmount,
   readableColumns,
+  rowLabel,
   startCompositionDocument,
   writeAmount,
 } from "../src/index.ts";
@@ -577,5 +578,106 @@ describe("a chart of rows put into groups", () => {
     expect(chart.rows).toEqual([{ label: "Food", Amount: 650, Tip: 50 }, { label: "Travel", Amount: 90, Tip: 0 }]);
     expect(chart.props).toMatchObject({ series: ["Amount", "Tip"], unit: "₫" });
     expect(draw({ fields: ["amount", "tip"] }).rows?.[0]).toEqual({ label: "Rice", Amount: 200, Tip: 5 });
+  });
+});
+
+describe("what a person reads about rows they added and rows a control hides", () => {
+  const books: CompositionDataSpec = {
+    tables: [{ key: "books", label: "Books", origin: "assumed", columns: [{ key: "name", label: "Name", type: "text" }, { key: "pages", label: "Pages", type: "number" }], roles: { label: "name" } }],
+  };
+  const searched = { state: { words: { type: "string" as const, initial: "" } }, on: [], feed: [{ sectionId: "list", op: "query" as const, key: "words" }] };
+  const part = { sectionId: "list", definitionId: "canvas.table@1", props: {}, rows: { tables: ["books"] } };
+  const opened = start(books, { books: [{ id: "b1", name: "Số đỏ", pages: 250 }] });
+  const derivedOf = (document: CompositionDocument) => deriveTables(currentDataSpec(books, document), document.tables);
+  const drawn = (words: string) => projectPart(part, derivedOf(opened), searched, { words }, "en");
+
+  it("says that no row matches, and goes on calling sample rows sample rows", () => {
+    expect(drawn("")).toMatchObject({ shown: 1, example: true });
+    expect(drawn("").noMatch).toBeUndefined();
+    expect(drawn("zzz")).toMatchObject({ rows: [], shown: 0, noMatch: true, example: true });
+    expect(partText(part, derivedOf(opened), searched, { words: "zzz" }, "en", 500)).toBe("no rows match");
+    expect(partText(part, derivedOf(opened), searched, { words: "zzz" }, "vi", 500)).toBe("không có dòng nào khớp");
+  });
+
+  it("does not say a filter hid anything when the table has no rows at all", () => {
+    const none = projectPart(part, derivedOf(start(books, { books: [] })), searched, { words: "zzz" }, "en");
+    expect(none.noMatch).toBeUndefined();
+    expect(none.example).toBeUndefined();
+  });
+
+  it("calls a row the person added by a plain name until they give it one, and keeps its own name for the node", () => {
+    const added = edit(opened, { kind: "add", table: "books", cells: { pages: 10 } }, editContext(books));
+    const [table] = derivedOf(added);
+    const row = table?.rows.find((entry) => entry.id === "n1");
+    if (table === undefined || row === undefined) throw new Error("the row was not added");
+    expect([rowLabel(table.spec, row, undefined, "en"), rowLabel(table.spec, row, undefined, "vi"), rowLabel(table.spec, row)]).toEqual(["New item 1", "Mục mới 1", "n1"]);
+    const named = edit(added, { kind: "set", table: "books", row: "n1", cells: { name: "Dune" } }, editContext(books));
+    expect(rowLabel(table.spec, derivedOf(named)[0]!.rows[1]!, undefined, "en")).toBe("Dune");
+  });
+
+  it("calls a row from data that has no id and no name by its place, and a row with its own id by that", () => {
+    const [table] = derivedOf(start(books, { books: [{ name: "Số đỏ", pages: 250 }, { name: "", pages: 10 }] }));
+    const unnamed = table?.rows[1];
+    if (table === undefined || unnamed === undefined) throw new Error("the rows were not read");
+    expect([rowLabel(table.spec, unnamed, undefined, "en"), rowLabel(table.spec, unnamed, undefined, "vi")]).toEqual(["Row 2", "Dòng 2"]);
+
+    const coded: CompositionDataSpec = {
+      tables: [{ key: "rooms", label: "Rooms", origin: "assumed", rowId: "code", columns: [{ key: "code", label: "Code", type: "text" }, { key: "name", label: "Name", type: "text" }], roles: { label: "name" } }],
+    };
+    const [rooms] = deriveTables(coded, start(coded, { rooms: [{ code: "r7", name: "" }] }).tables);
+    if (rooms?.rows[0] === undefined) throw new Error("the room was not read");
+    expect(rowLabel(rooms.spec, rooms.rows[0], undefined, "en")).toBe("r7");
+  });
+});
+
+describe("the key other rows know a row by", () => {
+  const stock: CompositionDataSpec = {
+    tables: [
+      { key: "items", label: "Items", origin: "user", rowId: "code", roles: { label: "name" }, columns: [{ key: "code", label: "Code", type: "text" }, { key: "name", label: "Name", type: "text" }, { key: "price", label: "Price", type: "number" }] },
+      { key: "orders", label: "Orders", origin: "user", columns: [{ key: "item", label: "Item", type: "text" }, { key: "count", label: "Count", type: "number" }], follows: [{ table: "items", by: "item", fields: ["price"], label: "Price changed" }] },
+    ],
+  };
+  const rows = { items: [{ code: "A1", name: "Tea", price: 2 }], orders: [{ item: "A1", count: 3 }] };
+  const context = editContext(stock);
+  const ids = (document: CompositionDocument, key: string) => (document.tables[key] ?? []).map((row) => row.id);
+
+  it("is the one a new row is given with", () => {
+    const added = edit(start(stock, rows), { kind: "add", table: "items", cells: { code: "B2", name: "Coffee" } }, context);
+    expect(ids(added, "items")).toEqual(["A1", "B2"]);
+    expect(added.tables.items?.[1]?.cells.code).toBe("B2");
+    const taken = applyCompositionEdit(added, { kind: "add", table: "items", cells: { code: "B2" } }, context);
+    expect(taken).toEqual({ ok: false, problem: '"Items" already has a row "B2"' });
+  });
+
+  it("can be given once to a row that has none, and what pointed at the row follows it", () => {
+    let document = edit(start(stock, rows), { kind: "add", table: "items", cells: {} }, context);
+    document = edit(document, { kind: "add", table: "orders", cells: { item: "n1", count: 1 } }, context);
+    const named = edit(document, { kind: "set", table: "items", row: "n1", cells: { code: "B2" } }, context);
+    expect(ids(named, "items")).toEqual(["A1", "B2"]);
+    expect(named.tables.orders?.map((row) => row.cells.item)).toEqual(["A1", "B2"]);
+    expect(table(named, "orders", stock).rows.flatMap((row) => row.stale)).toEqual([]);
+
+    const again = applyCompositionEdit(named, { kind: "set", table: "items", row: "B2", cells: { code: "C3" } }, context);
+    expect(again.ok ? "" : again.problem).toContain("so it stays");
+    const undone = applyCompositionOperation(named, "data.undo", {}, context);
+    if (!undone.ok) throw new Error(undone.problem);
+    expect(undone.document.tables).toEqual(document.tables);
+  });
+
+  it("is refused when another row already has it", () => {
+    const added = edit(start(stock, rows), { kind: "add", table: "items", cells: {} }, context);
+    const taken = applyCompositionEdit(added, { kind: "set", table: "items", row: "n1", cells: { code: "A1" } }, context);
+    expect(taken).toEqual({ ok: false, problem: '"Items" already has a row "A1"' });
+  });
+});
+
+describe("a number too large to hold digit for digit", () => {
+  it("is refused instead of being kept rounded, whoever writes it", () => {
+    for (const by of ["person", "agent"] as const) {
+      const outcome = applyCompositionEdit(start(), { kind: "set", table: "scenes", row: "s1", cells: { rate: Number("99999999999999999999") } }, editContext(FILM, { by }));
+      expect(outcome.ok ? "" : outcome.problem).toContain("too large to keep exactly");
+    }
+    const largest = edit(start(), { kind: "set", table: "scenes", row: "s1", cells: { rate: Number.MAX_SAFE_INTEGER } });
+    expect(largest.tables.scenes?.[0]?.cells.rate).toBe(Number.MAX_SAFE_INTEGER);
   });
 });

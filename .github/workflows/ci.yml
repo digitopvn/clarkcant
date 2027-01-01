@@ -189,6 +189,16 @@ jobs:
           'false'
         run: pnpm run test
 
+      # A node run as root hands its services an unprivileged user, so the folder it gives each one changes owner. Only
+      # root can make another account's files, so these specs run once more as root, against the same engine.
+      - name: Service folders on a node run as root
+        if: >-
+          runner.os == 'Linux' && (steps.scope.outcome != 'success' ||
+          steps.scope.outputs.full != 'false')
+        run: >-
+          sudo env "PATH=$PATH" "HOME=$HOME" CC_EXPECT_ROOT_NODE=1 "$(command -v node)" node_modules/vitest/vitest.mjs run
+          apps/runtime/test/service-data-owner.spec.ts apps/runtime/test/service-container-engine.spec.ts
+
       # The release rules live in an isolated pnpm project (tools/release) with
       # its own lockfile, so the root install does not reach them. Testing them
       # here, inside this job, keeps a rule change from merging untested

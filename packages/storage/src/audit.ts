@@ -10,7 +10,7 @@ import type { Database } from "./db.ts";
  * transcript would be a second copy of everything the rest of this design works to keep out of one place. A secret
  * that appears in the audit is a secret that has leaked, so nothing here ever takes a value.
  *
- * Append-only in practice: nothing in this module updates or deletes a row, and `listAuditEvents` is the only reader.
+ * Append-only in practice: nothing in this module updates or deletes a row. `listAuditEvents` and `approvalRan` read it.
  */
 
 /**
@@ -137,4 +137,13 @@ export function listAuditEvents(
     // A value this build does not know is left out rather than shown as someone it is not.
     ...(turnOriginSchema.safeParse(row.origin).success ? { origin: row.origin as TurnOrigin } : {}),
   }));
+}
+
+/** Whether what an approval covered was run to the end: the line written when it ran says `done`. */
+export function approvalRan(db: Database, principalId: string, approvalId: string): boolean {
+  return (
+    db
+      .prepare("SELECT 1 FROM audit_log WHERE principal_id = ? AND ref = ? AND kind = 'approval' AND outcome = 'done' LIMIT 1")
+      .get(principalId, approvalId) !== undefined
+  );
 }

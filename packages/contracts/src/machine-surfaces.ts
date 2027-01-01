@@ -48,6 +48,11 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   const verb = method.toUpperCase();
   const segments = (path.split("?")[0] ?? "").split("/").filter((segment) => segment !== "");
   const [first, second, third, fourth, fifth, sixth] = segments;
+  // POST /stop/resume: letting work start again after an emergency stop. A program may stop everything, never undo it.
+  if (verb === "POST" && first === "stop" && second === "resume") return true;
+  // POST /automations/:id/state: the person's own buttons. An agent changes an automation through its tool, which the
+  // execution policy and audit see.
+  if (verb === "POST" && first === "automations") return true;
   // Private comparisons and draft previews belong to the person.
   if (verb === "POST" && first === "tasks" && (third === "diff-status" || third === "selected-patch" || third === "review-selected-patch" || third === "readme-review" || third === "readme-preview" || third === "readme-undo") && segments.length === 3) return true;
   // The line of a diff a person points at, and what they then said about it: "this line" acts on what only they may set.
@@ -88,6 +93,9 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   // POST /coding-agents/copies/:id/remove and /open: a copy can hold the only version of what an agent wrote, and throwing
   // that away is the person's choice. Which copies there are, and what is only in them, stays readable.
   if (first === "coding-agents") return verb !== "GET";
+  // Every write under /skill-revisions: which words a skill gives a model, how it was evaluated and whether it is
+  // trusted. A program that could write it could rewrite its own instructions. Reading stays reachable.
+  if (first === "skill-revisions") return verb !== "GET";
   // Every write under /saved-tools, and the file one is exported to: what a tool keeps of the data it was made with, which
   // new data goes into it and what of this node it may read are the person's to decide, one opening at a time. A machine
   // surface can list the tools and read one; Clark opens the panel through an app intent and the person does the rest.
@@ -102,6 +110,12 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   // PUT and DELETE /peers/:id/allowance: what another machine may do on this one. An AI client that could write it could
   // let a machine in, or shut out one the person counts on. Reading it stays reachable.
   if (first === "peers" && third === "allowance") return verb !== "GET";
+  // GET and PUT /conversations/:id/widgets/:instanceId/draft: words the person typed into a note or a form and has not
+  // saved or sent. An AI client reads what they saved, never what they are still writing, and writes no words for them.
+  if (first === "conversations" && third === "widgets" && fifth === "draft" && segments.length === 5) return true;
+  // PUT /conversations/:id/pins/:pinId/refresh-policy and POST .../refresh: keeping a pinned view up to date is a
+  // standing grant only the person gives, and each allowed read spends that grant's budget. Pinning itself stays open.
+  if (first === "conversations" && third === "pins" && (fifth === "refresh-policy" || fifth === "refresh")) return true;
   if (verb !== "POST") return false;
   switch (segments.length) {
     case 1:
@@ -146,7 +160,10 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
         (first === "packages" && third === "connection") ||
         // POST /packages/instructions/turn-off: the person's Turn off in Settings, one pair at a time. A machine surface
         // that wants a package's instructions off asks Clark, whose `manage_package` the execution policy decides.
-        (first === "packages" && second === "instructions" && third === "turn-off")
+        (first === "packages" && second === "instructions" && third === "turn-off") ||
+        // POST /packages/widgets/place: the person's Add to conversation in the widget library. A machine surface that
+        // wants a widget placed asks Clark, whose `place_widget` puts it in Clark's own reply.
+        (first === "packages" && second === "widgets" && third === "place")
       );
     case 4:
       // POST /feedback/reports/:id/publish: filing a report on GitHub with the person's token, only on the person's own
@@ -162,6 +179,9 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
       // POST /conversations/:id/approvals/:approvalId/decide (a card) and
       // POST /tasks/:id/approvals/:approvalId/decide (an approval a running task raised, which has no card)
       if ((first === "conversations" || first === "tasks") && third === "approvals" && fifth === "decide") return true;
+      // POST /conversations/:id/messages/:messageId/retry-with-model: the recovery button on a refused message. It sends
+      // the person's own words again, to a model they pick by pressing it.
+      if (first === "conversations" && third === "messages" && fifth === "retry-with-model") return true;
       // POST /conversations/:id/widgets/:instanceId/export: a table's rows written to a file for the person to
       // download. A machine surface reads the conversation instead; a whole dataset handed over as a file is not a read
       // an AI client should be able to make on the person's behalf.
@@ -170,8 +190,9 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
       // looking at. Only the host chrome that mounted the frame asks for one; a machine surface would be asking for a
       // credential to keep.
       if (first === "conversations" && third === "widgets" && fifth === "browser-tokens") return true;
-      // POST /inbox/notices/:id/actions/update: installing the version an update notice names.
-      return first === "inbox" && second === "notices" && fourth === "actions" && fifth === "update";
+      // POST /inbox/notices/:id/actions/update or turn-on-parts: installing the version an update notice names, or
+      // turning on the parts an install left out.
+      return first === "inbox" && second === "notices" && fourth === "actions" && (fifth === "update" || fifth === "turn-on-parts");
     case 6:
       // POST /workspace/scenes/:sceneId/conflicts/:conflictId/resolve: which of two people's words stay on the scene.
       if (first === "workspace" && second === "scenes" && fourth === "conflicts" && sixth === "resolve") return true;
@@ -187,7 +208,7 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
 export const PERSON_ONLY_REFUSAL = Object.freeze({
   code: "PERSON_ONLY",
   message:
-    "approvals, grants, trust, pairing machines and letting one work here, running a task on another machine, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, the execution policy and every other setting that widens what Clark may do, removing a copy a coding agent worked in, writing, changing or bringing back what Clark remembers, storing or removing a stored credential, which of two edits stays on a workspace scene, which code in their editor their next words mean, which of their screens they talk to, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
+    "approvals, grants, trust, pairing machines and letting one work here, running a task on another machine, file exports, what is typed into a widget and not yet saved, widget browser tokens, deleting conversations, installing packages and updates, sending a refused message again on another model, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, the execution policy and every other setting that widens what Clark may do, removing a copy a coding agent worked in, writing, changing or bringing back what Clark remembers, storing or removing a stored credential, which of two edits stays on a workspace scene, which code in their editor their next words mean, which of their screens they talk to, which version of a skill is in use, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
 });
 
 /** How each machine surface is named in a refusal, so the caller knows which one turned the request away. */
@@ -273,3 +294,12 @@ export function policyGatedWidgetArtifactWrite(method: string, path: string): Wi
       return undefined;
   }
 }
+
+/**
+ * Set on every shell and agent process the node starts for a model to drive, and inherited by what they start.
+ *
+ * It only ever makes a command do less (`clarkcant web code` sends nothing when it finds it), so faking it gains nothing.
+ * A process can remove it, so it is not a boundary against one that means to: a process that can read the node's token
+ * can call the node without the CLI.
+ */
+export const AGENT_SHELL_VARIABLE = "CLARKCANT_AGENT_SHELL";

@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { connectStdio, JSON_RPC_SERVER_BUSY, MAX_SERVER_REQUESTS, McpServerRequestError } from "../src/stdio.ts";
+import { connectStdio, JSON_RPC_SERVER_BUSY, MAX_SERVER_REQUESTS, McpMessageTooLarge, McpServerRequestError } from "../src/stdio.ts";
 import type { StdioMcpTransport, StdioMcpTransportOptions } from "../src/stdio.ts";
 import { normalizeMcpTool, toolSetDigest } from "../src/index.ts";
 
@@ -200,6 +200,27 @@ describe("failure modes each settle", () => {
     await expect(transport.listTools()).rejects.toThrow(/longer than 4 MB/);
     expect(reasons).toHaveLength(1);
     expect(reasons[0]?.message).toMatch(/longer than 4 MB and was stopped/);
+    expect(transport.running).toBe(false);
+  });
+
+  it("loses only an answer too long for a resource read, keeping the server and its tools", async () => {
+    const reasons: Error[] = [];
+    const transport = await connect("resources", 20_000, (reason) => reasons.push(reason));
+    const size = 5 * 1024 * 1024;
+    await expect(transport.readResource(`ui://app/${String(size)}/ascii`, { maxMessageChars: 6 * 1024 * 1024 })).resolves.toMatchObject({
+      contents: [{ uri: `ui://app/${String(size)}/ascii` }],
+    });
+    // Longer than the read takes, and longer still written as escapes: read past and dropped, the id found at its end.
+    for (const uri of [`ui://app/${String(size)}/escaped`, `ui://app/${String(14 * 1024 * 1024)}/ascii`]) {
+      await expect(transport.readResource(uri, { maxMessageChars: 6 * 1024 * 1024 })).rejects.toBeInstanceOf(McpMessageTooLarge);
+    }
+    await expect(transport.callTool("echo", { text: "still here" })).resolves.toMatchObject({ content: "still here" });
+    expect(reasons).toEqual([]);
+  });
+
+  it("still stops a server whose oversize answer belongs to anything else", async () => {
+    const transport = await connect("resources", 20_000);
+    await expect(transport.callTool("echo", { text: "x".repeat(5 * 1024 * 1024) })).rejects.toThrow(/longer than 4 MB/);
     expect(transport.running).toBe(false);
   });
 

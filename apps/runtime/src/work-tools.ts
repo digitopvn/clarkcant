@@ -1,6 +1,7 @@
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 
 import { nodeWork, type WorkSupervisor, type WorkView } from "./work-supervisor.ts";
+import { refused } from "./tool-outcome.ts";
 
 /**
  * "What is running" and "stop that", as tools the main agent can call.
@@ -116,10 +117,10 @@ export function createWorkTools(input: {
           if (candidates.length > 0) {
             return { text: ["Ask which job to cancel. No stop was requested.", ...candidates.map(describe)].join("\n") };
           }
-          return { text: "No active jobs to cancel here. No stop was requested. An exact workId is required to stop a job." };
+          return refused("NO_ACTIVE_WORK", "No active jobs to cancel here. No stop was requested. An exact workId is required to stop a job.", "Tell the user nothing is running here.");
         }
         if (work.list({ includeFinished: true }).some((view) => view.workId === workId && view.kind === "terminal")) {
-          return { text: `${workId} is a terminal; the user closes it from its card.` };
+          return refused("TERMINAL_NOT_STOPPABLE", `${workId} is a terminal; the user closes it from its card. No stop was requested.`, "Ask the user to close it from the card.");
         }
         const outcome = work.cancel(workId);
         switch (outcome) {
@@ -132,11 +133,11 @@ export function createWorkTools(input: {
           case "already-ended":
             return { text: `${workId} had already ended; nothing was stopped.` };
           case "failed":
-            return { text: `Could not confirm a stop request for ${workId}. Check its status with list_work.` };
+            return refused("STOP_UNCONFIRMED", `Could not confirm a stop request for ${workId}.`, "Check its status with list_work before saying anything about it.", true);
           case "ambiguous":
-            return { text: `More than one job has the id ${workId}. No stop was requested. Ask which job to cancel.` };
+            return refused("AMBIGUOUS_WORK", `More than one job has the id ${workId}. No stop was requested.`, "Ask the user which job to cancel.");
           case "unknown":
-            return { text: `No running work on this machine has the id ${workId}; call list_work to see the current ids. ${ELSEWHERE}` };
+            return refused("UNKNOWN_WORK", `No running work on this machine has the id ${workId}; call list_work to see the current ids. ${ELSEWHERE}`, "Call list_work to see the current ids.");
         }
       },
     },

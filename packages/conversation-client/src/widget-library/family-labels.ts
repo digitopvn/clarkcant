@@ -26,6 +26,7 @@ const FAMILY_KEYS: Record<string, MessageKey> = {
   media: "widgets.family.media",
   metrics: "widgets.family.metrics",
   note: "widgets.family.note",
+  packages: "widgets.family.packages",
   picks: "widgets.family.picks",
   search: "widgets.family.search",
   sketch: "widgets.family.sketch",

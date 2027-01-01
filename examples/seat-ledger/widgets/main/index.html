@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Seat Ledger · Sổ chỗ</title>
+  <link rel="stylesheet" href="./main.css">
+</head>
+<body>
+  <p id="loading" role="status">Opening Seat Ledger… · Đang mở Sổ chỗ…</p>
+  <main id="ledger" hidden>
+    <header>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v7M4 12h16v5H4zM6 17v4m12-4v4"/></svg>
+      <h1></h1>
+      <button type="button" data-seat-undo>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5 3 11l6 6M4 11h11a6 6 0 0 1 6 6v2"/></svg>
+        <span data-label="undo"></span>
+      </button>
+    </header>
+    <section class="summary" hidden>
+      <div><strong data-seat-total></strong><span data-label="open"></span></div>
+      <p id="occupancy"></p>
+      <progress id="usage"></progress>
+    </section>
+    <p id="empty" data-label="empty"></p>
+    <form novalidate>
+      <label><span data-label="name"></span><input id="class-name" maxlength="56" required autocomplete="off"></label>
+      <label><span data-label="capacity"></span><input id="capacity" type="number" inputmode="numeric" min="1" max="9999" required></label>
+      <label><span data-label="booked"></span><input id="booked" type="number" inputmode="numeric" min="0" max="9999" value="0" required></label>
+      <button data-seat-add data-label="add" type="button"></button>
+    </form>
+    <p data-seat-status><span role="status" aria-atomic="true"></span><span role="alert" aria-atomic="true"></span></p>
+    <ul></ul>
+  </main>
+  <template id="row">
+    <li data-seat-row>
+      <div class="info"><strong data-seat-name></strong><span data-seat-remaining></span></div>
+      <div class="stepper">
+        <button data-seat-minus type="button">−</button>
+        <span class="count"><b data-seat-booked></b><span class="limit"></span></span>
+        <button data-seat-plus type="button">+</button>
+      </div>
+      <button type="button" data-seat-remove>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>
+      </button>
+    </li>
+  </template>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

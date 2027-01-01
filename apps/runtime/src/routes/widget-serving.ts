@@ -5,6 +5,7 @@ import type { DirectoryEntry } from "@clarkcant/contracts";
 import {
   activeGenerations,
   installedDirectoryEntries,
+  installedSource,
   notInstalledAsListedMessage,
   readPackage,
   readPackageFile,
@@ -15,7 +16,9 @@ import {
 import type { Database } from "@clarkcant/storage";
 
 import { type GatewayRequest, type GatewayResponse, fail } from "./http.ts";
+import { serveMcpAppDocument } from "../application/mcp-app.ts";
 import { readNodeDirectory } from "../application/widget-dev-store.ts";
+import type { ServiceHost } from "../service-host.ts";
 
 /**
  * A package's files, reached through a frame grant.
@@ -29,9 +32,66 @@ export interface WidgetServingRouteDeps {
   request: GatewayRequest;
   segments: string[];
   /** The grant that was presented and verified, or `undefined` when none was. */
-  grant: { packageId: string; version: string } | undefined;
+  grant: { instanceId: string; packageId: string; version: string } | undefined;
+  /** Where an MCP app's document comes from: the running service of the package that answered the call. */
+  serviceHost?: ServiceHost | undefined;
   /** Where the node keeps what it installed: a local package is served from the snapshot its generation records. */
   runtime: { db: Database; identity: { nodeId: string }; dataDir: string };
+}
+
+/** Whether the answer is shown to a person: the frame's own document, rather than a script or a file it loads. */
+function asksForPage(request: GatewayRequest, path: string): boolean {
+  const destination = request.headers["sec-fetch-dest"];
+  if (destination !== undefined) return destination === "iframe" || destination === "document";
+  return /\.html?$/i.test(path);
+}
+
+const escapeHtml = (value: string): string =>
+  value.replace(/[&<>"']/g, (character) => `&#${String(character.charCodeAt(0))};`);
+
+/**
+ * What a frame shows when the package does not hold its page. The frame is where the person looks, and a JSON error
+ * there says nothing they can act on, so it says what happened, what is kept and what to do, in both languages.
+ */
+function missingPage(path: string): GatewayResponse {
+  const configured = resolveFrameAncestors(process.env["CC_APP_ORIGIN"]);
+  const file = `<code>${escapeHtml(path)}</code>`;
+  const page = `<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Widget thiếu tệp / Widget file missing</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { margin: 0; padding: 12px; font: 14px/1.5 system-ui, sans-serif; background: #fff; color: #18181b; overflow-wrap: anywhere; }
+      @media (prefers-color-scheme: dark) { body { background: #1f1f23; color: #f4f4f5; } }
+      p { margin: 0 0 8px; }
+    </style>
+  </head>
+  <body>
+    <p><strong>Widget này không mở được vì gói của nó thiếu tệp ${file}.</strong></p>
+    <p>Dữ liệu đã lưu vẫn còn. Hãy cài một phiên bản khác của gói, hoặc báo cho tác giả gói.</p>
+    <div lang="en">
+      <p><strong>This widget cannot open: its package is missing the file ${file}.</strong></p>
+      <p>What was saved is kept. Install another version of the package, or tell its author.</p>
+    </div>
+  </body>
+</html>
+`;
+  return {
+    status: 404,
+    body: null,
+    binary: {
+      bytes: Buffer.from(page, "utf8"),
+      contentType: "text/html; charset=utf-8",
+      // Not kept, so a repaired package is seen at the next load.
+      cache: "no-store",
+      headers: {
+        "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; sandbox; frame-ancestors ${configured.ok ? configured.sources : "'self'"}`,
+      },
+    },
+  };
 }
 
 /**
@@ -43,6 +103,17 @@ export function handleWidgetServingRoutes(deps: WidgetServingRouteDeps): Gateway
   if (grant === undefined) return undefined;
   if (!(request.method === "GET" && segments.length >= 3 && segments[0] === "frame")) return undefined;
 
+  // An MCP app view reads its server's app document, never the package's files, so it is answered before the directory.
+  const ancestors = resolveFrameAncestors(process.env["CC_APP_ORIGIN"]);
+  const appDocument = serveMcpAppDocument({
+    db: deps.runtime.db,
+    serviceHost: deps.serviceHost,
+    grant,
+    path: segments.slice(2).join("/"),
+    frameAncestors: ancestors.ok ? ancestors.sources : "'self'",
+  });
+  if (appDocument !== undefined) return appDocument;
+
   const index = readNodeDirectory(deps.runtime.dataDir);
   if (index.kind !== "configured") {
     return fail(409, index.kind === "not-configured" ? "NO_DIRECTORY" : "DIRECTORY_UNREADABLE", index.reason);
@@ -52,11 +123,9 @@ export function handleWidgetServingRoutes(deps: WidgetServingRouteDeps): Gateway
    * listing that no longer names what that generation installed is withheld rather than read from the path, and is
    * refused the way the files route refuses it.
    */
-  const installed = installedDirectoryEntries(
-    index.entries,
-    activeGenerations({ db: deps.runtime.db, nodeId: deps.runtime.identity.nodeId }),
-    join(deps.runtime.dataDir, "package-cache"),
-  );
+  const generations = activeGenerations({ db: deps.runtime.db, nodeId: deps.runtime.identity.nodeId });
+  const cacheRoot = join(deps.runtime.dataDir, "package-cache");
+  const installed = installedDirectoryEntries(index.entries, generations, cacheRoot);
   const names = (candidate: DirectoryEntry) => candidate.packageId === grant.packageId && candidate.version === grant.version;
   const entry = installed.entries.find(names);
   if (entry === undefined) {
@@ -65,8 +134,25 @@ export function handleWidgetServingRoutes(deps: WidgetServingRouteDeps): Gateway
     }
     return fail(404, "NOT_IN_DIRECTORY", "the package this grant names is no longer in the directory");
   }
-  const file = readPackageFile({ entry, relativePath: segments.slice(2).join("/") });
+  /*
+   * A git or npm listing is served from the node's fetched copy, and only when that copy is what the active generation
+   * installed. A local listing with a snapshot was resolved above; one installed without a snapshot is checked too.
+   */
+  let served = entry;
+  const localPath = entry.source.kind === "local" ? entry.source.path : undefined;
+  const generation = generations.find((candidate) => candidate.packageId === entry.packageId || candidate.packageId === localPath);
+  if (entry.source.kind !== "local" && generation === undefined) {
+    return fail(409, "NOT_INSTALLED", `${grant.packageId}@${grant.version} is not installed on this node`);
+  }
+  if (generation !== undefined && generation.snapshotDigest === undefined) {
+    const source = installedSource(entry, cacheRoot, generation);
+    if (source === undefined) return fail(409, "NOT_INSTALLED", notInstalledAsListedMessage(grant.packageId, grant.version));
+    served = { ...entry, source };
+  }
+  const relativePath = segments.slice(2).join("/");
+  const file = readPackageFile({ entry: served, relativePath });
   if (!file.ok) {
+    if (file.code === "FILE_NOT_FOUND" && asksForPage(request, relativePath)) return missingPage(relativePath);
     return fail(
       file.code === "FILE_NOT_FOUND" ? 404 : file.code === "FILE_OUTSIDE_PACKAGE" ? 403 : 409,
       file.code,
@@ -82,9 +168,9 @@ export function handleWidgetServingRoutes(deps: WidgetServingRouteDeps): Gateway
     const nonce = randomUUID().replaceAll("-", "");
     // Same rule as the bearer-authenticated package route: `connect-src` reflects what this package's own
     // manifest declared, not the frame grant's request. `readPackageFile` above only succeeds for a
-    // `kind: "local"` entry, so `entry.source` is a local source by the time this line runs.
+    // `kind: "local"` entry, so `served.source` is a local source by the time this line runs.
     const allowedOrigins =
-      entry.source.kind === "local" ? (readPackage(entry.source.path).manifest.permissions?.networkOrigins ?? []) : [];
+      served.source.kind === "local" ? (readPackage(served.source.path).manifest.permissions?.networkOrigins ?? []) : [];
     const document = widgetDocument({
       html: file.bytes.toString("utf8"),
       nonce,

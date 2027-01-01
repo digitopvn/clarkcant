@@ -507,7 +507,7 @@ export const IMPLEMENTATION_STATUS: readonly ImplementationStatusEntry[] = [
     ],
     externalGate: {
       reason:
-        "no container engine on any host here, so the process profile is what runs and the virtual-desktop profile's container containment has no test behind it",
+        "no container engine on any host here, so only process profiles run and a profile that asks for container or VM containment, such as virtual-desktop, is refused",
     },
   },
   {
@@ -645,10 +645,11 @@ export const IMPLEMENTATION_STATUS: readonly ImplementationStatusEntry[] = [
     evidenceTests: [
       { file: "examples/note-widget/test/editor.spec.ts", test: "persists on approve and clears the unsaved flag" },
       { file: "examples/note-widget/test/editor.spec.ts", test: "shows the committed text when another surface holds the draft" },
+      { file: "packages/widget-cli/test/note-frame-real-browser.e2e.spec.ts", test: "keeps a draft while typing, and changes the note only when the person saves" },
     ],
     externalGate: {
       reason:
-        "the manifest and the draft lifecycle exist; the isolated build that would produce a shippable bundle for the example does not",
+        "the package installs and its frame keeps a draft and saves over widget state; the node's draft store, which editor.ts drives, has no bridge message a frame can send",
     },
   },
   {
@@ -673,6 +674,22 @@ export const IMPLEMENTATION_STATUS: readonly ImplementationStatusEntry[] = [
     },
   },
   {
+    capabilityId: "runtime.mcp-apps-host",
+    summary: "The MCP Apps host: a package service's ui:// app, sandboxed, calling only its own tools through the widget gate.",
+    status: "partial",
+    owningPackage: "@clarkcant/runtime",
+    phase: "P1",
+    evidenceTests: [
+      { file: `${RUNTIME}/mcp-app-host.spec.ts`, test: "asks the person before a call the policy asks about, and runs nothing until they answer" },
+      { file: "packages/widget-host/test/mcp-app-session.spec.ts", test: "refuses every other method by name and drops other notifications" },
+      { file: `${WEB_E2E}/mcp-app.spec.ts`, test: "an MCP app shows its tool's result, calls its own tool, and is kept inside its sandbox" },
+    ],
+    externalGate: {
+      reason:
+        "frame and base-uri domains, device permissions, a dedicated domain, fullscreen and picture-in-picture, resource reads from the app, ui/message and model context updates are refused or not sent",
+    },
+  },
+  {
     capabilityId: "example.mcp-app-fixture",
     summary: "MCP App fixture: the codec path a host brokers, and the requests a widget must not be able to make.",
     status: "partial",
@@ -684,7 +701,7 @@ export const IMPLEMENTATION_STATUS: readonly ImplementationStatusEntry[] = [
     ],
     externalGate: {
       reason:
-        "there is no reference MCP Apps host in this repository, so the fixture UI has never run against one, and it is not presented as a vendor integration",
+        "the fixture speaks its own codec rather than the MCP Apps protocol, so it has never run against the node's MCP Apps host, and it is not presented as a vendor integration",
     },
   },
   {

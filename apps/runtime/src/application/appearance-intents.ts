@@ -64,7 +64,7 @@ export function checkThemeChoice(
       ok: false,
       say: en
         ? "I could not read the list of themes, so I have not changed the appearance."
-        : "Máy này chưa đọc được danh sách chủ đề, nên tôi chưa đổi giao diện.",
+        : "Máy này chưa đọc được danh sách chủ đề, nên tui chưa đổi giao diện.",
     };
   }
   const spoken = asked.trim().toLowerCase().replace(/[-_.]+/g, " ");
@@ -78,7 +78,7 @@ export function checkThemeChoice(
       ok: false,
       say: en
         ? `The theme “${shown}” cannot be used here, so I have not changed the appearance. Themes available: ${availableNames(registry)}.`
-        : `Chủ đề “${shown}” chưa dùng được trên máy này, nên tôi chưa đổi giao diện. Các chủ đề đang có: ${availableNames(registry)}.`,
+        : `Chủ đề “${shown}” chưa dùng được trên máy này, nên tui chưa đổi giao diện. Các chủ đề đang có: ${availableNames(registry)}.`,
     };
   }
   const name = registry.themes.find((theme) => theme.themeRef === themeRef)?.displayName ?? CLARK_NAME;

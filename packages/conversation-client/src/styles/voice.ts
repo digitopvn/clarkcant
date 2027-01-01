@@ -16,7 +16,12 @@ export const VOICE_CSS = `
  * something — a decorative equaliser would be a picture of a microphone, which is exactly what the
  * disabled button it replaces was.
  */
-.cc-voice-scrim { position: fixed; inset: 0; z-index: 66; background: var(--cc-canvas); }
+/*
+ * Starts below the desktop's title strip: the window is frameless, so its minimize, close and compact buttons are
+ * the only ones there are, and a voice screen over them would leave no way to press them. Zero in a browser. The
+ * compact window's own rule, in the later panels layer, takes the whole window back.
+ */
+.cc-voice-scrim { position: fixed; inset: var(--cc-desktop-chrome-height, 0px) 0 0; z-index: 66; background: var(--cc-canvas); }
 /*
  * Collapsed.
  *
@@ -231,6 +236,7 @@ export const VOICE_CSS = `
   left: calc(50% + (var(--cc-safe-left) - var(--cc-safe-right)) / 2); transform: translate(-50%, -50%);
   width: min(var(--cc-modal-width), calc(100vw - 32px - var(--cc-safe-left) - var(--cc-safe-right)));
   max-height: calc(100vh - 64px - var(--cc-safe-top) - var(--cc-safe-bottom));
+  max-height: calc(100dvh - 64px - var(--cc-safe-top) - var(--cc-safe-bottom));
   display: flex; flex-direction: column;
   /* Glass is translucent and blurred here and nowhere else: one fixed surface over its scrim, so the blur is paid once. */
   background: var(--cc-modal-fill, var(--cc-elevated));

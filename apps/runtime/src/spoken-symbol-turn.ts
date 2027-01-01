@@ -148,7 +148,7 @@ export function spokenSymbolTurn(
       const en = preferredAppIntentLocale(services.conductor, services.runtime.identity.ownerPrincipalId) === "en";
       if (ambiguous) return { text: en
         ? "I heard more than one branch. Repeat the edit with just one branch. No work started."
-        : "Mình nghe thấy nhiều tên nhánh. Hãy nói lại yêu cầu sửa với đúng một nhánh. Chưa chạy tác vụ." };
+        : "Tui nghe thấy nhiều tên nhánh. Hãy nói lại yêu cầu sửa với đúng một nhánh. Chưa chạy tác vụ." };
       const unclear = { text: voiceProject ? voiceProjectRetry(en) : en
         ? "I couldn't verify the spellings. Repeat the edit with one approved Git project and its exact branch. No work started."
         : "Chưa xác minh được các cách viết. Hãy nói lại yêu cầu với tên một dự án Git được phép và tên nhánh chính xác. Chưa chạy tác vụ." };

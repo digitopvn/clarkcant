@@ -64,9 +64,10 @@ export function withoutParts(recipe: SavedToolRecipe, gone: ReadonlySet<string>)
   };
   const inputs = left.inputs.filter((input) => sectionsReading(left, input.inputId).length > 0);
   const read = new Set(inputs.map((input) => input.inputId));
-  const { sample, ...rest } = left;
+  const { sample, kept, ...rest } = left;
   const samples = sample?.inputs.filter(({ inputId }) => read.has(inputId)) ?? [];
-  return { ...rest, inputs, ...(samples.length === 0 ? {} : { sample: { inputs: samples } }) };
+  const shown = kept?.filter(({ sectionId }) => present.has(sectionId)) ?? [];
+  return { ...rest, inputs, ...(samples.length === 0 ? {} : { sample: { inputs: samples } }), ...(shown.length === 0 ? {} : { kept: shown }) };
 }
 
 /** Every data name in a value replaced by what it stands for here, wherever a part keeps one. */

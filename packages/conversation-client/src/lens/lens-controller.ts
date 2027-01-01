@@ -1,4 +1,4 @@
-import { readRegionRef, regionRef, sayNumbers, type AppIntent, type AppIntentKind, type TurnLens } from "@clarkcant/contracts";
+import { randomUuid, readRegionRef, regionRef, sayNumbers, type AppIntent, type AppIntentKind, type TurnLens } from "@clarkcant/contracts";
 
 import type { SemanticBounds } from "../canvas/semantic-bounds.ts";
 import { fillMessage } from "../i18n/fill-message.ts";
@@ -59,7 +59,7 @@ const asBounds = ({ ref, kind, label, itemId, revision, rect }: LensThing): Sema
  * They live in this page alone and are gone when it is.
  */
 export function createLens(deps: LensDeps) {
-  const newId = deps.newId ?? (() => `lens_${crypto.randomUUID()}`);
+  const newId = deps.newId ?? (() => `lens_${randomUuid()}`);
   const squarePx = deps.squarePx ?? (() => 28);
   const heard = new Set<() => void>();
   let state: LensState = { view: undefined, said: "" };

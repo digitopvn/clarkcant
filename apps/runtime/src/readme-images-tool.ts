@@ -24,6 +24,7 @@ import { projectOwnerAnswer } from "./project-owner-text.ts";
 import { readmeQuestion } from "./readme-question.ts";
 import { readmeTarget, readmeTexts } from "./readme-target.ts";
 import type { TaskDispatcher } from "./task-dispatch.ts";
+import { refused } from "./tool-outcome.ts";
 
 export type ImageRequest = NonNullable<Extract<IntentOrigin, { kind: "interactive" }>["readmeImages"]>;
 
@@ -76,7 +77,7 @@ export function readmePlacement(text: string, count?: number) {
   const polite = /^((?:(?:hey |hi )?clark,? )?)(?:can|could|would|will) you (?:please )?/u;
   if (polite.test(request)) request = request.replace(polite, "$1").replace(/\?$/, "");
   request = request.replace(/[.!]$/, "").replace(/^((?:(?:hey |hi )?clark,? )?)i (?:want|need) (?=these|those|the |both|all )/u, "$1put ");
-  const action = /^(?:(?:(?:hey|hi) )?clark(?: ơi)?,? )?(?:(?:please|hãy|(?:giúp|giùm|nhờ)(?: (?:mình|tôi|em))?|làm ơn) )?(add|append|include|insert|put|embed|place|use|drop|thêm|chèn|đưa|gắn|bổ sung|nhét|dán|bỏ|cho) /u.exec(request);
+  const action = /^(?:(?:(?:hey|hi) )?clark(?: ơi)?,? )?(?:(?:please|hãy|(?:giúp|giùm|nhờ)(?: (?:mình|tôi|tui|em))?|làm ơn) )?(add|append|include|insert|put|embed|place|use|drop|thêm|chèn|đưa|gắn|bổ sung|nhét|dán|bỏ|cho) /u.exec(request);
   if (!action) return;
   // “Bỏ … trong README” and “drop … in the README” may just as well mean to take them out.
   const where = action[1] === "bỏ" || action[1] === "drop" ? "into|vào|vô" : "to|in|into|on|vào|vô|trong|lên";
@@ -326,10 +327,13 @@ export function createReadmeImagesTool(deps: ReadmeImagesToolDeps): ToolDefiniti
         ? `Draft ${result.taskId} already holds exactly these images. No second draft was started.`
         : `Draft ${result.taskId} with exactly these images is still being made or waits for the person. No second draft was started, and it is not finished.` };
       if (result.kind === "foreign") return projectOwnerAnswer(result.foreign, preferredAppIntentLocale(deps.tasks, deps.principalId));
-      if (result.kind === "failed") return { text: "No edit confirmed. Check the task report and that Git tracks the README and it has no local changes." };
-      if (result.kind === "denied") return { text: "No draft started. Current permissions do not allow reading the local project." };
-      return { text: "No draft started. Check permissions and ask the person to clarify the missing project or selection. " +
-        "Do not infer another project, search for files, or use a shell. The request must name one project and its README and attach one to eight PNGs." };
+      if (result.kind === "failed") return refused("README_EDIT_NOT_CONFIRMED", "No edit confirmed. Check the task report and that Git tracks the README and it has no local changes.",
+        "Tell the person, and call again only once that is put right.");
+      if (result.kind === "denied") return refused("PERMISSION_DENIED", "No draft started. Current permissions do not allow reading the local project.",
+        "Tell the person; do not try another way.");
+      return refused("DRAFT_NOT_STARTED", "No draft started. Check permissions and ask the person to clarify the missing project or selection. " +
+        "Do not infer another project, search for files, or use a shell. The request must name one project and its README and attach one to eight PNGs.",
+        "Ask the person, then call again with what they name.");
     },
   };
 }

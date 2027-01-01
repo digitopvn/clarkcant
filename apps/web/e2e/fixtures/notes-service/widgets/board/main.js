@@ -63,7 +63,7 @@ function draw() {
     output.textContent = "đang gửi…";
     output.removeAttribute("data-notes-state");
     void api.actions
-      .invoke(binding, input, crypto.randomUUID())
+      .invoke(binding, input)
       .then((answer) => {
         output.textContent = answer ?? "host đã nhận hành động";
         output.setAttribute("data-notes-state", "done");
@@ -111,7 +111,7 @@ function draw() {
   exportButton.addEventListener("click", () => {
     job.textContent = "đang gửi…";
     void api.actions
-      .invoke(EXPORT, { steps: Number(root.dataset.exportSteps ?? 3), stepMs: Number(root.dataset.exportStepMs ?? 400) }, crypto.randomUUID())
+      .invoke(EXPORT, { steps: Number(root.dataset.exportSteps ?? 3), stepMs: Number(root.dataset.exportStepMs ?? 400) })
       .then((jobId) => {
         if (typeof jobId !== "string") throw new Error("the host answered without a job");
         follow(jobId);

@@ -26,7 +26,7 @@ const WHOLE: Readonly<Record<string, WholeKind>> = Object.fromEntries(
     ] as const satisfies readonly (readonly [WholeKind, readonly string[]])[]
   ).flatMap(([kind, phrases]) => phrases.map((phrase) => [phrase, kind])),
 );
-const POLITE_BEFORE = /^(?:(?:clark oi|clark|nay clark|hey clark|please|giup toi|giup minh|hay|lam on|can you|could you|would you|now|gio|ok|okay) )+/;
+const POLITE_BEFORE = /^(?:(?:clark oi|clark|nay clark|hey clark|please|giup toi|giup minh|giup tui|hay|lam on|can you|could you|would you|now|gio|ok|okay) )+/;
 const POLITE_AFTER = /(?: (?:giup toi|giup minh|giup tui|cho toi|cho minh|cho tui|di|nhe|nha|voi|a|please|for me|now))+$/;
 const WHERE = "(?: (?:(?:dang )?(?:co )?(?:tren|trong|o)|on|in) (?:man hinh|canvas|chat|cuoc tro chuyen|day|(?:the |my )?(?:screen|canvas|chat|page)))?";
 /** Every one of what is there, without a word for anything else: "đánh số trang" and "number one" are not about the screen. */

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 
+import { libraryEntries, type WidgetCatalogEntry } from "@clarkcant/widget-catalog";
 import {
   type ConnectionStatus,
   PACKAGE_INSTRUCTIONS_PREFERENCE,
@@ -16,13 +17,16 @@ import type {
   InstalledPackageView,
   PackageChangeResponse,
   PackageResourcesView,
+  PackageSignalSourceView,
   ResourceProfileName,
   PendingCapabilityApprovalView,
-  RestorablePackageView,
 } from "../api.ts";
 import { openInSystemBrowser } from "../desktop-compact.ts";
 import { laneLabel } from "../package-provenance.ts";
 import { PackageReach, readReach } from "../package-reach.tsx";
+import { UnloadedPartsNote } from "../unloaded-parts.tsx";
+import { resolveRenderer } from "../renderers.tsx";
+import { widgetsByInstalledPackage } from "../widget-library/installed-entries.ts";
 import { SettingsRow, ToolRow } from "./controls/SettingsRow.tsx";
 
 /**
@@ -62,7 +66,7 @@ interface ToolFacts {
 export interface ExtensionsSettingsProps {
   client: GatewayClient;
   tools: ToolFacts[] | undefined;
-  onOpenWidgetLibrary?: ((mode: "browse" | "develop") => void) | undefined;
+  onOpenWidgetLibrary?: ((mode: "browse" | "develop", target?: { definitionId?: string }) => void) | undefined;
 }
 
 export function ExtensionsSettings({ client, tools, onOpenWidgetLibrary }: ExtensionsSettingsProps): ReactElement {
@@ -95,7 +99,13 @@ export function ExtensionsSettings({ client, tools, onOpenWidgetLibrary }: Exten
         ...
       */}
       <CapabilityApprovalsSection client={client} revision={packagesRevision} />
-      <InstalledPackagesSection client={client} onChanged={() => setPackagesRevision((value) => value + 1)} />
+      <InstalledPackagesSection
+        client={client}
+        onChanged={() => setPackagesRevision((value) => value + 1)}
+        {...(onOpenWidgetLibrary === undefined
+          ? {}
+          : { onOpenWidget: (cardId: string) => onOpenWidgetLibrary("browse", { definitionId: cardId }) })}
+      />
       {/*
         The library entry point.
 
@@ -188,6 +198,8 @@ function CapabilityApprovalsSection({ client, revision }: { client: GatewayClien
   const t = useT();
   const locale = useLocale();
   const [approvals, setApprovals] = useState<PendingCapabilityApprovalView[]>([]);
+  /** The name of each installed package that has one, by package id. */
+  const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
   const [readFailed, setReadFailed] = useState(false);
   const [busy, setBusy] = useState<string | undefined>(undefined);
   const [status, setStatus] = useState<{ tone: "done" | "failed"; text: string } | undefined>(undefined);
@@ -206,6 +218,21 @@ function CapabilityApprovalsSection({ client, revision }: { client: GatewayClien
     void load();
   }, [load, revision]);
 
+  // Read apart from the questions: a node that cannot list its packages still shows them, under their ids.
+  useEffect(() => {
+    let cancelled = false;
+    void client.packages().then(
+      ({ packages }) => {
+        if (cancelled) return;
+        setNames(new Map(packages.flatMap((entry) => (entry.listing?.displayName === undefined ? [] : [[entry.packageId, entry.listing.displayName] as const]))));
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [client, revision]);
+
   const decide = (approval: PendingCapabilityApprovalView, decision: "granted" | "denied"): void => {
     if (busy !== undefined) return;
     setBusy(approval.approvalId);
@@ -217,7 +244,7 @@ function CapabilityApprovalsSection({ client, revision }: { client: GatewayClien
           tone: "done",
           text: t(decision === "granted" ? "settings.extensions.approvals.granted" : "settings.extensions.approvals.denied")
             .replace("{capability}", approval.ref)
-            .replace("{package}", approval.packageId),
+            .replace("{package}", names.get(approval.packageId) ?? approval.packageId),
         });
       })
       .catch((cause: unknown) => {
@@ -248,7 +275,9 @@ function CapabilityApprovalsSection({ client, revision }: { client: GatewayClien
               <dl className="cc-fields">
                 <dt>{t("settings.extensions.approvals.package")}</dt>
                 <dd>
-                  {approval.packageId}@{approval.version}
+                  {names.has(approval.packageId)
+                    ? `${names.get(approval.packageId) ?? ""} ${approval.version}`
+                    : `${approval.packageId}@${approval.version}`}
                 </dd>
                 <dt>{t("settings.extensions.approvals.expires")}</dt>
                 <dd>{readableInstant(approval.expiresAt, locale)}</dd>
@@ -299,6 +328,31 @@ function formatDuration(ms: number): string {
   if (ms >= 3_600_000 && ms % 3_600_000 === 0) return `${String(ms / 3_600_000)} h`;
   if (ms >= 60_000 && ms % 60_000 === 0) return `${String(ms / 60_000)} min`;
   return `${String(Math.round(ms / 1000))} s`;
+}
+
+/** Where each of a package's event sources takes deliveries, and whether it can yet. */
+export function PackageSignalSources({ sources }: { sources: readonly PackageSignalSourceView[] }): ReactElement {
+  const t = useT();
+  return (
+    <dd data-package-signal-sources="true">
+      <ul className="cc-installed-list">
+        {sources.map((source) => (
+          <li key={source.id} data-signal-source={source.id} data-signal-source-ready={source.ready ? "true" : "false"}>
+            <strong>{source.id}</strong>
+            <div>
+              <code>POST {source.path}</code>
+            </div>
+            <div>
+              {source.topics.map((topic) => (
+                <code key={topic}>{topic} </code>
+              ))}
+            </div>
+            <div>{t(source.ready ? "settings.extensions.signalSources.ready" : "settings.extensions.signalSources.needsSecret")}</div>
+          </li>
+        ))}
+      </ul>
+    </dd>
+  );
 }
 
 /**
@@ -478,6 +532,30 @@ function PackageConnection({
   );
 }
 
+/** What `GET /packages` also says of each installed package: the kind of place its files were taken from. */
+type FetchedInstalledPackage = InstalledPackageView & { fetchedFrom?: { kind: string } };
+
+type InstalledPackagesRead = "loading" | "unread" | Awaited<ReturnType<GatewayClient["packages"]>>;
+
+export function InstalledPackagesNotice({ read, retry }: {
+  read: InstalledPackagesRead;
+  retry: () => void;
+}): ReactElement | null {
+  const t = useT();
+  if (read === "loading") return <p className="cc-panel-note">{t("settings.common.loading")}</p>;
+  if (read === "unread") {
+    return (
+      <div className="cc-provenance-retry" data-installed-packages-state="unread">
+        <p className="cc-panel-note" role="alert">{t("widgets.provenance.unread")}</p>
+        <button type="button" onClick={retry}>{t("widgets.provenance.retry")}</button>
+      </div>
+    );
+  }
+  return read.packages.length === 0
+    ? <p className="cc-panel-note" data-installed-packages-state="empty">{t("settings.extensions.installed.none")}</p>
+    : null;
+}
+
 /**
  * What is installed, and where each package came from.
  *
@@ -489,11 +567,22 @@ function PackageConnection({
  * the host; an isolated widget is opaque-origin code in a frame with no Node, no filesystem and no host cookies.
  * Showing them with the same wording would be the one mistake this list exists to prevent.
  */
-function InstalledPackagesSection({ client, onChanged }: { client: GatewayClient; onChanged: () => void }): ReactElement {
+function InstalledPackagesSection({
+  client,
+  onChanged,
+  onOpenWidget,
+}: {
+  client: GatewayClient;
+  onChanged: () => void;
+  onOpenWidget?: (cardId: string) => void;
+}): ReactElement {
   const t = useT();
   const locale = useLocale();
-  const [packages, setPackages] = useState<InstalledPackageView[] | undefined>(undefined);
-  const [restorable, setRestorable] = useState<RestorablePackageView[]>([]);
+  const [read, setRead] = useState<InstalledPackagesRead>("loading");
+  const [attempt, setAttempt] = useState(0);
+  const packages = typeof read === "string" ? [] : read.packages;
+  const restorable = typeof read === "string" ? [] : read.restorable ?? [];
+  const heading = useRef<HTMLHeadingElement>(null);
   /*
    * One change at a time, and the buttons say so: a second click while the first is on its way would ask the node to
    * undo what it has not finished doing. The outcome stays in one status line for the section, because the row it
@@ -507,6 +596,21 @@ function InstalledPackagesSection({ client, onChanged }: { client: GatewayClient
    * here the person can see them and turn one off with their own click.
    */
   const [instructions, setInstructions] = useState<PackageInstructionsEnablement[]>([]);
+  /* What of each package can be opened, as the widget library lists it. */
+  const [widgets, setWidgets] = useState<ReadonlyMap<string, readonly WidgetCatalogEntry[]>>(new Map());
+
+  const readWidgets = useCallback(async (): Promise<ReadonlyMap<string, readonly WidgetCatalogEntry[]>> => {
+    try {
+      const answer = await client.packageWidgets();
+      return widgetsByInstalledPackage({
+        packages: answer.packages,
+        known: libraryEntries(),
+        canRender: (definitionId) => resolveRenderer(definitionId) !== undefined,
+      });
+    } catch {
+      return new Map();
+    }
+  }, [client]);
 
   const readInstructions = useCallback(async (): Promise<PackageInstructionsEnablement[]> => {
     try {
@@ -519,39 +623,47 @@ function InstalledPackagesSection({ client, onChanged }: { client: GatewayClient
     }
   }, [client]);
 
-  const load = useCallback(async (): Promise<void> => {
-    try {
-      const answer = await client.packages();
-      setPackages(answer.packages);
-      setRestorable(answer.restorable ?? []);
-    } catch {
-      // Named as unread rather than shown as empty: an empty list would say "nothing is installed", which is a
-      // different claim from "this node could not say".
-      setPackages([]);
-      setRestorable([]);
-    }
-    setInstructions(await readInstructions());
-  }, [client, readInstructions]);
+  const reload = (): void => {
+    setRead("loading");
+    setAttempt((current) => current + 1);
+  };
 
+  // Opening the tab, retrying and refreshing after a change all replace the same read. A late answer from
+  // the previous one must not bring back a package or offer a widget that was just removed.
   useEffect(() => {
     let cancelled = false;
-    void client
-      .packages()
-      .then((answer) => {
-        if (cancelled) return;
-        setPackages(answer.packages);
-        setRestorable(answer.restorable ?? []);
-      })
-      .catch(() => {
-        if (!cancelled) setPackages([]);
-      });
+    setRead("loading");
+    setWidgets(new Map());
+    setInstructions([]);
+    void client.packages().then(
+      (answer) => {
+        if (!cancelled) setRead(answer);
+      },
+      () => {
+        if (!cancelled) setRead("unread");
+      },
+    );
     void readInstructions().then((entries) => {
       if (!cancelled) setInstructions(entries);
+    });
+    void readWidgets().then((byPackage) => {
+      if (!cancelled) setWidgets(byPackage);
     });
     return () => {
       cancelled = true;
     };
-  }, [client, readInstructions]);
+  }, [client, attempt, readInstructions, readWidgets]);
+
+  useEffect(() => {
+    // The button that was pressed may no longer exist. Focus the outcome once it is visible.
+    if (busy === undefined && status !== undefined) statusLine.current?.focus();
+  }, [busy, status]);
+
+  /** What the person calls a package, for a sentence about it: its name when the node knows one. */
+  const nameOf = (packageId: string): string =>
+    packages.find((entry) => entry.packageId === packageId)?.listing?.displayName ??
+    restorable.find((entry) => entry.packageId === packageId)?.displayName ??
+    packageId;
 
   const turnOffInstructions = (packageId: string, project: string): void => {
     if (busy !== undefined) return;
@@ -563,22 +675,20 @@ function InstalledPackagesSection({ client, onChanged }: { client: GatewayClient
       .then(() => {
         setStatus({
           tone: "done",
-          text: t("settings.extensions.instructions.turnedOff").replace("{package}", packageId).replace("{project}", project),
+          text: t("settings.extensions.instructions.turnedOff").replace("{package}", nameOf(packageId)).replace("{project}", project),
         });
       })
       .catch((cause: unknown) => {
         setStatus({
           tone: "failed",
           text: t("settings.extensions.instructions.failed")
-            .replace("{package}", packageId)
+            .replace("{package}", nameOf(packageId))
             .replace("{reason}", cause instanceof Error ? cause.message : String(cause)),
         });
       })
       .finally(() => {
         setBusy(undefined);
-        void load().then(() => {
-          statusLine.current?.focus();
-        });
+        reload();
       });
   };
 
@@ -593,14 +703,14 @@ function InstalledPackagesSection({ client, onChanged }: { client: GatewayClient
         const text =
           done.action === "uninstall"
             ? t("settings.extensions.installed.uninstalled")
-                .replace("{package}", done.packageId)
+                .replace("{package}", nameOf(done.packageId))
                 .replace("{offline}", String(done.instancesOffline))
             : done.action === "rollback"
               ? t("settings.extensions.installed.rolledBack")
-                  .replace("{package}", done.packageId)
+                  .replace("{package}", nameOf(done.packageId))
                   .replace("{version}", done.activeVersion ?? "")
               : t("settings.extensions.installed.restored")
-                  .replace("{package}", done.packageId)
+                  .replace("{package}", nameOf(done.packageId))
                   .replace("{version}", done.activeVersion ?? "")
                   .replace("{restored}", String(done.instancesRestored));
         setStatus({ tone: "done", text: `${text}${restart}` });
@@ -610,50 +720,79 @@ function InstalledPackagesSection({ client, onChanged }: { client: GatewayClient
           tone: "failed",
           text: t("settings.extensions.installed.failed")
             .replace("{action}", t(`settings.extensions.installed.verb.${action}`))
-            .replace("{package}", packageId)
+            .replace("{package}", nameOf(packageId))
             .replace("{reason}", cause instanceof Error ? cause.message : String(cause)),
         });
       })
       .finally(() => {
         setBusy(undefined);
         onChanged();
-        void load().then(() => {
-          // The button that was pressed may no longer exist, so focus lands on what it did rather than on the page.
-          statusLine.current?.focus();
-        });
+        reload();
       });
   };
 
   return (
     <section className="cc-panel-section">
-      <h3>{t("settings.extensions.installed.heading")}</h3>
-      {packages === undefined ? (
-        <p className="cc-panel-note">{t("settings.common.loading")}</p>
-      ) : packages.length === 0 ? (
-        <p className="cc-panel-note">{t("settings.extensions.installed.none")}</p>
-      ) : (
+      <h3 ref={heading} tabIndex={-1}>{t("settings.extensions.installed.heading")}</h3>
+      <InstalledPackagesNotice read={read} retry={() => {
+        heading.current?.focus();
+        reload();
+      }} />
+      {packages.length > 0 && (
         // `LANE_LABELS` (package-provenance.ts) is outside this file's ownership and reports the node's own
         // data anyway; marked so an i18n-coverage check treats it as node-reported content, not untranslated UI.
         <ul className="cc-installed-list" data-out-of-scope-i18n="package-provenance">
           {packages.map((entry) => (
             <li key={entry.packageId} data-installed-package={entry.packageId} data-installed-lane={entry.lane}>
               <strong>
-                {entry.packageId}@{entry.version}
+                {entry.listing?.displayName === undefined
+                  ? `${entry.packageId}@${entry.version}`
+                  : `${entry.listing.displayName} ${entry.version}`}
               </strong>
               {/* LANE_LABELS is out of this file's ownership; see the settings translation report for the
                   Vietnamese lane badge still shown here. */}
               <span className="cc-badge" data-lane={entry.lane}>
                 {laneLabel(entry.lane, t)}
               </span>
+              <UnloadedPartsNote kinds={entry.notLoaded} />
               <dl className="cc-fields">
+                {widgets.get(entry.packageId) !== undefined && onOpenWidget !== undefined && (
+                  <>
+                    <dt>{t("settings.extensions.installed.widgets")}</dt>
+                    <dd data-installed-widgets={entry.packageId}>
+                      <ul className="cc-installed-widgets">
+                        {widgets.get(entry.packageId)?.map((widget) => (
+                          <li key={widget.cardId}>
+                            <span>{widget.displayName}</span>
+                            <button
+                              type="button"
+                              data-installed-open-widget={widget.cardId}
+                              aria-label={t("settings.extensions.installed.openWidgetFor").replace("{name}", widget.displayName ?? widget.cardId)}
+                              onClick={() => onOpenWidget(widget.cardId)}
+                            >
+                              {t("settings.extensions.installed.openWidget")}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </dd>
+                  </>
+                )}
+                {entry.listing?.displayName !== undefined && (
+                  <>
+                    <dt>{t("settings.extensions.installed.packageId")}</dt>
+                    <dd>{entry.packageId}</dd>
+                  </>
+                )}
                 <dt>{t("settings.extensions.installed.source")}</dt>
                 {/* The tier the resolver assigned, so "found on the internet" is never dressed up as first-party. */}
                 <dd data-installed-source-tier={entry.source.sourceTier} data-installed-source-kind={entry.directorySource?.kind}>
+                  {/* For a folder, what the node recorded is the path of its own copy, which names nothing the person knows. */}
                   {entry.directorySource?.kind === "bundled"
                     ? t("settings.extensions.installed.builtIn")
-                    : entry.source.rationale === ""
-                      ? entry.source.sourceTier
-                      : entry.source.rationale}
+                    : (entry as FetchedInstalledPackage).fetchedFrom?.kind === "local"
+                      ? t("settings.extensions.installed.sourceFolder")
+                      : entry.source.rationale === "" ? entry.source.sourceTier : entry.source.rationale}
                 </dd>
                 <dt>{t("settings.extensions.installed.digest")}</dt>
                 <dd>
@@ -667,6 +806,12 @@ function InstalledPackagesSection({ client, onChanged }: { client: GatewayClient
                     <dd data-installed-reach="true">
                       <PackageReach reach={readReach(entry.reach)} />
                     </dd>
+                  </>
+                )}
+                {entry.signalSources !== undefined && (
+                  <>
+                    <dt>{t("settings.extensions.installed.signalSources")}</dt>
+                    <PackageSignalSources sources={entry.signalSources} />
                   </>
                 )}
                 {entry.resources !== undefined && (
@@ -757,9 +902,15 @@ function InstalledPackagesSection({ client, onChanged }: { client: GatewayClient
             {restorable.map((entry) => (
               <li key={entry.packageId} data-restorable-package={entry.packageId}>
                 <strong>
-                  {entry.packageId}@{entry.version}
+                  {entry.displayName === undefined ? `${entry.packageId}@${entry.version}` : `${entry.displayName} ${entry.version}`}
                 </strong>
                 <dl className="cc-fields">
+                  {entry.displayName !== undefined && (
+                    <>
+                      <dt>{t("settings.extensions.installed.packageId")}</dt>
+                      <dd>{entry.packageId}</dd>
+                    </>
+                  )}
                   <dt>{t("settings.extensions.installed.digest")}</dt>
                   <dd>
                     <code>{entry.digest}</code>

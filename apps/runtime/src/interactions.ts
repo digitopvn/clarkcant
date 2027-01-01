@@ -8,7 +8,6 @@ import {
   type QuestionOption,
   askUserQuestionSchema,
   answerNote,
-  answerSaid,
   isWaiting,
   normalizeAnswer,
   voicePromptFor,
@@ -40,7 +39,7 @@ export const QUESTION_TTL_MS = 15 * 60_000;
 /**
  * Questions that ask for a secret, refused without asking a model.
  *
- * The boundary this protects is the reason `request_secret` exists: an answer to `ask_user_question` becomes a
+ * The boundary this protects is the reason `request_secret` exists: an answer to an `ask_user` question becomes a
  * conversation message, and a conversation message goes to the provider, so a key typed into this card would
  * be a key sent to a model. The check is a regex rather than a decision because it has to hold even when the
  * policy layer is unavailable — a deterministic refusal is the only kind that can.
@@ -129,7 +128,7 @@ const RECORD_LABEL_MAX = 300;
 /**
  * The question card for a question, or the reason there is none, without recording anything.
  *
- * Shared by every question a model turn raises — `ask_user_question`, `ask_user`, and the finder's and guardrail's
+ * Shared by every question a model turn raises — `ask_user`, and the finder's and guardrail's
  * questions — which hand the card to the turn's reply rather than recording it a second time, and by `createQuestion`,
  * which records it for callers outside a turn. So all of them build the one shape the card contract accepts and refuse
  * the same questions. Every value the card carries is
@@ -273,7 +272,7 @@ interface FolderAnswer {
 }
 
 export type AnswerQuestionResult =
-  | { ok: true; note: string; said: string; blocks: MessageBlock[]; folder?: FolderAnswer }
+  | { ok: true; note: string; blocks: MessageBlock[]; folder?: FolderAnswer }
   | { ok: false; code: "QUESTION_NOT_FOUND" | "QUESTION_CLOSED" | "INVALID_ANSWER"; message: string };
 
 function folderPath(value: string): boolean {
@@ -331,8 +330,7 @@ export function answerQuestion(
   const folder = folderAnswer(interaction, answer);
   const note = folder
     ? deps.language?.() === "en" ? "I selected a folder." : "Mình đã chọn thư mục."
-    : answerNote(interaction, answer);
-  const said = folder ? note : answerSaid(interaction, answer);
+    : answerNote(interaction, answer, deps.language?.());
   const blocks: MessageBlock[] = [
     {
       type: "tool-activity",
@@ -358,7 +356,7 @@ export function answerQuestion(
   // waiting; the message a person sees is the turn the caller starts from this note, and writing it here as
   // well would put the same sentence in the transcript twice.
   deps.append({ at, blocks });
-  return { ok: true, note, said, blocks, ...(folder && { folder }) };
+  return { ok: true, note, blocks, ...(folder && { folder }) };
 }
 
 /**

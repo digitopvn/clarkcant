@@ -40,6 +40,7 @@
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@playwright/test": "1.63.0",
+    "@seriousme/openapi-schema-validator": "2.12.0",
     "@types/node": "^24.10.1",
     "esbuild": "0.28.2",
     "eslint": "10.10.0",

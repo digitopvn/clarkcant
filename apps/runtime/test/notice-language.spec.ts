@@ -197,6 +197,7 @@ describe("the notices about lost messages, a stuck pairing, expiry, GitHub watch
     expect(vi.expired).toEqual({
       install: "Yêu cầu cài đặt đã hết hạn, chưa có gì được cài",
       approval: "Yêu cầu duyệt đã hết hạn, không có gì được chạy",
+      credential: "Yêu cầu nhập khoá đã hết hạn, chưa có gì được lưu",
       question: "Câu hỏi đã hết hạn, không có ai trả lời",
     });
     expect(vi.githubPolling.title("acme/widgets")).toBe("Chưa theo dõi được acme/widgets");

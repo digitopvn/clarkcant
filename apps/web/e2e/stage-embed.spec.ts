@@ -65,7 +65,7 @@ for (const [where, size, later] of [
       loads += 1;
       return route.fulfill({ status: 200, contentType: "text/html", body: STAND_IN });
     });
-    await page.route("**/suggestions", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }));
+    await page.route("**/suggestions?language=*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }));
     await chooseLayout(request, "stage");
     await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
     await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });

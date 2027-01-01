@@ -2,7 +2,7 @@ import { runtimeIdSchema } from "@clarkcant/contracts";
 
 import { codexActivity } from "./codex-activity.ts";
 import {
-  NOBODY_ANSWERS, count, record, text, versionIn, whole,
+  NOBODY_ANSWERS, UNREADABLE_REQUEST, count, record, text, versionIn, whole,
   type AgentChannel, type AgentLaunch, type AgentObserver, type AgentOutcome, type AgentSession, type AgentSettings, type AgentUsage,
   type CodingAgentAdapter, type SteerResult,
 } from "./protocol.ts";
@@ -55,9 +55,11 @@ const CLIENT = { name: "clarkcant", title: "ClarkCant", version: "1" } as const;
 /** A JSON-RPC refusal, by code. The server's own sentence is kept apart, as something it said. */
 class Refused extends Error {
   readonly detail: string | undefined;
-  constructor(detail: string | undefined) {
+  readonly code: number | undefined;
+  constructor(detail: string | undefined, code?: number) {
     super("the agent refused the request");
     this.detail = detail;
+    this.code = code;
   }
 }
 
@@ -91,7 +93,10 @@ class Requests {
     if (waiting === undefined) return true;
     this.#waiting.delete(message.id);
     clearTimeout(waiting.timer);
-    if ("error" in message) waiting.reject(new Refused(text(record(message.error).message, 600)));
+    if ("error" in message) {
+      const { code, message: said } = record(message.error);
+      waiting.reject(new Refused(text(said, 600), typeof code === "number" ? code : undefined));
+    }
     else waiting.resolve(record(message.result));
     return true;
   }
@@ -135,14 +140,19 @@ export const codex: CodingAgentAdapter = {
     try {
       // The handshake itself is the proof that this version speaks the protocol. Reading the account sends nothing
       // to a model and says only whether there is one.
-      const { signedIn } = await tools.exchange<{ signedIn: boolean }>(["app-server"], (channel, done) => {
+      const answer = await tools.exchange<{ signedIn: boolean } | "unreadable">(["app-server"], (channel, done) => {
         const requests = new Requests(channel);
-        void greet(requests, channel).then(done, () => { channel.finish(); });
+        void greet(requests, channel).then(done, (cause: unknown) => {
+          if (cause instanceof Refused && cause.code !== undefined && UNREADABLE_REQUEST.has(cause.code)) done("unreadable");
+          else channel.finish();
+        });
         return (message) => { requests.answered(message); };
       });
-      return { state: signedIn ? "available" : "not-signed-in", version };
+      if (answer === "unreadable") return { state: "unsupported", version };
+      return { state: answer.signedIn ? "available" : "not-signed-in", version };
     } catch {
-      return { state: "unsupported", version };
+      // Too slow, or gone before it answered. Nothing about the version was learned.
+      return { state: "unknown", version };
     }
   },
 
@@ -272,8 +282,9 @@ class CodexSession implements AgentSession {
         threadId, expectedTurnId: turnId, input: [{ type: "text", text: words }],
       });
       return answer.turnId === turnId ? "accepted" : "refused";
-    } catch {
-      return "refused";
+    } catch (cause) {
+      // Only an error it answered with refuses. With no answer it may still have the guidance.
+      return cause instanceof Refused && cause.code !== undefined ? "refused" : "sent";
     }
   }
 

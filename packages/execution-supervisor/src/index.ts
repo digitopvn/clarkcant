@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 
 export * from "./confinement/index.ts";
 
@@ -122,6 +122,27 @@ export interface RunRequest {
   signal?: AbortSignal;
 }
 
+/** How long a process group is given to leave after being asked, before it is killed. */
+const KILL_GRACE_MS = 5_000;
+
+/**
+ * Signal everything a run started, not only the process the supervisor spawned.
+ *
+ * A build or test command starts its own children. Signalling the leader alone leaves them running after the run
+ * was reported as stopped. Windows has no process groups here, so only the leader is signalled there.
+ */
+function signalRun(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (process.platform !== "win32" && child.pid !== undefined) {
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch {
+      // The group is already gone.
+    }
+  }
+  child.kill(signal);
+}
+
 /**
  * Run a command under a profile.
  *
@@ -130,6 +151,14 @@ export interface RunRequest {
  * anyway and calling the process boundary a sandbox is not.
  */
 export async function runUnderProfile(request: RunRequest): Promise<RunOutcome> {
+  // No container or VM adapter exists, so a profile that promises either would run as a plain process.
+  if (request.profile.containment !== "process-only") {
+    return {
+      status: "refused",
+      reason: `profile ${request.profile.name} asks for ${request.profile.containment} containment, and this node has no adapter that provides it`,
+    };
+  }
+  if (request.signal?.aborted) return { status: "cancelled", graceful: true, partialStdout: "", durationMs: 0 };
   if (request.codeIsUntrusted && !request.profile.acceptsUntrustedCode) {
     return {
       status: "refused",
@@ -143,8 +172,9 @@ export async function runUnderProfile(request: RunRequest): Promise<RunOutcome> 
       cwd: request.cwd,
       env: buildEnvironment(request.profile),
       stdio: ["ignore", "pipe", "pipe"],
-      // Detached so the whole process group can be signalled on cancellation.
-      detached: false,
+      // Its own process group, so that stopping the run reaches what the command started.
+      detached: process.platform !== "win32",
+      windowsHide: true,
     });
 
     let stdout = "";
@@ -165,19 +195,24 @@ export async function runUnderProfile(request: RunRequest): Promise<RunOutcome> 
       stderr = append(stderr, chunk);
     });
 
+    let killTimer: NodeJS.Timeout | undefined;
+    // SIGKILL after a grace period, because a process that ignores SIGTERM must not be able to hold the supervisor
+    // open indefinitely.
+    const stop = (): void => {
+      signalRun(child, "SIGTERM");
+      killTimer ??= setTimeout(() => {
+        if (!settled) signalRun(child, "SIGKILL");
+      }, KILL_GRACE_MS);
+    };
+
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGTERM");
-      // SIGKILL after a grace period, because a process that ignores SIGTERM must not
-      // be able to hold the supervisor open indefinitely.
-      setTimeout(() => {
-        if (!settled) child.kill("SIGKILL");
-      }, 5000).unref();
+      stop();
     }, request.profile.timeoutMs);
 
     const onAbort = (): void => {
       cancelled = true;
-      child.kill("SIGTERM");
+      stop();
     };
     request.signal?.addEventListener("abort", onAbort, { once: true });
 
@@ -185,6 +220,7 @@ export async function runUnderProfile(request: RunRequest): Promise<RunOutcome> 
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(killTimer);
       request.signal?.removeEventListener("abort", onAbort);
       resolve({ status: "refused", reason: `could not start ${request.command}: ${error.message}` });
     });
@@ -193,6 +229,7 @@ export async function runUnderProfile(request: RunRequest): Promise<RunOutcome> 
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(killTimer);
       request.signal?.removeEventListener("abort", onAbort);
       const durationMs = Date.now() - startedAt;
 
@@ -219,9 +256,8 @@ export async function runUnderProfile(request: RunRequest): Promise<RunOutcome> 
 /**
  * @status-ref execution-supervisor.container-adapters
  * TODO(P3): container and VM execution adapters. The profile model, environment
- * allowlist, timeout, cancellation and output bounding are implemented and tested;
- * running inside a container needs a container engine, and the `virtual-desktop`
- * profile's `container` containment claim is therefore not yet substantiated by a
- * test on this host.
+ * allowlist, timeout, process-group cancellation and output bounding are implemented
+ * and tested for process containment. A profile that asks for `container` or `vm`
+ * containment (today `virtual-desktop`) is refused until an adapter can provide it.
  */
-export const CONTAINER_ADAPTER_STATUS = "process-profiles-implemented-container-pending";
+export const CONTAINER_ADAPTER_STATUS = "process-profiles-implemented-container-refused";

@@ -111,3 +111,30 @@ test("a refused answer says nothing was granted and keeps the question", async (
   await expect(status).toContainText("Không có quyền nào được cấp");
   await expect(row).toBeVisible();
 });
+
+test("a package the node can name is named, and a folder it was copied from is not shown as the copy's path", async ({ page }) => {
+  await stubOneQuestion(page, { status: 200, body: { decision: "granted", ref: APPROVAL.ref, alreadyDecided: false } });
+  const copy = "/home/someone/.clarkcant/snapshots/0f3a9c";
+  const installed = {
+    packageId: APPROVAL.packageId, version: APPROVAL.version, digest: "sha256:planner", codeGeneration: "codegen_1",
+    activatedAt: APPROVAL.requestedAt, lane: "declarative", fetchedFrom: { kind: "local" },
+    source: { sourceTier: "built-in-workspace", rationale: `local path ${copy}`, artifactUrl: `file:${copy}` },
+    listing: { displayName: "Planner", listingId: APPROVAL.packageId, sourceId: "theme-local" },
+  };
+  await page.route(/\/packages$/u, (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ packages: [installed], restorable: [] }) })
+      : route.fallback(),
+  );
+  await openExtensions(page);
+
+  const source = page.locator(`[data-installed-package='${APPROVAL.packageId}'] [data-installed-source-tier]`);
+  await expect(source).toHaveText("Một thư mục trên máy này", { timeout: 20_000 });
+
+  const row = page.locator(`[data-capability-approval='${APPROVAL.approvalId}']`);
+  await expect(row).toContainText("Planner 1.2.0");
+  await expect(row).not.toContainText(`${APPROVAL.packageId}@`);
+  await row.locator("[data-capability-grant]").click();
+  await expect(page.locator("[data-capability-status]")).toContainText("Planner");
+  await expect(page.locator("[data-capability-status]")).not.toContainText(APPROVAL.packageId);
+});

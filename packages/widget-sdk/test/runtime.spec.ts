@@ -14,6 +14,8 @@ import { createWidgetRuntime, type MessageEndpoint } from "../src/runtime.ts";
 
 const NONCE = "nonce-issued-for-this-frame";
 
+afterEach(() => vi.unstubAllGlobals());
+
 describe("read-only widget appearance", () => {
   it("publishes init before mount, freezes a copy and changes no semantic or state revision", async () => {
     const bus = channel();
@@ -425,6 +427,33 @@ describe("what the runtime sends", () => {
   });
 });
 
+describe("what a host does nothing with", () => {
+  it("says so under a code, and still sends what the host keeps on record", async () => {
+    const bus = channel();
+    const runtime = createWidgetRuntime({ endpoint: bus.endpoint });
+    bus.deliver(initMessage());
+    bus.sent.length = 0;
+    const api = runtime.api();
+
+    expect(api.events.emit("filter.changed", {})).toMatchObject({ status: "unsupported", code: "EVENTS_UNSUPPORTED" });
+    expect(api.host.requestPin()).toMatchObject({ status: "unsupported", code: "PIN_REQUEST_UNSUPPORTED" });
+    expect(api.lifecycle.canSuspend()).toBe(false);
+    await expect(api.capabilities.request("filesystem.write@1", "cần ghi file")).rejects.toThrow(/^CAPABILITY_NOT_BROKERED: /);
+    expect(bus.sent.map((message) => message.kind)).toEqual(["event", "host.request"]);
+  });
+
+  it("answers sent where the host offers the extension", () => {
+    const bus = channel();
+    const runtime = createWidgetRuntime({ endpoint: bus.endpoint });
+    bus.deliver(initMessage({ extensions: ["pin.request@1", "events@1", "suspend@1"] }));
+    const api = runtime.api();
+
+    expect(api.events.emit("filter.changed", {})).toEqual({ status: "sent" });
+    expect(api.host.requestPin()).toEqual({ status: "sent" });
+    expect(api.lifecycle.canSuspend()).toBe(true);
+  });
+});
+
 describe("the widget lifecycle", () => {
   it("suspends, resumes on the next props update, and disposes once", () => {
     const bus = channel();
@@ -469,6 +498,24 @@ describe("the widget lifecycle", () => {
 
     expect(() => runtime.api().events.emit("late", {})).toThrow(/dispose/);
     expect(() => runtime.api().host.focus()).toThrow(/dispose/);
+  });
+
+  it("names a press itself on a page with no crypto.randomUUID, where the widget gives no id", async () => {
+    // What a browser has on a page a node serves over plain HTTP to another device.
+    const real = globalThis.crypto;
+    vi.stubGlobal("crypto", { getRandomValues: (bytes: Uint8Array) => real.getRandomValues(bytes) });
+    const bus = channel();
+    const runtime = createWidgetRuntime({ endpoint: bus.endpoint });
+    bus.deliver(initMessage());
+    bus.sent.length = 0;
+
+    void runtime.api().actions.invoke("act_1", {}).catch(() => undefined);
+    void runtime.api().actions.invoke("act_1", {}).catch(() => undefined);
+
+    const ids = (bus.sent as { invocationId: string }[]).map((message) => message.invocationId);
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(ids[1]).not.toBe(ids[0]);
   });
 
   it("rejects a pending action when the host disposes the frame", async () => {
@@ -1072,5 +1119,36 @@ describe("actions.perform@1", () => {
     bus.deliver({ kind: "action.perform", nonce: NONCE, performId: "perf_1", action: "format", input: {} });
     await flush();
     expect(performed(bus)).toEqual([expect.objectContaining({ status: "refused", code: "EXTENSION_NOT_OFFERED" })]);
+  });
+});
+
+describe("the app's language", () => {
+  const speak = (locale: string, nonce = NONCE) => ({ kind: "locale.changed", nonce, locale });
+
+  it("is known when the widget mounts, and followed as it changes", () => {
+    const bus = channel();
+    const runtime = createWidgetRuntime({ endpoint: bus.endpoint });
+    const heard: string[] = [];
+    let atMount: string | undefined;
+    runtime.api().locale.subscribe((locale) => heard.push(locale));
+    runtime.api().lifecycle.onMount(() => {
+      atMount = runtime.api().locale.current();
+    });
+    bus.deliver(speak("vi"));
+    bus.deliver(initMessage());
+    bus.deliver(speak("vi"));
+    bus.deliver(speak("en"));
+    expect(atMount).toBe("vi");
+    expect(heard).toEqual(["vi", "en"]);
+    expect(runtime.api().locale.current()).toBe("en");
+  });
+
+  it("is not taken from another frame's nonce, before or after init", () => {
+    const bus = channel();
+    const runtime = createWidgetRuntime({ endpoint: bus.endpoint });
+    bus.deliver(speak("en", "another-frame-nonce"));
+    bus.deliver(initMessage());
+    bus.deliver(speak("en", "another-frame-nonce"));
+    expect(runtime.api().locale.current()).toBeUndefined();
   });
 });

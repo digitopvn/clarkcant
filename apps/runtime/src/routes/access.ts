@@ -57,6 +57,7 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     // A signature over the delivery.
     "/signals/github",
     "/signals/webhook",
+    "/signals/package",
     // A provider sending the person back: the single-use state this node issued.
     "/connections/callback",
     // A package's own files, by a grant naming that package. The grant is minted for a signed-in page.
@@ -73,6 +74,7 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     "person",
     "/web-sessions",
     "/environment",
+    "/events",
     "/activity",
     "/app-intents",
     "/appearance",
@@ -102,6 +104,7 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     "/grants",
     "/image-edits",
     "/images",
+    "/improvements",
     "/inbox",
     "/library",
     "/map-tiles",
@@ -112,6 +115,7 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     "/node",
     "/packages",
     "/peers",
+    "/permission-grants",
     "/pi-settings",
     "/preferences",
     "/previews",
@@ -120,6 +124,7 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     "/saved-tools",
     "/search",
     "/signals",
+    "/skill-revisions",
     "/stop",
     "/suggestions",
     "/tasks",

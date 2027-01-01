@@ -15,11 +15,12 @@ file, on the web as a download — without ever seeing where the file lives. It 
 - **Save:** the editor writes a finalized copy and calls `artifacts.export`. The host decides where it goes: the
   desktop offers *Replace original* for the file picked in this frame until it reloads, the web starts a download. The
   editor learns only whether the host took the copy, and says no more than that.
+- **Language:** the editor's words are in the app's language, Vietnamese or English, and change with it.
 - **Attach:** a finalized copy is put in the composer with `artifacts.attachToConversation`.
 - **Conflicts:** when another view of the same editor changes the draft while this one has unsent edits, the editor
   shows both choices and throws neither away.
 - **Ask Clark:** select text on one line, up to 200 UTF-16 units, with nothing the host would hide or redact, and
-  press *Nhờ Clark viết lại đoạn chọn*. The editor presses its own `agent` action binding (named in props as
+  press *Ask Clark to rewrite the selection*. The editor presses its own `agent` action binding (named in props as
   `rewriteBinding`) and holds the selection read-only until the answer. The host sends the editor's latest semantic
   document before it runs the press, reads the selection through the binding's `contextRefs`, runs one turn, and
   returns Clark's reply as the press's output. Only a reply with exactly one closed fenced block is a proposal. The
@@ -61,7 +62,8 @@ outline, comments and versions. The library of what the person and Clark made op
   the composer. The PDF is A4: each page is a picture painted by the browser, so any script reads as on screen, with
   the same words over it as invisible text a reader can select and search. It stops at 100 pages. The Word file holds
   headings, paragraphs, lists, tables and each chart as a picture followed by its figures. There is no share link.
-- **Props:** `title`, `locale` (`vi` or `en`) and `markdown` (up to 8,000 characters), which becomes the first version.
+- **Props:** `title`, `locale` (`vi` or `en`, used where the host does not tell the widget the app's language) and
+  `markdown` (up to 8,000 characters), which becomes the first version.
 
 The browser journey is `apps/web/e2e/artifact-docs.spec.ts`, and unit tests are in `test/document.spec.ts` and
 `test/export.spec.ts`.

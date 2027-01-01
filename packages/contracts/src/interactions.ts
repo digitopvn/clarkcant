@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { instantSchema, type Instant } from "./primitives.ts";
+import type { AppIntentLocale } from "./app-intents.ts";
 
 /**
  * What the host is waiting for.
@@ -201,35 +202,35 @@ export function normalizeAnswer(
   return { ok: true, answer: { kind: "multi-choice", optionIds: ids, ...(viaVoice ? { viaVoice } : {}) } };
 }
 
-/** The choice in the words the person saw. */
-function answeredWords(options: readonly QuestionOption[], answer: QuestionAnswer): string {
-  const label = (id: string): string => options.find((option) => option.id === id)?.label ?? id;
-  if (answer.kind === "confirm") return answer.confirmed === true ? "Đồng ý" : "Không đồng ý";
-  if (answer.kind === "text") return answer.text ?? "";
-  const ids = answer.optionIds ?? [];
-  return ids.length === 0 ? "Không chọn lựa chọn nào" : ids.map(label).join(", ");
-}
-
-/**
- * The answer as the person's own message: what was asked and what they chose, with nothing they never saw. The model is
- * given `answerNote`, which also names the question it closes.
- */
-export function answerSaid(interaction: { prompt: string; options: readonly QuestionOption[] }, answer: QuestionAnswer): string {
-  return `Trả lời cho câu hỏi “${interaction.prompt}”: ${answeredWords(interaction.options, answer)}.`;
-}
-
 /**
  * The answer, as a turn the model can read.
  *
  * Deliberately not "the user clicked option 2". The model has to continue a task, and the fact it needs is
  * the choice itself, in the same words the person saw — with the question's own text alongside it so that
  * an answer arriving ten minutes later still says what it answers.
+ *
+ * It is also the message the person sees as their own, so it is written in their interface language and carries no
+ * internal id: the question's id travels in the answer's tool record.
  */
 export function answerNote(
-  interaction: { questionId: string; prompt: string; options: readonly QuestionOption[] },
+  interaction: { prompt: string; options: readonly QuestionOption[] },
   answer: QuestionAnswer,
+  locale: AppIntentLocale = "vi",
 ): string {
-  return `Trả lời cho câu hỏi ${interaction.questionId} (“${interaction.prompt}”): ${answeredWords(interaction.options, answer)}.`;
+  const label = (id: string): string => interaction.options.find((option) => option.id === id)?.label ?? id;
+  let said: string;
+  if (answer.kind === "confirm") {
+    const [yes, no] = locale === "en" ? ["Yes", "No"] : ["Đồng ý", "Không đồng ý"];
+    said = answer.confirmed === true ? yes : no;
+  }
+  else if (answer.kind === "text") said = answer.text ?? "";
+  else {
+    const ids = answer.optionIds ?? [];
+    const none = locale === "en" ? "No option chosen" : "Không chọn lựa chọn nào";
+    said = ids.length === 0 ? none : ids.map(label).join(", ");
+  }
+  const lead = locale === "en" ? "Answer to the question" : "Trả lời cho câu hỏi";
+  return `${lead} “${interaction.prompt}”: ${said}.`;
 }
 
 /** Whether an interaction still wants an answer. The one predicate every surface shares. */

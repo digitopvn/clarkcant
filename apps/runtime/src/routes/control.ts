@@ -1,11 +1,13 @@
 import {
   bringCodingAgentChangesSchema, codingAgentChangesRequestSchema, codingAgentChangesResponseSchema, gitObservationBindingSchema,
-  type Principal, machineSurfaceOf, movedCodingAgentChangesSchema, nowInstant, personOnlyRefusal,
-  readmeReviewBindingSchema, selectedPatchRequestSchema,
+  type Instant, type Principal, machineSurfaceOf, movedCodingAgentChangesSchema, nowInstant, personOnlyRefusal,
+  legacyBringCodingAgentChangesSchema, readmeReviewBindingSchema, selectedPatchRequestSchema, takeOutCodingAgentChangesSchema,
 } from "@clarkcant/contracts";
-import { getWorkRun } from "@clarkcant/storage";
+import { listPermissionGrants, revokePermissionGrant } from "@clarkcant/core";
+import { appendAuditEvent, getWorkRun } from "@clarkcant/storage";
 
-import { performEmergencyStop } from "../application/emergency-stop.ts";
+import { performEmergencyStop, resumeAfterEmergencyStop, stopHolding } from "../application/emergency-stop.ts";
+import { publishNodeEvent } from "../node-events.ts";
 import { checkGitObservation, previewSelectedPatch } from "../git-observation.ts";
 import { previewReadmeDraft, reviewReadmeDraft, undoReadmeDraft } from "../readme-review.ts";
 import { agentNameOf, bringAgentChanges, canBringIn, readAgentChanges, takeOutAgentChanges } from "../coding-agents/bring.ts";
@@ -76,7 +78,45 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       services: services.serviceHost,
       memoryLearning: services.memoryLearning,
     });
+    publishNodeEvent(services, "emergency-stop.changed");
     return json(200, { ok: true, stopped });
+  }
+
+  // Whether a stop is still holding new work back, and lifting it. Lifting is the person's alone (`isPersonOnlyRoute`).
+  if (request.method === "GET" && request.path === "/stop") {
+    const holding = stopHolding(runtime.db, runtime.identity.nodeId);
+    return json(200, holding === undefined ? { stopped: false } : { stopped: true, ...holding });
+  }
+  if (request.method === "POST" && request.path === "/stop/resume") {
+    const resumed = resumeAfterEmergencyStop({
+      db: runtime.db,
+      ownerPrincipalId: runtime.identity.ownerPrincipalId,
+      nodeId: runtime.identity.nodeId,
+      newId: services.conductor.newId,
+    });
+    return json(200, { stopped: false, resumed });
+  }
+
+  /*
+   * The permissions the person asked to have remembered. There is no route that creates one: only an answer on a host
+   * card does. Listing and revoking only ever narrow what may run unasked.
+   */
+  if (segments[0] === "permission-grants") {
+    const principalId = runtime.identity.ownerPrincipalId;
+    if (request.method === "GET" && segments.length === 1) {
+      return json(200, { grants: listPermissionGrants(runtime.db, principalId, deps.at() as Instant) });
+    }
+    if (request.method === "DELETE" && segments.length === 2) {
+      const grantId = segments[1] as string;
+      if (!revokePermissionGrant(runtime.db, { grantId, principalId, at: deps.at() as Instant })) {
+        return fail(404, "RESOURCE_NOT_FOUND", "there is no saved permission with that id");
+      }
+      appendAuditEvent(runtime.db, {
+        auditId: services.conductor.newId("audit"), principalId, nodeId: runtime.identity.nodeId, kind: "approval",
+        summary: `revoked saved permission ${grantId}`, outcome: "done", ref: grantId, at: deps.at() as Instant,
+      });
+      return json(200, { revoked: true });
+    }
   }
 
   /*
@@ -258,6 +298,7 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
     if (!body.ok) return body.response;
     if (action === "bring") {
       const asked = bringCodingAgentChangesSchema.safeParse(body.value);
+      if (!asked.success && legacyBringCodingAgentChangesSchema.safeParse(body.value).success) return json(200, { status: "changed" });
       if (!asked.success) return fail(400, "INVALID_SCHEMA", "Name the revision that was shown, and only files it changed.");
       const outcome = await bringAgentChanges(services, taskId, asked.data, "person");
       if (outcome.status === "done") {
@@ -266,11 +307,16 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       }
       return json(200, movedCodingAgentChangesSchema.parse(outcome));
     }
-    const asked = codingAgentChangesRequestSchema.safeParse(body.value);
+    const asked = (action === undefined ? codingAgentChangesRequestSchema : takeOutCodingAgentChangesSchema).safeParse(body.value);
     if (!asked.success) return fail(400, "INVALID_SCHEMA", "Use the Git reference on the task result.");
     const { binding } = asked.data;
     if (action === undefined) {
-      return { status: 200, cache: "no-store", body: codingAgentChangesResponseSchema.parse(await readAgentChanges(services, taskId, binding)) };
+      const changes = codingAgentChangesResponseSchema.parse(await readAgentChanges(services, taskId, binding));
+      if (asked.data.version === 1 && changes.status === "available") {
+        const { destination: _destination, ...legacy } = changes;
+        return { status: 200, cache: "no-store", body: legacy };
+      }
+      return { status: 200, cache: "no-store", body: changes };
     }
     const outcome = await takeOutAgentChanges(services, taskId, binding, "person");
     if (outcome.status === "done") {
@@ -358,6 +404,10 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       appendHostReply(services, { conversationId, at, text: (decision === "granted" ? words.requestGranted : words.requestDenied)(agent) });
       return json(200, { decision, taskId, redispatched: false, timeline: buildTimeline(services, { conversationId }) });
     }
+    // Refused before the approval is used, so it is still there to answer once new work is allowed again.
+    if (decision === "granted" && stopHolding(runtime.db, runtime.identity.nodeId) !== undefined) {
+      return fail(409, "EMERGENCY_STOPPED", "an emergency stop is holding new work back; nothing was decided, so resume first");
+    }
     const decided = decideTaskApprovalForNode(
       {
         coordination: { db: runtime.db, nodeId: runtime.identity.nodeId, now: () => at, newId: services.conductor.newId },
@@ -376,12 +426,13 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       // The approval's own deadline passed before this decision landed. Nobody decided anything, but the
       // task was already settled by that expiry (`decideTaskApprovalForNode`'s own `run.approval_expired`);
       // the conversation gets to hear that honestly rather than staying silent because the HTTP call failed.
-      if (decided.code === "APPROVAL_EXPIRED" && decided.conversationId !== undefined) {
+      if ((decided.code === "APPROVAL_EXPIRED" || decided.code === "INTENT_CHANGED") && decided.conversationId !== undefined) {
         answerPeer(taskId, "expired");
+        const words = ownerHostText(runtime).tasks;
         appendHostReply(services, {
           conversationId: decided.conversationId,
           at,
-          text: ownerHostText(runtime).tasks.approvalExpired,
+          text: decided.code === "INTENT_CHANGED" ? words.approvalOutdated : words.approvalExpired,
         });
       }
       return fail(decided.code === "TASK_NOT_FOUND" ? 404 : 409, decided.code, decided.message);

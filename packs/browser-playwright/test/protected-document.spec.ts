@@ -129,6 +129,18 @@ it("does not export the operator harness or begin without a grant and a canonica
   expect(requests).toEqual([]);
 });
 
+it("tells a test which check refused without quoting the page, the sign-in or the address", async () => {
+  const checks: string[] = [];
+  dashboard = () => marker + marker;
+  const result = await capture(input(), signIn, (check) => checks.push(check));
+  expectRefused(result);
+  expect(checks).toEqual(["account-marker"]);
+  dashboard = () => marker;
+  const thrown: string[] = [];
+  expectRefused(await capture(input(), async () => { throw new Error(password); }, (check) => thrown.push(check)));
+  expect(thrown).toEqual(["threw-at-sign-in"]);
+});
+
 it("uses a fresh isolated session and two uncached reads after explicit handback", async () => {
   dashboard = () => `${markerBeforeForm}<link rel="stylesheet" href="/style.css"><script src="/active.js"></script>
     <link rel="stylesheet" href="${other}/remote.css"><form method="post" action="/write"><button>Write</button></form>`;
@@ -575,8 +587,9 @@ it("allows only a private viewport with measurable setup fields entirely outside
     <template><span>Inert template</span></template>
     <style>* { box-sizing: border-box }</style><script>if (a < b) c = a * b</script>
     <p>* :is(*) 2 &lt; 3</p>`;
-  const result = await capture(input(), signIn);
-  if (!result.ok) throw new Error(result.message);
+  const checks: string[] = [];
+  const result = await capture(input(), signIn, (check) => checks.push(check));
+  if (!result.ok) throw new Error(`${result.message} Refused at: ${checks.join(", ")}`);
   expect(result.artifact.provenance.source).toBe("viewport");
   expect(reads).toBe(3);
 });

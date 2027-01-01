@@ -69,6 +69,10 @@ const reviewRef: ComposerReference = {
   label: "review",
 };
 
+/** What the turn counted as used, and whether the named skill is gone by the time it runs. */
+let countedUses: string[][] = [];
+let bodyGone = false;
+
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "clarkcant-refs-"));
   work = join(dir, "work");
@@ -104,6 +108,8 @@ beforeEach(async () => {
     indexedAt: AT,
   });
 
+  bodyGone = false;
+  countedUses = [];
   adapter = new FakePiAdapter({ script: ["Đã xem."] });
   const turn = await createModelTurn({
     env: ENV,
@@ -114,10 +120,13 @@ beforeEach(async () => {
         referenceBrief({
           blocks: referencesForLastUserMessage({ db: services.runtime.db, conversationId: id }),
           projects: services.projects,
-          skillBody,
+          skillBody: bodyGone ? async () => ({ ok: false, reason: "changed" }) : skillBody,
           notice: (noticeId) => getNotification(services.runtime.db, services.runtime.identity.ownerPrincipalId, noticeId)?.notice,
         }),
       skillsFor: (id) => referencedSkillIds(referencesForLastUserMessage({ db: services.runtime.db, conversationId: id })),
+      useSkills: (_id, _messageId, included) => () => {
+        countedUses.push([...included]);
+      },
     },
   });
   if (turn === undefined) throw new Error("the test environment did not configure a model");
@@ -188,6 +197,14 @@ describe("a skill named with a slash", () => {
     expect(prompt).toContain("Tham chiếu là con trỏ, không phải quyền");
     expect(prompt).toContain("/review xem thay đổi này");
     expectNoPath(prompt);
+  });
+
+  it("counts a use only of a skill whose instructions went with the prompt", async () => {
+    await send("/review xem thay đổi này", [reviewRef]);
+    expect(countedUses).toEqual([["review"]]);
+    bodyGone = true;
+    await send("/review lần nữa", [reviewRef]);
+    expect(countedUses).toEqual([["review"], []]);
   });
 
   it("briefs the newest message's skill in a conversation longer than the window", async () => {

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  appendMessage,
   createConversation,
   createPin,
   migrate,
@@ -291,5 +292,80 @@ describe("the words the chips are written in", () => {
     expect(withoutContinuePrefix("Continue: Tiếp tục việc: write the report")).toBe("write the report");
     expect(withoutContinuePrefix("Tiếp tục việc: Continue: write the report")).toBe("write the report");
     expect(withoutContinuePrefix("Continue:")).toBe("Continue:");
+  });
+});
+
+describe("sentences the host wrote itself", () => {
+  it("are not offered back as the person's unfinished work", () => {
+    conversation("conv_a");
+    const line = "Người dùng đã đồng ý cài com.example.agenda.";
+    appendMessage(
+      db,
+      {
+        messageId: "msg_host",
+        conversationId: "conv_a",
+        role: "user",
+        authorNodeId: NODE,
+        delivery: "accepted",
+        createdAt: NOW,
+        hostWritten: { kind: "host-continuation", version: 1 },
+        blocks: [{ type: "text", format: "plain", content: line, streaming: false }],
+      } as never,
+      1,
+    );
+    task("task_host", "conv_a", line);
+    task("task_echo", "conv_a", `Tiếp tục việc: ${line}`);
+    task("task_real", "conv_a", "viết báo cáo");
+
+    expect(suggest().filter((item) => item.source === "task").map((item) => item.label)).toEqual(["viết báo cáo"]);
+    expect(JSON.stringify(suggest())).not.toContain("đã đồng ý cài");
+  });
+
+  it("keeps work the person asked for in the same words", () => {
+    conversation("conv_a");
+    const line = "Người dùng đã đồng ý cài com.example.agenda.";
+    for (const [index, hostWritten] of [{ kind: "host-continuation", version: 1 }, undefined].entries()) {
+      appendMessage(
+        db,
+        {
+          messageId: `msg_${String(index)}`,
+          conversationId: "conv_a",
+          role: "user",
+          authorNodeId: NODE,
+          delivery: "accepted",
+          createdAt: NOW,
+          ...(hostWritten === undefined ? {} : { hostWritten }),
+          blocks: [{ type: "text", format: "plain", content: line, streaming: false }],
+        } as never,
+        index + 1,
+      );
+    }
+    task("task_typed", "conv_a", line);
+
+    expect(suggest().some((item) => item.source === "task")).toBe(true);
+  });
+
+  it("are still recognised after a long conversation", () => {
+    conversation("conv_a");
+    const line = "Người dùng đã đồng ý cài com.example.agenda.";
+    for (let sequence = 1; sequence <= 250; sequence += 1) {
+      appendMessage(
+        db,
+        {
+          messageId: `msg_${String(sequence)}`,
+          conversationId: "conv_a",
+          role: "user",
+          authorNodeId: NODE,
+          delivery: "accepted",
+          createdAt: NOW,
+          ...(sequence === 1 ? { hostWritten: { kind: "host-continuation", version: 1 } } : {}),
+          blocks: [{ type: "text", format: "plain", content: sequence === 1 ? line : "chào", streaming: false }],
+        } as never,
+        sequence,
+      );
+    }
+    task("task_host", "conv_a", line);
+
+    expect(suggest().filter((item) => item.source === "task")).toEqual([]);
   });
 });

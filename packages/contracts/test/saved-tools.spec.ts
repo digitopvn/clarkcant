@@ -120,7 +120,7 @@ describe("what may not be in a file", () => {
 describe("reading a file nobody vouches for", () => {
   it("answers with the tool only when every check passes", () => {
     const answer = read(fileOf(recipe()));
-    expect(answer).toEqual({ ok: true, recipe: recipe() });
+    expect(answer).toEqual({ ok: true, recipe: recipe(), digest: (JSON.parse(fileOf(recipe())) as { digest: string }).digest });
   });
 
   it.each([

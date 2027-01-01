@@ -152,6 +152,22 @@ export function acquireLease(
   });
 }
 
+/**
+ * Keeps a lease a live holder is still working under. Refused once it was released or another holder took the resource:
+ * the holder has been fenced out and must stop, never take it back.
+ */
+export function renewLease(deps: CoordinationDeps, leaseId: LeaseId, ttlMs: number): boolean {
+  const result = deps.db
+    .prepare(
+      `UPDATE leases SET expires_at = ?
+        WHERE lease_id = ? AND released_at IS NULL
+          AND epoch = (SELECT current_epoch FROM leases_epochs e
+                        WHERE e.resource_node_id = leases.resource_node_id AND e.resource_id = leases.resource_id)`,
+    )
+    .run(new Date(new Date(deps.now()).getTime() + ttlMs).toISOString(), leaseId);
+  return Number(result.changes) > 0;
+}
+
 export function currentEpoch(deps: CoordinationDeps, resourceNodeId: string, resourceId: string): number {
   const row = oneRow<{ current_epoch: number }>(
     deps.db,

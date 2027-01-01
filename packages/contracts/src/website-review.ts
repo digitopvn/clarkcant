@@ -41,8 +41,8 @@ function withMarks(text: string): string {
 
 function reviewCommand(text: string): string {
   return withMarks(text.trim()).normalize().toLowerCase().trim().replace(/[ \t]+/g, " ")
-    .replace(/^(?:(?:hey )?clark,? )?(?:(?:please|hãy|giúp mình|giúp tôi|làm ơn) )?/u, "")
-    .replace(/(?:,? (?:please|nhé|nha|nhen|đi|(?:giúp|giùm|hộ)(?: (?:mình|tôi|em))?)){0,3}[.!]?$/u, "");
+    .replace(/^(?:(?:hey )?clark,? )?(?:(?:please|hãy|giúp mình|giúp tôi|giúp tui|làm ơn) )?/u, "")
+    .replace(/(?:,? (?:please|nhé|nha|nhen|đi|(?:giúp|giùm|hộ)(?: (?:mình|tôi|tui|em))?)){0,3}[.!]?$/u, "");
 }
 
 /** A picture, by its number counted from 1 as it is shown, or by the page it shows. */

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { compositionActionRefSchema, surfaceCompositionSpecSchema, type SurfaceCompositionSpec, checkSurfaceCompositionSpec, MAX_COMPOSITION_SPEC_BYTES, utf8Bytes } from "./surface-composition.ts";
+import { compositionActionRefSchema, surfaceCompositionSpecSchema, type CompositionSection, type SurfaceCompositionSpec, checkSurfaceCompositionSpec, MAX_COMPOSITION_SECTIONS, MAX_COMPOSITION_SPEC_BYTES, utf8Bytes } from "./surface-composition.ts";
 import { instantSchema } from "./primitives.ts";
 import { oneLineText } from "./text-rules.ts";
 
@@ -31,6 +31,8 @@ export const MAX_SAVED_TOOL_NAME = 120;
 export const MAX_SAVED_TOOL_FALLBACK = 6_000;
 /** Example rows a person may choose to keep with a tool, per input. */
 export const MAX_SAVED_TOOL_SAMPLE_ROWS = 5;
+/** The longest text one example value may hold. */
+export const MAX_SAVED_TOOL_CELL_TEXT = 500;
 /** Data offered to a tool in one go. */
 export const MAX_SAVED_TOOL_SOURCES = 4;
 export const MAX_SAVED_TOOL_SOURCE_CHARS = 512 * 1024;
@@ -130,7 +132,7 @@ export const savedToolComponentSchema = z.strictObject({
 });
 export type SavedToolComponent = z.infer<typeof savedToolComponentSchema>;
 
-export const savedToolCellSchema = z.union([z.string().max(500), z.number(), z.boolean(), z.null()]);
+export const savedToolCellSchema = z.union([z.string().max(MAX_SAVED_TOOL_CELL_TEXT), z.number(), z.boolean(), z.null()]);
 export type SavedToolCell = z.infer<typeof savedToolCellSchema>;
 export type SavedToolRow = Record<string, SavedToolCell>;
 
@@ -152,6 +154,26 @@ export const savedToolProvenanceSchema = z.strictObject({
 });
 export type SavedToolProvenance = z.infer<typeof savedToolProvenanceSchema>;
 
+/**
+ * Parts that carry what they show in their own settings, with no rows behind them: the slot, and the settings the part
+ * keeps when that content stays behind.
+ */
+export const SAVED_TOOL_CONTENT_PARTS: Readonly<Partial<Record<CompositionSection["slot"], readonly string[]>>> = {
+  code: ["title"],
+  diff: ["title"],
+  tree: ["title"],
+  diagram: ["title", "layout", "direction"],
+  document: ["title"],
+};
+
+/** What such a part showed, for the parts the person asked to keep. Like example rows, it stays on this node. */
+export const savedToolKeptSchema = z.array(z.strictObject({
+  sectionId: sectionIdSchema,
+  /** When the part first showed it, which the opened view goes on saying. */
+  statedAt: instantSchema,
+  props: z.record(z.string().max(64), z.unknown()),
+})).min(1).max(MAX_COMPOSITION_SECTIONS);
+
 /** One version of a tool. */
 export const savedToolRecipeSchema = z.strictObject({
   schemaVersion: z.literal(SAVED_TOOL_SCHEMA_VERSION),
@@ -170,6 +192,7 @@ export const savedToolRecipeSchema = z.strictObject({
   /** The tool in words, for a reader or a node that cannot draw it. */
   textFallback: z.string().min(1).max(MAX_SAVED_TOOL_FALLBACK),
   sample: savedToolSampleSchema.optional(),
+  kept: savedToolKeptSchema.optional(),
 });
 export type SavedToolRecipe = z.infer<typeof savedToolRecipeSchema>;
 
@@ -242,6 +265,14 @@ export function savedToolProblems(recipe: SavedToolRecipe): string[] {
   for (const source of composition.tableSources ?? []) {
     const target = savedToolRef(source.ref);
     if (target === undefined || !("inputId" in target) || !inputs.has(target.inputId)) problems.push(`table "${source.table}" reads data the tool does not name`);
+  }
+  const keptFor = new Set<string>();
+  for (const { sectionId } of recipe.kept ?? []) {
+    const section = composition.sections.find((candidate) => candidate.sectionId === sectionId);
+    if (section === undefined || SAVED_TOOL_CONTENT_PARTS[section.slot] === undefined || keptFor.has(sectionId)) {
+      problems.push(`what "${sectionId}" showed is kept for no part of the layout that holds its own content`);
+    }
+    keptFor.add(sectionId);
   }
   for (const fill of recipe.fills) {
     const where = `the content of "${fill.sectionId}"`;
@@ -379,6 +410,8 @@ export const savedToolCreateRequestSchema = z.strictObject({
   keepWords: z.array(z.string().max(300)).max(200).optional(),
   /** Inputs whose first rows the person chose to keep as an example. */
   sampleInputs: z.array(inputIdSchema).max(MAX_SAVED_TOOL_INPUTS).optional(),
+  /** The parts from `contents` whose content the tool keeps, on this node only. */
+  keepContent: z.array(sectionIdSchema).max(MAX_COMPOSITION_SECTIONS).optional(),
 });
 export type SavedToolCreateRequest = z.infer<typeof savedToolCreateRequestSchema>;
 
@@ -407,6 +440,13 @@ export const savedToolRestoreRequestSchema = z.strictObject({ expectedVersion, v
 export const savedToolUndoRequestSchema = z.strictObject({ expectedVersion });
 export const savedToolCloneRequestSchema = z.strictObject({ name: oneLineText(MAX_SAVED_TOOL_NAME, true) });
 export const savedToolImportRequestSchema = z.strictObject({ text: z.string().min(1).max(MAX_SAVED_TOOL_FILE_BYTES + 1) });
+/** Adds the tool an installed package carries. The node reads the file itself; the digest says which one was shown. */
+export const savedToolOfferRequestSchema = z.strictObject({
+  packageId: z.string().min(1).max(160),
+  facetId: z.string().min(1).max(160),
+  digest: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
+});
+export type SavedToolOfferRequest = z.infer<typeof savedToolOfferRequestSchema>;
 
 /* ------------------------------------------------------------------ *
  * What the node answers
@@ -433,6 +473,37 @@ export interface SavedToolSummary {
   hasSample: boolean;
   /** `ready` opens as it is; anything else says so before it is opened. */
   state: "ready" | "needs-replacement" | "read-only";
+}
+
+/** A tool an installed package carries that the person has not added to their own. */
+export interface SavedToolOffer {
+  packageId: string;
+  /** The package's own name for itself, so the person can tell where the tool came from. */
+  packageName: string;
+  facetId: string;
+  /** The digest of the tool that was read, sent back when it is added. */
+  digest: string;
+  name: string;
+  description?: string;
+  inputs: { label: string; fields: string[] }[];
+  needs: SavedToolNeed["kind"][];
+  state: SavedToolSummary["state"];
+  /** The tool in words. */
+  textFallback: string;
+}
+
+/** A package's tool file this node will not offer: unreadable, unsafe, changed, or from a newer format. */
+export interface SavedToolOfferProblem {
+  packageId: string;
+  packageName: string;
+  facetId: string;
+  /** `newer-format` is fixed by updating ClarkCant, anything else by the package's publisher. */
+  reason: "newer-format" | "unreadable";
+}
+
+export interface SavedToolOffers {
+  offers: SavedToolOffer[];
+  problems: SavedToolOfferProblem[];
 }
 
 /** A part this node cannot draw as the tool was made with it, and what could stand in its place. */
@@ -473,6 +544,11 @@ export interface SavedToolDraft {
   leftOut: SavedToolLeftOut[];
   /** The first rows of each input, so a person who keeps an example sees exactly what is kept. */
   samples: { inputId: string; label: string; columns: string[]; rows: string[][]; rowCount: number }[];
+  /**
+   * The parts that carry their own content: code, a diff, a tree, a diagram or a document. Each is left out unless the
+   * person asks to keep what it shows; `preview` is that, in words.
+   */
+  contents: { sectionId: string; label: string; preview: string }[];
 }
 
 export type SavedToolIssueCode =

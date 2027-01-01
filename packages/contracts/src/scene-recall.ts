@@ -72,7 +72,7 @@ const RECENT_WORDS: readonly string[] = [
  * one of them, so a word that was written with marks is one only when it is this very word.
  */
 const FILLER_WORDS = (
-  "cái chiếc tấm bức cuốn con những các một đó kia ấy này của tôi mình về trên trong ở lên lại xem mở tìm cho với đi nhé nha giúp " +
+  "cái chiếc tấm bức cuốn con những các một đó kia ấy này của tôi mình tui về trên trong ở lên lại xem mở tìm cho với đi nhé nha giúp " +
   "có nói là coi nhìn được nhỉ canvas the that this those a an my our from on of in to one me show find open please item mục " +
   "about with for by at is are called named titled which has"
 ).split(" ");

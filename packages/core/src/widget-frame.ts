@@ -154,10 +154,14 @@ export function findIsolatedFrame(input: {
     if (facet === undefined) continue;
 
     if (facet.definition.renderer !== "isolated-app") {
+      // An MCP app is not a UI facet: it opens from a package service's own resource, for a tool's result.
+      const instead = facet.definition.renderer === "mcp-app"
+        ? "which gets no frame; an MCP app opens from a package service's ui:// resource, with the result of one of its tools"
+        : "so it is drawn in the conversation rather than in a frame";
       return {
         ok: false,
         code: "NOT_AN_ISOLATED_APP",
-        message: `${input.widgetId} declares the ${facet.definition.renderer} renderer, so it is drawn in the conversation rather than in a frame`,
+        message: `${input.widgetId} declares the ${facet.definition.renderer} renderer, ${instead}`,
       };
     }
 

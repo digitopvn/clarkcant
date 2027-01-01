@@ -364,6 +364,15 @@ describe("inspect_ui", () => {
     expect(one.text).toContain('query: "acme"');
   });
 
+  it("reads a widget nobody has changed yet, including one this turn placed before its message is saved", async () => {
+    const instanceId = placeLinked();
+    const messageId = `msg_linked_${String(messageSequence)}`;
+    const during = createInspectUiTool({ deps: () => services.conductor, conversationId: CONVERSATION, messageId: () => messageId });
+
+    expect((await during.execute({ scope: "instance", instanceId })).text).toContain(`instance ${instanceId}`);
+    expect((await during.execute({ scope: "recent" })).text).toContain(`instance ${instanceId}`);
+  });
+
   it("reads nothing of a widget changed in another conversation", async () => {
     const elsewhere = placeLinked(OTHER_CONVERSATION);
     await fire(elsewhere, "query.change", { query: "secret-ish" }, OTHER_CONVERSATION);

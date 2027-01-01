@@ -205,6 +205,8 @@ export interface ToolDefinition {
      * it does for `hostCard`.
      */
     hostBlocks?: Record<string, unknown>[];
+    /** The call did not do what was asked. The SDK records the result as failed; the model still reads `text`. */
+    isError?: boolean;
   }>;
 }
 
@@ -279,6 +281,12 @@ export interface PiSkill {
 }
 
 /** A skill's instructions, or why the version a message named cannot be read any more. */
+/** A skill a session loaded, and the file it was read from. */
+export interface PiSkillLoad {
+  name: string;
+  path: string;
+}
+
 export type PiSkillBody =
   | { readonly ok: true; readonly name: string; readonly body: string }
   | { readonly ok: false; readonly reason: "missing" | "changed" };
@@ -323,7 +331,37 @@ export interface ProviderSignInInteraction {
   notify(event: ProviderSignInEvent): void;
 }
 
+export interface ProviderBilling {
+  providerId: string;
+  name: string;
+  billing: "subscription" | "api";
+  /** An opaque fingerprint of the credential in use now, to tell whether a reading came from the same account. */
+  account?: string;
+}
+
+/**
+ * What one provider response said about the account's limits. Only limit headers and limit events are carried: never a
+ * request, a credential or any other header.
+ */
+export interface ProviderSignal {
+  providerId: string;
+  /** The HTTP status, when this came from a response. */
+  status?: number;
+  /** The `account` (see `ProviderBilling`) the request was sent with. */
+  account?: string;
+  /** The 5-hour and weekly limit headers of either provider and `retry-after`, lower-cased names. No other header. */
+  headers?: Readonly<Record<string, string>>;
+  /** The `rate_limits` object of a Codex `codex.rate_limits` stream event. */
+  codexRateLimits?: unknown;
+}
+
 export interface PiAdapter {
+  /**
+   * How each signed-in provider is billed: a subscription sign-in, or anything else, which the provider bills by use.
+   * Optional, like `providerAuth`, and read from the same runtime.
+   */
+  providerBilling?(): Promise<readonly ProviderBilling[]>;
+
   /**
    * The providers pi can sign in to, with whether each is signed in. Optional: an adapter without accounts (a test's)
    * has nothing to list, and the caller says so rather than inventing providers.
@@ -362,6 +400,15 @@ export interface PiAdapter {
    * Frontmatter is removed: it describes the skill for a listing, and the model is given the listing's words already.
    */
   skillBody(name: string, revision: string): Promise<PiSkillBody>;
+
+  /** The text of the skill's own file, whatever copy of it is served (`skillFile`). Absent when pi has no such skill. */
+  skillSource(name: string): Promise<string | undefined>;
+
+  /** Whether a load of a skill would now read another file than the one this session listed. */
+  skillsOutdated(sessionId: string): boolean;
+
+  /** The skills this session loaded since the last call, by `/skill:` or by reading the file. */
+  takeSkillLoads(sessionId: string): PiSkillLoad[];
 
   createWorkerSession(brief: WorkerBrief): Promise<WorkerSessionHandle>;
 

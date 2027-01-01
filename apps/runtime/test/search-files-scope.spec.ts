@@ -349,6 +349,8 @@ describe("searching the whole computer", () => {
       });
     };
     expect((await decide("denied")).ok).toBe(true);
+    // The refusal is what the model hears; nothing was walked for it.
+    expect(heard).toEqual([expect.stringContaining("TỪ CHỐI")]);
     setPreference({ db, now }, {
       principalId: runtime.identity.ownerPrincipalId, key: "execution.policy", scope: "global", source: "user",
       value: policy({ prohibition: "all" }),
@@ -356,6 +358,58 @@ describe("searching the whole computer", () => {
     const refused = await decide("granted");
     expect(refused).toMatchObject({ ok: true });
     expect(walks).toBe(0);
-    expect(heard).toEqual([]);
+    expect(heard).toHaveLength(1);
+  });
+});
+
+describe("search_files with a path", () => {
+  it("searches only that folder, and never one outside the places it already looks", async () => {
+    const tool = searchTool([join(home, "work")], [project]);
+    writeFileSync(join(home, "work", `${NEEDLE}-notes.txt`), "beside the project\n");
+
+    const narrowed = await tool.execute({ query: NEEDLE, path: join(project, "src") });
+    expect(narrowed.text).toContain("bird.ts");
+    expect(narrowed.text).not.toContain(`${NEEDLE}-notes.txt`);
+
+    for (const path of [outside, dataDir, join(project, "src", "..", "..", "..", "private-ledger"), "src"]) {
+      const refused = await tool.execute({ query: NEEDLE, path });
+      expect(refused).toMatchObject({ isError: true });
+      expect(refused.text).toContain("code=PATH_OUTSIDE_SEARCH");
+      expect(refused.text).not.toContain("salary");
+    }
+  });
+
+  it("refuses a link that leads out, and a path beside a search of the whole computer", async () => {
+    const tool = searchTool([join(home, "work")], [project]);
+    symlinkSync(outside, join(project, "ledger-link"), "junction");
+
+    expect((await tool.execute({ query: NEEDLE, path: join(project, "ledger-link") })).text).toContain("code=PATH_OUTSIDE_SEARCH");
+    const both = await tool.execute({ query: NEEDLE, path: project, wholeMachine: true });
+    expect(both.text).toContain("code=PATH_WITH_WHOLE_MACHINE");
+    expect(both).not.toHaveProperty("hostCard");
+  });
+});
+
+describe("search_files refusals", () => {
+  it("does not let a path reach a folder an ordinary search skips", async () => {
+    const tool = searchTool([join(home, "work")], [project]);
+    for (const name of [".git", ".aws", "node_modules"]) {
+      const folder = join(project, name, "inner");
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, `${NEEDLE}.txt`), NEEDLE);
+      for (const path of [join(project, name), folder]) {
+        expect((await tool.execute({ query: NEEDLE, path })).text).toContain("code=PATH_OUTSIDE_SEARCH");
+      }
+    }
+  });
+
+  it("marks a refused machine search as failed, in English, with a code", async () => {
+    const tool = searchTool([project], [project], { language: "vi" });
+    const long = await tool.execute({ query: "x".repeat(301), wholeMachine: true });
+    expect(long).toMatchObject({ isError: true });
+    expect(long.text).toContain("A search of the whole computer takes at most 300 characters.");
+    const denied = await searchTool([project], [project], { language: "vi", policy: policy({ prohibition: "all" }) }).execute({ query: NEEDLE, wholeMachine: true });
+    expect(denied).toMatchObject({ isError: true });
+    expect(denied.text).toContain("code=SEARCH_REFUSED_BY_POLICY");
   });
 });

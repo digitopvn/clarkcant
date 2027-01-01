@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from "react";
 
 import type { GatewayClient } from "./api.ts";
+import type { LocaleChoice } from "./i18n/locale.ts";
 import { fetchSuggestions, suggestedConversationId } from "./suggestions.ts";
 import type { Suggestion } from "@clarkcant/contracts";
 
@@ -16,6 +17,7 @@ export function useDynamicSuggestions(
   shown: boolean,
   canSwitch: boolean,
   onOpenConversation: ((id: string) => void) | undefined,
+  language: LocaleChoice,
 ) {
   const [items, setItems] = useState<Suggestion[]>([]);
   const [opening, setOpening] = useState<Suggestion>();
@@ -25,13 +27,14 @@ export function useDynamicSuggestions(
     if (!shown) return;
     setUnavailable(false);
     let cancelled = false;
-    void fetchSuggestions(client).then((items) => {
+    // The chips are the node's words, so a language switch asks for them again.
+    void fetchSuggestions(client, language).then((items) => {
       if (!cancelled) setItems(items);
     });
     return () => {
       cancelled = true;
     };
-  }, [client, shown]);
+  }, [client, shown, language]);
 
   // A host switch remounts the composer. Cancel even a pending check if the person starts typing,
   // attaches a file, leaves the hero or switches conversations while the node is answering.
@@ -42,7 +45,7 @@ export function useDynamicSuggestions(
       return;
     }
     let cancelled = false;
-    void fetchSuggestions(client).then((current) => {
+    void fetchSuggestions(client, language).then((current) => {
       if (cancelled) return;
       setOpening(undefined);
       const id = suggestedConversationId(opening, current);
@@ -55,7 +58,7 @@ export function useDynamicSuggestions(
     return () => {
       cancelled = true;
     };
-  }, [client, shown, canSwitch, opening, onOpenConversation]);
+  }, [client, shown, canSwitch, opening, onOpenConversation, language]);
 
   const openConversation = (offer: Suggestion): void => {
     if (!shown || !canSwitch || opening !== undefined) return;

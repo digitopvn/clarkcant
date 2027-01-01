@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { type CapabilityDescriptor, type Instant, type MessageRecord, type Notice, inboxResponseSchema } from "@clarkcant/contracts";
+import { type CapabilityDescriptor, type Instant, type MessageRecord, type Notice, MACHINE_SURFACES, MACHINE_SURFACE_HEADER, inboxResponseSchema } from "@clarkcant/contracts";
 import { matchDueSignals, registerCapability } from "@clarkcant/core";
 import { allRows, getTask, parseJson } from "@clarkcant/storage";
 
@@ -220,6 +220,40 @@ describe("a reminder set up in the conversation", () => {
     now = "2026-09-29T09:01:00.000Z";
     service?.tick();
     expect(assistantTexts(conversationId).filter((text) => text.startsWith("Nhắc bạn"))).toHaveLength(2);
+  });
+
+  it("sets up calendar times from the conversation and refuses a rule it cannot keep", async () => {
+    const conversationId = await createConversation();
+    const { create, list } = tools(conversationId);
+    const reminder = { summary: "Họp đầu ngày", action: "remind", message: "Họp" };
+    const rrule = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=8;BYMINUTE=0";
+    expect((await create({ ...reminder, schedule: { rrule } })).text).toContain("not valid");
+    expect((await create({ ...reminder, schedule: { rrule, timezone: "Asia/Ho_Chi_Minh" } })).text).toContain("Set up.");
+    expect((await list({})).text).toContain(`${rrule} in Asia/Ho_Chi_Minh`);
+    // The clock stands at Tuesday 2026-09-29 15:00 there, so the first time is Wednesday 08:00.
+    now = "2026-09-30T01:00:05.000Z";
+    service?.tick();
+    expect(assistantTexts(conversationId).filter((text) => text.startsWith("Nhắc bạn"))).toHaveLength(1);
+  });
+
+  it("reads an end date in the schedule's time zone, including that day", async () => {
+    const { create, list } = tools(await createConversation());
+    await create({
+      summary: "Họp", action: "remind", message: "Họp",
+      schedule: { rrule: "FREQ=DAILY;BYHOUR=8;BYMINUTE=0", timezone: "Asia/Ho_Chi_Minh", endAt: "2027-01-31" },
+    });
+    expect((await list({})).text).toContain("until 2027-01-31T16:59:59.999Z");
+  });
+
+  it("refuses an end date it cannot read rather than guessing one", async () => {
+    const { create } = tools(await createConversation());
+    for (const endAt of ["2027-02-30", "2027/01/31", "Jan 31 2027", "2027-01-31T08:00+99:99"]) {
+      const refused = await create({
+        summary: "Họp", action: "remind", message: "Họp",
+        schedule: { rrule: "FREQ=DAILY;BYHOUR=8;BYMINUTE=0", timezone: "Asia/Ho_Chi_Minh", endAt },
+      });
+      expect(refused.text).toContain("That calendar schedule is not valid: endAt");
+    }
   });
 
   it("leaves one notice each time it comes due, pointing at its conversation", async () => {
@@ -521,6 +555,59 @@ describe("a task set up in the conversation", () => {
     expect((await update({ intentId, change: "remove" })).text).toContain("Removed");
     expect((await list({})).text).toBe("Nothing is set up to happen on its own.");
     expect((await update({ intentId, change: "resume" })).text).toContain("Not changed");
+  });
+});
+
+describe("an emergency stop holds new work until the person lifts it", () => {
+  async function watchingTask(): Promise<string> {
+    registerCapability({ db: services.runtime.db, nodeId: services.runtime.identity.nodeId }, codeChange());
+    const conversationId = await createConversation();
+    await tools(conversationId).create({
+      summary: "Sửa issue được gắn nhãn",
+      topic: "github.issue.labeled",
+      action: "task",
+      goal: "Fix the issue",
+      folders: [{ path: project, access: "write" }],
+      allowedEffects: ["read", "local-write"],
+    });
+    return conversationId;
+  }
+
+  it("starts nothing while latched, across a restart, and says so once", async () => {
+    const conversationId = await watchingTask();
+    expect((await request("POST", "/stop")).status).toBe(200);
+    expect((await request("GET", "/stop")).body).toMatchObject({ stopped: true });
+
+    await request("POST", "/signals", labeled("a"));
+    await request("POST", "/signals", labeled("b"));
+    service?.tick();
+    shutdown();
+    boot();
+    registerCapability({ db: services.runtime.db, nodeId: services.runtime.identity.nodeId }, codeChange());
+    service?.tick();
+    expect(dispatched).toEqual([]);
+    expect(automationNotices()).toHaveLength(1);
+    expect(assistantTexts(conversationId).filter((text) => text.includes("không chạy cho"))).toHaveLength(1);
+
+    // Lifting it starts nothing on its own; the next fact does.
+    expect((await request("POST", "/stop/resume")).body).toMatchObject({ resumed: true });
+    service?.tick();
+    expect(dispatched).toEqual([]);
+    await request("POST", "/signals", labeled("c"));
+    service?.tick();
+    expect(dispatched).toHaveLength(1);
+  });
+
+  it("is never lifted by a program", async () => {
+    await request("POST", "/stop");
+    for (const surface of MACHINE_SURFACES) {
+      const refused = await handleRequest(deps, {
+        method: "POST", path: "/stop/resume", query: {}, body: "",
+        headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, [MACHINE_SURFACE_HEADER]: surface },
+      });
+      expect(refused.status, surface).toBe(403);
+    }
+    expect((await request("GET", "/stop")).body).toMatchObject({ stopped: true });
   });
 });
 

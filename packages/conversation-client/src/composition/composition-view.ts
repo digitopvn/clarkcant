@@ -1,13 +1,11 @@
 import {
   type CompositionDataSpec,
   type CompositionDocument,
-  type CompositionEdit,
   type CompositionEditContext,
   type CompositionGraph,
   type CompositionSection,
   type CompositionSourceRows,
   type DerivedTable,
-  type EditSummary,
   type GraphValues,
   type PartLocale,
   type ProjectedPart,
@@ -19,12 +17,9 @@ import {
   projectPart,
   readCompositionDocument,
   startCompositionDocument,
-  writeDay,
 } from "@clarkcant/contracts";
 
 import type { CompositionResponse } from "../api.ts";
-import { fillMessage } from "../i18n/fill-message.ts";
-import type { MessageKey } from "../i18n/messages.ts";
 import type { CompositeSurfaceSection, RegionAvailability } from "../mini-app-surface.tsx";
 
 /**
@@ -172,31 +167,4 @@ export function pageEditContext(input: {
     by: "person",
     ...(input.gesture === undefined ? {} : { gesture: input.gesture }),
   };
-}
-
-type Say = (key: MessageKey) => string;
-
-const STEP_KEYS: Readonly<Record<CompositionEdit["kind"], MessageKey>> = {
-  set: "composition.step.set",
-  move: "composition.step.move",
-  place: "composition.step.place",
-  add: "composition.step.add",
-  remove: "composition.step.remove",
-  choose: "composition.step.choose",
-  transform: "composition.step.transform",
-  "save-transform": "composition.step.save-transform",
-  "drop-transform": "composition.step.drop-transform",
-  rank: "composition.step.rank",
-  part: "composition.step.part",
-  sync: "composition.step.sync",
-  sketch: "composition.step.sketch",
-  gap: "composition.step.gap",
-};
-
-/** One step in the person's words: what was changed, by the names they know it by. */
-export function describeSummary(t: Say, summary: EditSummary, spec: CompositionDataSpec, locale?: PartLocale): string {
-  const table = spec.tables.find((entry) => entry.key === summary.table);
-  const fields = (summary.fields ?? []).map((field) => table?.columns.find((column) => column.key === field)?.label ?? field).join(", ");
-  const key = summary.kind === "rank" && summary.name === undefined ? "composition.step.unrank" : STEP_KEYS[summary.kind];
-  return fillMessage(t(key), { name: summary.name === undefined ? table?.label ?? "" : locale === undefined ? summary.name : writeDay(summary.name, locale), table: table?.label ?? "", fields, rows: summary.rows ?? 0 });
 }

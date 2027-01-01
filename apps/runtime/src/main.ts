@@ -31,6 +31,7 @@ import { startUnknownEffectNoticeSweep } from "./effect-notices.ts";
 import { dataCommand, pauseBeforeExit, restoreCommand, UPDATE_WITHOUT_BACKUP } from "./data-commands.ts";
 import { tellAboutDataFolder } from "./data-folder-notices.ts";
 import { performEmergencyStop } from "./application/emergency-stop.ts";
+import { closeNodeEvents } from "./node-events.ts";
 import { STOP_GRACE_MS } from "./process-tree.ts";
 import { killRunningCommandsNow, refuseNewCommands } from "./run-command.ts";
 import { shutdownStepBudget } from "./shutdown-budget.ts";
@@ -567,7 +568,10 @@ async function main(): Promise<void> {
      * run_command picks a folder rather than whether it exists.
      */
     const bootCommand = wiring.command.deps;
-    if (bootCommand !== undefined) {
+    if (modelTurn?.publishTools !== undefined) {
+      modelTurn.publishTools();
+    } else if (bootCommand !== undefined) {
+      // No model: only what the node itself can run.
       registerNodeTools(
         createNodeTools({
           search: services.search,
@@ -739,6 +743,8 @@ async function main(): Promise<void> {
       } catch (cause) {
         process.stderr.write(`while closing: ${cause instanceof Error ? cause.message : String(cause)}\n`);
       }
+      // An event stream never ends on its own, and `close` waits for every open request.
+      closeNodeEvents(services);
       server.close(() => {
         services.runtime.close();
         process.exit(0);

@@ -115,7 +115,7 @@ function wordedCorrection(projects: ProjectFinderDeps, words: string, explicitOn
 }
 
 function openedCorrection(projects: ProjectFinderDeps, words: string, explicitOnly: boolean) {
-  const target = words.replace(/^(?:i meant?|no,? use|ý (?:tôi|mình) là|à không|không phải)[,\s]+/iu, "").trim();
+  const target = words.replace(/^(?:i meant?|no,? use|ý (?:tôi|mình|tui) là|à không|không phải)[,\s]+/iu, "").trim();
   if (/^(?:try again|retry|thử lại|tìm lại|làm lại)$/iu.test(target)) return "";
   if (explicitOnly && words === target) return;
   // Speech recognition may finalize before the closing quote. Never guess the rest of the path.
@@ -193,7 +193,7 @@ export function resolveProjectCorrection(
   }
   const messageId = scope === FOLDER_RETRY ? folderRetryId(projects, questionId) : projects.newId(scope);
   return { ...receipt, messageId, text: locale === "vi"
-    ? "Mình chưa xác minh được thư mục. Hãy nói tên dự án hoặc đường dẫn trong thư mục được phép. Chưa chạy tác vụ."
+    ? "Tui chưa xác minh được thư mục. Hãy nói tên dự án hoặc đường dẫn trong thư mục được phép. Chưa chạy tác vụ."
     : "I couldn't verify that folder. Give the project name or a path in an approved folder. No work started." };
 }
 
@@ -218,22 +218,22 @@ export function resolveLocalProject(
   const delays = input.text.match(/\b(?:in|after|and) (?:\d+|[a-z]+(?: [a-z]+)?) (?:minutes?|hours?)\b|(?:sau [\p{L}\d]+ (?:phút|giờ)|(?:phút|giờ) nữa)/giu);
   const slots = Math.max(1, delays?.length ?? 0);
   const unclear = { text: locale === "vi"
-    ? "Mình chưa xác định được một dự án Git được phép. Hãy nói lại yêu cầu kèm tên chính xác của một dự án."
+    ? "Tui chưa xác định được một dự án Git được phép. Hãy nói lại yêu cầu kèm tên chính xác của một dự án."
     : "I couldn't identify one approved Git project. Please repeat the request with its exact project name." };
   if (input.principal.principalId !== owner || input.principal.nodeId !== projects.nodeId) return unclear;
   try {
     const resolve = () => namedTimerProject(projects, message.conversationId, owner, message.messageId);
     const bound = resolve();
     if (!bound) return { messageId: projects.newId(PROJECT_RETRY), text: locale === "vi"
-      ? "Mình chưa xác minh được một kho Git duy nhất. Hãy kiểm tra thư mục được phép và tên dự án trước khi thử lại."
+      ? "Tui chưa xác minh được một kho Git duy nhất. Hãy kiểm tra thư mục được phép và tên dự án trước khi thử lại."
       : "I couldn't verify a single Git checkout. Check the approved folder and project name before trying again." };
     const { name } = bound;
     const location = relativePaths(projects, bound.path);
     if (kind === "lookup") return { messageId: verifiedLookupId(projects, PROJECT_RETRY), text: locale === "vi"
-      ? `Đã tìm thấy dự án Git “${name}” tại “${location}” trong thư mục được phép. Mình chỉ xác minh vị trí, chưa đọc mã hay thay đổi tệp.`
+      ? `Đã tìm thấy dự án Git “${name}” tại “${location}” trong thư mục được phép. Tui chỉ xác minh vị trí, chưa đọc mã hay thay đổi tệp.`
       : `Found the Git project “${name}” at “${location}” inside the approved folder. I only checked its location. I haven't read code or changed files.` };
     return {
-      text: locale === "vi" ? "Chưa có mô hình để đặt lịch. Mình chưa tạo lịch." : "No model is available to set up the timer. Nothing was scheduled.",
+      text: locale === "vi" ? "Chưa có mô hình để đặt lịch. Tui chưa tạo lịch." : "No model is available to set up the timer. Nothing was scheduled.",
       timer: {
         name,
         current: () => {

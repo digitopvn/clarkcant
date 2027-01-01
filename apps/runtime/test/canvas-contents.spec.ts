@@ -264,7 +264,7 @@ describe("words about something on the canvas", () => {
       { id: "budget", target: widget("winst_budget", "canvas.table@1", { title: "Ngân sách" }) },
     ]);
     expect(await ask("quay lại ảnh hồi nãy")).toMatchObject({
-      kind: "intent", intent: { kind: "canvas.focus", canvasItemId: "sitem_photo", canvasTitle: "Mặt tiền quán" }, readBack: "Tôi đưa bạn tới “Mặt tiền quán” trên canvas nhé.",
+      kind: "intent", intent: { kind: "canvas.focus", canvasItemId: "sitem_photo", canvasTitle: "Mặt tiền quán" }, readBack: "Tui đưa bạn tới “Mặt tiền quán” trên canvas nhé.",
     });
     expect(await ask("/canvas ngân sách")).toMatchObject({ kind: "intent", intent: { kind: "canvas.focus", canvasItemId: "sitem_budget" } });
   });
@@ -309,7 +309,7 @@ describe("words about something on the canvas", () => {
   it("answers /canvas in the conversation in the person's language", async () => {
     const send = async (text: string) => (await call("POST", "/conversations/conv_1/messages", { text })).body as { appIntent?: AppIntentDecision };
     expect(parseSlashCommand("/canvas")).toEqual({ command: "canvas", argument: "" });
-    expect((await send("/canvas")).appIntent).toMatchObject({ kind: "intent", intent: { kind: "canvas.open" }, readBack: "Tôi mở canvas nhé." });
+    expect((await send("/canvas")).appIntent).toMatchObject({ kind: "intent", intent: { kind: "canvas.open" }, readBack: "Tui mở canvas nhé." });
     expect((await call("PUT", "/preferences/experience.language", { value: "en" })).status).toBe(200);
     expect((await send("/canvas arrange")).appIntent).toMatchObject({ kind: "intent", intent: { kind: "canvas.arrange" }, readBack: expect.stringContaining("Tidying") as unknown });
   });
@@ -488,7 +488,7 @@ describe("the agent and the canvas", () => {
     for (const personAsked of [undefined, () => false]) {
       const { result, delivered } = control({ kind: "canvas.change", canvasSteps: [{ do: "remove", items: ["all"] }] }, personAsked);
       expect(delivered).toEqual([]);
-      expect(result).toMatchObject({ status: "refused", say: "Tôi chỉ đổi những gì trên canvas khi chính bạn nói với tôi ở đây, nên tôi chưa thay đổi gì cả." });
+      expect(result).toMatchObject({ status: "refused", say: "Tui chỉ đổi những gì trên canvas khi chính bạn nói với tui ở đây, nên tui chưa thay đổi gì cả." });
     }
     // Taking a step back or doing it again can take things away too, so it is the person's to ask for.
     for (const kind of ["canvas.undo", "canvas.redo"]) {

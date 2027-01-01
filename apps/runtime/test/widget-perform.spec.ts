@@ -35,7 +35,7 @@ import {
   saveActionBinding,
   writeRegisteredPreference,
 } from "@clarkcant/core";
-import { appendMessage, asJsonValue, payloadDigest, recordWidgetProposal } from "@clarkcant/storage";
+import { appendMessage, asJsonValue, latestMessages, payloadDigest, recordWidgetProposal } from "@clarkcant/storage";
 import { definitionDigest } from "@clarkcant/widget-host";
 
 import { bindingAvailability, compileWidgetAction } from "../src/application/action-bindings.ts";
@@ -366,7 +366,7 @@ class SilentProvider implements VoiceProviderAdapter {
   }
 }
 
-const WIDGET_CHANGED = "Tiện ích hoặc vùng chọn đã thay đổi. Mình chưa thực hiện thao tác. Hãy chọn lại rồi nói lại yêu cầu.";
+const WIDGET_CHANGED = "Tiện ích hoặc vùng chọn đã thay đổi. Tui chưa thực hiện thao tác. Hãy chọn lại rồi nói lại yêu cầu.";
 
 /** A pong after the focus frame means the gateway has read it. */
 async function focusWidget(ws: WebSocket, instanceId: string | undefined): Promise<void> {
@@ -584,6 +584,15 @@ describe("Clark performing an offered action", () => {
     const placed = placeSheet();
     const { asked, performer } = page({ status: "done" });
     setPolicy({ rules: [{ effectCategory: "local-write", decision: "deny" }] });
+    expect(await perform(placed, { format: "percent" }, { perform: performer })).toMatchObject({ ok: false, status: 403, code: "POLICY_REFUSED" });
+    expect(asked).toHaveLength(0);
+    expect(effects()).toHaveLength(0);
+  });
+
+  it("asks the person's guardrails first, and sends nothing when they cannot be used and the setting is to stop", async () => {
+    const placed = placeSheet();
+    const { asked, performer } = page({ status: "done" });
+    setPolicy({ guardrails: { ...DEFAULT_EXECUTION_POLICY_CONFIG.guardrails, whenUnavailable: "deny" } });
     expect(await perform(placed, { format: "percent" }, { perform: performer })).toMatchObject({ ok: false, status: 403, code: "POLICY_REFUSED" });
     expect(asked).toHaveLength(0);
     expect(effects()).toHaveLength(0);
@@ -1428,9 +1437,9 @@ describe("pressing a widget and answering its confirmation or approval card out 
     const { provider, frames, waitFor, said } = await session(placed, spokenWidgetAction);
     provider.fragment(label, false);
     provider.fragment(", à không, thôi", true);
-    const confirmation = said(`Tôi hiểu là bạn muốn ${label}. Hành động này cần bạn xác nhận. Bạn xác nhận chứ?`);
+    const confirmation = said(`Tui hiểu là bạn muốn ${label}. Hành động này cần bạn xác nhận. Bạn xác nhận chứ?`);
     await waitFor((frame) => frame["type"] === "transcript" && frame["role"] === "assistant", "the withdrawal");
-    expect(provider.spoken).toEqual([expect.stringContaining("Mình chưa làm gì")]);
+    expect(provider.spoken).toEqual([expect.stringContaining("Tui chưa làm gì")]);
     expect(frames.some(confirmation)).toBe(false);
     expect(rows("SELECT invocation_id FROM action_invocations")).toEqual([]);
     expect(rows("SELECT pin_id FROM pins")).toEqual([]);
@@ -1447,7 +1456,7 @@ describe("pressing a widget and answering its confirmation or approval card out 
     const { placed, label } = placeSheetWithPin();
     const { provider, frames, waitFor, said } = await session(placed, spokenWidgetAction);
     provider.hear(label);
-    await waitFor(said(`Tôi hiểu là bạn muốn ${label}. Hành động này cần bạn xác nhận. Bạn xác nhận chứ?`), "the widget confirmation");
+    await waitFor(said(`Tui hiểu là bạn muốn ${label}. Hành động này cần bạn xác nhận. Bạn xác nhận chứ?`), "the widget confirmation");
     bumpRevision(services.conductor, placed.instanceId, "data");
     provider.hear("đồng ý");
 
@@ -1466,8 +1475,8 @@ describe("pressing a widget and answering its confirmation or approval card out 
     // Both sentences start before the gateway has processed the first one.
     provider.hear(label);
     provider.hear("đồng ý");
-    await waitFor(said(`Tôi hiểu là bạn muốn ${label}. Hành động này cần bạn xác nhận. Bạn xác nhận chứ?`), "the widget confirmation");
-    const skipped = said("Câu hỏi đã thay đổi khi bạn đang nói. Mình đã bỏ qua câu trả lời đó. Hãy kiểm tra câu hỏi hiện tại và trả lời lại.");
+    await waitFor(said(`Tui hiểu là bạn muốn ${label}. Hành động này cần bạn xác nhận. Bạn xác nhận chứ?`), "the widget confirmation");
+    const skipped = said("Câu hỏi đã thay đổi khi bạn đang nói. Tui đã bỏ qua câu trả lời đó. Hãy kiểm tra câu hỏi hiện tại và trả lời lại.");
     await waitFor((frame) => skipped(frame) || frame["type"] === "widget-action-result", "the response to the early yes");
     expect(frames.some((frame) => frame["type"] === "widget-action-result")).toBe(false);
 
@@ -1646,6 +1655,49 @@ describe("placing a widget with place_widget", () => {
     const performs = (instance?.actionBindingIds ?? []).map((id) => getActionBinding(services.conductor, id)).filter((binding) => binding?.proposal.kind === "perform");
     expect(performs.map((binding) => binding?.packageGeneration)).toEqual(performs.map(() => "gen_place"));
     expect(instance?.props.askBinding).toBe(instance?.actionBindingIds.find((id) => getActionBinding(services.conductor, id)?.proposal.kind === "agent"));
+  });
+
+  it("sends a frame's ask-Clark button only after a press inside it, as the widget's turn", async () => {
+    const placed = placeWidget(services, placeDeps, { widgetId: PLACEABLE.id, props: { title: "Bảng" }, buttons: [button("askBinding")] });
+    const instanceId = /as widget (\S+)\./u.exec(placed.text)?.[1] ?? "";
+    const instance = getInstance(services.conductor, instanceId);
+    const bindingId = String(instance?.props.askBinding ?? "");
+    const binding = getActionBinding(services.conductor, bindingId);
+    // The turn that placed it puts its block in the conversation.
+    for (const card of placed.hostBlocks ?? []) showCard(card as Record<string, unknown>);
+    let presses = 0;
+    const press = (framePress: string | undefined) =>
+      invokeWidgetAction(
+        services,
+        {
+          conversationId,
+          principalId: services.runtime.identity.ownerPrincipalId,
+          instanceId,
+          actionBindingId: bindingId,
+          expectedRevision: instance?.revision ?? 0,
+          expectedBindingDigest: binding?.bindingDigest ?? "",
+          input: {},
+          invocationId: `inv_frame_${String((presses += 1))}`,
+        },
+        "click",
+        "person",
+        framePress === undefined ? {} : { framePress },
+      );
+    const sent = () => latestMessages(services.runtime.db, conversationId, 50).filter((message) => message.role === "user");
+
+    const alone = await press(undefined);
+    expect(alone).toMatchObject({ ok: false, code: "NOT_AUTHORIZED" });
+    expect(sent()).toEqual([]);
+
+    const pressed = await press("press-ask-1");
+    expect(pressed.ok).toBe(true);
+    expect(sent().map((message) => message.origin)).toEqual(["widget"]);
+
+    // One press sends one request: the widget asking again on it is refused, and another press sends again.
+    expect(await press("press-ask-1")).toMatchObject({ ok: false, code: "NOT_AUTHORIZED" });
+    expect(sent()).toHaveLength(1);
+    expect((await press("press-ask-2")).ok).toBe(true);
+    expect(sent()).toHaveLength(2);
   });
 
   it("refuses the whole placement, creating nothing, when any button cannot be bound", () => {
@@ -2475,10 +2527,10 @@ describe("a spoken sentence that names none of the focused widget's offered acti
   });
 
   it.each([
-    ["vi", "Đừng định dạng vùng đang chọn", "Mình chưa làm gì. Bạn có thể nói lại"],
+    ["vi", "Đừng định dạng vùng đang chọn", "Tui chưa làm gì. Bạn có thể nói lại"],
     ["en", "Don't định dạng vùng đang chọn", "I didn't make any changes. Ask again"],
     ["en", "Định dạng vùng đang chọn, actually, something else", "I didn't make any changes. Ask again"],
-    ["vi", "Định dạng vùng đang chọn hay ghi chú vào ô", "Mình chưa làm gì. Bạn muốn chọn mục nào?"],
+    ["vi", "Định dạng vùng đang chọn hay ghi chú vào ô", "Tui chưa làm gì. Bạn muốn chọn mục nào?"],
     ["en", "Ghi chú vào ô or định dạng vùng đang chọn", "I didn't make any changes. Which one"],
   ] as const)("ends %s request “%s” without a press, approval or agent turn", async (locale, words, reply) => {
     const placed = placeSheet();

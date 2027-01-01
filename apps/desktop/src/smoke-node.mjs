@@ -291,7 +291,7 @@ export async function startSmokeNode() {
         });
         response.end(
           "<!doctype html><html lang='en'><title>smoke frame</title><body>" +
-            "<script nonce='smokeframe'>parent.postMessage({ smokeFrame: 'ready' }, '*');</script></body></html>",
+            "<script nonce='smokeframe'>window.open('https://example.com/from-a-widget', '_blank'); parent.postMessage({ smokeFrame: 'ready' }, '*');</script></body></html>",
         );
         return;
       }

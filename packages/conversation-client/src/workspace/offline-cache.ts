@@ -2,6 +2,7 @@ import type { SceneItem, SceneItemContents, WebSessionEnd } from "@clarkcant/con
 
 import { itemTitle, lookOf } from "../canvas/item-names.ts";
 import type { MessageKey } from "../i18n/messages.ts";
+import { stopKeepingLeftDrafts } from "../left-drafts.ts";
 import type { TextStorage } from "./scene-drafts.ts";
 
 /**
@@ -135,6 +136,8 @@ function pageStorage(which: "localStorage" | "sessionStorage"): Storage[] {
 export function letGoOfKept(ended: WebSessionEnd): () => void {
   for (const storage of pageStorage("localStorage")) forgetCopy(storage);
   if (ended !== "revoked" && ended !== "signed-out") return () => undefined;
+  // A page still holding typed words must not set them down again as it goes.
+  stopKeepingLeftDrafts();
   const forget = (): void => forgetEverythingKept(...pageStorage("localStorage"), ...pageStorage("sessionStorage"));
   forget();
   const settled = setTimeout(forget, SETTLES_MS);

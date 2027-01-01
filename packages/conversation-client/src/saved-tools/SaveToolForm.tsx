@@ -33,6 +33,7 @@ export function SaveToolForm({ api, instanceId, onSaved, onCancel }: {
   const [edits, setEdits] = useState<WordEdits>({});
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
   const [samples, setSamples] = useState<ReadonlySet<string>>(new Set());
+  const [content, setContent] = useState<ReadonlySet<string>>(new Set());
   /** Words the node said still repeat the data, which may be ones the person has just typed. */
   const [repeats, setRepeats] = useState<readonly SavedToolWord[]>([]);
 
@@ -62,9 +63,12 @@ export function SaveToolForm({ api, instanceId, onSaved, onCancel }: {
     return next;
   };
   const keep = (path: string, on: boolean) => setKept((current) => toggle(current, path, on));
+  // A mini-app made only of parts that show their own content has nothing to keep until one of them is chosen.
+  const nothingChosen = content.size === 0
+    && draft.recipe.composition.sections.every((section) => draft.contents.some((part) => part.sectionId === section.sectionId));
 
   const save = async (): Promise<void> => {
-    if (saving.busy || name.trim() === "") return;
+    if (saving.busy || name.trim() === "" || nothingChosen) return;
     const saved = await saving.run(
       () => api.create({
         instanceId,
@@ -73,6 +77,7 @@ export function SaveToolForm({ api, instanceId, onSaved, onCancel }: {
         words: Object.entries(edits).map(([path, text]) => ({ path, text })),
         keepWords: [...kept],
         sampleInputs: [...samples],
+        keepContent: [...content],
       }),
       (cause) => {
         if (cause instanceof GatewayError && Array.isArray(cause.details.words)) setRepeats(cause.details.words as SavedToolWord[]);
@@ -110,6 +115,27 @@ export function SaveToolForm({ api, instanceId, onSaved, onCancel }: {
         </section>
       )}
 
+      {draft.contents.length > 0 && (
+        <section className="cc-saved-tool-part" data-saved-tool-contents="true">
+          <h4>{t("savedTools.save.contentHeading")}</h4>
+          <p className="cc-panel-note">{t("savedTools.save.contentNote")}</p>
+          {draft.contents.map((part) => (
+            <div key={part.sectionId} data-saved-tool-content={part.sectionId}>
+              <label className="cc-field-check">
+                <input
+                  type="checkbox"
+                  checked={content.has(part.sectionId)}
+                  onChange={(event) => setContent((current) => toggle(current, part.sectionId, event.target.checked))}
+                />
+                {fillMessage(t("savedTools.save.contentKeep"), { label: part.label })}
+              </label>
+              {content.has(part.sectionId) && <p className="cc-panel-note cc-saved-tool-text">{part.preview}</p>}
+            </div>
+          ))}
+          {nothingChosen && <p className="cc-panel-note" role="status">{t("savedTools.save.contentNeeded")}</p>}
+        </section>
+      )}
+
       {draft.samples.length > 0 && (
         <section className="cc-saved-tool-part">
           <h4>{t("savedTools.save.sampleHeading")}</h4>
@@ -140,7 +166,7 @@ export function SaveToolForm({ api, instanceId, onSaved, onCancel }: {
 
       {saving.error !== undefined && <p className="cc-field-error" role="alert" data-saved-tool-error="true">{saving.error}</p>}
       <div className="cc-saved-tool-actions">
-        <ToolButton submit primary name="save" blocked={saving.busy || name.trim() === ""}>{t(saving.busy ? "savedTools.working" : "savedTools.save.submit")}</ToolButton>
+        <ToolButton submit primary name="save" blocked={saving.busy || name.trim() === "" || nothingChosen}>{t(saving.busy ? "savedTools.working" : "savedTools.save.submit")}</ToolButton>
         <ToolButton name="cancel" onPress={onCancel}>{t("savedTools.cancel")}</ToolButton>
       </div>
     </form>

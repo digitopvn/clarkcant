@@ -23,8 +23,10 @@ import {
   type FrameStateOutcome,
 } from "@clarkcant/widget-host/session";
 
+import { freshFramePress, takePress } from "./frame-press.ts";
 import { registerMountedFrame } from "./frame-performs.ts";
-import { useT } from "./i18n/locale-context.tsx";
+import { keepFootprint, noteFootprint } from "./host-question-place.ts";
+import { useLocale, useT } from "./i18n/locale-context.tsx";
 import { useWidgetAppearance } from "./use-widget-appearance.ts";
 import { createSemanticSettler, gatePress } from "./semantic-settle.ts";
 
@@ -64,6 +66,8 @@ export interface WidgetFrameProps {
   renewUrl?: () => Promise<FrameSource>;
   /** What the frame is a view of, for assistive technology and for the text a loading frame shows. */
   title: string;
+  /** A copy of the widget shown with stand-in data: nothing outside the frame, such as a perform Clark asks for, reaches it. */
+  preview?: boolean | undefined;
   /** The document's declared type, used for the monospace-ish width a widget preview wants. */
   props: Record<string, unknown>;
   /** The durable state the node holds for this instance, already migrated to what this widget version expects. */
@@ -86,6 +90,8 @@ export interface WidgetFrameProps {
   publishSemantic?: (proposal: SemanticProposal, signal: AbortSignal) => Promise<void> | void;
   /** The bindings whose press reads what the widget says it shows (`contextRefs`), so a pending publish is waited for. */
   contextBindings?: readonly string[];
+  /** The bindings whose call uses up no press, such as a read. Every other binding's call does. */
+  pressFreeBindings?: readonly string[];
   /** Capabilities the host will broker for this frame. Empty unless something granted them. */
   brokeredCapabilities: readonly string[];
   /** Origins the document may reach. Enforced by its policy; declared here because the protocol says so. */
@@ -104,11 +110,14 @@ export interface WidgetFrameProps {
     input: Record<string, unknown>;
     expectedRevision: number;
     invocationId: string;
+    /** The name of the fresh press the page saw inside this frame as the frame asked (`freshFramePress`), if it saw one. */
+    framePress: string | undefined;
   }) => Promise<FrameActionOutcome>;
   chrome: {
     focus: () => void;
     resize: (height: number) => void;
-    requestPin: () => void;
+    /** Asks the person to pin. Absent where there is nowhere to pin, and the widget is then told so. */
+    requestPin?: (() => void) | undefined;
     openExternal: (url: string) => void;
   };
   revision: number;
@@ -221,6 +230,9 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
   const appearance = useWidgetAppearance(element);
   const latestAppearance = useRef(appearance);
   latestAppearance.current = appearance;
+  const locale = useLocale();
+  const latestLocale = useRef(locale);
+  latestLocale.current = locale;
   const session = useRef<FrameSession | undefined>(undefined);
   const nonce = useRef<string>(newNonce());
   /*
@@ -254,6 +266,13 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
   }
   const currentMount = useRef(mount);
   currentMount.current = mount;
+  /*
+   * The document that has finished loading. From then on nothing is opening: a running widget says `ready` at once, and
+   * a document that runs no widget, such as the node's page for a missing file, never does and speaks for itself.
+   */
+  const [loadedSource, setLoadedSource] = useState<FrameSource | undefined>(undefined);
+  /* The document whose script failed, as the frame reported it: a new document starts clean. */
+  const [failedScriptSource, setFailedScriptSource] = useState<FrameSource | undefined>(undefined);
 
   /*
    * The re-read, when the mount has no URL to load. The session is kept across it: the new document is the same
@@ -304,6 +323,7 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
       nonce: nonce.current,
       props: latest.current.props,
       ...(latestAppearance.current === undefined ? {} : { appearance: latestAppearance.current }),
+      locale: latestLocale.current,
       ...(latest.current.state === undefined ? {} : { state: latest.current.state }),
       ...(latest.current.stateRevision === undefined ? {} : { stateRevision: latest.current.stateRevision }),
       ...(latest.current.ephemeralStateKeys === undefined ? {} : { ephemeralStateKeys: latest.current.ephemeralStateKeys }),
@@ -317,6 +337,7 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
       // Settled here rather than sent per publish: the node only needs what the widget says once it stops changing.
       publishSemantic: (proposal) => semantic.publish(proposal),
       brokeredCapabilities: latest.current.brokeredCapabilities,
+      pinRequests: latest.current.chrome.requestPin !== undefined,
       allowedOrigins: latest.current.allowedOrigins,
       knownActionBindings: latest.current.knownActionBindings,
       ...((latest.current.offeredActions ?? []).length === 0 ? {} : { offeredActions: latest.current.offeredActions }),
@@ -331,23 +352,32 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
        * The wait is bounded; when it runs out, or the node refuses the description twice, the press is refused with a
        * sentence that says what happens next.
        */
-      invokeAction: (intent) =>
-        gatePress(
+      invokeAction: (intent) => {
+        // Read as the frame asks, before the wait below: what the person pressed just now, not after it.
+        const press = freshFramePress(frame);
+        return gatePress(
           semantic,
           latest.current.contextBindings?.includes(intent.actionBindingId) === true,
-          () => latest.current.invokeAction(intent),
+          async () => {
+            const free = latest.current.pressFreeBindings?.includes(intent.actionBindingId) === true;
+            return latest.current.invokeAction({ ...intent, framePress: free ? await press : await takePress(frame, await press) });
+          },
           (): FrameActionOutcome => ({ status: "refused", message: translate.current("widgets.frame.semanticNotSent") }),
-        ),
+        );
+      },
       chrome: {
         focus: () => latest.current.chrome.focus(),
         // The frame is sized here, within bounds, because the widget cannot see its own box from inside an opaque
         // origin and a request nobody acts on leaves its content cut off at the browser's default iframe height.
         resize: (requested) => {
+          // Where it stood is remembered first: a person may be pressing there, and a question stays off it.
+          noteFootprint(frame);
           setHeight(frameHeight(requested));
           latest.current.chrome.resize(requested);
         },
-        requestPin: () => latest.current.chrome.requestPin(),
+        requestPin: () => latest.current.chrome.requestPin?.(),
         openExternal: (url) => latest.current.chrome.openExternal(url),
+        scriptFailed: () => setFailedScriptSource(currentMount.current.source),
       },
       ...(latest.current.artifacts === undefined
         ? {}
@@ -379,7 +409,7 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
     });
     session.current = live;
     // Findable by instance for as long as this document is mounted, so Clark's perform reaches this frame and no other.
-    const unregister = registerMountedFrame(input.instanceId, live);
+    const unregister = latest.current.preview === true ? undefined : registerMountedFrame(input.instanceId, live);
 
     const onMessage = (event: MessageEvent): void => {
       const matches = frame.contentWindow !== null && event.source === frame.contentWindow;
@@ -410,13 +440,13 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
        * messages are being dropped, and only one of those is worth a person's time.
        */
       setStatus("refused");
-      setNotice(accepted.message);
+      setNotice(accepted.code === "MESSAGE_RATE_LIMITED" ? translate.current("widgets.frame.tooFast") : accepted.message);
     };
 
     window.addEventListener("message", onMessage);
     return () => {
       window.removeEventListener("message", onMessage);
-      unregister();
+      unregister?.();
       semantic.dispose();
       live.dispose();
       session.current = undefined;
@@ -433,9 +463,15 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
      */
   }, [input.instanceId, input.url]);
 
+  useEffect(() => (element.current === null ? undefined : keepFootprint(element.current)), []);
+
   useEffect(() => {
     if (appearance !== undefined) session.current?.announceAppearance(appearance);
   }, [appearance]);
+
+  useEffect(() => {
+    session.current?.announceLocale(locale);
+  }, [locale]);
 
   /*
    * What the node last said about the service-backed bindings, passed on as it changes. The session holds it until
@@ -470,6 +506,7 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
       setStatus("loading");
       return;
     }
+    setLoadedSource(loaded.source);
     // `init()` sends the message itself (via the session's `post`, wired to this frame's `contentWindow` above) and
     // returns what it sent only so a caller can inspect it. Posting the return value again here produced two init
     // messages for one load, and the widget runtime's `DUPLICATE_INIT` rejection was that second message arriving.
@@ -483,7 +520,12 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
 
   const failed = mount.failure !== undefined;
   return (
-    <div className="cc-widget-frame" data-widget-frame={input.instanceId} data-frame-status={failed ? "failed" : status}>
+    <div
+      className="cc-widget-frame"
+      data-widget-frame={input.instanceId}
+      data-widget-frame-preview={input.preview === true ? "true" : undefined}
+      data-frame-status={failed ? "failed" : status}
+    >
       <iframe
         ref={element}
         className="cc-widget-frame-document"
@@ -502,7 +544,9 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
         title={input.title}
         data-frame-url={mount.source?.url}
       />
-      {status === "loading" && !failed && <p className="cc-freshness">{t("widgets.frame.opening")}</p>}
+      {status === "loading" && !failed && (mount.source === undefined || loadedSource !== mount.source) && (
+        <p className="cc-freshness">{t("widgets.frame.opening")}</p>
+      )}
       {/*
         What failed, what is kept, and what can be done next — in place of a document that would only show the node's
         refusal. Reached only after the one re-read, so it is not shown for a lapse the frame could recover from.
@@ -516,6 +560,17 @@ export function WidgetFrame(input: WidgetFrameProps): ReactElement {
           {input.renewUrl !== undefined && (
             <button type="button" data-frame-retry="true" onClick={retry}>
               {t("widgets.frame.retry")}
+            </button>
+          )}
+        </div>
+      )}
+      {/* A script of the widget's own failed. Its words stay in the frame's console: they are the widget's, not Clark's. */}
+      {!failed && failedScriptSource !== undefined && failedScriptSource === mount.source && (
+        <div className="cc-widget-frame-failure" data-frame-script-failure="true" role="alert">
+          <p>{t("widgets.frame.scriptFailed")}</p>
+          {input.renewUrl !== undefined && (
+            <button type="button" data-frame-retry="true" onClick={retry}>
+              {t("widgets.frame.loadAgain")}
             </button>
           )}
         </div>

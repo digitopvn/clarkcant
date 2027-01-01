@@ -93,23 +93,23 @@ describe("choosing by number", () => {
   });
 
   it("asks when two small numbers in a row could also be one large one", () => {
-    expect(chosen("hai bảy")).toBe("Bạn muốn nói số 27, hay số 2 và số 7? Tôi chưa chọn gì.");
-    expect(readLensTurn("xóa số hai bảy", lens(), "vi")).toEqual({ kind: "say", say: "Bạn muốn nói số 27, hay số 2 và số 7? Tôi chưa chọn gì." });
+    expect(chosen("hai bảy")).toBe("Bạn muốn nói số 27, hay số 2 và số 7? Tui chưa chọn gì.");
+    expect(readLensTurn("xóa số hai bảy", lens(), "vi")).toEqual({ kind: "say", say: "Bạn muốn nói số 27, hay số 2 và số 7? Tui chưa chọn gì." });
     expect(chosen("hai bảy", lens(12)), "there is no 27").toEqual([2, 7]);
     for (const text of ["hai, bảy", "hai và bảy", "số hai số bảy"]) expect(chosen(text), text).toEqual([2, 7]);
     expect(chosen("một hai ba")).toEqual([1, 2, 3]);
   });
 
   it("refuses a number that is not there or was said twice, and says what there is", () => {
-    expect(chosen("3 tới 40", lens(30))).toBe(`Không có số ${sayNumbers(Array.from({ length: 10 }, (_, at) => at + 31), "vi")} nên tôi chưa chọn gì. Đang có số 1 đến 30.`);
-    expect(chosen("số 2, 5 và 2")).toBe("Bạn nói số 2 hai lần nên tôi chưa chọn gì. Đang có số 1 đến 30.");
+    expect(chosen("3 tới 40", lens(30))).toBe(`Không có số ${sayNumbers(Array.from({ length: 10 }, (_, at) => at + 31), "vi")} nên tui chưa chọn gì. Đang có số 1 đến 30.`);
+    expect(chosen("số 2, 5 và 2")).toBe("Bạn nói số 2 hai lần nên tui chưa chọn gì. Đang có số 1 đến 30.");
     expect(readLensTurn("number 12", lens(4), "en")).toEqual({ kind: "say", say: "There is no number 12, so I have not chosen anything. The numbers there are: 1 to 4." });
     expect(chosen("3 trừ 3")).toContain("không còn số nào để chọn");
   });
 
   it("never counts a number whose thing is gone, and says so instead of taking the next one", () => {
     const now = lens(6, { gone: [4] });
-    expect(chosen("số 4", now)).toBe("Số 4 không còn chỉ đúng mục lúc đầu nữa nên tôi chưa làm gì. Đang có số 1 đến 3, 5 và 6. Bạn nói “đánh số lại” nếu muốn số mới nhé.");
+    expect(chosen("số 4", now)).toBe("Số 4 không còn chỉ đúng mục lúc đầu nữa nên tui chưa làm gì. Đang có số 1 đến 3, 5 và 6. Bạn nói “đánh số lại” nếu muốn số mới nhé.");
     expect(chosen("3 đến 5", now)).toContain("Số 4 không còn");
     expect(chosen("3 đến 5 trừ 4", now), "it was left out by name").toEqual([3, 5]);
     expect(chosen("tất cả", now), "everything is what there is now").toEqual([1, 2, 3, 5, 6]);
@@ -163,7 +163,7 @@ describe("choosing by number", () => {
       expect(readLensTurn(said, lens(), "vi"), said).toEqual({ kind: "things", verb: null, numbers });
     }
     // One that is not there stops all of it, also when it is said last.
-    expect(chosen("mở số 3 rồi xóa số 40")).toMatch(/^Không có số 40 nên tôi chưa chọn gì/);
+    expect(chosen("mở số 3 rồi xóa số 40")).toMatch(/^Không có số 40 nên tui chưa chọn gì/);
     expect(chosen("xóa số 2 rồi ghim số 3", lens(9, { gone: [3] }))).toMatch(/^Số 3 không còn/);
   });
 
@@ -285,7 +285,7 @@ describe("the squares of one thing", () => {
     for (const text of ["chia ô số 5", "chia số 5 thành ô", "chia ô mục năm", "divide number 5 into squares", "put a grid over 5"]) {
       expect(readLensTurn(text, lens(), "vi"), text).toEqual({ kind: "intent", intent: { kind: "lens.divide", lensId: "lens_0123456789", lensNumbers: [5] } });
     }
-    expect(readLensTurn("chia ô số 5 và 6", lens(), "vi")).toEqual({ kind: "say", say: "Mỗi lần tôi chỉ chia ô được một mục nên tôi chưa chia gì. Đang có số 1 đến 30." });
+    expect(readLensTurn("chia ô số 5 và 6", lens(), "vi")).toEqual({ kind: "say", say: "Mỗi lần tui chỉ chia ô được một mục nên tui chưa chia gì. Đang có số 1 đến 30." });
     expect(readLensTurn("chia ô số 40", lens(), "vi")).toMatchObject({ kind: "say", say: expect.stringContaining("Không có số 40") });
     for (const text of ["chia ô", "chia ô ra giúp tôi", "split it into squares"]) expect(matchAppIntent(text), text).toEqual({ kind: "intent", intent: { kind: "lens.divide" } });
     for (const text of ["chia tiền cho 5 người", "split the bill 5 ways"]) expect(readLensTurn(text, lens(), "vi"), text).toBeUndefined();

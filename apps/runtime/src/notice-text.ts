@@ -26,6 +26,11 @@ export interface NoticeText {
     /** `from` names the directory source the update is listed by, when known. */
     body: (current: string, next: string, source: string, lane: string, from?: string) => string;
   };
+  /** A notice that parts an install left out can be turned on now. `parts` are their kinds as the package names them. */
+  packageParts: {
+    title: (packageId: string) => string;
+    body: (version: string, parts: string, lane: string) => string;
+  };
   peerOutage: {
     title: Record<PeerOutageSituation, string>;
     /** `time` is already worded by `readableTime`; `atLeast` when this node was not watching before it. */
@@ -64,7 +69,7 @@ export interface NoticeText {
     photo: (filename: string) => string;
   };
   /** What expired with nobody answering (`expiry-notices.ts`). The body is the request's own description or prompt. */
-  expired: { install: string; approval: string; question: string };
+  expired: { install: string; approval: string; question: string; credential: string };
   /** A package job's result (`bootstrap/work-bootstrap.ts`); the body is the job's own note. */
   packageJob: Record<"completed" | "cancelled" | "other", string>;
   /**
@@ -141,6 +146,11 @@ const VI: NoticeText = {
     },
     body: (current, next, source, lane, from) =>
       `${current} → ${next} · ${from === undefined ? `nguồn ${source}` : `từ ${from} (${source})`} · ${lane}`,
+  },
+  packageParts: {
+    title: (packageId) => `Có phần mới để bật: ${packageId}`,
+    body: (version, parts, lane) =>
+      `Bản ${version} đang cài có phần Clark trước đây chưa đọc được: ${parts} (${lane}). Chưa có gì thay đổi cho đến khi bạn bật.`,
   },
   peerOutage: {
     title: {
@@ -232,6 +242,7 @@ const VI: NoticeText = {
     install: "Yêu cầu cài đặt đã hết hạn, chưa có gì được cài",
     approval: "Yêu cầu duyệt đã hết hạn, không có gì được chạy",
     question: "Câu hỏi đã hết hạn, không có ai trả lời",
+    credential: "Yêu cầu nhập khoá đã hết hạn, chưa có gì được lưu",
   },
   packageJob: {
     completed: "Việc của một gói đã xong",
@@ -258,11 +269,11 @@ const VI: NoticeText = {
   githubPolling: {
     title: (repository) => `Chưa theo dõi được ${repository}`,
     keepsFailing: (repository, failures) =>
-      `Chưa đọc được sự kiện GitHub của ${repository} sau ${String(failures)} lần thử. Clark vẫn thử lại, thưa dần, và các việc tự động về repository này chờ đến khi đọc được.`,
+      `Chưa đọc được sự kiện GitHub của ${repository} sau ${String(failures)} lần thử. Clark vẫn thử lại, thưa dần, và các việc tự động về kho mã này chờ đến khi đọc được.`,
     tokenRefused: (secretName, repository, status) =>
-      `GitHub từ chối khóa “${secretName}” khi Clark đọc sự kiện của ${repository} (${String(status)}): khóa có thể đã hết hạn hoặc không có quyền đọc repository này. Hãy nói với Clark để lưu lại khóa; Clark thử lại ngay khi có khóa mới.`,
+      `GitHub từ chối khóa “${secretName}” khi Clark đọc sự kiện của ${repository} (${String(status)}): khóa có thể đã hết hạn hoặc không có quyền đọc kho mã này. Hãy nói với Clark để lưu lại khóa; Clark thử lại ngay khi có khóa mới.`,
     refused: (repository, status) =>
-      `GitHub không cho Clark đọc sự kiện của ${repository} (${String(status)}). Nếu đây là repository riêng tư, hãy nói với Clark để lưu khóa GitHub cho việc theo dõi repository này; Clark thử lại ngay khi có khóa.`,
+      `GitHub không cho Clark đọc sự kiện của ${repository} (${String(status)}). Nếu đây là kho mã riêng tư, hãy nói với Clark để lưu khóa GitHub cho việc theo dõi kho mã này; Clark thử lại ngay khi có khóa.`,
   },
   dataFolder: {
     restoreFinished: {
@@ -307,8 +318,8 @@ const VI: NoticeText = {
       result: "kết quả của việc được giao",
       "artifact.offer": "tệp được gửi",
       "artifact.accept": "trả lời về tệp được gửi",
-      heartbeat: "tín hiệu giữ kết nối",
-      signal: "tín hiệu",
+      heartbeat: "lượt kiểm tra kết nối",
+      signal: "tin báo sự kiện",
       notice: "thông báo",
     },
     forTask: (work) => ` (việc ${work})`,
@@ -356,6 +367,11 @@ const EN: NoticeText = {
     },
     body: (current, next, source, lane, from) =>
       `${current} → ${next} · ${from === undefined ? `source ${source}` : `from ${from} (${source})`} · ${lane}`,
+  },
+  packageParts: {
+    title: (packageId) => `New parts to turn on: ${packageId}`,
+    body: (version, parts, lane) =>
+      `The installed ${version} has parts Clark could not read before: ${parts} (${lane}). Nothing changes until you turn them on.`,
   },
   peerOutage: {
     title: {
@@ -447,6 +463,7 @@ const EN: NoticeText = {
     install: "An install request expired; nothing was installed",
     approval: "An approval request expired; nothing was run",
     question: "A question expired with nobody answering",
+    credential: "A request for a secret expired; nothing was saved",
   },
   packageJob: {
     completed: "A package finished its work",
@@ -521,8 +538,8 @@ const EN: NoticeText = {
       result: "the result of a handed-over task",
       "artifact.offer": "a sent file",
       "artifact.accept": "an answer about a sent file",
-      heartbeat: "a keep-alive signal",
-      signal: "a signal",
+      heartbeat: "a connection check",
+      signal: "an event",
       notice: "a notice",
     },
     forTask: (work) => ` (${work})`,

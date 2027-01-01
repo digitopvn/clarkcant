@@ -1,3 +1,4 @@
+import { sha256Hex } from "@clarkcant/contracts";
 import { MAX_PHOTO_FILLS, photoPixels, type PhotoAdjustment, type PhotoRegion } from "./local-photo.ts";
 import { fitsPhoto, type Pixels } from "./local-photo-png.ts";
 
@@ -118,8 +119,7 @@ function overlay(image: Pixels, region: PhotoRegion, patch: Uint8ClampedArray): 
 
 /** SHA-256 over the pixels themselves, so two encodings of the same picture read as the same version. */
 export async function digestPixels(image: Pixels): Promise<string> {
-  const result = await crypto.subtle.digest("SHA-256", image.data);
-  return Array.from(new Uint8Array(result), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return sha256Hex(image.data);
 }
 
 /** What a filled version starts with: its levels are in the pixels already, and it shows the same part of the picture. */

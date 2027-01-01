@@ -3,6 +3,7 @@ import { VOICE_PROGRESS_VERSION, type WebsiteEditOutcome, type WebsiteShotEdit, 
 
 import { GatewayClient } from "../src/api.ts";
 import { CATALOGS } from "../src/i18n/messages.ts";
+import { createMediaFocus } from "../src/media-focus.ts";
 import type { StartVoiceSessionOptions, VoiceSession, VoiceSessionEvents } from "../src/voice-session.ts";
 
 /**
@@ -200,7 +201,7 @@ async function open(
   h: ReturnType<typeof harness>,
   options: Pick<StartVoiceSessionOptions,
     "conversationId" | "attachmentIds" | "pickWhileSpeaking" | "project" | "turnScreen" | "websiteReview" | "websiteEdit"
-    | "photoEdit" | "onPhotoEdit" | "signal" | "mediaDevices" | "createAudioContext" | "repliesMuted"> = {},
+    | "photoEdit" | "onPhotoEdit" | "signal" | "mediaDevices" | "createAudioContext" | "repliesMuted" | "mediaFocus"> = {},
   events: Partial<VoiceSessionEvents> = {},
 ): Promise<VoiceSession> {
   const client = new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "a-token" });
@@ -243,6 +244,46 @@ describe.each(["conversation", "photo"])("%s voice startup", (mode) => {
     expect((h.socket as WebSocket).readyState).toBe(3);
     expect(h.contextClosed()).toBe(stage !== "create");
     expect(h.audioSent).toEqual([]);
+  });
+});
+
+describe("the microphone while a voice session runs", () => {
+  it("is taken from a microphone check, kept while muted and given back when the session ends", async () => {
+    const h = harness();
+    const focus = createMediaFocus();
+    const stopCheck = vi.fn();
+    focus.takeMicrophone({ owner: "other-widget", stop: stopCheck });
+
+    const session = await open(h, { mediaFocus: focus });
+    expect(stopCheck).toHaveBeenCalledOnce();
+    session.setMuted(true);
+    expect(focus.takeMicrophone({ owner: "other-widget", stop: vi.fn() })).toEqual({ ok: false, heldBy: "assistant-voice" });
+
+    await session.end();
+    expect(h.tracks[0]?.stopped).toBeGreaterThan(0);
+    expect(focus.state().microphoneOwner).toBeUndefined();
+  });
+
+  it("is given back when the browser refuses the microphone", async () => {
+    const h = harness();
+    const focus = createMediaFocus();
+    await expect(open(h, {
+      mediaFocus: focus,
+      mediaDevices: { getUserMedia: () => Promise.reject(new DOMException("no", "NotAllowedError")) } as unknown as MediaDevices,
+    })).rejects.toThrow();
+    expect(focus.state().microphoneOwner).toBeUndefined();
+  });
+
+  it("goes to a newer session, which ends the older one", async () => {
+    const first = harness();
+    const second = harness();
+    const focus = createMediaFocus();
+    const onEnded = vi.fn();
+    await open(first, { mediaFocus: focus }, { onEnded });
+    await open(second, { mediaFocus: focus });
+    await vi.waitFor(() => expect(onEnded).toHaveBeenCalled());
+    expect(first.tracks[0]?.stopped).toBeGreaterThan(0);
+    expect(focus.state().microphoneOwner).toBe("assistant-voice");
   });
 });
 

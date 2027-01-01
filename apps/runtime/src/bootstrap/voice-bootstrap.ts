@@ -9,7 +9,10 @@ import {
   VOICE_PROGRESS_VERSION,
   describeAppIntent,
   messageIdSchema,
+  parseSlashCommand,
   redactSecrets,
+  sentenceSlashCommand,
+  type SlashCommand,
   voicePromptFor,
 } from "@clarkcant/contracts";
 import { type ConductorOutcome, handleUserMessage, recordAppIntentEvent } from "@clarkcant/core";
@@ -19,6 +22,8 @@ import {
   GeminiTranscribeLiveAdapter,
   type VoiceProviderAdapter,
   recognizerRetry,
+  describeTranscribeOrigin,
+  type TranscribeOrigin,
 } from "@clarkcant/voice-adapters";
 import type { AppIntentDecision, RecognitionProvenance } from "@clarkcant/contracts";
 import { catalogFamilies, catalogName, libraryEntries } from "@clarkcant/widget-catalog";
@@ -55,6 +60,7 @@ import { redactLocalPaths } from "../model-turn.ts";
 import { credentialSources } from "../readiness.ts";
 import { voiceCredential } from "../voice-live-check.ts";
 import { checkPointedLine, closeLineQuestion, lineTurn } from "../diff-anchor/turn.ts";
+import { noteFocusedData } from "../widget-semantic.ts";
 import { meantByTurn, type MeantInput, type MeantTurn } from "../scene-grounding/index.ts";
 import { indexMessages } from "../session-search.ts";
 import { type NodeServices } from "../services.ts";
@@ -65,6 +71,7 @@ import { rememberedTurn } from "../memory-forget-turn.ts";
 import { correctHeardName } from "../learned-names.ts";
 import { agentsNamedIn } from "../coding-agents/discovery.ts";
 import { appendHostReply } from "../routes/conversations.ts";
+import { answerSlashCommand, slashCommandBlocks } from "../application/slash-commands.ts";
 import { spokenSymbolTurn } from "../spoken-symbol-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
 import { symbolEditAttempt } from "../symbol-edit-scope.ts";
@@ -104,7 +111,7 @@ import { actionGoneSay, noFocusedSurfaceSay, type VoiceWidgetApproval, type Voic
 /** The scripted provider, structurally typed so this module never names `test-support/`. */
 export interface ScriptedVoiceProvider {
   /** The seam the node publishes, so a test can script what the provider will hear. */
-  service: { setWords(words: string, seconds?: number): void };
+  service: { setWords(words: string, seconds?: number, speakingMs?: number): void };
   /** One adapter per session. */
   createAdapter: () => VoiceProviderAdapter;
 }
@@ -219,6 +226,9 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
         console.error(`voice: usage ${role} ${JSON.stringify(counters)}`);
       },
     }),
+    ...(deps.env.CC_VOICE_LOG_USAGE === "1" && {
+      onVoiceContext: (delivery) => console.error(`voice: context ${JSON.stringify(delivery)}`),
+    }),
     ...recognitionWiring({ services: deps.services, env: deps.env, credential, fixture: voiceFixture }),
     /** What a finished sentence does (`answerSpokenSentence`). */
     answer: (input) => answerSpokenSentence(deps.services, input),
@@ -277,10 +287,10 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
         const say =
           outcome.code === "CONFIRMATION_EXPIRED"
             ? "Lời xác nhận đã quá hạn. Bạn nói lại câu lệnh nhé."
-            : "Tôi không còn lời xác nhận nào đang chờ.";
+            : "Tui không còn lời xác nhận nào đang chờ.";
         return { kind: "refused", say };
       }
-      if (decision === "denied") return { kind: "refused", say: "Tôi đã bỏ qua câu lệnh đó." };
+      if (decision === "denied") return { kind: "refused", say: "Tui đã bỏ qua câu lệnh đó." };
       if (outcome.intent.kind === "conversation.delete") {
         const principalId = deps.services.runtime.identity.ownerPrincipalId;
         return grantConversationDeletion({...intentDeps, principalId}, outcome.intent, preferredAppIntentLocale(intentDeps, principalId));
@@ -374,7 +384,7 @@ export async function answerSpokenQuestion(
     const deps = interactionDepsFor(services, conversationId);
     const ok = cancelQuestion(deps, questionId);
     const en = deps.language?.() === "en";
-    if (ok && workChoice) return { ok, message: en ? "Skipped. I didn't cancel any jobs." : "Đã bỏ qua. Mình không hủy việc nào." };
+    if (ok && workChoice) return { ok, message: en ? "Skipped. I didn't cancel any jobs." : "Đã bỏ qua. Tui không hủy việc nào." };
     return { ok, message: ok
       ? en ? "Skipped. No work started." : "Đã bỏ qua. Chưa chạy tác vụ."
       : en ? "This question is closed." : "Câu hỏi đã đóng." };
@@ -409,7 +419,8 @@ export async function answerSpokenQuestion(
   });
   if (!result.ok) return { ok: false, message: result.message };
   if (result.lookup) return spokenLookupResult(result.lookup, interactionDepsFor(services, conversationId).language?.() === "en");
-  return { ok: true, message: workChoice || started ? result.note : "Đã ghi câu trả lời." };
+  const recorded = interactionDepsFor(services, conversationId).language?.() === "en" ? "Your answer is saved." : "Đã ghi câu trả lời.";
+  return { ok: true, message: workChoice || started ? result.note : recorded };
 }
 
 type VoiceQuestion = Extract<PendingVoiceInteraction, { kind: "question" }>;
@@ -443,11 +454,14 @@ function spokenLookupResult(outcome: ConductorOutcome, english: boolean): VoiceQ
   const reply = blocks.flatMap((block) => block.type === "text" ? [block.content] : []).join("\n").trim();
   const retry = english
     ? "I saved your answer but couldn't finish the lookup. Please repeat the request with the exact project name in an approved folder."
-    : "Mình đã ghi câu trả lời nhưng chưa tìm xong dự án. Hãy gửi lại yêu cầu kèm tên chính xác của dự án trong thư mục được phép.";
+    : "Tui đã ghi câu trả lời nhưng chưa tìm xong dự án. Hãy gửi lại yêu cầu kèm tên chính xác của dự án trong thư mục được phép.";
   return { ok: true, message: reply ? redactSecrets(redactLocalPaths(reply)) : retry, lookup };
 }
 
 type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>>[0];
+
+/** The commands that only show or open something, so a spoken sentence may run them. The rest change things. */
+const SPOKEN_COMMANDS: readonly SlashCommand[] = ["sessions", "processes", "automations", "projects", "inbox", "memory", "policy", "improvements", "terminal"];
 
 /**
  * What a finished sentence does.
@@ -465,6 +479,9 @@ export async function answerSpokenSentence(
   services: NodeServices,
   { conversationId, text, at: spokenAt, commandLimit, voiceRevision, elsewhere, heard, onText, onProgress, onAppIntent, onWidgetPerform, widgetContext, widgetTarget, pointed, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal, voiceProject, symbolEdit, independentOfLookup }: SpokenSentenceInput,
 ): Promise<VoiceAnswerResult> {
+  // The widget a sentence was said to is the one on screen: a table or chart among them goes in the turn's note first,
+  // whether or not anyone has changed it.
+  if (widgetTarget !== undefined) noteFocusedData(services.conductor, conversationId, widgetTarget.instanceId);
   const forwardText = onText === undefined ? undefined : accumulateAnswerText(onText);
   // Bind the live row to the stored user message. Local voice replies can overlap
   // this work, so a final transcript cannot stand in for the end of the turn.
@@ -473,6 +490,18 @@ export async function answerSpokenSentence(
   const progress = (event: VoiceProgress["event"]) => {
     if (turnId) onProgress?.({ type: "voice-progress", version: VOICE_PROGRESS_VERSION, conversationId, turnId, event });
   };
+  const listed = !voiceProject && !attachmentRefs?.length && !websiteReview ? parseSlashCommand(text) ?? sentenceSlashCommand(text) : undefined;
+  if (listed !== undefined && SPOKEN_COMMANDS.includes(listed.command)) {
+    const answer = await answerSlashCommand(services, {
+      principalId: services.runtime.identity.ownerPrincipalId, kind: "user", nodeId: services.runtime.identity.nodeId,
+    }, { conversationId, typed: listed, at: () => spokenAt as never, origin: "person" });
+    appendHostReply(services, { conversationId, blocks: slashCommandBlocks(answer), at: spokenAt as never });
+    if (answer.appIntent !== undefined && onAppIntent !== undefined) {
+      services.hostControl.expect(answer.appIntent);
+      onAppIntent(answer.appIntent);
+    }
+    return { reply: answer.text, recordedMessages: 1 };
+  }
   const clarification = voiceProject ? undefined : imageClarification(text, attachmentRefs);
   // Another client can open a new retry while this sentence waits. An ordinary
   // acknowledgement of a verified result cannot answer that later prompt.
@@ -663,6 +692,9 @@ export function recognitionWiring(input: {
   const onRecognition = (provenance: RecognitionProvenance): void => {
     console.error(describeRecognition(provenance));
   };
+  const onOrigin = (origin: TranscribeOrigin): void => {
+    console.error(describeTranscribeOrigin(origin));
+  };
   const chosen = input.env[VOICE_RECOGNIZER_ENV]?.trim();
   if (chosen === undefined || chosen === "" || input.fixture) return { recognitionContext, onRecognition };
   const model = DEDICATED_RECOGNIZERS.get(chosen);
@@ -681,9 +713,9 @@ export function recognitionWiring(input: {
   return {
     recognitionContext,
     onRecognition,
-    createRecognizer: () => new GeminiTranscribeLiveAdapter({ model }),
+    createRecognizer: () => new GeminiTranscribeLiveAdapter({ model, onOrigin }),
     // A retry is one utterance on a fresh connection, so it is not reopened: it either answers in time or is skipped.
-    utteranceRetry: recognizerRetry({ createRecognizer: () => new GeminiTranscribeLiveAdapter({ model, maxReopens: 0 }), tokenProvider }),
+    utteranceRetry: recognizerRetry({ createRecognizer: () => new GeminiTranscribeLiveAdapter({ model, maxReopens: 0, onOrigin }), tokenProvider }),
   };
 }
 
@@ -742,7 +774,11 @@ export async function decideSpokenApproval(
   // `message` is what the session says, so it is what happened rather than what was hoped for: the receipt of the
   // operation — for a widget action, whether the widget did it and what it answered, as its own words — or the agent's
   // continuation after a command. Never a "running it now" said before the outcome is known.
-  if (decision === "denied") return { ok: true, message: spokenApprovalDecided("denied", locale) };
+  // A refusal is followed by what the model offers instead, which a voice user would otherwise never hear.
+  if (decision === "denied") {
+    const after = result.continuation === undefined ? "" : ` ${result.continuation}`;
+    return { ok: true, message: `${spokenApprovalDecided("denied", locale)}${after}` };
+  }
   const said = result.continuation ?? result.outcome;
   return {
     ok: true,
@@ -840,7 +876,7 @@ async function runSpokenWidgetAction(
     return {
       ok: false,
       say: locale === "vi"
-        ? `Tôi không bấm “${action.label}” bằng giọng nói được. Bạn nhờ Clark làm việc đó trong cuộc trò chuyện nhé; chưa có gì được gửi.`
+        ? `Tui không bấm “${action.label}” bằng giọng nói được. Bạn nhờ Clark làm việc đó trong cuộc trò chuyện nhé; chưa có gì được gửi.`
         : `I can't press “${action.label}” by voice. Ask Clark to do it in the conversation instead; nothing was sent.`,
     };
   }

@@ -4,6 +4,7 @@ import {
   type InstallState,
   type Instant,
   type PackageGeneration,
+  type PackageSource,
   type RecordedSkippedFacet,
   canTransitionInstall,
   consentStillValid,
@@ -16,7 +17,15 @@ import {
 import { type Database, oneRow, parseJson, toJson, transaction } from "@clarkcant/storage";
 
 import { artifactIsSnapshot } from "./package-fetch.ts";
-import { bringBackUninstalledWidgets } from "./package-lifecycle.ts";
+import { handOver, leaveBehind, type InstanceOwnership } from "./package-lifecycle.ts";
+import {
+  fetchedFromOf,
+  installedSourceIdentity,
+  rememberListedAddress,
+  takesFrom,
+  type InstalledSourceIdentity,
+} from "./package-source-identity.ts";
+import { conflictingWidgetClaim, widgetClaimMessage, type LegacyWidgetIds, type WidgetClaimConflict } from "./widget-claims.ts";
 
 /**
  * Install supervisor.
@@ -29,6 +38,9 @@ import { bringBackUninstalledWidgets } from "./package-lifecycle.ts";
  *    node change, the consent no longer applies and the user is asked again.
  * 3. Activation produces an immutable generation. A failure rolls back to the
  *    previous generation rather than leaving the node in a half-installed state.
+ *    Activation is also where a widget id another installed package holds is
+ *    refused (`widget-claims.ts`), and another source's package over the installed
+ *    one (`package-source-identity.ts`), in the same transaction that would claim them.
  */
 
 export interface InstallDeps {
@@ -36,6 +48,8 @@ export interface InstallDeps {
   nodeId: string;
   now: () => Instant;
   newId: (prefix: string) => string;
+  /** The widget ids of a generation installed before they were recorded, read from its files by whoever can. */
+  legacyWidgetIds?: LegacyWidgetIds;
 }
 
 export interface InstallRecord {
@@ -81,7 +95,11 @@ export type JoinPlanResult =
  * what makes this safe under concurrency: the second caller joins the first plan
  * instead of producing a competing prompt (acceptance test T20).
  */
-export function joinOrCreatePlan(deps: InstallDeps, plan: InstallPlan): JoinPlanResult {
+export function joinOrCreatePlan(
+  deps: InstallDeps,
+  plan: InstallPlan,
+  options: { replaceFinished?: boolean } = {},
+): JoinPlanResult {
   return transaction(deps.db, () => {
     const existing = oneRow<{ plan_id: string; state: string; candidate: string }>(
       deps.db,
@@ -106,7 +124,9 @@ export function joinOrCreatePlan(deps: InstallDeps, plan: InstallPlan): JoinPlan
     if (
       existing &&
       isFinished(existing.state) &&
-      (!generationRuns(deps, existing.candidate, plan.targetNodeId) ||
+      // The person asked for a new generation of the same bytes (turning on parts the last install left out).
+      (options.replaceFinished === true ||
+        !generationRuns(deps, existing.candidate, plan.targetNodeId) ||
         parseJson<InstallPlan["candidate"]>(existing.candidate, "install_plans.candidate").artifactUrl !== plan.candidate.artifactUrl)
     ) {
       deps.db.prepare("UPDATE install_plans SET state = 'retired' WHERE plan_id = ?").run(existing.plan_id);
@@ -241,7 +261,9 @@ export function advanceInstall(
 
 export type ActivationResult =
   | { ok: true; generation: PackageGeneration; refreshScope: RefreshScope }
-  | { ok: false; code: "CONSENT_MISSING" | "CONSENT_STALE" | "ILLEGAL_TRANSITION"; message: string };
+  | { ok: false; code: "CONSENT_MISSING" | "CONSENT_STALE" | "ILLEGAL_TRANSITION"; message: string }
+  | { ok: false; code: "PACKAGE_SOURCE_CHANGED"; message: string; installedFrom: InstalledSourceIdentity }
+  | { ok: false; code: "WIDGET_ID_TAKEN"; message: string; heldBy: WidgetClaimConflict };
 
 export function activateGeneration(
   deps: InstallDeps,
@@ -252,10 +274,16 @@ export function activateGeneration(
     uiOnlyFacets: string[];
     /** The widget ids the package declares, kept on the generation for uninstall; see `PackageGeneration.widgetIds`. */
     widgetIds?: readonly string[];
+    /** Which instances of those ids are this package's rather than the host's own; see `InstanceOwnership`. */
+    ownsInstance?: InstanceOwnership;
     /** For a local install: the digest of the snapshot it runs from; see `PackageGeneration.snapshotDigest`. */
     snapshotDigest?: string;
     /** The directory source the installed listing came from; see `PackageGeneration.directorySource`. */
     directorySource?: DirectorySourceRef;
+    /** The source the listing takes the files from, recorded as `PackageGeneration.fetchedFrom`. */
+    source?: PackageSource;
+    /** Other ids this same package is recorded under: the path of a local package once recorded by its path. */
+    aliases?: readonly string[];
     /** The facets the install skipped, kept inert for this generation; see `PackageGeneration.skippedFacets`. */
     skippedFacets?: readonly RecordedSkippedFacet[];
     nativeExtensionChanged: boolean;
@@ -279,6 +307,42 @@ export function activateGeneration(
       };
     }
 
+    /*
+     * The caller checked the source before it fetched; another install of this id may have landed since. A dead plan,
+     * as below.
+     */
+    // Before anything is compared with what this listing replaces, which may know its repository by a folder alone.
+    if (input.source !== undefined) rememberListedAddress(deps, input.source);
+    const running = activeGeneration(deps, input.currentPlan.candidate.id, input.currentPlan.targetNodeId);
+    if (running !== undefined && input.source !== undefined) {
+      const installedFrom = installedSourceIdentity(deps, running);
+      if (!takesFrom(installedFrom, input.source)) {
+        deps.db.prepare("UPDATE install_plans SET state = 'failed' WHERE plan_id = ?").run(input.planId);
+        return {
+          ok: false as const,
+          code: "PACKAGE_SOURCE_CHANGED" as const,
+          message: `${running.packageId}@${running.version} is installed from another source; uninstall it before installing this one`,
+          installedFrom,
+        };
+      }
+    }
+
+    const conflict = conflictingWidgetClaim(deps, {
+      packageIds: [input.currentPlan.candidate.id, ...(input.aliases ?? [])],
+      claimed: input.widgetIds ?? [],
+      nodeId: input.currentPlan.targetNodeId,
+    });
+    if (conflict !== undefined) {
+      // A dead plan, so installing again once the other package is gone plans afresh rather than joining this one.
+      deps.db.prepare("UPDATE install_plans SET state = 'failed' WHERE plan_id = ?").run(input.planId);
+      return {
+        ok: false as const,
+        code: "WIDGET_ID_TAKEN" as const,
+        message: widgetClaimMessage(`${input.currentPlan.candidate.id}@${input.currentPlan.candidate.version}`, conflict),
+        heldBy: conflict,
+      };
+    }
+
     const at = deps.now();
     const generation = packageGenerationSchema.parse({
       generationId: `${input.currentPlan.candidate.id}@${input.currentPlan.candidate.version}:${input.codeGeneration}`,
@@ -293,6 +357,7 @@ export function activateGeneration(
       ...(input.widgetIds === undefined ? {} : { widgetIds: [...input.widgetIds] }),
       ...(input.snapshotDigest === undefined ? {} : { snapshotDigest: input.snapshotDigest }),
       ...(input.directorySource === undefined ? {} : { directorySource: { ...input.directorySource } }),
+      ...(input.source === undefined ? {} : { fetchedFrom: fetchedFromOf(input.source) }),
       ...(input.skippedFacets === undefined ? {} : { skippedFacets: input.skippedFacets.map((facet) => ({ ...facet })) }),
       // Carried from the plan rather than re-derived: what is running and what was consented to are two rows.
       ...(input.currentPlan.lockRef === undefined
@@ -303,14 +368,6 @@ export function activateGeneration(
             ...(input.currentPlan.lockCoverage === undefined ? {} : { lockCoverage: input.currentPlan.lockCoverage }),
           }),
     });
-
-    const wasActive =
-      oneRow<{ one: number }>(
-        deps.db,
-        "SELECT 1 AS one FROM package_generations WHERE package_id = ? AND node_id = ? AND superseded_at IS NULL",
-        generation.packageId,
-        generation.nodeId,
-      ) !== undefined;
 
     // Supersede the previous generation for this package on this node. Keeping the
     // row (rather than deleting it) is what makes rollback possible.
@@ -340,10 +397,12 @@ export function activateGeneration(
     deps.db.prepare("UPDATE install_plans SET state = 'active' WHERE plan_id = ?").run(input.planId);
 
     // Installing a package that was uninstalled here brings its widgets back, as Restore would: an instance an
-    // uninstall took offline is not left saying the package is not installed once it is. Widget instances belong to
-    // this node, so only an install on this node touches them.
-    if (!wasActive && generation.nodeId === deps.nodeId) {
-      bringBackUninstalledWidgets(deps, generation.packageId, input.widgetIds ?? []);
+    // uninstall took offline is not left saying the package is not installed once it is. Widgets of another source than
+    // the one installed now stay offline, or go offline, until that source is installed again. Widget instances belong
+    // to this node, so only an install on this node touches them.
+    if (generation.nodeId === deps.nodeId) {
+      if (running !== undefined) leaveBehind(deps, running, input.widgetIds ?? [], input.ownsInstance);
+      handOver(deps, generation, input.widgetIds ?? [], input.ownsInstance);
     }
 
     const refreshScope = requiredRefreshScope({
@@ -400,6 +459,12 @@ export function rollbackGeneration(
     );
     if (!previous) {
       return { ok: false as const, message: `no previous generation of ${input.packageId} exists on ${input.nodeId}` };
+    }
+
+    if (input.nodeId === deps.nodeId) {
+      const running = activeGeneration(deps, input.packageId, input.nodeId);
+      if (running !== undefined) leaveBehind(deps, running, []);
+      handOver(deps, parseJson<PackageGeneration>(previous.document, "package_generations.document"), []);
     }
 
     // Order matters: the partial unique index allows only one active generation per

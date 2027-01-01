@@ -37,6 +37,7 @@ beforeEach(async () => {
   connector = await startFakeConnector();
   services.connections = createPackageConnectionBroker({
     db: services.runtime.db,
+    nodeId: services.runtime.identity.nodeId,
     principalId: services.runtime.identity.ownerPrincipalId,
     newId: services.conductor.newId,
     allowPrivateNetwork: true,

@@ -1,3 +1,4 @@
+import { queryCapabilityGraph } from "../src/capability-graph.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -251,6 +252,8 @@ describe("progressive disclosure of registered conversation tools", () => {
         appControl: { ...node, channel: turn.channel, onEvent: turn.onEvent },
         packages: { ...turn, packages: packageInstallDepsOf(services) },
         capabilities: { ...turn, deps: () => capabilityInvokeDeps(services) },
+        findCapabilities: (ask) => queryCapabilityGraph(services, ask, now),
+        requestCapability: { ...turn, packages: packageInstallDepsOf(services), findCapabilities: (ask) => queryCapabilityGraph(services, ask, now) },
         widgets: { place: turn, perform: turn, develop: { ...turn, sessions: () => services.widgetDev } },
         work: { conversationId }, inbox: () => readInbox(services, now()), notices: { ...turn, now },
         ui: { deps: () => conductor, conversationId },
@@ -263,6 +266,7 @@ describe("progressive disclosure of registered conversation tools", () => {
           signal: () => undefined, origin: () => "person",
         },
         mesh: { services: () => services, conversationId, principalId: search.principalId, userMessageId: turn.messageId, origin: () => "person" },
+        jobs: { ownerPrincipalId: search.principalId, conversationId },
         mapTiles: { ...turn, deps: () => node }, changelog: { newId, now }, feedback: turn,
       } satisfies Registration);
       // The view tool is added separately by createModelTurn when the node has a view catalogue.
@@ -501,7 +505,7 @@ describe("the model turn applies the plan through the adapter", () => {
       const search = { name: "search_files", params: { query: "outside-canary", namesOnly: true } };
       const attempts = ["run_command", "terminal_open", "terminal_run", "terminal_read", "search_directory",
         "create_automation", "invoke_capability", "start_browser_task", "another_shell_tool"];
-      const recovery = ["ask_user_question", "ask_user", "stop_work"];
+      const recovery = ["ask_user", "stop_work"];
       const calls = (names: string[]) => names.map((name) => ({ name, params: {} }));
       class ParallelAdapter extends CountingAdapter {
         override async prompt(sessionId: string, text: string) {
@@ -703,7 +707,7 @@ describe("the model turn applies the plan through the adapter", () => {
       await turn!.answer({ ...message, text: "Check status in " + where, channel, messageId: "m1", onEvent });
       expect(scans).toBe(0);
       expect(started).toEqual([name]);
-      expect(results[0]).toMatch(/thư mục|Không mở được terminal/u);
+      expect(results[0]).toMatch(/approved folder|terminal cannot be opened/u);
       expect(results.join(" ")).not.toContain("outside-marker.txt");
       await turn!.answer({ ...message, text: "Search all drives for outside-marker", channel: "chat", messageId: "m2", onEvent });
       expect(scans).toBe(1);

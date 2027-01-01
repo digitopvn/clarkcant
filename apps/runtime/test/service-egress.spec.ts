@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { EGRESS_ERROR_CODES, type EffectCategory, type Instant, type ServiceEgress } from "@clarkcant/contracts";
+import { packageConsumer } from "@clarkcant/core";
 import { McpServerRequestError } from "@clarkcant/mcp-adapters";
 import { type Database, deleteCredential, migrate, openDatabase } from "@clarkcant/storage";
 
@@ -20,7 +21,6 @@ import {
   egressRequestHandler,
   egressSecretProblem,
   isPrivateNetworkHost,
-  packageConsumer,
   secretForms,
 } from "../src/service-egress.ts";
 
@@ -139,8 +139,8 @@ function handler(
   return egressRequestHandler({
     packageId: PACKAGE,
     egress: egress(),
-    secrets: createSecretBroker({ db, principalId: OWNER, now: () => AT }),
-    secretProblem: (name) => egressSecretProblem({ db, principalId: OWNER }, PACKAGE, name),
+    secrets: createSecretBroker({ db, principalId: OWNER, nodeId: "node_1", now: () => AT }),
+    secretProblem: (name) => egressSecretProblem({ db, principalId: OWNER, nodeId: "node_1" }, PACKAGE, name),
     inCall: () => (inCall === null ? undefined : { signal: inCall.signal, effects }),
     audit: (event) => audit.push(event),
     allowPrivateNetwork: true,
@@ -223,29 +223,29 @@ describe("egress for a package service", () => {
   });
 
   it("says a secret was never provided, one taken back was never provided, and a description with no value has none, without reading either", () => {
-    expect(egressSecretProblem({ db, principalId: OWNER }, PACKAGE, "SEARCH_API_KEY")).toBe(
+    expect(egressSecretProblem({ db, principalId: OWNER, nodeId: "node_1" }, PACKAGE, "SEARCH_API_KEY")).toBe(
       "the secret SEARCH_API_KEY has not been provided on this node",
     );
     storeSecret(packageConsumer(PACKAGE));
-    expect(egressSecretProblem({ db, principalId: OWNER }, PACKAGE, "SEARCH_API_KEY")).toBeUndefined();
+    expect(egressSecretProblem({ db, principalId: OWNER, nodeId: "node_1" }, PACKAGE, "SEARCH_API_KEY")).toBeUndefined();
     storeSecret("command:gh");
-    expect(egressSecretProblem({ db, principalId: OWNER }, PACKAGE, "SEARCH_API_KEY")).toBe(
+    expect(egressSecretProblem({ db, principalId: OWNER, nodeId: "node_1" }, PACKAGE, "SEARCH_API_KEY")).toBe(
       "the secret SEARCH_API_KEY is not stored for this package",
     );
     storeSecret(`command:gh,${packageConsumer(PACKAGE)}`);
-    expect(egressSecretProblem({ db, principalId: OWNER }, PACKAGE, "SEARCH_API_KEY")).toBe(
+    expect(egressSecretProblem({ db, principalId: OWNER, nodeId: "node_1" }, PACKAGE, "SEARCH_API_KEY")).toBe(
       "the secret SEARCH_API_KEY is not allowed to be sent as a request header",
     );
     storeSecret(packageConsumer(PACKAGE));
     // Taking a secret back forgets the description written beside its value, so nothing still promises it.
     deleteCredential(db, OWNER, "SEARCH_API_KEY");
-    expect(egressSecretProblem({ db, principalId: OWNER }, PACKAGE, "SEARCH_API_KEY")).toBe(
+    expect(egressSecretProblem({ db, principalId: OWNER, nodeId: "node_1" }, PACKAGE, "SEARCH_API_KEY")).toBe(
       "the secret SEARCH_API_KEY has not been provided on this node",
     );
     // A description whose value is gone (one an older node left behind) still says it has no value.
     storeSecret(packageConsumer(PACKAGE));
     db.prepare("DELETE FROM credentials WHERE principal_id = ? AND name = ?").run(OWNER, "SEARCH_API_KEY");
-    expect(egressSecretProblem({ db, principalId: OWNER }, PACKAGE, "SEARCH_API_KEY")).toBe("the secret SEARCH_API_KEY has no value on this node");
+    expect(egressSecretProblem({ db, principalId: OWNER, nodeId: "node_1" }, PACKAGE, "SEARCH_API_KEY")).toBe("the secret SEARCH_API_KEY has no value on this node");
   });
 
   it("drops headers only the host's client sets, and the service's own attempt at the credential header", async () => {

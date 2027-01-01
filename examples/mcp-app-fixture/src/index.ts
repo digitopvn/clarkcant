@@ -7,7 +7,8 @@
  *
  * @status-ref example.mcp-app-fixture
  * TODO(P6): the fixture UI and its host bridge wiring, against the exact negotiated MCP Apps
- * specification. `bridge.ts` is the codec path the host brokers; it has no host to run against.
+ * specification. `bridge.ts` speaks its own codec, not the MCP Apps protocol, so it does not run against
+ * the node's MCP Apps host.
  *
  * Deliberately absent from the codec, and therefore unavailable to this fixture:
  * `readAllSecrets`, `shell`, `queryCoreDb`, `approve` and `installAnything`. A capability

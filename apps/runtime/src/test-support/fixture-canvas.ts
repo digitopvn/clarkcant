@@ -17,10 +17,10 @@ interface CanvasRequest {
 }
 
 const REQUESTS: readonly CanvasRequest[] = [
-  { said: /^(?:xóa hết mọi thứ trên canvas|remove everything on the canvas)$/i, steps: () => [{ do: "remove", items: ["all"] }], done: (_, count) => `Tôi đã dọn ${String(count)} thứ khỏi canvas. Nói “hoàn tác” để lấy lại.` },
-  { said: /^mở (.+) rồi xóa (.+)$/i, steps: ([open = "", gone = ""], the) => [{ do: "open", item: the(open) }, { do: "remove", items: [the(gone)] }], done: ([open = "", gone = ""]) => `Tôi đã mở ${open} và xóa ${gone}. Nói “hoàn tác” để lấy lại.` },
-  { said: /^đổi tên (?:cái )?này thành (.+)$/i, steps: ([name = ""], _the, [item]) => [{ do: "rename", item, name }], done: ([name = ""]) => `Tôi đã đổi tên thành “${name}”.` },
-  { said: /^gom ảnh lại rồi thu nhỏ canvas$/i, steps: (_, the) => [{ do: "group", items: the("ảnh nào cũng được").split(" ") }, { do: "view", view: "all" }], done: () => "Tôi đã gom ảnh lại và cho bạn xem cả canvas." },
+  { said: /^(?:xóa hết mọi thứ trên canvas|remove everything on the canvas)$/i, steps: () => [{ do: "remove", items: ["all"] }], done: (_, count) => `Tui đã dọn ${String(count)} thứ khỏi canvas. Nói “hoàn tác” để lấy lại.` },
+  { said: /^mở (.+) rồi xóa (.+)$/i, steps: ([open = "", gone = ""], the) => [{ do: "open", item: the(open) }, { do: "remove", items: [the(gone)] }], done: ([open = "", gone = ""]) => `Tui đã mở ${open} và xóa ${gone}. Nói “hoàn tác” để lấy lại.` },
+  { said: /^đổi tên (?:cái )?này thành (.+)$/i, steps: ([name = ""], _the, [item]) => [{ do: "rename", item, name }], done: ([name = ""]) => `Tui đã đổi tên thành “${name}”.` },
+  { said: /^gom ảnh lại rồi thu nhỏ canvas$/i, steps: (_, the) => [{ do: "group", items: the("ảnh nào cũng được").split(" ") }, { do: "view", view: "all" }], done: () => "Tui đã gom ảnh lại và cho bạn xem cả canvas." },
 ];
 
 export async function canvasFixtureReply(deps: ControlAppDeps, text: string, data: string): Promise<string | undefined> {
@@ -35,7 +35,7 @@ export async function canvasFixtureReply(deps: ControlAppDeps, text: string, dat
       const wanted = foldRecallText(name);
       if (wanted === "anh nao cung duoc") return seen.filter((thing) => thing.kind === "image").map((thing) => thing.canvasItemId).join(" ");
       const fits = seen.filter((thing) => (thing.name !== null && foldRecallText(thing.name).includes(wanted)) || (thing.kind === "note" && wanted === "ghi chu"));
-      if (fits.length !== 1) question ??= fits.length === 0 ? `Tôi không thấy ${name} trên canvas.` : `Tôi thấy ${String(fits.length)} thứ là ${name}: ${fits.map((thing) => thing.name ?? thing.kind).join(", ")}. Bạn muốn nói thứ nào?`;
+      if (fits.length !== 1) question ??= fits.length === 0 ? `Tui không thấy ${name} trên canvas.` : `Tui thấy ${String(fits.length)} thứ là ${name}: ${fits.map((thing) => thing.name ?? thing.kind).join(", ")}. Bạn muốn nói thứ nào?`;
       return fits[0]?.canvasItemId ?? "";
     };
     const pointed = /\{.*"pointedAt".*\}/u.exec(data)?.[0];

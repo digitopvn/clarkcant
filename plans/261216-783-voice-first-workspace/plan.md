@@ -4,7 +4,20 @@ title: ClarkCant qua giọng nói
 
 # ClarkCant qua giọng nói
 
-Cập nhật ngày 21/12/2026. Đang thực hiện [#783](https://github.com/digitopvn/clarkcant/issues/783).
+Cập nhật ngày 26/12/2026. Đang thực hiện [#783](https://github.com/digitopvn/clarkcant/issues/783).
+
+[Kết quả dùng thử mini-app và Marketplace](reports/mini-app-acceptance-dec26.md) ghi lại hai phiên bản Sổ chỗ, lượt tạo giao diện bằng model thật và giới hạn phát hành.
+
+**Kiểm tra tiếp ngày 27/12.** [Kết quả đo và đối chiếu Sổ chỗ](reports/mini-app-acceptance-dec27.md) ghi nhận thời gian tạo bảng và biểu đồ, sửa và hoàn tác theo [#1245](https://github.com/digitopvn/clarkcant/issues/1245). Theo dõi riêng [Marketplace](https://github.com/digitopvn/clarkcant/issues/451) và [thiết bị thật](https://github.com/digitopvn/clarkcant/issues/794).
+
+**Ổn định sau Beta 15.** Bốn nhóm sửa có thể kiểm tra độc lập trên `dev`. Mỗi PR cần tái hiện lỗi, kiểm tra hồi quy, người rà soát độc lập và chạy lại sau khi gộp. Giữ nguyên [các phép thử cần người và thiết bị thật](gates.md).
+
+| Phạm vi | Điều kiện kiểm tra |
+|---|---|
+| [Khôi phục và nghiệm thu](https://github.com/digitopvn/clarkcant/issues/1204) | Bản sao hỏng không được dùng lại. Từng nhóm phải đủ mẫu và đạt tỷ lệ hoàn thành. |
+| [Điều phối coding](https://github.com/digitopvn/clarkcant/issues/1205) | Không chuyển nhầm chỉ dẫn, nhánh nhận hoặc quyền ghi khi khởi động lại. |
+| [Chỉnh ảnh và Mesh](https://github.com/digitopvn/clarkcant/issues/1206) | Không được gửi lại yêu cầu chưa rõ kết quả khi mất phản hồi, đảo thứ tự hoặc lịch sử dài. |
+| [Cử chỉ và không gian làm việc](https://github.com/digitopvn/clarkcant/issues/1207) | Không dùng sai đối tượng, hội thoại hoặc dữ liệu cũ. Điện thoại vẫn cập nhật trên mạng chậm. |
 
 Người dùng đã nghiệm thu Alpha M0–M4 và yêu cầu tiếp tục **Beta M5–M8**. [Bản thử ngày 21/12](reports/beta-dec21.md) ghi cách nghe phản hồi, đổi đích trang web và kiểm tra từng phần Beta. [Các phép đo Alpha trước đó](reports/alpha-voice-dec21.md) vẫn là mốc đối chiếu. Chưa có đủ bằng chứng để phát hành theo #796.
 

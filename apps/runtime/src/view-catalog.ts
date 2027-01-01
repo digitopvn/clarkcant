@@ -61,6 +61,7 @@ import {
   MAX_TIMELINE_ACTOR,
   MAX_TIMELINE_DESCRIPTION,
   MAX_TIMELINE_ENTRIES,
+  NOTE_BODY_MAX,
   MAX_TIMELINE_TITLE,
   COLUMN_TYPES,
   EXPRESSION_OPS,
@@ -137,6 +138,7 @@ import {
   FORM,
   INPUT,
   LIST,
+  NOTE,
   OVERVIEW,
   PROGRESS,
   SCATTER_CHART,
@@ -167,10 +169,11 @@ import {
   compileWidgetAction,
 } from "./application/action-bindings.ts";
 import { calendarViewBinding } from "./calendar-binding.ts";
+import { noteSaveBinding } from "./note-binding.ts";
 import { COMPOSITION_TEMPLATES, type ComposeDeps, type ComposeInput, composeMiniApp } from "./compose-mini-app.ts";
 import { composeLayout, layoutLeafWidgets, pictureLimit } from "./compose-layout.ts";
 import { MAX_COMPOSED_PICTURES } from "./mini-app-data.ts";
-import { type MediaViewDeps, audioView, documentView } from "./media-views.ts";
+import { audioView, documentView, type MediaViewDeps, videoView } from "./media-views.ts";
 import { definitionDigest, validateProps } from "@clarkcant/widget-host";
 
 import type { ViewDescriptor } from "./model-turn.ts";
@@ -243,7 +246,8 @@ export const TABLE_EXAMPLE = {
 } as const;
 
 const TABLE_NOTES =
-  `When the person will change rows, move or choose them, or needs calculations, give props.tables over the top-level data and let parts show them: ` +
+  `Build connected editable tables and charts in one canvas.overview@1 call. Define props.tables over top-level data. ` +
+  `Supply only input fields in data. Omit calculated fields from both rows and columns in data, even when blank. Define each only in props.tables[].columns with calculate. ` +
   `a leaf takes "rows" ("<table>", a list of tables on a track, or {"table","fields","label","value","group"}) instead of props that carry data. ` +
   `A bar, line or donut draws "value" (a bar several side by side with "fields") and names each row by "label"; with "group" it draws one mark for each value of that field, adding "value" up, or counting the rows when there is no "value". ` +
   `At most ${String(MAX_TABLE_ROWS)} rows a table. ` +
@@ -338,11 +342,16 @@ export function buildViewCatalog(
      * A snapshot is captured at the same time so the transcript keeps what the user actually saw
      * even after the widget's revision moves on.
      *
-     * Invalid props throw, and the tool turns that into a refusal the model reads in the same turn.
+     * Invalid props throw, and the tool turns that into a refusal the model reads in the same turn. So does a
+     * `datasetRef` that names no rows this person can read: a chart or a table over them would be drawn empty.
      * Storing props no renderer can use is how a timeline becomes unrenderable, so the failure is
      * better raised here than discovered by a user staring at a broken card.
      */
     build: ({ props, caption, principal, messageId }) => {
+      const { datasetRef } = props;
+      if (typeof datasetRef === "string" && getDatasetForPrincipal(deps.db, datasetRef, principal.principalId) === undefined) {
+        throw new Error(`${definition.id} cannot be shown: dataset "${datasetRef}" is not on this node, or is not yours to read`);
+      }
       // The caption is what a reader sees if the renderer is gone, so it wins over the
       // definition's generic fallback whenever the model supplied one.
       const textAlternative = keptText(definition.id, caption, definition.textFallback);
@@ -367,6 +376,7 @@ export function buildViewCatalog(
 
   if (actions !== undefined) simple.push(actionView(deps, actions), formView(deps, actions));
   simple.push(
+    noteView(deps),
     listView(deps, actions),
     ...statusCardViews(deps),
     ...artifactViews(deps),
@@ -376,18 +386,23 @@ export function buildViewCatalog(
     treeView(deps),
     diagramView(deps),
     mapView(deps),
-    ...[CAROUSEL, GALLERY, VIDEO].map((definition) => mediaView(deps, definition)),
+    ...[CAROUSEL, GALLERY].map((definition) => mediaView(deps, definition)),
+    // With somewhere to keep files, a video can be one the conversation holds, checked before it is placed.
+    media === undefined ? mediaView(deps, VIDEO) : videoView(deps, media),
     boardView(deps, actions),
   );
   // Only with somewhere to keep files: an audio player and a document preview are placed from bytes the node holds.
   if (media !== undefined) simple.push(audioView(deps, media), documentView(deps, media));
-  if (compose === undefined) return simple;
+  // Only a view whose definition takes a `datasetRef` draws rows; `show_view` refuses data for the rest before keeping it.
+  const drawing = new Set(CATALOG_WIDGETS.filter((definition) => takesDatasetRef(definition)).map(({ id }) => id));
+  const described = simple.map((view) => ({ ...view, readsDatasetRef: drawing.has(view.id) }));
+  if (compose === undefined) return described;
 
   const overview = OVERVIEW;
   const leaves = layoutLeafWidgets(compose.registry);
   const supportsAdjustments = compose.registry.has(overview.id) && leaves.includes(INPUT.id) && leaves.includes(DETAILS.id);
   return [
-    ...simple,
+    ...described,
     {
       id: overview.id,
       label: overview.semanticDescription,
@@ -401,8 +416,10 @@ export function buildViewCatalog(
         `(grid takes "columns" 1-${String(MAX_GRID_COLUMNS)}; collapsible needs a label and takes "open"; each tab needs a label; a split has two children). ` +
         `At most ${String(MAX_LAYOUT_DEPTH)} levels, ${String(MAX_LAYOUT_NODES)} nodes and ${String(MAX_COMPOSITION_SECTIONS)} widgets; ` +
         `the node supplies task rows and imported pictures. For your own rows use top-level data, e.g. {"photos":{"rows":[{"name":"Lake","bytes":120}]}}. ` +
-        `Give each table, bar, line or donut leaf props.datasetRef:"photos" using a name from this call. Several leaves can share it. ` +
-        `Name numeric fields in props.series on a bar or line. Never put datasets or rows in props. Templates only show host data. ` +
+        `Read-only table, bar, line, donut, area or scatter leaves can share props.datasetRef:"photos". For editable or calculated tables use leaf rows instead. ` +
+        `Name numeric fields in props.series on a bar or line, and in props.x and props.y on an area or scatter. Never put datasets or rows in props. Templates only show host data. ` +
+        `A canvas.code@1, canvas.diff@1, canvas.tree@1 or canvas.diagram@1 leaf takes the props its own show_view takes, and a canvas.document@1 leaf ` +
+        `names a file of this conversation with props.attachmentId or props.artifactId. ` +
         `Give each map leaf its own props.features with unique ids and known coordinates. props.title names the surface. ` +
         `On a gallery or carousel leaf, put "pictureAlts":["exact import description",...] beside "props" to choose pictures in order. ` +
         `Use only known descriptions, each once and unique among the person's newest ${String(MAX_COMPOSED_PICTURES)} imports. ` +
@@ -472,6 +489,11 @@ export function buildViewCatalog(
       },
     },
   ];
+}
+
+function takesDatasetRef({ propsSchema }: WidgetDefinition): boolean {
+  const { properties } = propsSchema as { properties?: Record<string, unknown> };
+  return properties !== undefined && "datasetRef" in properties;
 }
 
 /** The context-reference grammar, as the model is told it (`application/action-context.ts`). */
@@ -979,6 +1001,48 @@ function nodeTimeZone(): string {
  */
 function timelineTimeZone(zone: string): string {
   return zone.length <= MAX_TIMELINE_TIMEZONE && new RegExp(TIMELINE_TIMEZONE_PATTERN).test(zone) && isKnownTimeZone(zone) ? zone : "UTC";
+}
+
+/**
+ * A note: words the person edits and saves.
+ *
+ * It is placed with the one view binding its Save writes through. What they type before saving is their draft, kept by
+ * the node for them and never shown to the model; what they saved is in the note's widget state.
+ */
+function noteView(deps: WidgetDeps): ViewDescriptor {
+  const definition = NOTE;
+  return {
+    id: definition.id,
+    label: definition.semanticDescription,
+    notes:
+      `props.title is the note's name (at most 120 characters); optional props.body is its starting text, plain, at most ` +
+      `${String(NOTE_BODY_MAX)} characters. The person can edit it and press Save; you read what they saved in the note's ` +
+      `widget state, never what they are still typing.`,
+    shownText: `Shown: ${definition.id}. The person can edit it and press Save.`,
+    build: (request) => {
+      const checked = validateProps(definition, request.props);
+      if (!checked.ok) throw new Error(`${definition.id} has props that do not fit its schema: ${checked.problems.join(", ")}`);
+      const packageDigest = definitionDigest(definition);
+      const body = typeof request.props.body === "string" ? request.props.body : "";
+      const textAlternative = keptText(
+        definition.id,
+        request.caption,
+        `${String(request.props.title)}${body === "" ? "" : `\n${body}`}`,
+      );
+      const { snapshot } = placeInstance(deps, {
+        definition,
+        packageDigest,
+        ownerPrincipalId: request.principal.principalId,
+        props: request.props,
+        bind: (instanceId) =>
+          noteSaveBinding(deps, { instanceId, definitionRef: { id: definition.id, version: definition.version, packageDigest } }),
+        messageId: request.messageId,
+        textAlternative,
+        presentationRef: `catalog:${definition.id}`,
+      });
+      return { type: "surface", definitionRef: { id: definition.id, version: definition.version }, snapshot };
+    },
+  };
 }
 
 /**

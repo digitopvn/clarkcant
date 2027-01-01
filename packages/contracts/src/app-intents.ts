@@ -524,7 +524,7 @@ export function intentRequiresConfirmation(kind: AppIntentKind): boolean {
  * answered. Two copies would drift: were `/new` to gain an argument the node reads, a page reading its own copy would
  * still go home at once and drop it. A command whose meaning depends on its argument (`/settings <tab>`) is not here.
  */
-export const SLASH_COMMAND_INTENTS: Readonly<Partial<Record<SlashCommand, AppIntentKind>>> = { new: "nav.home", library: "artifacts.open", agents: "agents.open" };
+export const SLASH_COMMAND_INTENTS: Readonly<Partial<Record<SlashCommand, AppIntentKind>>> = { new: "nav.home", library: "artifacts.open", agents: "agents.open", inbox: "inbox.open", voice: "voice.open" };
 
 /** A single-use token, minted by the node, that turns a confirmed request into permission. */
 export const confirmationTokenSchema = z.uuid();
@@ -545,7 +545,7 @@ export type AppIntentLocale = "vi" | "en";
 
 /** What the person is told when a command-shaped sentence matched nothing, in Vietnamese - kept for callers that have not adopted `appIntentNotUnderstood`. */
 export const APP_INTENT_NOT_UNDERSTOOD =
-  "Tôi chưa hiểu câu lệnh đó, nên tôi chưa làm gì cả. Bạn nói lại rõ hơn giúp tôi nhé.";
+  "Tui chưa hiểu câu lệnh đó, nên tui chưa làm gì cả. Bạn nói lại rõ hơn giúp tui nhé.";
 
 const APP_INTENT_NOT_UNDERSTOOD_EN =
   "I did not understand that command, so I have not done anything. Please say it again more clearly.";
@@ -587,35 +587,37 @@ export function describeNoticeAction(action: NoticeOperationId, locale: AppInten
   const notice = noticeNamed(locale, title);
   switch (action) {
     case "mark-read":
-      return en ? `Marking ${notice} as read.` : `Tôi đánh dấu ${notice} là đã đọc nhé.`;
+      return en ? `Marking ${notice} as read.` : `Tui đánh dấu ${notice} là đã đọc nhé.`;
     case "mark-unread":
-      return en ? `Marking ${notice} as unread.` : `Tôi đánh dấu ${notice} là chưa đọc nhé.`;
+      return en ? `Marking ${notice} as unread.` : `Tui đánh dấu ${notice} là chưa đọc nhé.`;
     case "dismiss": {
       // True because the page keeps an Undo beside this sentence for the whole window, and "undo dismissing the
       // notification" restores it too; the node accepts the undo for exactly as long.
       const minutes = String(NOTICE_DISMISS_UNDO_WINDOW_MS / 60_000);
       return en
         ? `Dismissing ${notice}. You can undo this within ${minutes} minutes.`
-        : `Tôi bỏ ${notice} khỏi hộp thư nhé. Bạn có thể hoàn tác trong ${minutes} phút.`;
+        : `Tui bỏ ${notice} khỏi hộp thư nhé. Bạn có thể hoàn tác trong ${minutes} phút.`;
     }
     case "restore":
-      return en ? `Undoing the dismissal of ${notice}.` : `Tôi hoàn tác việc bỏ ${notice} nhé.`;
+      return en ? `Undoing the dismissal of ${notice}.` : `Tui hoàn tác việc bỏ ${notice} nhé.`;
     case "snooze":
-      return en ? `Snoozing ${notice} for an hour.` : `Tôi hoãn ${notice} một tiếng nhé.`;
+      return en ? `Snoozing ${notice} for an hour.` : `Tui hoãn ${notice} một tiếng nhé.`;
     case "unsnooze":
-      return en ? `Bringing ${notice} back to the inbox.` : `Tôi đưa ${notice} trở lại hộp thư nhé.`;
+      return en ? `Bringing ${notice} back to the inbox.` : `Tui đưa ${notice} trở lại hộp thư nhé.`;
     case "suppress":
-      return en ? `Stopping notifications like ${notice}.` : `Tôi tắt báo cho loại thông báo như ${notice} nhé.`;
+      return en ? `Stopping notifications like ${notice}.` : `Tui tắt báo cho loại thông báo như ${notice} nhé.`;
     case "unsuppress":
-      return en ? `Notifying you again about notices like ${notice}.` : `Tôi bật lại báo cho loại thông báo như ${notice} nhé.`;
+      return en ? `Notifying you again about notices like ${notice}.` : `Tui bật lại báo cho loại thông báo như ${notice} nhé.`;
     case "retry":
-      return en ? `Running the background work in ${notice} again.` : `Tôi chạy lại việc nền trong ${notice} nhé.`;
+      return en ? `Running the background work in ${notice} again.` : `Tui chạy lại việc nền trong ${notice} nhé.`;
     case "update":
-      return en ? `Installing the update ${notice} is about.` : `Tôi cài bản cập nhật trong ${notice} nhé.`;
+      return en ? `Installing the update ${notice} is about.` : `Tui cài bản cập nhật trong ${notice} nhé.`;
     case "skip-version":
-      return en ? `Skipping the version ${notice} is about.` : `Tôi bỏ qua phiên bản trong ${notice} nhé.`;
+      return en ? `Skipping the version ${notice} is about.` : `Tui bỏ qua phiên bản trong ${notice} nhé.`;
+    case "turn-on-parts":
+      return en ? `Turning on the new parts ${notice} is about.` : `Tui bật các phần mới trong ${notice} nhé.`;
     case "ask-again":
-      return en ? `Asking the expired question in ${notice} again.` : `Tôi hỏi lại câu hỏi đã hết hạn trong ${notice} nhé.`;
+      return en ? `Asking the expired question in ${notice} again.` : `Tui hỏi lại câu hỏi đã hết hạn trong ${notice} nhé.`;
     default: {
       const unreachable: never = action;
       throw new Error(`no read-back sentence for notice action ${String(unreachable)}`);
@@ -653,6 +655,22 @@ export function pointToNoticeUpdate(locale: AppIntentLocale = "vi", title?: stri
     : `Để cài bản cập nhật trong ${notice}, bạn bấm “Cập nhật” ở thông báo trong hộp thư. Chưa có gì được cài cho đến khi bạn bấm.`;
 }
 
+/** The same question for a spoken "turn on the new parts": turning them on installs code that was left out. */
+export function askToConfirmNoticeParts(locale: AppIntentLocale = "vi", title?: string): string {
+  const notice = noticeNamed(locale, title);
+  return locale === "en"
+    ? `Turn on the new parts in ${notice}? They add what the notice says they reach. Do you confirm?`
+    : `Bật các phần mới trong ${notice}? Chúng được truy cập đúng như thông báo ghi. Bạn xác nhận chứ?`;
+}
+
+/** And the same for a typed one: the notice's own button is the confirmation. */
+export function pointToNoticeParts(locale: AppIntentLocale = "vi", title?: string): string {
+  const notice = noticeNamed(locale, title);
+  return locale === "en"
+    ? `To turn on the new parts in ${notice}, press “Turn on new parts” on the notice in the inbox. Nothing is turned on until you do.`
+    : `Để bật các phần mới trong ${notice}, bạn bấm “Bật phần mới” ở thông báo trong hộp thư. Chưa có gì được bật cho đến khi bạn bấm.`;
+}
+
 /** The on-screen name of the profile an `orb.select` names; the refinements above guarantee there is one. */
 function orbProfileLabel(intent: AppIntent): string {
   return ORB_PROFILE_LABELS[intent.orbProfile ?? "clark"];
@@ -664,9 +682,9 @@ function themeLabel(intent: AppIntent): string {
 }
 
 const COLOR_SCHEME_READ_BACK_VI: Record<ColorScheme, string> = {
-  dark: "Tôi chuyển giao diện sang nền tối nhé.",
-  light: "Tôi chuyển giao diện sang nền sáng nhé.",
-  system: "Tôi cho giao diện sáng hay tối theo hệ thống nhé.",
+  dark: "Tui chuyển giao diện sang nền tối nhé.",
+  light: "Tui chuyển giao diện sang nền sáng nhé.",
+  system: "Tui cho giao diện sáng hay tối theo hệ thống nhé.",
 };
 
 const COLOR_SCHEME_READ_BACK_EN: Record<ColorScheme, string> = {
@@ -694,142 +712,142 @@ function describeAppIntentVi(intent: AppIntent): string {
     case "conversation.delete":
       return "Xoá hội thoại này cùng tệp đính kèm và tệp widget. Không thể Hoàn tác. Bộ nhớ đã lưu và tài nguyên dùng chung được giữ lại.";
     case "voice.end":
-      return "Tôi kết thúc cuộc nói chuyện nhé.";
+      return "Tui kết thúc cuộc nói chuyện nhé.";
     case "voice.open":
-      return "Tôi mở phần nói chuyện nhé.";
+      return "Tui mở phần nói chuyện nhé.";
     case "nav.conversation":
-      return "Tôi quay lại cuộc trò chuyện hiện tại nhé.";
+      return "Tui quay lại cuộc trò chuyện hiện tại nhé.";
     case "model.cycle":
-      return "Tôi chuyển sang model tiếp theo trong pool nhé. Thay đổi áp dụng từ lượt tiếp theo.";
+      return "Tui chuyển sang model tiếp theo trong pool nhé. Thay đổi áp dụng từ lượt tiếp theo.";
     case "model.select":
-      return `Tôi chuyển sang model "${intent.modelAlias ?? ""}" nhé. Thay đổi áp dụng từ lượt tiếp theo.`;
+      return `Tui chuyển sang model "${intent.modelAlias ?? ""}" nhé. Thay đổi áp dụng từ lượt tiếp theo.`;
     case "window.expand":
-      return "Tôi mở rộng cửa sổ nhé.";
+      return "Tui mở rộng cửa sổ nhé.";
     case "window.minimise":
-      return "Tôi thu nhỏ cửa sổ xuống thanh tác vụ nhé.";
+      return "Tui thu nhỏ cửa sổ xuống thanh tác vụ nhé.";
     case "window.minimal":
-      return "Tôi thu cửa sổ về thanh voice nhé.";
+      return "Tui thu cửa sổ về thanh voice nhé.";
     case "window.fullscreen":
-      return "Tôi phóng to cửa sổ ra toàn màn hình nhé.";
+      return "Tui phóng to cửa sổ ra toàn màn hình nhé.";
     case "window.windowed":
-      return "Tôi thoát toàn màn hình, trả cửa sổ về kích thước cũ nhé.";
+      return "Tui thoát toàn màn hình, trả cửa sổ về kích thước cũ nhé.";
     case "settings.open":
-      return "Tôi mở Cài đặt nhé.";
+      return "Tui mở Cài đặt nhé.";
     case "settings.tab":
-      return `Tôi mở Cài đặt ở mục ${SETTINGS_TAB_LABELS[intent.tab ?? "experience"].vi} nhé.`;
+      return `Tui mở Cài đặt ở mục ${SETTINGS_TAB_LABELS[intent.tab ?? "experience"].vi} nhé.`;
     case "nav.home":
-      return "Tôi về màn hình bắt đầu nhé.";
+      return "Tui về màn hình bắt đầu nhé.";
     case "composer.attach":
-      return "Tôi mở hộp thoại chọn tệp nhé.";
+      return "Tui mở hộp thoại chọn tệp nhé.";
     case "app.quit":
-      return "Tôi hiểu là bạn muốn thoát ứng dụng. Bạn xác nhận chứ?";
+      return "Tui hiểu là bạn muốn thoát ứng dụng. Bạn xác nhận chứ?";
     case "widgets.open":
-      return "Tôi mở thư viện widget nhé.";
+      return "Tui mở thư viện widget nhé.";
     case "widgets.show": {
-      if (intent.definitionId !== undefined) return `Tôi mở widget ${intent.definitionId} nhé.`;
-      if (intent.family !== undefined) return `Tôi mở thư viện widget ở nhóm ${intent.family} nhé.`;
+      if (intent.definitionId !== undefined) return `Tui mở widget ${intent.definitionId} nhé.`;
+      if (intent.family !== undefined) return `Tui mở thư viện widget ở nhóm ${intent.family} nhé.`;
       // Distinct from `widgets.open` on purpose: the existing suite asserts that every kind reads back
       // differently, and a person who asked for a widget and got "I am opening the library" should be
       // able to tell that the widget itself was not named.
-      return "Tôi mở thư viện widget để bạn chọn nhé.";
+      return "Tui mở thư viện widget để bạn chọn nhé.";
     }
     case "inbox.open":
-      return intent.inboxTarget === undefined ? "Tôi mở hộp thư nhé." : "Tôi mở hộp thư ở mục đó nhé.";
+      return intent.inboxTarget === undefined ? "Tui mở hộp thư nhé." : "Tui mở hộp thư ở mục đó nhé.";
     case "inbox.ask":
-      return "Tôi xem thông báo mới nhất rồi nói cho bạn nó nghĩa là gì nhé.";
+      return "Tui xem thông báo mới nhất rồi nói cho bạn nó nghĩa là gì nhé.";
     case "turn.stop":
-      return "Tôi dừng câu trả lời đang chạy nhé; phần đã viết vẫn được giữ lại.";
+      return "Tui dừng câu trả lời đang chạy nhé; phần đã viết vẫn được giữ lại.";
     case "orb.select":
-      return `Tôi đổi Orb sang kiểu ${orbProfileLabel(intent)} nhé.`;
+      return `Tui đổi Orb sang kiểu ${orbProfileLabel(intent)} nhé.`;
     case "shell.select":
-      return `Tôi chuyển sang bố cục ${SHELL_LABELS[intent.shell ?? "classic"].vi} nhé.`;
+      return `Tui chuyển sang bố cục ${SHELL_LABELS[intent.shell ?? "classic"].vi} nhé.`;
     case "effect.confirmed":
-      return "Tôi ghi nhận là việc đang chờ đã có hiệu lực nhé.";
+      return "Tui ghi nhận là việc đang chờ đã có hiệu lực nhé.";
     case "effect.failed":
-      return "Tôi ghi nhận là việc đang chờ chưa có hiệu lực nhé.";
+      return "Tui ghi nhận là việc đang chờ chưa có hiệu lực nhé.";
     case "notice.act":
       return describeNoticeAction(intent.noticeAction ?? "mark-read", "vi");
     case "appearance.set-theme":
       return themeLabel(intent) === ""
-        ? "Tôi đổi chủ đề giao diện nhé."
-        : `Tôi đổi giao diện sang chủ đề ${themeLabel(intent)} nhé.`;
+        ? "Tui đổi chủ đề giao diện nhé."
+        : `Tui đổi giao diện sang chủ đề ${themeLabel(intent)} nhé.`;
     case "appearance.set-color-scheme":
       return COLOR_SCHEME_READ_BACK_VI[intent.colorScheme ?? "system"];
     case "appearance.reset":
-      return "Tôi đưa giao diện về mặc định nhé: chủ đề Clark Default, sáng hay tối theo hệ thống.";
+      return "Tui đưa giao diện về mặc định nhé: chủ đề Clark Default, sáng hay tối theo hệ thống.";
     case "appearance.open-theme-gallery":
-      return "Tôi mở danh sách chủ đề giao diện nhé.";
+      return "Tui mở danh sách chủ đề giao diện nhé.";
     case "canvas.open":
-      if (intent.canvasPlace === "beside") return "Tôi mở canvas cạnh cuộc trò chuyện nhé.";
-      return intent.canvasPlace === "instead" ? "Tôi mở canvas toàn cửa sổ nhé." : "Tôi mở canvas nhé.";
+      if (intent.canvasPlace === "beside") return "Tui mở canvas cạnh cuộc trò chuyện nhé.";
+      return intent.canvasPlace === "instead" ? "Tui mở canvas toàn cửa sổ nhé." : "Tui mở canvas nhé.";
     case "canvas.add":
-      return "Tôi đưa kết quả này lên canvas nhé.";
+      return "Tui đưa kết quả này lên canvas nhé.";
     case "canvas.focus":
-      return intent.canvasTitle === undefined ? "Tôi đưa bạn tới mục đó trên canvas nhé." : `Tôi đưa bạn tới “${intent.canvasTitle}” trên canvas nhé.`;
+      return intent.canvasTitle === undefined ? "Tui đưa bạn tới mục đó trên canvas nhé." : `Tui đưa bạn tới “${intent.canvasTitle}” trên canvas nhé.`;
     case "canvas.select":
-      return `Tôi chọn ${intent.canvasTitle === undefined ? (intent.canvasQuery ?? someItems(intent, "vi")) : `“${intent.canvasTitle}”`} trên canvas nhé.`;
+      return `Tui chọn ${intent.canvasTitle === undefined ? (intent.canvasQuery ?? someItems(intent, "vi")) : `“${intent.canvasTitle}”`} trên canvas nhé.`;
     case "canvas.remove":
-      return `Tôi bỏ ${intent.canvasTitle === undefined ? someItems(intent, "vi") : `“${intent.canvasTitle}”`} khỏi canvas nhé. Bạn hoàn tác được.`;
+      return `Tui bỏ ${intent.canvasTitle === undefined ? someItems(intent, "vi") : `“${intent.canvasTitle}”`} khỏi canvas nhé. Bạn hoàn tác được.`;
     case "canvas.overview":
-      return "Tôi thu canvas lại để bạn thấy toàn bộ nhé.";
+      return "Tui thu canvas lại để bạn thấy toàn bộ nhé.";
     case "canvas.arrange":
-      return "Tôi sắp xếp lại canvas nhé. Mục đã ghim giữ nguyên chỗ, và bạn hoàn tác được.";
+      return "Tui sắp xếp lại canvas nhé. Mục đã ghim giữ nguyên chỗ, và bạn hoàn tác được.";
     case "canvas.group":
-      return intent.canvasItemIds === undefined ? "Tôi gom các mục đang chọn thành một nhóm nhé." : `Tôi gom ${someItems(intent, "vi")} thành một nhóm nhé.`;
+      return intent.canvasItemIds === undefined ? "Tui gom các mục đang chọn thành một nhóm nhé." : `Tui gom ${someItems(intent, "vi")} thành một nhóm nhé.`;
     case "canvas.undo-layout":
-      return "Tôi hoàn tác lần sắp xếp canvas gần nhất nhé.";
+      return "Tui hoàn tác lần sắp xếp canvas gần nhất nhé.";
     case "canvas.back":
-      return "Tôi quay lại mục bạn vừa xem trên canvas nhé.";
+      return "Tui quay lại mục bạn vừa xem trên canvas nhé.";
     case "canvas.ungroup":
-      return "Tôi tách các mục đang chọn khỏi nhóm nhé. Bạn hoàn tác được.";
+      return "Tui tách các mục đang chọn khỏi nhóm nhé. Bạn hoàn tác được.";
     case "canvas.undo":
-      return "Tôi hoàn tác thay đổi gần nhất của bạn trên canvas nhé.";
+      return "Tui hoàn tác thay đổi gần nhất của bạn trên canvas nhé.";
     case "canvas.redo":
-      return "Tôi làm lại thay đổi vừa hoàn tác trên canvas nhé.";
+      return "Tui làm lại thay đổi vừa hoàn tác trên canvas nhé.";
     case "canvas.view":
-      return { in: "Tôi phóng to canvas nhé.", out: "Tôi thu nhỏ canvas nhé.", left: "Tôi xem sang trái canvas nhé.", right: "Tôi xem sang phải canvas nhé.", up: "Tôi xem lên phía trên canvas nhé.", down: "Tôi xem xuống phía dưới canvas nhé." }[intent.canvasView ?? "in"];
+      return { in: "Tui phóng to canvas nhé.", out: "Tui thu nhỏ canvas nhé.", left: "Tui xem sang trái canvas nhé.", right: "Tui xem sang phải canvas nhé.", up: "Tui xem lên phía trên canvas nhé.", down: "Tui xem xuống phía dưới canvas nhé." }[intent.canvasView ?? "in"];
     case "canvas.change":
-      return "Tôi làm trên canvas đúng như bạn nói nhé. Bạn hoàn tác được.";
+      return "Tui làm trên canvas đúng như bạn nói nhé. Bạn hoàn tác được.";
     case "lens.open":
-      return "Tôi đánh số những gì đang thấy trên màn hình nhé.";
+      return "Tui đánh số những gì đang thấy trên màn hình nhé.";
     case "lens.choose":
-      return intent.lensNumbers === undefined || intent.lensNumbers.length === 0 ? "Tôi bỏ chọn hết nhé." : `Tôi chọn số ${sayNumbers(intent.lensNumbers, "vi")} nhé.`;
+      return intent.lensNumbers === undefined || intent.lensNumbers.length === 0 ? "Tui bỏ chọn hết nhé." : `Tui chọn số ${sayNumbers(intent.lensNumbers, "vi")} nhé.`;
     case "lens.divide":
-      return intent.lensNumbers === undefined ? "Tôi chia ô để bạn chọn từng phần nhé." : `Tôi chia ô số ${sayNumbers(intent.lensNumbers, "vi")} để bạn chọn từng phần nhé.`;
+      return intent.lensNumbers === undefined ? "Tui chia ô để bạn chọn từng phần nhé." : `Tui chia ô số ${sayNumbers(intent.lensNumbers, "vi")} để bạn chọn từng phần nhé.`;
     case "lens.undo":
-      return "Tôi quay lại lựa chọn ngay trước đó nhé.";
+      return "Tui quay lại lựa chọn ngay trước đó nhé.";
     case "lens.close":
-      return "Tôi cất các số đi nhé.";
+      return "Tui cất các số đi nhé.";
     case "tools.open": {
       if (intent.savedToolChoice !== undefined) {
         const { asked, tools } = intent.savedToolChoice;
         return `Có ${String(tools.length)} công cụ đã lưu hợp với “${asked}”: ${namedTools(tools, "và", "công cụ khác")}. Bạn muốn mở cái nào?`;
       }
-      return intent.savedToolName === undefined ? "Tôi mở các công cụ bạn đã lưu nhé." : `Tôi mở công cụ đã lưu “${intent.savedToolName}” nhé.`;
+      return intent.savedToolName === undefined ? "Tui mở các công cụ bạn đã lưu nhé." : `Tui mở công cụ đã lưu “${intent.savedToolName}” nhé.`;
     }
     case "tools.save":
-      return `Tôi mở phần lưu widget ${intent.savedToolSource === undefined ? "mới nhất ở đây" : "này"} thành công cụ nhé. Chưa có gì được lưu cho đến khi bạn bấm Lưu.`;
+      return `Tui mở phần lưu widget ${intent.savedToolSource === undefined ? "mới nhất ở đây" : "này"} thành công cụ nhé. Chưa có gì được lưu cho đến khi bạn bấm Lưu.`;
     case "artifacts.open":
-      return "Tôi mở thư viện những gì bạn và Clark đã tạo nhé.";
+      return "Tui mở thư viện những gì bạn và Clark đã tạo nhé.";
     case "agents.open":
-      return "Tôi mở phần xem agent lập trình nhé.";
+      return "Tui mở phần xem agent lập trình nhé.";
     case "photo.edit":
-      return "Tôi chỉnh ảnh nhé.";
+      return "Tui chỉnh ảnh nhé.";
     case "tray.attach":
-      return intent.trayPosition === undefined ? "Tôi đính kèm những gì đang có trong khay nhé." : `Tôi đính kèm ${trayPlace(intent, "vi")} nhé.`;
+      return intent.trayPosition === undefined ? "Tui đính kèm những gì đang có trong khay nhé." : `Tui đính kèm ${trayPlace(intent, "vi")} nhé.`;
     case "tray.remove":
-      if (intent.trayExcept !== undefined) return `Tôi bỏ hết ${intent.trayExcept === "picture" ? "ảnh " : ""}khỏi khay, trừ ${trayPlaces(intent, "vi")} nhé. Các tệp gốc vẫn nguyên.`;
+      if (intent.trayExcept !== undefined) return `Tui bỏ hết ${intent.trayExcept === "picture" ? "ảnh " : ""}khỏi khay, trừ ${trayPlaces(intent, "vi")} nhé. Các tệp gốc vẫn nguyên.`;
       return intent.trayPositions === undefined
-        ? `Tôi bỏ ${trayPlace(intent, "vi")} khỏi khay nhé. Tệp gốc vẫn nguyên.`
-        : `Tôi bỏ ${trayPlaces(intent, "vi")} khỏi khay nhé. Các tệp gốc vẫn nguyên.`;
+        ? `Tui bỏ ${trayPlace(intent, "vi")} khỏi khay nhé. Tệp gốc vẫn nguyên.`
+        : `Tui bỏ ${trayPlaces(intent, "vi")} khỏi khay nhé. Các tệp gốc vẫn nguyên.`;
     case "tray.clear":
-      return "Tôi dọn trống khay nhé. Các tệp gốc vẫn nguyên.";
+      return "Tui dọn trống khay nhé. Các tệp gốc vẫn nguyên.";
     case "tray.pin":
       return intent.trayPosition === undefined
-        ? "Tôi ghim những gì đã đính kèm để chúng đi cùng cả các tin nhắn sau nhé."
-        : `Tôi ghim ${trayPlace(intent, "vi")} để đi cùng cả các tin nhắn sau nhé.`;
+        ? "Tui ghim những gì đã đính kèm để chúng đi cùng cả các tin nhắn sau nhé."
+        : `Tui ghim ${trayPlace(intent, "vi")} để đi cùng cả các tin nhắn sau nhé.`;
     case "tray.unpin":
-      return intent.trayPosition === undefined ? "Tôi bỏ ghim mọi thứ trong khay nhé." : `Tôi bỏ ghim ${trayPlace(intent, "vi")} nhé.`;
+      return intent.trayPosition === undefined ? "Tui bỏ ghim mọi thứ trong khay nhé." : `Tui bỏ ghim ${trayPlace(intent, "vi")} nhé.`;
     default: {
       // Every kind above returns, so this is unreachable today. It exists so that adding a tenth kind
       // without a sentence is a loud failure in a test rather than `undefined` read aloud by a voice.
@@ -1038,9 +1056,9 @@ function someItems(intent: AppIntent, locale: AppIntentLocale): string {
  * matching sentence.
  */
 export function describeAppIntent(intent: AppIntent, locale: AppIntentLocale = "vi"): string {
-  if (intent.canvasRemoval === true) return locale === "en" ? "Bringing back what was removed last." : "Tôi lấy lại mục vừa xoá nhé.";
+  if (intent.canvasRemoval === true) return locale === "en" ? "Bringing back what was removed last." : "Tui lấy lại mục vừa xoá nhé.";
   const said = locale === "en" ? describeAppIntentEn(intent) : describeAppIntentVi(intent);
-  return intent.canvasInstead === undefined ? said : `${locale === "en" ? "Undoing that." : "Tôi hoàn tác việc vừa rồi."} ${said}`;
+  return intent.canvasInstead === undefined ? said : `${locale === "en" ? "Undoing that." : "Tui hoàn tác việc vừa rồi."} ${said}`;
 }
 
 /**

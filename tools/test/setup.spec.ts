@@ -1,8 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterAll, describe, expect, it } from "vitest";
 
 import { parseEnvFile } from "@clarkcant/pi-adapter";
 
-import { backupCommand, checkPlain, meetsVersion, parseFlags, quoteEnv, readEnv, signInCommand, upsertEnv } from "../setup.mjs";
+import { backupCommand, checkPlain, defaultDataDir, meetsVersion, parseFlags, quoteEnv, readEnv, signInCommand, upsertEnv } from "../setup.mjs";
+import { removeTestDirectory } from "../test-cleanup.ts";
 
 describe("upsertEnv", () => {
   it("replaces an assignment in place and keeps comments and unrelated lines", () => {
@@ -88,6 +93,23 @@ describe("backupCommand", () => {
     expect(backupCommand("docker-public", { dataDir: "/data" })).toBe(
       "docker compose -f docker-compose.yml -f docker/compose.public.yml run --rm --entrypoint clarkcant clarkcant backup",
     );
+  });
+});
+
+describe("defaultDataDir", () => {
+  const home = mkdtempSync(join(tmpdir(), "cc-setup-home-"));
+  const root = mkdtempSync(join(tmpdir(), "cc-setup-root-"));
+  afterAll(async () => {
+    await removeTestDirectory(home);
+    await removeTestDirectory(root);
+  });
+
+  it("offers where the node looks by itself, unless .env or an earlier checkout node says otherwise", () => {
+    expect(defaultDataDir({}, { root, home })).toBe(join(home, ".clarkcant"));
+    mkdirSync(join(root, ".data"));
+    writeFileSync(join(root, ".data", "node.sqlite"), "");
+    expect(defaultDataDir({}, { root, home })).toBe("./.data");
+    expect(defaultDataDir({ CLARKCANT_DATA_DIR: "/srv/clark" }, { root, home })).toBe("/srv/clark");
   });
 });
 

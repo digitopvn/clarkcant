@@ -4,6 +4,8 @@ import { effectCategorySchema, instantSchema, platformSchema, principalIdSchema,
 import { capabilityRefSchema } from "./grants.ts";
 import { resourceRequestSchema } from "./resource-profiles.ts";
 import { networkOriginSchema } from "./network-origin.ts";
+import { ingressModeSchema } from "./ingress-mode.ts";
+import { SIGNAL_SOURCE_SEGMENT } from "./signal-source.ts";
 import { browserTokensProblems, browserTokensSchema } from "./browser-token.ts";
 import { serviceEgressProblems, serviceEgressSchema } from "./service-egress.ts";
 import { connectionScopeSchema, serviceConnectionProblems, serviceConnectionSchema } from "./service-connection.ts";
@@ -31,6 +33,8 @@ export const facetKindSchema = z.enum([
   "voice",
   "instructions",
   "artifact-kinds",
+  "saved-tools",
+  "signal-source",
 ]);
 export type FacetKind = z.infer<typeof facetKindSchema>;
 
@@ -149,11 +153,12 @@ export type ToolsFacet = z.infer<typeof toolsFacetSchema>;
  * A data-only facet: text or configuration a host reads, never runs.
  *
  * Skills and prompts reach the agent as resources, a theme reaches the renderer as tokens, setup is a declarative flow
- * description, and an artifact kind says how the library names, recognises and opens one sort of item
- * (`artifact-library.ts`). None of them has an executable payload, which is what `declarative` means.
+ * description, an artifact kind says how the library names, recognises and opens one sort of item
+ * (`artifact-library.ts`), and a saved tool is one exported tool file (`saved-tool-file.ts`) the person may add to their
+ * own tools. None of them has an executable payload, which is what `declarative` means.
  */
 export const declarativeFacetSchema = z.strictObject({
-  kind: z.enum(["skills", "prompts", "themes", "setup", "artifact-kinds"]),
+  kind: z.enum(["skills", "prompts", "themes", "setup", "artifact-kinds", "saved-tools"]),
   id: facetIdSchema,
   entry: packagePathSchema,
   isolation: z.literal("declarative"),
@@ -189,12 +194,28 @@ export const instructionsFacetSchema = z.strictObject({
 });
 export type InstructionsFacet = z.infer<typeof instructionsFacetSchema>;
 
+/**
+ * A source of signals the package describes (`signal-source.ts`): how a delivery arrives, and in `entry` how the host
+ * verifies and reads it. Declarative: the host does the receiving and nothing of the package runs, so the source reaches
+ * nothing and can only yield Signals. Only `webhook` is hosted today; a source declaring another mode is accepted and
+ * reported as not hosted by this node.
+ */
+export const signalSourceFacetSchema = z.strictObject({
+  kind: z.literal("signal-source"),
+  id: facetIdSchema,
+  entry: packagePathSchema,
+  isolation: z.literal("declarative"),
+  ingress: ingressModeSchema,
+});
+export type SignalSourceFacet = z.infer<typeof signalSourceFacetSchema>;
+
 export const facetDeclarationSchema = z.discriminatedUnion("kind", [
   uiFacetSchema,
   toolsFacetSchema,
   declarativeFacetSchema,
   nativeFacetSchema,
   instructionsFacetSchema,
+  signalSourceFacetSchema,
 ]);
 export type FacetDeclaration = z.infer<typeof facetDeclarationSchema>;
 
@@ -227,6 +248,27 @@ export function packageManifestSchemaVersionFor(facets: readonly { kind: FacetKi
 export const MAX_PACKAGE_FACETS = 64;
 
 /**
+ * A package id as an author writes it: a plain reverse-DNS name of at least two segments of letters, digits, `-` and `_`,
+ * each starting and ending with a letter or digit. Ids are shown to people and put into the sentences they give their
+ * agent, so nothing that reads as words of its own (a space, a line break, punctuation) is one.
+ *
+ * Writers and new installs are held to this. A node still reads, lists and updates a package installed before the rule
+ * under its old id (`readPackageManifest`, the directory schema and the generation records accept any).
+ */
+const PACKAGE_ID_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?)+$/;
+
+export const plainPackageIdSchema = z
+  .string()
+  .max(160)
+  .regex(PACKAGE_ID_PATTERN, {
+    error: "must be a reverse-DNS name such as com.example.notes: letters, digits, - and _ in segments joined by dots",
+  });
+
+export function isPlainPackageId(id: string): boolean {
+  return plainPackageIdSchema.safeParse(id).success;
+}
+
+/**
  * The one manifest a ClarkCant package has, at its root as `clarkcant.json`.
  *
  * One identity, one version, one digest for the whole package, while each facet keeps its own execution lane and
@@ -234,7 +276,7 @@ export const MAX_PACKAGE_FACETS = 64;
  */
 export const packageManifestSchema = z.strictObject({
   schemaVersion: z.union([z.literal(2), z.literal(3)]),
-  id: z.string().min(1).max(160),
+  id: plainPackageIdSchema,
   version: semverSchema,
   displayName: z.string().min(1).max(200),
   description: z.string().min(1).max(600),
@@ -292,6 +334,9 @@ export const packageManifestSchema = z.strictObject({
     .default([]),
 });
 export type PackageManifest = z.infer<typeof packageManifestSchema>;
+
+/** The manifest as a node reads one: the id of a package made before ids were restricted is kept. */
+const readableManifestSchema = packageManifestSchema.extend({ id: z.string().min(1).max(160) });
 
 /**
  * A facet kind a reader may skip: a lowercase name, as every kind so far is. A kind that is not one (empty, spaced,
@@ -377,6 +422,20 @@ export function withoutFacetsSkippedAtInstall<M extends { facets: readonly { kin
 }
 
 /**
+ * The facets of a manifest that a generation's install skipped and this build both knows and loads, so turning them on
+ * would do something. A kind still unknown, or one no host loads yet (`UNLOADED_FACET_KINDS`), is not offered.
+ */
+export function facetsNowUnderstood<F extends { kind: string; id: string }>(
+  facets: readonly F[],
+  recorded: readonly RecordedSkippedFacet[],
+): F[] {
+  const unloaded: readonly string[] = UNLOADED_FACET_KINDS;
+  return facets.filter(
+    (facet) => KNOWN_FACET_KINDS.includes(facet.kind) && !unloaded.includes(facet.kind) && wasSkippedAtInstall(facet, recorded),
+  );
+}
+
+/**
  * A generation's record of skipped facets that is there but cannot be read. Nobody can tell which facets it held back,
  * so a reader holds back the whole package rather than run a facet the person never consented to.
  */
@@ -426,12 +485,12 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
  * `skippedFacets`. It is never passed on, so no consumer (installer, directory, service host, consent) sees a value
  * nobody validated, and it grants nothing: what a host runs, shows and grants comes only from the facets it read.
  *
- * Everything else is held to `packageManifestSchema` exactly as before: a known kind with a bad body, an unknown
+ * Everything else is held to `packageManifestSchema`, apart from the id: a known kind with a bad body, an unknown
  * top-level field, an unknown field inside a known facet, and a `schemaVersion` this build does not read all refuse the
  * manifest. A manifest whose facets are all skipped is refused too, since this host would have nothing of it to run.
  *
- * Writers stay strict: `packageManifestSchema` itself still refuses an unknown kind, and the author's tools fail on
- * one, where it is more likely a misspelling than a newer format.
+ * Writers stay strict: `packageManifestSchema` itself still refuses an unknown kind and an id that is not a plain name
+ * (`plainPackageIdSchema`), and the author's tools fail on either.
  */
 export function readPackageManifest(
   candidate: unknown,
@@ -439,7 +498,7 @@ export function readPackageManifest(
   const facets = isPlainRecord(candidate) ? candidate["facets"] : undefined;
   // Bounded before anything is skipped, so the limit counts every facet the file declares.
   if (!isPlainRecord(candidate) || !Array.isArray(facets) || facets.length > MAX_PACKAGE_FACETS) {
-    const result = packageManifestSchema.safeParse(candidate);
+    const result = readableManifestSchema.safeParse(candidate);
     return result.success ? { success: true, data: result.data, skippedFacets: [] } : { success: false, error: result.error };
   }
   const known: unknown[] = [];
@@ -506,7 +565,7 @@ export function readPackageManifest(
     }
     seenSkippedIds.add(skipped.id);
   }
-  const result = packageManifestSchema.safeParse({ ...candidate, facets: known });
+  const result = readableManifestSchema.safeParse({ ...candidate, facets: known });
   if (result.success) return { success: true, data: result.data, skippedFacets };
   if (skippedFacets.length === 0) return { success: false, error: result.error };
   const issues = result.error.issues.map((issue) => {
@@ -542,6 +601,21 @@ export function manifestProblems(manifest: PackageManifest): string[] {
   const instructionFacets = manifest.facets.filter((facet) => facet.kind === "instructions");
   if (instructionFacets.length > 1) {
     problems.push(`facets: a package may declare at most one instructions facet; this one declares ${String(instructionFacets.length)} (${instructionFacets.map((facet) => facet.id).join(", ")})`);
+  }
+
+  // A source's topics are `package.<package id>.<facet id>.<event>`, so both parts have to fit in a topic. The last two
+  // segments are one word each, which is what keeps one package's topics from reading as another's.
+  for (const facet of manifest.facets) {
+    if (facet.kind !== "signal-source") continue;
+    if (!CAPABILITY_NAMESPACE_PATTERN.test(manifest.id)) {
+      problems.push(`id: ${manifest.id} must be a lowercase reverse-DNS name to carry a signal source`);
+    }
+    if (!SIGNAL_SOURCE_SEGMENT.test(facet.id)) {
+      problems.push(`facet ${facet.id}: a signal source's id is one lower-case word of at most 32 letters, digits, - and _`);
+    }
+    if (`package.${manifest.id}.${facet.id}.`.length > 88) {
+      problems.push(`facet ${facet.id}: the package id and the facet id together are too long to name a topic`);
+    }
   }
 
   const ids = manifest.facets.map((facet) => facet.id);
@@ -1043,6 +1117,20 @@ export const directorySourceRefSchema = z.strictObject({
 });
 export type DirectorySourceRef = z.infer<typeof directorySourceRefSchema>;
 
+/**
+ * Where the files a generation runs were taken from, as its listing named it: a folder on this machine, an npm package
+ * by name, or a git repository by its address with any password removed.
+ *
+ * Installing over a generation, and offering it an update, require the same npm name or git repository: another one is
+ * another author's code under this package id. The version and ref may differ, since that is what an update is.
+ */
+export const packageFetchedFromSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("local") }),
+  z.strictObject({ kind: z.literal("npm"), name: z.string().min(1).max(300) }),
+  z.strictObject({ kind: z.literal("git"), url: z.string().min(1).max(1000) }),
+]);
+export type PackageFetchedFrom = z.infer<typeof packageFetchedFromSchema>;
+
 export const packageGenerationSchema = z.strictObject({
   generationId: z.string().min(1).max(200),
   packageId: z.string().min(1).max(160),
@@ -1102,6 +1190,11 @@ export const packageGenerationSchema = z.strictObject({
    */
   directorySource: directorySourceRefSchema.optional(),
   /**
+   * The npm name, git repository or folder the installed files were taken from (`packageFetchedFromSchema`). Absent on
+   * a generation installed before this was kept; `installedSourceIdentity` then works it out from the install's plan.
+   */
+  fetchedFrom: packageFetchedFromSchema.optional(),
+  /**
    * The facets the install left out because this host did not know their kind. They were not shown, counted in the
    * reach the person saw, or covered by the consent this generation runs under, so they stay inert for this
    * generation on every host, including one that understands their kind later (`withoutFacetsSkippedAtInstall`).
@@ -1110,6 +1203,19 @@ export const packageGenerationSchema = z.strictObject({
   skippedFacets: z.array(recordedSkippedFacetSchema).max(MAX_PACKAGE_FACETS).optional(),
 });
 export type PackageGeneration = z.infer<typeof packageGenerationSchema>;
+
+/**
+ * Facet kinds a package may declare and install that no host loads yet, so installing them does nothing and every place
+ * that shows a package says so. Loading a package's skills or prompts into the agent changes what the agent is told, so
+ * it waits for consent rules of its own rather than following the install.
+ */
+export const UNLOADED_FACET_KINDS = ["skills", "prompts", "setup", "driver", "voice"] as const;
+export type UnloadedFacetKind = (typeof UNLOADED_FACET_KINDS)[number];
+
+/** Which of the given facet kinds will not be loaded, each once, in the order above. */
+export function unloadedFacetKinds(kinds: readonly unknown[]): UnloadedFacetKind[] {
+  return UNLOADED_FACET_KINDS.filter((kind) => kinds.includes(kind));
+}
 
 /**
  * What must be refreshed for a given change, derived from the facet classification
