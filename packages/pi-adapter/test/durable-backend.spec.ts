@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -132,6 +134,32 @@ describe("the durable execution backend", () => {
     await expect(second.backend.result(RUN_ID)).rejects.toThrow(/Another process/);
   });
 
+  it("does not write the owner record of a run another holder has locked", async () => {
+    const directory = workDirectory();
+    const runDirectory = join(directory, createHash("sha256").update(RUN_ID).digest("hex"));
+    mkdirSync(runDirectory);
+    const holder = new DatabaseSync(join(runDirectory, "owner.lock"));
+    holder.exec("BEGIN EXCLUSIVE");
+    const { backend } = backendOn({ directory, steps: [] });
+
+    await expect(backend.admit({ runId: RUN_ID, goal: GOAL })).rejects.toThrow(/Another process/);
+
+    expect(existsSync(join(runDirectory, "owner.json"))).toBe(false);
+    holder.close();
+  });
+
+  it("reports a stored run it cannot resume", async () => {
+    const directory = workDirectory();
+    mkdirSync(join(directory, "broken"));
+    writeFileSync(join(directory, "broken", "owner.json"), "{");
+    const failed: string[] = [];
+    const { backend } = backendOn({ directory, steps: [], onResumeError: (entry) => failed.push(entry) });
+
+    await expect(backend.resumeOwnedWork()).resolves.toEqual([]);
+
+    expect(failed).toEqual(["broken"]);
+  });
+
   it("starts a goal whose owner was recorded but never submitted", async () => {
     const directory = workDirectory();
     const first = backendOn({ directory, steps: [answer("word ".repeat(400))], tokensPerSecond: 20 });
@@ -154,6 +182,15 @@ describe("the durable execution backend", () => {
 
     await expect(backend.resumeOwnedWork()).resolves.toEqual([]);
     await expect(backend.result(RUN_ID)).resolves.toEqual({ status: "failed", reason: "not-allowed" });
+    expect(faux.state.callCount).toBe(0);
+  });
+
+  it("does not resume work by admitting it again once the host disallows it", async () => {
+    const directory = await crashedAt("before-model-request");
+    const { backend, faux } = backendOn({ directory, steps: [answer("no")], onAuthorize: () => false });
+
+    await expect(backend.admit({ runId: RUN_ID, goal: GOAL })).rejects.toThrow(/no longer allows/);
+
     expect(faux.state.callCount).toBe(0);
   });
 

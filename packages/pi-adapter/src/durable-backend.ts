@@ -37,7 +37,10 @@ import {
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 
-/** A tool the run may read with. There is no way to give this backend a tool that changes anything. */
+/**
+ * A tool the run may read with. The caller must only pass tools that change nothing: `run` is arbitrary code, the
+ * backend cannot check it, and a call cut off by a crash is run again.
+ */
 export interface DurableReadTool {
   name: string;
   description: string;
@@ -48,7 +51,7 @@ export interface DurableReadTool {
    * than continuing on behaviour it never saw.
    */
   version: string;
-  /** Read only: a crash may run the same call again. */
+  /** Must be read only and safe to repeat. */
   run(args: unknown, context: { runId: string; signal: AbortSignal | undefined }): Promise<string>;
 }
 
@@ -69,6 +72,8 @@ export interface DurableBackendOptions {
     retry?: Partial<ConversationRetryPolicy>;
   };
   compaction?: CompactionSettings;
+  /** Told about a stored run that could not be resumed, by its directory name. Logged when not given. */
+  onResumeError?(entry: string, cause: unknown): void;
 }
 
 interface OwnerRecord {
@@ -151,12 +156,15 @@ export function createDurableBackend(options: DurableBackendOptions): AgentExecu
       });
     });
 
-  const openRun = async (runId: string): Promise<OpenRun> => {
+  /** `held` is a lock the caller already took on the run's directory; it is released here if opening fails. */
+  const openRun = async (runId: string, held?: () => void): Promise<OpenRun> => {
     const dir = pathOf(runId);
-    const record = readRecord(dir);
-    if (record === undefined) throw new Error(`No durable run ${runId}.`);
-    const release = lock(dir);
+    if (!existsSync(join(dir, "owner.json"))) throw new Error(`No durable run ${runId}.`);
+    const release = held ?? lock(dir);
     try {
+      // Read under the lock, so no other process can be rewriting it.
+      const record = readRecord(dir);
+      if (record === undefined) throw new Error(`No durable run ${runId}.`);
       const registry = createRegistry();
       registry.install(defineExtension({ name: "clark-read", tools: toolsFor(record) }));
       const harness = await Harness.open(
@@ -187,15 +195,14 @@ export function createDurableBackend(options: DurableBackendOptions): AgentExecu
     }
   };
 
+  const keep = (runId: string, run: Promise<OpenRun>): Promise<OpenRun> => {
+    runs.set(runId, run);
+    run.catch(() => runs.delete(runId));
+    return run;
+  };
   const open = (runId: string): Promise<OpenRun> => {
     if (closed) return Promise.reject(new Error("The durable backend is closed."));
-    let run = runs.get(runId);
-    if (run === undefined) {
-      run = openRun(runId);
-      runs.set(runId, run);
-      run.catch(() => runs.delete(runId));
-    }
-    return run;
+    return runs.get(runId) ?? keep(runId, openRun(runId));
   };
 
   /** What became of one submission, without starting anything. */
@@ -237,23 +244,35 @@ export function createDurableBackend(options: DurableBackendOptions): AgentExecu
     owns,
 
     async admit(request: ExecutionRequest) {
+      // Admitting again resumes unfinished work, so it needs the host's permission like any resume.
+      if (!(await options.authorize({ runId: request.runId }))) {
+        throw new Error(`The node no longer allows run ${request.runId}.`);
+      }
+      if (closed) throw new Error("The durable backend is closed.");
       const dir = pathOf(request.runId);
       mkdirSync(dir, { recursive: true, mode: 0o700 });
-      const existing = readRecord(dir);
-      if (existing === undefined) {
-        writeRecord(dir, {
-          runId: request.runId,
-          backend: "pi-durable",
-          goal: request.goal,
-          ...(request.instructions === undefined ? {} : { instructions: request.instructions }),
-          model: options.model,
-          tools: Object.fromEntries((options.tools ?? []).map((tool) => [tool.name, tool.version])),
-          deadlineAt: Date.now() + (options.limits?.deadlineMs ?? DEFAULT_DEADLINE_MS),
-        });
-      } else if (existing.goal !== request.goal || existing.instructions !== request.instructions) {
-        throw new Error(`Run ${request.runId} was already admitted with another request.`);
+      // From here to `keep` nothing awaits: the lock is taken before the record is touched, and only once.
+      const held = runs.has(request.runId) ? undefined : lock(dir);
+      try {
+        const existing = readRecord(dir);
+        if (existing === undefined) {
+          writeRecord(dir, {
+            runId: request.runId,
+            backend: "pi-durable",
+            goal: request.goal,
+            ...(request.instructions === undefined ? {} : { instructions: request.instructions }),
+            model: options.model,
+            tools: Object.fromEntries((options.tools ?? []).map((tool) => [tool.name, tool.version])),
+            deadlineAt: Date.now() + (options.limits?.deadlineMs ?? DEFAULT_DEADLINE_MS),
+          });
+        } else if (existing.goal !== request.goal || existing.instructions !== request.instructions) {
+          throw new Error(`Run ${request.runId} was already admitted with another request.`);
+        }
+      } catch (cause) {
+        held?.();
+        throw cause;
       }
-      await proceed(await open(request.runId));
+      await proceed(await (held === undefined ? open(request.runId) : keep(request.runId, openRun(request.runId, held))));
     },
 
     async submit(runId: string, submission: ExecutionSubmission) {
@@ -345,8 +364,10 @@ export function createDurableBackend(options: DurableBackendOptions): AgentExecu
           await proceed(run);
           const live = await run.harness.snapshot(LiveDoc, run.root.id, context);
           if (live?.run !== undefined) resumed.push(record.runId);
-        } catch {
-          continue;
+        } catch (cause) {
+          if (options.onResumeError !== undefined) options.onResumeError(entry, cause);
+          // The name only: a parse error's message can quote the stored request.
+          else console.warn(`Durable run ${entry} was not resumed: ${cause instanceof Error ? cause.name : "unknown error"}.`);
         }
       }
       return resumed;
