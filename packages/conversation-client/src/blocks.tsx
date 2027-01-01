@@ -33,7 +33,7 @@ import {
   standingOffer,
   type SkillRevisionAnswer,
   type SkillRevisionRequest,
-  type ImprovementsResponse,
+  type CodingAgentsResponse, type ImprovementsResponse,
 } from "@clarkcant/contracts";
 
 import { CodeBlock, Markdown, linkedText } from "./markdown.tsx";
@@ -648,8 +648,10 @@ export type QuestionOutcome = "answered" | "cancelled" | "expired" | "asked-agai
 export interface BlockActions extends ModelPickerPort {
   /** Reads what an `/improvements` card lists. Absent in a snapshot. */
   readImprovements?: () => Promise<ImprovementsResponse>;
-  /** Asks for one of those findings to be worked on, as the person's own `/improvements work <id>`. */
-  onStartImprovement?: (hypothesisId: string) => void;
+  /** Asks for one of those findings to be worked on, as the person's own `/improvements work <id> [with <agent>]`. */
+  onStartImprovement?: (hypothesisId: string, agent?: string) => void;
+  /** The coding agents installed here, so an improvement finding can be handed to one of them. */
+  readCodingAgents?: () => Promise<CodingAgentsResponse>;
   /** The person-only `POST /skill-revisions`, for the editor a `/skills edit` card draws. */
   onSkillRevision?: (request: SkillRevisionRequest) => Promise<SkillRevisionAnswer>;
   /** Stops showing a finding, or shows the dismissed ones again, as the person's own `/improvements` commands. */

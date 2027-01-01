@@ -118,6 +118,7 @@ export function CommandCardBlock({
             t={t}
             read={improvements}
             onStart={actions?.onStartImprovement}
+            readAgents={actions?.readCodingAgents}
             onDismiss={actions?.onDismissImprovement}
             onRestore={actions?.onRestoreImprovements}
           />
