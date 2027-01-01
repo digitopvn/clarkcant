@@ -8,6 +8,8 @@ import {
   type MessageBlock,
   type PermissionGrant,
   type Principal,
+  type TurnOrigin,
+  FEEDBACK_REPOSITORY,
   type SlashCommand,
   type TypedSlashCommand,
   THINKING_LEVELS,
@@ -20,6 +22,7 @@ import { appendAuditEvent, getConversation, listConversations, listProjects } fr
 
 import { type PageNow, preferredAppIntentLocale } from "../app-intents.ts";
 import { conversationLabel } from "../composer-suggestions.ts";
+import { startCoreImprovement, type CoreImprovementRefusal } from "../core-improvement.ts";
 import { startBackgroundWork, typedAppIntent } from "../routes/conversations.ts";
 import { type NodeServices } from "../services.ts";
 import { type WorkView, nodeWork } from "../work-supervisor.ts";
@@ -42,7 +45,7 @@ import { boundProjectRequest } from "../scheduled-project-scope.ts";
  */
 
 type Locale = "vi" | "en";
-type SlashServices = Pick<NodeServices, "runtime" | "conductor" | "serviceHost" | "skills" | "extensions" | "codingAgents" | "search" | "turnControl" | "providerAuth" | "currentModel" | "feedbackGithub" | "widgetDev" | "model" | "modelCatalogue" | "usage" | "projects" | "skillModel">;
+type SlashServices = Pick<NodeServices, "runtime" | "conductor" | "serviceHost" | "skills" | "extensions" | "codingAgents" | "taskDispatch" | "search" | "turnControl" | "providerAuth" | "currentModel" | "feedbackGithub" | "widgetDev" | "model" | "modelCatalogue" | "usage" | "projects" | "skillModel">;
 
 export interface SlashCommandAnswer {
   text: string;
@@ -98,7 +101,7 @@ export function slashCommandBlocks(answer: SlashCommandAnswer): MessageBlock[] {
 export async function answerSlashCommand(
   services: SlashServices,
   principal: Principal,
-  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant } & PageNow,
+  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant; origin?: TurnOrigin } & PageNow,
 ): Promise<SlashCommandAnswer> {
   const deps = { db: services.runtime.db, now: input.at };
   const principalId = services.runtime.identity.ownerPrincipalId;
@@ -247,7 +250,7 @@ export async function answerSlashCommand(
     case "projects":
       return projectsAnswer(services, say, card);
     case "improvements":
-      return improvementsAnswer(say, card);
+      return argument === "" ? improvementsAnswer(say, card) : workOnImprovement(services, principal, input, say, locale);
     case "skills":
       return skillsAnswer(services, say, card);
   }
@@ -661,7 +664,7 @@ function projectsAnswer(services: SlashServices, say: Say, card: CardOf): SlashC
 /**
  * `/improvements`: what the host noticed recurring in its own records. The message keeps none of it: the card reads the
  * list when it is drawn, so deleting the records it came from deletes it here too. The card has no buttons on purpose: a
- * proposal changes nothing, and acting on one goes through the same controls as anything else.
+ * proposal changes nothing. Acting on one is the person's own `/improvements work <number>`.
  */
 function improvementsAnswer(say: Say, card: CardOf): SlashCommandAnswer {
   return {
@@ -674,6 +677,47 @@ function improvementsAnswer(say: Say, card: CardOf): SlashCommandAnswer {
       empty: say("Danh sách được đọc khi mở trong ứng dụng.", "The list is read when this is open in the app."),
     }),
   };
+}
+
+/**
+ * `/improvements work <number or id>`: the person asks for one finding to be worked on in ClarkCant's own repository.
+ * Only their own message starts it: an agent or another program can read the list and cannot act on it.
+ */
+function workOnImprovement(
+  services: SlashServices,
+  principal: Principal,
+  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant; origin?: TurnOrigin },
+  say: Say,
+  locale: Locale,
+): SlashCommandAnswer {
+  const ref = /^work\s+(\S+)$/iu.exec(input.typed.argument)?.[1];
+  if (ref === undefined) {
+    return { text: say("Gõ /improvements để xem danh sách, hoặc /improvements work <số> để giao một mục.", "Type /improvements for the list, or /improvements work <number> to hand one over.") };
+  }
+  if (input.origin !== "person" || principal.principalId !== services.runtime.identity.ownerPrincipalId) {
+    return { text: say("Chỉ chủ máy mới giao được việc này, bằng tin nhắn của chính họ. Chưa bắt đầu gì.", "Only the owner can start this, with their own message. Nothing was started.") };
+  }
+  const result = startCoreImprovement(services, { principal, conversationId: input.conversationId, ref, at: input.at(), locale });
+  if (result.ok) {
+    appendAuditEvent(services.runtime.db, {
+      auditId: services.conductor.newId("audit"), principalId: principal.principalId, nodeId: services.runtime.identity.nodeId,
+      kind: "interaction", summary: "started core improvement work from /improvements", outcome: "done", ref: result.taskId, at: input.at(),
+    });
+    return {
+      text: say(
+        `Đã giao việc: ${result.finding}\nNó làm trên bản sao riêng của ${result.path}, nhánh ${result.branch}, và được dặn mở pull request nháp. Nó không merge hay phát hành; bạn review rồi quyết định. Kết quả sẽ báo ở đây.`,
+        `Handed over: ${result.finding}\nIt works on its own copy of ${result.path}, on branch ${result.branch}, and is asked to open a draft pull request. It cannot merge or release with its commands; you review and decide. The result is reported here.`,
+      ),
+    };
+  }
+  const why: Record<CoreImprovementRefusal, string> = {
+    "unknown-hypothesis": say("Danh sách hiện không có mục đó. Gõ /improvements để xem lại.", "The list has no such item now. Type /improvements to see it."),
+    "no-checkout": say(`Chưa thấy bản clone nào của ${FEEDBACK_REPOSITORY} trong thư mục được phép.`, `No clone of ${FEEDBACK_REPOSITORY} was found in the approved folders.`),
+    "several-checkouts": say(`Có nhiều bản clone của ${FEEDBACK_REPOSITORY}: ${result.paths?.join(", ") ?? ""}. Chỉ giữ một bản trong thư mục được phép.`, `There are several clones of ${FEEDBACK_REPOSITORY}: ${result.paths?.join(", ") ?? ""}. Keep one in the approved folders.`),
+    "already-working": say(`Mục này đang được làm (${result.taskId ?? ""}).`, `This one is already being worked on (${result.taskId ?? ""}).`),
+    unavailable: say("Máy này hiện không nhận được việc viết mã.", "This node cannot take code work right now."),
+  };
+  return { text: why[result.code] };
 }
 
 /** `/skills`: the skills kept under revisions, and what the person can do with each now. */

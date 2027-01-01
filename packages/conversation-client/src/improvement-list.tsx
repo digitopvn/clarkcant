@@ -32,12 +32,15 @@ export function ImprovementListView({ t, answer }: { t: (key: MessageKey) => str
   if (answer.hypotheses.length === 0) return <p className="cc-list-subtitle">{t("commandCard.improvements.none")}</p>;
   return (
     <ul className="cc-list">
-      {answer.hypotheses.map((hypothesis) => (
+      {answer.hypotheses.map((hypothesis, index) => (
         <li key={hypothesis.hypothesisId} className="cc-list-item cc-command-row">
           <div className="cc-list-main">
             <div className="cc-list-text">
               <span className="cc-list-title">{hypothesis.finding}</span>
               <span className="cc-list-subtitle">{hypothesis.proposedChange}</span>
+              <span className="cc-list-subtitle">
+                {t("commandCard.improvements.work")} <code>/improvements work {index + 1}</code>
+              </span>
             </div>
           </div>
         </li>

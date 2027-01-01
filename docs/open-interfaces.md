@@ -267,7 +267,7 @@ One read-only query over what a node already knows, for its owner: registered ca
 
 ### What could work better
 
-The host works out recurring weaknesses from its own records when asked, for its owner. `/improvements` or "show me the improvement suggestions" in the composer, `clarkcant improvements` and this route give the same answer. Reading it stores nothing, changes nothing and asks no model.
+The host works out recurring weaknesses from its own records when asked, for its owner. `/improvements` or "show me the improvement suggestions" in the composer, `clarkcant improvements` and this route give the same answer. Reading it stores nothing, changes nothing and asks no model. Acting on one is separate: the owner's own `/improvements work <number or id>` starts a task on a ClarkCant clone that may push its branch and open a draft pull request, never merge or release (see [adaptive-substrate.md](adaptive-substrate.md#8-improvement)).
 
 | Method | Path | Result |
 |---|---|---|

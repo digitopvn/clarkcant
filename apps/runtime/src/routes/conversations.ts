@@ -1501,7 +1501,9 @@ async function readSentMessage(
     return { kind: "message", attachmentRefs: attachments.refs };
   }
   if (slash !== undefined) {
-    const answer = await answerSlashCommand(services, principal, { conversationId, typed: slash, at: () => at() as never, openMiniApp, trayItems });
+    const answer = await answerSlashCommand(services, principal, { conversationId, typed: slash, at: () => at() as never, openMiniApp, trayItems,
+      ...(input.origin === undefined ? {} : { origin: input.origin }),
+    });
     const appended = appendHostReply(services, { conversationId, blocks: slashCommandBlocks(answer), at: at() as never });
     return { kind: "slash", answer, messageId: appended.messageId };
   }
