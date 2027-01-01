@@ -1319,6 +1319,8 @@ export async function createModelTurn(options: {
    * credential-shaped text, the same default an unlabelled profile gets.
    */
   allowedDataClasses?: (model: { provider: string; id: string }) => readonly DataClass[];
+  /** Whether a model on this machine may receive a class, so a withheld result can say so. */
+  hasLocalModel?: (dataClass: DataClass) => boolean;
   /**
    * The conversation so far, newest last, for briefing a session that has just been created.
    *
@@ -2293,7 +2295,10 @@ export async function createModelTurn(options: {
      * model — correct for the whole turn, because a session's model cannot change mid-turn: a change is made at
      * the next turn boundary, in place or as a new generation, and that turn's preparation reads the ceiling again.
      */
-    const toolResultGuard = toolResultGuardFor({ model: () => runningModel(conversationId), allowed: () => turn.allowed });
+    const toolResultGuard = toolResultGuardFor({
+      model: () => runningModel(conversationId), allowed: () => turn.allowed,
+      ...(options.hasLocalModel === undefined ? {} : { localModel: options.hasLocalModel }),
+    });
     // The view tool is only registered when there is a catalog; the extra tools stand on their own
     // and are registered whatever the catalog says.
     const customTools = [
@@ -3676,7 +3681,10 @@ export async function createModelTurn(options: {
         allowedCapabilityRefs: [],
         ...(reader === undefined ? {} : { customTools: [readContextTool(reader)] }),
         // Whatever a tool hands back reaches this model only if it may receive it, a picture included.
-        toolResultGuard: toolResultGuardFor({ model: () => runsOn, allowed: () => allowed }),
+        toolResultGuard: toolResultGuardFor({
+          model: () => runsOn, allowed: () => allowed,
+          ...(options.hasLocalModel === undefined ? {} : { localModel: options.hasLocalModel }),
+        }),
         // And what the SDK loads from the machine into its prompt, held to the same model's ceiling.
         contextGuard: contextGuardFor({ model: runsOn, allowed }),
         // Routed only for background work. Foreground honours the person's choice, and nobody is watching this run —
