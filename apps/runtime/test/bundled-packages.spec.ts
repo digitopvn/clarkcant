@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -62,6 +62,11 @@ function appCopy(name: string, change?: (packageRoot: (packageId: string) => str
   return root;
 }
 
+const CHANGE = "// changed in an update\n";
+/** An app update that changed the editor's files and left its version alone. */
+const editEditor = (packageRoot: (packageId: string) => string): void =>
+  writeFileSync(join(packageRoot(EDITOR), "widgets", "document", "text.js"), CHANGE, { flag: "a" });
+
 function bumpEditor(version: string): (packageRoot: (packageId: string) => string) => void {
   return (packageRoot) => {
     const path = join(packageRoot(EDITOR), "clarkcant.json");
@@ -93,6 +98,55 @@ async function send(method: "GET" | "POST", path: string, body?: unknown): Promi
 
 const change = (action: string, packageId: string) => send("POST", `/packages/${encodeURIComponent(packageId)}/${action}`);
 const live = (instanceId: string) => send("GET", `/conversations/conv_1/widgets/${instanceId}/live`);
+
+function setPolicy(policy: Partial<typeof DEFAULT_EXECUTION_POLICY_CONFIG>): void {
+  writeRegisteredPreference(
+    { db: services.runtime.db, now: () => AT as never },
+    {
+      principalId: services.runtime.identity.ownerPrincipalId,
+      key: EXECUTION_POLICY_PREFERENCE_KEY,
+      value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, ...policy },
+      source: "user",
+    },
+  );
+}
+
+const pending = () =>
+  allRows<{ approval_id: string; operation_digest: string }>(
+    services.runtime.db,
+    "SELECT approval_id, operation_digest FROM approvals WHERE decision = 'pending' ORDER BY requested_at, approval_id",
+  );
+
+async function decide(packageId: string, decision: "granted" | "denied"): Promise<GatewayResponse> {
+  const asked = oneRow<{ approvalId: string }>(
+    services.runtime.db,
+    `SELECT json_extract(document, '$.approvalId') AS approvalId FROM events
+      WHERE json_extract(document, '$.packageId') = ? AND json_extract(document, '$.result') = 'asked'
+      ORDER BY json_extract(document, '$.approvalId') IN (SELECT approval_id FROM approvals WHERE decision = 'pending') DESC`,
+    packageId,
+  );
+  const approval = pending().find((row) => row.approval_id === asked?.approvalId);
+  return send("POST", `/packages/approvals/${approval?.approval_id ?? ""}/decision`, { decision, digest: approval?.operation_digest });
+}
+
+/**
+ * The editor in use, through every way the node reads an installed package: its widget's frame, the file that frame
+ * imports, the library's definitions and the package's files. Answers the text of the file served.
+ */
+async function editorInUse(instanceId: string): Promise<string> {
+  const shown = await live(instanceId);
+  expect(shown.body).toMatchObject({ state: { name: "kept notes" }, stateStatus: { kind: "writable" } });
+  const url = (shown.body as { frame: { url: string } }).frame.url;
+  expect((await send("GET", url)).status).toBe(200);
+  const imported = await send("GET", url.replace(/[^/]+$/u, "text.js"));
+  expect(imported.status).toBe(200);
+
+  const listed = (await send("GET", "/packages/widgets")).body as { packages: { packageId: string; ok: boolean }[] };
+  expect(listed.packages.find((entry) => entry.packageId === EDITOR)).toMatchObject({ ok: true });
+  const version = active(EDITOR)?.version ?? "";
+  expect((await send("GET", `/packages/${EDITOR}/${version}/files/widgets/document/text.js`)).status).toBe(200);
+  return Buffer.from(imported.binary?.bytes ?? []).toString("utf8");
+}
 
 /** A document widget a person has worked in. */
 function documentWithState(): string {
@@ -277,5 +331,88 @@ describe("the packages the app ships, on a node", () => {
     );
     expect(await outcomes()).toEqual(all("refused"));
     expect(active(EDITOR)).toBeUndefined();
+  });
+
+  it("keeps the editor in use while an update to it waits, and after the person says no", async () => {
+    await sync();
+    const before = active(EDITOR);
+    const instanceId = documentWithState();
+    setPolicy({ mode: "ask" });
+
+    // The same version with other files: every change to a built-in that keeps its version.
+    process.env["CC_BUILTIN_PACKAGES"] = appCopy("app-next", editEditor);
+    restart();
+    expect((await outcomes())[EDITOR]).toBe("asked");
+    // A question nobody has answered, which is also what one that ran out leaves until the next start.
+    expect(await editorInUse(instanceId)).not.toContain(CHANGE);
+
+    expect((await decide(EDITOR, "denied")).status).toBe(200);
+    restart();
+    expect((await outcomes())[EDITOR]).toBe("declined");
+    expect(await editorInUse(instanceId)).not.toContain(CHANGE);
+    expect(active(EDITOR)?.digest).toBe(before?.digest);
+  });
+
+  it("serves the new copy once the person says yes to the update", async () => {
+    await sync();
+    const instanceId = documentWithState();
+    setPolicy({ mode: "ask" });
+    process.env["CC_BUILTIN_PACKAGES"] = appCopy("app-next", editEditor);
+    restart();
+    expect((await outcomes())[EDITOR]).toBe("asked");
+    expect((await decide(EDITOR, "granted")).status).toBe(200);
+    expect(await editorInUse(instanceId)).toContain(CHANGE);
+    expect((await outcomes())[EDITOR]).toBe("current");
+  });
+
+  it("keeps the editor in use when a newer version is refused by a rule", async () => {
+    await sync();
+    const instanceId = documentWithState();
+    setPolicy({ prohibition: "all" });
+    process.env["CC_BUILTIN_PACKAGES"] = appCopy("app-next", bumpEditor("1.1.0"));
+    restart();
+    expect((await outcomes())[EDITOR]).toBe("refused");
+    expect(await editorInUse(instanceId)).not.toContain(CHANGE);
+    expect(active(EDITOR)?.version).toBe("1.0.0");
+  });
+
+  it("keeps the installed editor in use when built-in packages are turned off", async () => {
+    await sync();
+    const instanceId = documentWithState();
+    process.env["CC_BUILTIN_PACKAGES"] = "off";
+    restart();
+    await editorInUse(instanceId);
+  });
+
+  it("keeps the installed editor in use when another source lists its id with other files", async () => {
+    await sync();
+    const instanceId = documentWithState();
+    const own = appCopy("own", editEditor);
+    const index = join(dir, "index.json");
+    const fixture = JSON.parse(readFileSync(join(APP_ROOT, "apps/web/e2e/fixtures/directory.json"), "utf8")) as {
+      packageId: string;
+    }[];
+    writeFileSync(
+      index,
+      JSON.stringify([
+        { ...fixture.find((entry) => entry.packageId === EDITOR), source: { kind: "local", path: join(own, "examples/reference-apps/text-editor") } },
+      ]),
+    );
+    process.env["CC_DIRECTORY_INDEX"] = index;
+    restart();
+    expect((await outcomes())[EDITOR]).toBe("not-listed");
+    expect(await editorInUse(instanceId)).not.toContain(CHANGE);
+  });
+
+  it("lists the files an install copies, so pack output and dependencies do not stop one", async () => {
+    // What a checkout that has packed or installed inside a shipped folder looks like.
+    process.env["CC_BUILTIN_PACKAGES"] = appCopy("checkout", (packageRoot) => {
+      mkdirSync(join(packageRoot(EDITOR), "dist"), { recursive: true });
+      writeFileSync(join(packageRoot(EDITOR), "dist", "x.tgz"), "packed");
+      mkdirSync(join(packageRoot(SHEET), "node_modules", "left-out"), { recursive: true });
+      writeFileSync(join(packageRoot(SHEET), "node_modules", "left-out", "index.js"), "module.exports = 1;\n");
+    });
+    expect(await outcomes()).toEqual(all("installed"));
+    expect(await outcomes()).toEqual(all("current"));
   });
 });

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
 import { nowInstant, type SavedToolOffer, type SavedToolOfferProblem, type SavedToolOfferRequest, type SavedToolOffers, type SavedToolSummary } from "@clarkcant/contracts";
-import { installedSavedTools, installedSource, listInstalledPackages, readDirectory, type InstalledSavedTool } from "@clarkcant/core";
+import { installedSavedTools, installedSource, listInstalledPackages, readDirectory, withInstalledBuiltIns, type InstalledSavedTool } from "@clarkcant/core";
 import { getSavedTool, payloadDigest, type Database } from "@clarkcant/storage";
 
 import { entryFor } from "../application/themes.ts";
@@ -31,10 +31,11 @@ export function readPackageTools(input: {
   const installed = listInstalledPackages({ db: input.db, nodeId: input.nodeId, now: nowInstant, newId: input.newId });
   const tools: PackageToolReading["tools"] = [];
   const problems: SavedToolOfferProblem[] = [];
-  const index = installed.length === 0 ? undefined : readDirectory({ env: process.env, dataDir: input.dataDir });
+  const cacheRoot = join(input.dataDir, "package-cache");
+  const index =
+    installed.length === 0 ? undefined : withInstalledBuiltIns(readDirectory({ env: process.env, dataDir: input.dataDir }), installed, cacheRoot);
   if (index?.kind !== "configured") return { tools, problems };
 
-  const cacheRoot = join(input.dataDir, "package-cache");
   for (const pkg of installed) {
     const listed = entryFor(index.entries, pkg);
     // A package whose files cannot be located or read is already reported by the widget and theme listings.

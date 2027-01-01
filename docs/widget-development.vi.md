@@ -2178,8 +2178,17 @@ Kiểu đã ship là `WidgetAuthorApi` trong `packages/widget-sdk/src/index.ts`.
 - `artifacts.create` nhận các kiểu của tệp đính kèm. Nó còn nhận hai kiểu chỉ có để lưu ra, tài liệu Word
   (`application/vnd.openxmlformats-officedocument.wordprocessingml.document`) và hình SVG (`image/svg+xml`): tạo,
   `finalize`, `export` rồi `discard`. Node kiểm tra byte của chúng, không bao giờ đính kèm vào cuộc trò chuyện, không đọc
-  cho Clark, và không phục vụ chúng để hiện ngay trong trang. SVG phải là hình tĩnh: hình có script, trình xử lý sự
-  kiện, style, liên kết hay thứ gì tải từ bên ngoài đều bị từ chối.
+  cho Clark, và không phục vụ chúng để hiện ngay trong trang. Cả hai được kiểm tra chặt: cách viết khác thường sẽ bị
+  từ chối chứ không được diễn giải:
+  - SVG phải là hình tĩnh gồm các phần tử hình, đường, chữ và tô màu thông thường: hình có script, trình xử lý sự kiện,
+    style, liên kết hay thứ gì tải từ bên ngoài đều bị từ chối. Tệp là UTF-8 (khai báo XML không được ghi mã hoá khác),
+    không có ký tự điều khiển nào ngoài tab, xuống dòng và về đầu dòng, không có document type và không có CDATA. Giá
+    trị thuộc tính chỉ được gọi hàm màu, hàm biến đổi và `url(#…)`; mọi dấu `(` khác trong thuộc tính đều bị từ chối,
+    nên hãy đặt chữ tự do vào phần tử.
+  - Tài liệu Word chỉ được chứa những gì trình soạn tài liệu đi kèm ghi ra
+    ([`docx-static.ts`](../apps/runtime/src/docx-static.ts)): các mục lưu không nén; phần tài liệu, kiểu, danh sách,
+    thuộc tính lõi và ảnh biểu đồ PNG; quan hệ chỉ tới các phần đó; không có field, quan hệ ra ngoài, macro hay phần nào
+    khác. Tệp Word tạo bằng thư viện khác thường sẽ bị từ chối.
 - `locale.current()` là ngôn ngữ app đang hiển thị (`vi` hoặc `en`), đã có sẵn khi `lifecycle.onMount` chạy, và
   `locale.subscribe(handler)` theo dõi khi đổi mà không tải lại frame. Nó là `undefined` trên host không nói, nên hãy
   lùi về `navigator.language`. Host gửi nó dưới dạng `{ kind: "locale.changed", nonce, locale }` ngay trước `init` và

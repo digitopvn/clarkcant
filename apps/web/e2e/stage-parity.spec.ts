@@ -141,6 +141,13 @@ test("the header's project pill lists the node's projects and puts the chosen on
   await expect(list).toHaveCount(0);
   await expect(pill).toBeFocused();
 
+  // Tab past the last project leaves the list, which closes behind the focus.
+  await page.keyboard.press("Enter");
+  await list.locator("[data-project]:not(:disabled)").last().focus();
+  await page.keyboard.press("Tab");
+  await expect(list).toHaveCount(0);
+  await expect(pill).toHaveAttribute("aria-expanded", "false");
+
   await pill.click();
   await list.locator("[data-project='demo-app']").click();
   await expect(page.locator("[data-composer]")).toHaveValue("@demo-app ");

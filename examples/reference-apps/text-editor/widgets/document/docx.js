@@ -13,10 +13,10 @@ const PACKAGE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relat
 /** English Metric Units, the unit of a drawing's size, in one point. */
 const EMU_PER_POINT = 12700;
 
-/** Text as XML holds it: escaped, and without the control characters XML cannot carry. */
+/** Text as XML holds it: escaped, and without control characters, which XML cannot carry and the node refuses. */
 const xml = (value) =>
   String(value)
-    .replace(/[^\t\n\r\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, "")
+    .replace(/[^\t\n\r\x20-\x7E\xA0-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, "")
     .replace(/&/gu, "&amp;")
     .replace(/</gu, "&lt;")
     .replace(/>/gu, "&gt;")

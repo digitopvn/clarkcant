@@ -29,6 +29,7 @@ import {
   installedSource,
   notInstalledAsListedMessage,
   writeRegisteredPreference,
+  withInstalledBuiltIns,
 } from "@clarkcant/core";
 import { appendAuditEvent, asJsonValue, type Database, payloadDigest } from "@clarkcant/storage";
 
@@ -103,7 +104,7 @@ export function readPackageInstructions(deps: Pick<PackageInstructionsDeps, "dat
   const key = `${deps.dataDir}\n${pkg.packageId}\n${pkg.digest}`;
   const known = reads.get(key);
   if (known !== undefined) return known;
-  const index = readDirectory({ env: process.env, dataDir: deps.dataDir });
+  const index = withInstalledBuiltIns(readDirectory({ env: process.env, dataDir: deps.dataDir }), [pkg], join(deps.dataDir, "package-cache"));
   if (index.kind !== "configured") return { ok: false, code: "UNREADABLE", message: index.reason };
   const listed = entryFor(index.entries, pkg);
   if (listed === undefined) {

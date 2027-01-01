@@ -212,6 +212,32 @@ test("a document: Clark comments and rewrites a passage, Undo restores it, and i
   await expect(page.locator("[data-pin-id]")).toHaveCount(0);
 });
 
+test("a document: a sheet that would not fit is refused, and nothing at the end is lost", async ({ page }) => {
+  await install("com.clarkcant.reference.text-editor");
+  await open(page);
+  await say(page, "đặt tài liệu mẫu");
+  await expect(page.locator("[data-open-live]").last()).toBeVisible({ timeout: 30_000 });
+  await openLive(page);
+  const doc = frameOf(page);
+  await expect(doc.locator("[data-doc-save='saved']")).toBeVisible({ timeout: 20_000 });
+
+  const pick = page.locator("[data-artifact-prompt='pick']");
+  const choose = async (button: string, name: string, mimeType: string, content: string): Promise<void> => {
+    await doc.locator(button).click();
+    await expect(pick).toBeVisible();
+    await pick.locator("input[type='file']").setInputFiles({ name, mimeType, buffer: Buffer.from(content) });
+  };
+  // One block short of the most a document holds; a sheet goes in as two, its table and where it came from.
+  const paragraphs = Array.from({ length: 598 }, (_, at) => `Đoạn ${String(at + 1)}.`);
+  await choose("[data-doc-open]", "dài.md", "text/markdown", [...paragraphs, "Đoạn cuối."].join("\n\n"));
+  await expect(doc.locator("[data-block]")).toHaveCount(599, { timeout: 30_000 });
+  await choose("[data-doc-insert-sheet]", "chi-phí.csv", "text/csv", "Nhà cung cấp,Chi phí\nGemini,412\n");
+
+  await expect(doc.locator("[data-doc-status='refused']")).toContainText("600", { timeout: 20_000 });
+  await expect(doc.locator("[data-block]")).toHaveCount(599);
+  await expect(doc.locator("[data-block]").last()).toContainText("Đoạn cuối.");
+});
+
 test("a document: a save that another window got in front of keeps what was typed, to be saved again", async ({ page, context }) => {
   await install("com.clarkcant.reference.text-editor");
   await open(page);

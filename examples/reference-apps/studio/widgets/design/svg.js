@@ -7,8 +7,10 @@
 import { FONT, lines } from "./paint.js";
 
 const ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
-/** Markup characters escaped, and the two code points XML cannot hold at all left out. */
-const escape = (value) => String(value).replace(/[\uFFFE\uFFFF]/gu, "").replace(/[&<>"]/gu, (char) => ENTITIES[char]);
+/** Control characters, which pasted text can carry, are left out: XML cannot hold most of them and the node refuses all. */
+const REFUSED = /[^\t\n\r\x20-\x7E\xA0-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu;
+/** Markup characters escaped. */
+const escape = (value) => String(value).replace(REFUSED, "").replace(/[&<>"]/gu, (char) => ENTITIES[char]);
 const number = (value) => String(Math.round(value * 100) / 100);
 
 const attributes = (values) =>

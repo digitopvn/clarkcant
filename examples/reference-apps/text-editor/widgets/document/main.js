@@ -255,12 +255,17 @@ function start() {
   function commit(nextBlocks, by, note, extra = {}) {
     return serial(async () => {
       if (readOnly()) return false;
+      // Blocks past the most a document holds would be cut off its end, so nothing of the change is written.
+      if (nextBlocks.length > MAX_BLOCKS) {
+        say("refused", t().tooManyBlocks(MAX_BLOCKS));
+        return false;
+      }
       saveState = "saving";
       retrying();
       renderHeader();
       let ref;
       try {
-        const text = serializeBlocks(nextBlocks.slice(0, MAX_BLOCKS));
+        const text = serializeBlocks(nextBlocks);
         if (new window.TextEncoder().encode(text).byteLength > DOC_LIMITS.bytes) throw new Error(t().tooLarge);
         ref = await writeFile(text, "text/markdown", fileName("md"));
       } catch (error) {
@@ -280,7 +285,7 @@ function start() {
         return false;
       }
       for (const old of added.dropped) void discard(old.ref);
-      blocks = nextBlocks.slice(0, MAX_BLOCKS);
+      blocks = nextBlocks;
       if (previous.pending?.from !== state.pending?.from) beforeText = undefined;
       saveState = "saved";
       render();
