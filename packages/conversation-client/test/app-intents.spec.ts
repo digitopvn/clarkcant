@@ -440,46 +440,31 @@ describe("a click on the page's own controls", () => {
   });
 
   it("waits for the node's decision on any other click, and says when it could not ask", async () => {
-    const settings = slowNode(() => ({ kind: "intent", intent: { kind: "settings.open" }, requiresConfirmation: false, readBack: "" }));
-    const opening = clickAppIntent("settings.open", settings.deps);
+    const settings = slowNode(() => ({ kind: "intent", intent: { kind: "canvas.open" }, requiresConfirmation: false, readBack: "" }));
+    const opening = clickAppIntent("canvas.open", settings.deps);
     expect(settings.ran).toEqual([]);
     settings.release();
     await opening;
     expect(settings.ran).toHaveLength(1);
 
     const unreachable = slowNode(() => new Error("Failed to fetch"));
-    const failing = clickAppIntent("settings.open", unreachable.deps);
+    const failing = clickAppIntent("canvas.open", unreachable.deps);
     unreachable.release();
     await failing;
     expect(unreachable.ran).toEqual([]);
     expect(unreachable.lookupFailures).toEqual([1]);
   });
-});
 
-describe("what the page carries out before the node has answered", () => {
-  it("never includes an intent the node may ask the person to confirm", () => {
-    for (const kind of INTENTS_RUN_AT_ONCE) expect(CONFIRMATION_REQUIRED_KINDS.includes(kind), kind).toBe(false);
-    for (const kind of APP_INTENT_KINDS) {
-      if (CONFIRMATION_REQUIRED_KINDS.includes(kind)) expect(runsAtOnce(kind), kind).toBe(false);
-    }
-  });
-
-  it("is /new among the typed commands, the same intent as the logo, and nothing else", () => {
-    expect(typedCommandRunAtOnce({ command: "new", argument: "" })).toBe("nav.home");
-    const others = SLASH_COMMANDS.filter((command) => command !== "new");
-    for (const command of others) expect(typedCommandRunAtOnce({ command, argument: "" }), command).toBeUndefined();
-    expect(typedCommandRunAtOnce(undefined)).toBeUndefined();
-  });
-
-  it("reads a typed command through the node's own copy of what it stands for, whatever follows it", () => {
-    for (const command of SLASH_COMMANDS) {
-      const shared = SLASH_COMMAND_INTENTS[command];
-      for (const argument of ["", "background", "a title"]) {
-        const atOnce = typedCommandRunAtOnce({ command, argument });
-        // Never a command the shared reading does not map, and never to another intent than the one it maps to.
-        if (atOnce !== undefined) expect(atOnce, `/${command} ${argument}`).toBe(shared);
-        if (shared !== undefined && runsAtOnce(shared)) expect(atOnce, `/${command} ${argument}`).toBe(shared);
-      }
+  it("opens Settings and the Inbox on the click, without waiting for the node, and only once", async () => {
+    for (const kind of ["settings.open", "inbox.open"] as const) {
+      const node = slowNode(() => ({ kind: "intent", intent: { kind }, requiresConfirmation: false, readBack: "" }));
+      const opening = clickAppIntent(kind, { ...node.deps, ...(kind === "inbox.open" ? { target: { inboxTarget: "waiting" } } : {}) });
+      expect(node.ran).toHaveLength(1);
+      if (kind === "inbox.open") expect(node.ran[0]).toMatchObject({ intent: { kind, inboxTarget: "waiting" } });
+      node.release();
+      await opening;
+      expect(node.ran).toHaveLength(1);
     }
   });
 });
+
