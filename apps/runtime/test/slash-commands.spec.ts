@@ -626,7 +626,7 @@ describe("/automations says what limits each one", () => {
     expect(reminder?.actions?.map((action) => action.actionId)).toEqual(["remove"]);
     // A one-time task whose work has not ended is not called finished.
     const once = rows.find((row) => row.label === "Việc một lần");
-    expect(once?.badge?.text).toBe("running");
+    expect(once?.badge?.text).toBe("not finished");
     expect(once?.actions?.map((action) => action.actionId)).toEqual(["remove"]);
   });
 

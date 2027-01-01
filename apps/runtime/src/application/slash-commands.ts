@@ -649,8 +649,8 @@ function automationsAnswer(services: SlashServices, currentId: string, locale: L
     const spent = !paused && intent.schedule !== undefined && intent.nextFireAt === undefined && last !== undefined && last.state !== "pending";
     // "started" stays on the run for good; whether the work is still going is the task's to say.
     const task = spent && last.state === "started" ? getTask(db, last.taskId) : undefined;
-    const running = task !== undefined && !isTerminal(task.state);
-    const over = spent && !running;
+    const unfinished = task !== undefined && !isTerminal(task.state);
+    const over = spent && !unfinished;
     const state = paused ? ("active" as const) : ("paused" as const);
     // A scheduled project edit resumes only while the message that asked for it can still be read as the owner's.
     const resumable = intent.localProjectRequest === undefined ||
@@ -676,7 +676,7 @@ function automationsAnswer(services: SlashServices, currentId: string, locale: L
       rowId: intent.intentId,
       label: clip(intent.summary, 300),
       note: clip([...when, ...limitWords(intent, locale, say), lastRun, ...(resumable ? [] : [why])].join(" · "), 500),
-      badge: paused ? { text: say("tạm dừng", "paused"), tone: "warning" } : running ? { text: say("đang chạy", "running"), tone: "neutral" } : over ? { text: say("đã xong", "finished"), tone: "neutral" } : { text: say("đang bật", "on"), tone: "success" },
+      badge: paused ? { text: say("tạm dừng", "paused"), tone: "warning" } : unfinished ? { text: say("chưa xong", "not finished"), tone: "neutral" } : over ? { text: say("đã xong", "finished"), tone: "neutral" } : { text: say("đang bật", "on"), tone: "success" },
       actions: [
         ...(spent || (paused && !resumable)
           ? []
