@@ -53,7 +53,7 @@ const WORDS = {
     policy: "Chế độ và quyền đã nhớ",
     inbox: "Hộp thư",
     settings: "Cài đặt",
-    refused: "Dừng khẩn cấp đang bật",
+    refused: "Đang dừng khẩn cấp",
   },
   en: {
     processes: "Running work",
