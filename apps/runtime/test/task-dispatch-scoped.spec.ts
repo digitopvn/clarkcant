@@ -431,7 +431,11 @@ describe("work nobody asked for in the conversation names what it may touch", ()
     const give = (capabilities: string[]) => putPersistentIntent(conductor.db, {
       intentId: "intent_1", principalId: "user_test", conversationId: "conv_1", state: "active", revision: 0,
       when: { topic: "timer.fired" }, createdAt: conductor.now(), updatedAt: conductor.now(),
-      envelope: { version: 1, allowedEffects: ["read", "local-write"], capabilities, resources: [{ kind: "folder", path: owned, access: "write" }] },
+      envelope: {
+        version: 1, allowedEffects: ["read", "local-write"], capabilities, resources: [{ kind: "folder", path: owned, access: "write" }],
+        // A routine as the node records it also names who runs it and its limits; neither is a wider folder.
+        executor: { nodeIds: [runtime.identity.nodeId] }, budget: { maxTokens: 50_000 },
+      },
     } as unknown as PersistentIntent);
     const settled: string[] = [];
     const briefs: Parameters<typeof runWorkerProcess>[0][] = [];

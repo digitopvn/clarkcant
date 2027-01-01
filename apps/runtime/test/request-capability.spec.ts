@@ -656,6 +656,41 @@ describe("a background task parked on a capability", () => {
     expect(said.join("")).toContain("tried again later");
   });
 
+  it("goes on by itself when the package's service was still starting at the yes, in one language", async () => {
+    const ran: string[] = [];
+    services.conductor.runTask = ({ taskId }) => void ran.push(taskId);
+    services.serviceHost = {
+      reconcile: async () => {},
+      status: () => [{ packageId: PACKAGE_ID, facetId: "svc", state: "starting" }],
+    } as unknown as NonNullable<NodeServices["serviceHost"]>;
+    const parked = await park();
+    await raiseGapsForParkedTasks(services);
+    const item = await onlyQuestion();
+
+    await decide(item.approvalId, "granted");
+
+    await vi.waitFor(() => expect(saidIn(parked.conversationId)).toContain("đang khởi động"), { timeout: 20_000 });
+    expect(saidIn(parked.conversationId)).not.toContain("service is");
+    expect(ran).toEqual([]);
+
+    registerCapability(
+      { db: services.runtime.db, nodeId: services.runtime.identity.nodeId },
+      {
+        ...CONTROLLED_CODE_TASK,
+        ref: CAPABILITY,
+        executionNodeId: services.runtime.identity.nodeId as never,
+        summary: "Read the agenda.",
+        effectCategory: "read",
+        // As the service host registers it: a package's own capability, which no task-runner listing includes.
+        providedBy: { packageId: PACKAGE_ID, version: VERSION, digest: gitDigest, generation: `${PACKAGE_ID}@${VERSION}:g1` },
+        readiness: CONTROLLED_CODE_TASK.readiness,
+      } as never,
+    );
+    await raiseGapsForParkedTasks(services);
+    await raiseGapsForParkedTasks(services);
+    expect(ran).toEqual([parked.taskId]);
+  });
+
   it("says the task stays waiting after a no", async () => {
     const parked = await park();
     await raiseGapsForParkedTasks(services);

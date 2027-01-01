@@ -522,6 +522,12 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       return packageRootFrom(index.entries, join(services.runtime.dataDir, "package-cache"))(generation);
     },
     containers: engineContainers,
+    // A task parked while its package's service was starting goes on now, as does a routine's run.
+    onStarted: () => {
+      if (!services.runtime.db.isOpen) return;
+      resumeTasksWaitingOnCapability(services);
+      services.automation?.kick();
+    },
     capacity: (engine) => readEngineCapacity(engine),
     profilePolicy: resourceProfilePolicy({
       db: services.runtime.db,

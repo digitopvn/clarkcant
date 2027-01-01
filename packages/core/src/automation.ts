@@ -24,6 +24,7 @@ import {
   signalInputSchema,
   signalSchema,
   signalTopicSchema,
+  isUsable,
 } from "@clarkcant/contracts";
 import {
   activeIntentsForTopic,
@@ -48,7 +49,7 @@ import {
 
 import { UNRESOLVED, actionEnvelope, intentEnvelope, standingEnvelope } from "./automation-envelope.ts";
 import { jitterBoundMs, jitterOffsetMs, nextCalendarFire } from "./calendar-schedule.ts";
-import { listCapabilitySummaries } from "./capability-registry.ts";
+import { listCapabilitySummaries, getCapability } from "./capability-registry.ts";
 import { advanceResolving, applyTaskEvent, cancelTask, createTask, type TaskServiceDeps } from "./task-service.ts";
 
 /**
@@ -385,6 +386,33 @@ export function chooseCapability(deps: TaskServiceDeps, capabilityRef: Capabilit
 }
 
 /**
+ * This node's own, usable package capability by that ref. No task-runner listing has it: it is one call with typed input,
+ * so only a task parked on exactly that call is carried on with it, by a worker offered nothing else.
+ */
+export function packageCapabilityHere(
+  deps: Pick<TaskServiceDeps, "db" | "nodeId">,
+  capabilityRef: CapabilityRef,
+): { executionNodeId: string } | undefined {
+  const descriptor = getCapability(deps, capabilityRef, deps.nodeId);
+  return descriptor?.providedBy !== undefined && isUsable(descriptor.readiness) ? { executionNodeId: deps.nodeId } : undefined;
+}
+
+/**
+ * What can carry on a parked task a person on this node asked for, if anything can yet. One that names folders needs a
+ * worker that reads them, which a package's capability is not.
+ */
+export function waiterRunner(
+  deps: TaskServiceDeps,
+  task: Pick<TaskRecord, "origin" | "resources">,
+  capabilityRef: CapabilityRef,
+): { executionNodeId: string } | undefined {
+  const runner = chooseCapability(deps, capabilityRef);
+  if (runner !== undefined || (task.resources?.length ?? 0) > 0) return runner;
+  if (task.origin !== undefined && task.origin.kind !== "interactive") return undefined;
+  return packageCapabilityHere(deps, capabilityRef);
+}
+
+/**
  * Whether this node can run a task on this capability itself, right now: one of its own, registered by no package, and
  * usable. The one check a hand-over from a paired node is decided by, and what this node tells a peer it can run.
  */
@@ -457,6 +485,11 @@ export function prepareIntentRun(
     onAcknowledged?: (task: TaskRecord) => void;
     /** The host can admit an attempt for this local timer only. This never changes registry readiness. */
     localTimerAttempt?: (task: TaskRecord) => boolean;
+    /**
+     * Whether this node's built-in reader can be tried for a routine that only reads: loaded here, with a model to work
+     * it. Like the timer attempt it admits one run and never changes registry readiness.
+     */
+    builtInReaderAttempt?: () => boolean;
   } = {},
 ): PreparedRun {
   const intent = getPersistentIntent(deps.db, run.intentId);
@@ -533,7 +566,12 @@ export function prepareIntentRun(
   const localAttempt = intent.schedule && action.executor === undefined ? context.localTimerAttempt : undefined;
   const choose = (candidate: TaskRecord): { executionNodeId: string } | undefined => {
     if (localAttempt) return localAttempt(candidate) ? { executionNodeId: deps.nodeId } : undefined;
-    return action.executor === undefined ? chooseCapability(deps, capabilityRef) : { executionNodeId: action.executor };
+    if (action.executor !== undefined) return { executionNodeId: action.executor };
+    // The built-in reader is never marked usable by a boot probe, so a routine that only reads is admitted by the host.
+    return chooseCapability(deps, capabilityRef) ??
+      (capabilityRef === "project.file.read@1" && context.builtInReaderAttempt?.() === true
+        ? { executionNodeId: deps.nodeId }
+        : undefined);
   };
   // Parked on a capability that has since become usable — a worker that finished loading after the node started, most
   // often — goes back to be resolved again, rather than waiting for something that already happened.

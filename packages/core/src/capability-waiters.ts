@@ -1,7 +1,7 @@
 import type { CapabilityRef } from "@clarkcant/contracts";
 import { listTasksWaitingOnCapability } from "@clarkcant/storage";
 
-import { canRunHere, chooseCapability } from "./automation.ts";
+import { canRunHere, waiterRunner } from "./automation.ts";
 import type { ConductorDeps } from "./conductor.ts";
 import { advanceResolving, applyTaskEvent } from "./task-service.ts";
 
@@ -44,7 +44,7 @@ export function resumeCapabilityWaiters(
         ? canRunHere(deps, capabilityRef)
           ? { executionNodeId: deps.nodeId }
           : undefined
-        : chooseCapability(deps, capabilityRef);
+        : waiterRunner(deps, task, capabilityRef);
     if (chosen === undefined) continue;
     if (!applyTaskEvent(deps, task.taskId, "capability.ready").ok) continue;
     if (!applyTaskEvent(deps, task.taskId, "resolve.start").ok) continue;

@@ -2,14 +2,15 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CapabilityDescriptor, EffectCategory, Instant } from "@clarkcant/contracts";
-import { registerCapability } from "@clarkcant/core";
+import { advanceResolving, applyTaskEvent, createTask, getCapability, registerCapability, updateReadiness } from "@clarkcant/core";
 import { allRows, getTask, listPersistentIntents } from "@clarkcant/storage";
 
 import type { CapabilityInvokeDeps } from "../src/application/capability-invoke.ts";
 import { startAutomationService, type AutomationService } from "../src/automation-service.ts";
+import { resumeTasksWaitingOnCapability } from "../src/capability-waiters.ts";
 import { createAutomationTools } from "../src/automation-tools.ts";
 import { routineCapabilityProblem } from "../src/routine-capabilities.ts";
 import type { ServiceHost } from "../src/service-host.ts";
@@ -62,7 +63,11 @@ function descriptor(ref: string, effectCategory: EffectCategory): CapabilityDesc
 }
 
 /** Dispatch with a real worker process whose scripted model calls `tool`. */
-function withDispatcher(tool: { name: string; params: Record<string, unknown> }): void {
+function withDispatcher(
+  tool: { name: string; params: Record<string, unknown> },
+  model?: "with-model" | "no-model",
+  folders: () => readonly string[] = () => [dir],
+): void {
   const scriptPath = join(dir, "script.json");
   writeFileSync(scriptPath, JSON.stringify([{ callTool: tool, reply: "xong" }]), "utf8");
   const capabilities = (): CapabilityInvokeDeps => ({
@@ -74,16 +79,26 @@ function withDispatcher(tool: { name: string; params: Record<string, unknown> })
   });
   const dispatcher = createTaskDispatcher({
     conductor: services.conductor,
-    projectRoots: () => [dir],
-    ownedRoots: () => [dir],
+    projectRoots: folders,
+    ownedRoots: folders,
     ownerPrincipalId: () => services.runtime.identity.ownerPrincipalId,
     capabilities,
     onSettled: ({ outcome, message }) => settled.push({ outcome, message }),
+    ...(model === undefined
+      ? {}
+      : {
+          workerModel: {
+            available: () => model === "with-model",
+            launch: async () => ({ model: { provider: "fixture", id: "scripted" }, via: "model", credentialSource: "none" }) as never,
+          },
+        }),
     runWorker: (options) => {
       briefs.push(options.brief);
-      return runWorkerProcess({ ...options, scriptPath, timeoutMs: 20_000 });
+      // The worker process and its tools are real; only the model's words are scripted.
+      return runWorkerProcess({ ...options, adapter: "fake", scriptPath, timeoutMs: 20_000 });
     },
   });
+  services.taskDispatch = dispatcher;
   services.conductor.runTask = (input) => void dispatcher.dispatch(input);
 }
 
@@ -111,7 +126,7 @@ afterEach(async () => {
   await removeTestDirectory(dir);
 });
 
-function create(params: Record<string, unknown>): Promise<{ text: string }> {
+function create(params: Record<string, unknown>, owned: string[] = [dir]): Promise<{ text: string }> {
   const tool = createAutomationTools({
     db: services.runtime.db,
     nodeId: services.runtime.identity.nodeId,
@@ -119,7 +134,7 @@ function create(params: Record<string, unknown>): Promise<{ text: string }> {
     conversationId,
     now: () => AT,
     newId: services.conductor.newId,
-    ownedRoots: () => [dir],
+    ownedRoots: () => owned,
     routineCapabilityProblem: (ref) => routineCapabilityProblem(host, ref),
   }).find((candidate) => candidate.name === "create_automation")!;
   return tool.execute(params as never) as Promise<{ text: string }>;
@@ -173,6 +188,91 @@ describe("a routine with capabilities and no folder", () => {
     expect(calls).toEqual([{ ref: LIST, args: {} }]);
     expect(settled[0]?.outcome).toBe("succeeded");
   }, 30_000);
+
+  /** The project-work pack as a node really boots it: declared, then probed by a worker, never registered by hand. */
+  async function bootedPack(): Promise<void> {
+    updateReadiness(
+      { db: services.runtime.db, nodeId: services.runtime.identity.nodeId },
+      {
+        ref: "project.file.read@1" as CapabilityDescriptor["ref"],
+        executionNodeId: services.runtime.identity.nodeId,
+        change: { installed: false, loaded: false, authenticated: false, authorized: false, healthy: false },
+        at: AT,
+      },
+    );
+    await services.loadProjectWorkPack({ timeoutMs: 20_000 });
+  }
+
+  it("runs on a booted node that has a model, without the pack being marked authorized", async () => {
+    await bootedPack();
+    withDispatcher({ name: "capability_1", params: {} }, "with-model");
+    await create({ ...routine, capabilities: [LIST] });
+    await fire();
+
+    expect(calls).toEqual([{ ref: LIST, args: {} }]);
+    expect(settled[0]?.outcome).toBe("succeeded");
+    const pack = getCapability(
+      { db: services.runtime.db, nodeId: services.runtime.identity.nodeId },
+      "project.file.read@1" as CapabilityDescriptor["ref"],
+      services.runtime.identity.nodeId,
+    );
+    expect(pack?.readiness).toMatchObject({ loaded: true, authorized: false, authenticated: false, healthy: false });
+  }, 60_000);
+
+  it("runs over a folder it may only read on a booted node too", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "cc-read-routine-"));
+    writeFileSync(join(folder, "note.txt"), "xin chao", "utf8");
+    await bootedPack();
+    withDispatcher({ name: "read_project_file", params: { path: "note.txt" } }, "with-model", () => [folder]);
+    await create({ ...routine, folders: [{ path: folder, access: "read" }] }, [folder]);
+    await fire();
+
+    expect(settled[0]?.outcome).toBe("succeeded");
+    await removeTestDirectory(folder);
+  }, 60_000);
+
+  it("waits on a booted node with no model to run it", async () => {
+    await bootedPack();
+    withDispatcher({ name: "capability_1", params: {} }, "no-model");
+    await create({ ...routine, capabilities: [LIST] });
+    const { ingestSignal } = await import("@clarkcant/core");
+    ingestSignal(
+      { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: () => AT, newId: services.conductor.newId },
+      { source: { kind: "external", provider: "webhook", sourceId: "webhook:notes" }, topic: "webhook.notes.changed",
+        subject: { type: "note", id: "1", refs: {} }, payload: {}, occurredAt: AT, dedupeKey: "note-1" },
+    );
+    service?.tick();
+    service?.tick();
+
+    const states = allRows<{ state: string }>(services.runtime.db, "SELECT state FROM tasks");
+    expect(states).toEqual([{ state: "waiting_capability" }]);
+    expect(briefs).toEqual([]);
+  }, 60_000);
+
+  it("carries on a task that was parked on a package's capability once that is usable, through the same gate", async () => {
+    const registry = { db: services.runtime.db, nodeId: services.runtime.identity.nodeId };
+    services.runtime.db.prepare("DELETE FROM capabilities WHERE capability_ref = ?").run(LIST);
+    registerCapability(registry, {
+      ...descriptor(LIST, "read"),
+      providedBy: { packageId: "com.example.notes", version: "1.0.0", digest: "sha256:aa", generation: "gen_1" },
+    });
+    await bootedPack();
+    withDispatcher({ name: "capability_1", params: {} }, "with-model");
+    const task = createTask(services.conductor, {
+      conversationId: conversationId as never,
+      goal: "Đếm ghi chú",
+      principal: { principalId: services.runtime.identity.ownerPrincipalId, kind: "user", nodeId: services.runtime.identity.nodeId } as never,
+    });
+    applyTaskEvent(services.conductor, task.taskId, "resolve.start");
+    advanceResolving(services.conductor, task.taskId, { kind: "needs-capability", capabilityRef: LIST as never });
+
+    resumeTasksWaitingOnCapability(services);
+    await vi.waitFor(() => expect(settled).toHaveLength(1), { timeout: 20_000 });
+
+    expect(briefs[0]).toMatchObject({ projectRoots: [], allowedCapabilityRefs: [LIST] });
+    expect(calls).toEqual([{ ref: LIST, args: {} }]);
+    expect(settled[0]?.outcome).toBe("succeeded");
+  }, 60_000);
 
   it("is refused what its effects do not cover, with nothing sent and no card raised", async () => {
     withDispatcher({ name: "capability_1", params: {} });

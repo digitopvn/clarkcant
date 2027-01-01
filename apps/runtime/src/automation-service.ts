@@ -267,6 +267,8 @@ export function startAutomationService(
       const trigger = triggerBrief(signal);
       prepared = prepareIntentRun(deps, run, {
         sourceRef: because,
+        builtInReaderAttempt: () =>
+          services.conductor.runTask !== undefined && services.taskDispatch?.builtInReaderReady?.() === true,
         ...(localWait && signal?.source.kind === "timer" && !action?.executor &&
             action?.resources.some((resource) => resource.kind === "repository") ? {
           localTimerAttempt: (task) => {

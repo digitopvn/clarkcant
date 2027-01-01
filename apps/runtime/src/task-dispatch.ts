@@ -486,6 +486,11 @@ export interface TaskDispatcher {
   /** Evaluate a local scheduled project before consuming its pending run. */
   scheduledProjectWait?: (task: TaskRecord, resume?: () => void) => ScheduledWait | "checking" | undefined;
   /**
+   * Whether the built-in reader may be tried for a routine: a worker loaded the pack on this node and there is a model
+   * to work it. Not a claim that it is authorized; each run is still held to its folders, capabilities and the policy.
+   */
+  builtInReaderReady?: () => boolean;
+  /**
    * Queue one task for execution, honouring the concurrency cap. Never throws: failures settle the task
    * instead. Returns whether the task was actually queued - `false` when this node refused it outright
    * (closing, or already at its queue limit), which a caller must not report as accepted.
@@ -1216,7 +1221,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       browserSites = sites;
     }
 
-    const plan = planRoots(task);
+    const plan = planRoots(task, job.capabilityRef);
     if (!plan.ok) {
       freeLease();
       await refuse(job, plan.refusal);
@@ -1281,7 +1286,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       await refuse(job, invalidCapture);
       return;
     }
-    const routineRefs = task.origin?.kind === "persistent" ? task.origin.capabilityRefs : undefined;
+    const routineRefs = capabilityOnlyRefs(task, job.capabilityRef);
     const galleryHost = deps.readmeImages;
     const invalidDraft = { code: "worker-failed", check: "draft", detail: README_DRAFT_FAILURES.source } as const;
     const draftRefusal = (): DispatchRefusal => stopped.aborted ? { code: "stopped-before-start" } : invalidDraft;
@@ -1559,7 +1564,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       return;
     }
     // Followed and checked again here, after every wait for a person: what is used next is what was just looked at.
-    const checked = planRoots(task);
+    const checked = planRoots(task, job.capabilityRef);
     if (!checked.ok) {
       freeLease();
       await refuse(job, checked.refusal);
@@ -2221,11 +2226,28 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
    * person asked for in the conversation and that named none gets the node's roots, as it always has. Anything else
    * that named none is refused before a worker exists: work nobody is watching does not get every folder the node knows.
    */
-  function planRoots(task: NonNullable<ReturnType<typeof getTask>>): RootPlan {
+  /**
+   * The capabilities a run is briefed with when it is nothing but calls to them: a routine's own, or the one package
+   * capability a task a person asked for was parked on. Undefined for a run a folder worker does.
+   */
+  function capabilityOnlyRefs(
+    task: NonNullable<ReturnType<typeof getTask>>,
+    capabilityRef: string,
+  ): string[] | undefined {
+    if (task.origin?.kind === "persistent") return task.origin.capabilityRefs;
+    if (task.origin !== undefined && task.origin.kind !== "interactive") return undefined;
+    if ((task.resources?.length ?? 0) > 0) return undefined;
+    const descriptor = getCapability(deps.conductor, capabilityRef as CapabilityRef, deps.conductor.nodeId);
+    return descriptor?.providedBy === undefined ? undefined : [capabilityRef];
+  }
+
+  function planRoots(task: NonNullable<ReturnType<typeof getTask>>, capabilityRef: string): RootPlan {
     const resources = task.resources ?? [];
     let plan: Extract<RootPlan, { ok: true }>;
-    const capabilityOnly = task.origin?.kind === "persistent" && task.origin.capabilityRefs !== undefined;
-    if (resources.length === 0 && capabilityOnly && task.origin?.kind === "persistent") {
+    if (resources.length === 0 && task.origin?.kind !== "persistent" && capabilityOnlyRefs(task, capabilityRef) !== undefined) {
+      // A task carried on with one package capability reaches that call and no folder.
+      plan = { ok: true, read: [], write: [], repositories: [], scoped: true };
+    } else if (resources.length === 0 && task.origin?.kind === "persistent" && task.origin.capabilityRefs !== undefined) {
       // No folder at all: the run reaches only its capabilities, and only those the request was given.
       const envelope = getPersistentIntent(deps.conductor.db, task.origin.intentId)?.envelope;
       const given = new Set<string>(envelope?.capabilities ?? []);
@@ -2275,9 +2297,11 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         delegated
           ? (dataDir !== undefined && touchesClarkData(real[index]!.path, dataDir)) ||
             (followedWithin(resource.path, real[index]!.path, recorded) && !stillAllowed(real[index]!, allowance))
-          // Only the folder is compared here; the capabilities are held to the envelope where the worker is briefed.
+          // Only the folder and effects are compared here: what else the envelope bounds (capabilities, the node, the
+          // budget) is held where the worker is briefed and started, and would read as widening against a bare folder.
           : envelope !== undefined && envelopeWidening(
-              { version: reach.version, allowedEffects: reach.allowedEffects, resources: real.slice(index, index + 1) }, envelope,
+              { version: reach.version, allowedEffects: reach.allowedEffects, resources: real.slice(index, index + 1) },
+              { version: envelope.version, allowedEffects: envelope.allowedEffects, resources: envelope.resources ?? [] },
             ).length > 0,
       )?.path;
       const folders = real.filter((resource) => resource.kind === "folder");
@@ -2580,6 +2604,12 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     ...(deps.scheduledProjects ? {
       scheduledProjectWait: localWait,
     } : {}),
+    builtInReaderReady() {
+      if (!deps.conductor.db.isOpen || deps.workerModel?.available() !== true) return false;
+      const runner = getCapability(deps.conductor, READ_FILE_QUESTION.ref, deps.conductor.nodeId);
+      return runner?.providedBy === undefined && runner?.readiness.installed === true && runner.readiness.loaded &&
+        Boolean(runner.readiness.lastProbeAt);
+    },
     dispatch(input) {
       // A delayed peer callback can arrive after shutdown closed storage. Boot recovery owns the persisted task.
       if (!deps.conductor.db.isOpen) return false;
