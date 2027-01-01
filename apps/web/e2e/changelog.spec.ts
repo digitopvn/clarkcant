@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type Page } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { replyCards, test } from "./layout-journeys.ts";
 
 /**
  * The changelog, as a person reaches it: `/changelog` answered in the conversation with the host-owned card, and the
@@ -38,7 +38,7 @@ test("/changelog answers with the host-owned card naming the installed version, 
   await composer.fill("/changelog");
   await composer.press("Enter");
 
-  const card = page.locator('.cc-row[data-role="assistant"] [data-changelog="true"]').last();
+  const card = replyCards(page, '[data-changelog="true"]').last();
   await expect(card).toBeVisible({ timeout: 20_000 });
   await expect(card.locator(`[data-installed-version="${CLARK_VERSION}"]`)).toBeVisible();
   // The newest release is open, and the baseline is labelled as history rather than as a release.
