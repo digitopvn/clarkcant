@@ -9,7 +9,7 @@ import { runConformance } from "../src/conformance.ts";
 let root: string;
 afterEach(() => removeTestDirectory(root));
 
-/** A package of signal sources alone, as `clark widget validate` reads it. */
+/** A package of signal sources alone, as `clark widget test` reads it. */
 function pkg(ingress: string, document: unknown, origins?: readonly { origin: string; purpose: string }[]): ReturnType<typeof runConformance> {
   root = mkdtempSync(join(tmpdir(), "clarkcant-signal-conformance-"));
   mkdirSync(join(root, "signals"));
