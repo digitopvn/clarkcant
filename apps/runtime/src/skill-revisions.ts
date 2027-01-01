@@ -83,16 +83,32 @@ export function skillFileFor(services: Pick<Services, "runtime" | "conductor">, 
   }
   const revision = skillRevision(deps, skillName, serving);
   if (revision === undefined) return filePath;
-  // One folder per revision, so a session holding an earlier path can be told apart.
-  const folder = join(services.runtime.dataDir, "skill-revisions", digest(skillName), serving);
+  // One folder per revision, so a session holding an earlier path can be told apart. The skill's folder keeps its place
+  // under its own parents there, as many as the text climbs with `../`, so those paths still resolve.
+  const chain = [dirname(filePath)];
+  const climbs = Math.max(1, ...[...revision.content.matchAll(/(?:\.\.\/)+/gu)].map((match) => match[0].length / 3));
+  while (chain.length <= Math.min(climbs, MIRRORED_PARENTS_MAX)) {
+    const last = chain[0] ?? "";
+    if (dirname(last) === last || dirname(dirname(last)) === dirname(last)) break;
+    chain.unshift(dirname(last));
+  }
+  let folder = join(services.runtime.dataDir, "skill-revisions", digest(skillName), serving);
+  for (const [index, source] of chain.entries()) {
+    const next = chain[index + 1];
+    // The one entry not linked: the next folder on the way down, and at the bottom the file being replaced.
+    const skipped = basename(next ?? filePath);
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    mirrorSiblings(source, folder, skipped);
+    if (next !== undefined) folder = join(folder, skipped);
+  }
   const copy = join(folder, basename(filePath));
-  mkdirSync(folder, { recursive: true, mode: 0o700 });
-  mirrorSiblings(dirname(filePath), folder, basename(filePath));
   if (readText(copy) !== revision.content) writeFileSync(copy, revision.content, { mode: 0o600 });
   return copy;
 }
 
-/** Link what lies beside the skill's file next to the copy, so a path written relative to the file still resolves. */
+const MIRRORED_PARENTS_MAX = 4;
+
+/** Link what lies beside a path of the skill next to the copy, so a path written relative to the file still resolves. */
 function mirrorSiblings(from: string, to: string, own: string): void {
   const names = new Set(readdirSync(from).filter((name) => name !== own));
   for (const name of readdirSync(to)) {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 import type { Instant } from "@clarkcant/contracts";
 import { nowInstant } from "@clarkcant/contracts";
@@ -12,6 +12,7 @@ import { ModelSwitchUnsureError, NotImplementedError, type ModelCatalogue, type 
 import { canonicalRoots, createScopedFsTools, SCOPED_FS_TOOL_NAMES } from "./scoped-fs.ts";
 import { guardToolResult } from "./tool-result-guard.ts";
 import { contextGuardOverrides, readSkillBody, skillCheckedText } from "./context-guard-overrides.ts";
+import { skillReadTracker } from "./skill-reads.ts";
 
 /**
  * Real Pi SDK adapter.
@@ -711,17 +712,6 @@ export class RealPiAdapter implements PiAdapter {
     return taken;
   }
 
-  /** A read of a listed skill's file is the model loading that skill. */
-  #noteSkillRead(sessionId: string, args: unknown): void {
-    const entry = this.#sessions.get(sessionId);
-    const asked = (args as { path?: unknown; file_path?: unknown } | undefined) ?? {};
-    const path = typeof asked.path === "string" ? asked.path : asked.file_path;
-    if (entry === undefined || typeof path !== "string") return;
-    const read = resolve(this.#options.cwd, path);
-    const skill = entry.loader.getSkills().skills.find((candidate) => candidate.filePath === read);
-    if (skill !== undefined) entry.skillLoads.set(read, skill.name);
-  }
-
   async skillBody(name: string, revision: string): Promise<PiSkillBody> {
     const sdk = await this.#load();
     const skill = (await this.#discoverSkills()).find((candidate) => candidate.name === name);
@@ -1013,9 +1003,10 @@ export class RealPiAdapter implements PiAdapter {
       };
     }
 
+    const trackSkillRead = skillReadTracker(this.#options.cwd, () => loader.getSkills().skills);
     const unsubscribe = session.subscribe((raw) => {
-      const started = raw as { type?: unknown; args?: unknown };
-      if (started.type === "tool_execution_start") this.#noteSkillRead(sessionId, started.args);
+      const load = trackSkillRead(raw);
+      if (load !== undefined) this.#sessions.get(sessionId)?.skillLoads.set(load.path, load.name);
       const mapped = mapPiEvent(sessionId, raw);
       if (!mapped) return;
       for (const listener of listeners) listener(mapped);

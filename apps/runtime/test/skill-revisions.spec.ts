@@ -154,13 +154,19 @@ describe("skill revisions on a node", () => {
   it("keeps the files beside a skill reachable from the copy it serves", async () => {
     mkdirSync(join(file, "..", "references"));
     writeFileSync(join(file, "..", "references", "guide.md"), "guide");
+    mkdirSync(join(file, "..", "..", "shared"));
+    writeFileSync(join(file, "..", "..", "shared", "style.md"), "shared");
+    writeFileSync(join(file, "..", "..", "..", "house.md"), "house");
     await act({ action: "track" });
-    const { revisionId } = await act({ action: "propose", content: BETTER });
+    const { revisionId } = await act({ action: "propose", content: `${BETTER}See ../shared/style.md and ../../house.md.\n` });
     await act({ action: "evaluate", revisionId, suite });
-    await act({ action: "try", revisionId });
+    const [candidate] = skillStatusListSchema.parse((await call("GET", "/skill-revisions")).body).skills[0]?.candidates ?? [];
+    await act({ action: "try", revisionId, consentedReach: candidate?.addedReach });
     const served = skillFileFor(services, "review-pr", file);
     expect(served).not.toBe(file);
     expect(readFileSync(join(served, "..", "references", "guide.md"), "utf8")).toBe("guide");
+    expect(readFileSync(join(served, "..", "..", "shared", "style.md"), "utf8")).toBe("shared");
+    expect(readFileSync(join(served, "..", "..", "..", "house.md"), "utf8")).toBe("house");
     expect(readFileSync(file, "utf8")).toBe(BASE);
   });
 
