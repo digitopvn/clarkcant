@@ -69,7 +69,7 @@ import {
   type ManagedDiffStatus,
   type ManagedWorktree,
 } from "@clarkcant/project-work";
-import { appendAuditEvent, getPersistentIntent, getTask, livePeerAllowance, oneRow, parseJson, recordRun, transaction, type Database } from "@clarkcant/storage";
+import { appendAuditEvent, getPeerAllowance, getPersistentIntent, getTask, livePeerAllowance, oneRow, parseJson, recordRun, transaction, type Database } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { fitHead } from "./card-text.ts";
@@ -2109,13 +2109,16 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       const reach = actionEnvelope(deps.conductor.nodeId, undefined, resources, origin.allowedCategories);
       const real = reach.resources ?? [];
       const dataDir = deps.dataDir;
+      // What was allowed still says where the peer could have planted a link after it runs out; only a live one lets
+      // a followed link through.
+      const recorded = origin.kind === "delegated" ? getPeerAllowance(deps.conductor.db, origin.peerNodeId)?.grant.resources ?? [] : [];
       const allowance = origin.kind === "delegated"
         ? livePeerAllowance(deps.conductor.db, origin.peerNodeId, deps.conductor.now())?.grant.resources ?? []
         : [];
       widened = resources.find((resource, index) =>
         delegated
           ? (dataDir !== undefined && touchesClarkData(real[index]!.path, dataDir)) ||
-            (followedWithin(resource.path, real[index]!.path, allowance) && !stillAllowed(real[index]!, allowance))
+            (followedWithin(resource.path, real[index]!.path, recorded) && !stillAllowed(real[index]!, allowance))
           : envelope !== undefined && envelopeWidening({ ...reach, resources: real.slice(index, index + 1) }, envelope).length > 0,
       )?.path;
       const folders = real.filter((resource) => resource.kind === "folder");
