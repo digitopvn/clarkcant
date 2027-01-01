@@ -221,13 +221,13 @@ function writtenBelow(folder: string, path: string): boolean {
 
 /**
  * Whether a link the peer could have made was followed on the way to its folder: the folder itself, or anything from the
- * outermost folder it may write that holds it. Links above that are how this machine lays out its disk (macOS's `/var`),
+ * outermost folder it was allowed that holds it. Links above that are how this machine lays out its disk (macOS's `/var`),
  * and are resolved on both sides before comparing.
  */
 function followedWithin(named: string, real: string, allowance: Grant["resources"]): boolean {
   const path = resolve(named);
   const outermost = allowance
-    .filter((entry) => entry.access !== "read" && writtenBelow(entry.resourceId, path))
+    .filter((entry) => writtenBelow(entry.resourceId, path))
     .reduce((top, entry) => (entry.resourceId.length < top.length ? entry.resourceId : top), path);
   const above = dirname(outermost);
   return real !== join(resolvedFolder(above), relative(above, path));
