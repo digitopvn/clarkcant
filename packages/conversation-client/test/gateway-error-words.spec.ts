@@ -1,7 +1,10 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import { GatewayError } from "../src/api.ts";
 import { CATALOGS } from "../src/i18n/messages.ts";
+import { GATEWAY_ERRORS_VI } from "../src/i18n/messages-gateway-errors.ts";
 import { sanitizeReason } from "../src/inbox/inbox-model.ts";
 import { refusalReason } from "../src/node-view-refusal.ts";
 
@@ -23,6 +26,17 @@ describe("what a person reads when the gateway refuses", () => {
     const words = refusalReason(new GatewayError(409, "EMERGENCY_STOPPED", "resume first"), "vi");
     expect(words).toContain(CATALOGS.vi["stopLatch.resume"]);
     expect(words).not.toContain("Cài đặt");
+  });
+
+  it("has a Vietnamese sentence for every refusal a skill revision can answer with", () => {
+    const source = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
+    const runtime = source("../../../apps/runtime/src/skill-revisions.ts");
+    const core = source("../../core/src/skill-evolution.ts");
+    const codes = new Set(
+      [...`${runtime}\n${core}`.matchAll(/(?:failure\(|refuse(?:<[^(]*>)?\(|code: )"([A-Z_]{4,})"/g)].map((match) => match[1] ?? ""),
+    );
+    expect(codes).toContain("DRAFT_UNREADABLE");
+    expect([...codes].filter((code) => !Object.hasOwn(GATEWAY_ERRORS_VI, code))).toEqual([]);
   });
 
   it("keeps what the node explained for any other code, without the code", () => {

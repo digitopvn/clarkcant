@@ -354,7 +354,7 @@ async function draftRevision(
     }
     finding = `${hypothesis.finding} ${hypothesis.proposedChange}`;
   }
-  if (current.content.length > DRAFT_SOURCE_CHARS_MAX) return failure("TOO_LARGE", "this skill is too long to draft from; edit it by hand");
+  if (current.content.length > DRAFT_SOURCE_CHARS_MAX) return failure("SKILL_TOO_LARGE", "this skill is too long to draft from; edit it by hand");
   const model = services.skillModel;
   if (model === undefined || !model.available()) return failure("NO_MODEL", "no model is available to draft with");
 
@@ -442,7 +442,7 @@ export async function actOnSkill(services: Services, request: SkillRevisionReque
     case "track": {
       const source = await services.skills?.source?.(skillName);
       if (source === undefined) return failure("UNKNOWN_SKILL", `there is no skill named ${skillName} on this node`);
-      if (source.length > SKILL_CONTENT_CHARS_MAX) return failure("TOO_LARGE", "this skill's file is larger than a revision may be");
+      if (source.length > SKILL_CONTENT_CHARS_MAX) return failure("SKILL_TOO_LARGE", "this skill's file is larger than a revision may be");
       outcome = trackSkill(deps, { skillName, content: source, by });
       break;
     }
