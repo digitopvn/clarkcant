@@ -611,7 +611,7 @@ export interface Timeline {
   conversationId: string;
   cursor: number;
   messages: TimelineMessage[];
-  pins: { pinId: string; instanceId: string; displayMode: string; position: number; refreshPolicy: string }[];
+  pins: { pinId: string; instanceId: string; displayMode: string; position: number; refreshPolicy: string; fromShelf?: boolean }[];
   instances: TimelineInstance[];
   /** The authoritative staleness and capture identity, which the message document cannot carry. */
   snapshots: TimelineSnapshotView[];
@@ -1885,6 +1885,10 @@ export class GatewayClient {
 
   unpin(conversationId: string, pinId: string): Promise<{ removed: boolean; timeline: Timeline }> {
     return this.#call("DELETE", `/conversations/${conversationId}/pins/${pinId}`);
+  }
+
+  setPinDisplayMode(conversationId: string, pinId: string, displayMode: "compact" | "expanded"): Promise<{ timeline: Timeline }> {
+    return this.#call("PUT", `/conversations/${conversationId}/pins/${pinId}/display-mode`, { displayMode });
   }
 
   setPinRefreshPolicy(conversationId: string, pinId: string, refreshPolicy: "on-open" | "bounded-interval"): Promise<{ timeline: Timeline }> {

@@ -367,7 +367,7 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
             note: [
               outcome.pendingCapabilities.length === 0
                 ? undefined
-                : `${String(outcome.pendingCapabilities.length)} capability request(s) need approval before they work: ${outcome.pendingCapabilities.map((pending) => `${pending.ref} (approvalId ${pending.approvalId})`).join(", ")}. Resolve each with POST /packages/approvals/:id/decision.`,
+                : `${String(outcome.pendingCapabilities.length)} capability request(s) need approval before they work: ${outcome.pendingCapabilities.map((pending) => `${pending.ref} (approvalId ${pending.approvalId})`).join(", ")}. They stay off until you approve them.`,
               outcome.deniedCapabilities.length === 0
                 ? undefined
                 : `${String(outcome.deniedCapabilities.length)} capability request(s) were denied by policy: ${outcome.deniedCapabilities.join(", ")}.`,

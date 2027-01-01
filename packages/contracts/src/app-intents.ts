@@ -523,7 +523,7 @@ export function intentRequiresConfirmation(kind: AppIntentKind): boolean {
  * answered. Two copies would drift: were `/new` to gain an argument the node reads, a page reading its own copy would
  * still go home at once and drop it. A command whose meaning depends on its argument (`/settings <tab>`) is not here.
  */
-export const SLASH_COMMAND_INTENTS: Readonly<Partial<Record<SlashCommand, AppIntentKind>>> = { new: "nav.home", library: "artifacts.open", inbox: "inbox.open" };
+export const SLASH_COMMAND_INTENTS: Readonly<Partial<Record<SlashCommand, AppIntentKind>>> = { new: "nav.home", library: "artifacts.open", inbox: "inbox.open", voice: "voice.open" };
 
 /** A single-use token, minted by the node, that turns a confirmed request into permission. */
 export const confirmationTokenSchema = z.uuid();

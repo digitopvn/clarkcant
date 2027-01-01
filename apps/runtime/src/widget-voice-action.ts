@@ -227,7 +227,12 @@ function choices(said: string, focused: SemanticView, correctingPeriod = false):
 }
 
 /** The sentence read back before a spoken widget action runs. */
-export function describeVoiceWidgetAction(action: VoiceWidgetAction): string {
+export function describeVoiceWidgetAction(action: VoiceWidgetAction, locale: SpeechLocale = "vi"): string {
+  if (locale === "en") {
+    return action.requiresApproval
+      ? `You want “${action.label}”. This action needs your confirmation. Do you confirm?`
+      : `Doing “${action.label}” now.`;
+  }
   return action.requiresApproval
     ? `Tui hiểu là bạn muốn ${action.label}. Hành động này cần bạn xác nhận. Bạn xác nhận chứ?`
     : `Tui ${action.label} nhé.`;

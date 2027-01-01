@@ -648,6 +648,8 @@ Action reversible nên tạo ephemeral Undo affordance trong timeline/status:
 - local note edit;
 - file move khi underlying capability hỗ trợ rollback.
 
+Nút Mở rộng trên kệ ghim, chỉ có khi khung đã ghim có bản sống, mở khung đó ra; đóng khung mở theo cách này thì nó quay lại kệ; nút × mới bỏ ghim.
+
 Không hứa Undo cho irreversible external actions.
 
 ### 6.7 Hộp thư

@@ -15,6 +15,7 @@ import {
   conversationCapabilityBindings,
 } from "./application/widget-actions.ts";
 import { pressWidgetBinding } from "./widget-perform-tool.ts";
+import { refused } from "./tool-outcome.ts";
 
 /**
  * Calling an installed package's service capability from the conversation.
@@ -251,12 +252,12 @@ export function createInvokeCapabilityTool(input: InvokeCapabilityToolDeps): Too
     execute: async (params: Record<string, unknown>): Promise<InvokeToolResult> => {
       const action = typeof params.action === "string" ? params.action : "";
       if (!(ACTIONS as readonly string[]).includes(action)) {
-        return answer(`"${action}" không phải hành động hợp lệ; dùng list hoặc invoke.`, { isError: true });
+        return answer(refused("UNKNOWN_ACTION", `"${action}" is not an action of this tool.`, "Use list or invoke.").text, { isError: true });
       }
       const deps = input.deps();
       if (action === "list") return answer(describeList(deps));
       const ref = typeof params.ref === "string" ? params.ref.trim() : "";
-      if (ref === "") return answer("Cần ref; gọi action list để lấy đúng ref.", { isError: true });
+      if (ref === "") return answer(refused("REF_REQUIRED", "Name the capability by its ref.", "Call action list and pass one of the refs it returns.").text, { isError: true });
       const args =
         params.args !== null && typeof params.args === "object" && !Array.isArray(params.args)
           ? (params.args as Record<string, unknown>)
@@ -301,7 +302,16 @@ export function createInvokeCapabilityTool(input: InvokeCapabilityToolDeps): Too
               ...(outcome.structuredContent === undefined ? {} : { structuredContent: outcome.structuredContent }),
             })
           : undefined;
-      const described = describeCapabilityOutcome(outcome);
+      const sentence = describeCapabilityOutcome(outcome);
+      // A refusal carries the line a model can act on; a call that reached the service may have run in part.
+      const described =
+        outcome.kind === "refused"
+          ? refused(
+              outcome.code,
+              sentence,
+              outcome.sent ? "Check what it did with list before calling again." : "Read the reason, then tell the user or change the call.",
+            ).text
+          : sentence;
       return answer(shown === undefined ? described : `${described}\nKết quả cũng được hiện trong cuộc trò chuyện bằng giao diện của tính năng.`, {
         ...(shown === undefined ? {} : { hostBlocks: [shown.block as unknown as Record<string, unknown>] }),
         ...(outcome.kind === "done" && outcome.structuredContent !== undefined ? { structuredContent: outcome.structuredContent } : {}),

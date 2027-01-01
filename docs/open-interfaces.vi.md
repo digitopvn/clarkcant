@@ -114,7 +114,7 @@ có thể thay đổi. Phần cốt lõi của bề mặt ổn định là:
 | GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=` | – những gì ô soạn tin gợi ý sau `/` hoặc `@` |
 | POST | `/stop` | – dừng khẩn cấp |
 
-Một việc tự động trong `GET /automations` có thể mang `schedule.calendar` (`rrule`, `timezone`, `startAt`, `endAt`, `misfire`) và `envelope` (`resources`, `allowedEffects`, `executor.nodeIds`, cùng `connections` và `deliveryTargets` dạng kênh): xem [system-architecture.vi.md](system-architecture.vi.md).
+Một việc tự động trong `GET /automations` có thể mang `schedule.calendar` (`rrule`, `timezone`, `startAt`, `endAt`, `misfire`) và `envelope` (`resources`, `allowedEffects`, `executor.nodeIds`, `deliveryTargets` loại `inbox` hoặc `channel`, và `connections` cho loại sau): xem [system-architecture.vi.md](system-architecture.vi.md).
 
 Một tin nhắn mang tối đa 20.000 ký tự (đơn vị UTF-16). Tin dài hơn bị từ chối với `413 MESSAGE_TOO_LONG` và không phần
 nào được lưu: node không bao giờ cắt tin nhắn. Phần mô tả trong lệnh `/report` gõ tay mang tối đa 4.000 ký tự.
@@ -1425,7 +1425,7 @@ signal đã ghi từ trước, nên bên gửi có thử lại cũng không bao 
 `system` là của chính node và bị từ chối với `403 SOURCE_RESERVED`. Việc tự động được tạo và sửa trong hội thoại; người dùng
 cũng tạm dừng, chạy lại hoặc xoá được từ thẻ `/automations`. `GET /automations` chỉ để đọc.
 
-**Các lệnh liệt kê.** `/processes`, `/automations` và `/projects` trả lời bằng một thẻ của host: việc đang chạy hoặc đang chờ kèm nút Dừng (cũng có trong `/sessions`), việc tự động (kèm lịch chạy bằng lời, múi giờ và lần chạy tới, theo ngôn ngữ giao diện) với Tạm dừng, Chạy lại và Xoá, và các dự án đã lập chỉ mục cùng thư mục được phép (chỉ đọc). `/inbox` và `/memory` mở hộp thư và phần Bộ nhớ trong Cài đặt. Nói hoặc gõ trọn một câu như "xem việc tự động" cũng được. Thẻ cho biết tình trạng tại lúc được hỏi. Nút Chạy lại của một việc sửa project theo lịch dùng được từ thẻ khi còn đọc được tin nhắn đã yêu cầu nó; nếu không, thẻ không đưa nút đó và nói lý do.
+**Các lệnh liệt kê.** `/processes`, `/automations` và `/projects` trả lời bằng một thẻ của host: việc đang chạy hoặc đang chờ kèm nút Dừng (cũng có trong `/sessions`), việc tự động (kèm lịch chạy bằng lời, múi giờ và lần chạy tới, theo ngôn ngữ giao diện) với Tạm dừng, Chạy lại và Xoá, và các dự án đã lập chỉ mục cùng thư mục được phép (chỉ đọc). `/inbox` và `/memory` mở hộp thư và phần Bộ nhớ trong Cài đặt. `/terminal [thư mục]` mở một shell ngay trong hội thoại, chỉ khi chính người dùng gõ hoặc nói (chương trình hay client khác bị từ chối, không mở gì), còn `/voice` bật giọng nói. Sau `@` có thể chọn một thông báo trong hộp thư để tham chiếu. Nói hoặc gõ trọn một câu như "xem việc tự động" hay "mở terminal" cũng được. Thẻ cho biết tình trạng tại lúc được hỏi. Nút Chạy lại của một việc sửa project theo lịch dùng được từ thẻ khi còn đọc được tin nhắn đã yêu cầu nó; nếu không, thẻ không đưa nút đó và nói lý do.
 
 ```bash
 curl -X POST localhost:8765/signals -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{
@@ -1885,6 +1885,7 @@ câu trả lời nào mang đường dẫn.
 | GET | `/conversations/{id}/widgets/{instanceId}/draft` | – `{ version, draft?, baseRevision?, savedAt? }`: những gì đã gõ vào ghi chú hoặc form mà chưa lưu. **Chỉ người dùng** |
 | PUT | `/conversations/{id}/widgets/{instanceId}/draft` | `{ expectedVersion, draft, baseRevision? }`, `draft: null` để bỏ; `200 { version }`, hoặc `409 DRAFT_CHANGED` kèm bản đang giữ. Chỉ `canvas.note@1` và `canvas.form@1` (`400 DRAFT_UNSUPPORTED`). Bản nháp của form có thể ghi `awaitingApproval`, là lần phê duyệt mà các giá trị đã gửi đang chờ; khi việc đó đã chạy, lần đọc kế tiếp sẽ bỏ bản nháp. **Chỉ người dùng** |
 | PUT | `/conversations/{id}/pins/{pinId}/refresh-policy` | `{ refreshPolicy: "on-open" \| "bounded-interval" }` — quyền thường trực người dùng cấp để một view đã ghim được cập nhật, và thu lại quyền đó. **Chỉ người dùng** |
+| PUT | `/conversations/{id}/pins/{pinId}/display-mode` | `{ displayMode: "compact" \| "expanded" }` — mở một view đã ghim, hoặc đưa nó về kệ ghim. Pin và quyền cập nhật vẫn giữ nguyên; node nhớ pin được mở từ kệ và đánh dấu `fromShelf` trong timeline |
 | POST | `/conversations/{id}/pins/{pinId}/refresh` | – `{ allowed, nextInMs? }`: view đã ghim có được tự đọc lại lúc này không, tối đa 15 phút một lần cho mỗi pin; không có quyền thì `{ allowed: false }`. **Chỉ người dùng** |
 
 **Trên bề mặt máy, năm route ghi đi qua chính sách thực thi.** Tạo, ghi chunk, chốt, đính kèm và bỏ tệp là việc của

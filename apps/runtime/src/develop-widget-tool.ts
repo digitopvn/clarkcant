@@ -183,15 +183,21 @@ export function createDevelopWidgetTool(deps: DevelopWidgetToolDeps): ToolDefini
       if (sessionId === "") return refused("SESSION_ID_REQUIRED", "Name the session by the id start returned.", "Call again with the id start returned.");
       if (action === "status") {
         const view = sessions.get(sessionId);
-        return { text: view === undefined ? `There is no widget dev session ${sessionId} on this node.` : describeDevSession(view) };
+        return view === undefined
+          ? refused("SESSION_UNKNOWN", `There is no widget dev session ${sessionId} on this node.`, "Start one, or use an id start returned.")
+          : { text: describeDevSession(view) };
       }
       if (action === "rebuild") {
         const rebuilt = await sessions.rebuild(sessionId);
-        return { text: rebuilt.ok ? describeDevSession(rebuilt.value) : `Not rebuilt: ${rebuilt.message}` };
+        return rebuilt.ok
+          ? { text: describeDevSession(rebuilt.value) }
+          : refused("REBUILD_FAILED", `Not rebuilt: ${rebuilt.message}`, "Fix what the message says, then rebuild.");
       }
       if (action === "stop") {
         const stopped = await sessions.stop(sessionId);
-        return { text: stopped.ok ? `Stopped watching. ${describeDevSession(stopped.value)}` : `Not stopped: ${stopped.message}` };
+        return stopped.ok
+          ? { text: `Stopped watching. ${describeDevSession(stopped.value)}` }
+          : refused("STOP_FAILED", `Not stopped: ${stopped.message}`, "Check the session status.");
       }
       return place(sessions, sessionId, widgetId);
     },

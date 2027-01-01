@@ -375,3 +375,15 @@ test("/automations and /processes answer with cards, and a whole sentence asks t
   await send(page, "/inbox");
   await expect(page.getByRole("dialog")).toBeVisible({ timeout: 20_000 });
 });
+
+test("/terminal opens a shell card in the conversation, and /voice asks the page to start voice", async ({ page }) => {
+  await openApp(page);
+  await send(page, "/terminal");
+  const card = page.locator('[data-host-card="terminal-session"]').last();
+  await expect(card).toBeVisible({ timeout: 20_000 });
+  await expect(card).toHaveAttribute("data-terminal-mode", "live");
+  await card.locator("[data-terminal-kill]").click();
+
+  await send(page, "/voice");
+  await expect(page.locator('[data-voice-open="true"]').first()).toBeVisible({ timeout: 20_000 });
+});
