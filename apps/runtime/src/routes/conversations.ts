@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 
 import {
+  type ExecutionBackendId,
   CHANNEL_CONTRACT_VERSION,
   type ChannelReplyRoute,
   type AppIntent,
@@ -122,6 +123,7 @@ import { deleteConversation } from "../application/conversation-delete.ts";
 import { readThemeRegistry, themeRegistryDeps } from "../application/themes.ts";
 import { themeTargets } from "../application/appearance-intents.ts";
 import { activeGenerationWithResolvedGrants } from "../application/package-install.ts";
+import { emergencyStopNode } from "../application/emergency-stop.ts";
 import { NOTHING_TO_STOP_SAY, type StopTurnSource, stopTurnOnNode } from "../application/stop-turn.ts";
 import { bindingAvailability, bindingUsesPress } from "../application/action-bindings.ts";
 import { settleActionEffect } from "../application/action-effects.ts";
@@ -270,6 +272,8 @@ export type ConversationServices = Pick<
   | "providerAuth"
   | "currentModel"
   | "feedbackGithub"
+  | "serviceHost"
+  | "memoryLearning"
   | "model"
   | "modelCatalogue"
   | "peerDelivery"
@@ -1001,7 +1005,7 @@ export function ownedResourcesFor(services: Pick<NodeServices, "runtime" | "proj
  * not told twice.
  */
 export function startBackgroundWork(
-  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "turnControl">,
+  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "turnControl" | "durablePilot">,
   principal: Principal,
   at: () => Instant,
   conversationId: string,
@@ -1020,6 +1024,8 @@ export function startBackgroundWork(
      * may have changed, and a retry is a new request rather than a replay of old context.
      */
     data?: string;
+    /** The backend that already owns this run. New work goes to the Durable pilot when it is on and can take it. */
+    backend?: ExecutionBackendId;
   } = {},
 ):
   | { sessionId: string; state: "running" | "queued"; position?: number }
@@ -1032,13 +1038,20 @@ export function startBackgroundWork(
   const title = (options.title ?? text).replace(/\s+/g, " ").trim().slice(0, 120);
   const maxTokens = options.maxTokens;
   const data = options.data;
+  const pilot = services.durablePilot;
+  // The pilot takes neither host-read data nor a token budget, so work with either stays on the Pi worker.
+  const backend: ExecutionBackendId =
+    options.backend ?? (pilot !== undefined && data === undefined && maxTokens === undefined ? "pi-durable" : "pi-coding-agent");
+  if (backend === "pi-durable" && pilot === undefined) return { refusal: say().noModel };
   const submitted = nodeWork().submitBackground({
     ...(options.workId === undefined ? {} : { workId: options.workId }),
     ...(options.attempt === undefined ? {} : { attempt: options.attempt }),
     conversationId,
     title,
     requestText: text,
+    backend,
     onDequeued: () => {
+      if (backend === "pi-durable" && options.workId !== undefined) void pilot?.stop(options.workId).catch(() => undefined);
       appendHostReply(services, {
         conversationId,
         text: say().dequeued(title),
@@ -1047,7 +1060,7 @@ export function startBackgroundWork(
     },
     run: async (signal, workId) => {
       try {
-        const said = await control.runInBackground({
+        const said = backend === "pi-durable" && pilot !== undefined ? await pilot.run({ workId, text, signal }) : await control.runInBackground({
           workId,
           conversationId,
           principal,
@@ -1126,7 +1139,7 @@ export type RetryBackgroundOutcome =
  * notice is dismissed, because the new run reports for itself.
  */
 export function retryBackgroundWork(
-  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "turnControl">,
+  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "turnControl" | "durablePilot">,
   principal: Principal,
   at: () => Instant,
   workId: string,
@@ -1356,22 +1369,45 @@ export function typedAppIntent(
   );
 }
 /**
- * The sentence a typed command is answered with.
+ * The sentence a typed command is answered with, and the decision the page is left to carry out.
  *
- * A stop is carried out here, where the node knows whether anything was running, so the answer is what happened
- * rather than what was asked: "dừng lại" typed when the reply has already finished says there was nothing to stop.
+ * A stop is carried out here, where the node knows what was running, so the answer is what happened rather than what
+ * was asked: "dừng lại" typed when the reply has already finished says there was nothing to stop. The emergency stop
+ * is the person's alone, and once the node has performed it the page is given nothing to do, so it is not run twice.
  */
-function answerTypedIntent(
-  services: Pick<NodeServices, "runtime" | "conductor" | "turnControl">,
+async function answerTypedIntent(
+  services: Pick<NodeServices, "runtime" | "conductor" | "turnControl" | "taskDispatch" | "terminals" | "serviceHost" | "memoryLearning">,
   conversationId: string,
   asked: Exclude<AppIntentResolution, { kind: "none" }>,
-): string {
-  if (asked.kind === "refused") return asked.say;
+  origin: TurnOrigin | undefined,
+): Promise<{ said: string; asked?: Exclude<AppIntentResolution, { kind: "none" }> }> {
+  if (asked.kind === "refused") return { said: asked.say, asked };
   if (asked.kind === "intent" && asked.intent.kind === "turn.stop") {
     const { stopped } = stopTurnOnNode(services, { conversationId, source: "chat" });
-    if (!stopped) return NOTHING_TO_STOP_SAY;
+    if (!stopped) return { said: NOTHING_TO_STOP_SAY, asked };
   }
-  return asked.readBack;
+  if (asked.kind === "intent" && asked.intent.kind === "work.stop-all") {
+    const english = ownerLocale(services.runtime) === "en";
+    if (origin !== "person") {
+      return { said: english ? "Only you can use the emergency stop. Nothing was stopped." : "Chỉ chính bạn mới dùng được dừng khẩn cấp. Chưa dừng gì." };
+    }
+    try {
+      const report = await emergencyStopNode(services);
+      const count = Object.values(report).reduce((sum, value) => sum + value, 0);
+      return {
+        said: english
+          ? `${count === 0 ? "Nothing was running." : `Stopped ${String(count)} running item${count === 1 ? "" : "s"}.`} New work waits until you resume it.`
+          : `${count === 0 ? "Không có gì đang chạy." : `Đã dừng ${String(count)} việc đang chạy.`} Việc mới chờ tới khi bạn cho chạy lại.`,
+      };
+    } catch {
+      return {
+        said: english
+          ? "The emergency stop did not finish, so something may still be running. Press Stop all in Settings → Control."
+          : "Dừng khẩn cấp chưa xong, nên có thể vẫn còn việc đang chạy. Bấm dừng tất cả trong Cài đặt → Kiểm soát.",
+      };
+    }
+  }
+  return { said: asked.readBack, asked };
 }
 
 /**
@@ -1554,11 +1590,12 @@ async function readSentMessage(
   }
   const asked = typedAppIntent(services, conversationId, text, at, { openMiniApp, trayItems });
   if (asked.kind !== "none" && !(asked.kind === "refused" && attachedFiles && namesNoCommand(services, text))) {
-    const said = answerTypedIntent(services, conversationId, asked);
+    const answered = await answerTypedIntent(services, conversationId, asked, input.origin);
+    const said = answered.said;
     // No reply was being written, but work may be: that could be what was meant.
     const which = said === NOTHING_TO_STOP_SAY && input.origin === "person" ? bareStopQuestion(services, conversationId) : undefined;
     const appended = appendHostReply(services, { conversationId, at: at() as never, ...(which ?? { text: said }) });
-    return { kind: "intent", asked, said: which?.say ?? said, messageId: appended.messageId };
+    return { kind: "intent", ...(answered.asked && { asked: answered.asked }), said: which?.say ?? said, messageId: appended.messageId };
   }
   // The words on the Pin button under what was just shown, typed. It needs no model, as pressing the button needs none.
   // With nothing to pin the sentence goes on as a message; on the canvas, "ghim" is the canvas's own word.

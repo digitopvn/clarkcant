@@ -374,6 +374,11 @@ export function decideAppIntent(
     return { kind: "refused", say: locale === "vi" ? "Chỉ người dùng đổi được những gì trong khay." : "Only the person can change what is in the tray." };
   }
 
+  if (resolution.intent.kind === "work.stop-all" && (input.request.source === "agent" || input.request.source === "voice-agent")) {
+    // A stop holds all new work until the person lifts it, so a model never sets it off.
+    return { kind: "refused", say: locale === "vi" ? "Chỉ người dùng được dừng khẩn cấp." : "Only the person can use the emergency stop." };
+  }
+
   let themed = checkedTheme(resolution, themes, locale);
   if (themed.kind === "refused") return themed;
   if (themed.kind === "intent" && themed.intent.kind === "canvas.focus") {

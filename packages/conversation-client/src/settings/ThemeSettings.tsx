@@ -187,6 +187,8 @@ export interface ThemeSettingsProps {
    * puts focus on the theme in use once the list has loaded, so a keyboard or voice user lands on it.
    */
   galleryRequest?: number | undefined;
+  /** The last request already shown. Held by the panel, which outlives this list, so a reopened panel shows it once. */
+  answeredRequest: { current: number };
 }
 
 /**
@@ -204,12 +206,18 @@ export class PreviewBoundary extends Component<{ children: ReactNode; fallback: 
   }
 }
 
-export function ThemeSettings({ client, prefs, appearance, galleryRequest }: ThemeSettingsProps): ReactElement {
+/** Whether a request to show the list is still unanswered, marking it answered when it is. */
+export function takeGalleryRequest(request: number | undefined, answered: { current: number }): request is number {
+  if (request === undefined || request === answered.current) return false;
+  answered.current = request;
+  return true;
+}
+
+export function ThemeSettings({ client, prefs, appearance, galleryRequest, answeredRequest }: ThemeSettingsProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   const [listing, setListing] = useState<ThemesResponse | undefined>(undefined);
   const [unreachable, setUnreachable] = useState(false);
-  const answeredRequest = useRef(0);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [previewRef, setPreviewRef] = useState<string>(BUILTIN_CLARK_THEME_REF);
   const [preview, setPreview] = useState<AppearanceResponse>();
@@ -246,8 +254,7 @@ export function ThemeSettings({ client, prefs, appearance, galleryRequest }: The
   }, [client, galleryOpen, previewRef, appearance.generation]);
 
   useEffect(() => {
-    if (galleryRequest === undefined || galleryRequest === answeredRequest.current || listing === undefined) return;
-    answeredRequest.current = galleryRequest;
+    if (listing === undefined || !takeGalleryRequest(galleryRequest, answeredRequest)) return;
     setPreviewRef(appearance.appearance?.selectedRef ?? BUILTIN_CLARK_THEME_REF);
     setGalleryOpen(true);
   }, [galleryRequest, listing]);

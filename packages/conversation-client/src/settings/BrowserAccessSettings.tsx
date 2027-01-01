@@ -243,7 +243,7 @@ export function Places({
                       {!available
                         ? t("webAccess.state.unsupported")
                         : resource === "projects"
-                          ? fillMessage(t("webAccess.resource.projectsCount"), { count: there.environment.resources.projects.count })
+                          ? fillMessage(t(there.environment.resources.projects.count === 1 ? "webAccess.resource.projectsCount.one" : "webAccess.resource.projectsCount"), { count: there.environment.resources.projects.count })
                           : t("webAccess.state.available")}
                     </span>
                   </SettingsRow>

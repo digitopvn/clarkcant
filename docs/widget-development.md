@@ -2690,8 +2690,9 @@ again.
 **Voice.** A spoken request reaches the same tool through Clark's turn in the voice session. A spoken press of an
 offered action, matched by its label on the focused widget, goes through the same `invokeWidgetAction` path as the tool:
 the same declared schema, execution policy, ledger, and origin (`voice`, asked by the person). The ledger and the audit
-log record that the person asked by voice. Voice does not ask for a spoken yes first; the execution policy decides
-once. When the policy asks, the host card and its approval are written together, before voice says so. The person
+log record that the person asked by voice. Where the policy draws a card for the action, voice does not ask for a spoken yes first;
+the card is the one gate. Where the policy would run it with no card and the binding declares `requiresApproval`, voice
+asks aloud first. When the policy asks, the host card and its approval are written together, before voice says so. The person
 answers the card there by click, or by the spoken yes or no that voice then asks for. The spoken answer goes through the
 same decision a click makes, and the press never approves itself. A sentence decides it only when every word in it is
 a yes word ("yes", "ok", "go ahead", "đồng ý", "được"), or every word is a no word ("no", "cancel", "don't", "không",

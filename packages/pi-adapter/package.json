@@ -9,7 +9,8 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./durable": "./src/durable-backend.ts"
+    "./durable": "./src/durable-backend.ts",
+    "./durable-faux": "./src/durable-faux.ts"
   },
   "clarkcant": {
     "phase": "P0",

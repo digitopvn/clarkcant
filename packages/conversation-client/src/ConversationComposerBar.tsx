@@ -70,6 +70,8 @@ export interface ConversationComposerBarProps {
   onOpenVoiceWithProject?: (() => void) | undefined;
   onOpenVoiceWithFiles?: (files: VoiceAttachments) => void;
   modelAlias: string | undefined;
+  /** What that alias stands for; the statusline leaves out the model id only when the two are the same model. */
+  aliasModel?: { provider: string; modelId: string } | undefined;
   modelNote: string;
   /** The model the next turn runs and its thinking level, drawn first on the statusline. */
   activeModel?: ActiveModel | null | undefined;
@@ -349,6 +351,7 @@ export function ConversationComposerBar({
   onOpenVoiceWithProject,
   onOpenVoiceWithFiles,
   modelAlias,
+  aliasModel,
   modelNote,
   activeModel,
   error,
@@ -765,7 +768,7 @@ export function ConversationComposerBar({
       */}
       {modelAlias !== undefined && (
         <div className="cc-model-switch" data-model-label={modelAlias}>
-          <span className="cc-freshness">model: {modelAlias}</span>
+          <span className="cc-freshness">{t("shell.model.label").replace("{alias}", modelAlias)}</span>
           <span className="cc-freshness" data-model-note={modelNote === "" ? "shortcut" : "true"}>
             {modelNote === ""
               ? t("shell.model.switchHint").replace(
@@ -788,7 +791,13 @@ export function ConversationComposerBar({
       <div data-stage-slot="status" style={{ display: "contents" }} />
       <div className="cc-hint" data-statusline={error === undefined ? "true" : "false"}>
         {error === undefined ? (
-          statuslineParts({ ...(activeModel === undefined || activeModel === null ? {} : { model: activeModel }), metrics: latestTurnMetrics(messages) }, t).map((part) => (
+          statuslineParts({
+            ...(activeModel === undefined || activeModel === null ? {} : { model: activeModel }),
+            // A model chosen outside the pool leaves the alias behind, and then only the id says what runs.
+            modelNamedElsewhere:
+              modelAlias !== undefined && aliasModel?.provider === activeModel?.provider && aliasModel?.modelId === activeModel?.id,
+            metrics: latestTurnMetrics(messages),
+          }, t).map((part) => (
             <span key={part} className="cc-statusline-part">
               {part}
             </span>

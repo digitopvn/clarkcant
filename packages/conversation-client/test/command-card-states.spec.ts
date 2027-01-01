@@ -425,6 +425,19 @@ describe("presses on a command card (the runner useBlockActions wires)", () => {
     }
   });
 
+  it("changes no mode from a card printed before Deny everything was turned on", async () => {
+    let wrote = 0;
+    const client = {
+      autonomy: () => Promise.resolve({ settings: { executionPolicy: "deny" }, narrowing: [] }),
+      writePreference: () => Promise.resolve(void (wrote += 1)),
+    } as unknown as Partial<Client>;
+    const { presses, actions } = runner({ client });
+    presses.press({ cardId: "card_1", rowId: "mode-ask", actionId: "switch", action: { kind: "set-execution-mode", mode: "ask" } });
+    await answered();
+    expect(actions()["card_1/mode-ask/switch"]).toMatchObject({ status: "failed", message: en("commandCard.mode.denied") });
+    expect(wrote).toBe(0);
+  });
+
   it("keeps a newer press's answer when an earlier press on the same button answers late", async () => {
     const writes = [deferred<never>(), deferred<never>()];
     let call = 0;

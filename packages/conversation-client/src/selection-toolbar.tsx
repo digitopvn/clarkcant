@@ -24,6 +24,7 @@ export function SelectionToolbar({
   also,
   onAttach,
   onExplain,
+  onContinue,
   onBackground,
   canBackground = false,
 }: {
@@ -33,6 +34,7 @@ export function SelectionToolbar({
   also?: string;
   onAttach: (text: string) => void;
   onExplain: (text: string) => void;
+  onContinue: (text: string) => void;
   /** Runs the passage in a worker of its own, when this node can start one. */
   onBackground?: (text: string) => Promise<void>;
   /**
@@ -116,6 +118,17 @@ export function SelectionToolbar({
         }}
       >
         {t("widgets.selection.explain")}
+      </button>
+      <button
+        type="button"
+        data-selection-action="continue"
+        onClick={() => {
+          onContinue(placement.text);
+          window.getSelection()?.removeAllRanges();
+          setPlacement(undefined);
+        }}
+      >
+        {t("widgets.selection.continue")}
       </button>
       {canBackground && onBackground !== undefined && (
         <button

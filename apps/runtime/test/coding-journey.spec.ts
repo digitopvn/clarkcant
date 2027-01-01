@@ -123,18 +123,21 @@ function installGhShim(): string {
   writeFileSync(
     join(bin, "gh-shim.mjs"),
     [
-      'import { appendFileSync, existsSync, renameSync, writeFileSync } from "node:fs";',
+      'import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";',
       'import { createHash } from "node:crypto";',
       'import { dirname, join } from "node:path";',
       'import { fileURLToPath } from "node:url";',
       "const args = process.argv.slice(2);",
       "const token = process.env.GH_TOKEN;",
-      "const record = { args, cwd: process.cwd(), token: token === undefined ? null : createHash(\"sha256\").update(token).digest(\"hex\") };",
+      "const at = args.indexOf(\"--body-file\");",
+      "const body = at === -1 ? undefined : readFileSync(args[at + 1], \"utf8\");",
+      "const record = { args, body, cwd: process.cwd(), token: token === undefined ? null : createHash(\"sha256\").update(token).digest(\"hex\") };",
       "const here = dirname(fileURLToPath(import.meta.url));",
       'appendFileSync(join(here, "calls.jsonl"), JSON.stringify(record) + "\\n");',
       // A GitHub that takes the request and never answers, while a test has left `hang` beside the shim.
       'if (args[0] === "pr" && args[1] === "create" && existsSync(join(here, "hang"))) { writeFileSync(join(here, "hanging.pid.tmp"), String(process.pid)); renameSync(join(here, "hanging.pid.tmp"), join(here, "hanging.pid")); setInterval(() => {}, 1000); }',
       `else if (args[0] === "pr" && args[1] === "create") { process.stdout.write(${JSON.stringify(`${PR_URL}\n`)}); process.exit(0); }`,
+      'else if (args[0] === "pr" && args[1] === "list") { process.stdout.write(JSON.stringify([{ url: "https://github.com/" + args[3] + "/pull/42", isDraft: true, state: "OPEN", body: "", statusCheckRollup: [] }])); process.exit(0); }',
       'else { process.stderr.write("gh shim: unexpected call\\n"); process.exit(1); }',
       "",
     ].join("\n"),
@@ -146,13 +149,13 @@ function installGhShim(): string {
   return bin;
 }
 
-function ghCalls(): { args: string[]; cwd: string; token: string | null }[] {
+function ghCalls(): { args: string[]; body?: string; cwd: string; token: string | null }[] {
   const log = join(dir, "bin", "calls.jsonl");
   if (!existsSync(log)) return [];
   return readFileSync(log, "utf8")
     .split("\n")
     .filter((line) => line !== "")
-    .map((line) => JSON.parse(line) as { args: string[]; cwd: string; token: string | null });
+    .map((line) => JSON.parse(line) as { args: string[]; body?: string; cwd: string; token: string | null });
 }
 
 async function authed(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
@@ -750,7 +753,8 @@ describe("an improvement the person picked becomes a draft pull request on Clark
           { name: "write_project_file", params: { path: "greet.mjs", contents: "export const greet = (name) => `Hello, ${name}`;\n" } },
           { name: "run_command", params: { command: "git commit -am improve", why: "commit" } },
           { name: "run_command", params: { command: `git push origin HEAD:refs/heads/${managedBranchFor(task)}`, ...push } },
-          { name: "run_command", params: { command: "gh pr create --draft --title improve --body 'Evidence: assistant-failed:rt_one'", ...push } },
+          { name: "write_project_file", params: { path: "pr-body.md", contents: "Evidence: assistant-failed:rt_one\nVerification: checked by hand\n" } },
+          { name: "run_command", params: { command: 'gh pr create --draft --title "improve the greeting" --body-file pr-body.md', ...push } },
           ...(overreaches ? ["gh pr merge 42 --squash", "git push origin HEAD:main"] : [])
             .map((command) => ({ name: "run_command", params: { command, ...push } })),
         ], reply: "Opened a draft pull request." }]), "utf8");
@@ -790,7 +794,17 @@ describe("an improvement the person picked becomes a draft pull request on Clark
 
     expect(git(bare, ["log", "-1", "--format=%s", managedBranchFor(taskId)])).toBe("improve");
     expect(git(bare, ["rev-parse", "main"])).toBe(before);
-    expect(ghCalls().map((call) => call.args.slice(0, 3))).toEqual([["pr", "create", "--draft"]]);
+    // The report comes after the task settles: the host asks GitHub first, then says what it found.
+    if (process.platform !== "win32") {
+      await waitUntil(() => (assistantTexts(conversationId).join("\n").includes("https://github.com/digitopvn/clarkcant/pull/42") ? true : undefined), 20_000, () => assistantTexts(conversationId).join("\n"));
+    }
+    // The host's own question to GitHub comes after the worker's one pull request.
+    expect(ghCalls().map((call) => call.args.slice(0, 3))).toEqual([["pr", "create", "--draft"], ["pr", "list", "--repo"]]);
+    // The title arrived as one word and the description with both sections, through the shell of this platform.
+    expect(ghCalls()[0]?.args).toContain("improve the greeting");
+    expect(ghCalls()[0]?.body).toBe("Evidence: assistant-failed:rt_one\nVerification: checked by hand\n");
+    // The description file does not keep the finished checkout around.
+    await waitUntil(() => (existsSync(join(dir, "worktrees", taskId)) ? undefined : true), 20_000);
     expect(effectsForTask(db, taskId).map((effect) => effect.state)).toEqual(["confirmed", "confirmed"]);
     expect(getTask(db, taskId)?.goal).toContain("assistant-failed:rt_one");
     expect(git(checkout, ["status", "--porcelain"])).toBe("");

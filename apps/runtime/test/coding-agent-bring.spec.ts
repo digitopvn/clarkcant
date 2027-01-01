@@ -235,7 +235,8 @@ describe("putting an agent's work into the project", () => {
     expect(held.ok).toBe(true);
     const asked = { version: 1, binding: bindingOf(taskId) };
     expect((await node.request("POST", `/tasks/${taskId}/changes`, asked)).body).toEqual({ status: "busy" });
-    expect(await node.ask("Dùng thay đổi của Claude đi", { action: "apply" })).toMatch(/working in that copy/u);
+    expect(await node.ask("Dùng thay đổi của Claude đi", { action: "apply" }))
+      .toMatch(/working in that copy[^]*\[status=error code=AGENT_CHANGES_BUSY retryable=true nextAction=/u);
     expect(git(node.project, "status", "--porcelain")).toBe("");
   });
 
@@ -315,7 +316,10 @@ describe("putting an agent's work into the project", () => {
   it("leaves the project alone when the person's settings say so, except under their own press when they are asked", async () => {
     const taskId = await worked(TWO_FILES);
     node.policy([{ effectCategory: "local-write", decision: "ask" }]);
-    expect(await node.ask("Dùng thay đổi của Claude đi", { action: "apply" })).toMatch(/do it themselves on the card/u);
+    const refused = await node.ask("Dùng thay đổi của Claude đi", { action: "apply" });
+    expect(refused).toMatch(/do it themselves on the card[^]*code=AGENT_CHANGES_REFUSED retryable=false/u);
+    // One envelope, not one inside another.
+    expect(refused.match(/status=error/gu)).toHaveLength(1);
     expect(git(node.project, "status", "--porcelain")).toBe("");
     expect(await press(taskId, ["notes.md"])).toMatchObject({ status: "done" });
     node.policy([{ effectCategory: "local-write", decision: "deny" }]);

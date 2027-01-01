@@ -646,6 +646,8 @@ export type QuestionOutcome = "answered" | "cancelled" | "expired" | "asked-agai
 export interface BlockActions extends ModelPickerPort {
   /** Reads what an `/improvements` card lists. Absent in a snapshot. */
   readImprovements?: () => Promise<ImprovementsResponse>;
+  /** Asks for one of those findings to be worked on, as the person's own `/improvements work <id>`. */
+  onStartImprovement?: (hypothesisId: string) => void;
   websitePreview?: WebsitePreviewActions;
   /** Opens Settings where a model is added or its key replaced. Absent, a card that needs one only says so. */
   onOpenModelSettings?: () => void;

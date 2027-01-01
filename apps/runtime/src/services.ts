@@ -1,3 +1,4 @@
+import type { DurablePilot } from "./durable-pilot.ts";
 import { randomBytes } from "node:crypto";
 
 import { type AppIntentLocale, type Instant, TIMELINE_PAGE_DEFAULT_LIMIT, TIMELINE_WINDOW_VERSION, type TimelinePageQuery, type TimelineWindow, type TurnOrigin, type VoiceCapabilities, type WidgetDefinition, nowInstant } from "@clarkcant/contracts";
@@ -43,7 +44,7 @@ import { withCalendarViewBinding } from "./calendar-binding.ts";
 import { withNoteSaveBinding } from "./note-binding.ts";
 import { loadLocalEmbedder } from "./embeddings-local.ts";
 import { readModelPool } from "./model-registry.ts";
-import { allowedDataClassesForModel } from "./model-router.ts";
+import { allowedDataClassesForModel, hasLocalModelFor } from "./model-router.ts";
 import { type NodeModelInfo, type Runtime, type RuntimeOptions, bootRuntime } from "./node.ts";
 import type { SkillCatalog } from "./composer-references.ts";
 import type { ServiceHost } from "./service-host.ts";
@@ -246,6 +247,8 @@ export interface NodeServices {
    */
   frameGrantFixture?: { lifetimeMs(): number | undefined; setLifetimeMs(lifetimeMs: number | undefined): void };
 
+  /** The Pi Durable pilot (#402). Absent unless it was turned on, and then background work runs on it. */
+  durablePilot?: DurablePilot;
   /**
    * Queue utterances for processing by the live voice provider (test infrastructure only).
    *
@@ -814,6 +817,7 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
     // What the session's model may be sent, read from the pool when the session starts.
     allowedDataClasses: (model) =>
       allowedDataClassesForModel(readModelPool(runtime.db, runtime.identity.ownerPrincipalId), model),
+    hasLocalModel: (dataClass) => hasLocalModelFor(readModelPool(runtime.db, runtime.identity.ownerPrincipalId), dataClass),
     onSessionFile: ({ sessionId, sessionFile, conversationId }) => {
       registerSessionFile(sessions, {
         sessionId,

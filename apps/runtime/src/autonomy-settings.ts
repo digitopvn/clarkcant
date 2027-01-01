@@ -83,16 +83,22 @@ export function policyFromAutonomySettings(
     // node nobody asked to change.
     mode: named.success ? legacyModeFromPolicy(named.data) : current.mode,
     /*
-     * A refusal can be added through this shape and never lifted by it.
+     * A refusal is lifted through this shape only when the body says so (`liftProhibition: true`).
      *
      * `deny` is the legacy spelling of "no effects on this node", so a body that names it sets `prohibition: all`.
      * A body that names anything else does not clear it, because the legacy fields have no way to say "not a
      * refusal": the four values describe who is asked, and `guarded` in that vocabulary never meant "every effect
      * is allowed". Reading a silence as consent would lift, by a guardrail edit in the settings panel, a refusal
-     * the user set somewhere else — so lifting one is left to the surface that shows it (Settings → Control has
-     * its own control for it), and the direction this file can move a refusal is the only safe one.
+     * the user set somewhere else. Settings → Control sends the flag only when the person was shown the refusal and
+     * picked another mode. The one route that takes this body (`POST /autonomy`) refuses every machine surface, so
+     * no model, widget or remote program can send it.
      */
-    prohibition: named.success && named.data === "deny" ? "all" : current.prohibition,
+    prohibition:
+      named.success && named.data === "deny"
+        ? "all"
+        : named.success && body.liftProhibition === true
+          ? "none"
+          : current.prohibition,
     rules: [...current.rules],
     guardrails: family.guardrails ?? current.guardrails,
     // The legacy shape cannot speak about the person's standing choices either, so each is kept as it was.

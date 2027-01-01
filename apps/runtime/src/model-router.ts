@@ -190,6 +190,11 @@ export function allowedDataClassesForModel(pool: ModelPool, model: { provider: s
   return matching.length === 0 ? DEFAULT_ALLOWED_DATA_CLASSES : intersectDataClasses(matching.map((profile) => allowedDataClassesFor(profile)));
 }
 
+/** Whether an enabled profile for a model on this machine may be sent this class. */
+export function hasLocalModelFor(pool: ModelPool, dataClass: DataClass): boolean {
+  return pool.profiles.some((profile) => profile.enabled && profile.trustClass === "local" && allowedDataClassesFor(profile).includes(dataClass));
+}
+
 /** A short description per candidate, which is all the policy layer is shown. */
 export function describeCandidate(candidate: ModelCandidate): string {
   return `${candidate.alias} (${candidate.provider}/${candidate.modelId})`;

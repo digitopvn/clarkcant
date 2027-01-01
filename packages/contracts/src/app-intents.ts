@@ -57,6 +57,9 @@ export const APP_INTENT_KINDS = [
   "window.minimal",
   "window.fullscreen",
   "window.windowed",
+  "window.orb",
+  "widget.detach",
+  "work.stop-all",
   "settings.open",
   "settings.tab",
   "nav.home",
@@ -130,6 +133,7 @@ export const PERSON_ONLY_APP_INTENT_KINDS: readonly AppIntentKind[] = [
   "effect.confirmed",
   "effect.failed",
   "conversation.delete",
+  "work.stop-all",
   "lens.open",
   "lens.choose",
   "lens.divide",
@@ -731,6 +735,12 @@ function describeAppIntentVi(intent: AppIntent): string {
       return "Tui phóng to cửa sổ ra toàn màn hình nhé.";
     case "window.windowed":
       return "Tui thoát toàn màn hình, trả cửa sổ về kích thước cũ nhé.";
+    case "window.orb":
+      return "Tui thu cửa sổ về biểu tượng Orb nhé.";
+    case "widget.detach":
+      return "Tui tách widget ra cửa sổ riêng nhé.";
+    case "work.stop-all":
+      return "Tui dừng khẩn cấp mọi việc đang chạy nhé. Việc mới sẽ chờ tới khi bạn cho chạy lại.";
     case "settings.open":
       return "Tui mở Cài đặt nhé.";
     case "settings.tab":
@@ -920,6 +930,12 @@ function describeAppIntentEn(intent: AppIntent): string {
       return "Making the window full screen.";
     case "window.windowed":
       return "Leaving full screen and restoring the previous window size.";
+    case "window.orb":
+      return "Shrinking the window to just the Orb.";
+    case "widget.detach":
+      return "Popping the widget out into its own window.";
+    case "work.stop-all":
+      return "Stopping all work now. New work waits until you resume it.";
     case "settings.open":
       return "Opening Settings.";
     case "settings.tab":

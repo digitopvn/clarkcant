@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { THINKING_LEVELS } from "./preferences.ts";
+import { THINKING_LEVELS, executionModeSchema } from "./preferences.ts";
 import { instantSchema } from "./primitives.ts";
 import { skillReachSchema } from "./skill-evolution.ts";
 
@@ -109,6 +109,12 @@ const LIST_SENTENCES: readonly (readonly [SlashCommand, RegExp])[] = [
     /^(?:(?:show|list|open)(?: me)?(?: my| the)? improvement suggestions|(?:mở|xem|hiện|liệt kê)(?: các| danh sách)? đề xuất cải thiện)$/u,
   ],
   ["terminal", /^(?:open(?: me)?(?: a| the| a new| new)? terminal|mở(?: một| cho (?:tui|tôi|mình))? (?:terminal|cửa sổ dòng lệnh)(?: mới)?)$/u],
+  // Lists only: "what do you remember about my sister" is a question for Clark.
+  ["memory", /^(?:(?:show|list)(?: me)?(?: my| the| your)? memor(?:y|ies)|what do you remember about me|(?:xem|hiện|liệt kê)(?: các| danh sách)? (?:ghi nhớ|trí nhớ)(?: của (?:bạn|clark))?)$/u],
+  [
+    "policy",
+    /^(?:(?:show|list|open)(?: me)?(?: my| the)? (?:saved |remembered )?(?:permissions|policy)|(?:mở|xem|hiện|liệt kê)(?: các| danh sách)? (?:quyền đã nhớ|quyền đã lưu|chính sách quyền))$/u,
+  ],
   ["projects", /^(?:(?:show|list|open)(?: me)?(?: my| the)? projects|(?:mở|xem|hiện|liệt kê)(?: các| danh sách)? dự án(?: của (?:tui|tôi|mình))?)$/u],
 ];
 
@@ -172,6 +178,11 @@ export const commandCardActionSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("develop-folder-forget"), root: z.string().min(1).max(1000) }),
   /** Takes back a remembered permission, through `DELETE /permission-grants/{grantId}`. It only ever narrows. */
   z.strictObject({ kind: z.literal("revoke-permission"), grantId: idSchema }),
+  /**
+   * Switches how much Clark does before asking, through the person-only `PUT /preferences/execution.mode`. Only a
+   * press on this card writes it: no model, widget or program can.
+   */
+  z.strictObject({ kind: z.literal("set-execution-mode"), mode: executionModeSchema }),
   /** Stops one piece of running or waiting work, through `POST /work/{workId}/cancel`, as the panel's Stop does. */
   z.strictObject({ kind: z.literal("stop-work"), workId: idSchema }),
   /**

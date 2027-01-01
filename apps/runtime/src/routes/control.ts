@@ -6,8 +6,7 @@ import {
 import { listPermissionGrants, revokePermissionGrant } from "@clarkcant/core";
 import { appendAuditEvent, getWorkRun } from "@clarkcant/storage";
 
-import { performEmergencyStop, resumeAfterEmergencyStop, stopHolding } from "../application/emergency-stop.ts";
-import { publishNodeEvent } from "../node-events.ts";
+import { emergencyStopNode, resumeAfterEmergencyStop, stopHolding } from "../application/emergency-stop.ts";
 import { checkGitObservation, previewSelectedPatch } from "../git-observation.ts";
 import { previewReadmeDraft, reviewReadmeDraft, undoReadmeDraft } from "../readme-review.ts";
 import { agentNameOf, bringAgentChanges, canBringIn, readAgentChanges, takeOutAgentChanges } from "../coding-agents/bring.ts";
@@ -67,18 +66,7 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
    * explaining later.
    */
   if (request.method === "POST" && request.path === "/stop") {
-    const stopped = await performEmergencyStop({
-      db: runtime.db,
-      ownerPrincipalId: runtime.identity.ownerPrincipalId,
-      nodeId: runtime.identity.nodeId,
-      newId: services.conductor.newId,
-      turnControl: services.turnControl,
-      taskDispatch: services.taskDispatch,
-      terminals: services.terminals,
-      services: services.serviceHost,
-      memoryLearning: services.memoryLearning,
-    });
-    publishNodeEvent(services, "emergency-stop.changed");
+    const stopped = await emergencyStopNode(services);
     return json(200, { ok: true, stopped });
   }
 

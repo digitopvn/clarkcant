@@ -118,6 +118,10 @@ describe("directory listings in the capability graph", () => {
       ?.blocks.find((block) => block.type === "command-card") as CommandCard;
     expect(card.rows.length).toBeGreaterThan(0);
     expect(card.rows.every((row) => row.actions.length === 0)).toBe(true);
+    // The card says how far an outside listing can be trusted, not only where it came from.
+    const listed = card.rows.filter((row) => row.label.startsWith("transcribe-"));
+    expect(listed.length).toBeGreaterThan(0);
+    for (const row of listed) expect(row.note).toMatch(/chưa kiểm chứng|not checked/u);
 
     // The queries above made no request of their own, however old or new the copy was.
     expect(asked).toHaveLength(fetches);

@@ -275,15 +275,25 @@ export function withheldContextText(
 export function toolResultGuardFor(input: {
   model: () => { provider: string; id: string };
   allowed: () => readonly DataClass[];
+  /** Whether this node has a model of its own that may receive a class. Left out, nothing is said about one. */
+  localModel?: (dataClass: DataClass) => boolean;
 }): ToolResultGuard {
   return ({ text, parts }) => {
     const model = input.model();
     // Each part on its own as well as the text: a string inside a structured value is escaped in the text's JSON, and
     // a quoted or multi-line secret no longer reads as one there.
     const check = enforceSendBoundary({ path: "tool-result", model, allowed: input.allowed(), texts: [text, ...(parts ?? [])] });
-    return check.ok
-      ? { withheld: false }
-      : { withheld: true, text: withheldToolResult({ dataClass: check.dataClass, model: modelName(model) }) };
+    if (check.ok) return { withheld: false };
+    let local: boolean | undefined;
+    try {
+      local = input.localModel?.(check.dataClass);
+    } catch {
+      // A pool that cannot be read says nothing either way.
+    }
+    return {
+      withheld: true,
+      text: withheldToolResult({ dataClass: check.dataClass, model: modelName(model), ...(local === undefined ? {} : { localModel: local }) }),
+    };
   };
 }
 
@@ -291,9 +301,16 @@ export function toolResultGuardFor(input: {
  * What a model reads in place of a tool result it may not receive. The call ran, and the person's transcript keeps its
  * result; only the model is not sent it, and it is told so, so it can say so rather than guess.
  */
-export function withheldToolResult(input: { dataClass: DataClass; model: string }): string {
+export function withheldToolResult(input: { dataClass: DataClass; model: string; localModel?: boolean }): string {
+  const local =
+    input.localModel === undefined
+      ? ""
+      : input.localModel
+        ? ` A model on this machine that may receive ${input.dataClass} data is set up: the person can choose it and ask again.`
+        : ` No model on this machine that may receive ${input.dataClass} data is set up: the person can add one, or allow ` +
+          "that class for a model in Settings → AI & Routing.";
   return (
     `[The result of this call carries ${input.dataClass} data, which ${input.model} may not receive, so it was withheld ` +
-    "from you. The call itself ran. Tell the person the result was withheld for its data class and continue without it.]"
+    `from you. The call itself ran. Tell the person the result was withheld for its data class and continue without it.${local}]`
   );
 }

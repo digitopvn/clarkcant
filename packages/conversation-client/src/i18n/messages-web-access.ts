@@ -128,6 +128,7 @@ export const MESSAGES_WEB_ACCESS_VI = {
 
   "webAccess.resource.projects": "Thư mục dự án",
   "webAccess.resource.projectsCount": "{count} thư mục",
+  "webAccess.resource.projectsCount.one": "1 thư mục",
   "webAccess.resource.commands": "Chạy lệnh và việc nền",
   "webAccess.resource.terminals": "Terminal",
   "webAccess.resource.model": "Model",
@@ -262,6 +263,7 @@ export const MESSAGES_WEB_ACCESS_EN = {
 
   "webAccess.resource.projects": "Project folders",
   "webAccess.resource.projectsCount": "{count} folders",
+  "webAccess.resource.projectsCount.one": "1 folder",
   "webAccess.resource.commands": "Commands and background work",
   "webAccess.resource.terminals": "Terminals",
   "webAccess.resource.model": "Model",

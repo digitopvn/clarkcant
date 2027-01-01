@@ -13,7 +13,23 @@ export function capabilityRow(candidate: CapabilityCandidate, locale: "vi" | "en
   const say = (vi: string, en: string): string => (locale === "vi" ? vi : en);
   const { title, summary } = candidate;
   const origin = candidate.provenance.origin;
-  const row = (note: string, label = title): { label: string; note: string } => ({ label: label.slice(0, 300), note: note.slice(0, 500) });
+  // What did not come from this node also says how far it can be trusted, and a long summary never cuts that off.
+  const { trust } = candidate.provenance;
+  const own = candidate.source === "granted" || candidate.source === "local" || candidate.source === "runtime";
+  const trusted =
+    trust === "verified" && own
+      ? ""
+      : ` · ${
+          trust === "verified"
+            ? say("đã kiểm chứng", "verified")
+            : trust === "publisher-claimed"
+              ? say("bên cung cấp tự khai, chưa kiểm chứng", "the provider's own claim, not checked")
+              : say("chưa rõ nguồn gốc, chưa kiểm chứng", "unverified")
+        }`;
+  const row = (note: string, label = title): { label: string; note: string } => ({
+    label: label.slice(0, 300),
+    note: `${note.slice(0, 500 - trusted.length)}${trusted}`,
+  });
   switch (candidate.provenance.providerId) {
     case "dprov_tools": {
       const tool = nodeToolCatalogue().find((entry) => entry.name === title);

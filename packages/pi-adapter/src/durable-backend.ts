@@ -239,9 +239,26 @@ export function createDurableBackend(options: DurableBackendOptions): AgentExecu
 
   const owns = (runId: string): boolean => existsSync(join(pathOf(runId), "owner.json"));
 
+  const release = async (runId: string): Promise<void> => {
+    const pending = runs.get(runId);
+    if (pending === undefined) return;
+    runs.delete(runId);
+    const run = await pending;
+    clearTimeout(run.timer);
+    await run.harness.close(context);
+    run.release();
+  };
+
   return {
     id: "pi-durable",
     owns,
+    release,
+    expired: (runId) => {
+      const record = readRecord(pathOf(runId));
+      return record !== undefined && Date.now() >= record.deadlineAt;
+    },
+
+    reference: async (runId) => String((await open(runId)).root.id),
 
     async admit(request: ExecutionRequest) {
       // Admitting again resumes unfinished work, so it needs the host's permission like any resume.

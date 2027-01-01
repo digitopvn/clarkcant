@@ -444,7 +444,7 @@ export function submitCredentialSave(
 
 /** What a press on a command card needs, without React: `useBlockActions` wires it to its state. */
 export interface CommandPressDeps {
-  client: Pick<GatewayClient, "writePreference" | "startWidgetDevSession" | "forgetWidgetDevFolder" | "nodeOnThisMachine" | "revokePermissionGrant" | "cancelWork" | "setAutomationState" | "actOnSkillRevision">;
+  client: Pick<GatewayClient, "autonomy" | "writePreference" | "startWidgetDevSession" | "forgetWidgetDevFolder" | "nodeOnThisMachine" | "revokePermissionGrant" | "cancelWork" | "setAutomationState" | "actOnSkillRevision">;
   conversationId: string | undefined;
   t: (key: MessageKey) => string;
   /** The next attempt: one count for every press on every card, so a later press is always a later attempt. */
@@ -599,6 +599,20 @@ export function commandPresses(deps: CommandPressDeps): CommandPresses {
         void client.actOnSkillRevision(skillRevisionRequest(action)).then(
           () => settleThis({ status: "done", message: t("commandCard.skill.done") }),
           (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.skill.failed"), { reason: refusalReason(error) }) }),
+        );
+        return;
+      case "set-execution-mode":
+        settleThis({ status: "pending" });
+        // A card printed before "Deny everything" was turned on still offers a mode, which would change nothing.
+        void client.autonomy().then(async ({ settings }) => {
+          if (settings.executionPolicy === "deny") {
+            settleThis({ status: "failed", message: t("commandCard.mode.denied") });
+            return;
+          }
+          await client.writePreference("execution.mode", action.mode);
+          settleThis({ status: "done", message: t("commandCard.mode.switched") });
+        }).catch(
+          (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.mode.failed"), { reason: refusalReason(error) }) }),
         );
         return;
       case "revoke-permission":
@@ -1328,6 +1342,7 @@ export function useBlockActions({
         }),
       ...modelPicker,
       readImprovements,
+      onStartImprovement: (hypothesisId) => void send(`/improvements work ${hypothesisId}`),
     }),
     [
       addFiles,

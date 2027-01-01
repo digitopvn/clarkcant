@@ -129,6 +129,8 @@ const autonomyFields = z.looseObject({
   instructions: z.string().optional(),
   guardedClasses: z.array(z.string()).optional(),
   whenJevUnavailable: z.string().optional(),
+  /** Says the person means to turn "Deny everything" off; without it a stored refusal is kept. */
+  liftProhibition: z.boolean().optional(),
 });
 export const autonomyBody = autonomyFields.extend({ settings: autonomyFields.optional() });
 

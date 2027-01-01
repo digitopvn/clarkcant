@@ -62,6 +62,7 @@ export interface ProjectSessionOptions {
    * nothing receives. One that cannot be read is answered with `public` alone, so nothing above it is sent.
    */
   allowedDataClasses?: (model: { provider: string; id: string }) => readonly DataClass[];
+  hasLocalModel?: (dataClass: DataClass) => boolean;
 }
 
 /** What a project session's model is called when the node names none: the SDK's own default. */
@@ -134,7 +135,10 @@ export function createProjectSessionStarter(options: ProjectSessionOptions): Pro
         // Built from the approval record rather than from the paths, so each tool re-checks the identity the
         // kernel gave the directory here rather than a name that something else could answer to later.
         customTools: createScopedFsTools({ roots: approved.approved }),
-        toolResultGuard: toolResultGuardFor({ model: () => model, allowed: () => allowed }),
+        toolResultGuard: toolResultGuardFor({
+          model: () => model, allowed: () => allowed,
+          ...(options.hasLocalModel === undefined ? {} : { localModel: options.hasLocalModel }),
+        }),
         contextGuard: contextGuardFor({ model, allowed }),
       };
 

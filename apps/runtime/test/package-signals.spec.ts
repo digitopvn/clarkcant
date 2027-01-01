@@ -1,16 +1,17 @@
 import { createHmac } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { Instant } from "@clarkcant/contracts";
-import { digestOfDirectory } from "@clarkcant/core";
+import { DEFAULT_EXECUTION_POLICY_CONFIG, type Instant } from "@clarkcant/contracts";
+import { digestOfDirectory, EXECUTION_POLICY_PREFERENCE_KEY, writeRegisteredPreference } from "@clarkcant/core";
 import { allRows, parseJson } from "@clarkcant/storage";
 
 import { createAutomationTools } from "../src/automation-tools.ts";
 import { startAutomationService, triggerBrief, type AutomationService } from "../src/automation-service.ts";
 import { handleRequest, type GatewayDeps, type GatewayResponse } from "../src/gateway.ts";
+import { listPendingInstallApprovals } from "../src/application/install-approval.ts";
 import { packageSignalSources } from "../src/package-signal-sources.ts";
 import { PACKAGE_SIGNAL_REFUSALS_PER_MINUTE } from "../src/routes/package-signals.ts";
 import { SIGNED_WEBHOOK_BODY_LIMIT, bodyLimitForPath } from "../src/server.ts";
@@ -45,14 +46,14 @@ function boot(): void {
 }
 
 /** Write the directory index so that it lists the package in this folder. */
-function list(root: string): string {
+function list(root: string, version = VERSION): string {
   const hashed = digestOfDirectory(root);
   if (!hashed.ok) throw new Error(hashed.message);
   const digest = hashed.digest;
   const index = join(dir, "directory.json");
   writeFileSync(index, JSON.stringify([{
     packageId: PACKAGE_ID,
-    version: VERSION,
+    version,
     displayName: "Alerts",
     description: "Alerts from a monitoring system.",
     source: { kind: "local", path: root },
@@ -163,6 +164,27 @@ function signals(): Record<string, unknown>[] {
 }
 
 describe("a package's signal source", () => {
+  it("names the event sources on the question asked before installing a version", async () => {
+    const root = join(dir, "package");
+    const manifest = JSON.parse(readFileSync(join(root, "clarkcant.json"), "utf8")) as Record<string, unknown>;
+    writeFileSync(join(root, "clarkcant.json"), JSON.stringify({ ...manifest, version: "1.1.0" }));
+    const digest = list(root, "1.1.0");
+    const written = writeRegisteredPreference(
+      { db: services.runtime.db, now: () => now as Instant },
+      {
+        principalId: services.runtime.identity.ownerPrincipalId,
+        key: EXECUTION_POLICY_PREFERENCE_KEY,
+        value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, mode: "ask" },
+        source: "user",
+      },
+    );
+    expect(written.ok).toBe(true);
+    expect((await authed("POST", "/packages/install", { packageId: PACKAGE_ID, version: "1.1.0", localDigest: digest })).status).toBe(202);
+    const asked = listPendingInstallApprovals(services, new Date().toISOString());
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.eventSources).toEqual([{ name: "monitor", events: ["alert_raised"] }]);
+  });
+
   it("takes nothing until the person sets its secret, and only what that secret signed", async () => {
     const before = await deliver(alert("a-1"));
     expect(before.status).toBe(404);

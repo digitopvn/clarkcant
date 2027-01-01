@@ -400,6 +400,15 @@ live content, so moving it neither reloads it nor takes a second lease.
 Every way of asking ends in the same app intents, through `POST /app-intents`, a typed or spoken sentence, `/canvas` and
 the agent's `control_app`:
 
+The window and the host have three more. `window.orb` shrinks the desktop window to the Orb ("just show the icon").
+`widget.detach` presses Detach on the one detachable widget on screen ("pop the chart out into its own window"); with none
+or several it says so. `work.stop-all` is the emergency stop ("stop everything"): it is the person's alone, and agent
+sources and `control_app` cannot ask for it. Typed as a message from the person's own composer, the node performs the
+stop itself, answers with what it stopped and returns no `appIntent`; the same words from MCP, a relay or an API client
+are refused and stop nothing.
+
+The canvas intents:
+
 | Intent | What it does |
 |---|---|
 | `canvas.open` | Opens it. `canvasPlace` is `beside` or `instead`; without one it opens where the person last had it. |
@@ -1616,7 +1625,9 @@ is told without being offered the decision. Pausing or removing the automation w
 `revoke` (`grantId`, `reason`), which only the grant's sender can send. A per-run time limit given when the automation
 is set up (`maxMinutesPerRun`) travels as the grant's `budget.maxWallClockMs`, and the receiver stops a run when it
 runs out; a grant's `maxRuns` and `maxTokens` are held the same way. A task automation this node runs takes the same
-limit: it is kept in the intent's envelope, given to each run's task, and the worker is stopped when it runs out.
+limit: it is kept in the intent's envelope, given to each run's task, and the worker is stopped when it runs out. A
+per-run token limit (`maxTokensPerRun`, 1,000 to 10,000,000) is kept the same way and travels as `budget.maxTokens`;
+a run that goes over it is stopped and not accepted.
 
 A message can carry what the person picked after `/` or `@` in the composer as `references`: `{ "version": 1,
 "items": [...] }`, at most 8, each one of `skill { skillId, source, revision }`, `project { projectId }`,
@@ -2578,7 +2589,8 @@ lists this under `personDecisions`.
 `execution.*` key (the policy, its mode and rules, the standing answers, how much runs at once and what a coding agent may
 touch), and for `ai.decisionProvider`, `ai.personalInstructions`, `images.editProvider`, `instructions.packages`,
 `maps.tilePolicy`, `memory.learning`, `signals.github.selfLogins` and `voice.wake`. `POST /autonomy` writes the same policy
-and is refused too. Reading them, and writing how things look or which signed-in model answers, stays open. The list is
+and is refused too. A body there never lifts "Deny everything" by naming another policy alone: Settings → Control adds
+`liftProhibition: true` when the person, shown the refusal, picks another mode. Reading them, and writing how things look or which signed-in model answers, stays open. The list is
 `isPersonOnlyPreference`. Like every refusal here it holds back the surfaces the node knows; a program that calls HTTP
 directly with the node token and does not say what it is cannot be told from the person's own app.
 

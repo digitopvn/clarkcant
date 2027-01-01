@@ -8,9 +8,11 @@ import {
   requestFullScreen,
   requestMinimize,
   type WindowMode,
+  desktopBridge,
   type WindowModeAction,
   type WindowModeAnswer,
 } from "./desktop-compact.ts";
+import { detachShownWidget } from "./detach-shown-widget.ts";
 import { clickAppIntent, runAppIntent, type AppIntentHost } from "./app-intents.ts";
 import type { CanvasIntent } from "./canvas/canvas-intent.ts";
 import type { LensIntent } from "./lens/lens-controller.ts";
@@ -386,7 +388,7 @@ export function useAppIntentSurfaces({
    */
   const intentHost = useMemo<AppIntentHost>(() => {
     const desktop = hasDesktopChrome();
-    const changeMode = async (type: "expand" | "enter-compact" | "fullscreen" | "windowed"): Promise<void> => {
+    const changeMode = async (type: "expand" | "enter-compact" | "enter-orb" | "fullscreen" | "windowed"): Promise<void> => {
       // Wait for the last explicit resize before deciding whether dismissal should
       // return to the Orb. An older response cannot release a newer request.
       const request = cancelPendingSettings("window");
@@ -405,9 +407,9 @@ export function useAppIntentSurfaces({
       // The OS can finish its bounded wait without actually changing the fullscreen flag.
       const applied = "fullScreen" in result
         ? result.fullScreen === (type === "fullscreen")
-        : result.mode === (type === "expand" ? "normal" : "compact");
+        : result.mode === (type === "expand" ? "normal" : type === "enter-orb" ? "orb" : "compact");
       if (!applied) throw new Error(t("intents.confirmFailed"));
-      if (type !== "enter-compact" && request === surfaceRequest.current) {
+      if (type !== "enter-compact" && type !== "enter-orb" && request === surfaceRequest.current) {
         setSettingsWindow((mode) => mode === "compact" || mode === "orb" ? "keep" : mode);
       }
     };
@@ -557,6 +559,13 @@ export function useAppIntentSurfaces({
               return lens.run(intent);
             },
           }),
+      ...(client === undefined
+        ? {}
+        : {
+            stopAllWork: async () => {
+              await client.emergencyStop();
+            },
+          }),
       // Nothing moves for it: the tray is where the person already sees it, on the Orb or above the composer.
       ...(tray === undefined ? {} : { tray }),
       // The list of themes is the theme picker in Settings, on Experience, with focus on the theme in use.
@@ -569,6 +578,15 @@ export function useAppIntentSurfaces({
         ? {
             expandWindow: () => changeMode("expand"),
             setMinimal: () => changeMode("enter-compact"),
+            ...(desktopBridge()?.setWindowMode === undefined
+              ? {}
+              : {
+                  showOrbWindow: async () => {
+                    setUiCheckOpen(false);
+                    await changeMode("enter-orb");
+                  },
+                }),
+            detachWidget: () => detachShownWidget(t),
             quit: () => {
               window.close();
             },
@@ -607,6 +625,7 @@ export function useAppIntentSurfaces({
     openVoice,
     stopTurn,
     askAboutLatestNotice,
+    client,
     recordEffectOutcome,
     actOnNotice,
     cycleModel,
@@ -744,6 +763,7 @@ export function useAppIntentSurfaces({
       // A notification or another navigation can take focus while the gear waits for the node.
       const surfaceAtClick = surfaceRequest.current;
       void clickAppIntent(kind, {
+        managesWindow: hasDesktopChrome(),
         ask: () => client.sendAppIntent(request),
         run: (decision) => {
           if (kind === "settings.open" && surfaceAtClick !== surfaceRequest.current) {
@@ -752,6 +772,7 @@ export function useAppIntentSurfaces({
           }
           runIntent(decision);
         },
+        ...(extra?.inboxTarget === undefined ? {} : { target: { inboxTarget: extra.inboxTarget } }),
         onLookupFailed: () => setIntentNotice(t("intents.commandLookupFailed")),
         ...(leftConversation
           ? { onUnrecorded: () => setIntentNotice(t(replying ? "intents.newConversationKeptReplying" : "intents.newConversationKept")) }

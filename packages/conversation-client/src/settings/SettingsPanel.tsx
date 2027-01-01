@@ -264,6 +264,7 @@ export function SettingsPanel({
    * panel was open. Re-read, so the selected style is the one on screen rather than the one the panel opened on.
    * Compared with the previous key rather than run on every render, so opening the panel does not read twice.
    */
+  const answeredThemeGallery = useRef(0);
   const seenOrbKey = useRef(orbProfileKey);
   useEffect(() => {
     if (seenOrbKey.current === orbProfileKey) return;
@@ -392,6 +393,7 @@ export function SettingsPanel({
             onOrbChange={orbChanged}
             onCanvasChange={onCanvasChange}
             themeGalleryRequest={themeGalleryRequest}
+            answeredThemeGallery={answeredThemeGallery}
           />
         )}
         {tab === "experience" && <BackupSettings client={client} />}

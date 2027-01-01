@@ -1154,6 +1154,66 @@ describe("the real adapter narrows and widens a session's tools from the set it 
   });
 });
 
+describe("handlers after a reload or a replaced session", () => {
+  type Handler = (event: unknown) => void;
+
+  /** The stub, with each created session keeping the handlers the adapter gave it. */
+  function emittingSdk() {
+    const sdk = stubSdk();
+    const handlers: Set<Handler>[] = [];
+    const created = sdk.module.createAgentSession;
+    sdk.module.createAgentSession = async (options: { tools?: string[]; customTools?: { name: string }[] }) => {
+      const result = await created(options);
+      const own = new Set<Handler>();
+      handlers.push(own);
+      const session = {
+        ...result.session,
+        sessionId: `pi-session-${String(handlers.length)}`,
+        subscribe: (handler: Handler) => {
+          own.add(handler);
+          return () => void own.delete(handler);
+        },
+        setActiveToolsByName: () => undefined,
+        dispose: () => undefined,
+      };
+      return { session: session as unknown as typeof result.session };
+    };
+    const emit = (index: number): void => {
+      for (const handler of handlers[index] ?? []) handler({ type: "tool_execution_end", toolName: "a", toolCallId: "c", isError: false });
+    };
+    return { sdk, handlers, emit };
+  }
+
+  const brief = { goal: "g", projectRoots: [], allowedCapabilityRefs: [] };
+
+  it("delivers each event once after reloads and tool changes, and nothing to a replaced session's listener", async () => {
+    const { sdk, handlers, emit } = emittingSdk();
+    const adapter = adapterWith(sdk);
+    const first = await adapter.createWorkerSession(brief);
+    let old = 0;
+    adapter.subscribe(first.sessionId, () => (old += 1));
+
+    await adapter.refreshResources(first.sessionId, { scope: "pi-resources", reason: "package changed" });
+    await adapter.refreshResources(first.sessionId, { scope: "pi-resources", reason: "package changed again" });
+    await adapter.setActiveTools(first.sessionId, []);
+    emit(0);
+    expect(handlers[0]?.size).toBe(1);
+    expect(old).toBe(1);
+
+    const { successor } = await adapter.handoff(first.sessionId, brief);
+    let fresh = 0;
+    adapter.subscribe(successor.sessionId, () => (fresh += 1));
+    emit(1);
+    expect([old, fresh]).toEqual([1, 1]);
+
+    await adapter.dispose(first.sessionId);
+    emit(0);
+    emit(1);
+    expect(handlers[0]?.size).toBe(0);
+    expect([old, fresh]).toEqual([1, 2]);
+  });
+});
+
 describe("changing a session's model between runs", () => {
   const brief = { goal: "answer the user", projectRoots: [], allowedCapabilityRefs: [], maxWallClockMs: 40 };
   const small = { provider: "one", id: "small" };

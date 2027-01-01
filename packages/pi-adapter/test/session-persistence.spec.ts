@@ -32,6 +32,24 @@ function transcriptPath(name = "session.jsonl"): string {
   return join(dir, name);
 }
 
+describe("a session file written by an earlier Pi version", () => {
+  it("is read as it is, entry types this version does not write included, and left unchanged", () => {
+    const path = transcriptPath();
+    const old = `${[
+      JSON.stringify({ type: "session", version: 3, id: "s", timestamp: "2026-01-01T00:00:00.000Z", cwd: "/tmp" }),
+      JSON.stringify({ type: "thinking_level_change", thinkingLevel: "off" }),
+      JSON.stringify({ type: "an_entry_since_removed", value: 1 }),
+    ].join("\n")}\n`;
+    writeFileSync(path, old);
+
+    const read = readTranscriptFrom(path, 0);
+
+    expect(read.entries).toHaveLength(3);
+    expect(read.nextOffset).toBe(transcriptSize(path));
+    expect(readFileSync(path, "utf8")).toBe(old);
+  });
+});
+
 describe("redaction", () => {
   it("rewrites the secret and leaves every line parseable", () => {
     const path = transcriptPath();

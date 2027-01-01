@@ -106,7 +106,8 @@ test("an answer remembered for one conversation is asked again in another, and /
   await send(page, "/policy");
   const list = page.locator('[data-command="policy"]').last();
   await expect(list).toContainText("127.0.0.1:9/cc-fixture", { timeout: 20_000 });
-  await list.locator("[data-row-id]").getByRole("button").click();
+  // The card also carries the mode rows, so the revoke is the one on the remembered permission's own row.
+  await list.locator("[data-row-id]", { hasText: "127.0.0.1:9/cc-fixture" }).getByRole("button").click();
   await expect(list.locator(".cc-command-status")).toContainText("Đã thu hồi", { timeout: 10_000 });
 
   await openControl(page);

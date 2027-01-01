@@ -14,6 +14,8 @@ export interface ModelAliasState {
    * the model it was configured with and shows nothing here.
    */
   modelAlias: string | undefined;
+  /** The provider and model that alias stands for, so a caller can tell whether it names the model in force. */
+  aliasModel: { provider: string; modelId: string } | undefined;
   modelNote: string;
   /**
    * Moves to the next profile the way the hotkey does, updating the alias and note, and answers with the note.
@@ -53,6 +55,7 @@ export function modelSwitchShortcut(platform: string | undefined): string {
 export function useModelAlias(client: GatewayClient, t: (key: MessageKey) => string): ModelAliasState {
   const [modelAlias, setModelAlias] = useState<string | undefined>(undefined);
   const [modelNote, setModelNote] = useState<string>("");
+  const [aliasModel, setAliasModel] = useState<ModelAliasState["aliasModel"]>(undefined);
 
   // How many switches the node has answered, so a read asked before one cannot put the older alias back.
   const switches = useRef(0);
@@ -67,7 +70,9 @@ export function useModelAlias(client: GatewayClient, t: (key: MessageKey) => str
       client
         .modelPool()
         .then((answer) => {
-          if (!left && switches.current === asked) setModelAlias(answer.currentAlias);
+          if (left || switches.current !== asked) return;
+          setModelAlias(answer.currentAlias);
+          setAliasModel(answer.pool?.profiles.find((profile) => profile.alias === answer.currentAlias));
         })
         .catch(() => {
           const delay = MODEL_ALIAS_RETRY_MS[attempt];
@@ -82,12 +87,13 @@ export function useModelAlias(client: GatewayClient, t: (key: MessageKey) => str
   }, [client]);
 
   const applySwitch = useCallback(
-    async (switched: Promise<{ alias: string }>): Promise<string> => {
+    async (switched: Promise<{ alias: string; provider: string; modelId: string }>): Promise<string> => {
       try {
         const answer = await switched;
         switches.current += 1;
         const note = t("shell.model.nextGeneration").replace("{alias}", answer.alias);
         setModelAlias(answer.alias);
+        setAliasModel({ provider: answer.provider, modelId: answer.modelId });
         setModelNote(note);
         return note;
       } catch (cause) {
@@ -118,5 +124,5 @@ export function useModelAlias(client: GatewayClient, t: (key: MessageKey) => str
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [cycleModel]);
 
-  return { modelAlias, modelNote, cycleModel, selectModel };
+  return { modelAlias, aliasModel, modelNote, cycleModel, selectModel };
 }

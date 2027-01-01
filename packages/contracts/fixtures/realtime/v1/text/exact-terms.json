@@ -1,0 +1,12 @@
+{
+  "name": "exact-terms",
+  "check": "exact-terms",
+  "description": "A transcript or a translation keeps every technical term letter for letter, as a whole token.",
+  "cases": [
+    { "said": "rename get_user_id in main", "keep": ["get_user_id", "main"], "candidate": "rename get_user_id in main", "expect": "pass" },
+    { "said": "rename get_user_id in main", "keep": ["get_user_id"], "candidate": "rename get user ID in main", "expect": "fail" },
+    { "said": "open useEffect in App.tsx", "keep": ["useEffect", "App.tsx"], "candidate": "open useeffect in App.tsx", "expect": "fail" },
+    { "said": "sửa hàm parseArgs trong nhánh dev", "keep": ["parseArgs", "dev"], "candidate": "sửa hàm parseArgs trong nhánh dev", "expect": "pass" },
+    { "said": "chạy pnpm verify rồi báo lại", "keep": ["pnpm", "verify"], "candidate": "chạy pnpm verify:full rồi báo lại", "expect": "fail" }
+  ]
+}

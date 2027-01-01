@@ -55,6 +55,8 @@ export function statuslineParts(
 	input: {
 		/** The model the next turn runs, as the node reports it; absent while unread or on a node with no model. */
 		model?: { id: string; thinkingLevel?: string };
+		/** The model is already named beside the composer by the person's own name for it, so its id is not repeated. */
+		modelNamedElsewhere?: boolean;
 		metrics?: TurnMetrics;
 		/** Background sessions by state, when the node counts any. */
 		background?: { running: number; done: number; failed: number };
@@ -67,7 +69,7 @@ export function statuslineParts(
 	const metrics = input.metrics;
 
 	if (input.model !== undefined) {
-		parts.push(input.model.id);
+		if (input.modelNamedElsewhere !== true) parts.push(input.model.id);
 		// The node names no level when none was chosen, and sessions then think at the model's own default. That reads
 		// as "auto": the model decides. It is not an effort a provider is sent, which is why it is not a level here.
 		parts.push(

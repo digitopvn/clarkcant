@@ -15,7 +15,7 @@ import {
   putSecretMetadata,
 } from "@clarkcant/storage";
 
-import { agentContextSecret, createSecretBroker } from "../src/secret-broker.ts";
+import { agentContextSecret, commandConsumerNote, createSecretBroker } from "../src/secret-broker.ts";
 
 /**
  * Injection, just in time.
@@ -188,5 +188,13 @@ describe("the envelope each exposure builds", () => {
       ok: false,
       code: "BACKEND_UNAVAILABLE",
     });
+  });
+});
+
+describe("a command refused a secret", () => {
+  it("is told which word was taken as its consumer, and only for a consumer mismatch", () => {
+    const denial = { ok: false as const, code: "CONSUMER_NOT_ALLOWED" as const, message: "no" };
+    expect(commandConsumerNote(denial, "/usr/bin/git")).toContain('"command:/usr/bin/git"');
+    expect(commandConsumerNote({ ...denial, code: "SECRET_NOT_FOUND" }, "git")).toBe("");
   });
 });
