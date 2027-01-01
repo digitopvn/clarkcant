@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { basename, isAbsolute, posix, resolve, win32 } from "node:path";
 
-import { calendarScheduleSchema, deliveryOutcomeSchema, deliveryTargetSchema } from "@clarkcant/contracts";
+import { automationScheduleSchema, calendarScheduleSchema, deliveryOutcomeSchema, deliveryTargetSchema } from "@clarkcant/contracts";
 import type {
   CapabilityRef,
   DeliveryOutcome,
@@ -135,14 +135,20 @@ const MATCH_SCHEMA = {
   },
 };
 
+function jitterWords(minutes: number | undefined): string {
+  return minutes === undefined ? "" : ` (each time up to ${String(minutes)} min later)`;
+}
+
 function describeWhen(intent: PersistentIntent): string {
   const schedule = intent.schedule;
   if (schedule !== undefined) {
     if ("calendar" in schedule) {
       const { rrule, timezone, startAt, endAt, misfire } = schedule.calendar;
-      return `${rrule} in ${timezone}${startAt ? ` from ${startAt}` : ""}${endAt ? ` until ${endAt}` : ""}${misfire === "skip" ? " (missed times are skipped)" : ""}`;
+      return `${rrule} in ${timezone}${startAt ? ` from ${startAt}` : ""}${endAt ? ` until ${endAt}` : ""}${misfire === "skip" ? " (missed times are skipped)" : ""}${jitterWords(schedule.calendar.jitterMinutes)}`;
     }
-    return "everyMinutes" in schedule ? `every ${String(schedule.everyMinutes)} min` : `at ${schedule.at}`;
+    return "everyMinutes" in schedule
+      ? `every ${String(schedule.everyMinutes)} min${jitterWords(schedule.jitterMinutes)}`
+      : `at ${schedule.at}`;
   }
   const conditions = intent.match.map((condition) =>
     condition.op === "exists" ? `${condition.path} exists` : `${condition.path} ${condition.op} ${JSON.stringify(condition.value)}`,
@@ -205,7 +211,7 @@ function readMatch(raw: unknown): { ok: true; match: MatchCondition[] } | { ok: 
 function readSchedule(raw: unknown, now: () => Instant): { ok: true; schedule?: AutomationSchedule; afterMinutes?: number } | { ok: false; text: string } {
   if (raw === undefined) return { ok: true };
   if (typeof raw !== "object" || raw === null) return { ok: false, text: "schedule needs afterMinutes, everyMinutes, at or rrule" };
-  const { everyMinutes, at, afterMinutes, rrule, timezone, startAt, endAt, misfire } = raw as Record<string, unknown>;
+  const { everyMinutes, at, afterMinutes, rrule, timezone, startAt, endAt, misfire, jitterMinutes } = raw as Record<string, unknown>;
   if ([everyMinutes, at, afterMinutes, rrule].filter((value) => value !== undefined).length !== 1) {
     return { ok: false, text: "Use exactly one schedule field: at, afterMinutes, everyMinutes or rrule." };
   }
@@ -223,6 +229,7 @@ function readSchedule(raw: unknown, now: () => Instant): { ok: true; schedule?: 
       ...(startAt === undefined ? {} : { startAt: bound(startAt, "start") }),
       ...(endAt === undefined ? {} : { endAt: bound(endAt, "end") }),
       ...(misfire === undefined ? {} : { misfire }),
+      ...(jitterMinutes === undefined ? {} : { jitterMinutes }),
     });
     if (!calendar.success) {
       return { ok: false, text: `That calendar schedule is not valid: ${calendar.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")}` };
@@ -232,6 +239,9 @@ function readSchedule(raw: unknown, now: () => Instant): { ok: true; schedule?: 
   if ([timezone, startAt, endAt, misfire].some((value) => value !== undefined)) {
     return { ok: false, text: "timezone, startAt, endAt and misfire go with rrule." };
   }
+  if (jitterMinutes !== undefined && everyMinutes === undefined) {
+    return { ok: false, text: "jitterMinutes goes with everyMinutes or rrule; a single time fires when it is set." };
+  }
   if (afterMinutes !== undefined) {
     if (typeof afterMinutes !== "number" || !Number.isSafeInteger(afterMinutes) || afterMinutes < 1) {
       return { ok: false, text: "afterMinutes must be a positive whole number of minutes." };
@@ -240,7 +250,13 @@ function readSchedule(raw: unknown, now: () => Instant): { ok: true; schedule?: 
     if (!Number.isFinite(when.getTime()) || when.getUTCFullYear() > 9999) return { ok: false, text: "Delay out of range." };
     return { ok: true, afterMinutes, schedule: { at: when.toISOString() as Instant } };
   }
-  if (typeof everyMinutes === "number") return { ok: true, schedule: { everyMinutes } };
+  if (typeof everyMinutes === "number") {
+    if (jitterMinutes === undefined) return { ok: true, schedule: { everyMinutes } };
+    const jittered = automationScheduleSchema.safeParse({ everyMinutes, jitterMinutes });
+    return jittered.success
+      ? { ok: true, schedule: jittered.data }
+      : { ok: false, text: "jitterMinutes is a whole number from 1 to 30, and less than everyMinutes." };
+  }
   if (typeof at === "string" && !Number.isNaN(Date.parse(at))) {
     return { ok: true, schedule: { at: new Date(at).toISOString() as Instant } };
   }
@@ -875,6 +891,10 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
               startAt: { type: "string", description: "Without an offset, read in timezone." },
               endAt: { type: "string", description: "Inclusive. A date alone, such as 2027-01-31, includes that whole day in timezone." },
               misfire: { type: "string", enum: ["run-once", "skip"], description: "A time missed while off: fire once (default) or skip." },
+              jitterMinutes: {
+                type: "integer", minimum: 1, maximum: 30,
+                description: "With rrule or everyMinutes, only when an exact time does not matter: each run starts up to this many minutes later.",
+              },
             },
           },
           action: { type: "string", enum: ["task", "remind"] },

@@ -1,4 +1,6 @@
-import { type CalendarRule, type CalendarSchedule, type Instant, parseCalendarRule } from "@clarkcant/contracts";
+import { createHash } from "node:crypto";
+
+import { type AutomationSchedule, type CalendarRule, type CalendarSchedule, type Instant, parseCalendarRule } from "@clarkcant/contracts";
 
 /**
  * When a calendar schedule fires, computed from the rule and its IANA time zone alone.
@@ -97,4 +99,28 @@ export function nextCalendarFire(schedule: CalendarSchedule, after: Instant): In
     if (best !== Infinity) return best > end ? undefined : (new Date(best).toISOString() as Instant);
   }
   return undefined;
+}
+
+/** The jitter a schedule asks for, in milliseconds. A one-shot time has none. */
+export function jitterBoundMs(schedule: AutomationSchedule): number {
+  const minutes = "calendar" in schedule ? schedule.calendar.jitterMinutes : "everyMinutes" in schedule ? schedule.jitterMinutes : undefined;
+  return (minutes ?? 0) * 60_000;
+}
+
+/**
+ * How long after `slot` a jittered schedule fires.
+ *
+ * The same for every look at the same automation and slot, so a restart neither moves the time nor fires it twice. It
+ * stays a minute short of the following slot, so a wide jitter on a close rule never pushes one time past the next.
+ */
+export function jitterOffsetMs(intentId: string, schedule: AutomationSchedule, slot: Instant): number {
+  const bound = jitterBoundMs(schedule);
+  if (bound === 0) return 0;
+  const from = Date.parse(slot);
+  const next = "calendar" in schedule
+    ? nextCalendarFire(schedule.calendar, slot)
+    : "everyMinutes" in schedule ? new Date(from + schedule.everyMinutes * 60_000).toISOString() : undefined;
+  const window = Math.max(0, Math.min(bound, next === undefined ? bound : Date.parse(next) - from - 60_000));
+  const seconds = createHash("sha256").update(`${intentId}\n${slot}`).digest().readUInt32BE(0) % (Math.floor(window / 1000) + 1);
+  return seconds * 1000;
 }

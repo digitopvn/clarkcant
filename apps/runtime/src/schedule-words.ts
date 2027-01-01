@@ -102,9 +102,11 @@ function calendarWords(rrule: string, locale: AppIntentLocale): string {
 /** When it runs, with the zone its clock times are in. `nextRun` is the instant the zone's offset is read at. */
 export function scheduleWords(schedule: AutomationSchedule, locale: AppIntentLocale, nodeZone: string, nextRun?: string): string {
   const vi = locale === "vi";
-  if ("everyMinutes" in schedule) return everyWords(schedule.everyMinutes, locale);
+  const later = (minutes: number | undefined): string =>
+    minutes === undefined ? "" : vi ? `, mỗi lần trễ tối đa ${String(minutes)} phút` : `, each time up to ${String(minutes)} minutes later`;
+  if ("everyMinutes" in schedule) return `${everyWords(schedule.everyMinutes, locale)}${later(schedule.jitterMinutes)}`;
   if ("at" in schedule) return `${vi ? "Một lần, lúc" : "Once, at"} ${instantWords(schedule.at, nodeZone, locale)}`;
-  const { rrule, timezone, endAt } = schedule.calendar;
+  const { rrule, timezone, endAt, jitterMinutes } = schedule.calendar;
   const until = endAt === undefined ? "" : `${vi ? ", đến " : ", until "}${instantWords(endAt, timezone, locale)}`;
-  return `${calendarWords(rrule, locale)} (${zoneWords(timezone, locale, nextRun === undefined ? undefined : new Date(nextRun))})${until}`;
+  return `${calendarWords(rrule, locale)} (${zoneWords(timezone, locale, nextRun === undefined ? undefined : new Date(nextRun))})${until}${later(jitterMinutes)}`;
 }

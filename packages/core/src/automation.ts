@@ -47,7 +47,7 @@ import {
 } from "@clarkcant/storage";
 
 import { UNRESOLVED, actionEnvelope, intentEnvelope } from "./automation-envelope.ts";
-import { nextCalendarFire } from "./calendar-schedule.ts";
+import { jitterBoundMs, jitterOffsetMs, nextCalendarFire } from "./calendar-schedule.ts";
 import { listCapabilitySummaries } from "./capability-registry.ts";
 import { advanceResolving, applyTaskEvent, cancelTask, createTask, type TaskServiceDeps } from "./task-service.ts";
 
@@ -275,16 +275,29 @@ export function nextTimerSlot(schedule: AutomationSchedule, scheduledAt: Instant
 /** How late a calendar time may still fire when its schedule skips missed times: a busy node, not a stopped one. */
 export const MISFIRE_GRACE_MS = 5 * 60_000;
 
-/** The newest slot from `due` up to `now` that is no more than the grace late, if there is one. */
-function latestOnTime(schedule: CalendarSchedule, due: Instant, now: Instant): Instant | undefined {
-  const from = Math.max(Date.parse(due), Date.parse(now) - MISFIRE_GRACE_MS) - 1;
+/** The newest slot from `due` up to `now` whose time to fire came no more than the grace ago, if there is one. */
+function latestOnTime(intentId: string, schedule: { calendar: CalendarSchedule }, due: Instant, now: Instant): Instant | undefined {
+  const from = Math.max(Date.parse(due), Date.parse(now) - MISFIRE_GRACE_MS - jitterBoundMs(schedule)) - 1;
   let latest: Instant | undefined;
-  let slot = nextCalendarFire(schedule, new Date(from).toISOString() as Instant);
+  let slot = nextCalendarFire(schedule.calendar, new Date(from).toISOString() as Instant);
   while (slot !== undefined && Date.parse(slot) <= Date.parse(now)) {
-    latest = slot;
-    slot = nextCalendarFire(schedule, slot);
+    const late = Date.parse(now) - Date.parse(slot) - jitterOffsetMs(intentId, schedule, slot);
+    if (late >= 0 && late <= MISFIRE_GRACE_MS) latest = slot;
+    slot = nextCalendarFire(schedule.calendar, slot);
   }
   return latest;
+}
+
+/** A slot after `due` that has arrived and is still held back by its jitter, so it must not be stepped over. */
+function heldByJitter(intentId: string, schedule: { calendar: CalendarSchedule }, due: Instant, now: Instant): Instant | undefined {
+  if (jitterBoundMs(schedule) === 0) return undefined;
+  const from = Math.max(Date.parse(due), Date.parse(now) - jitterBoundMs(schedule));
+  let slot = nextCalendarFire(schedule.calendar, new Date(from).toISOString() as Instant);
+  while (slot !== undefined && Date.parse(slot) <= Date.parse(now)) {
+    if (Date.parse(slot) + jitterOffsetMs(intentId, schedule, slot) > Date.parse(now)) return slot;
+    slot = nextCalendarFire(schedule.calendar, slot);
+  }
+  return undefined;
 }
 
 /**
@@ -299,11 +312,14 @@ export function fireDueTimers(deps: TaskServiceDeps): { fired: string[] } {
   for (const intent of dueTimerIntents(deps.db, now)) {
     const due = intent.nextFireAt;
     if (due === undefined || intent.schedule === undefined) continue;
+    const schedule = intent.schedule;
+    // `nextFireAt` stays the slot itself; jitter only holds back when it is acted on, so the cadence never drifts.
+    if (Date.parse(due) + jitterOffsetMs(intent.intentId, schedule, due) > Date.parse(now)) continue;
     // A skipping calendar fires the latest time still on time, not the oldest one it slept through.
-    const scheduledAt = "calendar" in intent.schedule && intent.schedule.calendar.misfire === "skip"
-      ? latestOnTime(intent.schedule.calendar, due, now)
-      : due;
-    const next = nextTimerSlot(intent.schedule, due, now);
+    const skipping = "calendar" in schedule && schedule.calendar.misfire === "skip";
+    const scheduledAt = skipping ? latestOnTime(intent.intentId, schedule, due, now) : due;
+    const held = skipping && scheduledAt === undefined ? heldByJitter(intent.intentId, schedule, due, now) : undefined;
+    const next = held ?? nextTimerSlot(schedule, due, now);
     transaction(deps.db, () => {
       if (scheduledAt !== undefined) {
         recordSignalDelivery(deps.db, signalSchema.parse({
