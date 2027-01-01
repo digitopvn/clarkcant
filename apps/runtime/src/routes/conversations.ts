@@ -178,7 +178,7 @@ import { forgetRequest } from "../memory-words.ts";
 import { projectAliasTurn } from "../project-alias-turn.ts";
 import { answerReadmeQuestion, readmeAnswerTurn, readmeImagesTurn } from "../readme-images-turn.ts";
 import { closeLineQuestion } from "../diff-anchor/pointer.ts";
-import { checkPointedLine, lineTurn } from "../diff-anchor/turn.ts";
+import { backgroundLineRefusal, checkPointedLine, lineTurn } from "../diff-anchor/turn.ts";
 import { meantByTurn, type MeantTurn, type TargetMarks } from "../scene-grounding/index.ts";
 import { symbolEditAttempt } from "../symbol-edit-scope.ts";
 import { editAdditionTurn } from "../edit-addition.ts";
@@ -1543,6 +1543,12 @@ async function readSentMessage(
   const slash = parseSlashCommand(text) ?? (input.origin === "person" && !attachedFiles ? sentenceSlashCommand(text) : undefined);
   // A command cannot answer a question about a line of a diff, and closes it.
   if (input.origin === "person" && slash !== undefined) closeLineQuestion(services, conversationId);
+  // A change to the line of an open diff is not taken into the background, with files or without (`diff-anchor/turn.ts`).
+  const inBackground = input.origin === "person" && slash?.command === "background" ? backgroundLineRefusal(services, conversationId, slash.argument) : undefined;
+  if (inBackground !== undefined) {
+    const appended = appendHostReply(services, { conversationId, text: inBackground, at: at() as never });
+    return { kind: "intent", said: inBackground, messageId: appended.messageId };
+  }
   // A bare `/background` has no request to be about the files, so it gets its usage hint like any other command.
   if (slash !== undefined && slash.command === "background" && slash.argument !== "" && attachedFiles) {
     return { kind: "message", attachmentRefs: attachments.refs };

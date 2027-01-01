@@ -26,7 +26,7 @@ function token(): string {
   return parsed.localToken;
 }
 
-const NOTE = /Lệnh không mang theo tệp/u;
+const NOTE = /Các tệp này chưa được gửi/u;
 const FILE = { name: "ghi-chu.md", mimeType: "text/markdown", buffer: Buffer.from("# Ghi chú\nnội dung thử.\n") };
 
 async function openWithFile(page: Page): Promise<void> {

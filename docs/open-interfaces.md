@@ -598,7 +598,8 @@ in [`diff-anchor.ts`](../packages/contracts/src/diff-anchor.ts). The routes are 
   with that reason.
 - A request to change the line that comes with files, attached to a typed message or picked while speaking, is not taken:
   the host says nothing was done, and the files stay in the composer. A whole question about the line sent with files is
-  an ordinary turn.
+  an ordinary turn. A change to the line sent as `/background …`, with files or without, is not taken either: a
+  background run carries only words, so the host says nothing was done.
 
 ### Reading a long conversation
 

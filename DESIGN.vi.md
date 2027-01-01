@@ -1003,7 +1003,8 @@ trong tầm tay.
 - tiếng đúng hay không đó chỉ dành cho điều Clark vừa hỏi: chỉ được nhận khi câu hỏi ấy vẫn là điều mới nhất trong cuộc
   trò chuyện. Bất cứ gì được nói hay ghi vào sau đó, của bất cứ ai, một thẻ câu hỏi được trả lời, hay một lệnh dừng đều
   kết thúc lời chờ, và một từ để dừng không bao giờ là câu trả lời. Chỉ "đúng" mới sửa;
-- yêu cầu sửa dòng không mang theo tệp. Clark nói rõ là chưa làm gì, và tệp vẫn ở ô soạn tin;
+- yêu cầu sửa dòng không mang theo tệp. Clark nói rõ là chưa làm gì, và tệp vẫn ở ô soạn tin. Yêu cầu ấy cũng không
+  chạy nền: `/background` kèm yêu cầu đó được trả lời như vậy;
 - đóng tấm xem thì dòng đang chỉ cũng được quên.
 
 ---

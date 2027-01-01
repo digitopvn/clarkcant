@@ -603,7 +603,9 @@ yêu cầu có dấu `cli-api`, `mcp` hoặc `relay` nhận `403 PERSON_ONLY`.
   ("stop", "cancel", "thôi") không bao giờ là câu trả lời mà vẫn dừng đúng thứ nó vốn dừng. Sau hai phút, "đúng" hay
   "không" đến muộn được host trả lời rằng câu hỏi đã hết hạn. Thay đổi đã khác đi thì bị từ chối kèm lý do.
 - Yêu cầu sửa dòng mà kèm tệp, đính vào tin nhắn gõ hay chọn trong lúc nói, thì không được nhận: host trả lời là chưa làm
-  gì, và tệp vẫn ở ô soạn tin. Một câu hỏi trọn vẹn về dòng đó gửi kèm tệp là một lượt bình thường.
+  gì, và tệp vẫn ở ô soạn tin. Một câu hỏi trọn vẹn về dòng đó gửi kèm tệp là một lượt bình thường. Yêu cầu sửa dòng gửi
+  bằng `/background …`, có tệp hay không, cũng không được nhận: việc chạy nền chỉ mang theo chữ, nên host trả lời là chưa
+  làm gì.
 
 ### Đọc một hội thoại dài
 

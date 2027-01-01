@@ -1022,7 +1022,7 @@ in reach.
   conversation. Anything said or written after it, by anyone, a question card answered, or a stop ends the wait, and a
   word that stops is never an answer. Only a yes makes the change;
 - a request to change the line does not take files with it. Clark says it has done nothing, and the files stay in the
-  composer;
+  composer. Nor does it run in the background: `/background` with such a request is answered the same way;
 - closing the sheet forgets the line.
 
 ---

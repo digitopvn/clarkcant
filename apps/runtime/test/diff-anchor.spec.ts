@@ -284,6 +284,15 @@ describe("pointing at a line of an agent's diff", () => {
     expect(turns).toHaveLength(1);
   });
 
+  it("takes no change to a line as a background request, with files or without", async () => {
+    const { taskId, revision, lineId } = await worked();
+    await point(taskId, revision, lineId("return 2"));
+    await type("/background đổi dòng này thành 50");
+    expect(node.said()).toContain("không chạy nền được");
+    await typeWithFile("/background đổi dòng này theo tệp", await uploaded());
+    expect(turns).toEqual([]);
+  });
+
   it("takes no yes that brings a file", async () => {
     await asking();
     await typeWithFile("đúng", await uploaded());

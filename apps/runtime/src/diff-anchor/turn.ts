@@ -87,6 +87,15 @@ function surrounding(file: PatchFile, line: object): Around[] {
   });
 }
 
+/**
+ * What a `/background` request that asks to change the pointed-at line comes to: nothing is done. A background run
+ * carries only words, so it would not know which line is meant, and no read-back would stand before the change.
+ */
+export function backgroundLineRefusal(services: PointerHost, conversationId: string, request: string): string | undefined {
+  if (heldPointer(services, conversationId) === undefined || !mentionsDiffLine(request) || asksAboutLine(request)) return undefined;
+  return WORDS[preferredAppIntentLocale(services.conductor, services.runtime.identity.ownerPrincipalId)].inBackground;
+}
+
 const NOTHING = { state: "none" as const, targets: [] };
 const say = (words: string): MeantTurn => ({ kind: "say", say: words, marks: NOTHING });
 
@@ -181,6 +190,7 @@ interface Words {
   moved: string;
   expired: string;
   withFiles: string;
+  inBackground: string;
 }
 
 const WORDS: Record<"vi" | "en", Words> = {
@@ -195,6 +205,7 @@ const WORDS: Record<"vi" | "en", Words> = {
     moved: "Dòng được chỉ vừa đổi trong lúc tui đọc, nên tui chưa làm gì. Bạn nói lại giúp tui nhé.",
     expired: "Câu hỏi về dòng đó đã hết hạn nên tui chưa làm gì. Bạn nói lại yêu cầu về dòng này nhé.",
     withFiles: "Tui chưa làm gì: yêu cầu sửa một dòng không gửi kèm tệp được. Tệp vẫn ở ô soạn tin; bạn bỏ tệp ra rồi nói lại yêu cầu nhé. Nếu ý bạn là một dòng trong tệp thì đóng diff trước.",
+    inBackground: "Tui chưa làm gì: yêu cầu sửa một dòng không chạy nền được. Bạn nói lại yêu cầu mà không gõ /background nhé. Nếu ý bạn không phải dòng trong diff thì đóng diff trước.",
   },
   en: {
     understood: (line, text, sentence) =>
@@ -207,5 +218,6 @@ const WORDS: Record<"vi" | "en", Words> = {
     moved: "The line you were pointing at changed while I was reading, so I have not done anything. Please say it again.",
     expired: "That question about the line has expired, so I have not done anything. Please say the request about this line again.",
     withFiles: "I have not done anything: a request to change a line cannot come with files. Your files are still in the composer; take them off and say the request again. If you mean a line in one of the files, close the diff first.",
+    inBackground: "I have not done anything: a request to change a line cannot run in the background. Say the request again without /background. If you do not mean a line of this diff, close the diff first.",
   },
 };
