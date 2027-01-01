@@ -2842,6 +2842,18 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 70,
+    name: "work_run_max_tokens",
+    // A column an older build never reads: it runs an interrupted request again under its own default budget.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- The token limit a background request was given, so running it again after an interruption keeps it.
+        ALTER TABLE work_runs ADD COLUMN max_tokens INTEGER;
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

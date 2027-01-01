@@ -1,12 +1,13 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { nowInstant } from "@clarkcant/contracts";
 import { createConversation, getWorkRun, recordWorkRun, type WorkRunRecord } from "@clarkcant/storage";
 
 import { recoverNodeTasks } from "../src/bootstrap/work-bootstrap.ts";
+import { retryBackgroundWork, startBackgroundWork } from "../src/routes/conversations.ts";
 import { handleRequest, type GatewayDeps, type GatewayRequest } from "../src/gateway.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { createWorkJournal } from "../src/work-journal.ts";
@@ -234,5 +235,56 @@ describe("what is running, and stopping one piece of it", () => {
       status: 409, body: { code: "WORK_STOP_FAILED", workId: "unavailable" },
     });
     await nodeWork().drain(1_000);
+  });
+});
+
+describe("the token limit of a request that was interrupted", () => {
+  let previous: WorkSupervisor;
+
+  beforeEach(() => {
+    previous = nodeWork();
+  });
+
+  afterEach(async () => {
+    await nodeWork().drain(1_000);
+    configureNodeWork(previous);
+  });
+
+  /** A node with a journalled supervisor and a model that records the limit each run was given. */
+  function wire(boot: string, given: (number | undefined)[]): void {
+    const journal = createWorkJournal({ db: services.runtime.db, nodeId: services.runtime.identity.nodeId, nodeBootId: boot });
+    configureNodeWork(createWorkSupervisor({ backgroundLimit: () => 2, journal }));
+    services.turnControl = {
+      runInBackground: async (input: { maxTokens?: number }) => {
+        given.push(input.maxTokens);
+        return "";
+      },
+    } as unknown as NonNullable<NodeServices["turnControl"]>;
+  }
+
+  it("is kept for the run after a restart and for a run the person asks for again", async () => {
+    const { identity } = services.runtime;
+    createConversation(services.runtime.db, { conversationId: "conv_budget", homeNodeId: identity.nodeId, at: nowInstant() });
+    const owner = { principalId: identity.ownerPrincipalId, kind: "user", nodeId: identity.nodeId } as never;
+    // The run a node was in when it went away.
+    createWorkJournal({ db: services.runtime.db, nodeId: identity.nodeId, nodeBootId: "boot_before" }).opened({
+      workId: "bg-budget", kind: "background", conversationId: "conv_budget", title: "t", requestText: "read it",
+      maxTokens: 5_000, state: "running", effectful: false, attempt: 0, startedAt: nowInstant(),
+    });
+    const given: (number | undefined)[] = [];
+    wire("boot_after", given);
+    expect(recoverNodeTasks(services, "boot_after")).toMatchObject({ rerun: 1 });
+    await vi.waitFor(() => expect(getWorkRun(services.runtime.db, "bg-budget")?.state).not.toBe("running"));
+    expect(given).toEqual([5_000]);
+    expect(getWorkRun(services.runtime.db, "bg-budget")?.maxTokens).toBe(5_000);
+
+    services.runtime.db.prepare("UPDATE work_runs SET state = 'failed' WHERE work_id = ?").run("bg-budget");
+    const again = retryBackgroundWork(services, owner, nowInstant, "bg-budget");
+    if (!again.ok) throw new Error(again.message);
+    await vi.waitFor(() => expect(given).toEqual([5_000, 5_000]));
+
+    const fresh = startBackgroundWork(services, owner, nowInstant, "conv_budget", "another", { maxTokens: 900 });
+    if ("refusal" in fresh) throw new Error(fresh.refusal);
+    expect(getWorkRun(services.runtime.db, fresh.sessionId)?.maxTokens).toBe(900);
   });
 });

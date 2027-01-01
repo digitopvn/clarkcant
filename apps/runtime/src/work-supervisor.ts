@@ -97,6 +97,7 @@ export interface WorkJournal {
     conversationId: string;
     title: string;
     requestText?: string;
+    maxTokens?: number;
     state: "queued" | "running";
     attempt: number;
     effectful: boolean;
@@ -113,6 +114,8 @@ export interface BackgroundSubmission {
   title: string;
   /** Saved for automatic recovery and manual retry. Omit when the work requires a fresh request. */
   requestText?: string;
+  /** The token limit the request was given, saved beside it so a run of it again keeps the limit. */
+  maxTokens?: number;
   /** Re-runs after a restart so far. Zero for new work. */
   attempt?: number;
   /** Which execution backend owns the run. The Pi coding-agent one when not given. */
@@ -366,6 +369,7 @@ export function createWorkSupervisor(
           conversationId: input.conversationId,
           title,
           ...(input.requestText === undefined ? {} : { requestText: input.requestText }),
+          ...(input.maxTokens === undefined ? {} : { maxTokens: input.maxTokens }),
           state: "queued",
           attempt: input.attempt ?? 0,
           // Background work is read-only. Recovery also requires a saved request.
