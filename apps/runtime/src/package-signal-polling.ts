@@ -29,6 +29,9 @@ import { isPrivateAddress, type SiteLookup } from "./task-browser.ts";
  * restart goes on from there, and the intake records an event once however often it is listed. A source nothing listens
  * to starts from a new baseline when it is listened to again.
  *
+ * One pass records only so many of a source's new events. The others are kept and recorded in the passes that follow,
+ * before the source is asked again, so none is lost when it stops listing them.
+ *
  * Why a try failed is said in the node's own words only: an error from the network or the HTTP client can repeat the
  * request, and the request carries the person's key.
  */
@@ -36,6 +39,10 @@ import { isPrivateAddress, type SiteLookup } from "./task-browser.ts";
 const MAX_ANSWER_BYTES = 1024 * 1024;
 /** Ids kept beyond those of the last answer, so an answer that shrinks and grows again replays nothing. */
 const REMEMBERED_IDS = 5_000;
+/** The most new signals one pass records for a source. The rest wait their turn, kept with the ids. */
+const SIGNALS_PER_PASS = 20;
+/** How soon a source with signals still waiting is looked at again. Nothing is asked of it then. */
+const BACKLOG_PAUSE_MS = 60_000;
 /** What an HTTP header value may hold. */
 const HEADER_VALUE = /^[\t\x20-\x7e\x80-\xff]*$/u;
 const TIMEOUT_MS = 30_000;
@@ -59,11 +66,16 @@ interface PinnedAddress {
   family: number;
 }
 
-/** A GET whose connection goes to the checked address, whatever the name says by then. Follows no redirect. */
-function pinnedFetch(pinned: PinnedAddress): typeof globalThis.fetch {
+const connecting = { autoSelectFamily: true };
+
+/**
+ * A GET whose connection goes to one of the checked addresses, whatever the name says by then, trying the next when one
+ * does not answer. Follows no redirect and shares no connection with other code.
+ */
+export function pinnedFetch(pinned: readonly PinnedAddress[]): typeof globalThis.fetch {
   const lookup: LookupFunction = (_hostname, options, callback) => {
-    if (options.all === true) callback(null, [pinned]);
-    else callback(null, pinned.address, pinned.family);
+    if (options.all === true) callback(null, [...pinned]);
+    else callback(null, pinned[0]!.address, pinned[0]!.family);
   };
   return (input, init) =>
     new Promise<Response>((resolve, reject) => {
@@ -71,7 +83,15 @@ function pinnedFetch(pinned: PinnedAddress): typeof globalThis.fetch {
       const send = url.protocol === "https:" ? httpsRequest : httpRequest;
       const request = send(
         url,
-        { headers: init?.headers as Record<string, string>, lookup, ...(init?.signal ? { signal: init.signal } : {}) },
+        {
+          headers: init?.headers as Record<string, string>,
+          lookup,
+          // Tries each address in turn. A socket option the request passes on, which its type does not list.
+          ...connecting,
+          // A pool keyed by host alone could hand back a connection opened without this check.
+          agent: false,
+          ...(init?.signal ? { signal: init.signal } : {}),
+        },
         (response) => {
           const status = response.statusCode ?? 502;
           if (status >= 300) {
@@ -113,27 +133,26 @@ export function createPackageSignalPolling(
   const later = (at: Instant, ms: number): Instant => new Date(Date.parse(at) + ms).toISOString() as Instant;
 
   /**
-   * The address to connect to: looked up once, every answer checked, and the connection made to that one, so a name
+   * The addresses to connect to: looked up once, every answer checked, and the connection made to one of those, so a name
    * cannot point at this machine or a private network, or be moved there between the check and the request.
    */
-  async function allowedAddress(url: URL): Promise<PinnedAddress | undefined> {
+  async function allowedAddresses(url: URL): Promise<readonly PinnedAddress[] | undefined> {
     if (egressAllowsPrivateNetwork(env)) return undefined;
     const host = url.hostname.replace(/^\[|\]$/gu, "").replace(/\.$/u, "");
     if (isPrivateNetworkHost(url) || isPrivateAddress(host)) throw new PollError({ kind: "private-address" });
     const literal = isIP(host);
     const addresses = literal === 0 ? await lookup(host).catch(() => []) : [{ address: host, family: literal }];
-    const [first] = addresses;
-    if (first === undefined) throw new PollError({ kind: "network" });
+    if (addresses.length === 0) throw new PollError({ kind: "network" });
     if (addresses.some((entry) => isPrivateAddress(entry.address))) throw new PollError({ kind: "private-address" });
-    return first;
+    return addresses;
   }
 
   /** Where to ask and with what, or nothing while a key it needs is not there. Throws only `PollError`. */
   async function ask(source: PackageSignalSource): Promise<unknown> {
     const poll = source.document.poll!;
     const url = new URL(poll.url);
-    const address = await allowedAddress(url);
-    const doFetch = options.fetch ?? (address === undefined ? globalThis.fetch : pinnedFetch(address));
+    const addresses = await allowedAddresses(url);
+    const doFetch = options.fetch ?? (addresses === undefined ? globalThis.fetch : pinnedFetch(addresses));
     const get = async (headers: Record<string, string>): Promise<unknown> => {
       if (Object.values(headers).some((value) => !HEADER_VALUE.test(value))) throw new PollError({ kind: "bad-key" });
       const signal = AbortSignal.timeout(TIMEOUT_MS);
@@ -176,11 +195,16 @@ export function createPackageSignalPolling(
     return value;
   }
 
-  /** The ids seen so far, as kept: the last answer's first. Absent before the first one. */
-  const seenIn = (state: SignalPollState | undefined): Set<string> | undefined => {
-    if (state?.cursor === undefined) return undefined;
-    return new Set(JSON.parse(state.cursor) as string[]);
-  };
+  type Found = Parameters<typeof ingestSignal>[1];
+  /** What is kept between passes: the ids seen, the new events not recorded yet, and when the source is next asked. */
+  interface Cursor {
+    ids: string[];
+    waiting: Found[];
+    askAt: Instant;
+  }
+
+  const cursorIn = (state: SignalPollState | undefined): Cursor | undefined =>
+    state?.cursor === undefined ? undefined : (JSON.parse(state.cursor) as Cursor);
 
   /** Every id of this answer, then the newest of those seen before, up to the bound. */
   function remembered(seen: ReadonlySet<string>, before: ReadonlySet<string> | undefined): string[] {
@@ -188,15 +212,39 @@ export function createPackageSignalPolling(
     return [...seen, ...older.slice(0, Math.max(0, REMEMBERED_IDS - seen.size))];
   }
 
+  /** Record as many as one pass may, then keep the rest. */
+  function record(sourceKey: string, { ids, waiting, askAt }: Cursor): number {
+    const intake = { db, nodeId: identity.nodeId, now, newId: services.conductor.newId };
+    let recorded = 0;
+    for (const signal of waiting.slice(0, SIGNALS_PER_PASS)) {
+      const ingested = ingestSignal(intake, signal);
+      if (ingested.ok && ingested.created) recorded += 1;
+    }
+    const left = waiting.slice(SIGNALS_PER_PASS);
+    // After the signals: a node that stops in between records the same ones again, and each is already recorded.
+    const at = now();
+    const soon = later(at, BACKLOG_PAUSE_MS);
+    putSignalPollState(db, {
+      sourceKey,
+      cursor: JSON.stringify({ ids, waiting: left, askAt } satisfies Cursor),
+      nextPollAt: left.length > 0 ? soon : askAt > at ? askAt : at,
+      failures: 0,
+      updatedAt: at,
+    });
+    return recorded;
+  }
+
   async function pollOne(source: PackageSignalSource, sourceKey: string, state: SignalPollState | undefined): Promise<number> {
+    const held = cursorIn(state);
+    // What an earlier answer listed is recorded before the source is asked for more.
+    if (held !== undefined && held.waiting.length > 0) return record(sourceKey, held);
     const answer = await ask(source);
     if (answer === undefined) return 0;
     const items = listed(answer, source.document.poll?.items);
     const adapter = createDeclaredAdapter(source, now);
-    const before = seenIn(state);
+    const before = held === undefined ? undefined : new Set(held.ids);
     const seen = new Set<string>();
-    let recorded = 0;
-    const intake = { db, nodeId: identity.nodeId, now, newId: services.conductor.newId };
+    const fresh: Found[] = [];
     // Oldest first when the source lists newest first makes no difference to the intake: each is its own signal.
     for (const item of items) {
       const normalized = adapter.normalize({ headers: {}, rawBody: Buffer.from(JSON.stringify(item), "utf8") }, { selfLogins: [], now });
@@ -206,19 +254,10 @@ export function createPackageSignalPolling(
       const again = seen.has(id);
       seen.add(id);
       if (again || before === undefined || before.has(id)) continue;
-      const ingested = ingestSignal(intake, normalized.signal);
-      if (ingested.ok && ingested.created) recorded += 1;
+      fresh.push(normalized.signal);
     }
-    // After the signals: a node that stops in between lists the same events again, and each is already recorded.
-    const at = now();
-    putSignalPollState(db, {
-      sourceKey,
-      cursor: JSON.stringify(remembered(seen, before)),
-      nextPollAt: later(at, (source.document.poll?.intervalSeconds ?? 300) * 1000),
-      failures: 0,
-      updatedAt: at,
-    });
-    return recorded;
+    const askAt = later(now(), (source.document.poll?.intervalSeconds ?? 300) * 1000);
+    return record(sourceKey, { ids: remembered(seen, before), waiting: fresh, askAt });
   }
 
   function failed(source: PackageSignalSource, sourceKey: string, state: SignalPollState | undefined, cause: unknown, conversationId: string): void {

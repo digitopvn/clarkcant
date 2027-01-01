@@ -1,6 +1,6 @@
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 
-import { GapChoices, StandingPermissions, shownFacts, type GapChoice, type InstallFacts } from "./gap-choices.tsx";
+import { GapChoices, StandingPermissions, installTitle, shownFacts, type GapChoice, type InstallFacts } from "./gap-choices.tsx";
 import type {
   ApprovalStanding,
   EffectReconcileResponse,
@@ -1311,7 +1311,7 @@ export function InboxPanel({
                           item.kind === "question" || item.kind === "credential-request"
                             ? item.prompt
                             : item.kind === "install-approval"
-                              ? t("inbox.install.title").replace("{name}", item.displayName).replace("{version}", item.version)
+                              ? installTitle(t, shownFacts(item, gapChoices[item.approvalId]))
                               : item.description,
                         )}
                         className="cc-card cc-inbox-item"
@@ -1414,7 +1414,7 @@ export function InboxPanel({
                           {item.kind === "install-approval" && ((shown: InstallFacts) => (
                             <>
                               <span className="cc-card-title">
-                                {t("inbox.install.title").replace("{name}", item.displayName).replace("{version}", item.version)}
+                                {installTitle(t, shown)}
                               </span>
                               {/* Why Clark asked: its own sentence, quoted and attributed, never the node's word about the package. */}
                               {item.gapRequest === undefined ? null : (

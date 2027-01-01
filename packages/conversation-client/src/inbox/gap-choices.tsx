@@ -18,8 +18,13 @@ type InstallItem = Extract<WaitingItem, { kind: "install-approval" }>;
 type GapRequest = NonNullable<InstallItem["gapRequest"]>;
 export type InstallFacts = Pick<
   InstallItem,
-  "permissions" | "reach" | "riskTier" | "directorySource" | "reachChange" | "unreadFields" | "notLoaded" | "eventSources" | "eventSourcesUnnamed"
+  "displayName" | "version" | "permissions" | "reach" | "riskTier" | "directorySource" | "reachChange" | "unreadFields" | "notLoaded" | "eventSources" | "eventSourcesUnnamed"
 >;
+
+/** The card's title, naming what a yes would install. */
+export function installTitle(t: ReturnType<typeof useT>, shown: InstallFacts): string {
+  return t("inbox.install.title").replace("{name}", shown.displayName).replace("{version}", shown.version);
+}
 
 /** What the card says about the package a yes would install: the choice selected for a gap question, or the item itself. */
 export function shownFacts(item: InstallItem, choice: GapChoice | undefined): InstallFacts {

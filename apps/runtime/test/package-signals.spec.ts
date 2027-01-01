@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { createPackageSignalPolling } from "../src/package-signal-polling.ts";
+import { createPackageSignalPolling, pinnedFetch } from "../src/package-signal-polling.ts";
 import { createHmac } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -551,9 +551,40 @@ describe("what the poller will not do", () => {
     items = [event("old")];
     expect(await pass()).toBe(0);
     items = [...Array.from({ length: 100 }, (_, index) => event(`n${String(index)}`)), event("old")];
-    expect(await pass()).toBe(100);
+    let recorded = 0;
+    for (let round = 0; round < 5; round += 1) recorded += await pass();
+    expect(recorded).toBe(100);
     items = [...items, event("last")];
     expect(await pass()).toBe(1);
+  });
+
+  it("records only so many in a pass, and the rest even after the source stops listing them", async () => {
+    await watch(origin);
+    await pass();
+    items = Array.from({ length: 45 }, (_, index) => event(`n${String(index)}`));
+    expect(await pass()).toBe(20);
+    expect(signals()).toHaveLength(20);
+    items = [];
+    const before = asked;
+    expect(await pass()).toBe(20);
+    expect(await pass()).toBe(5);
+    // The waiting ones are recorded without asking again.
+    expect(asked).toBe(before);
+    expect(await pass()).toBe(0);
+    expect(asked).toBe(before + 1);
+    expect(signals()).toHaveLength(45);
+  });
+
+  it("tries the next checked address when one does not answer, on a connection of its own", async () => {
+    const port = (server.address() as AddressInfo).port;
+    const fetcher = pinnedFetch([{ address: "127.0.0.2", family: 4 }, { address: "127.0.0.1", family: 4 }]);
+    const sockets: number[] = [];
+    server.on("connection", () => sockets.push(1));
+    for (let time = 0; time < 2; time += 1) {
+      const response = await fetcher(`http://feed.test:${String(port)}/alerts`, { headers: {} });
+      expect(await response.json()).toEqual({ items });
+    }
+    expect(sockets).toHaveLength(2);
   });
 
   it("starts over after nothing listened, instead of raising what happened meanwhile", async () => {
