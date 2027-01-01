@@ -1,9 +1,9 @@
-import type { CapabilityRef } from "@clarkcant/contracts";
+import type { CapabilityRef, TaskRecord } from "@clarkcant/contracts";
 import { listTasksWaitingOnCapability } from "@clarkcant/storage";
 
-import { canRunHere, waiterRunner } from "./automation.ts";
+import { canRunHere, parkedTooLong, waiterRunner } from "./automation.ts";
 import type { ConductorDeps } from "./conductor.ts";
-import { advanceResolving, applyTaskEvent } from "./task-service.ts";
+import { advanceResolving, applyTaskEvent, cancelTask } from "./task-service.ts";
 
 export interface ResumedTask {
   taskId: string;
@@ -26,11 +26,15 @@ export interface ResumedTask {
  * only on this node's own capability: it runs here or not at all.
  *
  * `onResume` is called before the runner starts, so what it says reaches the conversation ahead of the run's report.
+ * A task that has been parked for more than a day is closed instead of run, and handed to `onSkip`, unless it is the
+ * one the person just answered a question for (`asked`).
+ *
  * A node with no runner moves nothing: a task dispatched to nobody would sit there claiming to run.
  */
 export function resumeCapabilityWaiters(
   deps: ConductorDeps,
   onResume?: (task: ResumedTask) => void,
+  options: { asked?: string | undefined; onSkip?: (task: TaskRecord) => void } = {},
 ): ResumedTask[] {
   const runTask = deps.runTask;
   if (runTask === undefined) return [];
@@ -46,6 +50,10 @@ export function resumeCapabilityWaiters(
           : undefined
         : waiterRunner(deps, task, capabilityRef);
     if (chosen === undefined) continue;
+    if (task.taskId !== options.asked && parkedTooLong(task, deps.now())) {
+      if (cancelTask(deps, task.taskId).ok) options.onSkip?.(task);
+      continue;
+    }
     if (!applyTaskEvent(deps, task.taskId, "capability.ready").ok) continue;
     if (!applyTaskEvent(deps, task.taskId, "resolve.start").ok) continue;
     if (!advanceResolving(deps, task.taskId, { kind: "ready", executionNodeId: chosen.executionNodeId }).ok) continue;

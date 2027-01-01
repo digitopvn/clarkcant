@@ -192,7 +192,7 @@ export const persistentIntentSchema = z
   .strict();
 export type PersistentIntent = z.infer<typeof persistentIntentSchema>;
 
-export const intentRunStateSchema = z.enum(["pending", "started", "reminded", "failed"]);
+export const intentRunStateSchema = z.enum(["pending", "started", "reminded", "failed", "skipped"]);
 export type IntentRunState = z.infer<typeof intentRunStateSchema>;
 
 /** One intent answering one signal. There is never a second: (intent, signal) is unique. */

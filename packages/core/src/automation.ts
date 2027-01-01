@@ -319,7 +319,8 @@ export function fireDueTimers(deps: TaskServiceDeps): { fired: string[] } {
     // A skipping calendar fires the latest time still on time, not the oldest one it slept through.
     const skipping = "calendar" in schedule && schedule.calendar.misfire === "skip";
     const scheduledAt = skipping ? latestOnTime(intent.intentId, schedule, due, now) : due;
-    const held = skipping && scheduledAt === undefined ? heldByJitter(intent.intentId, schedule, due, now) : undefined;
+    // Looked for after the slot being fired too: a later one that has arrived and is still held back is not missed.
+    const held = skipping ? heldByJitter(intent.intentId, schedule, scheduledAt ?? due, now) : undefined;
     const next = held ?? nextTimerSlot(schedule, due, now);
     transaction(deps.db, () => {
       if (scheduledAt !== undefined) {
@@ -348,6 +349,8 @@ export function fireDueTimers(deps: TaskServiceDeps): { fired: string[] } {
  * ------------------------------------------------------------------ */
 
 export type PreparedRun =
+  /** Closed with the rest of a routine's parked backlog; the caller was told how many through `onBacklogClosed`. */
+  | { kind: "closed"; run: IntentRun }
   | { kind: "remind"; run: IntentRun; intent: PersistentIntent; message: string }
   | { kind: "dispatch"; run: IntentRun; intent: PersistentIntent; taskId: string; capabilityRef: CapabilityRef; executionNodeId: string }
   /**
@@ -490,6 +493,8 @@ export function prepareIntentRun(
      * timer attempt it admits one run and never changes registry readiness.
      */
     builtInWorkerAttempt?: (capabilityRef: CapabilityRef) => boolean;
+    /** Parked runs of this routine that were closed without being run, once for the whole batch. */
+    onBacklogClosed?: (intent: PersistentIntent, count: number) => void;
   } = {},
 ): PreparedRun {
   const intent = getPersistentIntent(deps.db, run.intentId);
@@ -574,6 +579,9 @@ export function prepareIntentRun(
   // Parked on a capability that has since become usable — a worker that finished loading after the node started, most
   // often — goes back to be resolved again, rather than waiting for something that already happened.
   if (task.state === "waiting_capability" && choose(task) !== undefined) {
+    const closed = closeParkedBacklog(deps, intent.intentId);
+    if (closed.size > 0) context.onBacklogClosed?.(intent, closed.size);
+    if (closed.has(run.runId)) return { kind: "closed", run };
     const ready = applyTaskEvent(deps, task.taskId, "capability.ready");
     if (ready.ok) task = ready.task;
   }
@@ -655,6 +663,36 @@ export function prepareIntentRun(
   return { kind: "already-started", run, intent, taskId: task.taskId };
 }
 
+/** How long parked work may wait and still be run once something can run it. */
+export const PARKED_WORK_MAX_AGE_MS = 24 * 60 * 60_000;
+
+/** Whether a parked task has waited too long to be run without being asked for again. */
+export function parkedTooLong(task: Pick<TaskRecord, "updatedAt">, now: Instant): boolean {
+  return Date.parse(now) - Date.parse(task.updatedAt) > PARKED_WORK_MAX_AGE_MS;
+}
+
+/**
+ * Close the parked runs of one routine that are not to be run now that it can run: all but the newest, and the newest
+ * too when it parked more than a day ago. Their tasks are cancelled and the runs marked skipped, never failed.
+ */
+function closeParkedBacklog(deps: TaskServiceDeps, intentId: string): Set<string> {
+  const parked = pendingIntentRuns(deps.db).flatMap((run) => {
+    if (run.intentId !== intentId) return [];
+    const task = getTask(deps.db, run.taskId);
+    return task?.state === "waiting_capability" ? [{ run, task }] : [];
+  });
+  const newest = parked.at(-1);
+  const kept = newest !== undefined && !parkedTooLong(newest.task, deps.now()) ? newest.run.runId : undefined;
+  const closed = new Set<string>();
+  for (const { run, task } of parked) {
+    if (run.runId === kept) continue;
+    cancelTask(deps, task.taskId);
+    setIntentRunState(deps.db, run.runId, "skipped", deps.now(), "skipped: it had been waiting for something to run it");
+    closed.add(run.runId);
+  }
+  return closed;
+}
+
 /** Runs recorded and not yet started, oldest first: what a node resumes after it stopped between the two. */
 export function pendingRuns(deps: Pick<TaskServiceDeps, "db">): IntentRun[] {
   return pendingIntentRuns(deps.db);
@@ -663,7 +701,7 @@ export function pendingRuns(deps: Pick<TaskServiceDeps, "db">): IntentRun[] {
 export function settleIntentRun(
   deps: TaskServiceDeps,
   runId: string,
-  state: "started" | "reminded" | "failed",
+  state: "started" | "reminded" | "failed" | "skipped",
   reason?: string,
 ): void {
   setIntentRunState(deps.db, runId, state, deps.now(), reason);

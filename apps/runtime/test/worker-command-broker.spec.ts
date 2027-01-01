@@ -233,6 +233,16 @@ describe("whose intent a background command carries", () => {
     expect(runs).toEqual([]);
   });
 
+  it("does not push for a routine given only local changes, even where a rule lets pushes run", async () => {
+    const { broker, runs } = makeBroker({
+      policy: { mode: "guarded", rules: [{ effectCategory: "external-write", decision: "execute" }] },
+      intent: { kind: "persistent", allowedCategories: ["local-write"] },
+    });
+    const reply = await broker({ command: "git push origin HEAD" });
+    expect(reply.kind).toBe("refused");
+    expect(runs).toEqual([]);
+  });
+
   it("does not push for the node's own work", async () => {
     const { broker, runs } = makeBroker({ policy: { mode: "autonomous" }, intent: { kind: "system" } });
     expect((await broker({ command: "git push origin HEAD" })).kind).toBe("refused");

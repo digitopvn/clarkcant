@@ -8,10 +8,12 @@ import { DEFAULT_EXECUTION_POLICY_CONFIG, type CapabilityDescriptor, type Effect
 import {
   advanceResolving,
   applyTaskEvent,
+  clearEmergencyStop,
   createTask,
   EXECUTION_POLICY_PREFERENCE_KEY,
   getCapability,
   registerCapability,
+  requestEmergencyStop,
   updateReadiness,
   writeRegisteredPreference,
 } from "@clarkcant/core";
@@ -46,6 +48,7 @@ let calls: { ref: string; args: Record<string, unknown> }[];
 let briefs: WorkerProcessOptions["brief"][];
 let settled: { outcome: string; message: string }[];
 let conversationId: string;
+let clock: Instant;
 const made: string[] = [];
 
 const host = {
@@ -113,6 +116,7 @@ function withDispatcher(
 }
 
 beforeEach(() => {
+  clock = AT;
   dir = mkdtempSync(join(tmpdir(), "cc-folderless-"));
   services = bootNodeServices({ dataDir: dir, label: "folderless node" });
   calls = [];
@@ -126,7 +130,7 @@ beforeEach(() => {
   registerCapability(registry, descriptor("project.file.read@1", "read"));
   registerCapability(registry, descriptor(LIST, "read"));
   registerCapability(registry, descriptor(SEND, "communication"));
-  service = startAutomationService(services, { intervalMs: 3_600_000, now: () => AT });
+  service = startAutomationService(services, { intervalMs: 3_600_000, now: () => clock });
   services.automation = service;
 });
 
@@ -378,5 +382,181 @@ describe("a routine with capabilities and no folder", () => {
     expect(calls).toEqual([{ ref: SEND, args: {} }]);
     const effects = allRows<{ state: string }>(services.runtime.db, "SELECT state FROM effects");
     expect(effects).toEqual([{ state: "confirmed" }]);
+  }, 30_000);
+});
+
+describe("work that parked while nothing could run it", () => {
+  const registry = () => ({ db: services.runtime.db, nodeId: services.runtime.identity.nodeId });
+  const later = (minutes: number): Instant => new Date(Date.parse(AT) + minutes * 60_000).toISOString() as Instant;
+
+  /** One occurrence of the routine, matched and looked at now. */
+  async function occur(key: string): Promise<void> {
+    const { ingestSignal } = await import("@clarkcant/core");
+    ingestSignal(
+      { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: () => clock, newId: services.conductor.newId },
+      {
+        source: { kind: "external", provider: "webhook", sourceId: "webhook:notes" },
+        topic: "webhook.notes.changed",
+        subject: { type: "note", id: key, refs: {} },
+        payload: {},
+        occurredAt: clock,
+        dedupeKey: key,
+      },
+    );
+    service?.tick();
+  }
+
+  /** The node as it boots, with no model yet: the routine's runs park. */
+  async function parkedRoutine(occurrences: number): Promise<void> {
+    updateReadiness(registry(), {
+      ref: "project.file.read@1" as CapabilityDescriptor["ref"],
+      executionNodeId: services.runtime.identity.nodeId,
+      change: { installed: false, loaded: false, authenticated: false, authorized: false, healthy: false },
+      at: AT,
+    });
+    await services.loadProjectWorkPack({ timeoutMs: 20_000 });
+    withDispatcher({ name: "capability_1", params: {} }, "no-model");
+    await create({ ...routine, capabilities: [LIST] });
+    for (let n = 0; n < occurrences; n += 1) {
+      clock = later(n);
+      await occur(`note-${String(n)}`);
+    }
+    expect(taskStates()).toEqual(Array<string>(occurrences).fill("waiting_capability"));
+  }
+
+  const rows = (sql: string): Record<string, string>[] => allRows<Record<string, string>>(services.runtime.db, sql);
+  const taskStates = (): string[] => rows("SELECT t.state FROM intent_runs r JOIN tasks t ON t.task_id = r.task_id ORDER BY r.rowid").map((row) => row.state!);
+  const runStates = (): string[] => rows("SELECT state FROM intent_runs ORDER BY rowid").map((row) => row.state!);
+  const skippedNotices = (): number => rows("SELECT * FROM notifications").filter((row) => JSON.stringify(row).includes("closed without running")).length;
+
+  function speakEnglish(): void {
+    writeRegisteredPreference(
+      { db: services.runtime.db, now: () => AT },
+      { principalId: services.runtime.identity.ownerPrincipalId, key: "experience.language", value: "en", source: "user" },
+    );
+  }
+
+  async function modelArrives(): Promise<void> {
+    withDispatcher({ name: "capability_1", params: {} }, "with-model");
+    service?.tick();
+    service?.tick();
+    const deadline = Date.now() + 20_000;
+    while (settled.length === 0 && taskStates().some((state) => state !== "cancelled") && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+
+  it("runs only the newest occurrence and closes the others as skipped, said once", async () => {
+    speakEnglish();
+    await parkedRoutine(3);
+    clock = later(60);
+    await modelArrives();
+
+    expect(briefs).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+    expect(taskStates()).toEqual(["cancelled", "cancelled", "succeeded"]);
+    expect(runStates()).toEqual(["skipped", "skipped", "started"]);
+    service?.tick();
+    expect(skippedNotices()).toBe(1);
+  }, 30_000);
+
+  it("runs nothing that parked more than a day ago", async () => {
+    speakEnglish();
+    await parkedRoutine(2);
+    clock = later(25 * 60);
+    await modelArrives();
+
+    expect(briefs).toEqual([]);
+    expect(runStates()).toEqual(["skipped", "skipped"]);
+    expect(taskStates()).toEqual(["cancelled", "cancelled"]);
+    expect(skippedNotices()).toBe(1);
+  }, 30_000);
+
+  it("stays parked under an emergency stop, and goes on once it is lifted", async () => {
+    await parkedRoutine(1);
+    const latch = { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: () => AT, newId: services.conductor.newId };
+    requestEmergencyStop(latch, { scope: "all", reason: "stop" });
+    await modelArrives();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(taskStates()).toEqual(["waiting_capability"]);
+    expect(runStates()).toEqual(["pending"]);
+    expect(settled).toEqual([]);
+
+    clearEmergencyStop(latch);
+    await modelArrives();
+    expect(settled[0]?.outcome).toBe("succeeded");
+  }, 60_000);
+
+  function parkedTask(at: Instant): string {
+    registerCapability(registry(), descriptor(LIST, "read"));
+    updateReadiness(registry(), {
+      ref: LIST as CapabilityDescriptor["ref"],
+      executionNodeId: services.runtime.identity.nodeId,
+      change: { healthy: false },
+      at: AT,
+    });
+    const deps = { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: () => at, newId: services.conductor.newId };
+    const task = createTask(deps, {
+      conversationId: conversationId as never,
+      goal: "post the notes",
+      principal: { principalId: services.runtime.identity.ownerPrincipalId, kind: "user", nodeId: services.runtime.identity.nodeId as never },
+    });
+    applyTaskEvent(deps, task.taskId, "resolve.start");
+    advanceResolving(deps, task.taskId, { kind: "needs-capability", capabilityRef: "project.code.change@1" as never });
+    return task.taskId;
+  }
+
+  /** The capability the task waits for, now usable here. */
+  function arrives(): string[] {
+    registerCapability(registry(), descriptor("project.code.change@1", "local-write"));
+    const started: string[] = [];
+    services.conductor.runTask = (input) => void started.push(input.taskId);
+    return started;
+  }
+
+  it("keeps a person's parked task waiting under an emergency stop", () => {
+    const taskId = parkedTask(services.conductor.now());
+    const started = arrives();
+    const latch = { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: () => AT, newId: services.conductor.newId };
+    requestEmergencyStop(latch, { scope: "all", reason: "stop" });
+
+    expect(resumeTasksWaitingOnCapability(services)).toEqual([]);
+    expect(getTask(services.runtime.db, taskId)?.state).toBe("waiting_capability");
+
+    clearEmergencyStop(latch);
+    resumeTasksWaitingOnCapability(services);
+    expect(started).toEqual([taskId]);
+  });
+
+  it("closes a person's task that waited more than a day, unless they just answered for it", () => {
+    speakEnglish();
+    const old = parkedTask("2026-01-01T00:00:00.000Z" as Instant);
+    const answered = parkedTask("2026-01-01T00:00:00.000Z" as Instant);
+    const started = arrives();
+
+    resumeTasksWaitingOnCapability(services, { asked: answered });
+
+    expect(started).toEqual([answered]);
+    expect(getTask(services.runtime.db, old)?.state).toBe("cancelled");
+    expect(skippedNotices()).toBe(1);
+  });
+
+  it("refuses a routine's send it was not given, even where a rule lets sends run", async () => {
+    writeRegisteredPreference(
+      { db: services.runtime.db, now: () => AT },
+      {
+        principalId: services.runtime.identity.ownerPrincipalId,
+        key: EXECUTION_POLICY_PREFERENCE_KEY,
+        value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, mode: "guarded", rules: [{ effectCategory: "communication", decision: "execute" }] },
+        source: "user",
+      },
+    );
+    withDispatcher({ name: "capability_1", params: {} });
+    await create({ ...routine, capabilities: [SEND] });
+    await fire();
+
+    expect(briefs).toHaveLength(1);
+    expect(calls).toEqual([]);
   }, 30_000);
 });

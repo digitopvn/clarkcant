@@ -210,7 +210,7 @@ describe("installing again after the package stopped running", () => {
     // reports), 46 (the login a report was sent as), 47 (local alias ownership), 48 (workspace scenes), 49 (signed-
     // in browsers), 50 (picture edits), 51 (coding agent runs), 52 (scene histories), 53 (coding agents in their own
     // copy), 54 (saved tools), 55 (routed work), 56 (memory revisions) and the later ones follow it.
-    expect(migrate(legacy.db).applied).toEqual([42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70]);
+    expect(migrate(legacy.db).applied).toEqual([42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71]);
     const again = installFromSource(legacy, input({ codeGeneration: "codegen_2" }));
 
     expect(again).toMatchObject({ ok: true, state: "active", joinedExisting: false });

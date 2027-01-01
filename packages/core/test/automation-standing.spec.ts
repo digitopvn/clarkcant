@@ -146,6 +146,20 @@ describe("bounded jitter", () => {
     expect(fireDueTimers(deps()).fired).toEqual([intent.intentId]);
   });
 
+  it("keeps a later slot still held back when the same late tick fires an earlier one", () => {
+    const intent = create(jittered("skip", "FREQ=DAILY;BYHOUR=8;BYMINUTE=0,2"));
+    const first = "2027-01-01T08:00:00.000Z" as Instant;
+    const second = "2027-01-01T08:02:00.000Z" as Instant;
+    const held = jitterOffsetMs(intent.intentId, intent.schedule!, second);
+    expect(held).toBeGreaterThan(0);
+    clock = Date.parse(second);
+    expect(Date.parse(first) + jitterOffsetMs(intent.intentId, intent.schedule!, first)).toBeLessThanOrEqual(clock);
+    expect(fireDueTimers(deps()).fired).toEqual([intent.intentId]);
+    expect(getPersistentIntent(db, intent.intentId)?.nextFireAt).toBe(second);
+    clock += held;
+    expect(fireDueTimers(deps()).fired).toEqual([intent.intentId]);
+  });
+
   it("refuses jitter as wide as its interval", () => {
     expect(createAutomation(deps(), {
       principalId: PRINCIPAL, conversationId: "conv_1", summary: "s", schedule: { everyMinutes: 5, jitterMinutes: 5 },

@@ -2854,6 +2854,34 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 71,
+    name: "intent_runs_skipped",
+    // An older build has no word for a skipped run and cannot list one.
+    reversible: false,
+    up(db) {
+      db.exec(`
+        -- A run closed without being done because it had waited too long or a newer one replaced it. Not a failure.
+        -- SQLite cannot widen a CHECK, so the table is rebuilt; nothing references it.
+        CREATE TABLE intent_runs_next (
+          run_id      TEXT PRIMARY KEY,
+          intent_id   TEXT NOT NULL REFERENCES persistent_intents(intent_id),
+          signal_id   TEXT NOT NULL REFERENCES signal_deliveries(signal_id),
+          task_id     TEXT NOT NULL,
+          state       TEXT NOT NULL CHECK (state IN ('pending', 'started', 'reminded', 'failed', 'skipped')),
+          reason      TEXT,
+          created_at  TEXT NOT NULL,
+          updated_at  TEXT NOT NULL,
+          UNIQUE (intent_id, signal_id)
+        );
+        INSERT INTO intent_runs_next SELECT run_id, intent_id, signal_id, task_id, state, reason, created_at, updated_at
+          FROM intent_runs ORDER BY rowid;
+        DROP TABLE intent_runs;
+        ALTER TABLE intent_runs_next RENAME TO intent_runs;
+        CREATE INDEX idx_intent_runs_intent ON intent_runs(intent_id, created_at);
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

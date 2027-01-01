@@ -660,6 +660,7 @@ const RUN_WORDS: Record<IntentRun["state"], { vi: string; en: string }> = {
   started: { vi: "đã bắt đầu", en: "started" },
   reminded: { vi: "đã nhắc", en: "reminded" },
   failed: { vi: "không xong", en: "failed" },
+  skipped: { vi: "đã bỏ qua", en: "skipped" },
 };
 
 const DELIVERY_WORDS = {
