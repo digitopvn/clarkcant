@@ -38,6 +38,9 @@ export function ImprovementListView({ t, answer }: { t: (key: MessageKey) => str
             <div className="cc-list-text">
               <span className="cc-list-title">{hypothesis.finding}</span>
               <span className="cc-list-subtitle">{hypothesis.proposedChange}</span>
+              <span className="cc-list-subtitle">
+                {t("commandCard.improvements.work")} <code>/improvements work {hypothesis.hypothesisId}</code>
+              </span>
             </div>
           </div>
         </li>

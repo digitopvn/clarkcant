@@ -124,6 +124,7 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     "/saved-tools",
     "/search",
     "/signals",
+    "/skill-revisions",
     "/stop",
     "/suggestions",
     "/tasks",

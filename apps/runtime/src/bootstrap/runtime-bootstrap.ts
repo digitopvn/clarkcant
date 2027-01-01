@@ -187,7 +187,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
     // The same line, for the same reason: the adapter exists above this and the services below it.
     deps.services.extensions = modelTurn.extensions;
     deps.services.piSettings = modelTurn.piSettings;
-    deps.services.skills = { list: modelTurn.skills, body: modelTurn.skillBody };
+    deps.services.skills = { list: modelTurn.skills, body: modelTurn.skillBody, source: modelTurn.skillSource };
   }
   /*
    * A turn control for a fixture node.
@@ -327,6 +327,8 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
    * exports it for exactly this reason (`startBackgroundWork` uses the same shape).
    */
   let memoryReader = modelFixture ? fixtures?.createMemoryFixture() : undefined;
+  // A fixture node evaluates skills with the same scripted reader it checks memory with.
+  if (memoryReader !== undefined) deps.services.skillModel = memoryReader;
   if (!sessionFixture) {
     const workerModel = nodeWorkerModel({
       modelTurn,
@@ -340,6 +342,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
         (model) => nodeAllowedDataClasses(deps.services, model));
     }
     memoryReader ??= createMemoryReader(deps.services, workerModel, (model) => nodeAllowedDataClasses(deps.services, model));
+    deps.services.skillModel = memoryReader;
     const codingAgents = createCodingAgentHost(deps.services);
     deps.services.codingAgents = codingAgents;
     const dispatcher = createTaskDispatcher({

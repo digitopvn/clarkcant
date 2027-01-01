@@ -21,7 +21,7 @@ import {
   projectInstructionsProblems,
 } from "@clarkcant/contracts";
 
-import { OPTION_SEPARATOR, answerCommand, capabilitiesCommand, improvementsCommand, inboxCommand, readCommand, workCommand } from "./conversation-commands.ts";
+import { OPTION_SEPARATOR, answerCommand, capabilitiesCommand, improvementsCommand, inboxCommand, skillsCommand, readCommand, workCommand } from "./conversation-commands.ts";
 import { webCommand } from "./web-command.ts";
 
 /**
@@ -80,6 +80,13 @@ Commands:
   inbox                                What is waiting for you, and the notices
   capabilities [words] [--limit n]     What is already here that could help with those words
   improvements                         What keeps going wrong and what might help
+  skills [list]                        Skills kept under versions
+  skills track <name>                  Start keeping versions of a skill
+  skills propose <name> <file>         Offer a new text as a candidate
+  skills evaluate <name> <rev> <suite.json>
+                                       Run the suite on the used and candidate texts
+  skills try|promote <name> <rev> [--allow-new-reach]
+  skills stop-trial|rollback|report-failure <name>
   work [--all] [-c <id>]               Background work; --all includes what finished
   work stop <workId>                   Stop one piece of background work
   answer <conversationId> <questionId> [text] [--option <id>]... [--yes | --no]
@@ -340,8 +347,9 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       case "work":
       case "capabilities":
       case "improvements":
+      case "skills":
       case "answer": {
-        const commands = { capabilities: capabilitiesCommand, improvements: improvementsCommand, read: readCommand, inbox: inboxCommand, work: workCommand, answer: answerCommand };
+        const commands = { capabilities: capabilitiesCommand, improvements: improvementsCommand, skills: skillsCommand, read: readCommand, inbox: inboxCommand, work: workCommand, answer: answerCommand };
         return await commands[command]({
           rest,
           flags,

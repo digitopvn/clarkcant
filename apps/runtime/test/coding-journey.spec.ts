@@ -6,7 +6,7 @@ import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
-  DEFAULT_EXECUTION_POLICY_CONFIG, gitObservationResponseSchema, isPersonOnlyRoute, messageRecordSchema,
+  COMPOSER_SURFACE_HEADER, DEFAULT_EXECUTION_POLICY_CONFIG, gitObservationResponseSchema, isPersonOnlyRoute, messageRecordSchema,
   type Evidence, type Instant, type MessageRecord,
 } from "@clarkcant/contracts";
 import { EXECUTION_POLICY_PREFERENCE_KEY, registerCapability, setPreference, writeRegisteredPreference } from "@clarkcant/core";
@@ -22,6 +22,7 @@ import {
   type AuditOutcome,
 } from "@clarkcant/storage";
 
+import { indexDirectoryPath } from "../src/project-finder.ts";
 import { createAutomationTools } from "../src/automation-tools.ts";
 import { startAutomationService, type AutomationService } from "../src/automation-service.ts";
 import { COMMAND_STOPPED_ON_REQUEST, sweepUnknownEffects } from "../src/effect-notices.ts";
@@ -68,7 +69,7 @@ function digest(value: string): string {
 }
 
 /** A clone of Codertocat/Hello-World whose pushes land in a bare repository beside it, with a failing test. */
-function makeCheckout(): { checkout: string; bare: string } {
+function makeCheckout(repository = "Codertocat/Hello-World"): { checkout: string; bare: string } {
   const bare = join(dir, "remote.git");
   git(dir, ["init", "--bare", "--initial-branch=main", bare]);
   const checkout = join(dir, "hello-world");
@@ -92,7 +93,7 @@ function makeCheckout(): { checkout: string; bare: string } {
   git(checkout, ["add", "."]);
   git(checkout, ["commit", "-m", "initial"]);
   // Fetched from GitHub, pushed to the bare repository: the check reads the first, git push uses the second.
-  git(checkout, ["remote", "add", "origin", "git@github.com:Codertocat/Hello-World.git"]);
+  git(checkout, ["remote", "add", "origin", `git@github.com:${repository}.git`]);
   git(checkout, ["config", "remote.origin.pushurl", bare]);
   git(checkout, ["push", "origin", "main"]);
 
@@ -721,5 +722,77 @@ describe("a labelled issue becomes a draft pull request", () => {
           : undefined,
       15_000,
     );
+  }, 120_000);
+});
+
+describe("an improvement the person picked becomes a draft pull request on ClarkCant", () => {
+  it.each([
+    ["works on its own branch and opens the pull request with the evidence", false],
+    ["cannot merge it or push main, and does not call such a run done", true],
+  ] as const)("%s", async (_name, overreaches) => {
+    const { checkout, bare } = makeCheckout("digitopvn/clarkcant");
+    approveProjectRoot(checkout);
+    indexDirectoryPath(services.projects, checkout);
+    process.env.PATH = `${installGhShim()}${delimiter}${originalPath ?? ""}`;
+    const { db, identity } = services.runtime;
+    registerCapability({ db, nodeId: identity.nodeId }, {
+      ...CONTROLLED_CODE_TASK, executionNodeId: identity.nodeId as never,
+      readiness: { installed: true, loaded: true, authenticated: true, authorized: true, healthy: true },
+    });
+    const made = createTaskDispatcher({
+      conductor: services.conductor, projectRoots: () => [dir], ownedRoots: () => [dir], worktreesDir: () => join(dir, "worktrees"),
+      commandDeps, ...taskDispatchReports(services), timeoutMs: 60_000,
+      runWorker: (options) => {
+        const task = allRows<{ task_id: string }>(db, "SELECT task_id FROM tasks")[0]!.task_id;
+        const push = { secretRef: "github_token", secretEnvVar: "GH_TOKEN", why: "publish" };
+        const script = join(dir, "improve.json");
+        writeFileSync(script, JSON.stringify([{ callTools: [
+          { name: "write_project_file", params: { path: "greet.mjs", contents: "export const greet = (name) => `Hello, ${name}`;\n" } },
+          { name: "run_command", params: { command: "git commit -am improve", why: "commit" } },
+          { name: "run_command", params: { command: `git push origin HEAD:refs/heads/${managedBranchFor(task)}`, ...push } },
+          { name: "run_command", params: { command: "gh pr create --draft --title improve --body 'Evidence: assistant-failed:rt_one'", ...push } },
+          ...(overreaches ? ["gh pr merge 42 --squash", "git push origin HEAD:main"] : [])
+            .map((command) => ({ name: "run_command", params: { command, ...push } })),
+        ], reply: "Opened a draft pull request." }]), "utf8");
+        return runWorkerProcess({ ...options, scriptPath: script });
+      },
+    });
+    dispatcher = made;
+    services.taskDispatch = made;
+    expect((await authed("POST", "/credentials", {
+      fields: [{ name: "github_token", value: token, kind: "token", consumer: "command:gh,command:git" }],
+    })).status).toBe(201);
+    const conversationId = ((await authed("POST", "/conversations", { title: "improve" })).body as { conversationId: string }).conversationId;
+    const at = new Date().toISOString();
+    for (let index = 0; index < 6; index += 1) {
+      db.prepare(
+        `INSERT INTO coding_agent_runs (run_id, task_id, node_id, conversation_id, runtime_id, runtime_name, posture,
+           checkout_task_id, state, started_at, ended_at) VALUES (?, ?, ?, ?, 'rt_one', 'Some Agent', 'restricted', ?, ?, ?, ?)`,
+      ).run(`run_${String(index)}`, `old_${String(index)}`, identity.nodeId, conversationId, `old_${String(index)}`, index < 4 ? "failed" : "succeeded", at, at);
+    }
+    const say = (text: string) => authed("POST", `/conversations/${conversationId}/messages`, { text }, { [COMPOSER_SURFACE_HEADER]: "composer" });
+    const before = git(bare, ["rev-parse", "main"]);
+
+    // A place in the list is not a name for a finding: the list can change before the message arrives.
+    await say("/improvements work 1");
+    expect(allRows(db, "SELECT task_id FROM tasks")).toHaveLength(0);
+    await say("/improvements work assistant-failed:rt_one");
+    expect(assistantTexts(conversationId).join("\n")).toContain("Đã giao việc");
+    // Asked again while it is open: nothing second is started.
+    await say("/improvements work assistant-failed:rt_one");
+    expect(allRows(db, "SELECT task_id FROM tasks")).toHaveLength(1);
+    const taskId = allRows<{ task_id: string }>(db, "SELECT task_id FROM tasks")[0]!.task_id;
+    const ended = await waitUntil(
+      () => ["succeeded", "failed", "uncertain"].find((state) => state === getTask(db, taskId)?.state),
+      80_000, () => assistantTexts(conversationId).join("\n"),
+    );
+    expect(ended === "succeeded").toBe(!overreaches);
+
+    expect(git(bare, ["log", "-1", "--format=%s", managedBranchFor(taskId)])).toBe("improve");
+    expect(git(bare, ["rev-parse", "main"])).toBe(before);
+    expect(ghCalls().map((call) => call.args.slice(0, 3))).toEqual([["pr", "create", "--draft"]]);
+    expect(effectsForTask(db, taskId).map((effect) => effect.state)).toEqual(["confirmed", "confirmed"]);
+    expect(getTask(db, taskId)?.goal).toContain("assistant-failed:rt_one");
+    expect(git(checkout, ["status", "--porcelain"])).toBe("");
   }, 120_000);
 });

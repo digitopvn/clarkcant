@@ -38,6 +38,8 @@ import { type WorkView, nodeWork } from "./work-supervisor.ts";
 export interface SkillCatalog {
   list(): Promise<readonly PiSkill[]>;
   body(name: string, revision: string): Promise<PiSkillBody>;
+  /** The skill's own file, for keeping revisions of it. */
+  source?(name: string): Promise<string | undefined>;
 }
 
 export interface ReferenceServices {
@@ -385,6 +387,10 @@ export async function referenceBrief(input: {
         const body = await input.skillBody(reference.skillId, reference.revision);
         if (!body.ok) {
           lines.push(`- Kỹ năng ${referenceToken(reference)}: đã thay đổi hoặc bị gỡ sau khi gửi, nên không được chèn.`);
+          break;
+        }
+        if (remaining <= 0) {
+          lines.push(`- Kỹ năng ${referenceToken(reference)}: không còn chỗ trong lượt này, nên không được chèn.`);
           break;
         }
         const text = body.body.length <= remaining ? body.body : `${body.body.slice(0, Math.max(0, remaining))}\n[…đã cắt bớt]`;
