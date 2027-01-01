@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { rm, mkdtemp, writeFile } from "node:fs/promises";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,22 +17,43 @@ import type { RunGh } from "./core-improvement-pull-request.ts";
 
 export type RunGit = (args: readonly string[], cwd: string, env: Record<string, string>) => Promise<string>;
 
-/** Hooks and the file watcher are off: both run programs that the work being published could have put there. */
+/**
+ * Hooks, the file watcher and replace refs are off: the first two run programs that the work being published could have
+ * put there, and the last would let it change what an ancestry check sees.
+ */
 export const runGit: RunGit = (args, cwd, env) =>
   new Promise((resolve, reject) => {
-    execFile("git", ["-c", `core.hooksPath=${devNull}`, "-c", "core.fsmonitor=false", ...args], { cwd, env, timeout: 120_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
+    execFile("git", ["-c", `core.hooksPath=${devNull}`, "-c", "core.fsmonitor=false", "-c", "core.useReplaceRefs=false", ...args], { cwd, env, timeout: 120_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
       (error, stdout) => (error === null ? resolve(stdout) : reject(error)));
   });
+
+/** Where the default branch fetched from `origin` is kept. It is fetched again before every use, never trusted as found. */
+const BASE_REF = "refs/clarkcant/base";
+
+/** The default branch of `origin` as it is now: what work is based on, and what is already public. */
+export async function fetchPublicBase(git: (...args: string[]) => Promise<string>): Promise<string> {
+  await git("fetch", "--no-tags", "origin", `+HEAD:${BASE_REF}`);
+  return (await git("rev-parse", "--verify", `${BASE_REF}^{commit}`)).trim();
+}
+
+export type HeldReason =
+  | "nothing-changed" | "workflows-changed" | "secret-in-changes" | "wrong-remote" | "unpushed-base" | "local-commits"
+  | "changed-since-asked" | "stopped" | "push-failed" | "pull-request-failed";
 
 export type Publication =
   | { kind: "published" }
   /** The work stays on its branch in the task's copy. */
-  | { kind: "held"; reason: "nothing-changed" | "workflows-changed" | "secret-in-changes" | "wrong-remote" | "push-failed" | "pull-request-failed" };
+  | { kind: "held"; reason: HeldReason };
+
+/** The one commit that passed every check, which is the only thing that may be pushed. */
+export type Review = { kind: "ready"; commit: string; files: readonly string[] } | { kind: "held"; reason: HeldReason };
 
 export interface PublishInput {
   path: string;
   /** The commit the work started from. */
   head: string;
+  /** When the task was made, in milliseconds: nothing committed before it is the agent's work. */
+  since: number;
   branch: string;
   repository: string;
   hypothesisId: string;
@@ -43,6 +65,8 @@ export interface PublishInput {
   env: Record<string, string>;
   git?: RunGit;
   gh: RunGh;
+  /** Whether an emergency stop holds now. Asked again before each thing that leaves the node. */
+  stopped?: () => boolean;
 }
 
 export function pullRequestDescription(input: Pick<PublishInput, "evidence" | "agent" | "said">): string {
@@ -58,36 +82,62 @@ export function pullRequestDescription(input: Pick<PublishInput, "evidence" | "a
   ].join("\n");
 }
 
-export async function publishImprovement(input: PublishInput): Promise<Publication> {
-  const held = (reason: Extract<Publication, { kind: "held" }>["reason"]): Publication => ({ kind: "held", reason });
+const titleOf = (hypothesisId: string): string => `fix: address a recurring weakness (${hypothesisId})`.slice(0, 120);
+
+/** Commit what the agent left, then check everything a push would make public. Nothing leaves the node here. */
+export async function reviewImprovement(input: Omit<PublishInput, "gh" | "evidence" | "agent" | "said">): Promise<Review> {
+  const held = (reason: HeldReason): Review => ({ kind: "held", reason });
   const git = (...args: string[]): Promise<string> => (input.git ?? runGit)(args, input.path, input.env);
-  const title = `fix: address a recurring weakness (${input.hypothesisId})`.slice(0, 120);
+  const lines = (text: string): string[] => text.split("\n").map((line) => line.trim()).filter((line) => line !== "");
   try {
     if ((await git("status", "--porcelain")).trim() !== "") {
       await git("add", "-A");
-      await git("commit", "-m", title);
+      await git("commit", "-m", titleOf(input.hypothesisId));
     }
-    const changed = (await git("diff", "--name-only", input.head, "HEAD")).split("\n").filter((line) => line.trim() !== "");
-    if (changed.length === 0) return held("nothing-changed");
+    const remotes = [
+      ...lines(await git("remote", "get-url", "--all", "origin")),
+      ...lines(await git("remote", "get-url", "--push", "--all", "origin")),
+    ];
+    if (remotes.length === 0 || !remotes.every((url) => remoteMatchesRepository(url, input.repository, "github.com"))) return held("wrong-remote");
+    await fetchPublicBase(git);
+    // A push carries every ancestor, so the work may only stand on what is already public.
+    if (!(await git("merge-base", "--is-ancestor", input.head, BASE_REF).then(() => true, () => false))) return held("unpushed-base");
+    const range = `${BASE_REF}..HEAD`;
+    // Commits older than the task are the person's own, brought in by a merge, not what the agent did.
+    const made = lines(await git("log", "--format=%ct", range));
+    if (made.some((seconds) => Number(seconds) < Math.floor(input.since / 1000))) return held("local-commits");
+    // NUL-separated so that no name is quoted, and without rename detection so that both ends of a move are listed.
+    const files = (await git("diff", "--name-only", "-z", "--no-renames", `${BASE_REF}...HEAD`)).split("\0").filter((name) => name !== "");
+    if (files.length === 0) return held("nothing-changed");
     // A pushed workflow runs with the repository's credentials before anyone has read it.
-    if (changed.some((path) => path.startsWith(".github/"))) return held("workflows-changed");
-    // Every commit is pushed, so every commit is read, not only what the last one left.
-    const patches = await git("log", "-p", "--format=", "--no-ext-diff", "--no-textconv", `${input.head}..HEAD`);
+    if (files.some((name) => name.toLowerCase().startsWith(".github/"))) return held("workflows-changed");
+    // Every commit is pushed, so every commit is read, a merge's own resolution included.
+    const patches = await git("log", "-p", "--diff-merges=first-parent", "--format=", "--no-ext-diff", "--no-textconv", range);
     const added = patches.split("\n").filter((line) => line.startsWith("+") && !line.startsWith("+++ ")).join("\n");
-    const messages = await git("log", "--format=%B", `${input.head}..HEAD`);
-    if ([added, messages].some((text) => redactSecrets(text) !== text)) return held("secret-in-changes");
-    const remote = (await git("remote", "get-url", "--push", "--all", "origin")).trim().split("\n");
-    if (!remote.every((url) => remoteMatchesRepository(url, input.repository, "github.com"))) return held("wrong-remote");
-    await git("push", "origin", `HEAD:refs/heads/${input.branch}`);
+    const messages = await git("log", "--format=%B", range);
+    if ([added, messages, files.join("\n")].some((text) => redactSecrets(text) !== text)) return held("secret-in-changes");
+    return { kind: "ready", commit: (await git("rev-parse", "--verify", "HEAD^{commit}")).trim(), files };
   } catch {
     return held("push-failed");
   }
+}
+
+/** Push exactly the reviewed commit and open the draft pull request. */
+export async function sendImprovement(input: PublishInput, commit: string): Promise<Publication> {
+  const held = (reason: HeldReason): Publication => ({ kind: "held", reason });
+  if (input.stopped?.()) return held("stopped");
+  try {
+    await (input.git ?? runGit)(["push", "origin", `${commit}:refs/heads/${input.branch}`], input.path, input.env);
+  } catch {
+    return held("push-failed");
+  }
+  if (input.stopped?.()) return held("stopped");
   let folder: string | undefined;
   try {
     folder = await mkdtemp(join(tmpdir(), "clarkcant-pr-"));
     const body = join(folder, "body.md");
     await writeFile(body, pullRequestDescription(input), { mode: 0o600 });
-    await input.gh(["pr", "create", "--repo", input.repository, "--head", input.branch, "--draft", "--title", title, "--body-file", body], input.env);
+    await input.gh(["pr", "create", "--repo", input.repository, "--head", input.branch, "--draft", "--title", titleOf(input.hypothesisId), "--body-file", body], input.env);
     return { kind: "published" };
   } catch {
     return held("pull-request-failed");
@@ -96,12 +146,66 @@ export async function publishImprovement(input: PublishInput): Promise<Publicati
   }
 }
 
-const HELD: Record<Extract<Publication, { kind: "held" }>["reason"] | "policy", { vi: string; en: string }> = {
+/**
+ * What the approval card binds: the commit, where it goes and what is said about it. The host writes it and hashes it,
+ * and only a person's decision on that card runs it.
+ */
+export interface PublishPayload {
+  kind: "core-publish";
+  version: 1;
+  taskId: string;
+  /** The commit the work started from, and the one reviewed and shown. */
+  head: string;
+  commit: string;
+  path: string;
+  branch: string;
+  repository: string;
+  agent: string;
+  said: string;
+  /** What the card names as the operation. */
+  target: string;
+}
+
+export function publishPayload(input: Omit<PublishPayload, "kind" | "version" | "target">): string {
+  let said = redactSecrets(input.said).trim().slice(0, 1500);
+  for (;;) {
+    const payload = JSON.stringify({
+      kind: "core-publish", version: 1, ...input, said, target: `${input.repository} ${input.branch} @ ${input.commit.slice(0, 12)}`,
+    } satisfies PublishPayload);
+    // The card's payload is bounded, and what the agent said is the only part that can be cut.
+    if (payload.length <= 4000 || said === "") return payload;
+    said = said.slice(0, Math.floor(said.length / 2));
+  }
+}
+
+export const publishDigest = (payload: string): string => `sha256:${createHash("sha256").update(payload).digest("hex")}`;
+
+export function parsePublishPayload(payload: string): PublishPayload | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(payload);
+  } catch {
+    return undefined;
+  }
+  if (parsed === null || typeof parsed !== "object") return undefined;
+  const record = parsed as Record<string, unknown>;
+  if (record["kind"] !== "core-publish" || record["version"] !== 1) return undefined;
+  const fields = ["taskId", "head", "commit", "path", "branch", "repository", "agent", "said", "target"] as const;
+  return fields.every((field) => typeof record[field] === "string") ? (record as unknown as PublishPayload) : undefined;
+}
+
+const HELD: Record<HeldReason | "policy" | "refused" | "interrupted", { vi: string; en: string }> = {
   "nothing-changed": { vi: "không có thay đổi nào", en: "nothing was changed" },
   "workflows-changed": { vi: "thay đổi có sửa .github/, nên bạn cần xem và tự đẩy", en: "the changes touch .github/, so you need to read and push them yourself" },
   "secret-in-changes": { vi: "thay đổi có thứ trông như bí mật", en: "the changes contain something that looks like a secret" },
   "wrong-remote": { vi: "remote origin không trỏ tới kho của ClarkCant", en: "the origin remote does not point at ClarkCant's repository" },
-  "push-failed": { vi: "git không commit hoặc đẩy được", en: "git could not commit or push" },
+  "unpushed-base": { vi: "công việc dựa trên commit chưa có trên nhánh mặc định của origin", en: "the work stands on commits that are not on origin's default branch" },
+  "local-commits": { vi: "nhánh mang theo commit có trước task này", en: "the branch carries commits made before this task" },
+  "changed-since-asked": { vi: "nhánh đã đổi sau khi bạn được hỏi", en: "the branch changed after you were asked" },
+  stopped: { vi: "dừng khẩn cấp đang giữ mọi thứ lại", en: "an emergency stop is holding everything back" },
+  refused: { vi: "bạn đã từ chối", en: "you refused it" },
+  interrupted: { vi: "node dừng trước khi đẩy", en: "the node stopped before publishing" },
+  "push-failed": { vi: "git không commit, tải hoặc đẩy được", en: "git could not commit, fetch or push" },
   "pull-request-failed": { vi: "nhánh đã được đẩy nhưng gh không mở được pull request", en: "the branch was pushed but gh could not open a pull request" },
   policy: { vi: "chính sách thực thi hiện tại hoặc dừng khẩn cấp không cho phép đẩy", en: "the current execution policy or an emergency stop does not allow pushing" },
 };

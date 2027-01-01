@@ -1,15 +1,18 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { COMPOSER_SURFACE_HEADER } from "@clarkcant/contracts";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { messagesSince } from "@clarkcant/storage";
+import { afterEach, beforeEach, describe, expect } from "vitest";
 
-import { trackedTests } from "../../../tools/test-cleanup.ts";
-import { publishImprovement } from "../src/core-improvement-publish.ts";
+import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { type PublishInput, reviewImprovement, runGit, sendImprovement } from "../src/core-improvement-publish.ts";
 import { agentNode, conversationId, git, type AgentNode } from "./fixtures/coding-agents/node.ts";
 
 /**
  * A finding handed to an installed coding agent: a real node, repository, worktree and adapter, with a stand-in agent
- * program, a stand-in `gh` and a `git` whose push goes nowhere.
+ * program, a stand-in `gh` and a bare repository standing in for GitHub.
  */
 const { it, settled } = trackedTests(60_000);
 let node: AgentNode;
@@ -17,6 +20,9 @@ let pushed: string[][];
 let calls: string[][];
 let bodies: string[];
 let pullRequest: Record<string, unknown>;
+let origin: string;
+
+const GITHUB = "git@github.com:digitopvn/clarkcant.git";
 
 // The finding's label is the refused tool's name, so the stand-in agent reads these steps in what it is told.
 const TOOL = "cap_post[[write note.txt|better]]";
@@ -32,9 +38,8 @@ beforeEach(() => {
     posture: "restricted",
     dispatcher: {
       runGit: async (args, cwd) => {
-        if (args[0] !== "push") return git(cwd, ...args);
-        pushed.push([...args]);
-        return "";
+        if (args[0] === "push") pushed.push([...args]);
+        return git(cwd, ...args);
       },
       runGh: async (args) => {
         calls.push([...args]);
@@ -46,7 +51,15 @@ beforeEach(() => {
       },
     },
   });
-  git(node.project, "remote", "add", "origin", "https://github.com/digitopvn/clarkcant.git");
+  origin = join(node.dir, "origin.git");
+  git(node.dir, "init", "--bare", "--initial-branch=main", origin);
+  git(node.project, "remote", "add", "origin", GITHUB);
+  // The address is ClarkCant's, and the "ssh" git runs for it serves the bare repository instead.
+  const ssh = join(node.dir, "ssh.sh");
+  writeFileSync(ssh, `for last; do :; done\nexec \${last%% *} '${origin.replaceAll("\\", "/")}'\n`);
+  git(node.project, "config", "core.sshCommand", `sh '${ssh.replaceAll("\\", "/")}'`);
+  git(node.project, "config", "ssh.variant", "simple");
+  git(node.project, "push", "origin", "main");
   const now = new Date().toISOString();
   for (const index of [0, 1, 2]) {
     const id = `apr_no_${String(index)}`;
@@ -67,6 +80,18 @@ const say = (text: string) =>
   node.request("POST", `/conversations/${conversationId}/messages`, { text }, { [COMPOSER_SURFACE_HEADER]: "composer" });
 const taskId = (): string =>
   (node.db.prepare("SELECT task_id FROM tasks WHERE task_id LIKE 'task_agent_%'").get() as { task_id: string } | undefined)?.task_id ?? "";
+const published = () => git(origin, "for-each-ref", "--format=%(refname:short)", "refs/heads").split("\n").filter((name) => name !== "main");
+const handOver = async () => {
+  await say(`/improvements work approval-refused:${TOOL} with Claude Code`);
+  const id = taskId();
+  expect(id, node.said()).not.toBe("");
+  await node.settled(id);
+  return id;
+};
+const card = () => messagesSince(node.db, conversationId, 0).flatMap(({ blocks }) => blocks)
+  .flatMap((block) => (block.type === "approval-card" && block.payload?.includes("core-publish") ? [block] : []))[0];
+const decide = (decision: "granted" | "denied") =>
+  node.request("POST", `/conversations/${conversationId}/approvals/${card()?.approvalId ?? ""}/decide`, { decision, digest: card()?.operationDigest });
 const notices = () => node.db.prepare("SELECT title, body FROM notifications WHERE dedup_key LIKE 'core-pr:%'").all() as { body: string }[];
 
 describe("a finding handed to an installed coding agent", () => {
@@ -78,7 +103,8 @@ describe("a finding handed to an installed coding agent", () => {
     const done = await node.settled(id);
     expect(done, node.said()).toMatchObject({ state: "succeeded" });
 
-    expect(pushed, node.said()).toEqual([["push", "origin", expect.stringMatching(/^HEAD:refs\/heads\/.+/u)]]);
+    expect(pushed, node.said()).toEqual([["push", "origin", expect.stringMatching(/^[0-9a-f]{40}:refs\/heads\/.+/u)]]);
+    expect(published()).toHaveLength(1);
     expect(calls.find((args) => args[1] === "create")).toEqual(expect.arrayContaining(["--draft", "--repo", "digitopvn/clarkcant"]));
     expect(bodies[0]).toContain(`- hypothesis: ${ref}`);
     expect(bodies[0]).toContain("The node ran no check of its own");
@@ -96,13 +122,64 @@ describe("a finding handed to an installed coding agent", () => {
     expect(notices()[0]?.body).not.toContain("do not read me");
   });
 
+  it("publishes nothing of what the person committed and never pushed", async () => {
+    writeFileSync(join(node.project, "private.txt"), "not for anyone\n");
+    git(node.project, "add", "private.txt");
+    git(node.project, "commit", "-m", "local only");
+    const local = git(node.project, "rev-parse", "HEAD");
+    await handOver();
+    expect(published(), node.said()).toHaveLength(1);
+    const branch = published()[0] ?? "";
+    expect(git(origin, "ls-tree", "--name-only", branch)).not.toContain("private.txt");
+    expect(git(origin, "rev-list", branch)).not.toContain(local);
+  });
+
   it("pushes nothing when the policy refuses leaving the node", async () => {
     node.policy([{ effectCategory: "external-write", decision: "deny" }]);
-    await say(`/improvements work approval-refused:${TOOL} with claude code`);
-    const id = taskId();
-    expect(id, node.said()).not.toBe("");
-    await node.settled(id);
+    await handOver();
     expect(pushed).toEqual([]);
+    expect(card()).toBeUndefined();
+  });
+
+  it("asks first where the policy says so, and pushes the reviewed commit on the person's yes", async () => {
+    node.policy([{ effectCategory: "external-write", decision: "ask" }]);
+    await handOver();
+    expect(pushed).toEqual([]);
+    expect(card(), node.said()).toBeDefined();
+    await node.dispatcher.followPullRequests();
+    expect(notices()).toHaveLength(0);
+    expect((await decide("granted")).status, node.said()).toBeLessThan(300);
+    expect(published(), node.said()).toHaveLength(1);
+    expect(node.said()).toContain("https://github.com/digitopvn/clarkcant/pull/7");
+    expect((await decide("granted")).status).toBeGreaterThanOrEqual(400);
+    expect(pushed).toHaveLength(1);
+  });
+
+  it("pushes nothing on a no, or when the copy changed after the person was asked", async () => {
+    node.policy([{ effectCategory: "external-write", decision: "ask" }]);
+    const id = await handOver();
+    writeFileSync(join(node.worktree(id) ?? "", "later.txt"), "added after the card\n");
+    await decide("granted");
+    expect(pushed).toEqual([]);
+    expect(node.said()).toContain("nhánh đã đổi sau khi bạn được hỏi");
+  });
+
+  it("writes down a refusal", async () => {
+    node.policy([{ effectCategory: "external-write", decision: "ask" }]);
+    await handOver();
+    expect((await decide("denied")).status).toBeLessThan(300);
+    expect(pushed).toEqual([]);
+    await node.dispatcher.followPullRequests();
+    expect(notices()).toHaveLength(0);
+  });
+
+  it("says once that a publication was interrupted", async () => {
+    const id = await handOver();
+    node.db.prepare("DELETE FROM audit_log WHERE ref = ?").run(id);
+    pullRequest = {};
+    await node.dispatcher.followPullRequests();
+    await node.dispatcher.followPullRequests();
+    expect(node.db.prepare("SELECT 1 FROM notifications WHERE dedup_key = ?").all(`core-pr:${id}:unpublished`)).toHaveLength(1);
   });
 
   it("starts nothing for an agent that is not here", async () => {
@@ -113,26 +190,100 @@ describe("a finding handed to an installed coding agent", () => {
 });
 
 describe("what the host will not publish", () => {
-  const publish = (changed: string, added: string, remote = "https://github.com/digitopvn/clarkcant.git") => {
-    const pushes: string[] = [];
-    return publishImprovement({
-      path: "/copy", head: "abc", branch: "b", repository: "digitopvn/clarkcant", hypothesisId: "h", evidence: "- hypothesis: h", agent: "Codex", said: "", env: {},
-      gh: async () => "",
-      git: async (args) => {
-        if (args[0] === "push") pushes.push("push");
-        if (args[0] === "diff") return changed;
-        if (args[0] === "log") return args.includes("-p") ? added : "done";
-        return args[0] === "remote" ? remote : "";
-      },
-    }).then((result) => ({ result, pushes }));
+  let root: string;
+  let copy: string;
+  let base: string;
+  const put = (path: string, text: string, message = path) => {
+    mkdirSync(join(copy, path, ".."), { recursive: true });
+    writeFileSync(join(copy, path), text);
+    git(copy, "add", "-A");
+    git(copy, "commit", "-m", message);
+  };
+  const input = (more: Partial<PublishInput> = {}): PublishInput => ({
+    path: copy, head: base, since: Date.now() - 60_000, branch: "work", repository: "digitopvn/clarkcant", hypothesisId: "h",
+    evidence: "- hypothesis: h", agent: "Codex", said: "", gh: async () => "",
+    env: {
+      PATH: process.env.PATH ?? "", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_AUTHOR_NAME: "Test", GIT_COMMITTER_NAME: "Test", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_EMAIL: "t@example.invalid",
+    },
+    git: (args, cwd, env) => (args[0] === "remote" ? Promise.resolve("https://github.com/digitopvn/clarkcant.git") : runGit(args, cwd, env)),
+    ...more,
+  });
+  const why = async (more: Partial<PublishInput> = {}) => {
+    const review = await reviewImprovement(input(more));
+    return review.kind === "held" ? review.reason : "ready";
   };
 
-  test.each([
-    ["nothing", "", "", undefined, "nothing-changed"],
-    ["a workflow", ".github/workflows/x.yml", "+x", undefined, "workflows-changed"],
-    ["a secret", "a.ts", `+const key = "${["ghp", "a1B2".repeat(9)].join("_")}";`, undefined, "secret-in-changes"],
-    ["another remote", "a.ts", "+x", "https://github.com/someone/else.git", "wrong-remote"],
-  ] as const)("holds %s", async (_, changed, added, remote, reason) => {
-    expect(await publish(changed, added, remote)).toEqual({ result: { kind: "held", reason }, pushes: [] });
+  beforeEach(() => {
+    root = realpathSync.native(mkdtempSync(join(tmpdir(), "cc-publish-")));
+    const bare = join(root, "origin.git");
+    copy = join(root, "copy");
+    git(root, "init", "--bare", "--initial-branch=main", bare);
+    git(root, "clone", bare, copy);
+    git(copy, "checkout", "-b", "main");
+    put(".github/workflows/ci.yml", "on: push\njobs: {}\n");
+    git(copy, "push", "origin", "main");
+    base = git(copy, "rev-parse", "HEAD");
+    git(copy, "checkout", "-b", "work");
+  });
+  afterEach(() => removeTestDirectory(root));
+
+  const secret = ["ghp", "a1B2".repeat(9)].join("_");
+
+  it("holds a copy in which nothing changed", async () => {
+    expect(await why()).toBe("nothing-changed");
+  });
+
+  it("holds a workflow whose name git would quote", async () => {
+    put(".github/workflows/é.yml", "on: push\n");
+    expect(await why()).toBe("workflows-changed");
+  });
+
+  it("holds a workflow moved out of .github", async () => {
+    git(copy, "mv", ".github/workflows/ci.yml", "ci.yml");
+    git(copy, "commit", "-m", "move");
+    expect(await why()).toBe("workflows-changed");
+  });
+
+  it("holds a secret, also one that only a merge's resolution has", async () => {
+    put("a.ts", "export const a = 1;\n");
+    git(copy, "checkout", "-b", "side", base);
+    put("b.ts", "export const b = 1;\n");
+    git(copy, "checkout", "work");
+    git(copy, "merge", "--no-commit", "--no-ff", "side");
+    writeFileSync(join(copy, "a.ts"), `export const a = "${secret}";\n`);
+    git(copy, "add", "-A");
+    git(copy, "commit", "-m", "merge");
+    expect(await why()).toBe("secret-in-changes");
+  });
+
+  it("holds work standing on a commit that was never pushed", async () => {
+    put("a.ts", "1\n");
+    const local = git(copy, "rev-parse", "HEAD");
+    put("b.ts", "2\n");
+    expect(await why({ head: local })).toBe("unpushed-base");
+  });
+
+  it("holds commits made before the task", async () => {
+    put("a.ts", "1\n");
+    expect(await why({ since: Date.now() + 60_000 })).toBe("local-commits");
+  });
+
+  it("holds another remote", async () => {
+    put("a.ts", "1\n");
+    expect(await why({ git: (args, cwd, env) => (args[0] === "remote" ? Promise.resolve("https://github.com/someone/else.git") : runGit(args, cwd, env)) })).toBe("wrong-remote");
+  });
+
+  it("asks about an emergency stop again before pushing and before opening the pull request", async () => {
+    put("a.ts", "1\n");
+    const commit = git(copy, "rev-parse", "HEAD");
+    const opened: unknown[] = [];
+    const gh = async (args: readonly string[]) => { opened.push(args); return ""; };
+    expect(await sendImprovement(input({ gh, stopped: () => true }), commit)).toEqual({ kind: "held", reason: "stopped" });
+    expect(git(copy, "ls-remote", "--heads", "origin")).not.toContain("refs/heads/work");
+    let asked = 0;
+    expect(await sendImprovement(input({ gh, stopped: () => (asked += 1) > 1 }), commit)).toEqual({ kind: "held", reason: "stopped" });
+    expect(git(copy, "ls-remote", "--heads", "origin")).toContain("refs/heads/work");
+    expect(opened).toEqual([]);
   });
 });

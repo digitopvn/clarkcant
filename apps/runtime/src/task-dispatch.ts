@@ -84,7 +84,9 @@ import { GITHUB_TOKEN_SECRET_NAME } from "@clarkcant/signal-sources";
 import { commandEnvironment } from "./child-env.ts";
 import { coreImprovementCommandRefusal, evidenceOf, PR_BODY_FILE } from "./core-improvement.ts";
 import { type RunGh, checkPullRequest, pullRequestNews, pullRequestText, runGh } from "./core-improvement-pull-request.ts";
-import { type RunGit, heldText, publishImprovement } from "./core-improvement-publish.ts";
+import {
+  type PublishPayload, type RunGit, heldText, publishDigest, publishPayload, reviewImprovement, sendImprovement,
+} from "./core-improvement-publish.ts";
 import { madeReadmeDraft } from "./delegated-inputs.ts";
 import { hostText } from "./host-text.ts";
 import type { BackgroundFallback } from "./model-turn.ts";
@@ -492,6 +494,10 @@ export interface TaskDispatcher {
    * Returns the number of running tasks reached, counting each task once.
    */
   stopAll(): number;
+  /** Push the reviewed commit the owner approved on its card, and open the draft pull request. */
+  publishApproved(payload: PublishPayload): Promise<MessageBlock[]>;
+  /** The owner said no: written down, and the work stays where it is. */
+  refusePublication(payload: PublishPayload): MessageBlock[];
   /**
    * Stop one task's worker, or take it out of the queue. Answers whether there was one to stop. A task admitted whose
    * worker has not started yet is marked, so the worker is stopped the moment it exists rather than left to run.
@@ -600,6 +606,8 @@ const DEFAULT_LEASE_TTL_MS = 15 * 60_000;
 /** Longer than any one worker's budget, so a task gives up its turn only behind several others or a run that hangs. */
 const DEFAULT_CAPABILITY_WAIT_MS = 60 * 60_000;
 const DEFAULT_APPROVAL_TTL_MS = 10 * 60_000;
+/** A publication waits longer: the run that made it is over, and nothing is held up meanwhile. */
+const PUBLISH_APPROVAL_TTL_MS = 24 * 60 * 60_000;
 
 /** Told to a worker that starts again after the person answered, which knows nothing of the run that asked. */
 const AFTER_ISOLATION_ANSWER =
@@ -2274,34 +2282,136 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     return principalId === undefined || preferredAppIntentLocale({ db: deps.conductor.db, now: at }, principalId) !== "en" ? "vi" : "en";
   }
 
-  /**
-   * Publish what a coding agent did on ClarkCant. The person's command asked for the draft pull request; the policy and
-   * the emergency stop are asked again here, at the moment something is to leave the node.
-   */
-  async function publishAgentImprovement(task: TaskRecord, tree: ManagedWorktree, head: string, agent: string, said: string): Promise<MessageBlock[]> {
-    const improvement = task.origin?.kind === "interactive" ? task.origin.coreImprovement : undefined;
-    const principalId = deps.ownerPrincipalId?.();
-    if (improvement === undefined || principalId === undefined) return [];
-    const branch = managedBranchFor(task.taskId);
-    const line = (content: string): MessageBlock => ({ type: "text", format: "plain", content, streaming: false });
-    const decision = decideExecution({
-      policy: readExecutionPolicy(coordination(), principalId),
-      action: { kind: "effect", category: "external-write", operationDigest: `sha256:task-effect:${task.taskId}:publish` },
-      intent: executionIntentOf(task.origin),
-    });
-    if (decision.kind !== "execute" || emergencyStopActive(coordination()).active) return [line(heldText("policy", branch, ownersLocale()))];
-    const done = await publishImprovement({
-      path: tree.path, head, branch, repository: improvement.repository, hypothesisId: improvement.hypothesisId,
-      evidence: evidenceOf(task.goal), agent, said, env: githubEnvironment(), gh: deps.runGh ?? runGh,
-      ...(deps.runGit === undefined ? {} : { git: deps.runGit }),
-    });
+  /** Tasks whose publication is under way in this process, so that the follower does not call them interrupted. */
+  const publishing = new Set<string>();
+  const publishLine = (content: string): MessageBlock => ({ type: "text", format: "plain", content, streaming: false });
+  const publicationStopped = (): boolean => emergencyStopActive(coordination()).active;
+
+  /** Every way a publication ends is written down: one with nothing written was interrupted. */
+  function recordPublication(principalId: string, taskId: string, what: string, outcome: "done" | "refused"): void {
     appendAuditEvent(deps.conductor.db, {
       auditId: deps.conductor.newId("audit"), principalId, nodeId: deps.conductor.nodeId, kind: "command",
-      summary: `task ${task.taskId}: ${done.kind === "published" ? `pushed ${branch} and opened a draft pull request` : `did not publish ${branch} (${done.reason})`}`,
-      outcome: done.kind === "published" ? "done" : "refused", ref: task.taskId, at: at(),
+      summary: `task ${taskId}: publication ${what}`, outcome, ref: taskId, at: at(),
     });
-    if (done.kind === "held") return [line(heldText(done.reason, branch, ownersLocale()))];
-    return checkedPullRequest(task.taskId, improvement);
+  }
+
+  function publicationOf(task: TaskRecord, path: string, head: string) {
+    const improvement = task.origin?.kind === "interactive" ? task.origin.coreImprovement : undefined;
+    if (improvement === undefined) return undefined;
+    return {
+      path, head, since: Date.parse(task.createdAt), branch: managedBranchFor(task.taskId), repository: improvement.repository,
+      hypothesisId: improvement.hypothesisId, env: githubEnvironment(), stopped: publicationStopped,
+      ...(deps.runGit === undefined ? {} : { git: deps.runGit }),
+    };
+  }
+
+  const publicationAllowed = (task: TaskRecord, principalId: string) => decideExecution({
+    policy: readExecutionPolicy(coordination(), principalId),
+    action: { kind: "effect", category: "external-write", operationDigest: `sha256:task-effect:${task.taskId}:publish` },
+    intent: executionIntentOf(task.origin),
+  });
+
+  function heldPublication(principalId: string, taskId: string, reason: Parameters<typeof heldText>[0]): MessageBlock[] {
+    recordPublication(principalId, taskId, `held (${reason})`, "refused");
+    return [publishLine(heldText(reason, managedBranchFor(taskId), ownersLocale()))];
+  }
+
+  async function send(principalId: string, task: TaskRecord, path: string, head: string, commit: string, agent: string, said: string): Promise<MessageBlock[]> {
+    const input = publicationOf(task, path, head);
+    if (input === undefined) return [];
+    const done = await sendImprovement({ ...input, evidence: evidenceOf(task.goal), agent, said, gh: deps.runGh ?? runGh }, commit);
+    if (done.kind === "held") return heldPublication(principalId, task.taskId, done.reason);
+    recordPublication(principalId, task.taskId, `pushed ${input.branch} and opened a draft pull request`, "done");
+    return checkedPullRequest(task.taskId, { hypothesisId: input.hypothesisId, repository: input.repository });
+  }
+
+  /**
+   * Publish what a coding agent did on ClarkCant. The person's command asked for the draft pull request; the policy and
+   * the emergency stop are asked again here, at the moment something is to leave the node. Where the policy asks, the
+   * person gets a card bound to the reviewed commit, and only their yes on it pushes.
+   */
+  async function publishAgentImprovement(task: TaskRecord, tree: ManagedWorktree, head: string, agent: string, said: string): Promise<MessageBlock[]> {
+    const principalId = deps.ownerPrincipalId?.();
+    const input = publicationOf(task, tree.path, head);
+    if (input === undefined || principalId === undefined) return [];
+    publishing.add(task.taskId);
+    try {
+      const decision = publicationAllowed(task, principalId);
+      if (decision.kind === "deny" || publicationStopped()) return heldPublication(principalId, task.taskId, "policy");
+      const review = await reviewImprovement(input);
+      if (review.kind === "held") return heldPublication(principalId, task.taskId, review.reason);
+      if (decision.kind === "execute") return await send(principalId, task, tree.path, head, review.commit, agent, said);
+      const payload = publishPayload({
+        taskId: task.taskId, head, commit: review.commit, path: tree.path, branch: input.branch, repository: input.repository, agent, said,
+      });
+      const vi = ownersLocale() === "vi";
+      const listed = review.files.slice(0, 12).join(", ") + (review.files.length > 12 ? ", …" : "");
+      const description = fitHead(vi
+        ? `Đẩy commit ${review.commit.slice(0, 12)} lên nhánh ${input.branch} của ${input.repository} và mở pull request nháp. Tệp thay đổi (${String(review.files.length)}): ${listed}`
+        : `Push commit ${review.commit.slice(0, 12)} to the branch ${input.branch} of ${input.repository} and open a draft pull request. Changed files (${String(review.files.length)}): ${listed}`, 2_000);
+      const approval = requestApproval(coordination(), {
+        operationDigest: publishDigest(payload), operationDescription: description, effectCategory: "external-write", ttlMs: PUBLISH_APPROVAL_TTL_MS,
+      });
+      recordPublication(principalId, task.taskId, "waits for the owner", "refused");
+      return [
+        publishLine(vi
+          ? "Chưa đẩy gì: chế độ thực thi hiện tại cần bạn duyệt trước. Duyệt thẻ dưới đây để đẩy và mở pull request nháp."
+          : "Nothing was pushed yet: the current execution mode needs your approval first. Approve the card below to push and open the draft pull request."),
+        {
+          type: "approval-card", owner: "host", approvalId: approval.approvalId, operationDescription: description,
+          operationDigest: approval.operationDigest, payload, effectCategory: "external-write", expiresAt: approval.expiresAt,
+          decider: "user", decision: "pending",
+        },
+      ];
+    } finally {
+      publishing.delete(task.taskId);
+    }
+  }
+
+  /** The owner said yes on the card. Everything is checked again, and only the commit they were shown is pushed. */
+  async function publishApproved(payload: PublishPayload): Promise<MessageBlock[]> {
+    const principalId = deps.ownerPrincipalId?.();
+    const task = getTask(deps.conductor.db, payload.taskId);
+    if (principalId === undefined || task === undefined) return [];
+    const input = publicationOf(task, payload.path, payload.head);
+    if (input === undefined) return [];
+    publishing.add(task.taskId);
+    try {
+      if (publicationAllowed(task, principalId).kind === "deny" || publicationStopped()) return heldPublication(principalId, task.taskId, "policy");
+      const review = await reviewImprovement(input);
+      if (review.kind === "held") return heldPublication(principalId, task.taskId, review.reason);
+      if (review.commit !== payload.commit) return heldPublication(principalId, task.taskId, "changed-since-asked");
+      return await send(principalId, task, payload.path, payload.head, review.commit, payload.agent, payload.said);
+    } finally {
+      publishing.delete(task.taskId);
+    }
+  }
+
+  function refusePublication(payload: PublishPayload): MessageBlock[] {
+    const principalId = deps.ownerPrincipalId?.();
+    return principalId === undefined ? [] : heldPublication(principalId, payload.taskId, "refused");
+  }
+
+  /** A node that stopped between a run finishing and its publication says so, once. Nothing is retried on its own. */
+  function reportInterruptedPublications(principalId: string, since: string): void {
+    const left = allRows<{ task_id: string }>(
+      deps.conductor.db,
+      `SELECT task_id FROM tasks WHERE state = 'succeeded' AND updated_at >= ?
+          AND json_extract(origin, '$.coreImprovement') IS NOT NULL AND json_extract(origin, '$.codingAgent') IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM audit_log WHERE ref = tasks.task_id AND summary LIKE 'task %: publication %')`,
+      since,
+    );
+    for (const { task_id: taskId } of left) {
+      if (publishing.has(taskId)) continue;
+      const vi = ownersLocale() === "vi";
+      recordNotification(deps.conductor.db, {
+        notificationId: deps.conductor.newId("notice"), principalId, sourceKind: "system", category: "alert", severity: "warning",
+        title: vi ? "Chưa mở pull request cải tiến ClarkCant" : "The ClarkCant improvement pull request was not opened",
+        body: heldText("interrupted", managedBranchFor(taskId), ownersLocale()),
+        dedupKey: `core-pr:${taskId}:unpublished`, at: at(),
+      });
+      recordPublication(principalId, taskId, "interrupted", "refused");
+    }
   }
 
   /**
@@ -2313,6 +2423,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     const principalId = deps.ownerPrincipalId?.();
     if (principalId === undefined || !deps.conductor.db.isOpen) return;
     const since = new Date(Date.now() - FOLLOWED_FOR_MS).toISOString();
+    reportInterruptedPublications(principalId, since);
     const recent = allRows<{ task_id: string; repository: string; hypothesis_id: string }>(
       deps.conductor.db,
       `SELECT task_id, json_extract(origin, '$.coreImprovement.repository') AS repository,
@@ -2336,6 +2447,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   }
   const follower = setInterval(() => void followPullRequests().catch(() => undefined), FOLLOW_EVERY_MS);
   follower.unref();
+  // Once soon after start, so that what a restart interrupted is not ten minutes of silence.
+  const firstFollow = setTimeout(() => void followPullRequests().catch(() => undefined), 5_000);
+  firstFollow.unref();
 
   /** What GitHub says about the pull request a core-improvement run was to open, as a line under its report. */
   async function checkedPullRequest(taskId: string, improvement: { hypothesisId: string; repository: string }): Promise<MessageBlock[]> {
@@ -2353,6 +2467,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   }
 
   return {
+    publishApproved,
+    refusePublication,
     ...(deps.scheduledProjects ? {
       scheduledProjectWait: localWait,
     } : {}),
@@ -2485,6 +2601,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     close() {
       closing = true;
       clearInterval(follower);
+      clearTimeout(firstFollow);
       clearTimeout(wake);
     },
     killAllNow() {

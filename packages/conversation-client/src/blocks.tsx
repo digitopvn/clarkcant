@@ -1335,10 +1335,12 @@ function commandOf(payload: string): string | undefined {
 }
 
 /** The one thing a host operation other than a command acts on, and what the card calls it. */
-function namedOperation(payload: string): { exactly: string; label: "blocks.approval.addressLabel" | "blocks.approval.searchLabel" | "blocks.approval.messageLabel" } | undefined {
+function namedOperation(payload: string): { exactly: string; label: "blocks.approval.addressLabel" | "blocks.approval.searchLabel" | "blocks.approval.messageLabel" | "blocks.approval.publishLabel" } | undefined {
   try {
-    const { kind, address, query, text } = JSON.parse(payload) as { kind?: unknown; address?: unknown; query?: unknown; text?: unknown };
+    const { kind, address, query, text, target } = JSON.parse(payload) as
+      { kind?: unknown; address?: unknown; query?: unknown; text?: unknown; target?: unknown };
     if (kind === "channel-delivery" && typeof text === "string") return { exactly: text, label: "blocks.approval.messageLabel" };
+    if (kind === "core-publish" && typeof target === "string") return { exactly: target, label: "blocks.approval.publishLabel" };
     if (kind === "open-homepage" && typeof address === "string") return { exactly: address, label: "blocks.approval.addressLabel" };
     if (kind === "search-machine" && typeof query === "string") return { exactly: query, label: "blocks.approval.searchLabel" };
     return undefined;

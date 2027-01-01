@@ -15,6 +15,8 @@ import { readOriginRemote } from "./automation-service.ts";
 import type { InstalledAgent } from "./coding-agents/discovery.ts";
 import type { CodingAgentHost } from "./coding-agents/run.ts";
 import { agentTaskId, launch, resolveBranch } from "./coding-agents/start.ts";
+import { commandEnvironment } from "./child-env.ts";
+import { fetchPublicBase, runGit } from "./core-improvement-publish.ts";
 import { pullRequestBodyProblem } from "./core-improvement-pull-request.ts";
 import { readImprovements } from "./improvements.ts";
 import { changesSomethingOutside } from "./preflight.ts";
@@ -189,7 +191,7 @@ function clarkCheckouts(services: Pick<NodeServices, "conductor" | "projects">, 
   });
 }
 
-export type CoreImprovementRefusal = "unknown-hypothesis" | "no-checkout" | "several-checkouts" | "already-working" | "unavailable";
+export type CoreImprovementRefusal = "unknown-hypothesis" | "no-checkout" | "several-checkouts" | "already-working" | "unavailable" | "no-public-base";
 
 export type CoreImprovementStart =
   | { ok: true; taskId: string; branch: string; finding: string; path: string }
@@ -320,12 +322,21 @@ export async function handImprovementToAgent(
   const signal = AbortSignal.timeout(30_000);
   const target = await resolveBranch(checkout, { said: "", asked: "", signal });
   if (!("head" in target)) return { ok: false, code: "unavailable" };
+  // The work is published with every ancestor it has, so it starts from what is already public, never from the local
+  // branch, which may hold commits nobody meant to publish.
+  const env = commandEnvironment({});
+  let base: string;
+  try {
+    base = await fetchPublicBase((...args) => runGit(args, checkout.path, env));
+  } catch {
+    return { ok: false, code: "no-public-base" };
+  }
   const { nodeId } = services.conductor;
   const taskId = agentTaskId([nodeId, input.conversationId, hypothesis.hypothesisId, input.at]);
   const started = await launch(
     { services, host: input.host, conversationId: input.conversationId, messageId: input.messageId, signal, owner: services.runtime.identity.ownerPrincipalId },
     {
-      agent: input.agent, path: checkout.path, goal: agentBrief(hypothesis), head: target.head, pinnedBranch: target.pinnedBranch, taskId,
+      agent: input.agent, path: checkout.path, goal: agentBrief(hypothesis), head: base, pinnedBranch: target.pinnedBranch, taskId,
       improvement: { hypothesisId: hypothesis.hypothesisId, repository: FEEDBACK_REPOSITORY },
     },
   );
